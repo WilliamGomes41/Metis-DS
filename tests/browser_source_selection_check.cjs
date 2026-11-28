@@ -74,12 +74,12 @@ const fs = require('fs');
   const treeCard = page.locator(`[data-source-document="${sid}"]`);
   await treeCard.getByRole('button',{name:'Annoteren',exact:true}).waitFor();
   if (await page.getByRole('button',{name:'Starten',exact:true}).count()) throw Error('new decision tree still offers AI start');
-  // The retained model route (phase 1 rollback) still runs; its progress card is checked below.
+  // Annoteren prepares the source in the background; its progress card is checked below.
   const treeRevision = await treeCard.locator('form[action="/annotations/source"] [name=expected_revision]').inputValue();
-  const started = await page.evaluate(async ({sid,revision}) => (await fetch('/source-selection/start',{
-    method:'POST',body:new URLSearchParams({document:sid,expected_revision:revision,command_id:'retained-model-start'}),redirect:'manual'
+  const started = await page.evaluate(async ({sid,revision}) => (await fetch('/annotations/source',{
+    method:'POST',body:new URLSearchParams({document:sid,expected_revision:revision,command_id:'prepare-tree'}),redirect:'manual'
   })).type,{sid,revision:treeRevision});
-  if (started!=='opaqueredirect') throw Error('retained model start did not redirect: '+started);
+  if (started!=='opaqueredirect') throw Error('source preparation did not redirect: '+started);
   await page.goto(base+'/source-selection?document='+sid);
   const runningCard = page.locator(`[data-source-document="${sid}"][data-source-attempt]`);
   await runningCard.locator('[data-source-progress]').getByText(/Fase:|Wacht op een uitvoeringsplek/).waitFor({timeout:10000});
@@ -105,8 +105,13 @@ const fs = require('fs');
   if (await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth)) throw Error('progress mobile overflow');
   const before = await page.evaluate(()=>({timeOrigin:performance.timeOrigin, scroll:window.scrollY}));
   await page.screenshot({path:output+'/progress.png',fullPage:true});
+  const finished = page.waitForResponse(async response => isProgress(response)
+    && !(await response.json()).rows.some(row => row.running), {timeout:15000});
   if (!(await page.request.post(base+'/browser-release-tree')).ok()) throw Error('Could not release processing');
-  await page.getByRole('link',{name:'Naar Review',exact:true}).waitFor({timeout:15000});
+  await finished;
+  for (let i = 0; i < 50 && (await (await page.request.get(base+'/browser-tree-state')).json()).state !== 'succeeded'; i++) {
+    await page.waitForTimeout(100);
+  }
   const after = await page.evaluate(()=>({timeOrigin:performance.timeOrigin, scroll:window.scrollY, focus:document.activeElement.id}));
   if (before.timeOrigin!==after.timeOrigin || before.scroll!==after.scroll || after.focus!=='source-document') {
     throw Error('Progress interrupted the selected document or picker '+JSON.stringify({before,after}));
@@ -117,7 +122,8 @@ const fs = require('fs');
   await page.reload();
   if (await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth)) throw Error('mobile overflow');
   await page.screenshot({path:output+'/mobile.png',fullPage:true});
-  await page.getByRole('link',{name:'Naar Review',exact:true}).click();
+  if (!(await page.request.post(base+'/browser-annotate-tree')).ok()) throw Error('Could not annotate the tree');
+  await page.goto(base+'/review?document='+sid);
   await page.waitForURL(url => url.pathname === '/review' || url.pathname === '/review/trajectory');
   const reviewURL = new URL(page.url());
   if (reviewURL.searchParams.get('document')!==sid) throw Error('review lost selected source '+page.url());
@@ -129,9 +135,8 @@ const fs = require('fs');
   await page.locator('[name=username]').fill('reviewer');
   await page.locator('[name=password]').fill('fixture-only');
   await Promise.all([page.waitForURL(base+'/review'), page.locator('button[type=submit]').click()]);
-  await page.goto(base+'/source-selection?document='+sid);
-  await page.getByRole('link',{name:'Naar Review',exact:true}).click();
-  await page.waitForURL(url => url.pathname === '/review' && url.searchParams.get('document')===sid);
+  await page.goto(base+'/review?document='+sid);
+  await page.waitForURL(url => (url.pathname === '/review' || url.pathname === '/review/decision-graph') && url.searchParams.get('document')===sid);
   await page.getByRole('heading',{name:'Review',exact:true}).waitFor();
   await page.screenshot({path:output+'/review.png',fullPage:true});
   await page.goto(base+'/inzicht/document?document='+encodeURIComponent(sid));
