@@ -14,8 +14,9 @@ def test_source_overview_running_golden(tmp_path, production_console, golden, di
     receipt = console.receive_source(**command(class_='beslisboom', filename='boom.json',
                                                data=_boom_freeze_bytes(), content_type='application/json'))
     sid = receipt['snapshot_id']
-    console.reserve_source_selection(actor_id=ACTOR, snapshot_id=sid, command_id='golden-running',
-                                     expected_revision=console.objects_revision(sid))
+    # A received tree runs one background step: preparing its source for annotation.
+    from tests.decision_graph_native_support import reserve_tree_source
+    reserve_tree_source(console, ACTOR, sid, 'golden-running')
     env = console.workflow_document_store.get_envelope(sid)
     env['processing_attempts'][-1]['dispatch']['state'] = dispatch_state
     console.workflow_document_store.write_bundle(envelope=env)
