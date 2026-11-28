@@ -490,8 +490,12 @@ def test_review_and_publication_show_advice_after_restart(kernel, production_app
     console, ids = kernel
     sid = _ingest(console, ids, _choice("two_others", [ids["bert"], ids["carla"]]))["snapshot_id"]
     oid = _approve_as_exception(console, sid, ids["bert"])
+    previous = next(o for o in console.snapshot_objects(sid) if o["object_id"] == oid)
+    assert previous["governance"]["second_review"]["status"] == "pending"
     before = console.object_review_bindings(sid)
     console = restart_production(console)
+    assert previous == next(o for o in console.snapshot_objects(sid) if o["object_id"] == oid)
+    assert console.publication_readiness(sid)["publication_ready"]
     assert console.object_review_bindings(sid) == before
     client = TestClient(production_app(console))
     client.post("/login", data={"username": "bert", "password": "fixture-only-bert"})

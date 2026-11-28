@@ -8,6 +8,8 @@
 4. Bij Publicatie blijft een niet-blokkerende melding zichtbaar als het advies niet is gevolgd.
 5. Gepubliceerde releases blijven ongewijzigd. Ze worden opnieuw gecontroleerd volgens de regel waaronder ze zijn gepubliceerd (historical_requires_four_eyes blijft voor de controle van bestaande releases).
 
+Dit vervangt de inhoudsgebonden verplichting uit [het besluit van 23 oktober](review-approvals-v2.md). De normcommit van #1198 is de basis van deze uitvoering.
+
 Change class: A
 Promise: De uploader beslist hoeveel goedkeuringen nodig zijn. Metis toont het inhoudsadvies per passage en telt bij publicatie hoeveel passages het advies missen.
 Proof: Review, publicatiepoort en publicatiescherm op dezelfde werkrevisie met één of twee aangewezen goedkeurders, inclusief herstart en historische herstelcontrole.
@@ -55,3 +57,5 @@ Explicit non-goals: Reviewerbevoegdheid, AI-uitsluiting, graafreview en deployme
 - **Rollback.** Dezelfde opgeslagen uitzondering, keuze voor twee collega's met ‘Nee’, ene goedkeuring, bronfragmenten en locator zijn aan de publicatiepoort van commit 2fdec122 aangeboden. De oude code retourneerde four_eyes_required. Na opnieuw lezen met 4.5.0 bleef publicatie mogelijk met één adviesmelding. Deze proef liep op PostgreSQL met document_storage_version 0 en 1, telkens na een herstart van de console.
 - **Mislukte cutover.** De bestaande injectietest test_real_sql_failure_rolls_back_layout_pin_and_allows_same_preparation faalde de PostgreSQL-transactie vóór en na de layoutupdate. De bronenvelop bleef gelijk, de oude opslagvorm bleef actief en dezelfde voorbereiding kon daarna slagen. Beide bronadapters zijn getest.
 - **Historisch herstel.** Een synthetisch historisch manifest met hoog risico en één exacte goedkeuring is geweigerd door de historische herstelpoort. Met een tweede geldige binding lukte dezelfde controle. De manifestbytes bleven gelijk.
+
+Impeccable is toegepast op de bestaande Review- en Publicatieroutes. De detector rapporteerde nul bevindingen op de vier gewijzigde UI-modules. [Reviewdeelname op mobiel](evidence/1197/review-participants-390.png) en [desktop](evidence/1197/review-participants-1440.png).

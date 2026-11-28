@@ -68,6 +68,9 @@ def _obj(
         "uncertainty": {"has_uncertainty": False, "items": []},
         "provenance": {"canonical_object_hash": f"hash-{object_id}-{version}"},
     }
+    if second_required:
+        row["metadata"]["review_policy"] = {"contract": "explicit-review-v1", "revision": 1,
+            "primary": "reviewer-1", "assignments": [{"reviewer_id": "reviewer-2", "participation": "required"}]}
     return materialised_row(row)
 
 

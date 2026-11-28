@@ -702,7 +702,7 @@ def test_unclassified_not_supported_only_confirmed_recommendation_may_be() -> No
 # ---------------------------------------------------------------------------
 
 
-def test_four_eyes_still_required_for_exception_and_high_risk(tmp_path: Path, *, production_console) -> None:
+def test_four_eyes_advice_for_exception_and_high_risk(tmp_path: Path, *, production_console) -> None:
     html_src = (
         "<!doctype html><html lang=\"nl\"><body>"
         "<h1>Voorbeeldrichtlijn</h1>"
@@ -802,7 +802,7 @@ def test_fast_lane_heading_accept_does_not_bypass_four_eyes(tmp_path: Path, *, p
     assert considered["tuple_authorization"] is False
 
 
-def test_reclassify_heading_onto_exception_still_needs_four_eyes(tmp_path: Path, *, production_console) -> None:
+def test_reclassify_heading_as_exception_shows_four_eyes_advice(tmp_path: Path, *, production_console) -> None:
     html_src = (
         "<!doctype html><html lang=\"nl\"><body>"
         "<h1>Tenzij samen met de cliënt hiervan wordt afgezien</h1>"

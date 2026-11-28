@@ -679,7 +679,7 @@ def test_unclassified_never_served_only_confirmed_recommendation_mag_supported()
     assert supported["answerability"] == "supported"
 
 
-def test_four_eyes_unchanged_on_exception_and_high_risk() -> None:
+def test_four_eyes_advised_on_exception_and_high_risk() -> None:
     exception = _knowledge_obj(
         "e1",
         "exception",
