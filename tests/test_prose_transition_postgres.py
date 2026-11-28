@@ -232,7 +232,18 @@ def test_failed_commit_rolls_back_stop_and_concurrent_duplicate_has_one_receipt(
 def test_tree_and_human_build_are_not_prose_stop_targets(tmp_path, production_console, monkeypatch):
     from src.vorming import human_annotation_build_v1 as build
     from tests.test_human_annotation_build_postgres import saved_source, closing
-    tree, actor, sid, attempt, calls, _ = setup_command(tmp_path, production_console, monkeypatch, source_class='beslisboom')
+    from src.vorming import human_annotation_source_v1 as source
+    from tests.characterization.overview_support import TREE
+    calls = []
+    tree = production_console(root=tmp_path, processing_binder=lambda console: None)
+    actor = tree.create_account(username='researcher.d54', password='d54-secret', roles=('researcher', 'reviewer'))['account_id']
+    reviewer = tree.create_account(username='named', password='fixture-secret', roles=('reviewer',))['account_id']
+    sid = tree.receive_source(actor_id=actor, filename='transition.json', content_type='application/json', data=TREE,
+        ingest_kind='new', title='Overgang', version='1', date='2026-11-09', live_url='', class_='beslisboom',
+        family='test', named_reviewers=[reviewer])['snapshot_id']
+    # A tree's only background work is preparing its source for annotation.
+    attempt, _ = source.reserve(tree, actor_id=actor, snapshot_id=sid, command_id='prepare-tree',
+                                expected_revision=tree.objects_revision(sid))
     with pytest.raises(ConsoleError, match='prose_transition_prose_required'):
         transition.stop(tree, **request(tree, actor, sid, attempt))
     human, actor, sid, _ = saved_source(lambda **opts: production_console(isolated=True, **opts), tmp_path / 'human')

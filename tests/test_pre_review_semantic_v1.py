@@ -328,13 +328,13 @@ def test_runtime_policy_is_instance_bound_and_has_no_rollback_mode(tmp_path: Pat
         semantic_console._fragments_and_spec(
             "html", tmp_path / "source.html", document_id="doc-3", **command)
     assert retired.value.code == "passage_formation_mode_invalid"
-    # Decision trees take their own route, but never past an invalid configuration.
+    # Decision trees take no model route at all, whatever the configuration (#1191).
     for kind in ("boom", "pdf"):
         with pytest.raises(ConsoleError) as retired_tree:
             semantic_console._fragments_and_spec(
                 kind, tmp_path / f"source.{kind}", document_id=f"doc-tree-{kind}",
                 **{**command, "class_": "beslisboom"})
-        assert retired_tree.value.code == "passage_formation_mode_invalid"
+        assert retired_tree.value.code == "decision_tree_model_route_retired"
 
 
 def test_missing_provider_persists_blocked_capture_and_recovers_same_snapshot(tmp_path: Path, *, production_console) -> None:
@@ -1008,8 +1008,8 @@ def test_source_authority_does_not_erase_selected_semantics_when_primary_is_cove
 
 
 
-def test_boom_export_uses_a_semantic_proposal_bound_to_the_export(tmp_path: Path, *, production_console) -> None:
-    from tests.semantic_fixture_support import _decision_tree_response
+def test_boom_export_takes_no_model_proposal(tmp_path: Path, *, production_console) -> None:
+    """An export tree is formed from its annotation; a bound model is never asked (#1191)."""
     env = {
         PASSAGE_FORMATION_MODE_ENV: SEMANTIC_MODE,
         LLM_API_KEY_ENV: "product-key",
@@ -1019,7 +1019,7 @@ def test_boom_export_uses_a_semantic_proposal_bound_to_the_export(tmp_path: Path
 
     def model(_url, _headers, payload, _timeout):
         requests.append(payload)
-        return _decision_tree_response(json.loads(payload["input"][1]["content"]))
+        raise AssertionError("a decision tree reached the model")
 
     console = production_console(processing_binder=lambda console: None,
         root=tmp_path / "boom",
@@ -1030,51 +1030,20 @@ def test_boom_export_uses_a_semantic_proposal_bound_to_the_export(tmp_path: Path
     payload = {
         "kind": "beslisboom-freeze",
         "paths": [{"id": "path-screening", "text": "Screening op valrisico"}],
-        "nodes": [
-            {
-                "id": "node-vraag",
-                "text": "Is er een verhoogd valrisico?",
-                "scorelist": False,
-            }
-        ],
-        "outcomes": [
-            {
-                "id": "out-verwijs",
-                "text": "Verwijs naar de valpoli.",
-                "applies_if": ["node-vraag"],
-            }
-        ],
+        "nodes": [{"id": "node-vraag", "text": "Is er een verhoogd valrisico?", "scorelist": False}],
+        "outcomes": [{"id": "out-verwijs", "text": "Verwijs naar de valpoli.", "applies_if": ["node-vraag"]}],
         "branches": [{"from": "path-screening", "to": "node-vraag"},
                      {"from": "node-vraag", "to": "out-verwijs", "label": "Ja"}],
     }
-
-    _fragments, spec = console._fragments_and_spec(
-        "boom",
-        tmp_path / "boom.json",
-        data=(json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"),
-        document_id="doc-boom",
-        source_id="src-boom",
-        title="Valrisico",
-        family="valrisico",
-        class_="beslisboom",
-    )
-
-    # The export is proposed by the model, then constructed by the sole materialiser.
-    assert len(requests) == 1
-    assert requests[0]["text"]["format"]["name"] == "decision_tree_proposal"
-    content = [obj for obj in spec["objects"] if obj.get("object_type") != "document"]
-    assert [obj["clean_text"] for obj in content] == [
-        "Screening op valrisico", "Is er een verhoogd valrisico?", "Verwijs naar de valpoli."]
-    assert all(obj["semantic_passage"]["formation_mode"] == "decision-tree-source-bound-v1"
-               and obj["semantic_passage"]["model"] == "test-model"
-               and obj["object_id"].startswith("doc-boom-sem-") for obj in content)
-    formation = spec["_decision_tree_formation"]
-    assert formation["formation"]["route"] == "decision-tree-source-bound-v1"
-    assert formation["formation"]["model"] == "test-model"
-    ids = {obj["clean_text"]: obj["object_id"] for obj in content}
-    assert sorted((e["from"], e["to"], e["label"]) for e in formation["construction"]["graph_plan"]["edges"]) == sorted([
-        (ids["Screening op valrisico"], ids["Is er een verhoogd valrisico?"], ""),
-        (ids["Is er een verhoogd valrisico?"], ids["Verwijs naar de valpoli."], "Ja")])
+    with pytest.raises(ConsoleError) as retired:
+        console._fragments_and_spec(
+            "boom", tmp_path / "boom.json",
+            data=(json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"),
+            document_id="doc-boom", source_id="src-boom", title="Valrisico", family="valrisico",
+            class_="beslisboom")
+    assert retired.value.code == "decision_tree_model_route_retired"
+    assert requests == []
+    assert not hasattr(console, "_decision_tree_proposer")
 
 
 def test_f1_end_to_end_primary_authority_survives_restart(tmp_path: Path, *, production_console) -> None:
