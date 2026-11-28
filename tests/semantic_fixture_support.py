@@ -197,16 +197,21 @@ def materialised_fixture(text, *, proposed_type="recommendation", document_id="d
     return transform(spec, manifest, fragments), fragments
 
 
-def install_fixture_history(console, snapshot_id, rows):
+def install_fixture_history(console, snapshot_id, rows, *, predates_annotation=False):
     """Seed synthetic isolated history, never invoke a production mutation.
 
     Legacy/corruption fixtures deliberately model already persisted states.
     T11 storage commands must reject such in-place rewrites, so test setup writes
     the isolated fixture file directly and then refreshes its concurrency token.
+    ``predates_annotation`` models rows persisted before the annotation route
+    existed: only this fixture transaction passes the annotation write guard.
     """
     store = getattr(console, "workflow_document_store", None)
     if store is not None:
         with store._connect() as connection:
+            if predates_annotation:
+                # The annotation guard is a statement trigger; rows from before it existed skip it.
+                connection.execute("SET LOCAL session_replication_role = replica")
             connection.execute("DELETE FROM workflow.document_objects WHERE snapshot_id=%s", (snapshot_id,))
             for position, row in enumerate(rows):
                 connection.execute(
