@@ -23,6 +23,7 @@ from src.integrity_kernel import stable_hash, stamp_canonical_hashes
 from src.operations_console_v1 import ConsoleError
 from tests.semantic_fixture_support import install_fixture_history
 from tests.test_decision_graph_chain import _accounts, _console, _ingest_boom, command, complete_graph, ingest, policy
+from tests.decision_tree_test_support import confirmed_type
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,23 +32,24 @@ def _objects(console, sid):
     return [o for o in console.snapshot_objects(sid) if o["object_type"] != "document"]
 
 
-def test_pdf_and_export_trees_are_formed_by_the_sole_materialiser_and_record_the_route(tmp_path, *, production_console):
+def test_pdf_and_export_trees_are_formed_by_the_annotation_route_and_record_it(tmp_path, *, production_console):
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     pdf = ingest(console, accounts)["snapshot_id"]
     export = _ingest_boom(console, accounts, review_policy=policy(accounts), named_reviewers=[])["snapshot_id"]
-    for sid, model in ((pdf, "test-proposer"), (export, "test-proposer")):
-        envelope = console._envelope(sid)
+    for sid in (pdf, export):
+        envelope = console._tree_envelope(sid, envelope=console._envelope(sid))
         formation = envelope["decision_tree_formation"]
-        assert formation["route"] == "decision-tree-source-bound-v1" and formation["model"] == model
+        assert formation["route"] == "decision-tree-annotation-v1" and formation["model"] is None
         assert formation["actor"] == accounts["researcher"]["account_id"]
         assert "decision_unit_contract" not in envelope
         assert envelope["decision_graph"]["unresolved"][0] == "human_route_confirmation_required"
         for obj in _objects(console, sid):
             semantic = obj["metadata"]["semantic_passage"]
-            assert semantic["formation_mode"] == "decision-tree-source-bound-v1"
+            assert semantic["formation_mode"] == "decision-tree-annotation-v1"
             assert obj["object_id"].startswith(f'{envelope["document_id"]}-sem-')
             assert LEGACY_KEY not in obj["metadata"]
+            assert obj["metadata"]["human_annotation"]["annotation_id"]
     # Export-stated proposals survive as proposals for the reviewer to confirm.
     outcome = next(o for o in _objects(console, export) if o["content"]["clean_text"] == "Verwijs naar de valpoli.")
     question = next(o for o in _objects(console, export) if o["content"]["clean_text"] == "Is er een verhoogd valrisico?")
@@ -56,24 +58,32 @@ def test_pdf_and_export_trees_are_formed_by_the_sole_materialiser_and_record_the
         ("applies_if", question["object_id"], False)]
 
 
-def test_unbound_or_failing_proposer_blocks_without_objects_or_fallback(tmp_path, monkeypatch, *, production_console):
+def test_unannotated_tree_has_no_objects_and_a_quoted_unit_is_refused(tmp_path, *, production_console):
+    from uuid import uuid4
+    from src.vorming import human_annotation_v1 as annotation
+    from tests.decision_tree_test_support import annotation_entries
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
-    del console._decision_tree_proposer
-    sid = ingest(console, accounts)["snapshot_id"]
+    actor = accounts["researcher"]["account_id"]
+    sid = console.receive_source(actor_id=actor, filename="source.pdf", data=__import__(
+        "tests.test_decision_graph_chain", fromlist=["source_pdf"]).source_pdf(), content_type="application/pdf",
+        ingest_kind="new", title="Bron", version="1.0", date="2026-11-28", live_url="", class_="beslisboom",
+        family="test", named_reviewers=[], review_policy=policy(accounts))["snapshot_id"]
     envelope = console._envelope(sid)
-    assert envelope["processing_blocker"] == "pre_review_llm_decision_tree_proposer_unbound"
     assert console.snapshot_objects(sid) == [] and "decision_graph" not in envelope
-
-    def fabricated(frozen):
-        from tests.decision_tree_test_support import fragment_proposal
-        proposal, model = fragment_proposal(frozen)
-        proposal["units"][0]["quoted_text"] = "Verzonnen tekst."
-        return proposal, model
-    console._decision_tree_proposer = fabricated
-    sid = ingest(console, accounts)["snapshot_id"]
-    envelope = console._envelope(sid)
-    assert envelope["processing_blocker"] == "pre_review_llm_proposal_rejected"
+    with pytest.raises(ConsoleError, match="decision_tree_annotation_required"):
+        console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id="model",
+                                         expected_revision=console.objects_revision(sid))
+    scope = {"actor_id": actor, "snapshot_id": sid}
+    view = annotation.prepare(console, **scope, expected_revision=console.objects_revision(sid))
+    row, fragments = annotation._read_set(console, sid)
+    entries = annotation_entries(fragments, row["extraction"]["tree_source"])
+    # Only the server reads the literal text from the frozen source.
+    entries["units"][0]["quoted_text"] = "Verzonnen tekst."
+    with pytest.raises(Exception, match="decision_annotation_unit_invalid"):
+        annotation.save(console, **scope, annotation_id=str(uuid4()), command_id=str(uuid4()), expected_revision=0,
+                        expected_generation=view["generation"], expected_objects_revision=console.objects_revision(sid),
+                        extraction_hash=view["extraction_hash"], normalization=view["normalization"], selection=entries)
     assert console.snapshot_objects(sid) == []
 
 
@@ -94,7 +104,7 @@ def test_released_route_graph_is_read_whole_and_tampering_is_rejected(tmp_path, 
     console.update_decision_graph(**command(console, accounts, sid, "graph", graph=complete_graph(console, sid)))
     for obj in _objects(console, sid):
         console.review_object(actor_id=accounts["researcher"]["account_id"], snapshot_id=sid,
-                              object_id=obj["object_id"], decision="approve", confirmed_object_type="node", assessment=affirmative_assessment(), evidence_not_applicable=True)
+                              object_id=obj["object_id"], decision="approve", **confirmed_type(obj), assessment=affirmative_assessment(), evidence_not_applicable=True)
     console.update_decision_graph(**command(console, accounts, sid, "graph-2", graph=complete_graph(console, sid)))
     console.confirm_decision_graph(**command(console, accounts, sid, "confirm"))
     result = console.publish(actor_id=accounts["publisher"]["account_id"], snapshot_id=sid)
@@ -151,7 +161,7 @@ def _legacy_fixture(console, sid):
                        "fragment_text_hash": stable_hash(text), "source_fragment_hash": fragment["fragment_hash"],
                        "text_sha256": stable_hash(text), "locator": deepcopy(fragment["source_locator"])}]}
         stamp_canonical_hashes(row)
-    install_fixture_history(console, sid, rows)
+    install_fixture_history(console, sid, rows, predates_annotation=True)
     legacy = deepcopy(envelope)
     for key in ("decision_tree_formation", "decision_tree_construction"):
         legacy.pop(key)
@@ -178,12 +188,14 @@ def test_retired_route_work_stays_readable_but_is_never_re_formed(tmp_path, monk
         assert unit_issues(obj) in ([], ["decision_unit_incomplete"])
     target = _objects(console, sid)[0]
     before = deepcopy(console.snapshot_objects(sid))
-    with pytest.raises(ConsoleError, match="decision_unit_legacy_revision_retired"):
+    # Neither the annotation that now owns this source nor the retired unit contract
+    # lets a passage edit re-form the unit.
+    with pytest.raises(ConsoleError, match="annotation_source_owned|decision_unit_legacy_revision_retired"):
         console.correct_object(actor_id=accounts["researcher"]["account_id"], snapshot_id=sid,
                                object_id=target["object_id"], expected_revision=console.objects_revision(sid),
                                patch={"reason": "Bron", "operations": [
                                    {"op": "set", "path": "content.clean_text", "value": "Bespreek"}]})
-    with pytest.raises(ConsoleError, match="decision_tree_legacy_route_retired"):
+    with pytest.raises(ConsoleError, match="decision_tree_annotation_required|decision_tree_model_route_retired"):
         console.reextract_unpublished(actor_id=accounts["researcher"]["account_id"], snapshot_id=sid)
     assert console.snapshot_objects(sid) == before
 

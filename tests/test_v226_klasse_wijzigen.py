@@ -184,7 +184,8 @@ def test_cross_model_direct_change_blocked_keeps_prior_objects(tmp_path: Path, *
             snapshot_id=richtlijn["snapshot_id"],
             new_class="beslisboom",
         )
-    with pytest.raises(ConsoleError, match="knowledge_class_change_requires_successor"):
+    # A formed tree carries its route graph, which names the same successor duty.
+    with pytest.raises(ConsoleError, match="decision_graph_class_change_requires_successor|knowledge_class_change_requires_successor"):
         console.promote_class(
             actor_id=accounts["reviewer"]["account_id"],
             snapshot_id=boom["snapshot_id"],

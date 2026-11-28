@@ -607,7 +607,10 @@ def test_boom_path_stays_v225_and_is_not_a_richtlijn_admission_gate(tmp_path: Pa
     types = {obj.get("proposed_object_type") or obj.get("object_type") for obj in objects}
     assert types <= set(CLOSED_BOOM_TYPES) | {"unclassified", "document"}
     for obj in objects:
-        assert admission_of(obj).get("gate_result") in {None, "", GATE_ALLOWED} or not admission_of(obj)
+        # Until review binds the annotated routes, only the tree's own route gate holds a unit back.
+        admission = admission_of(obj)
+        assert (admission.get("gate_result") in {None, "", GATE_ALLOWED} or not admission
+                or admission.get("admission_version") == "decision-tree-construction-v1")
         register = passage_register_of(obj)
         if register:
             assert register.get("status") in PASSAGE_REGISTER_STATUSES

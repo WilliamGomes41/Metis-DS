@@ -109,34 +109,20 @@ def test_native_policy_publication_race_never_publishes_stale_review(tmp_path, *
 
 
 def test_native_late_extraction_cannot_replace_new_policy(tmp_path, monkeypatch, *, complete_postgres):
-    from threading import Event
+    """A formed tree is never re-extracted, so no late extraction can overwrite a new policy."""
     state, _, _ = native_state(tmp_path, config=complete_postgres)
     setup = state("setup")
     accounts = _accounts(setup)
     sid = ingest(setup, accounts)["snapshot_id"]
     worker, editor = state("worker"), state("editor")
-    started, proceed = Event(), Event()
-    original = worker._fragments_and_spec
-    def delayed(*args, **kwargs):
-        started.set()
-        assert proceed.wait(timeout=5)
-        return original(*args, **kwargs)
-    monkeypatch.setattr(worker, "_fragments_and_spec", delayed)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(worker.reextract_unpublished,
-            actor_id=accounts["researcher"]["account_id"], snapshot_id=sid)
-        assert started.wait(timeout=5)
-        p = policy(accounts, "required")
-        p["revision"] = 2
-        try:
-            change(editor, accounts, sid, "add_required", accounts["reviewer"]["account_id"])
-            p = deepcopy(editor._envelope(sid)["review_policy"])
-            expected = deepcopy(editor.snapshot_objects(sid))
-        finally:
-            proceed.set()
-        with pytest.raises(ConsoleError) as failure:
-            future.result(timeout=10)
-        assert failure.value.code == "snapshot_object_write_conflict"
+    def forbidden(*args, **kwargs):
+        raise AssertionError("a formed tree must not be re-extracted")
+    monkeypatch.setattr(worker, "_fragments_and_spec", forbidden)
+    with pytest.raises(ConsoleError, match="decision_tree_annotation_required"):
+        worker.reextract_unpublished(actor_id=accounts["researcher"]["account_id"], snapshot_id=sid)
+    change(editor, accounts, sid, "add_required", accounts["reviewer"]["account_id"])
+    p = deepcopy(editor._envelope(sid)["review_policy"])
+    expected = deepcopy(editor.snapshot_objects(sid))
     restarted = state("verify")
     assert restarted._envelope(sid)["review_policy"] == p
     assert restarted.snapshot_objects(sid) == expected

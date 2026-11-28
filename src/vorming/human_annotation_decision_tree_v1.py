@@ -40,6 +40,19 @@ def proposal_from_entries(entries, *, fragments, inventory):
 ROUTE = "decision-tree-annotation-v1"
 
 
+RETIRED = "decision_tree_model_route_retired"
+
+
+def require_annotation_command(envelope):
+    """A source registered for human annotation cannot reserve a model job."""
+    if (envelope.get("received_source") or {}).get("formation_route") == ROUTE:
+        from src.operations_console_v1 import ConsoleError
+        raise ConsoleError("decision_tree_annotation_required")
+    if envelope.get("class") == "beslisboom":
+        from src.operations_console_v1 import ConsoleError
+        raise ConsoleError(RETIRED)
+
+
 def empty_entries():
     return {"contract": INPUT_CONTRACT, "units": [], "connections": [],
             "context_bindings": [], "result_bundles": [], "unresolved": []}
@@ -133,6 +146,9 @@ def build_graph(seal, entries, fragments):
             for i in range(len(source["branches"])) if f"/branches/{i}" not in valid)
         route._export_enrichment(construction, fragments, context["document_id"])
     objects = transform_generic(construction["spec"], canonical_source_manifest(context), fragments)
+    from src.review.beslisboom_path_v1 import stamp_boom_flags
+    # Export-stated score lists, risk fields and no-action outcomes keep their review duty.
+    stamp_boom_flags(objects, fragments)
     objects = apply_admission_gate(objects, klasse=context["class"], fragments=fragments,
                                    document_version=context["version"], source_hash=context["sha256"])
     if context.get("review_policy"):

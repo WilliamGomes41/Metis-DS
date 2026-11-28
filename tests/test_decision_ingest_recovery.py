@@ -29,9 +29,12 @@ def test_timeout_after_source_storage_then_retry_and_restart(tmp_path, monkeypat
                   review_policy=policy(accounts), command_id="recover-upload")
     def fail(*args, **kwargs):
         raise TimeoutError("simulated_processing_timeout_after_blob")
-    monkeypatch.setattr(console, "_fragments_and_spec", fail)
-    with pytest.raises(TimeoutError):
-        _ingest_boom(console, accounts, **kwargs)
+    import src.vorming.human_annotation_decision_tree_v1 as tree
+    with monkeypatch.context() as patch:
+        # The build from the saved annotation times out after the bytes are stored.
+        patch.setattr(tree, "build_graph", fail)
+        with pytest.raises(TimeoutError):
+            _ingest_boom(console, accounts, **kwargs)
     assert len(source.blobs) == 1
     assert next(iter(source.blobs.values())) == data
     restarted = state()

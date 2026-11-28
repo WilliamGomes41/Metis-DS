@@ -113,20 +113,33 @@ def test_preparation_context_distinguishes_concurrent_lock_owner(tmp_path, *, pr
         assert _preparation_context(console) == (False, True, False)
 
 
+def _wait_until(check, *, timeout=10):
+    from time import monotonic, sleep
+    deadline = monotonic() + timeout
+    while not check():
+        assert monotonic() < deadline, "A04_BACKGROUND_WORK_NOT_FINISHED"
+        sleep(.05)
+
+
 def _scenario(runtime, monkeypatch, boundary, *, block_eventloop=False):
-    console, app, author, other, parent, native, microsoft, inference_boundary = runtime
+    """Background work of a decision tree: preparing its source, then building it from the annotation."""
+    from src.operations_console_v1 import ConsoleError
+    from src.vorming import human_annotation_v1 as annotation
+    from tests.decision_tree_test_support import save_tree_annotation
+    from tests.test_formation_repair_workplace import form_data
+    console, app, author, other, parent, native, microsoft, _ = runtime
     parent_envelope = deepcopy(console._envelope(parent))
     parent_objects = deepcopy(console.snapshot_objects(parent))
     parent_bindings = deepcopy(console.object_review_bindings(parent))
     entered, release = Event(), Event()
-    observations, provider_calls, extraction_calls = [], [], []
+    observations, build_calls, extraction_calls = [], [], []
 
     def pause():
         observations.append(_preparation_context(console))
         entered.set()
         assert release.wait(15), "A04_PAUSE_NOT_RELEASED"
 
-    # Pause inside extraction of the stored decision tree.
+    # Pause inside extraction of the stored decision tree, or inside its build.
     import src.review.beslisboom_path_v1 as kernel
     original_extract = kernel.extract_boom_fragments
     def extract(*args, **kwargs):
@@ -135,20 +148,27 @@ def _scenario(runtime, monkeypatch, boundary, *, block_eventloop=False):
             pause()
         return original_extract(*args, **kwargs)
     monkeypatch.setattr(kernel, "extract_boom_fragments", extract)
-
-    original_inference = inference_boundary["call"]
-    def inference(*args):
-        provider_calls.append(1)
-        if boundary == "provider":
+    import src.vorming.human_annotation_decision_tree_v1 as tree
+    original_build = tree.build_graph
+    def build_graph(*args, **kwargs):
+        build_calls.append(1)
+        if boundary == "builder":
             pause()
-        return original_inference(*args)
-    inference_boundary["call"] = inference
+        return original_build(*args, **kwargs)
+    monkeypatch.setattr(tree, "build_graph", build_graph)
 
     if block_eventloop:
         from src.vorming.source_processing_dispatch_v1 import SourceProcessingDispatcher
         async def synchronous_delivery(dispatcher, sid, attempt):
             dispatcher._execute(sid, attempt)
         monkeypatch.setattr(SourceProcessingDispatcher, "_deliver", synchronous_delivery)
+
+    def prepared(sid):
+        try:
+            annotation._read_set(console, sid)
+            return True
+        except ConsoleError:
+            return False
 
     with TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN},
                     raise_server_exceptions=False) as client, ThreadPoolExecutor(4) as pool:
@@ -172,16 +192,24 @@ def _scenario(runtime, monkeypatch, boundary, *, block_eventloop=False):
             receipt = client.post("/review/successor", data=command, follow_redirects=False)
             assert receipt.status_code == 303, receipt.text
             child = receipt.headers["location"].split("document=")[1]
-            assert not entered.is_set() and not extraction_calls and not provider_calls
+            assert not entered.is_set() and not build_calls
             assert console.snapshot_objects(child) == []
             assert console._envelope(child).get("processing_attempts", []) == []
             assert client.post("/review/successor", data=command,
                                follow_redirects=False).headers["location"] == receipt.headers["location"]
             assert len(console.list_envelopes()) == 2
-            revision = console.objects_revision(child)
-            start_command = {"document": child, "command_id": "start", "expected_revision": revision}
-            start_future = pool.submit(client.post, "/source-selection/start", data=start_command,
-                                       follow_redirects=False)
+            extracted = len(extraction_calls)
+            source_command = {"document": child, "command_id": "open-source",
+                              "expected_revision": console.objects_revision(child)}
+            opened = pool.submit(client.post, "/annotations/source", data=source_command, follow_redirects=False)
+            if boundary == "builder":
+                assert opened.result(timeout=5).status_code == 303
+                _wait_until(lambda: prepared(child))
+                save_tree_annotation(console, author, child)
+                page = client.get("/annotations", params={"document": child})
+                assert page.status_code == 200, page.text
+                building = pool.submit(client.post, "/annotations/finalize",
+                                       data=form_data(page, "/annotations/finalize"), follow_redirects=False)
             assert entered.wait(5), "A04_REAL_BOUNDARY_NOT_REACHED"
 
             def available(http, method, path, **kwargs):
@@ -190,12 +218,12 @@ def _scenario(runtime, monkeypatch, boundary, *, block_eventloop=False):
                     response = future.result(timeout=2)
                 except TimeoutError:
                     raise AssertionError("A04_HTTP_BLOCKED:" + path) from None
-                assert not release.is_set(), "response arrived after extraction/provider release"
+                assert not release.is_set(), "response arrived after extraction/build release"
                 return response
 
             assert available(client, "get", "/health").status_code == 200
-            assert start_future.result(timeout=2).status_code == 303
-            assert extraction_calls and (provider_calls if boundary == "provider" else not provider_calls)
+            started = opened if boundary == "extractor" else building
+            assert started.result(timeout=2).status_code == 303
             if native:
                 # Read-only polling must preserve BOTH persisted session deadlines.
                 before = [_session_row(console, token) for token in (token_a, token_b)]
@@ -220,12 +248,11 @@ def _scenario(runtime, monkeypatch, boundary, *, block_eventloop=False):
             assert console.snapshot_objects(independent) == []
             assert console._envelope(independent).get("processing_attempts", []) == []
             assert console._verified_source_bytes(console._envelope(independent))[1]
-
-            assert available(client, "post", "/source-selection/start", data=start_command,
-                             follow_redirects=False).status_code == 303
-            assert len(console._envelope(child)["processing_attempts"]) == 1
-            assert len(extraction_calls) == 1
-            assert len(provider_calls) == (1 if boundary == "provider" else 0)
+            # Repeating the same command while the work runs adds no second attempt.
+            attempts = len(console._envelope(child)["processing_attempts"])
+            assert available(client, "post", "/annotations/source", data=source_command,
+                             follow_redirects=False).status_code in (303, 409)
+            assert len(console._envelope(child)["processing_attempts"]) == attempts
 
             if native:
                 # Expire the accepting browser, then revoke the other browser.
@@ -237,7 +264,7 @@ def _scenario(runtime, monkeypatch, boundary, *, block_eventloop=False):
                 expired = _session_row(console, token_a)
                 assert available(client, "get", "/session/status").status_code == 401
                 assert available(client, "post", "/session/renew").status_code == 401
-                assert available(client, "post", "/source-selection/start", data={**start_command,
+                assert available(client, "post", "/annotations/source", data={**source_command,
                     "command_id": "expired-command"}, follow_redirects=False).status_code == 401
                 assert _session_row(console, token_a) == expired
                 console.workflow_identity_store.revoke_session(token_b)
@@ -246,29 +273,36 @@ def _scenario(runtime, monkeypatch, boundary, *, block_eventloop=False):
                 assert available(second, "post", "/session/renew").status_code == 401
                 assert available(second, "get", "/ingest", follow_redirects=False).status_code == 303
                 assert _session_row(console, token_b) == revoked
-                assert len(console._envelope(child)["processing_attempts"]) == 1
+                assert len(console._envelope(child)["processing_attempts"]) == attempts
             assert observations == [(False, False, False)]
         finally:
             # Runs on the test thread even when the ASGI eventloop is blocked.
             release.set()
             drain(client, app)
             second.close()
+        if boundary == "extractor":
+            _wait_until(lambda: prepared(child))
+            save_tree_annotation(console, author, child)
+            assert len(extraction_calls) == extracted + 1
+    if boundary == "builder":
+        _wait_until(lambda: console._envelope(child)["processing_attempts"][-1]["state"] != "running")
 
     assert console._envelope(parent) == parent_envelope
     assert console.snapshot_objects(parent) == parent_objects
     assert console.object_review_bindings(parent) == parent_bindings
-    assert console._envelope(child)["processing_attempts"][-1]["state"] == "succeeded"
-    assert len(console._envelope(child)["processing_attempts"]) == 1
-    assert console.snapshot_objects(child)
-    assert len(provider_calls) == 1 and len(extraction_calls) == 1
+    if boundary == "builder":
+        assert console._envelope(child)["processing_attempts"][-1]["state"] == "succeeded"
+        assert console.snapshot_objects(child)
+        # The seal is materialised, verified and activated: three reads of one build.
+        assert len(build_calls) == 3
 
 
-@pytest.mark.parametrize("boundary", ["extractor", "provider"])
+@pytest.mark.parametrize("boundary", ["extractor", "builder"])
 def test_successor_http_available_with_independent_session(runtime, monkeypatch, boundary):
     _scenario(runtime, monkeypatch, boundary)
 
 
-@pytest.mark.parametrize("boundary", ["extractor", "provider"])
+@pytest.mark.parametrize("boundary", ["extractor", "builder"])
 @pytest.mark.parametrize("runtime", ["local"], indirect=True)
 def test_probe_rejects_eventloop_execution(runtime, monkeypatch, boundary):
     # Controlled mutation confined to a disposable test fixture. The SAME HTTP

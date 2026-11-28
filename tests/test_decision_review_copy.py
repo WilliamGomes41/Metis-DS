@@ -51,10 +51,12 @@ def test_decision_review_moves_type_explanations_to_help_without_mutating_eviden
     assert graph.status_code == 200
     assert 'name="node_mode"' not in graph.text
     graph = client.get(f"/source-selection?document={sid}&task=graph")
-    assert "Verbinding 1" in graph.text and "Soort verbinding" in graph.text
+    # Routes of an annotated tree are corrected in the annotation, then recorded here.
+    assert "Annotatie bekijken of aanpassen" in graph.text
+    assert "Geannoteerde routes vastleggen" in graph.text
+    assert "Verbinding 1" not in graph.text and "Verbindingen opslaan" not in graph.text
     assert "Een route bestaat uit opeenvolgende stappen" not in graph.text
     assert 'href="/help/review"' in graph.text
-    assert "Verbindingen opslaan" in graph.text
     assert console.snapshot_objects(sid) == before
     assert console._envelope(sid) == envelope
 
@@ -102,46 +104,56 @@ def test_passage_type_repair_reopens_the_exact_passage(tmp_path, production_app,
 
 
 def test_structural_heading_never_receives_a_route_type(tmp_path, production_app, production_console):
-    """A heading in a decision tree keeps its structural type; no form and no command (#1180)."""
-    from tests.semantic_fixture_support import install_fixture_history
+    """A structural row in a decision tree keeps its type; no form and no command (#1180).
+
+    Annotation has no heading role, so the document row is the structural row a tree has.
+    """
+    from src.vorming.decision_tree_proposal_v1 import ROLES
     from tests.test_decision_graph_chain import ingest
 
+    assert "heading" not in ROLES
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     sid = ingest(console, accounts)["snapshot_id"]
-    rows = console._load_objects(sid)
-    heading = next(row for row in rows if row["object_type"] != "document")
-    heading.update(object_type="heading", proposed_object_type="heading")
-    install_fixture_history(console, sid, rows)
+    structural = next(row for row in console.snapshot_objects(sid) if row["object_type"] == "document")
     client = TestClient(production_app(console), base_url="https://testserver")
     client.post("/login", data={"username": "researcher.anne", "password": "anne-secret"})
     url = "/review/decision-graph"
     view = client.get(url, params={"document": sid})
     assert view.status_code == 200
-    assert f'id="passage-{heading["object_id"]}"' not in view.text
-    before = deepcopy(console._current_object(sid, heading["object_id"]))
+    assert f'id="passage-{structural["object_id"]}"' not in view.text
+    before = deepcopy(console._current_object(sid, structural["object_id"]))
     revision = console.objects_revision(sid)
     for passage_type in ("node", "path", "outcome"):
-        response = client.post(url, data={"document": sid, "expected_revision": revision, "object_id": heading["object_id"],
+        response = client.post(url, data={"document": sid, "expected_revision": revision, "object_id": structural["object_id"],
                                           "action": "classification", "confirmed_object_type": passage_type,
                                           "reason": "Kop als route opslaan."})
         assert response.status_code == 400
     assert console.objects_revision(sid) == revision
-    assert console._current_object(sid, heading["object_id"]) == before
+    assert console._current_object(sid, structural["object_id"]) == before
 
 
 def test_graph_context_passage_never_receives_a_route_type(tmp_path, production_app, production_console):
     """A context-only graph node supports routes; it gets no form and no type command (#1180)."""
     from tests.test_decision_graph_chain import command, complete_graph, ingest
 
+    from tests.decision_tree_test_support import annotation_entries
     console = _console(tmp_path, production_console=production_console)
+
+    def with_context(fragments, tree):
+        # Two passages: one terminal route passage and one context-only passage.
+        entries = annotation_entries(fragments, tree)
+        entries["connections"] = []
+        entries["units"][0]["role"] = "outcome"
+        entries["units"][1].update(role="context")
+        entries["context_bindings"] = [{"ref": "k1", "context": "u2", "applies_to": ["u1"]}]
+        return entries
+    console._test_annotation_entries = with_context
     accounts = _accounts(console)
     sid = ingest(console, accounts)["snapshot_id"]
     graph = complete_graph(console, sid)
-    # Fixture has two passages: one terminal route passage and one context-only passage.
-    graph["nodes"][0]["mode"], graph["edges"] = "terminal", []
     context = graph["nodes"][-1]
-    context["mode"] = "context"
+    assert (graph["nodes"][0]["mode"], context["mode"]) == ("terminal", "context")
     console.update_decision_graph(**command(console, accounts, sid, "context", graph=graph))
     client = TestClient(production_app(console), base_url="https://testserver")
     client.post("/login", data={"username": "researcher.anne", "password": "anne-secret"})
@@ -163,4 +175,6 @@ def test_graph_context_passage_never_receives_a_route_type(tmp_path, production_
     card = client.get("/review", params={"document": sid, "object": context["object_id"]})
     route = client.get("/review", params={"document": sid, "object": graph["nodes"][0]["object_id"]})
     assert card.status_code == route.status_code == 200
-    assert link not in card.text and link in route.text
+    # An annotated passage is corrected in its annotation card, never by a route-type form.
+    assert link not in card.text and link not in route.text
+    assert "Aanpassen in de kaart" in route.text

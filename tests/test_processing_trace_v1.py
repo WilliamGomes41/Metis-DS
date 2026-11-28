@@ -21,6 +21,7 @@ from tests.complete_workflow_support import complete_postgres as workflow_postgr
 def test_http_origin_survives_restart_duplicate_and_read_only_export(console, tmp_path, monkeypatch, *, production_app):
     actor, reviewer = accounts(console)
     bind(console, provider)
+    # The HTTP command that starts background work is preparing the source for annotation.
     sid = receive_tree(console, actor, reviewer, 'trace')
     other_sid = receive(console, actor, reviewer, 'trace-other')
     monkeypatch.setattr(SourceProcessingDispatcher, 'notify', lambda *args: False)
@@ -29,12 +30,12 @@ def test_http_origin_survives_restart_duplicate_and_read_only_export(console, tm
         login(client)
         data = {'document': sid, 'command_id': 'private-command',
                 'expected_revision': console.objects_revision(sid)}
-        response = client.post('/source-selection/start', data=data, follow_redirects=False)
+        response = client.post('/annotations/source', data=data, follow_redirects=False)
         assert response.status_code == 303
         request_id = response.headers['x-metis-request-id']
         attempt = deepcopy(console._envelope(sid)['processing_attempts'][-1])
         assert attempt['diagnostic']['origin_request_id'] == request_id
-        duplicate = client.post('/source-selection/start', data=data, follow_redirects=False)
+        duplicate = client.post('/annotations/source', data=data, follow_redirects=False)
         assert duplicate.headers['x-metis-request-id'] != request_id
         assert console._envelope(sid)['processing_attempts'] == [attempt]
         before = deepcopy(console._envelope(sid))
@@ -435,23 +436,24 @@ def test_background_phases_do_not_reopen_finished_http_evidence(console, monkeyp
     from threading import Event
     from src.request_diagnostics_v1 import _LOGGER
     from tests.test_availability_repair import drain
+    from src.vorming import human_annotation_v1 as annotations
     actor, reviewer = accounts(console)
     sid = receive_tree(console, actor, reviewer, 'background')
     entered, release = Event(), Event()
     inherited_metrics = []
-    original = console._fragments_and_spec
+    original = annotations.source_record
     def blocked(*args, **kwargs):
         from src.console_performance_v1 import _CURRENT as performance_current
         inherited_metrics.append(performance_current.get())
         entered.set(); assert release.wait(10)
         return original(*args, **kwargs)
-    monkeypatch.setattr(console, "_fragments_and_spec", blocked)
+    monkeypatch.setattr(annotations, "source_record", blocked)
     events = []
     monkeypatch.setattr(_LOGGER, 'info', lambda fmt, msg: events.append(json.loads(msg)))
     app = production_app(console)
     with TestClient(app, base_url='https://testserver') as client:
         login(client)
-        response = client.post('/source-selection/start', data={'document':sid,
+        response = client.post('/annotations/source', data={'document':sid,
             'command_id':'separate-http-work', 'expected_revision':console.objects_revision(sid)}, follow_redirects=False)
         rid = response.headers['x-metis-request-id']
         try:

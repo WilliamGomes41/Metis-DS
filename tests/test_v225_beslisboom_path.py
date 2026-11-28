@@ -116,6 +116,13 @@ def _boom_freeze_bytes() -> bytes:
                 "applies_if": ["node-vraag"],
             }
         ],
+        # The branches a reviewer annotates: one route through every item.
+        "branches": [
+            {"from": "path-screening", "to": "node-vraag"},
+            {"from": "node-vraag", "to": "out-verwijs", "label": "Ja"},
+            {"from": "node-vraag", "to": "node-score", "label": "Nee"},
+            {"from": "node-score", "to": "out-verwijs"},
+        ],
     }
     return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
@@ -136,6 +143,18 @@ def _ingest_boom(console: OperationsConsole, accounts: dict[str, dict], **overri
         "named_reviewers": [accounts["reviewer"]["account_id"]],
     }
     kwargs.update(overrides)
+    if kwargs.get("review_policy") is None:
+        # Annotation formation needs the explicit review policy upload records.
+        # The named reviewer stays the one who reviews, now as primary.
+        from tests.test_explicit_review_policy import policy
+        chosen = policy(accounts)
+        if kwargs["named_reviewers"]:
+            chosen["primary"] = kwargs["named_reviewers"][0]
+        kwargs.update(named_reviewers=[], review_policy=chosen)
+        receipt = console.ingest(**kwargs)
+        from tests.decision_tree_test_support import bind_annotated_routes
+        bind_annotated_routes(console, receipt["snapshot_id"])
+        return receipt
     return console.ingest(**kwargs)
 
 
@@ -387,32 +406,22 @@ def test_outcome_must_bind_applies_if_and_rejects_fused_empty_multibullet() -> N
 def test_console_rejects_invalid_outcomes_on_review(tmp_path: Path, *, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
-    receipt = _ingest_boom(console, accounts)
-    objects = console.snapshot_objects(receipt["snapshot_id"])
+    # The condition is fused into the outcome in the source itself: stored rows stay immutable.
+    payload = json.loads(_boom_freeze_bytes())
+    payload["outcomes"][0].update(text="Indien score hoog is, verwijs naar de valpoli.", applies_if=[])
+    receipt = _ingest_boom(console, accounts, data=json.dumps(payload).encode("utf-8"))
     outcome = next(
         row
-        for row in objects
+        for row in console.snapshot_objects(receipt["snapshot_id"])
         if (row.get("proposed_object_type") or row.get("object_type")) == "outcome"
     )
-    fused = dict(outcome)
-    fused["content"] = {
-        **(outcome.get("content") or {}),
-        "clean_text": "Indien score hoog is, verwijs naar de valpoli.",
-    }
-    fused["confirmed_relations"] = []
-    fused["relations"] = []
-    console._save_objects(
-        receipt["snapshot_id"],
-        [fused if row["object_id"] == outcome["object_id"] else row for row in objects],
-    )
-    with pytest.raises(ConsoleError, match="condition_fused_into_outcome|outcome_review_failed"):
-        console.review_object(
-            actor_id=accounts["reviewer"]["account_id"],
-            snapshot_id=receipt["snapshot_id"],
-            object_id=outcome["object_id"],
-            decision="approve",
-            confirmed_object_type="outcome",
-        )
+    # A routed outcome takes its condition from the route, checked at publication;
+    # the text check still guards an outcome without a graph.
+    assert outcome["metadata"]["decision_graph_contract"] == "source-decision-graph-v1"
+    assert "condition_fused_into_outcome" not in outcome_review_errors(outcome)
+    unrouted = {**outcome, "metadata": {k: v for k, v in outcome["metadata"].items()
+                                        if k != "decision_graph_contract"}}
+    assert "condition_fused_into_outcome" in outcome_review_errors(unrouted)
 
 
 def test_doen_overweeg_niet_doen_geen_actie_and_four_eyes() -> None:
@@ -485,6 +494,7 @@ def test_console_stamps_actionable_outcome_and_maps_geen_actie(tmp_path: Path, *
                 "applies_if": ["n"],
             }
         ],
+        "branches": [{"from": "p", "to": "n"}, {"from": "n", "to": "o"}],
     }
     second = _ingest_boom(
         console,
@@ -769,15 +779,16 @@ def test_approve_does_not_auto_confirm_proposed_applies_if(tmp_path: Path, *, pr
         for rel in outcome.get("relations") or []
     )
     assert not (outcome.get("confirmed_relations") or [])
-    with pytest.raises(ConsoleError, match="outcome_relation_unconfirmed|outcome_review_failed"):
-        console.review_object(
-            actor_id=accounts["reviewer"]["account_id"],
-            snapshot_id=receipt["snapshot_id"],
-            object_id=outcome["object_id"],
-            decision="approve",
-            confirmed_object_type="outcome",
-            assessment=affirmative_assessment(), evidence_not_applicable=True,
-        )
+    # The route carries the condition; approving the outcome binds no proposed relation.
+    console.review_object(
+        actor_id=accounts["reviewer"]["account_id"],
+        snapshot_id=receipt["snapshot_id"],
+        object_id=outcome["object_id"],
+        decision="approve",
+        confirmed_object_type="outcome",
+        recommendation_strength="doen",
+        assessment=affirmative_assessment(), evidence_not_applicable=True,
+    )
     stored = next(
         obj
         for obj in console.snapshot_objects(receipt["snapshot_id"])
@@ -902,15 +913,7 @@ def test_actionable_outcome_approve_requires_strength(tmp_path: Path, *, product
         and obj.get("content", {}).get("clean_text", "").startswith("Verwijs")
     )
     _confirm_applies_if(console, accounts, receipt["snapshot_id"], outcome)
-    current = console.snapshot_objects(receipt["snapshot_id"])
-    cleared = []
-    for row in current:
-        if row["object_id"] == outcome["object_id"]:
-            row = dict(row)
-            row["proposed_recommendation_strength"] = None
-            row["confirmed_recommendation_strength"] = None
-        cleared.append(row)
-    console._save_objects(receipt["snapshot_id"], cleared)
+    assert not outcome.get("confirmed_recommendation_strength")
     with pytest.raises(ConsoleError, match="outcome_strength_required|outcome_review_failed"):
         console.review_object(
             actor_id=accounts["reviewer"]["account_id"],

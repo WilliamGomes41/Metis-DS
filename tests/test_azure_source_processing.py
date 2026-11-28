@@ -73,7 +73,8 @@ def test_restart_recovers_pending_sql_command_after_http_wake_failure_without_fi
         def lost_wake(*args):
             raise RuntimeError("request_lost_after_durable_reservation")
         patch.setattr(SourceProcessingDispatcher, "notify", lost_wake)
-        response = client.post("/source-selection/start", data={"document": sid, "command_id": "start",
+        # The tree's background command is preparing its source for annotation.
+        response = client.post("/annotations/source", data={"document": sid, "command_id": "start",
             "expected_revision": first.objects_revision(sid)}, follow_redirects=False)
         assert response.status_code == 500
     attempt = first._envelope(sid)["processing_attempts"][-1]
@@ -89,7 +90,8 @@ def test_restart_recovers_pending_sql_command_after_http_wake_failure_without_fi
     with TestClient(app, base_url="https://console.example.test", headers={"Origin": "https://console.example.test"}) as client:
         drain(client, app)
         login(client)
-        assert "Status: voltooid" in client.get("/source-selection", params={"document": sid}).text
+        prepared = client.get("/source-selection", params={"document": sid})
+        assert prepared.status_code == 200 and prepared.url.path == "/annotations"
     final = production_console(root=tmp_path / "third", processing_binder=bind_fixture_selections, azure=True, immutable_source_store=blob)
     assert final._envelope(sid)["processing_attempts"][-1]["command_id"] == "start"
     assert final._envelope(sid)["processing_attempts"][-1]["dispatch"]["state"] == "claimed"

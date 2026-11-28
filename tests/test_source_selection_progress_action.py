@@ -21,8 +21,8 @@ def test_progress_link_only_for_running_documents_that_are_not_selected(tmp_path
         sid = console.receive_source(actor_id=author, filename='boom.json', data=_boom_freeze_bytes(),
             content_type='application/json', ingest_kind='new', title=title, version='1.0', date='2026-10-05',
             live_url='', class_='beslisboom', family=title, named_reviewers=[reviewer])['snapshot_id']
-        console.reserve_source_selection(actor_id=author, snapshot_id=sid, command_id=title,
-                                         expected_revision=console.objects_revision(sid))
+        from tests.decision_graph_native_support import reserve_tree_source
+        reserve_tree_source(console, author, sid, title)
         documents.append(sid)
     first, second = documents
     real = ui.projection

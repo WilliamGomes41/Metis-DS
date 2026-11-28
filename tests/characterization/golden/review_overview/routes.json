@@ -599,6 +599,12 @@
       ]
     ],
     [
+      "/source-selection/annotation-successor",
+      [
+        "POST"
+      ]
+    ],
+    [
       "/source-selection/progress",
       [
         "GET"

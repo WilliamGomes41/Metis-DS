@@ -450,9 +450,13 @@ def test_unverified_page_failure_is_durable_and_visible_without_partial_activati
 
 
 def test_decision_tree_pdf_route_keeps_unverified_page_numbers_on_the_semantic_binding(tmp_path, monkeypatch, *, production_console):
+    """Preparing a PDF tree for annotation records the unverified pages; no model is called."""
     import src.vorming.decision_graph_v1 as decision_graph
-    from src.operations_console_v1 import OperationsConsole, ConsoleError
+    from src.operations_console_v1 import ConsoleError
+    from src.vorming import human_annotation_source_v1 as source
     from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
+    from src.vorming.worker_handover_v1 import native_attempt
+    from tests.test_decision_graph_chain import _accounts, policy, source_pdf
     def unverified(*args, **kwargs):
         error = DoclingError("docling_page_text_unverified")
         error.pages = [3]
@@ -460,12 +464,20 @@ def test_decision_tree_pdf_route_keeps_unverified_page_numbers_on_the_semantic_b
     monkeypatch.setattr(decision_graph, "pdf_fragments", unverified)
     console = production_console(processing_binder=lambda console: None, root=tmp_path, source_store=tmp_path / "sources", runtime=tmp_path / "runtime")
     bind_pre_review_semantic_processing(console, environ={"METIS_LLM_API_KEY": "k", "METIS_LLM_MODEL": "m"},
-                                        post_json=lambda *a: pytest.fail("no model call before extraction"))
+                                        post_json=lambda *a: pytest.fail("no model call for a decision tree"))
+    accounts = _accounts(console)
+    actor = accounts["researcher"]["account_id"]
+    sid = console.receive_source(actor_id=actor, filename="boom.pdf", data=source_pdf(), content_type="application/pdf",
+        ingest_kind="new", title="Boom", version="1", date="2026-11-28", live_url="", class_="beslisboom",
+        family="test", named_reviewers=[], review_policy=policy(accounts))["snapshot_id"]
+    attempt, _ = source.reserve(console, actor_id=actor, snapshot_id=sid, command_id="prepare",
+                                expected_revision=console.objects_revision(sid))
     with pytest.raises(ConsoleError) as raised:
-        console._fragments_and_spec("pdf", tmp_path / "boom.pdf", data=b"%PDF", document_id="doc",
-            source_id="src", title="Boom", family="test", class_="beslisboom")
+        console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=native_attempt(console, sid, attempt["attempt_id"]))
     assert raised.value.code == "docling_page_text_unverified"
-    assert raised.value.unverified_pages == [3]
+    failed = console._processing_history_envelope(sid)["processing_attempts"][-1]
+    assert failed["error_code"] == "docling_page_text_unverified"
+    assert failed["diagnostic"]["unverified_pages"] == [3]
 
 
 

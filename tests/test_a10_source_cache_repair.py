@@ -123,12 +123,14 @@ def seed(root, backend, route, patch):
         date="2026-10-12", live_url="", class_="beslisboom" if route.startswith("decision") else "richtlijn", family="fixture",
         named_reviewers=[reviewer["account_id"]],
         review_policy=({"contract": REVIEW_POLICY_CONTRACT, "revision": 1,
-                        "primary": reviewer["account_id"], "assignments": []} if route == "decision-pdf" else None))
+                        "primary": reviewer["account_id"], "assignments": []} if route.startswith("decision") else None))
     sid = receipt["snapshot_id"]
     rows = console._load_objects(sid, remember=False)
     target = next(row for row in console.snapshot_objects(sid)
                   if ((row.get("metadata") or {}).get("semantic_passage", {}).get("selection_origin") == "proposal_selected"
-                      if not route.startswith("decision") else row["object_type"] not in {"document", "heading"}))
+                      if not route.startswith("decision") else row["object_type"] not in {"document", "heading"}
+                      # A tree passage whose own fragment is among its offered source units.
+                      and selected(console.source_units(snapshot_id=sid, object_id=row["object_id"]), row)))
     if not route.startswith("decision"):
         assert KEY in console._envelope(sid)
     if route.startswith("legacy"):
@@ -222,6 +224,13 @@ def test_cache_move_real_routes_and_new_revision(backend, tmp_path, monkeypatch,
         assert not old.exists()
     ids = selected(units, target)
     assert ids
+    if route.startswith("decision"):
+        # A tree's source selection is corrected in its annotation, not by source units.
+        refused = resolve(client, console, sid, target, ids)
+        assert refused.status_code == 400
+        assert 'data-error-code="annotation_source_owned"' in refused.text
+        assert state(console, sid) == before
+        return
     if not route.startswith("decision"):
         assert len(ids) >= 2
         ids = ids[:1]

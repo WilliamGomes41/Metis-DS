@@ -21,11 +21,11 @@ def read(path: str) -> str:
 def test_v4_is_current_and_v3_is_frozen() -> None:
     current, old = read("PROTOCOL.md"), read("docs/history/protocol-v3/PROTOCOL.md")
     assert current.startswith("# V&VN Data Services — Protocol v4")
-    assert "**Versie:** 4.3.1" in current
+    assert "**Versie:** 4.4.0" in current
     assert old.startswith("# V&VN Data Services — Protocol v3")
     assert "**Versie:** 3.0.0" in old
     assert read("docs/history/protocol-v3/ROADMAP.md").startswith("# Metis — Roadmap v3")
-    assert "Protocol v4.3.1" in read("docs/GOVERNANCE.md")
+    assert "Protocol v4.4.0" in read("docs/GOVERNANCE.md")
 
 def test_v4_retains_safety_and_describes_actual_modes() -> None:
     protocol = read("PROTOCOL.md")
@@ -42,7 +42,7 @@ def test_v4_retains_safety_and_describes_actual_modes() -> None:
 
 def test_runtime_declares_current_protocol() -> None:
     from src.operations_console_v1 import PUBLICATION_PROTOCOL_VERSION
-    assert PUBLICATION_PROTOCOL_VERSION == "4.3.1"
+    assert PUBLICATION_PROTOCOL_VERSION == "4.4.0"
     assert f"(v{PUBLICATION_PROTOCOL_VERSION})" in read("docs/history/README.md")
 
 
@@ -105,15 +105,15 @@ def test_previous_protocols_are_archived_without_breaking_approval_evidence() ->
         assert hashlib.sha256(legacy.read_bytes()).hexdigest() == manifest["protocol_sha256"]
 
 
-def test_v4_3_is_vigerend_while_implementation_gaps_remain_explicit() -> None:
+def test_v4_4_is_vigerend_while_implementation_gaps_remain_explicit() -> None:
     protocol = read("PROTOCOL.md")
-    assert protocol.startswith("# V&VN Data Services — Protocol v4.3.1\n")
+    assert protocol.startswith("# V&VN Data Services — Protocol v4.4.0\n")
     assert "**Status:** Vigerend — enige actuele protocolnorm" in protocol
-    assert "**Versie:** 4.3.1" in protocol
+    assert "**Versie:** 4.4.0" in protocol
     assert "https://github.com/WilliamGomes41/Metis-DS/issues/877" in protocol
     assert "https://github.com/WilliamGomes41/Metis-DS/issues/695" in protocol
     workflow = read("docs/DEVELOPMENT_WORKFLOW.md")
-    assert "product- en veiligheidsregels staan uitsluitend in `PROTOCOL.md` (v4.3.1)" in workflow
+    assert "product- en veiligheidsregels staan uitsluitend in `PROTOCOL.md` (v4.4.0)" in workflow
     assert "Alle v2.6–v2.11-regels blijven van kracht" not in workflow
     assert "Alle v2.6–v2.11-regels blijven van kracht" in read(
         "docs/history/protocol-v2/DEVELOPMENT_WORKFLOW_PRE_V4_1_2026-10-18.md"
@@ -126,10 +126,11 @@ def test_v4_1_snapshot_is_frozen_and_decision_trees_have_one_route() -> None:
     assert "Beslisbomen behouden hun bestaande structurele route" in old
     protocol = read("PROTOCOL.md")
     assert "Beslisbomen behouden hun bestaande structurele route" not in protocol
-    assert "`decision-tree-source-bound-v1` (enige toegelaten route)" in protocol
+    assert "`decision-tree-annotation-v1` (enige toegelaten route)" in protocol
+    assert "`decision-tree-source-bound-v1` (enige toegelaten route)" not in protocol
     assert "alleen menselijke graafreview bevestigt de interpretatie" in protocol
-    from src.vorming.decision_tree_construction_v1 import FORMATION_MODE
-    assert FORMATION_MODE == "decision-tree-source-bound-v1"
+    from src.vorming.human_annotation_decision_tree_v1 import ROUTE
+    assert ROUTE == "decision-tree-annotation-v1"
 
 
 def test_v4_2_snapshot_is_frozen_and_semantic_formation_is_the_only_route() -> None:
@@ -138,7 +139,8 @@ def test_v4_2_snapshot_is_frozen_and_semantic_formation_is_the_only_route() -> N
     assert "JSON-export: deterministisch uit de expliciete exportrecords" in old
     protocol = read("PROTOCOL.md")
     assert "JSON-export: deterministisch" not in protocol
-    assert "er bestaat geen deterministische vormingsroute meer" in protocol
+    assert "De semantische vormingsroute geldt voor proza." in protocol
+    assert "Voor beslisbomen vormt menselijke annotatie de invoer voor de deterministische constructie." in protocol
     assert "Operationele rollback is uitsluitend een gecontroleerde softwareterugzetting." in protocol
     assert "faalt gesloten)" in protocol
 
@@ -155,6 +157,13 @@ def test_alignment_versions_current_norm_and_preserves_prior_protocol_bytes() ->
     )
     current_version = re.search(r"^\*\*Versie:\*\* (\S+)", read("PROTOCOL.md"), re.MULTILINE)
     assert current_version is not None
-    assert current_version.group(1) == PUBLICATION_PROTOCOL_VERSION == "4.3.1"
+    assert current_version.group(1) == PUBLICATION_PROTOCOL_VERSION == "4.4.0"
     assert "**Versie:** 4.3.0" in previous_bytes.decode("utf-8")
     assert previous_path in read("PROTOCOL.md")
+    # The v4.3.1 norm before #1191 is kept byte for byte.
+    snapshot = "docs/history/protocol-v4.3/PROTOCOL_v4.3.1.md"
+    assert hashlib.sha256((ROOT / snapshot).read_bytes()).hexdigest() == (
+        "cf316bc74567429ca8786516c1e611efa0f336130fdf3f6d6f59102aed116aab"
+    )
+    assert "**Versie:** 4.3.1" in read(snapshot)
+    assert snapshot in read("PROTOCOL.md")

@@ -1,8 +1,8 @@
 # Metis governance
 
-**Status:** actief onder Protocol v4.3.1 — enige vigerende protocolnorm
+**Status:** actief onder Protocol v4.4.0 — enige vigerende protocolnorm
 
-**Datum:** 2026-11-01 (afstemming met bestaande code; protocolversie 4.3.1)
+**Datum:** 2026-11-28 (beslisbomen via menselijke annotatie; protocolversie 4.4.0)
 
 Dit bestand is het compacte operationele governance-register. Het licht de toepassing van het protocol toe.
 
