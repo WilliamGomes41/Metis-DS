@@ -155,6 +155,8 @@ def form_by_annotation(console, actor_id, snapshot_id):
     from src.vorming import human_annotation_v1 as annotation, human_annotation_build_v1 as build
     from src.vorming.worker_handover_v1 import native_attempt
     scope = {"actor_id": actor_id, "snapshot_id": snapshot_id}
+    if "decision_graph" in console._tree_envelope(snapshot_id, envelope=console._envelope(snapshot_id)):
+        return
     view = annotation.prepare(console, **scope, expected_revision=console.objects_revision(snapshot_id))
     # A retry after a failed build finalizes the annotation already saved.
     if not view["entries"]:

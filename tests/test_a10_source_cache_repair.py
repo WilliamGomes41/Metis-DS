@@ -125,10 +125,6 @@ def seed(root, backend, route, patch):
         review_policy=({"contract": REVIEW_POLICY_CONTRACT, "revision": 1,
                         "primary": reviewer["account_id"], "assignments": []} if route.startswith("decision") else None))
     sid = receipt["snapshot_id"]
-    if route.startswith("decision"):
-        # A decision tree is formed only from its annotation.
-        from tests.decision_tree_test_support import form_by_annotation
-        form_by_annotation(console, author["account_id"], sid)
     rows = console._load_objects(sid, remember=False)
     target = next(row for row in console.snapshot_objects(sid)
                   if ((row.get("metadata") or {}).get("semantic_passage", {}).get("selection_origin") == "proposal_selected"
