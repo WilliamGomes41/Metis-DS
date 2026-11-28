@@ -62,6 +62,9 @@ def bind_fixture_selections(console, selections=None, relations=None):
         "METIS_LLM_API_KEY": "fixture", "METIS_LLM_MODEL": "fixture",
     }, post_json=provider)
     console._metis_fixture_binding = True
+    # Decision trees have no model route: a tree ingested in a test is formed by annotation.
+    from tests.decision_tree_test_support import annotate_trees_at_ingest
+    annotate_trees_at_ingest(console)
 
 
 def rebinding(bind):

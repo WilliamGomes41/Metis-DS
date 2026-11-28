@@ -163,17 +163,25 @@ def form_by_annotation(console, actor_id, snapshot_id):
     console.execute_source_selection(**scope, attempt=native_attempt(console, snapshot_id, receipt["attempt_id"]))
 
 
-def install_fragment_proposer(console):
+def annotate_trees_at_ingest(console):
     """Form every directly ingested decision tree through the annotation route.
 
     ``receive_source`` keeps registering without formation, as in production;
-    a test that wants the tree formed at ingest gets it formed by annotation.
+    a test that ingests a tree gets it formed by annotation, once.
     """
-    from tests.semantic_fixture_support import bind_fixture_selections
-    bind_fixture_selections(console)
+    if getattr(console, "_annotates_trees_at_ingest", False):
+        return console
     ingest = console.ingest
 
     def ingest_and_annotate(**command):
+        if command.get("class_") == "beslisboom" and not command.get("review_policy"):
+            # An upload always records a review policy; the named reviewer stays the reviewer.
+            from src.review.review_policy_v1 import CONTRACT
+            named = list(command.get("named_reviewers") or [])
+            command.update(named_reviewers=[], review_policy={"contract": CONTRACT, "revision": 1,
+                           "primary": named[0] if named else command["actor_id"],
+                           "assignments": [{"reviewer_id": reviewer, "participation": "optional"}
+                                           for reviewer in named[1:]]})
         receipt = ingest(**command)
         if command.get("class_") == "beslisboom" and not command.get("_receive_only"):
             sid = receipt["snapshot_id"]
@@ -182,7 +190,15 @@ def install_fragment_proposer(console):
         return receipt
 
     console.ingest = ingest_and_annotate
+    console._annotates_trees_at_ingest = True
     return console
+
+
+def install_fragment_proposer(console):
+    """Fixture selections for prose; decision trees formed by annotation at ingest."""
+    from tests.semantic_fixture_support import bind_fixture_selections
+    bind_fixture_selections(console)
+    return annotate_trees_at_ingest(console)
 
 
 def pdf_data(question_lines=None, *, columns=False, ambiguous=False):
