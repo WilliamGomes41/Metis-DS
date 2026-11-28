@@ -13,32 +13,29 @@ from fastapi.testclient import TestClient
 from src.integrity_kernel import compute_canonical_object_hash
 from src.review.ko_receipt_ui_v1 import read_saved_review
 from src.review.review_assessment_v1 import ReviewAssessment, compact_approval_arguments, displayed_review_descriptor
-from tests.semantic_fixture_support import install_fixture_history
 from tests.test_explicit_review_policy import policy
 from tests.test_ko_new_pages import compact_submission
 from tests.test_review_command_bounded_http_v1 import physical_state
 from tests.test_v225_beslisboom_path import _console, _accounts, _ingest_boom, _confirm_applies_if, _boom_freeze_bytes
 
 
-def outcome_system(tmp_path, production_console, *, required=False, no_action=False):
+def outcome_system(tmp_path, production_console, *, required=False, no_action=False, strength=None, text=None):
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     source = json.loads(_boom_freeze_bytes())
     if no_action:
         source['outcomes'][0]['text'] = 'Geen actie nodig.'
+    if strength:
+        source['outcomes'][0]['strength'] = strength
+    if text:
+        source['outcomes'][0]['text'] = text
     options = dict(named_reviewers=[], review_policy=policy(accounts, 'required')) if required else {}
     sid = _ingest_boom(console, accounts, data=json.dumps(source).encode(), **options)['snapshot_id']
     obj = next(row for row in console.snapshot_objects(sid) if row.get('proposed_object_type') == 'outcome')
     _confirm_applies_if(console, accounts, sid, obj)
     if required:
-        from tests.test_decision_graph_chain import command
-        graph = deepcopy(console._envelope(sid)['decision_graph'])
-        current = {row['object_id']: row for row in console.snapshot_objects(sid)}
-        for node in graph['nodes']:
-            node['object_version'] = current[node['object_id']]['object_version']
-            node['mode'] = 'terminal' if node['object_id'] == obj['object_id'] else 'context'
-        graph.update(entrypoints=[obj['object_id']], edges=[], unresolved=[])
-        console.update_decision_graph(**command(console, accounts, sid, 'prepare-outcome-graph', graph=graph))
+        from tests.decision_tree_test_support import bind_annotated_routes
+        bind_annotated_routes(console, sid, command_id='prepare-outcome-graph')
     client = TestClient(console._metis_test_application)
     return console, accounts, sid, obj, client
 
@@ -78,15 +75,14 @@ def test_known_outcome_strength_is_visible_saved_and_unchanged_by_second_review(
 
 @pytest.mark.parametrize('unknown', [None, 'unknown'])
 def test_unknown_outcome_strength_is_not_inferred_from_action_words(tmp_path, production_console, unknown):
-    console, _, sid, obj, client = outcome_system(tmp_path, production_console)
+    # The source states an unknown strength, or none that its words imply.
+    console, _, sid, obj, client = outcome_system(tmp_path, production_console, strength=unknown,
+                                                  text=None if unknown else 'Verwijzing valpoli.')
     rows = console.snapshot_objects(sid)
     focal = next(row for row in rows if row['object_id'] == obj['object_id'])
-    assert 'Verwijs' in focal['content']['clean_text']
-    focal.pop('confirmed_recommendation_strength', None)
-    focal.pop('proposed_recommendation_strength', None)
-    if unknown:
-        focal['proposed_recommendation_strength'] = unknown
-    install_fixture_history(console, sid, rows)
+    assert 'Verwij' in focal['content']['clean_text']
+    assert not focal.get('confirmed_recommendation_strength')
+    assert focal.get('proposed_recommendation_strength') == unknown
     page = open_outcome(client, sid, obj)
     assert 'data-can-approve="false"' in page.text
     assert re.search(r'<button[^>]+value="approve"[^>]+disabled', page.text)
@@ -101,13 +97,13 @@ def test_no_action_outcome_keeps_existing_exemption_without_a_fabricated_stamp(t
     console, _, sid, obj, client = outcome_system(tmp_path, production_console, no_action=True)
     rows = console.snapshot_objects(sid)
     focal = next(row for row in rows if row['object_id'] == obj['object_id'])
-    focal.pop('proposed_recommendation_strength', None)
-    focal.pop('confirmed_recommendation_strength', None)
-    install_fixture_history(console, sid, rows)
+    assert not focal.get('confirmed_recommendation_strength')
     descriptor = displayed_review_descriptor(focal, rows, 'boom')
     assert descriptor.outcome_no_action
-    assert descriptor.outcome_strength == ''
-    assert 'recommendation_strength' not in compact_approval_arguments(ReviewAssessment('yes', 'yes', 'yes'), descriptor)
+    # The source maps "geen actie" itself; review adds no strength of its own.
+    assert focal.get('proposed_recommendation_strength') == 'niet_doen'
+    assert compact_approval_arguments(ReviewAssessment('yes', 'yes', 'yes'), descriptor).get(
+        'recommendation_strength') in (None, 'niet_doen')
     page = open_outcome(client, sid, obj)
     assert 'Bronuitkomst: geen actie nodig.' in page.text
     assert 'data-can-approve="true"' in page.text

@@ -21,17 +21,11 @@ def policy(accounts, participation=None):
 
 
 def _assemble_score_graph(console, accounts, sid, target_id):
-    graph = deepcopy(console._envelope(sid)['decision_graph'])
-    objects = {row['object_id']: row for row in console.snapshot_objects(sid)}
-    for node in graph['nodes']:
-        node['object_version'] = objects[node['object_id']]['object_version']
-        node['mode'] = 'terminal' if node['object_id'] == target_id else 'context'
-    graph.update(entrypoints=[target_id], edges=[], unresolved=[])
-    console.update_decision_graph(actor_id=accounts['researcher']['account_id'], snapshot_id=sid,
-        command_id='prepare-score-policy-fixture', reason='Score als actieve eenheid beoordelen.', graph=graph,
-        expected_revision=console.objects_revision(sid))
-    assert next(node for node in console._envelope(sid)['decision_graph']['nodes']
-                if node['object_id'] == target_id)['mode'] == 'terminal'
+    """Record the annotated routes; the score item is on the export's route."""
+    from tests.decision_tree_test_support import bind_annotated_routes
+    bind_annotated_routes(console, sid, accounts['researcher']['account_id'], command_id='prepare-score-policy-fixture')
+    graph = console._tree_envelope(sid, envelope=console._envelope(sid))['decision_graph']
+    assert target_id in {node['object_id'] for node in graph['nodes'] if node['mode'] != 'context'}
     return next(row for row in console.snapshot_objects(sid) if row['object_id'] == target_id)
 
 
