@@ -287,7 +287,10 @@ def execute(console, *, actor_id, snapshot_id, attempt, deadline):
     objects = [json.loads(payload) for role, _, _, payload in prepared.members if role == 'result']
     if seal.get('revision_basis'):
         from src.review.revision_workflow import with_current_revision, knowledge_revision
-        history = [deepcopy(r) for r in console._load_objects(snapshot_id, remember=False) if knowledge_revision(r)]
+        rows = console._load_objects(snapshot_id, remember=False)
+        # A tree's route review revises its document row; that history is immutable too.
+        tree = 'tree_source' in seal
+        history = [deepcopy(r) for r in rows if knowledge_revision(r) or (tree and r.get('object_type') == 'document')]
         for obj in objects:
             history = with_current_revision(history, obj)
         objects = history

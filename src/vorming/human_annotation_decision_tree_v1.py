@@ -146,6 +146,9 @@ def build_graph(seal, entries, fragments):
             for i in range(len(source["branches"])) if f"/branches/{i}" not in valid)
         route._export_enrichment(construction, fragments, context["document_id"])
     objects = transform_generic(construction["spec"], canonical_source_manifest(context), fragments)
+    from src.review.beslisboom_path_v1 import stamp_boom_flags
+    # Export-stated score lists, risk fields and no-action outcomes keep their review duty.
+    stamp_boom_flags(objects, fragments)
     objects = apply_admission_gate(objects, klasse=context["class"], fragments=fragments,
                                    document_version=context["version"], source_hash=context["sha256"])
     if context.get("review_policy"):

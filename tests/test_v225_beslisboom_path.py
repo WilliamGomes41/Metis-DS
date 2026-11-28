@@ -116,6 +116,13 @@ def _boom_freeze_bytes() -> bytes:
                 "applies_if": ["node-vraag"],
             }
         ],
+        # The branches a reviewer annotates: one route through every item.
+        "branches": [
+            {"from": "path-screening", "to": "node-vraag"},
+            {"from": "node-vraag", "to": "out-verwijs", "label": "Ja"},
+            {"from": "node-vraag", "to": "node-score", "label": "Nee"},
+            {"from": "node-score", "to": "out-verwijs"},
+        ],
     }
     return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
@@ -136,6 +143,18 @@ def _ingest_boom(console: OperationsConsole, accounts: dict[str, dict], **overri
         "named_reviewers": [accounts["reviewer"]["account_id"]],
     }
     kwargs.update(overrides)
+    if kwargs.get("review_policy") is None:
+        # Annotation formation needs the explicit review policy upload records.
+        # The named reviewer stays the one who reviews, now as primary.
+        from tests.test_explicit_review_policy import policy
+        chosen = policy(accounts)
+        if kwargs["named_reviewers"]:
+            chosen["primary"] = kwargs["named_reviewers"][0]
+        kwargs.update(named_reviewers=[], review_policy=chosen)
+        receipt = console.ingest(**kwargs)
+        from tests.decision_tree_test_support import bind_annotated_routes
+        bind_annotated_routes(console, receipt["snapshot_id"])
+        return receipt
     return console.ingest(**kwargs)
 
 

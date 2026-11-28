@@ -358,9 +358,20 @@ def apply_annotation_revisions(generated, basis, *, snapshot_id, fragments, cont
         old = {row["object_id"]: row for row in basis["objects"]}
         if set(old) - {row["object_id"] for row in generated}:
             raise ValueError("annotation_replacement_required")
-        return [revise_object(old[row["object_id"]], row, snapshot_id=snapshot_id,
-                              reason="human annotation correction", actor=basis["actor_id"], force=True)
-                if row["object_id"] in old else deepcopy(row) for row in generated]
+        def successor(row):
+            previous = old.get(row["object_id"])
+            if previous is None:
+                return deepcopy(row)
+            if knowledge_revision(previous) or knowledge_revision(row):
+                return revise_object(previous, row, snapshot_id=snapshot_id,
+                                     reason="human annotation correction", actor=basis["actor_id"], force=True)
+            # Route review revises the document row; its successor follows that history.
+            result = deepcopy(row)
+            if _version(str(row["object_version"])) <= _version(str(previous["object_version"])) and row != previous:
+                result["object_version"] = bump_patch(str(previous["object_version"]))
+                stamp_canonical_hashes(result)
+            return result
+        return [successor(row) for row in generated]
     previous = basis['objects']
     by_id = {row['object_id']: row for row in previous}
     by_annotation = {}
