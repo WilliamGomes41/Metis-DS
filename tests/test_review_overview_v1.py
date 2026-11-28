@@ -117,7 +117,8 @@ def test_tree_document_has_no_knowledge_counter_in_workboard_object_path(tmp_pat
     console, sid, account = tree_document(tmp_path, production_console=production_console)
     html = _workboard_page(console, account=account, snapshot_id=sid)
     assert 'data-personal-open>3<' in html
-    assert 'task=structure' in html
+    # A tree's first review step is its route graph, then its passages.
+    assert 'data-personal-review-action href="/review/decision-graph?document=' in html
     assert 'data-knowledge-progress' not in html
 
 
@@ -130,7 +131,8 @@ def test_tree_document_has_no_knowledge_counter_on_native_summary_path(tmp_path,
     html = board._workboard_page(console, account=account, snapshot_id=sid)
     assert calls == [sid]
     assert 'data-personal-open>3<' in html
-    assert 'task=structure' in html
+    # A tree's first review step is its route graph, then its passages.
+    assert 'data-personal-review-action href="/review/decision-graph?document=' in html
 
 
 def test_guideline_native_summary_shows_knowledge_counter_without_progress(tmp_path, monkeypatch, *, production_console):
