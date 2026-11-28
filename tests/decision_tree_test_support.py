@@ -52,8 +52,9 @@ def annotation_entries(fragments, tree):
     """The graph a reviewer would draw on the frozen test source.
 
     Exports keep their stated items and branches; the first item is the entry
-    question. PDF units follow the source blocks: the first block is the entry
-    action and each drawn graphic connects it to the next block.
+    question. PDF units follow the source fragments: the first is the entry
+    action, the others are outcomes, and each drawn graphic connects the entry
+    to the next fragment.
     """
     from src.vorming.human_annotation_decision_tree_v1 import empty_entries, export_entries
     inventory = tree["inventory"]
@@ -69,10 +70,17 @@ def annotation_entries(fragments, tree):
                 unit.update(role="question", selection="single")
         return entries
     entries = empty_entries()
-    for index, block in enumerate(proposal_inputs(fragments)):
-        entries["units"].append({"ref": f"u{index + 1}", "role": "action" if index == 0 else "outcome",
-                                 "entry": index == 0, "selection": None,
-                                 "spans": [{"block_id": block["block_id"], "start": 0, "end": len(block["text"])}]})
+    blocks = proposal_inputs(fragments)
+    for fragment in fragments:
+        text = " ".join(str(fragment.get("clean_text") or "").split())
+        block = next((b for b in blocks if fragment["fragment_id"] in b["source_fragment_ids"]), None)
+        if not text or block is None or block["text"].count(text) != 1:
+            continue
+        start = block["text"].index(text)
+        first = not entries["units"]
+        entries["units"].append({"ref": f"u{len(entries['units']) + 1}", "role": "action" if first else "outcome",
+                                 "entry": first, "selection": None,
+                                 "spans": [{"block_id": block["block_id"], "start": start, "end": start + len(text)}]})
     graphics = [key for key, item in inventory["items"].items() if item["kind"] == "graphic"]
     for index, (unit, graphic) in enumerate(zip(entries["units"][1:], graphics)):
         entries["connections"].append({"ref": f"c{index + 1}", "kind": "continue", "from": "u1",
