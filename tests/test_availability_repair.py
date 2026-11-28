@@ -8,6 +8,7 @@ from copy import deepcopy
 from datetime import timedelta
 import asyncio
 import json
+from urllib.parse import urlsplit
 from pathlib import Path
 from threading import Event
 
@@ -124,19 +125,24 @@ def test_a26_short_selection_request_health_reads_writer_refresh_duplicate(backe
     console=state(tmp_path, production_console=production_console);author,reviewer=accounts(console)
     entered=Event();release=Event();calls=[];observations=[]
     bind_fixture_selections(console)
-    original = console._fragments_and_spec
+    # A tree's background work is preparing its source for annotation.
+    from src.vorming import human_annotation_v1 as annotations
+    original = annotations.source_record
     def paused(*args, **kwargs):
         calls.append(1)
         observations.append(_preparation_context(console))
         entered.set(); assert release.wait(5)
         return original(*args, **kwargs)
-    console._fragments_and_spec = paused
+    import pytest as _pytest
+    patcher = _pytest.MonkeyPatch(); patcher.setattr(annotations, 'source_record', paused)
     app=production_app(console)
     with TestClient(app,base_url='https://testserver') as client,ThreadPoolExecutor(3) as pool:
         login(client)
         sid=receive_tree(console,author,reviewer,'Startcontrole');rev=console.objects_revision(sid)
+        prepare=lambda command='start':client.post('/annotations/source',data={'document':sid,'command_id':command,
+            'expected_revision':rev},follow_redirects=False)
         try:
-            assert start(client,console,sid).status_code==303
+            assert prepare().status_code==303
             assert entered.wait(3)
             progress=client.get('/source-selection',params={'document':sid})
             assert 'Fase:' in progress.text
@@ -146,14 +152,15 @@ def test_a26_short_selection_request_health_reads_writer_refresh_duplicate(backe
             assert 'Updates pauzeren' in progress.text and '/source-selection/progress' in progress.text
             for path in ('/health','/source-selection','/ingest','/'):
                 assert pool.submit(client.get,path).result(timeout=1).status_code==200
-            assert client.post('/source-selection/start',data={'document':sid,'command_id':'start','expected_revision':rev},follow_redirects=False).status_code==303
+            assert prepare().status_code==303
             assert len(calls)==1 and len(console._envelope(sid)['processing_attempts'])==1
             # Independent writer actually commits while provider is paused.
             assert pool.submit(console.create_account,username='independent',password='fixture-only',roles=('researcher',)).result(timeout=1)
             assert 'Status: bezig' in client.get('/source-selection',params={'document':sid}).text
-        finally:release.set();drain(client,app)
+        finally:release.set();drain(client,app);patcher.undo()
+        # A prepared tree source opens in the annotation workplace.
         result=client.get('/source-selection',params={'document':sid})
-        assert 'Status: voltooid' in result.text and 'Naar Review' in result.text
+        assert urlsplit(str(result.url)).path=='/annotations' and result.status_code==200
         assert console.processing_status(sid)['state']=='succeeded'
         assert observations==[(False,False,False)]
         assert len(calls)==1
