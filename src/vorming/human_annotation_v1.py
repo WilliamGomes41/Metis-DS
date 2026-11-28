@@ -97,8 +97,18 @@ def source_record(console, envelope, *, deadline=None):
         from src.vorming.decision_tree_route_v1 import source_fragments
         from src.vorming.decision_graph_v1 import source_evidence
         kind = envelope['content_kind']
-        fragments = source_fragments(kind, source_path, data, document_id=envelope['document_id'],
-                                     source_id=envelope['source_id'], deadline=deadline)
+        try:
+            fragments = source_fragments(kind, source_path, data, document_id=envelope['document_id'],
+                                         source_id=envelope['source_id'], deadline=deadline)
+        except Exception as exc:
+            # The same conversion as every extraction route: a code plus page numbers, never text.
+            from src.vorming.docling_contract_v1 import DoclingError
+            from src.operations_console_v1 import ConsoleError, docling_console_error
+            if isinstance(exc, DoclingError):
+                raise docling_console_error(exc) from exc
+            if isinstance(exc, ConsoleError):
+                raise
+            raise ConsoleError('invalid_boom_freeze' if kind == 'boom' else 'invalid_decision_pdf') from exc
         record = json.loads(json.dumps(extraction_record(envelope, fragments, 'decision-tree-annotation-source-v1')))
         source = {'inventory': source_evidence(source_path, data, kind, fragments, envelope['sha256'])}
         if kind == 'boom':
