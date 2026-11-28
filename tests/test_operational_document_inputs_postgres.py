@@ -353,7 +353,7 @@ def test_full_ingest_uses_existing_worker_with_new_compact_admission(tmp_path,pr
     sid=ingest(console,_accounts(console))['snapshot_id']
     store=console.workflow_document_store
     header=store.get_envelope(sid)
-    assert header['_document_inputs']['formation_variant']=='tree'
+    assert header['_document_inputs']['formation_variant']=='human'
     assert header['decision_graph']
     assert store.tree_input(header)['decision_graph_evidence']['items']
     assert store.processing_command_input(header)['processing_attempts'][-1]['state']=='succeeded'
