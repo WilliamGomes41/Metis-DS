@@ -24,10 +24,10 @@ def _section(text: str, heading: str) -> str:
 
 
 def test_ko_definition_carries_into_v4_4_0():
-    """#1191 moved the norm to 4.4.0; the 4.3.1 definition is carried over unchanged."""
+    """#1191 and #1197 moved the norm on; the 4.3.1 definition is carried over unchanged."""
     protocol = PROTOCOL.read_text(encoding='utf-8')
-    assert protocol.startswith('# V&VN Data Services — Protocol v4.4.0\n')
-    assert protocol.count('**Versie:** 4.4.0') == 1
+    assert protocol.startswith('# V&VN Data Services — Protocol v4.5.0\n')
+    assert protocol.count('**Versie:** 4.5.0') == 1
     assert '4.3.2' not in protocol
     snapshot = (PROTOCOL.parent / 'docs/history/protocol-v4.3/PROTOCOL_v4.3.1.md').read_text(encoding='utf-8')
     assert _section(snapshot, '### 4.2 Kennisobject') == _section(protocol, '### 4.2 Kennisobject')

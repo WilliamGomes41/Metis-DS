@@ -6,7 +6,7 @@ Current work is read in this order:
 
 `PROTOCOL.md → acceptatietests → code`
 
-The only current protocol is root `PROTOCOL.md` (v4.4.0). Technical documentation stays in `docs/`. New step, audit or repair writeups belong here, not at the repository root.
+The only current protocol is root `PROTOCOL.md` (v4.5.0). Technical documentation stays in `docs/`. New step, audit or repair writeups belong here, not at the repository root.
 
 | Protocol archive | Contents |
 |---|---|
@@ -17,6 +17,7 @@ The only current protocol is root `PROTOCOL.md` (v4.4.0). Technical documentatio
 | `protocol-v4.2/` | Frozen v4.2 protocol and roadmap before v4.3 |
 | [protocol-v4.3/](protocol-v4.3/PROTOCOL_BEFORE_ALIGNMENT_2026-11-01.md) | Byte-for-byte v4.3.0 protocol before the v4.3.1 alignment |
 | [protocol-v4.3/PROTOCOL_v4.3.1.md](protocol-v4.3/PROTOCOL_v4.3.1.md) | Byte-for-byte v4.3.1 protocol before v4.4.0 (decision trees by human annotation) |
+| [protocol-v4.4/PROTOCOL_v4.4.0.md](protocol-v4.4/PROTOCOL_v4.4.0.md) | Byte-for-byte v4.4.0 protocol before v4.5.0 (four eyes as advice; the uploader decides) |
 
 The completeness assessment for the v4.1 consolidation is recorded in `PROTOCOL_V4_1_COMPLETENESS_2026-10-18.md`.
 
