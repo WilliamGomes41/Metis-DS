@@ -42,12 +42,12 @@ def _object(*, high_risk=False, policy=None):
     return _stamp_hash(obj)
 
 
-def _contract(approvers, configuration=None, *, high_risk=False, policy=None, bindings=None):
+def _contract(approvers, configuration=None, *, high_risk=False, policy=None, bindings=None, fragments=None):
     obj = _object(high_risk=high_risk, policy=policy)
     rows = [_binding(obj, reviewer) for reviewer in approvers] if bindings is None else bindings(obj)
     return publish_authorization_contract(
         obj=obj, bindings=rows, uploader_id=UPLOADER, immutable_locator=None,
-        fragments=_allowed_source(), review_configuration=configuration)
+        fragments=_allowed_source() if fragments is None else fragments, review_configuration=configuration)
 
 
 # 1 + 3: twee aangewezen, vier ogen uit: één bevoegde goedkeuring volstaat.
@@ -99,6 +99,16 @@ def test_risk_advice_matches_the_completed_upload_choice(four_eyes, approvers, u
     result = _contract(approvers, configuration, high_risk=True)
     assert result["authorization_blockers"] == []
     assert result["four_eyes_advice_unfollowed"] is unfollowed
+
+
+def test_followed_advice_is_not_reported_when_the_source_blocks_publication():
+    """Two exact approvals followed the advice; a source failure is its own blocker."""
+    configuration = _v2("two_others", ["rev-a", "rev-b"], four_eyes=True)
+    result = _contract(["rev-a", "rev-b"], configuration, high_risk=True, fragments=[])
+    assert result["authorization_blockers"]
+    assert result["four_eyes_advice_unfollowed"] is False
+    single = _contract(["rev-a"], _v2("two_others", ["rev-a", "rev-b"]), high_risk=True, fragments=[])
+    assert single["four_eyes_advice_unfollowed"] is True
 
 
 def test_risk_advice_under_one_reviewer_policy_and_historical_rule():

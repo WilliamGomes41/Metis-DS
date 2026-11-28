@@ -249,17 +249,16 @@ def publish_authorization_contract(
         knowledge_blockers = knowledge_publication_blockers(obj, fragments=fragments)
     else:
         knowledge_blockers = ["invalid_review_path"]
+    from src.review.review_duty_v1 import exact_current_approver_ids
+    current_ids = set(exact_current_approver_ids(obj, bindings))
+    # The advice reads the exact current approvals themselves; another publication
+    # blocker must not turn a followed advice into an unfollowed one.
+    approved = [row for row in eligible if str(row.get("reviewer_id") or "") in current_ids]
     if knowledge_blockers:
         eligible = []
         blockers.extend(knowledge_blockers)
     else:
-        from src.review.review_duty_v1 import exact_current_approver_ids
-        current_ids = set(exact_current_approver_ids(obj, bindings))
-        eligible = [
-            row
-            for row in eligible
-            if str(row.get("reviewer_id") or "") in current_ids
-        ]
+        eligible = approved
     independence = any(str(row.get("reviewer_id")) != str(uploader_id) for row in eligible)
     from src.review.review_policy_v1 import object_policy, missing_reviewers, participants
     policy = object_policy(obj)
@@ -293,6 +292,13 @@ def publish_authorization_contract(
         independent_pair = four_eyes_satisfied(
             (row for row in eligible if allowed is None or row.get("reviewer_id") in allowed),
             object_id=object_id, uploader_id=uploader_id)
+    if configured is not None:
+        advice_pair = configured_approval(configured, {str(row.get("reviewer_id") or "") for row in approved},
+                                          uploader_id=uploader_id)[1]
+    else:
+        advice_pair = four_eyes_satisfied(
+            (row for row in approved if allowed is None or row.get("reviewer_id") in allowed),
+            object_id=object_id, uploader_id=uploader_id)
     four_ok = independent_pair and (policy is None or not missing)
     if four_eyes_needed and not four_ok:
         blockers.append("four_eyes_required")
@@ -309,7 +315,7 @@ def publish_authorization_contract(
         "tuple_authorization": bool(eligible),
         "independence_satisfied": independence,
         "four_eyes_required": four_eyes_needed,
-        "four_eyes_advice_unfollowed": content_requires_four_eyes(obj) and not independent_pair,
+        "four_eyes_advice_unfollowed": content_requires_four_eyes(obj) and not advice_pair,
         "four_eyes_satisfied": four_ok if four_eyes_needed else True,
         "envelope_review_passes_authorizes": False,
         "publish_allowed": False,
