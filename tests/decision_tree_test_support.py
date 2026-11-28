@@ -152,10 +152,13 @@ def form_by_annotation(console, actor_id, snapshot_id):
     draw another graph on the same source.
     """
     from uuid import uuid4
-    from src.vorming import human_annotation_build_v1 as build
+    from src.vorming import human_annotation_v1 as annotation, human_annotation_build_v1 as build
     from src.vorming.worker_handover_v1 import native_attempt
     scope = {"actor_id": actor_id, "snapshot_id": snapshot_id}
-    save_tree_annotation(console, actor_id, snapshot_id)
+    view = annotation.prepare(console, **scope, expected_revision=console.objects_revision(snapshot_id))
+    # A retry after a failed build finalizes the annotation already saved.
+    if not view["entries"]:
+        save_tree_annotation(console, actor_id, snapshot_id)
     overview = build.overview(console, **scope)
     receipt = build.finalize(console, actor_id=actor_id, snapshot_id=snapshot_id, command_id=str(uuid4()),
                              overview_hash=overview["overview_hash"], expected_generation=overview["generation"],
@@ -186,7 +189,13 @@ def annotate_trees_at_ingest(console):
         if command.get("class_") == "beslisboom" and not command.get("_receive_only"):
             sid = receipt["snapshot_id"]
             if "decision_graph" not in console._tree_envelope(sid, envelope=console._envelope(sid)):
-                form_by_annotation(console, command["actor_id"], sid)
+                from src.operations_console_v1 import ConsoleError
+                try:
+                    form_by_annotation(console, command["actor_id"], sid)
+                except ConsoleError as error:
+                    # An identical concurrent upload annotates the same snapshot first.
+                    if error.code != "annotation_write_conflict":
+                        raise
         return receipt
 
     console.ingest = ingest_and_annotate
