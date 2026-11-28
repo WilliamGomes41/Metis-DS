@@ -24,3 +24,11 @@ def receive_tree(console, actor, reviewer, title):
         content_type='application/json', data=_boom_freeze_bytes(), title=title, version='1',
         family=title, date='2026-10-09', live_url='', ingest_kind='new',
         named_reviewers=[reviewer])['snapshot_id']
+
+
+def reserve_tree_source(console, actor, sid, command_id):
+    """A received tree's only background work: preparing its source for annotation."""
+    from src.vorming import human_annotation_source_v1 as source
+    attempt, _ = source.reserve(console, actor_id=actor, snapshot_id=sid, command_id=command_id,
+                                expected_revision=console.objects_revision(sid))
+    return attempt

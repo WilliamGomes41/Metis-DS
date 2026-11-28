@@ -461,8 +461,8 @@ def test_notices_second_diagnostic_batch_failure_is_explicit_partial(tmp_path, p
 def test_source_overview_refreshes_running_document(tmp_path, production_console, production_app):
     console, users, _, _ = _system(tmp_path, production_console=production_console)
     sid = receive_tree(console, users['researcher']['account_id'], users['reviewer_a']['account_id'], 'Running tree')
-    console.reserve_source_selection(actor_id=users['researcher']['account_id'], snapshot_id=sid,
-        command_id='overview-running', expected_revision=console.objects_revision(sid))
+    from tests.decision_graph_native_support import reserve_tree_source
+    reserve_tree_source(console, users['researcher']['account_id'], sid, 'overview-running')
     response = _login(console, users['researcher']['username'], production_app=production_app).get('/source-selection')
     assert response.status_code == 200
     assert '/source-selection/progress' in response.text
