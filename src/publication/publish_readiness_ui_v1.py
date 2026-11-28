@@ -122,6 +122,7 @@ def publish_readiness_view(
         "publication_ready": publication_ready and not published,
         "publish_form_allowed": publication_ready and not published,
         "publishable_object_count": int(considered.get("publishable_object_count") or 0),
+        "four_eyes_advice_count": int(considered.get("four_eyes_advice_count") or 0),
         "blocker_codes": blocker_codes,
         "curation_ready": curation_ready,
         "curation_blocker_codes": curation_codes,
@@ -218,6 +219,14 @@ def unchecked_publish_view(*, snapshot_id: str) -> dict[str, Any]:
         "technical_blocker_codes": [],
         "technical_blockers": [],
     }
+
+
+def _render_four_eyes_advice(view: dict[str, Any]) -> str:
+    count = view.get("four_eyes_advice_count", 0)
+    if not count:
+        return ""
+    noun = "passage" if count == 1 else "passages"
+    return f'<p data-four-eyes-advice>Advies vier ogen niet gevolgd: {count} {noun}</p>'
 
 
 def _render_publish_state(view: dict[str, Any]) -> str:
@@ -369,6 +378,7 @@ def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str) -
                                            # The state line below already names it and carries the action.
                                            "status_shown_below": view["overall_state"] == UNCHECKED_STATE})}
                   {_render_publish_state(view)}
+                  {_render_four_eyes_advice(view)}
                   <p><a href="/inzicht/document?document={quote(str(envelope['snapshot_id']), safe='')}">Bekijk diagnose in Inzicht</a></p>
                 </article>
                 '''

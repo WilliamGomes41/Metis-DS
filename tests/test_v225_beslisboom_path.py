@@ -38,7 +38,7 @@ from src.review.beslisboom_path_v1 import (
     split_or_reject_multi_bullet_outcome,
 )
 from src.integrity_kernel import canonical_object_payload, compute_canonical_object_hash
-from src.review.four_eyes_v1 import requires_four_eyes
+from src.review.four_eyes_v1 import requires_four_eyes, content_requires_four_eyes
 from src.object_taxonomy_v1 import (
     CLASS_ORDER,
     CLOSED_OBJECT_TYPES,
@@ -449,7 +449,8 @@ def test_doen_overweeg_niet_doen_geen_actie_and_four_eyes() -> None:
         "metadata": {"dosage": "vitamine D 800IE"},
         "content": {"clean_text": "Start vitamine D 800IE."},
     }
-    assert requires_four_eyes(high, confirmed_type="outcome")
+    assert content_requires_four_eyes(high)
+    assert not requires_four_eyes(high)
     ordinary = {
         "object_id": "out-ok",
         "confirmed_object_type": "outcome",
@@ -833,7 +834,8 @@ def test_vitamine_d_extract_preserves_high_risk_fields(tmp_path: Path, *, produc
         and "vitamine D" in obj.get("content", {}).get("clean_text", "")
     ]
     assert outcomes
-    assert requires_four_eyes(outcomes[0]) is True
+    assert content_requires_four_eyes(outcomes[0])
+    assert not requires_four_eyes(outcomes[0])
 
 
 def test_compact_json_freeze_uses_byte_span_locators(tmp_path: Path, *, production_console) -> None:

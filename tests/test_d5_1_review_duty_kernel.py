@@ -106,6 +106,9 @@ def _obj(
     for key in ("content", "source", "provenance"):
         row[key] = deepcopy(fixture[key])
     row["metadata"]["semantic_passage"] = deepcopy(fixture["metadata"]["semantic_passage"])
+    if second_required:
+        row["metadata"]["review_policy"] = {"contract": "explicit-review-v1", "revision": 1,
+            "primary": "reviewer-bert", "assignments": [{"reviewer_id": "reviewer-carla", "participation": "required"}]}
     stamp_canonical_hashes(row)
     return row
 

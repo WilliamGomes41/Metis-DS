@@ -2,7 +2,7 @@
 
 Besluit William 2026-10-23: aantal aangewezen beoordelaars is niet het aantal
 verplichte goedkeuringen. Vier ogen is een expliciete keuze bij twee personen;
-inhoudsgebonden vier ogen kan de eis alleen verhogen. v1 blijft ongewijzigd.
+inhoudsrisico leidt tot advies. v1 blijft ongewijzigd.
 
 # release-control-evidence: scope/belofte
 # release-control-evidence: toegang
@@ -89,26 +89,24 @@ def test_reader_and_undesignated_never_count():
         assert "review_configuration_approval_missing" in _contract(approvers, configuration)["authorization_blockers"]
 
 
-# 6: inhoudsgebonden vier ogen blijft gelden bij vier ogen uit.
-def test_content_four_eyes_raises_the_requirement():
+@pytest.mark.parametrize("approvers,unfollowed", [
+    (["rev-a"], True), (["rev-a", "rev-z"], True), (["rev-a", "rev-b"], False),
+])
+def test_risk_advice_counts_only_designated_current_approvals(approvers, unfollowed):
     configuration = _v2("two_others", ["rev-a", "rev-b"])
-    assert "four_eyes_required" in _contract(["rev-a"], configuration, high_risk=True)["authorization_blockers"]
-    assert "four_eyes_required" in _contract(["rev-a", "rev-z"], configuration, high_risk=True)["authorization_blockers"]
-    assert _contract(["rev-a", "rev-b"], configuration, high_risk=True)["authorization_blockers"] == []
-    both = _v2("uploader_and_other", ["rev-a"])
-    assert _contract([UPLOADER, "rev-a"], both, high_risk=True)["authorization_blockers"] == []
+    result = _contract(approvers, configuration, high_risk=True)
+    assert result["authorization_blockers"] == []
+    assert result["four_eyes_advice_unfollowed"] is unfollowed
 
 
-# 6 + besluit 3: een policy met één reviewer overschrijft inhoudsrisico niet meer.
-def test_single_reviewer_policy_no_longer_overrides_content_four_eyes():
+def test_risk_advice_under_one_reviewer_policy_and_historical_rule():
     policy = {"contract": POLICY, "revision": 1, "primary": "rev-a", "assignments": []}
     risky = _object(high_risk=True, policy=policy)
-    assert requires_four_eyes(risky) is True
-    contract = _contract(["rev-a"], policy=policy, high_risk=True)
-    assert "four_eyes_required" in contract["authorization_blockers"]
-    assert _contract(["rev-a", "rev-z"], policy=policy, high_risk=True)["four_eyes_satisfied"] is True
-    # Al gepubliceerde releases worden herverifieerd met de regel waaronder ze zijn uitgegeven.
-    assert historical_requires_four_eyes(risky) is False
+    assert not requires_four_eyes(risky)
+    contract = _contract(["rev-a", "rev-z"], policy=policy, high_risk=True)
+    assert contract["authorization_ok"] and contract["four_eyes_advice_unfollowed"]
+    assert not historical_requires_four_eyes(risky)
+    assert historical_requires_four_eyes(_object(high_risk=True))
 
 
 # 7: historische configuraties behouden hun plicht.
@@ -351,13 +349,14 @@ REVIEW_BLOCKERS = {"review_configuration_approval_missing", "four_eyes_required"
     ("uploader_and_other", ["bert"], "anne", "bert"),
     ("uploader_and_other", ["bert"], "bert", "anne"),
 ])
-def test_kernel_content_four_eyes_without_four_eyes_choice_needs_the_other_person(kernel, option, reviewers,
+def test_kernel_content_four_eyes_without_four_eyes_choice_can_publish_with_one(kernel, option, reviewers,
                                                                                   first, second):
     console, ids = kernel
     sid = _ingest(console, ids, _choice(option, [ids[r] for r in reviewers]))["snapshot_id"]
     object_id = _approve_as_exception(console, sid, ids[first])
-    assert "four_eyes_required" in console.publication_readiness(sid)["blockers"]
-    console.approve_second_review(actor_id=ids[second], snapshot_id=sid, object_id=object_id, assessment=affirmative_assessment(), evidence_not_applicable=True)
+    assert console.publication_readiness(sid)["four_eyes_advice_count"] == 1
+    with pytest.raises(ConsoleError, match="second_review_not_required"):
+        console.approve_second_review(actor_id=ids[second], snapshot_id=sid, object_id=object_id, assessment=affirmative_assessment(), evidence_not_applicable=True)
     assert not REVIEW_BLOCKERS & set(console.publication_readiness(sid)["blockers"])
     publisher = console.create_account(username="pub", password="fixture-only-pub", roles=("publisher",))
     assert console.publish(actor_id=publisher["account_id"], snapshot_id=sid)["published_items"]
@@ -366,14 +365,14 @@ def test_kernel_content_four_eyes_without_four_eyes_choice_needs_the_other_perso
 @pytest.mark.parametrize(("option", "reviewers", "first"), [
     ("uploader_sole", [], "anne"), ("one_other", ["bert"], "bert"),
 ])
-def test_kernel_content_four_eyes_under_one_reviewer_policy_routes_through_participation(kernel, option,
+def test_kernel_content_four_eyes_advice_does_not_override_added_required_participant(kernel, option,
                                                                                           reviewers, first):
     from src.review import review_participation_v1
     console, ids = kernel
     publisher = console.create_account(username="pub", password="fixture-only-pub", roles=("publisher",))
     sid = _ingest(console, ids, _choice(option, [ids[r] for r in reviewers]))["snapshot_id"]
     object_id = _approve_as_exception(console, sid, ids[first])
-    assert "four_eyes_required" in console.publication_readiness(sid)["blockers"]
+    assert console.publication_readiness(sid)["four_eyes_advice_count"] == 1
     review_participation_v1.execute(console, actor_id=publisher["account_id"], snapshot_id=sid,
                                     command_id="tweede-beoordelaar", expected_revision=console.objects_revision(sid),
                                     reason="Inhoud vraagt vier ogen.", action="add_required", reviewer_id=ids["dirk"])
@@ -383,15 +382,19 @@ def test_kernel_content_four_eyes_under_one_reviewer_policy_routes_through_parti
     assert console.publish(actor_id=publisher["account_id"], snapshot_id=sid)["published_items"]
 
 
-def test_kernel_content_four_eyes_optional_participant_can_give_the_second_review(kernel):
+def test_kernel_two_colleagues_with_four_eyes_follow_advice(kernel):
     console, ids = kernel
-    policy = {"contract": POLICY, "revision": 1, "primary": ids["bert"],
-              "assignments": [{"reviewer_id": ids["carla"], "participation": "optional"}]}
-    sid = _ingest(console, ids, {}, review_choice=None, review_policy=policy)["snapshot_id"]
+    choice = _choice("two_others", [ids["bert"], ids["carla"]], four_eyes=True)
+    sid = _ingest(console, ids, choice)["snapshot_id"]
     object_id = _approve_as_exception(console, sid, ids["bert"])
-    assert "four_eyes_required" in console.publication_readiness(sid)["blockers"]
-    console.approve_second_review(actor_id=ids["carla"], snapshot_id=sid, object_id=object_id, assessment=affirmative_assessment(), evidence_not_applicable=True)
-    assert not REVIEW_BLOCKERS & set(console.publication_readiness(sid)["blockers"])
+    readiness = console.publication_readiness(sid)
+    assert readiness["four_eyes_advice_count"] == 1
+    assert "four_eyes_required" in readiness["blockers"]
+    console.approve_second_review(actor_id=ids["carla"], snapshot_id=sid, object_id=object_id,
+                                  assessment=affirmative_assessment(), evidence_not_applicable=True)
+    readiness = console.publication_readiness(sid)
+    assert readiness["four_eyes_advice_count"] == 0
+    assert not REVIEW_BLOCKERS & set(readiness["blockers"])
 
 
 def test_every_required_reviewer_supplies_own_answers_and_evidence_choice(kernel):
@@ -479,3 +482,25 @@ def test_second_review_na_respects_confirmed_relation_validity_and_applicability
                                  else 'knowledge_relation_endpoint_type_invalid')
     assert physical_state(console, sid) == before
     assert console.workflow_review_store.read_events_for_snapshots([sid]) == events
+
+
+def test_review_and_publication_show_advice_after_restart(kernel, production_app):
+    from fastapi.testclient import TestClient
+    from tests.production_support import restart_production
+    console, ids = kernel
+    sid = _ingest(console, ids, _choice("two_others", [ids["bert"], ids["carla"]]))["snapshot_id"]
+    oid = _approve_as_exception(console, sid, ids["bert"])
+    before = console.object_review_bindings(sid)
+    console = restart_production(console)
+    assert console.object_review_bindings(sid) == before
+    client = TestClient(production_app(console))
+    client.post("/login", data={"username": "bert", "password": "fixture-only-bert"})
+    page = client.get("/review", params={"document": sid, "object": oid})
+    assert page.status_code == 200
+    assert "Metis adviseert een tweede beoordeling voor deze passage." in page.text
+    console.create_account(username="publisher", password="fixture-only-publisher", roles=("publisher",))
+    client.post("/login", data={"username": "publisher", "password": "fixture-only-publisher"})
+    page = client.get("/publish", params={"document": sid})
+    assert page.status_code == 200
+    assert "Advies vier ogen niet gevolgd: 1 passage" in page.text
+    assert 'data-publish-form' in page.text

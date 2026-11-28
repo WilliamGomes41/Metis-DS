@@ -36,7 +36,12 @@ def test_review_room_golden(case, tmp_path, monkeypatch, golden, production_cons
     args = {}
     if case != "empty":
         select_literal(console, "recommendation" if case.startswith("second_") else "definition")
-        sid = console.ingest(**command())["snapshot_id"]
+        intake = command()
+        if case in {"second_actionable", "second_same_reviewer"}:
+            intake.update(named_reviewers=[], review_choice={"contract": "review-configuration-v2",
+                "option": "two_others", "reviewers": [REVIEWER, OTHER], "readers": [],
+                "four_eyes_required": True})
+        sid = console.ingest(**intake)["snapshot_id"]
         rows = console.snapshot_objects(sid)
         heading = next(r for r in rows if r["object_type"] == "heading")
         content = next(r for r in rows if r["object_type"] not in {"document", "heading"})

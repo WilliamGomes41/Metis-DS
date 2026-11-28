@@ -257,12 +257,13 @@ def test_http_form_two_people_need_an_explicit_four_eyes_answer(system, option, 
     assert console.list_envelopes() == []
 
 
-def test_form_choice_for_one_reviewer_keeps_content_four_eyes():
+def test_form_choice_for_one_reviewer_keeps_content_advice():
     from src.review.four_eyes_v1 import requires_four_eyes
     from src.review.review_policy_v1 import CONTRACT as POLICY
     single = {"contract": POLICY, "revision": 1, "primary": "a", "assignments": []}
-    # A one-reviewer policy no longer switches off content-bound four eyes.
-    assert requires_four_eyes({"confirmed_object_type": "exception", "metadata": {"review_policy": single}}) is True
+    from src.review.four_eyes_v1 import content_requires_four_eyes
+    obj = {"confirmed_object_type": "exception", "metadata": {"review_policy": single}}
+    assert content_requires_four_eyes(obj) and not requires_four_eyes(obj)
 
 
 # A decision-tree PDF carries its graph review on a policy, so it is accepted

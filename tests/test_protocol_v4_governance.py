@@ -176,13 +176,13 @@ def test_alignment_versions_current_norm_and_preserves_prior_protocol_bytes() ->
     assert snapshot in read("PROTOCOL.md")
 
 
-def test_v4_5_four_eyes_is_advice_and_the_open_implementation_is_explicit() -> None:
+def test_v4_5_four_eyes_is_advice_applies_at_read_time() -> None:
     """Besluit William 2026-11-28: the uploader decides; Metis advises (#1197)."""
     protocol = read("PROTOCOL.md")
     section = protocol[protocol.index("### 6.3 Four-eyes"):protocol.index("### 6.4 Correcties")]
     assert "De uploader bepaalt bij het inleveren wie beoordeelt en of vier ogen geldt." in section
     assert "maar niet bindend" in section
     assert "nooit uitschakelen" not in section
-    assert "https://github.com/WilliamGomes41/Metis-DS/issues/1197" in section
+    assert "gekozen goedkeuringsregel bij het lezen" in section
     old = read("docs/history/protocol-v4.4/PROTOCOL_v4.4.0.md")
     assert "Een policy of configuratie mag deze eis verhogen, maar nooit uitschakelen." in old

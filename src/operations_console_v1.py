@@ -68,6 +68,7 @@ from src.review.four_eyes_v1 import (
     mark_four_eyes_on_object,
     publish_authorization_contract,
     requires_four_eyes,
+    content_requires_four_eyes,
 )
 from src.review.review_duty_v1 import SECOND_REVIEW, exact_current_approver_ids, review_duty_for, reviewer_route_for
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, is_g2_locator
@@ -523,7 +524,7 @@ def slow_review_kind(obj: dict[str, Any], *, review_path: str) -> bool:
         return False
     if review_lane(obj, review_path=path) == "fast":
         return False
-    if requires_four_eyes(obj, confirmed_type=obj.get("confirmed_object_type") or None):
+    if content_requires_four_eyes(obj) or requires_four_eyes(obj):
         return True
     duty_types = SLOW_BOOM_DUTY_TYPES if path == "boom" else SLOW_REVIEW_DUTY_TYPES
     confirmed = obj.get("confirmed_object_type")
@@ -4027,8 +4028,7 @@ class OperationsConsole:
         if policy != envelope.get("review_policy"):
             raise ConsoleError("review_policy_projection_mismatch")
         if policy is None and not requires_four_eyes(
-            target,
-            confirmed_type=str(target.get("confirmed_object_type") or "") or None,
+            target, review_configuration=envelope.get("review_configuration"),
         ):
             raise ConsoleError("second_review_not_required")
 
@@ -4852,6 +4852,7 @@ class OperationsConsole:
             "blockers": unique,
             "g2": "PASS" if g2_pass else "BLOCKED",
             "object_contracts": contracts,
+            "four_eyes_advice_count": sum(c["four_eyes_advice_unfollowed"] for c in contracts),
             "publishable_object_ids": [obj["object_id"] for obj in publishable],
             "publishable_object_count": len(publishable),
         }

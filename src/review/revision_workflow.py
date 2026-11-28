@@ -596,14 +596,14 @@ def _drop_risk_of_the_old_kind(proposed, raw, *, confirmed):
     fields come from the content and stay; a high risk level stays only when the fresh build itself reports it.
     The second review follows from what remains; confirming the corrected kind marks it again.
     """
-    from src.review.four_eyes_v1 import requires_four_eyes
+    from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes
     risk = proposed.get('risk')
     if confirmed != 'exception' or not isinstance(risk, dict):
         return
     risk['risk_fields'] = [field for field in risk.get('risk_fields') or [] if field != 'exception']
     if risk.get('risk_level') == 'high' and (raw.get('risk') or {}).get('risk_level') != 'high':
         risk['risk_level'] = 'standard'
-    risk['requires_second_review'] = requires_four_eyes(proposed)
+    risk['requires_second_review'] = content_requires_four_eyes(proposed) or requires_four_eyes(proposed)
 
 
 def _drop_confirmation_of_another_kind(proposed, raw, *, peers=None, next_kinds=None):
