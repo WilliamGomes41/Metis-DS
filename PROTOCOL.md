@@ -1,10 +1,12 @@
-# V&VN Data Services — Protocol v4.4.0
+# V&VN Data Services — Protocol v4.5.0
 
 **Status:** Vigerend — enige actuele protocolnorm
 
-**Versie:** 4.4.0
+**Versie:** 4.5.0
 
-**Datum:** 2026-11-28 (v4.3.0: 2026-10-22; v4.2.0: 2026-10-18; v4.1.0: 2026-10-18; v4.0.0: 2026-09-27)
+**Datum:** 2026-11-28 (v4.4.0: 2026-11-28; v4.3.0: 2026-10-22; v4.2.0: 2026-10-18; v4.1.0: 2026-10-18; v4.0.0: 2026-09-27)
+
+**Wijziging 4.5.0.** De uploader beslist of vier ogen geldt, ook bij risicovolle inhoud. Metis signaleert hoog risico, risicovelden en bevestigde uitzonderingen en geeft dan een advies dat niet bindend is (§6.3, besluit William 2026-11-28). De uitvoering staat open in [#1197](https://github.com/WilliamGomes41/Metis-DS/issues/1197).
 
 **Wijziging 4.4.0.** De menselijke annotator wijst voor beslisbomen bronmateriaal aan en labelt het. Bij de omschakeling worden openstaande modelpogingen afgesloten met de zichtbare reden `decision_tree_model_route_retired`. De gebruiker kan via een nieuwe werkrevisie verder. Zie [besluit #1191](docs/change-contracts/1191-decision-tree-annotation-route.md#10-besluiten-over-review-en-omschakeling).
 
@@ -168,11 +170,15 @@ Review is proportioneel aan risico en disposition. Structurele/contextuele passa
 
 ### 6.3 Four-eyes
 
-Inhoudsgebonden vier ogen geldt onder iedere actuele reviewpolicy en reviewconfiguratie: een object met hoog risico, een bevestigd exception-type of een aanwezig risicoveld vereist twee onafhankelijke menselijke goedkeuringen op de exacte actuele objectversie. Een policy of configuratie mag deze eis verhogen, maar nooit uitschakelen. Ook een optionele deelnemer kan de tweede goedkeuring leveren wanneer die persoon daartoe bevoegd is; dezelfde persoon telt niet tweemaal en een AI of lezer telt niet mee.
+De uploader bepaalt bij het inleveren wie beoordeelt en of vier ogen geldt. Kiest de uploader vier ogen, dan zijn twee onafhankelijke menselijke goedkeuringen op de exacte actuele objectversie nodig. Ook een optionele deelnemer kan de tweede goedkeuring leveren wanneer die persoon daartoe bevoegd is. Dezelfde persoon telt niet tweemaal, en een AI of lezer telt niet mee.
 
-`explicit-review-v1` en `managed-review-v2` leggen de primaire reviewer en optional/required assignments vast. Iedere vereiste deelnemer moet onafhankelijk de exacte actuele objectversies en, bij beslisbomen, de graaf beoordelen; een optionele deelnemer vervangt geen ontbrekende required deelnemer. Bij een expliciet gekozen `review-configuration-v1` of `review-configuration-v2` bepaalt de versiegebonden configuratie wie mag beoordelen en hoeveel goedkeuringen nodig zijn, met behoud van de inhoudsgebonden vier-ogeneis. Onvoldoende bevoegde onafhankelijke reviewers blokkeert publicatie.
+Metis signaleert inhoud met hoog risico, een aanwezig risicoveld (zoals een dosering) of een bevestigd exception-type. Bij zulke inhoud adviseert Metis vier ogen. Het advies is zichtbaar in Review en bij Publicatie, maar niet bindend: het verhoogt het vereiste aantal goedkeuringen niet. Publicatie toont een niet-blokkerende melding wanneer het advies niet is gevolgd.
 
-Historische releases worden uitsluitend hergeverifieerd volgens hun vastgelegde reviewcontract; de historische regel waarbij een policy de inhoudsgebonden vier-ogeneis verving is geen route voor nieuwe publicaties. Een extra reviewer vervangt nooit ontbrekend bronbewijs. Vaststellingsstatus is een bronverklaring met herkomst, geen universele aanname en geen vervanging van transformatie-review.
+`explicit-review-v1` en `managed-review-v2` leggen de primaire reviewer en optional/required assignments vast. Iedere vereiste deelnemer moet onafhankelijk de exacte actuele objectversies en, bij beslisbomen, de graaf beoordelen; een optionele deelnemer vervangt geen ontbrekende required deelnemer. Bij een expliciet gekozen `review-configuration-v1` of `review-configuration-v2` bepaalt de versiegebonden configuratie wie mag beoordelen en hoeveel goedkeuringen nodig zijn. Onvoldoende bevoegde onafhankelijke reviewers blokkeert publicatie.
+
+**Open uitvoering.** Tot [#1197](https://github.com/WilliamGomes41/Metis-DS/issues/1197) is geïmplementeerd, dwingt de code nog de regel van 4.4.0 af: inhoudsgebonden vier ogen is verplicht onder iedere policy en configuratie. Die afwijking is strenger dan deze norm en verlaagt geen review- of publicatievoorwaarde.
+
+Historische releases worden uitsluitend hergeverifieerd volgens hun vastgelegde reviewcontract en de vier-ogenregel waaronder ze zijn gepubliceerd. Een extra reviewer vervangt nooit ontbrekend bronbewijs. Vaststellingsstatus is een bronverklaring met herkomst, geen universele aanname en geen vervanging van transformatie-review.
 
 ### 6.4 Correcties
 
@@ -335,4 +341,4 @@ Om te bepalen wat Metis nu moet doen, hoeft de V2-deltaketen niet meer te worden
 
 De ongewijzigde V3-stand vóór deze wijziging is bewaard onder `docs/history/protocol-v3/`. De stand van Protocol v4.0.0 vóór de wijziging naar 4.1.0 is bewaard onder `docs/history/protocol-v4.0/`. De stand van Protocol v4.1.0 vóór de wijziging naar 4.2.0 is bewaard onder `docs/history/protocol-v4.1/`. De stand van Protocol v4.2.0 vóór de wijziging naar 4.3.0 is bewaard onder `docs/history/protocol-v4.2/`. Versienummers in bestaande releases en historische fixtures worden nooit achteraf herschreven; nieuwe releases registreren de geldende publicatieprotocolversie.
 
-De tekst van Protocol v4.3.0 vóór de afstemming naar v4.3.1 op 2026-11-01 is bytegelijk bewaard in [de v4.3-snapshot](docs/history/protocol-v4.3/PROTOCOL_BEFORE_ALIGNMENT_2026-11-01.md). De tekst van Protocol v4.3.1 vóór de wijziging naar v4.4.0 op 2026-11-28 is bytegelijk bewaard in [de v4.3.1-snapshot](docs/history/protocol-v4.3/PROTOCOL_v4.3.1.md).
+De tekst van Protocol v4.3.0 vóór de afstemming naar v4.3.1 op 2026-11-01 is bytegelijk bewaard in [de v4.3-snapshot](docs/history/protocol-v4.3/PROTOCOL_BEFORE_ALIGNMENT_2026-11-01.md). De tekst van Protocol v4.3.1 vóór de wijziging naar v4.4.0 op 2026-11-28 is bytegelijk bewaard in [de v4.3.1-snapshot](docs/history/protocol-v4.3/PROTOCOL_v4.3.1.md). De tekst van Protocol v4.4.0 vóór de wijziging naar v4.5.0 op 2026-11-28 is bytegelijk bewaard in [de v4.4.0-snapshot](docs/history/protocol-v4.4/PROTOCOL_v4.4.0.md).

@@ -21,11 +21,11 @@ def read(path: str) -> str:
 def test_v4_is_current_and_v3_is_frozen() -> None:
     current, old = read("PROTOCOL.md"), read("docs/history/protocol-v3/PROTOCOL.md")
     assert current.startswith("# V&VN Data Services — Protocol v4")
-    assert "**Versie:** 4.4.0" in current
+    assert "**Versie:** 4.5.0" in current
     assert old.startswith("# V&VN Data Services — Protocol v3")
     assert "**Versie:** 3.0.0" in old
     assert read("docs/history/protocol-v3/ROADMAP.md").startswith("# Metis — Roadmap v3")
-    assert "Protocol v4.4.0" in read("docs/GOVERNANCE.md")
+    assert "Protocol v4.5.0" in read("docs/GOVERNANCE.md")
 
 def test_v4_retains_safety_and_describes_actual_modes() -> None:
     protocol = read("PROTOCOL.md")
@@ -42,7 +42,7 @@ def test_v4_retains_safety_and_describes_actual_modes() -> None:
 
 def test_runtime_declares_current_protocol() -> None:
     from src.operations_console_v1 import PUBLICATION_PROTOCOL_VERSION
-    assert PUBLICATION_PROTOCOL_VERSION == "4.4.0"
+    assert PUBLICATION_PROTOCOL_VERSION == "4.5.0"
     assert f"(v{PUBLICATION_PROTOCOL_VERSION})" in read("docs/history/README.md")
 
 
@@ -105,15 +105,15 @@ def test_previous_protocols_are_archived_without_breaking_approval_evidence() ->
         assert hashlib.sha256(legacy.read_bytes()).hexdigest() == manifest["protocol_sha256"]
 
 
-def test_v4_4_is_vigerend_while_implementation_gaps_remain_explicit() -> None:
+def test_v4_5_is_vigerend_while_implementation_gaps_remain_explicit() -> None:
     protocol = read("PROTOCOL.md")
-    assert protocol.startswith("# V&VN Data Services — Protocol v4.4.0\n")
+    assert protocol.startswith("# V&VN Data Services — Protocol v4.5.0\n")
     assert "**Status:** Vigerend — enige actuele protocolnorm" in protocol
-    assert "**Versie:** 4.4.0" in protocol
+    assert "**Versie:** 4.5.0" in protocol
     assert "https://github.com/WilliamGomes41/Metis-DS/issues/877" in protocol
     assert "https://github.com/WilliamGomes41/Metis-DS/issues/695" in protocol
     workflow = read("docs/DEVELOPMENT_WORKFLOW.md")
-    assert "product- en veiligheidsregels staan uitsluitend in `PROTOCOL.md` (v4.4.0)" in workflow
+    assert "product- en veiligheidsregels staan uitsluitend in `PROTOCOL.md` (v4.5.0)" in workflow
     assert "Alle v2.6–v2.11-regels blijven van kracht" not in workflow
     assert "Alle v2.6–v2.11-regels blijven van kracht" in read(
         "docs/history/protocol-v2/DEVELOPMENT_WORKFLOW_PRE_V4_1_2026-10-18.md"
@@ -157,7 +157,7 @@ def test_alignment_versions_current_norm_and_preserves_prior_protocol_bytes() ->
     )
     current_version = re.search(r"^\*\*Versie:\*\* (\S+)", read("PROTOCOL.md"), re.MULTILINE)
     assert current_version is not None
-    assert current_version.group(1) == PUBLICATION_PROTOCOL_VERSION == "4.4.0"
+    assert current_version.group(1) == PUBLICATION_PROTOCOL_VERSION == "4.5.0"
     assert "**Versie:** 4.3.0" in previous_bytes.decode("utf-8")
     assert previous_path in read("PROTOCOL.md")
     # The v4.3.1 norm before #1191 is kept byte for byte.
@@ -167,3 +167,22 @@ def test_alignment_versions_current_norm_and_preserves_prior_protocol_bytes() ->
     )
     assert "**Versie:** 4.3.1" in read(snapshot)
     assert snapshot in read("PROTOCOL.md")
+    # The v4.4.0 norm before #1197 is kept byte for byte.
+    snapshot = "docs/history/protocol-v4.4/PROTOCOL_v4.4.0.md"
+    assert hashlib.sha256((ROOT / snapshot).read_bytes()).hexdigest() == (
+        "9ee8e2800320cd5741bbdc87744f0ea43e69af9a937d4e8fc6a4aee9d97a2bfc"
+    )
+    assert "**Versie:** 4.4.0" in read(snapshot)
+    assert snapshot in read("PROTOCOL.md")
+
+
+def test_v4_5_four_eyes_is_advice_and_the_open_implementation_is_explicit() -> None:
+    """Besluit William 2026-11-28: the uploader decides; Metis advises (#1197)."""
+    protocol = read("PROTOCOL.md")
+    section = protocol[protocol.index("### 6.3 Four-eyes"):protocol.index("### 6.4 Correcties")]
+    assert "De uploader bepaalt bij het inleveren wie beoordeelt en of vier ogen geldt." in section
+    assert "maar niet bindend" in section
+    assert "nooit uitschakelen" not in section
+    assert "https://github.com/WilliamGomes41/Metis-DS/issues/1197" in section
+    old = read("docs/history/protocol-v4.4/PROTOCOL_v4.4.0.md")
+    assert "Een policy of configuratie mag deze eis verhogen, maar nooit uitschakelen." in old
