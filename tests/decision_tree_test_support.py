@@ -57,7 +57,7 @@ def annotation_entries(fragments, tree):
     """
     from src.vorming.human_annotation_decision_tree_v1 import empty_entries, export_entries
     inventory = tree["inventory"]
-    if any(fragment.get("boom_id") is not None for fragment in fragments):
+    if "branches" in tree:
         entries = export_entries(fragments, inventory)
         incoming = {edge["to"] for edge in entries["connections"]}
         first = next(unit for unit in entries["units"] if unit["ref"] not in incoming)
