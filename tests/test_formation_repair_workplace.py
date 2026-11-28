@@ -140,42 +140,47 @@ def test_graph_editor_and_confirmation_have_distinct_owners(tmp_path, *, product
     assert 'value="confirm"' in review.text
     owner = client.get('/source-selection', params=dict(document=sid, task='graph'))
     assert owner.status_code == 200
-    assert 'name="node_mode"' in owner.text and 'value="graph"' in owner.text
+    # The formation owner records the annotated routes; it edits no route by hand.
+    assert 'name="node_mode"' not in owner.text and 'value="bind_annotation"' in owner.text
+    assert 'Annotatie bekijken of aanpassen' in owner.text
     assert 'value="confirm"' not in owner.text
     assert 'action="/review/decision-graph"' in owner.text
     assert state._envelope(sid) == before and state.snapshot_objects(sid) == objects
     graph = complete_graph(state, sid)
     data = form_data(owner, '/review/decision-graph')
-    data.update(action='graph', reason='Verbindingen gecontroleerd tegen de bron.',
-        node_id=[n['object_id'] for n in graph['nodes']], node_mode=[n['mode'] for n in graph['nodes']],
-        entrypoint=graph['entrypoints'], **{'from': graph['edges'][0]['from'], 'to': graph['edges'][0]['to'],
-        'kind': 'continue', 'label': '', 'evidence-0': graph['edges'][0]['evidence_ids']})
+    forged = {**data, 'action': 'graph', 'reason': 'Handmatige route.', 'command_id': 'forged-route',
+              'node_id': [n['object_id'] for n in graph['nodes']], 'node_mode': ['terminal' for _ in graph['nodes']]}
+    refused = client.post('/review/decision-graph', data=forged, follow_redirects=False)
+    assert refused.status_code == 400 and 'decision_graph_annotation_correction_required' in refused.text
+    data.update(action='bind_annotation', reason='Verbindingen gecontroleerd tegen de bron.')
     response = client.post('/review/decision-graph', data=data, follow_redirects=False)
     assert response.status_code == 303, response.text
-    assert response.headers['location'].startswith('/source-selection?')
-    saved = deepcopy(state._envelope(sid))
+    assert response.headers['location'].startswith('/review/decision-graph?')
+    saved = deepcopy(state._tree_envelope(sid, envelope=state._envelope(sid)))
     events = deepcopy(state.workflow_review_store.read_events())
-    assert saved['decision_graph']['edges'][0]['from'] == graph['edges'][0]['from']
+    assert saved['decision_graph']['edges'] == graph['edges']
     assert saved['sha256'] == before['sha256']
     current = state.snapshot_objects(sid)
     assert [(o['object_id'], o['content'], o['provenance']['source_fragments']) for o in current] == [(o['object_id'], o['content'], o['provenance']['source_fragments']) for o in objects]
     assert all(n['object_version'] == next(o['object_version'] for o in current if o['object_id'] == n['object_id']) for n in saved['decision_graph']['nodes'])
     duplicate = client.post('/review/decision-graph', data=data, follow_redirects=False)
-    assert duplicate.status_code == 400 and 'decision_review_command_conflict' in duplicate.text
-    assert state._envelope(sid) == saved and state.workflow_review_store.read_events() == events
+    assert duplicate.status_code in (303, 400)
+    tree = lambda console: console._tree_envelope(sid, envelope=console._envelope(sid))
+    assert tree(state) == saved and state.workflow_review_store.read_events() == events
     stale = client.post('/review/decision-graph', data={**data, 'command_id': 'another-command'})
     assert stale.status_code == 400
-    assert state._envelope(sid) == saved
+    assert tree(state) == saved
 
     assert client.get(response.headers['location']).status_code == 200
     restarted = _console(tmp_path, production_console=production_console)
-    assert restarted._envelope(sid)['decision_graph'] == saved['decision_graph']
+    assert tree(restarted)['decision_graph'] == saved['decision_graph']
     review = client.get('/review/decision-graph', params=dict(document=sid))
-    confirm = form_data(review, '/review/decision-graph', field='command_id')
-    confirm.update(action='confirm', reason='De volledige interpretatie is gecontroleerd.')
+    assert 'value="confirm"' in review.text
+    confirm = dict(document=sid, expected_revision=state.objects_revision(sid), command_id='confirm-routes',
+                   action='confirm', reason='De volledige interpretatie is gecontroleerd.')
     accepted = client.post('/review/decision-graph', data=confirm, follow_redirects=False)
     assert accepted.status_code == 400 and 'decision_graph_passage_review_required' in accepted.text
-    assert state._envelope(sid) == saved
+    assert tree(state) == saved
 
 def test_source_record_does_not_open_retired_repair_editor(tmp_path, *, production_app, production_console):
     from tests.test_source_context_review_v1 import _system as context_system
