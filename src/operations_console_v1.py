@@ -2356,12 +2356,18 @@ class OperationsConsole:
             ):
                 raise ConsoleError("processing_command_conflict")
         with self._source_attempt_failure(snapshot_id, attempt["attempt_id"],claim_token=(attempt.get("dispatch") or {}).get("token")):
-            if attempt.get('kind') == 'human_annotation_source':
-                from src.vorming.human_annotation_source_v1 import execute
-                return execute(self, actor_id=actor_id, snapshot_id=snapshot_id, attempt=attempt, deadline=deadline)
-            if attempt.get('kind') == 'human_annotation_build':
-                from src.vorming.human_annotation_build_v1 import execute
-                return execute(self, actor_id=actor_id, snapshot_id=snapshot_id, attempt=attempt, deadline=deadline)
+            if attempt.get('kind') in {'human_annotation_source', 'human_annotation_build'}:
+                if attempt['kind'] == 'human_annotation_source':
+                    from src.vorming.human_annotation_source_v1 import execute
+                else:
+                    from src.vorming.human_annotation_build_v1 import execute
+                result = execute(self, actor_id=actor_id, snapshot_id=snapshot_id, attempt=attempt, deadline=deadline)
+                # Success is observed like a failure; the trace otherwise never sees it end.
+                from src.vorming.processing_trace_v1 import observe
+                finished = next((row for row in self._processing_history_envelope(snapshot_id).get('processing_attempts') or []
+                                 if row['attempt_id'] == attempt['attempt_id']), attempt)
+                observe('processing_finished', snapshot_id, finished)
+                return result
             if attempt.get("processing_configuration"):
                 from src.vorming.source_selection_v1 import configuration
                 if attempt["processing_configuration"] != configuration(self):
