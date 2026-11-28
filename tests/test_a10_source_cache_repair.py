@@ -128,7 +128,9 @@ def seed(root, backend, route, patch):
     rows = console._load_objects(sid, remember=False)
     target = next(row for row in console.snapshot_objects(sid)
                   if ((row.get("metadata") or {}).get("semantic_passage", {}).get("selection_origin") == "proposal_selected"
-                      if not route.startswith("decision") else row["object_type"] not in {"document", "heading"}))
+                      if not route.startswith("decision") else row["object_type"] not in {"document", "heading"}
+                      # A tree passage whose own fragment is among its offered source units.
+                      and selected(console.source_units(snapshot_id=sid, object_id=row["object_id"]), row)))
     if not route.startswith("decision"):
         assert KEY in console._envelope(sid)
     if route.startswith("legacy"):

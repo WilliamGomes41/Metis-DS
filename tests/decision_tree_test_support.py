@@ -179,7 +179,8 @@ def annotate_trees_at_ingest(console):
     ingest = console.ingest
 
     def ingest_and_annotate(**command):
-        if command.get("class_") == "beslisboom" and not command.get("review_policy"):
+        if (command.get("class_") == "beslisboom" and not command.get("review_policy")
+                and not command.get("review_choice")):
             # An upload always records a review policy; the named reviewer stays the reviewer.
             from src.review.review_policy_v1 import CONTRACT
             named = list(command.get("named_reviewers") or [])
