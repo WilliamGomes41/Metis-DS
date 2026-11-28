@@ -71,6 +71,7 @@ def test_governance_approved_without_exact_t9_binding_stays_in_review(tmp_path, 
     candidate = next(row for row in rows if content_reviewable(row))
     candidate["object_type"] = candidate["confirmed_object_type"] = "definition"
     candidate["governance"]["validation_status"] = "approved"
+    candidate["risk"]["risk_level"] = "high"
     stamp_canonical_hashes(candidate)
     install_fixture_history(console, snapshot_id, rows)
     before_objects = deepcopy(console.snapshot_objects(snapshot_id, include_blocked=True))
@@ -79,6 +80,7 @@ def test_governance_approved_without_exact_t9_binding_stays_in_review(tmp_path, 
 
     readiness = console.publication_readiness(snapshot_id)
 
+    assert "four_eyes_required" not in readiness["blockers"]
     assert readiness["review_complete"] is False
     assert readiness["curation_ready"] is False
     assert REVIEW_WORK_INCOMPLETE in readiness["curation_blockers"]

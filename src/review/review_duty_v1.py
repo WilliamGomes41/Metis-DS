@@ -13,7 +13,7 @@ from typing import Any, Iterable
 from src.review.review_card_facts_v1 import preserve_review_sources as preserve_fragments
 
 from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED, admission_of
-from src.review.four_eyes_v1 import requires_four_eyes, reviewer_is_agent
+from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes, reviewer_is_agent
 from src.knowledge_relations_v1 import (
     confirmed_knowledge_relations_of,
     proposed_knowledge_relations_of,
@@ -205,10 +205,8 @@ def review_duty_lane(
 
     if (
         obj_type in _CONTEXTUAL_TYPES
-        or requires_four_eyes(
-            obj,
-            confirmed_type=str(obj.get("confirmed_object_type") or "") or None,
-        )
+        or content_requires_four_eyes(obj)
+        or requires_four_eyes(obj)
         or _relation_review_required(obj)
     ):
         return LANE_CONTEXTUAL
