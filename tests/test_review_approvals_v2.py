@@ -89,11 +89,13 @@ def test_reader_and_undesignated_never_count():
         assert "review_configuration_approval_missing" in _contract(approvers, configuration)["authorization_blockers"]
 
 
-@pytest.mark.parametrize("approvers,unfollowed", [
-    (["rev-a"], True), (["rev-a", "rev-z"], True), (["rev-a", "rev-b"], False),
+@pytest.mark.parametrize(("four_eyes", "approvers", "unfollowed"), [
+    (False, ["rev-a"], True),
+    (False, ["rev-b"], True),
+    (True, ["rev-a", "rev-b"], False),
 ])
-def test_risk_advice_counts_only_designated_current_approvals(approvers, unfollowed):
-    configuration = _v2("two_others", ["rev-a", "rev-b"])
+def test_risk_advice_matches_the_completed_upload_choice(four_eyes, approvers, unfollowed):
+    configuration = _v2("two_others", ["rev-a", "rev-b"], four_eyes=four_eyes)
     result = _contract(approvers, configuration, high_risk=True)
     assert result["authorization_blockers"] == []
     assert result["four_eyes_advice_unfollowed"] is unfollowed
