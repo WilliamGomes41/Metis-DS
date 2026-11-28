@@ -33,6 +33,10 @@ def references(value):
     def visit(item):
         if isinstance(item, dict):
             for key, child in item.items():
+                if key == '_decision_parent':
+                    # A split decision line names the extracted parent it came from:
+                    # provenance of the line itself, not a fragment of this read.
+                    continue
                 if key == 'block_id' and isinstance(child, str):
                     blocks.add(child)
                 elif key in {'raw_object_id', 'fragment_id'} and isinstance(child, str):
