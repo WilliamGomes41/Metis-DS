@@ -127,6 +127,22 @@ def correct_by_annotation(console, actor_id, snapshot_id, change):
     return receipt
 
 
+def save_tree_annotation(console, actor_id, snapshot_id):
+    """Save the reviewer's graph on a prepared tree source, without building it."""
+    from uuid import uuid4
+    from src.vorming import human_annotation_v1 as annotation
+    scope = {"actor_id": actor_id, "snapshot_id": snapshot_id}
+    view = annotation.prepare(console, **scope, expected_revision=console.objects_revision(snapshot_id))
+    row, fragments = annotation._read_set(console, snapshot_id)
+    entries = (getattr(console, "_test_annotation_entries", None) or annotation_entries)(
+        fragments, row["extraction"]["tree_source"])
+    return annotation.save(console, **scope, annotation_id=str(uuid4()), command_id=str(uuid4()), expected_revision=0,
+                           expected_generation=view["generation"],
+                           expected_objects_revision=console.objects_revision(snapshot_id),
+                           extraction_hash=view["extraction_hash"], normalization=view["normalization"],
+                           selection=entries)
+
+
 def form_by_annotation(console, actor_id, snapshot_id):
     """Form a received decision tree through the production annotation route (#1191).
 
@@ -136,16 +152,10 @@ def form_by_annotation(console, actor_id, snapshot_id):
     draw another graph on the same source.
     """
     from uuid import uuid4
-    from src.vorming import human_annotation_v1 as annotation, human_annotation_build_v1 as build
+    from src.vorming import human_annotation_build_v1 as build
     from src.vorming.worker_handover_v1 import native_attempt
     scope = {"actor_id": actor_id, "snapshot_id": snapshot_id}
-    view = annotation.prepare(console, **scope, expected_revision=console.objects_revision(snapshot_id))
-    row, fragments = annotation._read_set(console, snapshot_id)
-    entries = (getattr(console, "_test_annotation_entries", None) or annotation_entries)(
-        fragments, row["extraction"]["tree_source"])
-    annotation.save(console, **scope, annotation_id=str(uuid4()), command_id=str(uuid4()), expected_revision=0,
-                    expected_generation=view["generation"], expected_objects_revision=console.objects_revision(snapshot_id),
-                    extraction_hash=view["extraction_hash"], normalization=view["normalization"], selection=entries)
+    save_tree_annotation(console, actor_id, snapshot_id)
     overview = build.overview(console, **scope)
     receipt = build.finalize(console, actor_id=actor_id, snapshot_id=snapshot_id, command_id=str(uuid4()),
                              overview_hash=overview["overview_hash"], expected_generation=overview["generation"],
