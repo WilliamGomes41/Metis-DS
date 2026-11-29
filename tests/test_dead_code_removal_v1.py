@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 REMOVED = {
     "src.audit_archive_store_v1": ("_archive_coordinates",),
-    "src.vorming.extract_metrics_v1": ("_source_count", "_match_gold_row", "_status_ok"),
+    "src.evaluation.extract_metrics_v1": ("_source_count", "_match_gold_row", "_status_ok"),
     "src.forensic_trace_v1": ("_objects_for_span", "pending_rejection_keys", "source_lineage_acceptance"),
     "src.knowledge_relations_v1": ("legacy_confirmed_semantic_relations_exist",),
     "src.operations_console_app": ("_relation_checkboxes",),
@@ -100,10 +100,10 @@ def test_unrelated_same_name_elsewhere_is_not_a_reference(tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize("rel,text", [
-    ("src/caller_v1.py", "from src.vorming.extract_metrics_v1 import _status_ok\n"),
-    ("src/caller_v1.py", "import src.vorming.extract_metrics_v1 as metrics\nmetrics._status_ok({})\n"),
+    ("src/caller_v1.py", "from src.evaluation.extract_metrics_v1 import _status_ok\n"),
+    ("src/caller_v1.py", "import src.evaluation.extract_metrics_v1 as metrics\nmetrics._status_ok({})\n"),
     ("tests/test_caller.py", "getattr(importlib.import_module('src.workflows.workflow_remaining_postgres_v1'), 'delete_secret')\n"),
-    ("src/vorming/extract_metrics_v1.py", "def _status_ok(row):\n    return True\n"),
+    ("src/evaluation/extract_metrics_v1.py", "def _status_ok(row):\n    return True\n"),
 ])
 def test_reference_through_defining_module_is_still_caught(tmp_path, monkeypatch, rel, text):
     _plant(tmp_path, rel, text)
