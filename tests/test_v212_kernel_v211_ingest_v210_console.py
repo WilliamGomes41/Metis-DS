@@ -579,10 +579,10 @@ def test_empty_fixture_projection_cannot_serve_a_reviewed_unpublished_record(tmp
     live_path = tmp_path / "empty-projection.jsonl"
     write_jsonl([live_only], tmp_path / "published.jsonl")
     write_jsonl([], live_path)
-    client2, headers2 = _product_client(tmp_path, live_path)
-    reconstructed = client2.post(
+    client, headers = _product_client(tmp_path, live_path)
+    reconstructed = client.post(
         "/v1/retrieve",
-        headers=headers2,
+        headers=headers,
         json={"query": "Wat adviseert deze richtlijn bij een alarmsignaal?"},
     ).json()
     assert reconstructed["answerability"] != "supported"

@@ -241,7 +241,8 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     target_url = f"/v1/documents/{v2['document_id']}"
     other_url = f"/v1/documents/{other['document_id']}"
     assert api.get(target_url, headers=headers).status_code == 200
-    kept = api.get(other_url, headers=headers).json()["document"]
+    kept = api.get(other_url, headers=headers).json()
+    assert kept["document_id"] == other["document_id"]
 
     payload = {**stale, "snapshot_id": v2["snapshot_id"], "expected_release_id": r2["release_id"]}
     with monkeypatch.context() as patch:
@@ -253,7 +254,8 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     retired = api.get(target_url, headers=headers)
     assert retired.status_code == 404
     assert retired.json()["detail"]["code"] == "document_not_found"
-    assert api.get(other_url, headers=headers).json()["document"] == kept
+    remaining = api.get(other_url, headers=headers).json()
+    assert remaining == {**kept, "request_id": remaining["request_id"]}
     assert client.post("/publish/withdraw", data=payload).status_code == 200
     with console.canonical_publication_store._connect() as con:
         events = con.execute("SELECT actor,details FROM audit_events WHERE entity_id=%s AND event_type='release_withdrawn'", (r2["release_id"],)).fetchall()
