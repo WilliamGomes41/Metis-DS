@@ -5,7 +5,17 @@ it does not create KnowledgeObjects, review decisions, publication releases or
 serving records. The normal deployment-owned passage-formation mode is never
 changed by an experiment.
 
-> **Retired by Protocol 4.3.0 (2026-10-22).** The deterministic formation route
+**Current archive access (#1188, #1215).** The console routes were removed in #1188.
+`src.settings.route_comparison_v1.ComparisonStore` reads the original JSON files
+or PostgreSQL payloads in `workflow.route_comparisons`. Pass the caller's authorized
+snapshot IDs to `get` or `list`. Listing also requires the owner ID. Use `blind_view`
+on a retrieved record in an assessment state to see the original A/B labels and
+outputs. The full record includes any assessments, analyses and decision already
+saved. Opening an unfinished record preserves its last recorded state and version.
+
+The workflow and storage notes below describe the retired implementation.
+
+> **Protocol 4.3.0 at the time (2026-10-22).** The deterministic formation route
 > no longer exists. New comparisons are refused (`comparison_route_retired`), a
 > pending deterministic arm can never be claimed, and the create/freeze routes are
 > removed. Recorded comparisons stay readable and can still be assessed,

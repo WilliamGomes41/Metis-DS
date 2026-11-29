@@ -120,6 +120,18 @@ situatie. De referentiedatasets staan in `data/golden/`, `data/holdout/` en
 | `atomic_replace_projection` | Testdata voor de Product API. Drie fixturetestsuites schreven hiermee JSONL. | Verwijderd. De suites voor protocol v2.12, v2.13 en reviewvolledigheid gebruiken de bestaande `write_jsonl` uit `src.retrieval.retrieval_projection_v2` om hun testgegevens te schrijven. |
 | `compiled_knowledge_inputs` | Afgeleide kennis na publicatie (PROTOCOL §12.1). Alleen `tests/test_llm_provider_v1.py` importeert de functie. | Behouden op het gedocumenteerde importpad. De functie levert actieve objecten en publicatiegegevens na verificatie van de bronbytes. De tests bewaken ook weigering bij een afwijkende bron of dubbel object. De compiler zelf is een toekomstige functie. |
 
+#### Stap 4 · Historische routevergelijkingen (#1215)
+
+De laatste console-aanroeper verdween in #1188. Het contract voor de annotatieroute
+(#1015) bewaart de opgeslagen experimenten als alleen-lezen bewijs.
+
+| Symbool in `src/settings/route_comparison_v1.py` | Eigenaar en laatst aangetoonde aanroeper | Besluit en bewijs |
+| --- | --- | --- |
+| `claim_arm`, `finish_arm`, `fail_arm` | Experimentuitvoering. Alleen de levenscyclustest startte en voltooide nog pogingen. | Verwijderd. De oude HTTP-runroute geeft ook met een bestaand dossier 404. |
+| `assess`, `analyze`, `close`, `cancel` | Experimentbeoordeling. Alleen de levenscyclustest schreef nog beoordelingen, rapporten en besluiten. | Verwijderd. Bestaande beoordelingen, rapporten, besluiten en gebeurtenissen zijn via `get` integraal teruggelezen. |
+| `ComparisonStore.create`, `ComparisonStore.change` en hun schrijf- en vergrendelcode | Experimentopslag. Alleen de levenscyclustest maakte of wijzigde nog dossiers. | Verwijderd. De lezer schrijft geen lockbestanden en werkt binnen een alleen-lezen PostgreSQL-transactie. |
+| `ComparisonStore.get`, `ComparisonStore.list`, `blind_view` | Historisch experimenteel bewijs. De archieftests lezen afgesloten en lopende dossiers. | Behouden. `tests/test_route_comparison_v1.py` controleert beide opslagvormen, snapshotbereik, eigenaarsfilter en de oorspronkelijke geblindeerde uitvoer. |
+
 ### A3. Modules zonder importeur in `src`
 
 Geen andere `src`-module importeert deze. Ze leven op een script, een test of een

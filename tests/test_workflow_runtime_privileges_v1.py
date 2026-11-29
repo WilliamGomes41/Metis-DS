@@ -159,6 +159,16 @@ def test_deliberately_narrow_grants_do_not_fail(runtime_role):
     assert _observe(con, role, view_check=True)["status"] == "PASS"
 
 
+def test_archived_comparisons_require_only_select(runtime_role):
+    con, role = runtime_role
+    _grant_expected(con, role, skip={"route_comparisons"})
+    observed = _observe(con, role)
+    assert observed["missing_privileges"] == ["route_comparisons:SELECT"]
+    assert observed["grants"] == [f'GRANT SELECT ON workflow.route_comparisons TO "{role}";']
+    con.execute(observed["grants"][0])
+    assert _observe(con, role)["status"] == "PASS"
+
+
 def test_view_check_table_is_only_required_when_enabled_and_sequences_are_checked(runtime_role):
     con, role = runtime_role
     _grant_expected(con, role, skip={"view_checks"}, sequences=False)

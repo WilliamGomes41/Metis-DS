@@ -181,7 +181,7 @@ RUNTIME_TABLE_PRIVILEGES = {
     "entra_sessions": (_S, _I),
     "entra_flows": (_S, _I, _D),
     "quality_measurements": (_S, _I, _U),
-    "route_comparisons": (_S, _I, _U),
+    "route_comparisons": (_S,),
     "publication_refusals": (_S, _I, _D),
     "view_checks": (_S, _I, _U),
     "processing_attempts": (_S, _I, _U),
