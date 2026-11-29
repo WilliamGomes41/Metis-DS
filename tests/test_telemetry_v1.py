@@ -361,7 +361,7 @@ def test_quality_trend_uses_only_comparable_reports():
                {'calculation_id': 'b', 'report': report('2026-10-02', {'route': 'deterministic'})},
                {'calculation_id': 'c', 'report': report('2026-10-02', {'route': 'semantic'}, 'v2')},
                {'calculation_id': 'd', 'report': current}]
-    view = {'record': {'calculation_id': 'd'}, 'report': current, 'history': history}
+    view = {'record': {'calculation_id': 'd', 'completed_at': '2026-10-03T08:00:00Z'}, 'report': current, 'history': history}
     assert [row['calculation_id'] for row in quality_projection(view)['trend']] == ['a', 'd']
 
 
