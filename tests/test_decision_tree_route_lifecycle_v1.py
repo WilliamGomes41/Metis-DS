@@ -58,6 +58,26 @@ def test_pdf_and_export_trees_are_formed_by_the_annotation_route_and_record_it(t
         ("applies_if", question["object_id"], False)]
 
 
+def test_forensic_export_recognises_human_decision_tree_selections(tmp_path, *, production_console):
+    from src.forensic_trace_v1 import load_evidence, trace
+    from src.vorming.processing_evidence_export_v1 import processing_evidence_zip
+
+    console = _console(tmp_path, production_console=production_console)
+    accounts = _accounts(console)
+    sid = _ingest_boom(console, accounts, review_policy=policy(accounts), named_reviewers=[])["snapshot_id"]
+    objects, revision = console.snapshot_objects_and_revision(sid)
+    envelope = console._processing_history_envelope(sid)
+    path = tmp_path / "tree-evidence.zip"
+    path.write_bytes(processing_evidence_zip(snapshot_id=sid, revision=revision, envelope=envelope,
+                                            objects=objects, source_reader=console._prepared_review_source))
+    result = trace(load_evidence(path))
+    outcome = next(row for row in result["records"]
+                   if row["source"].get("raw_text") == "Verwijs naar de valpoli.")
+    assert outcome["source_span_id"]
+    assert outcome["formation"]["selection_origin"] == "human_annotation"
+    assert outcome["provider"]["status"] == "not_applicable"
+
+
 def test_unannotated_tree_has_no_objects_and_a_quoted_unit_is_refused(tmp_path, *, production_console):
     from uuid import uuid4
     from src.vorming import human_annotation_v1 as annotation

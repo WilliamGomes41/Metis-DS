@@ -10,6 +10,8 @@ from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from src.forensic_trace_v1 import (
+    HUMAN_FORMATION_REF_FILE,
+    human_source_basis, project_human_source_blocks,
     CSV_FIELDS, _escape_formula, classified_rejections, project_source_blocks,
     rows_for_export, select_producing_run,
 )
@@ -180,7 +182,7 @@ def _refusal_status(refusals, issues):
 def processing_evidence_tables(
     *, snapshot_id: str, revision: str, envelope: dict[str, Any],
     objects: list[dict[str, Any]], bindings=None, fragments=None, refusals=None, refusal_issues=None,
-    input_resolver=None, diagnostic_reader=None,
+    input_resolver=None, diagnostic_reader=None, source_reader=None,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
     """Project stored values; absent data is not reconstructed from current code."""
     # Exports never reread/reextract native sources. Only accepted retained
@@ -319,14 +321,27 @@ def processing_evidence_tables(
     block_rows = []
     block_provenance = {"status": "unavailable"}
     fragments = (producing or {}).get("source_fragments") or []
-    if fragments:
+    if envelope.get("human_formation_ref"):
+        human = human_source_basis(envelope)
+        if human is not None and source_reader is not None:
+            from src.operations_console_v1 import ConsoleError
+            _, source_ref = human
+            try:
+                retained = source_reader({**envelope, "_review_source_ref": source_ref})
+            except ConsoleError:
+                block_provenance = {"status": "unavailable"}
+            else:
+                block_rows = project_human_source_blocks(retained, source_ref)
+                if block_rows:
+                    block_provenance = {"status": "recorded"}
+    elif fragments:
         rows, status = project_source_blocks(
             fragments, replay_components.get("reconstruction_version"), replay_components.get("source_blocks_hash"))
         block_rows = rows
         block_provenance = status
     for row in block_rows:
         add("source_blocks", **row)
-    usable_rows = [row for row in block_rows if row.get("provenance") == "verified_derived"]
+    usable_rows = [row for row in block_rows if row.get("provenance") in {"verified_derived", "recorded"}]
 
     trace_rows, trace_availability, trace_limitation = rows_for_export(
         snapshot_id=snapshot_id, revision=revision,
@@ -371,8 +386,8 @@ def processing_evidence_tables(
         "validation_findings": ("partial", "Stored results and reasons; no individual execution trace. No reason does not prove all checks passed."),
         "context_evidence": ("partial", "Stored context scan; include does not by itself prove that context was attached."),
         "source_blocks": (
-            "verified_derived" if block_provenance.get("status") == "verified_derived" else "not_recorded",
-            "Derived from current reconstruction only when reconstruction_version and source_blocks_hash equal the recorded replay identity. A mismatch is not used as a historical block map."),
+            block_provenance["status"] if usable_rows else "not_recorded",
+            "Human builds use their pinned, retained source view. Model builds use a derived map only when its reconstruction version and hash match the recorded replay."),
         "lineage": ("partial", "Object-to-block and object-to-fragment relations are separate; block-to-fragment mapping is source_blocks, not inferred from object text."),
         "model_calls": ("partial" if tables["model_calls"] else "not_recorded",
                         "Origin call of latest saved validated proposal only, also on replay; not a new call. "
@@ -415,6 +430,10 @@ def processing_evidence_zip(**kwargs: Any) -> bytes:
                                               [revision_manifest, *compact(manifest)]))
         for name, fields in SCHEMAS.items():
             archive.writestr(name + ".csv", _csv(common + fields, compact(tables[name])))
+        reference = kwargs["envelope"].get("human_formation_ref")
+        if reference:
+            archive.writestr(HUMAN_FORMATION_REF_FILE,
+                             json.dumps({key: reference[key] for key in ("layout", "proof_id")}, sort_keys=True))
         if tables['blockage_report']:
             from src.vorming.blockage_diagnostics_v1 import blockage_summary
             archive.writestr('blockage_summary.txt', blockage_summary(tables['blockage_report'][0]['report']))
@@ -428,6 +447,7 @@ def processing_evidence_zip(**kwargs: Any) -> bytes:
             f"Metis {VERSION}\n"
             f"Exported at: {datetime.now(timezone.utc).isoformat()}\n"
             "Read manifest.csv first. This is a read-only projection of stored evidence.\n"
+            "For human builds, human_formation_ref.json identifies the active archived proof when recorded.\n"
             "CSV v14 adds blockage_report.csv and blockage_summary.txt. Current action checks are not rerun by ZIP export.\n"
             "CSV v11 adds forensic_trace.csv, a derived join of recorded evidence. It is not a new authority.\n"
             "CSV v10 adds formation_progress.csv with current planned, terminal and pending bounded-task counts.\n"

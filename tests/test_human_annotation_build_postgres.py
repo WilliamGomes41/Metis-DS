@@ -83,6 +83,87 @@ def closing(view):
 
 
 @pytest.mark.parametrize('storage', ['legacy', 'v1'])
+def test_processing_evidence_retains_human_source_identity_after_restart(
+        tmp_path, production_console, production_app, monkeypatch, storage):
+    from fastapi.testclient import TestClient
+    from src.forensic_trace_v1 import compare_traces, independent_source_lineage_acceptance, load_evidence, trace
+    from src.vorming.processing_evidence_export_v1 import processing_evidence_tables
+    from src.vorming.worker_handover_v1 import native_attempt
+
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
+    if storage == 'v1':
+        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+    console, actor, sid, _ = saved_source(production_console, tmp_path)
+    receipt = build.finalize(console, actor_id=actor, **closing(build.overview(console, actor_id=actor, snapshot_id=sid)))
+    console.execute_source_selection(actor_id=actor, snapshot_id=sid,
+                                     attempt=native_attempt(console, sid, receipt['attempt_id']))
+    latest = restart_production(console)
+    envelope = latest._processing_history_envelope(sid)
+    objects, revision = latest.snapshot_objects_and_revision(sid)
+    target = next(obj for obj in objects if obj.get('metadata', {}).get('human_annotation'))['object_id']
+    options = dict(snapshot_id=sid, revision=revision, envelope=envelope, objects=objects,
+                   source_reader=latest._prepared_review_source)
+    tables, _ = processing_evidence_tables(**options)
+    row = next(row for row in tables['forensic_trace'] if row['object_id'] == target)
+    assert row['source_text'] == 'De kwetsbare huid verklaart de pijn.'
+    assert row['source_span_id'] != 'UNKNOWN'
+    assert row['usage_route'] == 'human_annotation'
+    assert row['provider_decision'] == 'NOT_APPLICABLE'
+    assert row['proposed_object_type'] == 'explanation'
+    assert any(block['block_id'] == row['semantic_block_id'] and block['provenance'] == 'recorded'
+               for block in tables['source_blocks'])
+    lineage_check = independent_source_lineage_acceptance(
+        trace_rows=tables['forensic_trace'], coverage_rows=tables['coverage'], lineage_rows=tables['lineage'],
+        stage_rows=tables['source_stages'], view_rows=tables['source_views'], block_rows=tables['source_blocks'])
+    assert lineage_check['independently_resolvable'] == 1
+    assert lineage_check['selected_candidates_missing_trace'] == 0
+    assert lineage_check['projected_source_text_mismatch'] == 0
+
+    with TestClient(production_app(latest), base_url='https://testserver') as client:
+        login = client.post('/login', data={'username': 'reviewer', 'password': 'human-build-secret'},
+                            follow_redirects=False)
+        assert login.status_code == 303
+        response = client.get('/inzicht/document/verwerkingsbewijs', params={'document': sid})
+        assert response.status_code == 200
+    path = tmp_path / 'evidence.zip'
+    path.write_bytes(response.content)
+    evidence = load_evidence(path)
+    result = trace(evidence)
+    record = next(record for record in result['records'] if record['coverage_object_id'] == target)
+    assert record['source_span_id'] == row['source_span_id']
+    assert record['provider']['status'] == 'not_applicable'
+    assert record['formation'] == {'status': 'recorded', 'selection_origin': 'human_annotation',
+                                   'proposed_object_type': 'explanation'}
+    assert result['summary']['identity']['attempt_id'] == receipt['attempt_id']
+    comparison = compare_traces(result, result)
+    assert comparison['comparison'] == 'differential'
+    assert comparison['spans_unchanged'] == result['summary']['span_count']
+
+    source_span = next(span for span in evidence['spans'] if span.get('lineage', {}).get('coverage_object_id') == target)
+    expected = {key: evidence['identity'][key] for key in ('source_sha256', 'source_reconstruction_hash')}
+    expected.update(fragments=source_span['fragments'], reconstruction=source_span['reconstruction'],
+                    expected_object_type='recommendation')
+    finding, = trace(evidence, {'cases': [expected]})['divergences']
+    assert (finding['verdict'], finding['first_divergence_stage']) == ('FAIL', 'formation_target')
+    assert finding['actual_proposed_object_type'] == 'explanation'
+
+    from zipfile import ZipFile
+    legacy_zip = tmp_path / 'without-active-pin.zip'
+    with ZipFile(path) as source, ZipFile(legacy_zip, 'w') as target_zip:
+        for name in source.namelist():
+            if name != 'human_formation_ref.json':
+                target_zip.writestr(name, source.read(name))
+    assert trace(load_evidence(legacy_zip))['records'] == result['records']
+
+    mismatched_pin = tmp_path / 'wrong-active-pin.zip'
+    with ZipFile(path) as source, ZipFile(mismatched_pin, 'w') as target_zip:
+        for name in source.namelist():
+            data = b'{"layout": 2, "proof_id": "unmatched"}' if name == 'human_formation_ref.json' else source.read(name)
+            target_zip.writestr(name, data)
+    assert trace(load_evidence(mismatched_pin))['summary']['identity']['source_reconstruction_hash'] is None
+
+
+@pytest.mark.parametrize('storage', ['legacy', 'v1'])
 def test_saved_source_seal_restart_dispatch_build_and_human_evidence(tmp_path, production_console, monkeypatch, storage):
     monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
     if storage == 'v1':
