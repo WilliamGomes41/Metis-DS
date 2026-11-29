@@ -198,6 +198,10 @@ def test_http_source_and_autosave_contract(tmp_path, production_console, product
     assert original.status_code==200 and original.headers['content-disposition'].startswith('attachment')
     script = client.get('/annotations/editor.js')
     assert script.status_code==200
+    assert script.headers['cache-control'] == 'no-store'
+    assert response.headers['cache-control'] == 'no-store'
+    assert original.headers['cache-control'] == 'no-store'
+    assert '<script type="module" src="/annotations/assets/' in response.text
     binding_script = client.get('/annotations/binding.mjs')
     assert binding_script.status_code == 200 and 'export function bindRange' in binding_script.text
     malformed=deepcopy(request);malformed['selection']['object_type']=[]
