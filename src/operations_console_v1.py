@@ -4646,6 +4646,7 @@ class OperationsConsole:
                 "g2": "PASS",
                 "publishable_object_ids": [],
                 "publishable_object_count": 0,
+                "four_eyes_advice_count": self._four_eyes_advice_count(snapshot_id, envelope),
             }
         if envelope.get("publication_eligibility") == PRE_REVIEW_BLOCKED:
             return {
@@ -4852,11 +4853,32 @@ class OperationsConsole:
             "blockers": unique,
             "g2": "PASS" if g2_pass else "BLOCKED",
             "object_contracts": contracts,
-            "four_eyes_advice_count": sum(c["four_eyes_advice_unfollowed"] for c in contracts),
+            "four_eyes_advice_count": self._four_eyes_advice_count(
+                snapshot_id, envelope, objects=objects, bindings=bindings),
             "publishable_object_ids": [obj["object_id"] for obj in publishable],
             "publishable_object_count": len(publishable),
         }
 
+
+    def _four_eyes_advice_count(self, snapshot_id, envelope, *, objects=None, bindings=None):
+        """Every current risky passage whose advice is not followed, whatever else blocks publication."""
+        from src.review.four_eyes_v1 import four_eyes_advice_unfollowed
+        from src.review.knowledge_path_v1 import is_structural_projection
+        from src.review.review_configuration_v1 import effective_configuration
+        objects = self.snapshot_objects(snapshot_id) if objects is None else objects
+        if bindings is None:
+            bindings = [row for row in self.object_review_bindings(snapshot_id)
+                        if row.get("valid") and row.get("decision") == "approve"]
+        uploader = envelope.get("uploader_account_id")
+        uploader = uploader if isinstance(uploader, str) and uploader.strip() else ""
+        try:
+            effective = effective_configuration({**envelope, "uploader_account_id": uploader})
+        except (ValueError, KeyError):
+            effective = {"source": None}
+        configuration = envelope.get("review_configuration") if effective.get("source") == "chosen" else None
+        return sum(four_eyes_advice_unfollowed(obj, bindings, uploader_id=uploader, review_configuration=configuration)
+                   for obj in objects
+                   if obj.get("object_type") != "document" and not is_structural_projection(obj))
 
     def consider_publish(self, *, actor_id: str, snapshot_id: str, tree_input=None) -> dict[str, Any]:
         """Authorize the publisher action boundary, then run total readiness."""

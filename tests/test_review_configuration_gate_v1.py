@@ -184,6 +184,37 @@ def test_console_independence_not_met_with_open_objects_or_without_source_text(t
     assert readiness["independence_satisfied"] is False
 
 
+def test_advice_counts_a_risky_passage_without_any_approval(tmp_path, *, production_console):
+    """The advice covers every current risky passage, not only those already publishable."""
+    from tests import test_vsa_publish_readiness_ui_v1 as ready
+    console, accounts, receipt, _source = ready._console_with_document(tmp_path, production_console=production_console)
+    sid = receipt["snapshot_id"]
+    envelope = console._envelope(sid)
+    envelope["review_configuration"] = _config("one_other", [accounts["reviewer"]["account_id"]])
+    objects = console.snapshot_objects(sid)
+    from src.review.knowledge_path_v1 import is_structural_projection
+    risky = next(obj for obj in objects if obj.get("object_type") != "document" and not is_structural_projection(obj))
+    risky.setdefault("risk", {})["risk_level"] = "high"
+    readiness = console.technical_publication_readiness(snapshot_id=sid, envelope=envelope, objects=objects,
+                                                        bindings=[])
+    assert readiness["four_eyes_advice_count"] == 1
+
+
+def test_advice_count_stays_after_publication(tmp_path, monkeypatch, *, production_console):
+    from tests import test_vsa_publish_readiness_ui_v1 as ready
+    console, accounts, receipt, _source = ready._console_with_document(tmp_path, production_console=production_console)
+    sid = receipt["snapshot_id"]
+    objects = console.snapshot_objects(sid)
+    from src.review.knowledge_path_v1 import is_structural_projection
+    risky = next(obj for obj in objects if obj.get("object_type") != "document" and not is_structural_projection(obj))
+    risky.setdefault("risk", {})["risk_level"] = "high"
+    monkeypatch.setattr(console, "snapshot_is_published", lambda snapshot_id: snapshot_id == sid)
+    monkeypatch.setattr(console, "snapshot_objects", lambda snapshot_id, **_: objects)
+    readiness = console.technical_publication_readiness(snapshot_id=sid)
+    assert "already_published" in readiness["blockers"]
+    assert readiness["four_eyes_advice_count"] == 1
+
+
 def test_uploader_sole_advice_is_visible_only_for_risky_content():
     from src.publication.publish_readiness_ui_v1 import _render_four_eyes_advice
     for high_risk in (False, True):
