@@ -4730,6 +4730,8 @@ def create_console_app(
             from src.workflows.formation_task_store_v1 import FormationTaskStore
             task_store = FormationTaskStore(state.workflow_document_store)
             task_evidence = {"input_resolver":lambda ref:task_store.resolve_input(ref,expected_snapshot_id=snapshot_id),"diagnostic_reader":task_store.diagnostic}
+        if envelope.get("human_formation_ref"):
+            task_evidence["source_reader"] = state._prepared_review_source
         payload = processing_evidence_zip(snapshot_id=snapshot_id, revision=revision,
                                           envelope=envelope, objects=objects,
                                           bindings=state.object_review_bindings(snapshot_id, objects=objects),

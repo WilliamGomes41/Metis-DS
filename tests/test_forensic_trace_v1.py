@@ -183,6 +183,23 @@ def test_differential_reports_object_removed_without_coupling_other_text(tmp_pat
     assert refused["comparison"] == "incompatible_reconstruction"
 
 
+def test_differential_does_not_report_unknown_or_conflicting_objects_as_changes():
+    evidence = load_evidence(EVIDENCE)
+    base = trace(evidence)
+    span_id = next(row["source_span_id"] for row in base["records"]
+                   if row["transformation"].get("object_id") == "obj-quiz")
+    for status in ("unknown", "conflict"):
+        partial = deepcopy(evidence)
+        partial["spans"][0]["transformation"] = {"status": status}
+        candidate = trace(partial)
+        before = compare_traces(base, candidate)
+        after = compare_traces(candidate, base)
+        assert before["objects_removed"] == after["objects_added"] == []
+        assert before["object_type_changed"] == after["object_type_changed"] == []
+        assert span_id in before["object_presence_unknown"]
+        assert span_id in after["object_presence_unknown"]
+
+
 def test_cli_writes_the_red_baseline_offline(tmp_path):
     output = tmp_path / "trace"
     completed = subprocess.run(
@@ -254,6 +271,24 @@ def test_zip_reload_keeps_partial_status(tmp_path):
     assert "validator_input" in evidence["omitted_evidence"]
     assert evidence["spans"][0]["provider"]["proposed_object_type"] == "explanation"
     assert evidence["spans"][0]["transformation"]["object_id"] is None
+
+
+def test_zip_without_object_inventory_cannot_confirm_an_object_is_absent(tmp_path):
+    from zipfile import ZipFile
+
+    proposal = {"objects": [{"proposed_object_type": "explanation",
+                             "spans": [{"block_id": "b1", "start": 0, "end": 4}]}]}
+    payload = processing_evidence_zip(snapshot_id="snapshot", revision="rev", objects=[],
+                                      envelope={"semantic_replay": {"proposal": proposal, "validation": "passed"}})
+    incomplete = tmp_path / "incomplete.zip"
+    with ZipFile(io.BytesIO(payload)) as source, ZipFile(incomplete, "w") as target:
+        for name in source.namelist():
+            if name not in {"coverage.csv", "lineage.csv"}:
+                target.writestr(name, source.read(name))
+    item, = trace(load_evidence(incomplete))["records"]
+    assert item["provider"]["selected"] is True
+    assert item["transformation"]["status"] == "unknown"
+    assert item["admission"]["status"] == "unknown"
 
 
 def test_module_does_not_import_workflow_or_provider_clients():
@@ -1874,3 +1909,31 @@ def test_acceptance_matches_two_selected_spans_in_same_block_by_offsets():
     assert acceptance["lineage_conflicts"] == 0
     assert acceptance["projected_source_text_mismatch"] == 0
     assert acceptance["projected_source_range_mismatch"] == 0
+
+
+def test_acceptance_checks_each_human_selection_against_its_recorded_block_range():
+    source_text = "Eerste. Tweede."
+    trace_rows = []
+    coverage = []
+    lineage = []
+    for start, end in ((0, 7), (8, 15)):
+        coverage.append({"object_id": "annotation", "block_id": "block", "start": start, "end": end,
+                         "selection_origin": "human_annotation"})
+        lineage.append({"object_id": "annotation", "relation": "selected_raw_fragment_range",
+                        "target_id": "fragment", "start": start, "end": end})
+        trace_rows.append({"object_id": "annotation", "usage_route": "human_annotation",
+                           "semantic_block_id": "block", "semantic_block_start": start, "semantic_block_end": end,
+                           "source_span_id": str(start), "source_start": start, "source_end": end,
+                           "source_text": source_text[start:end]})
+    options = {
+        "trace_rows": trace_rows, "coverage_rows": coverage, "lineage_rows": lineage,
+        "stage_rows": [{"object_id": "annotation", "stage": "current_object_raw_text", "text": source_text}],
+        "view_rows": [{"fragment_id": "fragment", "raw_text": source_text}],
+        "block_rows": [{"block_id": "block", "fragment_id": "fragment", "provenance": "recorded",
+                        "map_start": 0, "map_end": 15, "raw_start": 0, "raw_end": 15}],
+    }
+    result = independent_source_lineage_acceptance(**options)
+    assert result["independently_resolvable"] == 2
+    assert result["projected_source_text_mismatch"] == 0
+    trace_rows[1]["source_text"] = trace_rows[0]["source_text"]
+    assert independent_source_lineage_acceptance(**options)["projected_source_text_mismatch"] == 1
