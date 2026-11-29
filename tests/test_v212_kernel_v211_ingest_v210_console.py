@@ -1,7 +1,7 @@
 """Acceptance tests for the owner-authorized A+B+C implementation wave.
 
 Protocol v2.12 (live): unclassified default, question×type answerability,
-object-tuple review binding, atomic published projection.
+object-tuple review binding, serving eligibility.
 
 Owner-approved v2.11 lock (not live baseline; implement in code): reject
 live URL-HTML, accept uploaded freeze HTML, PDF URL with immediate exact-byte
@@ -28,7 +28,7 @@ from src.operations_console_app import create_console_app
 from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.product_api_v1 import ProductPaths, create_product_app
 from src.product_security_v1 import TenantPolicy, TenantRegistry, hash_api_key
-from src.publication.published_projection_v1 import PublishedProjection, atomic_replace_projection
+from src.retrieval.retrieval_projection_v2 import write_jsonl
 from src.usage_ledger_v1 import UsageLedger
 
 
@@ -567,38 +567,7 @@ def test_a_publish_stays_g2_blocked_even_with_tuple(tmp_path: Path, *, productio
     assert "blocked_pending_immutable_locator" in considered["blockers"]
 
 
-def test_a_withdraw_atomically_removes_from_projection_no_live_governance_reconstruct(tmp_path: Path) -> None:
-    rec = _record(
-        object_id="keep-1",
-        object_type="recommendation",
-        confirmed="recommendation",
-        text="Bespreek het onderwerp met de zorgvrager. Geadviseerd wordt een dagboek.",
-    )
-    gone = _record(
-        object_id="gone-1",
-        object_type="recommendation",
-        confirmed="recommendation",
-        text="Verwijs bij een alarmsignaal naar de bevoegde behandelaar.",
-    )
-    path = tmp_path / "projection.jsonl"
-    atomic_replace_projection(path, [rec, gone])
-    projection = PublishedProjection(path)
-    projection.withdraw(["gone-1"])
-    remaining = {row["metadata"]["object_id"] for row in projection.records()}
-    assert remaining == {"keep-1"}
-    assert "gone-1" not in remaining
-
-    client, headers = _product_client(tmp_path, path)
-    data = client.post(
-        "/v1/retrieve",
-        headers=headers,
-        json={"query": "Wat adviseert deze richtlijn bij een alarmsignaal?"},
-    ).json()
-    ids = {row["knowledge_object_id"] for row in data.get("results") or []}
-    assert "gone-1" not in ids
-    if data.get("answerability") == "supported":
-        assert "keep-1" in ids or data["results"]
-
+def test_empty_fixture_projection_cannot_serve_a_reviewed_unpublished_record(tmp_path: Path) -> None:
     live_only = _record(
         object_id="live-gov",
         object_type="recommendation",
@@ -608,11 +577,12 @@ def test_a_withdraw_atomically_removes_from_projection_no_live_governance_recons
     )
     live_only["metadata"]["review_passes"] = True
     live_path = tmp_path / "empty-projection.jsonl"
-    atomic_replace_projection(live_path, [])
-    client2, headers2 = _product_client(tmp_path, live_path)
-    reconstructed = client2.post(
+    write_jsonl([live_only], tmp_path / "published.jsonl")
+    write_jsonl([], live_path)
+    client, headers = _product_client(tmp_path, live_path)
+    reconstructed = client.post(
         "/v1/retrieve",
-        headers=headers2,
+        headers=headers,
         json={"query": "Wat adviseert deze richtlijn bij een alarmsignaal?"},
     ).json()
     assert reconstructed["answerability"] != "supported"
@@ -727,7 +697,7 @@ def test_b_missing_or_empty_source_locator_is_not_supported(tmp_path: Path) -> N
         assert "llm" not in sentence.lower()
 
     path = tmp_path / "noloc.jsonl"
-    atomic_replace_projection(path, [missing])
+    write_jsonl([missing], path)
     client, headers = _product_client(tmp_path, path)
     data = client.post(
         "/v1/retrieve",

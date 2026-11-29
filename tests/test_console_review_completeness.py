@@ -19,7 +19,7 @@ from src.object_taxonomy_v1 import published_object_type
 from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.product_api_v1 import ProductPaths, create_product_app
 from src.product_security_v1 import TenantPolicy, TenantRegistry, hash_api_key
-from src.publication.published_projection_v1 import atomic_replace_projection
+from src.retrieval.retrieval_projection_v2 import write_jsonl
 from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes
 from src.serving_relations_v1 import binding_relations
 from src.usage_ledger_v1 import UsageLedger
@@ -550,7 +550,7 @@ def test_knowledge_get_abstains_without_locator_or_unclassified_or_historical(tm
         text="Leeftijd ≥ 60 jaar -> 1 punt",
     )
     path = tmp_path / "projection.jsonl"
-    atomic_replace_projection(path, [ok, missing, unclassified, historical])
+    write_jsonl([ok, missing, unclassified, historical], path)
     client, headers = _product_client(tmp_path, path)
 
     served = client.get("/v1/knowledge/ok-1", headers=headers)
