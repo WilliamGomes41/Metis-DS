@@ -248,7 +248,11 @@ def four_eyes_advice_unfollowed(obj: dict[str, Any], bindings: Iterable[dict[str
     current_ids = set(exact_current_approver_ids(obj, bindings))
     approved = [row for row in eligible_tuple_reviewers(bindings, object_id=object_id, uploader_id=uploader_id)
                 if str(row.get("reviewer_id") or "") in current_ids]
-    policy = object_policy(obj)
+    try:
+        policy = object_policy(obj)
+    except ValueError:
+        # Invalid policy state keeps its own readiness blocker; the advice is not shown as followed.
+        return True
     if policy is None and review_configuration is not None and review_configuration.get("source") == "chosen":
         from src.review.review_configuration_v1 import configured_approval, validate_configuration
         try:

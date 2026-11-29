@@ -200,6 +200,26 @@ def test_advice_counts_a_risky_passage_without_any_approval(tmp_path, *, product
     assert readiness["four_eyes_advice_count"] == 1
 
 
+def test_invalid_object_policy_keeps_its_blocker_and_counts_as_unfollowed_advice(tmp_path, *, production_console):
+    """Corrupted policy state fails closed with its own blocker; the advice count does not raise."""
+    from tests import test_vsa_publish_readiness_ui_v1 as ready
+    from src.review.knowledge_path_v1 import is_structural_projection
+    console, accounts, receipt, _source = ready._console_with_document(tmp_path, production_console=production_console)
+    sid = receipt["snapshot_id"]
+    envelope = console._envelope(sid)
+    envelope["review_policy"] = {"contract": "explicit-review-v1", "revision": 1,
+                                 "primary": accounts["reviewer"]["account_id"], "assignments": []}
+    objects = console.snapshot_objects(sid)
+    risky = next(obj for obj in objects if obj.get("object_type") != "document" and not is_structural_projection(obj))
+    risky.setdefault("risk", {})["risk_level"] = "high"
+    risky.setdefault("metadata", {})["review_policy"] = {"contract": "not-a-policy"}
+    readiness = console.technical_publication_readiness(snapshot_id=sid, envelope=envelope, objects=objects,
+                                                        bindings=[])
+    assert readiness["publish_allowed"] is False
+    assert {"invalid_review_policy", "review_policy_projection_mismatch"} & set(readiness["blockers"])
+    assert readiness["four_eyes_advice_count"] == 1
+
+
 @pytest.mark.parametrize("status", ["rejected", "superseded", "revise"])
 def test_advice_skips_a_discarded_risky_passage(tmp_path, status, *, production_console):
     """A rejected, superseded or returned passage has no review or publication path left."""
