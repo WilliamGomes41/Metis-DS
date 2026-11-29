@@ -1804,8 +1804,6 @@ class OperationsConsole:
             replay_record = spec.pop(SEMANTIC_REPLAY_SPEC_KEY, None)
             if isinstance(replay_record, dict):
                 envelope["semantic_replay"] = deepcopy(replay_record)
-            from src.vorming.decision_tree_route_v1 import SPEC_KEY as DECISION_TREE_SPEC_KEY
-            decision_tree_record = spec.pop(DECISION_TREE_SPEC_KEY, None)
 
             manifest = {
                 "canonical_source": {
@@ -1838,10 +1836,6 @@ class OperationsConsole:
             if review_policy is not None:
                 from src.review.review_policy_v1 import project_policy
                 project_policy(objects, review_policy)
-            if decision_tree_record is not None:
-                from src.vorming.decision_tree_route_v1 import finalize
-                envelope.update(finalize(decision_tree_record, objects, fragments, digest,
-                                         actor=actor_id, with_graph=review_policy is not None))
             if previous:
                 envelope["object_diff"] = self._diff_objects(
                     self.snapshot_objects(previous["snapshot_id"]),
@@ -2505,8 +2499,6 @@ class OperationsConsole:
                 attempt=attempt if _attempt_id else None, deadline=_attempt_deadline),
         )
         replay_record = spec.pop(SEMANTIC_REPLAY_SPEC_KEY, None)
-        from src.vorming.decision_tree_route_v1 import SPEC_KEY as DECISION_TREE_SPEC_KEY
-        decision_tree_record = spec.pop(DECISION_TREE_SPEC_KEY, None)
         manifest = canonical_source_manifest(envelope)
         objects = transform_generic(spec, manifest, fragments)
         if envelope["class"] == "beslisboom":
@@ -2534,10 +2526,6 @@ class OperationsConsole:
         if review_path_for_klasse(envelope["class"]) != "boom":
             objects = reprocessed_history(self._load_objects(snapshot_id, remember=False), objects,
                                           snapshot_id=snapshot_id, actor=account["username"])
-        if decision_tree_record is not None:
-            from src.vorming.decision_tree_route_v1 import finalize
-            prepared_envelope.update(finalize(decision_tree_record, objects, fragments, envelope["sha256"],
-                                              actor=actor_id, with_graph=bool(envelope.get("review_policy"))))
         if isinstance(replay_record, dict):
             prepared_envelope["semantic_replay"] = deepcopy(replay_record)
         prepared_envelope["state"] = CAPTURED
