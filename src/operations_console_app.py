@@ -30,8 +30,6 @@ from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES, review_path_for_kla
 from src.vorming.heading_parent_list_v1 import heading_visible_text
 from src.object_taxonomy_v1 import (
     CLOSED_OBJECT_TYPES,
-    CLOSED_RECOMMENDATION_STRENGTHS,
-    STRENGTH_STAMP_LABELS,
     recommendation_strength_sentence,
     recommendation_strength_ui_applies,
     review_priority_rank,
@@ -1407,16 +1405,6 @@ def _unpublished_delete_control(
       </form>
       </details>
     """
-
-
-def _strength_options(selected: str | None) -> str:
-    options = ['<option value="">Nog niet vastgelegd</option>']
-    for name in CLOSED_RECOMMENDATION_STRENGTHS:
-        mark = " selected" if name == selected else ""
-        options.append(
-            f'<option value="{name}"{mark}>{_esc(STRENGTH_STAMP_LABELS[name])}</option>'
-        )
-    return "".join(options)
 
 
 def _stamp_block(obj: dict[str, Any], *, hidden: bool = False) -> str:

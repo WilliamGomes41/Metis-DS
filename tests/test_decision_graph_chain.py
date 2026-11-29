@@ -222,9 +222,13 @@ def test_durable_release_keeps_graph_out_of_prose_and_restarts(tmp_path, *, prod
     assert response.json()["applicability"] == "not_evaluated"
     assert response.json()["generation_enabled"] is False
     assert "reviews" not in response.json()
+    review_evidence = store.release_for_snapshot(sid)["decision_graph_release"]["reviews"]
+    assert review_evidence
     restarted = state()
     restarted.reconcile_durable_publications()
-    assert read_active_graph(store, source, sid) == graph
+    reopened_store = restarted.canonical_publication_store
+    assert reopened_store.release_for_snapshot(sid)["decision_graph_release"]["reviews"] == review_evidence
+    assert read_active_graph(reopened_store, source, sid) == graph
     assert restarted.publish(actor_id=accounts["publisher"]["account_id"], snapshot_id=sid)["release_id"] == result["release_id"]
     with pytest.raises(ConsoleError, match="published_working_revision_immutable"):
         restarted.change_review_policy(**command(restarted, accounts, sid, "new-policy", policy=policy(accounts, "required")))

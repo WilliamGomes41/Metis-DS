@@ -67,7 +67,7 @@ def _prepare(proposer, data=None, kind="boom"):
         for idx in range(len(json.loads(data)["branches"])) if idx not in valid)
     route._export_enrichment(construction, fragments, "doc")
     spec = construction.pop("spec")
-    spec[route.SPEC_KEY] = {"construction":construction, "formation":{"model":model}}
+    spec["_decision_tree_formation"] = {"construction":construction, "formation":{"model":model}}
     return fragments, spec
 
 
@@ -248,7 +248,7 @@ def test_model_cannot_add_words_reorder_spans_or_fabricate_a_block() -> None:
 
 def test_decision_tree_model_is_removed_from_production():
     from src.vorming import decision_tree_route_v1 as route
-    for name in ("llm_proposer", "prepare", "request_proposal", "request_input", "PROPOSER_PROMPT", "EXPORT_PROMPT"):
+    for name in ("llm_proposer", "prepare", "request_proposal", "request_input", "PROPOSER_PROMPT", "EXPORT_PROMPT", "SPEC_KEY"):
         assert not hasattr(route, name)
     assert all("_decision_tree_proposer" not in p.read_text() for p in (ROOT / "src").rglob("*.py"))
 
