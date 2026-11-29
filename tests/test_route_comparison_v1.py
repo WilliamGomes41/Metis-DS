@@ -1,126 +1,103 @@
-"""Full isolated comparison lifecycle with retry and stale-write boundaries."""
+"""Read synthetic records produced by the original v1 writer (commit 17961535).
+
 # release-control-evidence: scope/belofte
 # release-control-evidence: opslag concurrent stale
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
-from copy import deepcopy
+"""
 from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
 
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 import pytest
 
-from src.settings.route_comparison_v1 import (
-    ComparisonError, ComparisonStore, analyze, assess, blind_view, cancel,
-    claim_arm, close, fail_arm, finish_arm, digest,
-)
+from src.settings.route_comparison_v1 import ComparisonError, ComparisonStore, blind_view
 
 
-FRAGMENTS = [{"fragment_id": "f1", "clean_text": "Voorwaarde A. Advies B.",
-              "section_path": ["Aanbevelingen"]}]
-OUTPUT = [{"text": "Voorwaarde A. Advies B.", "type": "recommendation",
-           "source_fragment_ids": ["f1"]}]
+FIXTURES = Path(__file__).parent / "fixtures" / "route_comparison_v1"
 
 
-def recorded_frozen(*, deterministic=None):
-    """A comparison frozen before Protocol 4.3.0; none can be created any more."""
-    deterministic = deterministic or {"status": "pending", "attempts": []}
-    return {"schema_version": "route-comparison-v1", "comparison_id": "rc_" + "1" * 32,
-            "owner_account_id": "owner", "snapshot_id": "snapshot", "source_hash": "a" * 64,
-            "title": "Bron", "state": "frozen", "version": 2, "created_at": "2026-10-01T00:00:00+00:00",
-            "events": [{"actor": "owner", "action": "created", "at": "2026-10-01T00:00:00+00:00", "version": 1},
-                       {"actor": "owner", "action": "frozen", "at": "2026-10-01T00:00:00+00:00", "version": 2}],
-            "arms": {"deterministic": deterministic, "semantic": {"status": "pending", "attempts": []}},
-            "assessments": {}, "analyses": [], "fragments": FRAGMENTS, "input_hash": digest(FRAGMENTS),
-            "code_version": "commit-1", "semantic_model": "model-1",
-            "blind_order": ["semantic", "deterministic"]}
+def archived_record(state):
+    return json.loads((FIXTURES / f"{state}.json").read_text(encoding="utf-8"))
 
 
-def prepared(tmp_path, **recorded):
-    store = ComparisonStore(tmp_path)
-    return store, store.create(recorded_frozen(**recorded))
+def insert_record(con, row):
+    con.execute(
+        "INSERT INTO workflow.route_comparisons(comparison_id, owner_account_id, payload) "
+        "VALUES (%s, %s, %s)",
+        (row["comparison_id"], row["owner_account_id"], Jsonb(row)),
+    )
 
 
-def change(store, row, operation):
-    return store.change(row["comparison_id"], owner="owner", allowed_scope={"snapshot"},
-                        expected_version=row["version"], operation=operation)
+def check_archived_reads(store, closed, assessing):
+    scope = {closed["snapshot_id"], assessing["snapshot_id"]}
+    for row in (closed, assessing):
+        assert store.get(row["comparison_id"], allowed_scope=scope) == row
+        assert store.list(owner=row["owner_account_id"], allowed_scope=scope) == [row]
+        other_scope = scope - {row["snapshot_id"]}
+        assert store.get(row["comparison_id"], allowed_scope=other_scope) is None
+        assert store.list(owner=row["owner_account_id"], allowed_scope=other_scope) == []
+    assert store.get("rc_" + "f" * 32, allowed_scope=scope) is None
+    with pytest.raises(ComparisonError, match="comparison_id_invalid"):
+        store.get("../" + closed["comparison_id"], allowed_scope=scope)
 
+    def read_closed(_):
+        return store.get(closed["comparison_id"], allowed_scope=scope)
 
-def test_deterministic_arm_is_retired_and_never_claimed(tmp_path):
-    store, row = prepared(tmp_path)
-    with pytest.raises(ComparisonError, match="comparison_route_retired"):
-        change(store, row, lambda r: claim_arm(r, actor="owner", route="deterministic"))
-    assert store.get(row["comparison_id"], allowed_scope={"snapshot"}) == row
-
-
-def test_recorded_lifecycle_blindness_and_no_normal_quality_events(tmp_path):
-    recorded = {"status": "succeeded", "output": OUTPUT, "output_hash": digest(OUTPUT),
-                "execution": {"strategy": "deterministic"},
-                "attempts": [{"attempt_id": "a" * 32, "status": "succeeded",
-                              "started_at": "2026-10-01T00:00:00+00:00",
-                              "finished_at": "2026-10-01T00:00:01+00:00"}]}
-    store, row = prepared(tmp_path, deterministic=recorded)
-    assert row["state"] == "frozen"
-    assert store.get(row["comparison_id"], allowed_scope=set()) is None
-    assert change(store, row, lambda r: claim_arm(r, actor="owner", route="deterministic"))[1] == ""
-    row, attempt = change(store, row, lambda r: claim_arm(r, actor="owner", route="semantic"))
-    row, _ = change(store, row, lambda r: finish_arm(
-        r, actor="owner", route="semantic", attempt_id=attempt, output=OUTPUT,
-        execution={"strategy": "semantic"}))
-    assert row["state"] == "output_ready"
-    view = blind_view(row)
-    assert set(view["arms"]) == {"A", "B"}
-    assert all("strategy" not in str(value) for value in view["arms"].values())
-    for label in ("A", "B"):
-        row, _ = change(store, row, lambda r: assess(
-            r, actor="reviewer", label=label, choices=["direct"],
-            coverage="complete", problems=[], actions=1))
-    assert row["state"] == "assessed"
-    row, report = change(store, row, lambda r: analyze(r, actor="owner"))
-    assert {v["direct"] for v in report["results"].values()} == {1}
-    row, _ = change(store, row, lambda r: close(r, actor="owner", decision="more_cases"))
-    assert row["state"] == "closed"
-    assert store.get(row["comparison_id"], allowed_scope={"snapshot"}) == row
-    assert set(tmp_path.glob("*.json")) == {tmp_path / (row["comparison_id"] + ".json")}
-    with pytest.raises(ComparisonError):
-        change(store, row, lambda r: cancel(r, actor="owner", reason="late"))
-
-
-def test_failed_arm_retry_and_stale_attempt_never_rewrites_result(tmp_path):
-    store, row = prepared(tmp_path)
-    row, first = change(store, row, lambda r: claim_arm(r, actor="owner", route="semantic"))
-    row, _ = change(store, row, lambda r: fail_arm(
-        r, actor="owner", route="semantic", attempt_id=first, error_code="provider_timeout"))
-    assert row["state"] == "blocked"
-    row, second = change(store, row, lambda r: claim_arm(r, actor="owner", route="semantic"))
-    with pytest.raises(ComparisonError, match="stale_attempt"):
-        change(store, row, lambda r: finish_arm(
-            r, actor="owner", route="semantic", attempt_id=first, output=OUTPUT, execution={}))
-    row, _ = change(store, row, lambda r: finish_arm(
-        r, actor="owner", route="semantic", attempt_id=second, output=OUTPUT, execution={}))
-    assert [a["status"] for a in row["arms"]["semantic"]["attempts"]] == ["failed", "succeeded"]
-
-
-def test_concurrency_and_invalid_source_binding_do_not_commit(tmp_path):
-    store, row = prepared(tmp_path)
-    stale = row["version"]
-    def claim(_):
-        return store.change(row["comparison_id"], owner="owner", allowed_scope={"snapshot"},
-                            expected_version=stale, operation=lambda r:
-                            claim_arm(r, actor="owner", route="semantic"))
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda _: _outcome(claim, _), range(2)))
-    assert sorted(results) == ["comparison_stale_version", "ok"]
-    current = store.get(row["comparison_id"], allowed_scope={"snapshot"})
-    with pytest.raises(ComparisonError, match="source_unbound"):
-        change(store, current, lambda r: finish_arm(
-            r, actor="owner", route="semantic",
-            attempt_id=r["arms"]["semantic"]["attempts"][-1]["attempt_id"],
-            output=[dict(OUTPUT[0], source_fragment_ids=["elsewhere"])], execution={}))
-    assert store.get(row["comparison_id"], allowed_scope={"snapshot"}) == current
+        assert list(pool.map(read_closed, range(2))) == [closed, closed]
 
 
-def _outcome(fn, arg):
-    try:
-        fn(arg)
-        return "ok"
-    except ComparisonError as exc:
-        return str(exc)
+def test_local_archive_reads_preserve_files_and_do_not_create_a_missing_directory(tmp_path):
+    directory = tmp_path / "route_comparisons"
+    store = ComparisonStore(directory)
+    closed, assessing = archived_record("closed"), archived_record("assessing")
+    assert store.get(closed["comparison_id"], allowed_scope={closed["snapshot_id"]}) is None
+    assert store.list(owner=closed["owner_account_id"], allowed_scope={closed["snapshot_id"]}) == []
+    assert not directory.exists()
+
+    directory.mkdir()
+    for row in (closed, assessing):
+        (directory / (row["comparison_id"] + ".json")).write_bytes(
+            (FIXTURES / (row["state"] + ".json")).read_bytes()
+        )
+
+    def files():
+        return {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in directory.iterdir()}
+
+    before = files()
+    check_archived_reads(store, closed, assessing)
+    assert files() == before
+
+
+def test_postgres_archive_reads_in_read_only_transactions(tmp_path, complete_postgres):
+    closed, assessing = archived_record("closed"), archived_record("assessing")
+    with psycopg.connect(complete_postgres.dsn) as con:
+        insert_record(con, closed)
+        insert_record(con, assessing)
+
+    def connect():
+        return psycopg.connect(complete_postgres.dsn, row_factory=dict_row,
+                               options="-c default_transaction_read_only=on")
+
+    store = ComparisonStore(tmp_path, connect=connect)
+    check_archived_reads(store, closed, assessing)
+
+
+def test_recorded_blind_view_uses_stored_order_and_reveals_only_blinded_output():
+    row = archived_record("assessing")
+    view = blind_view(row)
+    assert view == {
+        "comparison_id": row["comparison_id"], "snapshot_id": row["snapshot_id"],
+        "title": row["title"], "source_hash": row["source_hash"],
+        "source_text": ["Lees beide paragrafen."],
+        "arms": {"A": row["arms"]["semantic"]["output"], "B": row["arms"]["deterministic"]["output"]},
+        "assessed": ["A"],
+    }
+    view["arms"]["A"].clear()
+    assert row == archived_record("assessing")
+    with pytest.raises(ComparisonError, match="comparison_not_assessable"):
+        blind_view(archived_record("closed"))

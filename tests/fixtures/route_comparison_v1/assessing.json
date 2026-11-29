@@ -1,0 +1,134 @@
+{
+  "schema_version": "route-comparison-v1",
+  "comparison_id": "rc_00000000000000000000000000000004",
+  "owner_account_id": "owner-two",
+  "snapshot_id": "snapshot-two",
+  "source_hash": "10432eb4abc3e50a8fa5e6e08d639cc0f730e4729ad75f05fe48e9eeb5a834e6",
+  "title": "Testbron two",
+  "state": "assessing",
+  "version": 7,
+  "created_at": "2026-10-01T00:00:17+00:00",
+  "events": [
+    {
+      "actor": "owner-two",
+      "action": "created",
+      "at": "2026-10-01T00:00:18+00:00",
+      "version": 1
+    },
+    {
+      "actor": "owner-two",
+      "action": "frozen",
+      "at": "2026-10-01T00:00:19+00:00",
+      "version": 2
+    },
+    {
+      "actor": "owner-two",
+      "action": "arm_claimed:deterministic",
+      "at": "2026-10-01T00:00:21+00:00",
+      "version": 3
+    },
+    {
+      "actor": "owner-two",
+      "action": "arm_succeeded:deterministic",
+      "at": "2026-10-01T00:00:23+00:00",
+      "version": 4
+    },
+    {
+      "actor": "owner-two",
+      "action": "arm_claimed:semantic",
+      "at": "2026-10-01T00:00:25+00:00",
+      "version": 5
+    },
+    {
+      "actor": "owner-two",
+      "action": "arm_succeeded:semantic",
+      "at": "2026-10-01T00:00:27+00:00",
+      "version": 6
+    },
+    {
+      "actor": "reviewer",
+      "action": "assessed:A",
+      "at": "2026-10-01T00:00:29+00:00",
+      "version": 7
+    }
+  ],
+  "arms": {
+    "deterministic": {
+      "status": "succeeded",
+      "attempts": [
+        {
+          "attempt_id": "00000000000000000000000000000005",
+          "status": "succeeded",
+          "started_at": "2026-10-01T00:00:20+00:00",
+          "finished_at": "2026-10-01T00:00:22+00:00"
+        }
+      ],
+      "output": [
+        {
+          "text": "Lees beide paragrafen.",
+          "type": "unclassified",
+          "source_fragment_ids": [
+            "f1"
+          ]
+        }
+      ],
+      "output_hash": "0003dc2d6ad4093833ccdcf69a6d055e56299e81f652bfef50af0cd38f028bc7",
+      "execution": {
+        "strategy": "deterministic"
+      }
+    },
+    "semantic": {
+      "status": "succeeded",
+      "attempts": [
+        {
+          "attempt_id": "00000000000000000000000000000006",
+          "status": "succeeded",
+          "started_at": "2026-10-01T00:00:24+00:00",
+          "finished_at": "2026-10-01T00:00:26+00:00"
+        }
+      ],
+      "output": [
+        {
+          "text": "beide paragrafen.",
+          "type": "unclassified",
+          "source_fragment_ids": [
+            "f1"
+          ]
+        }
+      ],
+      "output_hash": "617013f4bd65f8eb572e2975d0de679b9127ff287283f203c70add3674b3cc82",
+      "execution": {
+        "strategy": "semantic"
+      }
+    }
+  },
+  "assessments": {
+    "A": {
+      "version": "route-assessment-v1",
+      "actor": "reviewer",
+      "at": "2026-10-01T00:00:28+00:00",
+      "choices": [
+        "repair"
+      ],
+      "coverage": "partial",
+      "problems": [
+        "fragmentation"
+      ],
+      "actions": 1
+    }
+  },
+  "analyses": [],
+  "fragments": [
+    {
+      "fragment_id": "f1",
+      "clean_text": "Lees beide paragrafen."
+    }
+  ],
+  "input_hash": "36cc068f1d25ba432f657d43bb8d5e137e5457616a38f2b8494f6e0f83616c67",
+  "code_version": "179615355f46282fcc0fca86f218f2fc85e9f5a2",
+  "semantic_model": "fixture-model",
+  "blind_order": [
+    "semantic",
+    "deterministic"
+  ]
+}
