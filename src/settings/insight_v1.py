@@ -560,6 +560,7 @@ def quality_projection(view: dict[str, Any]) -> dict[str, Any]:
                       "direct_rate": {route: (row or {}).get("direct_rate") for route, row in routes.items()}})
     return {
         "calculation_id": view["record"]["calculation_id"], "as_of": report["as_of"],
+        "calculated_at": view["record"]["completed_at"],
         "definition_version": report["definition_version"], "filters": report["filters"],
         "cohort_size": report["cohort_size"], "open_passages": report["open_passages"],
         "oldest_unfinished_source_days": report.get("oldest_unfinished_source_days"),

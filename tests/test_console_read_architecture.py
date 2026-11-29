@@ -499,11 +499,11 @@ def test_quality_source_and_ledger_io_outside_read_transaction(tmp_path, product
         observed.append(workflow_transaction_active())
         return original(*args, **kwargs)
     monkeypatch.setattr(console, 'review_source_fragments', source)
-    objects = console.snapshot_objects
+    objects = quality.current_revisions
     def captured_objects(*args, **kwargs):
         observed.append(workflow_transaction_active())
         return objects(*args, **kwargs)
-    monkeypatch.setattr(console, 'snapshot_objects', captured_objects)
+    monkeypatch.setattr(quality, 'current_revisions', captured_objects)
     ledger = quality.read_events
     def events(*args):
         observed.append(workflow_transaction_active())

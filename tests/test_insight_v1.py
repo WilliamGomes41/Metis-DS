@@ -90,7 +90,7 @@ def test_quality_projection_keeps_teller_noemer_and_shows_a_score_drop():
                 "documents": [], "processing_runs": {}, "definitions": {}, "limitations": [],
                 "readiness_duration": {"reason": "r"}, "clinical_errors": {"reason": "c"}}
     earlier = {"calculation_id": "a", "report": report("2026-10-16T08:00:00Z", 4, 5)}
-    later = {"calculation_id": "b", "report": report("2026-10-17T08:00:00Z", 4, 8)}
+    later = {"calculation_id": "b", "completed_at": "2026-10-17T08:01:00Z", "report": report("2026-10-17T08:00:00Z", 4, 8)}
     data = quality_projection({"record": later, "report": later["report"], "history": [later, earlier]})
     semantic = data["routes"]["semantic"]
     assert (semantic["direct"], semantic["first_decisions"]) == (4, 8)
@@ -134,3 +134,52 @@ def test_documents_are_paged_and_searched_over_the_whole_authorized_list():
     retry = documents_page(Inputs(), account, state_filter='retry', limit=2)
     assert [d['title'] for d in retry['documents']] == ['Richtlijn 4']
     assert retry['total'] is None and retry['next_offset'] is None
+
+
+def test_quality_batches_assigned_documents_with_identical_inputs(tmp_path, production_console, monkeypatch):
+    import psycopg
+    from tests.test_console_read_architecture import _received
+
+    console, users, sid, _ = _system(tmp_path, production_console=production_console)
+    second = _received(console, users, 'Tweede bron')
+    expected = {}
+    for key in (sid, second):
+        expected[key] = (console._receipt(console._envelope(key)), console.snapshot_objects(key),
+                         console.object_review_bindings(key))
+    queries = []
+    execute = psycopg.Cursor.execute
+
+    def counted(cursor, statement, *args, **kwargs):
+        queries.append(' '.join(str(statement).lower().split()))
+        return execute(cursor, statement, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Cursor, 'execute', counted)
+    documents = capture(console, users['reviewer_a'])['documents']
+    assert {doc['envelope']['snapshot_id']: (doc['envelope'], doc['objects'], doc['bindings'])
+            for doc in documents} == expected
+    assert sum('from workflow.document_objects' in sql and 'payload' in sql for sql in queries) == 1
+
+
+def test_quality_refresh_and_history_follow_assignment(tmp_path, production_app, production_console):
+    console, users, sid, _ = _system(tmp_path, production_console=production_console)
+    client = _login(console, users['reviewer_a']['username'], production_app=production_app)
+    url = '/inzicht/api/quality'
+    first = client.get(url).json()
+    historical = url + '?report=' + first['calculation_id']
+    assert client.get(url).json()['calculated_at'] == first['calculated_at']
+    table = client.get('/inzicht?tab=kwaliteit&view=table').text
+    assert 'Verversen' in table and first['calculated_at'] in table
+
+    store = console.workflow_document_store
+    env = store.get_envelope(sid)
+    env['title'] = 'Gewijzigde titel'
+    store.write_bundle(envelope=env)
+    fresh = client.get(url).json()
+    assert fresh['documents'][0]['title'] == 'Gewijzigde titel'
+    assert first['calculation_id'] != fresh['calculation_id']
+    assert client.get(historical).json()['documents'] == first['documents']
+
+    env['named_reviewers'] = [users['reviewer_b']['account_id']]
+    store.write_bundle(envelope=env)
+    assert client.get(url).json()['documents'] == []
+    assert client.get(historical).status_code == 404

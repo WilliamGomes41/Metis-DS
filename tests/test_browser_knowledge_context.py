@@ -33,6 +33,7 @@ import pytest
     ('tests.browser_personal_review_fixture', 'browser_personal_review_check.cjs'),
     ('tests.browser_content_review_fixture', 'browser_content_review_check.cjs'),
     ('tests.browser_insight_owner_fixture', 'browser_insight_owner_check.cjs'),
+    ('tests.browser_insight_owner_fixture', 'browser_quality_refresh_check.cjs'),
     ('tests.browser_review_disposition_fixture', 'browser_review_disposition_check.cjs'),
     ('tests.browser_human_annotation_fixture', 'browser_guided_annotation_check.cjs'),
     ('tests.browser_annotation_suggestions_fixture', 'browser_annotation_suggestions_check.cjs'),
@@ -74,7 +75,7 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                 pytest.fail((tmp_path/'server.log').read_text())
             subprocess.run([env.get('METIS_BROWSER_NODE', 'node'), str(root/'tests'/script)],
                            env=env, cwd=root, check=True, timeout=90)
-            expected_screenshots = {'browser_annotation_suggestions_check.cjs':7,
+            expected_screenshots = {'browser_quality_refresh_check.cjs':4,'browser_annotation_suggestions_check.cjs':7,
                                     'browser_personal_review_check.cjs':12,
                                     'browser_saved_annotations_check.cjs':2,
                                     'browser_heading_workplace_check.cjs':2,

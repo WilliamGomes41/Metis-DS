@@ -207,10 +207,10 @@ _BODY = r"""
       <label>Ingesttype <input type="search" name="ingest" style="min-width:120px"></label>
       <label>Route <select name="route"><option value="">Alle routes</option><option value="deterministic">Deterministisch</option>
         <option value="semantic">Semantisch</option><option value="mixed">Gemengd</option><option value="remainder">Resterende bronpassages</option><option value="unknown">Onbekend</option></select></label>
-      <button class="tm-btn" type="submit">Toon meting</button>
+      <button class="tm-btn" type="submit">Verversen</button>
       <a class="tm-btn" id="q-table" href="/inzicht?tab=kwaliteit&amp;view=table">Tabelweergave en rapporthistorie</a>
     </form>
-    <p class="tm-sub" id="q-status">Nog niet geladen.</p>
+    <p class="tm-sub" id="q-status" role="status">Nog niet geladen.</p>
     <div id="q-body">
       <div class="tm-kpis" id="q-kpis"></div>
       <div class="tm-grid">
@@ -687,7 +687,7 @@ function activate(tab, push) {
   for (const panel of root.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== tab;
   syncUrl();
   if (tab === 'systeem') { load(); schedule(); }
-  if (tab === 'kwaliteit' && !state.loaded.kwaliteit) loadQuality();
+  if (tab === 'kwaliteit') loadQuality();
   if (tab === 'documenten' && !state.loaded.documenten) loadDocuments();
 }
 document.addEventListener('click', (event) => {
@@ -703,18 +703,21 @@ const ROUTE_NL = { deterministic: 'Deterministisch', semantic: 'Semantisch', rem
 const FIELD_NL = { text: 'tekst', type: 'type', relations: 'relaties', semantics: 'aanbevelingsbetekenis' };
 const PROC_NL = { succeeded: 'Geslaagd', failed: 'Mislukt', running: 'Bezig', reserved: 'Gereserveerd', pending: 'In wachtrij', stopped: 'Gestopt', blocked: 'Geblokkeerd', none: 'Nog niet gestart', cancelled: 'Geannuleerd' };
 const RUN_NL = { succeeded: 'Geslaagd', failed: 'Mislukt', running: 'Lopend', unknown: 'Onbekend', stopped: 'Gestopt' };
+let qualityRequest = 0;
 async function loadQuality(qs) {
+  const request = ++qualityRequest;
   if (qs !== undefined) state.qparams = qs;
-  const body = $('#q-body'); body.classList.add('tm-loading');
+  const body = $('#q-body'); body.hidden = true;
   $('#q-status').textContent = 'Meting berekenen…';
   try {
     const response = await fetch('/inzicht/api/quality' + (state.qparams ? '?' + state.qparams : ''), { credentials: 'same-origin' });
     const data = await response.json();
+    if (request !== qualityRequest) return;
     if (!response.ok) { $('#q-status').textContent = data.error || ('Niet beschikbaar (HTTP ' + response.status + ')'); return; }
-    state.loaded.kwaliteit = true; renderQuality(data); syncUrl();
-  } catch (error) { $('#q-status').textContent = 'De meting is niet beschikbaar (' + error.message + ').'; }
-  finally { body.classList.remove('tm-loading'); }
+    renderQuality(data); body.hidden = false; syncUrl();
+  } catch (error) { if (request === qualityRequest) $('#q-status').textContent = 'De meting is niet beschikbaar (' + error.message + ').'; }
 }
+
 function hbars(box, rows, opts = {}) {
   if (!rows.length) { box.replaceChildren(el('p', { class: 'tm-empty', text: opts.empty || 'Geen gegevens.' })); return; }
   const max = Math.max(1, ...rows.map((r) => r.value || 0));
@@ -729,7 +732,7 @@ function renderQuality(d) {
   const f = d.filters || {};
   for (const input of $('#q-form').elements) if (input.name) input.value = f[input.name] || '';
   $('#q-table').href = '/inzicht?tab=kwaliteit&view=table' + (state.qparams ? '&' + state.qparams : '');
-  $('#q-status').textContent = `Gegevensgrens ${new Date(d.as_of).toLocaleString('nl-NL')} · definitie ${d.definition_version} · ${d.cohort_size} bronnen in het cohort`;
+  $('#q-status').textContent = `Berekend op ${new Date(d.calculated_at).toLocaleString('nl-NL')} · Gegevensgrens ${new Date(d.as_of).toLocaleString('nl-NL')} · definitie ${d.definition_version} · ${d.cohort_size} bronnen in het cohort`;
   const pub = d.publication || {};
   const days = (s) => s === null || s === undefined ? '—' : (s / 86400).toLocaleString('nl-NL', { maximumFractionDigits: 1 }) + ' dagen';
   const tiles = [
