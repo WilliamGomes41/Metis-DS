@@ -476,7 +476,7 @@ def test_room_packages_keep_flat_src_category_rules() -> None:
         "src/ingest/ingest_limits_v1.py": "beschikbaarheid",
         "src/vorming/admission_gate_v1.py": "kwaliteit",
         "src/settings/quality_metrics_v1.py": "metrics",
-        "src/vorming/extract_metrics_v1.py": "metrics",
+        "src/evaluation/extract_metrics_v1.py": "metrics",
     }
     for path, category in cases.items():
         item = preflight.classify_paths([path])[category]

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from src.vorming.extract_metrics_v1 import (
+from src.evaluation.extract_metrics_v1 import (
     compute_extract_metrics,
     extract_quality_claim_allowed,
     gold_supports_independent_quality_claim,
@@ -143,13 +143,13 @@ def _row(
 
 
 def _claim_checks(gold, holdout=None, lock=None):
-    from src.vorming.extract_metrics_v1 import independent_quality_claim_checks
+    from src.evaluation.extract_metrics_v1 import independent_quality_claim_checks
 
     return independent_quality_claim_checks(gold, holdout=holdout, lock=lock)
 
 
 def _overlap(train, holdout):
-    from src.vorming.extract_metrics_v1 import train_holdout_source_overlap
+    from src.evaluation.extract_metrics_v1 import train_holdout_source_overlap
 
     return train_holdout_source_overlap(train, holdout)
 

@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED, admit_candidate, admission_of
-from src.vorming.extract_metrics_v1 import measure_admission_language_variation
+from src.evaluation.extract_metrics_v1 import measure_admission_language_variation
 from src.operations_console_v1 import OperationsConsole
 from src.evaluation.validate_golden_set import validate_extract_gold
 

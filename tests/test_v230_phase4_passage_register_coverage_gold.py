@@ -37,7 +37,7 @@ from src.vorming.admission_gate_v1 import (
 )
 from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES
 from src.vorming.extract_coverage_v1 import coverage_by_section
-from src.vorming.extract_metrics_v1 import (
+from src.evaluation.extract_metrics_v1 import (
     EXTRACT_QUALITY_METRICS,
     compute_extract_metrics,
     extract_quality_claim_allowed,
