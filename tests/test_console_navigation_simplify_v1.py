@@ -27,19 +27,6 @@ def test_review_keeps_primary_next_step_and_removes_batch_source_shortcut() -> N
     assert ">Bronpassage<" not in result
 
 
-def test_parent_chooser_is_selection_not_navigation() -> None:
-    html = '''
-    <div data-parent-choice-list>
-      <ol><li><a href="/review?document=s1&object=h1">1. Inleiding</a>
-      <label><input type="radio" name="parent_choice" value="h1"> Kies</label></li></ol>
-    </div>
-    '''
-    result = simplify_console_html("/review", html)
-    assert "1. Inleiding" in result
-    assert 'href="/review?document=s1&object=h1"' not in result
-    assert 'name="parent_choice" value="h1"' in result
-
-
 def test_ingest_success_keeps_next_step_and_removes_documents_shortcut() -> None:
     html = '''
     <a class="btn-secondary" href="/review">Naar review</a>

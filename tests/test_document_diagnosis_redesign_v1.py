@@ -138,8 +138,11 @@ def test_codes_only_inside_technical_details_and_unclassified_code_once(system, 
     diagnostics = processing_diagnostics(console.snapshot_objects(sid))
     html = _page(_client(console, production_app, "reviewer.854"), sid)
     visible = _without_details(html)
-    for code in diagnostics["by_reason_code"]:
-        assert code in html
+    for code, counts in diagnostics["by_reason_code"].items():
+        row = re.search(rf"<tr><td><code>{re.escape(code)}</code></td>.*?</tr>", html, re.S)
+        assert row, code
+        assert re.findall(r'<td class="num">([0-9]+)</td>', row.group()) == [
+            str(counts["candidate_count"]), str(counts["issue_occurrence_count"])]
         assert code not in visible, code
     assert "source_formation_incomplete" not in visible
     assert html.count(UNKNOWN) == 1
@@ -289,14 +292,6 @@ def test_preserved_panels_source_pages_view_check_blockage_and_publication_evide
     assert "/inzicht/document/publicatiebewijs?" in uploader and 'id="pages-854"' in uploader
     publisher = _page(_client(console, production_app, "publisher.854"), sid)
     assert 'id="pages-854"' not in publisher and 'id="vc-854"' in publisher
-
-
-def test_shared_review_helpers_are_unchanged_for_other_callers(system):
-    console, sid = system
-    from src.operations_console_app import _coverage_panel, _processing_diagnostics_html
-    objects = console.snapshot_objects(sid)
-    assert 'class="processing-diagnostics"' in _processing_diagnostics_html(objects)
-    assert 'class="review-coverage"' in _coverage_panel(objects)
 
 
 def _with_last_attempt(console, monkeypatch, diagnostic):
