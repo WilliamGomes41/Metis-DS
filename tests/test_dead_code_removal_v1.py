@@ -1,4 +1,4 @@
-"""Removal proof for the 17 unused functions (#689, Class C).
+"""Removal proof for unused functions (#689 and #1202, Class C).
 
 Deleting a function that has no reference cannot change storage, access,
 quality or metric behavior. That behavior stays proven by the unchanged suites
@@ -46,6 +46,12 @@ SEARCHED = ("src", "scripts", "tests", "config", "db", "docs", ".github")
 
 def test_scope_is_exactly_seventeen_functions():
     assert len(NAMES) == len(set(NAMES)) == 17
+
+
+def test_review_console_no_longer_defines_the_old_strength_picker():
+    from src import operations_console_app
+
+    assert "_strength_options" not in vars(operations_console_app)
 
 
 @pytest.mark.parametrize("module", sorted(REMOVED))
