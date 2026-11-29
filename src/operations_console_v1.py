@@ -4862,10 +4862,8 @@ class OperationsConsole:
 
     def _four_eyes_advice_count(self, snapshot_id, envelope, *, objects=None, bindings=None):
         """Every current risky passage whose advice is not followed, whatever else blocks publication."""
-        from src.review.four_eyes_v1 import four_eyes_advice_unfollowed
-        from src.review.knowledge_path_v1 import is_structural_projection
+        from src.review.four_eyes_v1 import advice_applies, four_eyes_advice_unfollowed
         from src.review.review_configuration_v1 import effective_configuration
-        from src.review.review_duty_v1 import _terminal_without_open_review
         objects = self.snapshot_objects(snapshot_id) if objects is None else objects
         if bindings is None:
             bindings = [row for row in self.object_review_bindings(snapshot_id)
@@ -4878,10 +4876,7 @@ class OperationsConsole:
             effective = {"source": None}
         configuration = envelope.get("review_configuration") if effective.get("source") == "chosen" else None
         return sum(four_eyes_advice_unfollowed(obj, bindings, uploader_id=uploader, review_configuration=configuration)
-                   for obj in objects
-                   # A rejected, superseded or returned passage has no review or publication path left.
-                   if obj.get("object_type") != "document" and not is_structural_projection(obj)
-                   and not _terminal_without_open_review(obj))
+                   for obj in objects if advice_applies(obj))
 
     def consider_publish(self, *, actor_id: str, snapshot_id: str, tree_input=None) -> dict[str, Any]:
         """Authorize the publisher action boundary, then run total readiness."""

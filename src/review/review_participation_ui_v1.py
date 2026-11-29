@@ -221,10 +221,9 @@ def install_routes(app, console, require, page):
             for target, available in choices['replace']:
                 forms.append(form('replace', 'Reviewer vervangen: '+names.get(target,'Voormalige reviewer'), available, target))
         from src.operations_console_app import _task_links
-        from src.review.four_eyes_v1 import content_requires_four_eyes
+        from src.review.four_eyes_v1 import advice_applies
         note = _task_links('review')
-        if any(content_requires_four_eyes(obj) for obj in console.snapshot_objects(document)
-               if obj['object_type'] != 'document'):
+        if any(advice_applies(obj) for obj in console.snapshot_objects(document)):
             note += '<p data-four-eyes-advice>Metis adviseert een tweede beoordeling voor risicovolle passages in dit document.</p>'
         return page(navigation(actor,document)+'<h1>Deelnemers beheren</h1><p>'+esc(env['title'])+'</p>'+roster(console,env,names)+note+
                     ''.join(forms))

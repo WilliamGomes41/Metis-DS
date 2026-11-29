@@ -221,6 +221,17 @@ def document_requires_second_review(envelope: dict[str, Any], entries: Iterable[
     return len(required_reviewers(policy)) > 1 if policy else second_approval_required(envelope)
 
 
+def advice_applies(obj: dict[str, Any]) -> bool:
+    """A risky knowledge passage that still has a review or publication path.
+
+    Documents, structural rows and rejected, superseded or returned passages get no advice.
+    """
+    from src.review.knowledge_path_v1 import is_structural_projection
+    from src.review.review_duty_v1 import _terminal_without_open_review
+    return (obj.get("object_type") != "document" and not is_structural_projection(obj)
+            and not _terminal_without_open_review(obj) and content_requires_four_eyes(obj))
+
+
 def four_eyes_advice_unfollowed(obj: dict[str, Any], bindings: Iterable[dict[str, Any]], *, uploader_id: str,
                                 review_configuration: dict[str, Any] | None = None) -> bool:
     """Risky content whose exact current authorized approvals do not form two independent eyes.

@@ -111,6 +111,19 @@ def test_followed_advice_is_not_reported_when_the_source_blocks_publication():
     assert single["four_eyes_advice_unfollowed"] is True
 
 
+@pytest.mark.parametrize(("status", "advised"), [
+    ("needs_review", True), ("approved", True), ("rejected", False), ("superseded", False), ("revise", False),
+])
+def test_advice_applies_only_to_risky_passages_with_an_open_path(status, advised):
+    """Participants page and publication count read one rule; discarded passages get no advice."""
+    from src.review.four_eyes_v1 import advice_applies
+    risky = _object(high_risk=True)
+    risky.setdefault("governance", {})["validation_status"] = status
+    assert advice_applies(risky) is advised
+    assert advice_applies(_object()) is False
+    assert advice_applies({**risky, "object_type": "document"}) is False
+
+
 def test_risk_advice_under_one_reviewer_policy_and_historical_rule():
     policy = {"contract": POLICY, "revision": 1, "primary": "rev-a", "assignments": []}
     risky = _object(high_risk=True, policy=policy)
