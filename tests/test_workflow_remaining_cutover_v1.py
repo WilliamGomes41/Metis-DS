@@ -8,12 +8,18 @@
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
+from scripts.migrate_workflow_remaining_postgres import _migrate_class_history
+from src.operations_console_v1 import ConsoleError
 from src.workflow_store_configuration import POSTGRES_STORE_SETTINGS, validate_workflow_store_configuration
 from src.workflows.workflow_remaining_cutover_v1 import PostgresAuditRegistry
+from tests.production_support import restart_production
+from tests.test_publication_chain_recovery_v1 import FakeBlobStore
+from tests.test_workflow_transaction_v1 import _envelope
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -85,6 +91,46 @@ def test_class_history_and_publication_state_no_longer_depend_on_local_files() -
     assert "workflow_class_history_cutover_not_prepared" in remaining_source
     assert "workflow_document_store.write_bundle(envelope=current)" in document_source
     assert "read_events(self._ledger_path)" in remaining_source
+
+
+@pytest.mark.parametrize("azure", [False, True], ids=["durable", "azure"])
+def test_prior_object_history_survives_migration_and_restart(production_console, azure):
+    console = production_console(azure=azure, immutable_source_store=FakeBlobStore() if azure else None)
+    author = console.create_account(username="author", password=__name__, roles=("researcher",))
+    reviewer = console.create_account(username="reviewer", password=__name__, roles=("reviewer",))
+    snapshot_id = "snap-historical-class-changes"
+    envelope = _envelope(snapshot_id, author["account_id"], reviewer["account_id"])
+    first = {
+        "reason": "document_class_changed", "from_class": "richtlijn", "to_class": "beslisboom",
+        "changed_at": "2026-09-19T10:00:00Z", "object_count": 1, "object_ids": ["obj-1"],
+        "history_file": "", "objects": [{"object_id": "obj-1", "object_version": "1.0"}],
+    }
+    second = {
+        "reason": "document_class_changed", "from_class": "beslisboom", "to_class": "richtlijn",
+        "changed_at": "2026-09-20T10:00:00Z", "object_count": 2, "object_ids": ["obj-B", "obj-A"],
+        "history_file": "second.jsonl",
+    }
+    rows = [
+        {"object_id": "obj-B", "object_version": "2.0", "content": {"clean_text": "Tweede versie."}},
+        {"object_id": "obj-A", "object_version": "1.0", "provenance": {"source_fragments": [{"raw_object_id": "fragment-1"}]}},
+    ]
+    envelope["prior_processing_history"] = [first, second]
+    documents = console.workflow_document_store
+    documents.write_bundle(envelope=envelope)
+    archive = console.runtime / "class_change_history" / second["history_file"]
+    archive.parent.mkdir(exist_ok=True)
+    archive.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    with pytest.raises(ConsoleError, match="^workflow_class_history_cutover_not_prepared$"):
+        console.prior_object_audit_history(snapshot_id)
+    assert _migrate_class_history(console.runtime, documents) == 1
+    archive.unlink()
+    expected = [first, {**second, "history_file": "", "objects": rows}]
+    restarted = restart_production(console)
+    history = restarted.prior_object_audit_history(snapshot_id)
+    assert history == expected
+    history[1]["objects"][0]["content"].clear()
+    assert restarted.prior_object_audit_history(snapshot_id) == expected
 
 
 def test_pg_release_files_are_unused_and_not_recovery_sources() -> None:

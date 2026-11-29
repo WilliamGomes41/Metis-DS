@@ -10,7 +10,17 @@ The user's direct session assignment authorizes selecting and implementing this
 bounded consolidation. Main `78ff64e4237a2ab29d731604065a0cbd41bc3448` was
 reconstructed locally and every tracked blob verified against its remote hash.
 
-## Existing mechanism and scope
+## Current source-repair route (#1221)
+
+On main `068b2a6f`, `POST /review/resolve` reaches `_source_repair` or
+`_merge_repair` through `submit_review_resolution`. Both pass a
+`source_repair_spec` to `OperationsConsole.correct_object`. That operation
+calls `_verified_finalized_source_refs` and `_source_repair_provenance_patch`
+before it stamps, validates and commits the corrected revision. The private
+`_finalize_source_provenance` method has no caller and is removed in #1221.
+The original #505 design and verification follow.
+
+## Mechanism and scope at #505
 
 `/review/resolve` -> `submit_review_resolution` -> authorization and expected
 revision -> `_atomic_snapshot_mutation` -> `_source_repair` or `_merge_repair`
