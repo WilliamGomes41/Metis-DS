@@ -26,7 +26,7 @@ from src.object_taxonomy_v1 import published_object_type
 from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.product_api_v1 import ProductPaths, create_product_app
 from src.product_security_v1 import TenantPolicy, TenantRegistry, hash_api_key
-from src.publication.published_projection_v1 import atomic_replace_projection
+from src.retrieval.retrieval_projection_v2 import write_jsonl
 from src.serving_relations_v1 import (
     CLOSED_RELATION_SET,
     HISTORICAL_NON_SERVING_TYPES,
@@ -377,7 +377,7 @@ def test_published_recommendation_served_with_applies_if_except_if(tmp_path: Pat
     rec["metadata"]["applies_if_object_ids"] = ["c1"]
     rec["metadata"]["except_if_object_ids"] = ["x1"]
     path = tmp_path / "projection.jsonl"
-    atomic_replace_projection(path, [rec, condition, exception])
+    write_jsonl([rec, condition, exception], path)
     client, headers = _product_client(tmp_path, path)
     data = client.post(
         "/v1/retrieve",

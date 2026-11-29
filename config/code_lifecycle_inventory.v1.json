@@ -5,7 +5,7 @@
   "scope": "Repository-level static usage, not Azure telemetry or external callers; runtime includes optional/conditional paths.",
   "status_is_evidence_not_runtime_configuration": true,
   "src_path_review": {
-    "as_of_commit": "324880c7d9ff0b766a7971b2e60469f5d7f9c33d",
+    "as_of_commit": "3247573f99f16b0197c5e65b9ef98a640c03d5ef",
     "scope": "Locations of the 165 distinct src paths in entries. Original paths, usage classifications and caller lists retain their historical meaning. Paths outside changes retained their location on this revision. Each change records the commit that changed the path relative to its first parent and the resulting path; null means the file was deleted.",
     "changes": {
       "src/admission_gate_v1.py": [{"commit": "98854e48806cd0315c910c2f91bafeb01f890108", "path": "src/vorming/admission_gate_v1.py"}],
@@ -73,7 +73,7 @@
       "src/publication_readiness_v1.py": [{"commit": "e2d2302e930bbf0d10afe5dd6faad6d689648770", "path": "src/publication/publication_readiness_v1.py"}],
       "src/publish_authorization_v1.py": [{"commit": "e2d2302e930bbf0d10afe5dd6faad6d689648770", "path": "src/publication/publish_authorization_v1.py"}],
       "src/publish_readiness_ui_v1.py": [{"commit": "e2d2302e930bbf0d10afe5dd6faad6d689648770", "path": "src/publication/publish_readiness_ui_v1.py"}],
-      "src/published_projection_v1.py": [{"commit": "e2d2302e930bbf0d10afe5dd6faad6d689648770", "path": "src/publication/published_projection_v1.py"}],
+      "src/published_projection_v1.py": [{"commit": "e2d2302e930bbf0d10afe5dd6faad6d689648770", "path": "src/publication/published_projection_v1.py"}, {"commit": "3247573f99f16b0197c5e65b9ef98a640c03d5ef", "path": null}],
       "src/quality_evidence_v1.py": [{"commit": "98854e48806cd0315c910c2f91bafeb01f890108", "path": "src/settings/quality_evidence_v1.py"}],
       "src/quality_metrics_app_v1.py": [{"commit": "98854e48806cd0315c910c2f91bafeb01f890108", "path": "src/settings/quality_metrics_app_v1.py"}],
       "src/quality_metrics_store_v1.py": [{"commit": "98854e48806cd0315c910c2f91bafeb01f890108", "path": "src/settings/quality_metrics_store_v1.py"}],
