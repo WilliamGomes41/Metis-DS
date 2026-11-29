@@ -384,7 +384,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         snapshot_id = str(row["snapshot_id"])
         if str(envelope.get("snapshot_id") or "") != snapshot_id:
             raise WorkflowDocumentStoreError("workflow_document_envelope_identity_mismatch")
-        reviewers = self._reviewers(con, snapshot_id)
+        reviewers = row["reviewers"] if "reviewers" in row else self._reviewers(con, snapshot_id)
         payload_reviewers = sorted(str(x) for x in envelope.get("named_reviewers") or [])
         if reviewers != payload_reviewers:
             raise WorkflowDocumentStoreError("workflow_document_reviewers_authority_mismatch")
@@ -633,6 +633,32 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         except Exception as exc:
             raise WorkflowDocumentStoreError("workflow_dispatch_discovery_failed") from exc
 
+    @diagnostic_phase("document_load")
+    def get_envelopes(self, snapshot_ids: list[str]) -> list[dict[str, Any]]:
+        """Read the requested complete envelopes in caller order for a single capture."""
+        if not snapshot_ids:
+            return []
+        with self._connect() as con:
+            rows = con.execute("""
+                SELECT d.snapshot_id, d.topic_id, workflow.current_document_envelope(d) AS envelope_payload,
+                       t.display_name, ARRAY(SELECT account_id FROM workflow.document_reviewers
+                           WHERE snapshot_id=d.snapshot_id ORDER BY account_id) AS reviewers
+                FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
+                WHERE d.snapshot_id=ANY(%s)
+            """, (snapshot_ids,)).fetchall()
+            envelopes = {row["snapshot_id"]: self._envelope_from_row(con, row, include_processing=False)
+                         for row in rows}
+            if envelopes.keys() != set(snapshot_ids):
+                raise WorkflowDocumentStoreError("workflow_document_unavailable")
+            native = [sid for sid, env in envelopes.items()
+                      if env.get("processing_storage") == "task-v1" and "_document_inputs" not in env]
+            if native:
+                from src.workflows.formation_task_store_v1 import FormationTaskStore
+                attempts = FormationTaskStore.attempts_batch(con, native, include_versions=True)
+                for sid in native:
+                    envelopes[sid]["processing_attempts"] = attempts[sid]
+        return [envelopes[sid] for sid in snapshot_ids]
+
     def get_envelope(self, snapshot_id: str) -> dict[str, Any] | None:
         try:
             with self._connect() as con:
@@ -669,6 +695,13 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
 
     def list_current_objects_batch(self, snapshot_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         """Read current object versions once, preserving the existing position order."""
+        histories = self.list_object_histories_batch(snapshot_ids)
+        try:
+            return {sid: current_revisions(objects, snapshot_id=sid) for sid, objects in histories.items()}
+        except Exception as exc:
+            raise WorkflowDocumentStoreError("workflow_document_objects_read_failed") from exc
+
+    def list_object_histories_batch(self, snapshot_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         if not snapshot_ids:
             return {}
         try:
@@ -684,7 +717,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                     raise WorkflowDocumentStoreError("workflow_document_cutover_not_prepared")
                 obj = dict(row["payload"]) if isinstance(row["payload"], dict) else json.loads(row["payload"])
                 histories[str(row["snapshot_id"])].append(obj)
-            return {sid: current_revisions(objects, snapshot_id=sid) for sid, objects in histories.items()}
+            return histories
         except WorkflowDocumentStoreError:
             raise
         except Exception as exc:
