@@ -11,10 +11,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from src.review.domain_dimensions_v1 import processing_issue_objects
-from src.operations_console_app import (
-    _processing_diagnostics_html,
-    _render_review_index,
-)
+from src.operations_console_app import _render_review_index
 from src.vorming.processing_diagnostics_v1 import (
     DEPENDENCY_RESOLUTION,
     SEMANTIC_CONTRACT,
@@ -232,27 +229,6 @@ def test_diagnostics_are_pure_and_do_not_change_blocked_authority() -> None:
     assert first == second
     assert objects == before
     assert [row["object_id"] for row in processing_issue_objects(objects)] == blocked_before
-
-
-def test_technical_control_copy_distinguishes_passages_signals_and_root_cause() -> None:
-    objects = [
-        _obj(
-            "a",
-            reasons=["incomplete_sentence", "source_fidelity_failure"],
-            proposed_type="recommendation",
-        ),
-        _obj("b", reasons=["future_parser_reason_v2"]),
-    ]
-
-    html = _processing_diagnostics_html(objects)
-
-    assert "<b>2</b> passages hebben samen <b>3</b> technische signalen" in html
-    assert "ze bewijzen niet automatisch de onderliggende root cause" in html
-    assert "geen inhoudelijke afwijzing door een reviewer" in html
-    assert "incomplete_sentence" in html
-    assert "source_fidelity_failure" in html
-    assert "future_parser_reason_v2" in html
-    assert "Niet ingedeelde reason codes" in html
 
 
 def test_control_diagnostics_stay_on_the_existing_read_path() -> None:

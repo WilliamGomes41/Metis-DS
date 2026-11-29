@@ -542,32 +542,19 @@ def test_block_a_clearing_stale_parent_relation_preserves_new_parent(tmp_path: P
     assert live_child["parent_object_id"] == "reparent-5"
 
 
-def test_block_a_console_parent_list_is_body_structure_onderzoekers_taal(tmp_path: Path, *, production_app, production_console) -> None:
+def test_opening_review_does_not_propose_or_save_a_parent(tmp_path: Path, *, production_app, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
-    receipt = _ingest(console, accounts)
-    objects = _non_document(console.snapshot_objects(receipt["snapshot_id"]))
-    target = next(obj for obj in objects if "Bespreek" in _text_of(obj) or obj.get("object_type") == "heading")
-    from src.operations_console_app import _heading_chooser
-    html = _heading_chooser(target, console.snapshot_objects(receipt['snapshot_id']), receipt['snapshot_id'])
-    visible = _visible_text(html)
-    assert "data-parent-choice-list" in html
-    assert "hoofdtekst" in html.lower() or "documentlichaam" in visible.lower()
-    assert 'data-heading-role="body"' in html
-    assert "envelope" not in html.lower()
-    toc_choice = re.search(
-        r'data-parent-choice-list[\s\S]*data-heading-role="toc"',
-        html,
-    )
-    assert toc_choice is None
-    chooser = re.search(
-        r'data-heading-chooser[\s\S]*?</div>',
-        html,
-    )
-    if chooser:
-        assert "Inhoudsopgave" not in chooser.group(0)
-        assert 'data-heading-role="toc"' not in chooser.group(0)
-    assert "checked" not in html or "planted-2" not in html
+    sid = _ingest(console, accounts)["snapshot_id"]
+    objects = console.snapshot_objects(sid)
+    target = next(obj for obj in _non_document(objects) if "Bespreek" in _text_of(obj))
+    revision = console.objects_revision(sid)
+    page = _client(console, production_app=production_app).get("/review", params={
+        "document": sid, "object": target["object_id"]})
+    assert page.status_code == 200
+    assert target["object_id"] in page.text
+    assert 'type="radio" name="parent_choice"' not in page.text
+    assert console.objects_revision(sid) == revision
 
 
 def test_block_a_toc_crumb_must_not_bind_as_structural_parent() -> None:
@@ -717,7 +704,7 @@ def test_block_a_parent_relation_uses_current_object_as_parent(tmp_path: Path, *
         )
 
 
-def test_block_a_parent_choice_rows_are_actionable(tmp_path: Path, *, production_app, production_console) -> None:
+def test_block_a_parent_choice_command_confirms_the_selected_relation(tmp_path: Path, *, production_app, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     receipt = _ingest(console, accounts)
@@ -746,19 +733,17 @@ def test_block_a_parent_choice_rows_are_actionable(tmp_path: Path, *, production
     }
     rows.extend([parent, child])
     console._save_objects(receipt["snapshot_id"], rows)
-    from src.operations_console_app import _heading_chooser
-    html = _heading_chooser(child, console.snapshot_objects(receipt['snapshot_id']), receipt['snapshot_id'])
-    assert "data-parent-choice-list" in html
-    assert not re.search(
-        r'data-parent-choice-list[\s\S]*href="/review\?document=',
-        html,
-    )
-    assert f'value="{parent["object_id"]}"' in html
-    assert 'name="parent_choice"' in html
-    assert 'type="radio"' in html
-    assert f'value="{parent["object_id"]}"' in html
-    assert "Relatie bevestigen" not in html
-    posted = _client(console, production_app=production_app).post(
+    client = _client(console, production_app=production_app)
+    revision = console.objects_revision(receipt["snapshot_id"])
+    invalid = client.post("/review/relations", data={
+        "snapshot_id": receipt["snapshot_id"], "object_id": parent["object_id"],
+        "parent_choice": child["object_id"],
+    }, follow_redirects=False)
+    assert invalid.status_code == 400
+    assert "Deze kop kan niet boven deze passage worden geplaatst" in invalid.text
+    assert console.objects_revision(receipt["snapshot_id"]) == revision
+
+    posted = client.post(
         "/review/relations",
         data={
             "snapshot_id": receipt["snapshot_id"],

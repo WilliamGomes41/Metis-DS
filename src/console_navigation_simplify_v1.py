@@ -13,12 +13,6 @@ _BATCH_SOURCE_LINK = re.compile(
 _POST_INGEST_DOCUMENTS_LINK = re.compile(
     r'\s*<a class="btn-secondary" href="/tree">Naar Documenten</a>', re.S
 )
-_PARENT_CHOOSER = re.compile(
-    r'(<div data-parent-choice-list>.*?</div>)', re.S
-)
-_PARENT_OBJECT_LINK = re.compile(
-    r'<a href="/review\?document=[^"]+&object=[^"]+">(.*?)</a>', re.S
-)
 
 
 def simplify_console_html(path: str, body: str) -> str:
@@ -29,13 +23,6 @@ def simplify_console_html(path: str, body: str) -> str:
         # In a batch row the object-review link already exposes source context
         # and the full-source action. Do not offer a second direct source door.
         html = _BATCH_SOURCE_LINK.sub("", html)
-
-        # A parent chooser is a chooser, not parallel navigation. Keep the label
-        # and radio selection but make the heading text non-navigational.
-        def _plain_parent_labels(match: re.Match[str]) -> str:
-            return _PARENT_OBJECT_LINK.sub(r"\1", match.group(1))
-
-        html = _PARENT_CHOOSER.sub(_plain_parent_labels, html)
 
     if path == "/ingest":
         # After receipt, Vorming is the workflow continuation. Document

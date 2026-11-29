@@ -84,9 +84,7 @@ Reeds verwijderd: operations_console_app._review_count/_review_layers_html/
 _review_task_card/_review_task_dashboard; review_workboard._projected_document_dashboard/
 _review_activity_status/_work_queue_link/_work_summary; deterministic_review_repair._review_url.
 Pagina-afhandeling is verplaatst naar source_selection_ui_v1._source_pages_html.
-Geen aanvullend bewezen dode helper aangetroffen. _coverage_panel en
-_processing_diagnostics_html blijven historische bewijslezers met bestaande tests;
-zij worden niet als tweede actieve werkplek ingezet of blind verwijderd.
+Bij #863 bleven twee HTML-helpers behouden voor nader onderzoek. Bij #1208 is hun laatste gebruik tot directe tests herleid. Documentdiagnose toont de dekking en technische bevindingen via de bestaande Inzicht-route.
 De historische redirects blijven als navigatie bestaan; hun contextverlies wordt
 hersteld. Er komt geen tweede actieve editor, store, writer of commandrouter.
 
