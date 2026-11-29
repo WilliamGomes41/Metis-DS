@@ -333,9 +333,12 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
         notice = '<p class="ko-notice" role="status">' + message + '</p>'
     if origin_changed:
         notice += '<p class="ko-notice" data-review-return-changed role="status">De revisie is gewijzigd sinds je naar Vorming ging. Controleer het huidige voorstel en beoordeel deze versie opnieuw.</p>'
-    from src.review.four_eyes_v1 import requires_four_eyes
+    from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes
+    advice = ""
+    if content_requires_four_eyes(obj):
+        advice = '<p class="ko-notice" data-four-eyes-advice>Metis adviseert een tweede beoordeling voor deze passage.</p>'
     from src.review.knowledge_route_v1 import review_route
-    required_second = requires_four_eyes(obj, confirmed_type=descriptor.object_type)
+    required_second = requires_four_eyes(obj)
     # The route also shows a second review the intake configuration requires; the publication gate applies it.
     from src.review.four_eyes_v1 import second_approval_required
     route_second = required_second or second_approval_required(inputs.envelope)
@@ -371,7 +374,7 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
             '<p class="ko-claim" data-full-knowledge-passage data-reviewed-version="'
             + escape(descriptor.object_version, quote=True) + '">' + escape(descriptor.text)
             + '</p><p class="ko-type">' + escape(_object_type_label(descriptor.object_type)) + '</p>'
-            + semantics + _summary_table(rows) + evidence_note + '<p>' + placement + '</p>'
+            + advice + semantics + _summary_table(rows) + evidence_note + '<p>' + placement + '</p>'
             + '<details class="ko-evidence"><summary>Bekijk gekoppelde onderbouwing, broncontext en bronbewijs</summary>'
             + context_html + _additional_relations(descriptor) + _source_bound_fields_html(obj)
             + '</details></section></div><div class="ko-result-actions">'
@@ -400,7 +403,7 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
                             required_second=route_second, rebuilding=rebuilding or '',
                             second_pending=second_pending)
                if annotation else '')
-            + notice + '<div class="ko-review-layout" data-document-assessment="'
+            + notice + advice + '<div class="ko-review-layout" data-document-assessment="'
             + escape(inputs.document_assessment, quote=True) + '">'
             + _source_panel(console, inputs, obj, task=task)
             + '<section class="ko-object-panel" aria-labelledby="ko-object-title"><h2 id="ko-object-title">Te beoordelen kennisobject</h2>'

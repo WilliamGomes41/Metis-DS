@@ -382,6 +382,9 @@ def test_review_workboard_summary_uses_exact_authorizations_for_four_eyes() -> N
     )
     target["object_version"] = "2.0"
     target["confirmed_object_type"] = "recommendation"
+    envelope["review_policy"] = {"contract": "explicit-review-v1", "revision": 1, "primary": reviewer_a,
+                                 "assignments": [{"reviewer_id": reviewer_b, "participation": "required"}]}
+    target["metadata"]["review_policy"] = envelope["review_policy"]
     target["risk"] = {
         "level": "high",
         "risk_level": "high",

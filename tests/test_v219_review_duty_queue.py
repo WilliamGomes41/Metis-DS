@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from src.retrieval.answerability_gate_v1 import evaluate_answerability
 from src.vorming.extract_html_v1 import extract as extract_html
-from src.review.four_eyes_v1 import requires_four_eyes
+from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes
 from src.vorming.admission_gate_v1 import is_inhoudelijk_candidate
 from src.integrity_kernel import sha256_bytes
 from src.review.knowledge_path_v1 import content_reviewable
@@ -536,7 +536,8 @@ def test_slow_duty_is_recommendation_condition_exception_and_high_risk() -> None
     not_duty = {obj["object_id"] for obj in remaining_not_duty(objects, fragments=source_fragments())}
     assert "d1" in not_duty and "x1" in not_duty
     high = next(obj for obj in objects if obj["object_id"] == "hr1")
-    assert requires_four_eyes(high) is True
+    assert content_requires_four_eyes(high)
+    assert not requires_four_eyes(high)
 
 
 def test_console_inhoud_lists_only_slow_duty_cards(tmp_path: Path, *, production_app, production_console) -> None:
@@ -678,7 +679,7 @@ def test_unclassified_never_served_only_confirmed_recommendation_mag_supported()
     assert supported["answerability"] == "supported"
 
 
-def test_four_eyes_unchanged_on_exception_and_high_risk() -> None:
+def test_four_eyes_advised_on_exception_and_high_risk() -> None:
     exception = _knowledge_obj(
         "e1",
         "exception",
@@ -696,8 +697,10 @@ def test_four_eyes_unchanged_on_exception_and_high_risk() -> None:
         "unclassified",
         "Gewone toelichtende tekst nummer 1 zonder advieszin.",
     )
-    assert requires_four_eyes(exception, confirmed_type="exception") is True
-    assert requires_four_eyes(high) is True
+    assert content_requires_four_eyes(exception, confirmed_type="exception")
+    assert not requires_four_eyes(exception, confirmed_type="exception")
+    assert content_requires_four_eyes(high)
+    assert not requires_four_eyes(high)
     assert requires_four_eyes(ordinary) is False
 
 

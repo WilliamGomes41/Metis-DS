@@ -72,10 +72,9 @@ def test_uploader_sole_chosen_without_uploader_approval_is_not_done():
     assert "review_configuration_approval_missing" in contract["authorization_blockers"]
 
 
-def test_uploader_sole_high_risk_object_still_needs_four_eyes():
-    # OPENVRAAG-2b3-1: hoog-risico onder uploader_sole blijft fail-closed.
+def test_uploader_sole_high_risk_object_has_nonblocking_advice():
     contract = _contract([UPLOADER], _config("uploader_sole", []), high_risk=True)
-    assert "four_eyes_required" in contract["authorization_blockers"]
+    assert contract["authorization_ok"] and contract["four_eyes_advice_unfollowed"]
 
 
 def test_one_other_chosen_unconfigured_approver_and_reader_never_count():
@@ -185,16 +184,82 @@ def test_console_independence_not_met_with_open_objects_or_without_source_text(t
     assert readiness["independence_satisfied"] is False
 
 
-def test_uploader_sole_high_risk_object_is_refused_with_dutch_message():
-    # OPENVRAAG-2b3-1: hoe een tweede reviewer wordt toegevoegd, beslist William.
-    from src.operations_console_app import BLOCKER_LABELS
-    contract = _contract([UPLOADER], _config("uploader_sole", []), high_risk=True)
-    assert contract["authorization_ok"] is False
-    assert "review_configuration_uploader_sole_high_risk" in contract["authorization_blockers"]
-    message = BLOCKER_LABELS["review_configuration_uploader_sole_high_risk"]
-    assert "hoog-risico" in message and "tweede benoemde reviewer" in message
-    assert "review_configuration_uploader_sole_high_risk" not in _contract(
-        [UPLOADER], _config("uploader_sole", []))["blockers"]
+def test_advice_counts_a_risky_passage_without_any_approval(tmp_path, *, production_console):
+    """The advice covers every current risky passage, not only those already publishable."""
+    from tests import test_vsa_publish_readiness_ui_v1 as ready
+    console, accounts, receipt, _source = ready._console_with_document(tmp_path, production_console=production_console)
+    sid = receipt["snapshot_id"]
+    envelope = console._envelope(sid)
+    envelope["review_configuration"] = _config("one_other", [accounts["reviewer"]["account_id"]])
+    objects = console.snapshot_objects(sid)
+    from src.review.knowledge_path_v1 import is_structural_projection
+    risky = next(obj for obj in objects if obj.get("object_type") != "document" and not is_structural_projection(obj))
+    risky.setdefault("risk", {})["risk_level"] = "high"
+    readiness = console.technical_publication_readiness(snapshot_id=sid, envelope=envelope, objects=objects,
+                                                        bindings=[])
+    assert readiness["four_eyes_advice_count"] == 1
+
+
+def test_invalid_object_policy_keeps_its_blocker_and_counts_as_unfollowed_advice(tmp_path, *, production_console):
+    """Corrupted policy state fails closed with its own blocker; the advice count does not raise."""
+    from tests import test_vsa_publish_readiness_ui_v1 as ready
+    from src.review.knowledge_path_v1 import is_structural_projection
+    console, accounts, receipt, _source = ready._console_with_document(tmp_path, production_console=production_console)
+    sid = receipt["snapshot_id"]
+    envelope = console._envelope(sid)
+    envelope["review_policy"] = {"contract": "explicit-review-v1", "revision": 1,
+                                 "primary": accounts["reviewer"]["account_id"], "assignments": []}
+    objects = console.snapshot_objects(sid)
+    risky = next(obj for obj in objects if obj.get("object_type") != "document" and not is_structural_projection(obj))
+    risky.setdefault("risk", {})["risk_level"] = "high"
+    risky.setdefault("metadata", {})["review_policy"] = {"contract": "not-a-policy"}
+    readiness = console.technical_publication_readiness(snapshot_id=sid, envelope=envelope, objects=objects,
+                                                        bindings=[])
+    assert readiness["publish_allowed"] is False
+    assert {"invalid_review_policy", "review_policy_projection_mismatch"} & set(readiness["blockers"])
+    assert readiness["four_eyes_advice_count"] == 1
+
+
+@pytest.mark.parametrize("status", ["rejected", "superseded", "revise"])
+def test_advice_skips_a_discarded_risky_passage(tmp_path, status, *, production_console):
+    """A rejected, superseded or returned passage has no review or publication path left."""
+    from tests import test_vsa_publish_readiness_ui_v1 as ready
+    from src.review.knowledge_path_v1 import is_structural_projection
+    console, accounts, receipt, _source = ready._console_with_document(tmp_path, production_console=production_console)
+    sid = receipt["snapshot_id"]
+    envelope = console._envelope(sid)
+    envelope["review_configuration"] = _config("one_other", [accounts["reviewer"]["account_id"]])
+    objects = console.snapshot_objects(sid)
+    risky = next(obj for obj in objects if obj.get("object_type") != "document" and not is_structural_projection(obj))
+    risky.setdefault("risk", {})["risk_level"] = "high"
+    risky.setdefault("governance", {})["validation_status"] = status
+    readiness = console.technical_publication_readiness(snapshot_id=sid, envelope=envelope, objects=objects,
+                                                        bindings=[])
+    assert readiness["four_eyes_advice_count"] == 0
+
+
+def test_advice_count_stays_after_publication(tmp_path, monkeypatch, *, production_console):
+    from tests import test_vsa_publish_readiness_ui_v1 as ready
+    console, accounts, receipt, _source = ready._console_with_document(tmp_path, production_console=production_console)
+    sid = receipt["snapshot_id"]
+    objects = console.snapshot_objects(sid)
+    from src.review.knowledge_path_v1 import is_structural_projection
+    risky = next(obj for obj in objects if obj.get("object_type") != "document" and not is_structural_projection(obj))
+    risky.setdefault("risk", {})["risk_level"] = "high"
+    monkeypatch.setattr(console, "snapshot_is_published", lambda snapshot_id: snapshot_id == sid)
+    monkeypatch.setattr(console, "snapshot_objects", lambda snapshot_id, **_: objects)
+    readiness = console.technical_publication_readiness(snapshot_id=sid)
+    assert "already_published" in readiness["blockers"]
+    assert readiness["four_eyes_advice_count"] == 1
+
+
+def test_uploader_sole_advice_is_visible_only_for_risky_content():
+    from src.publication.publish_readiness_ui_v1 import _render_four_eyes_advice
+    for high_risk in (False, True):
+        contract = _contract([UPLOADER], _config("uploader_sole", []), high_risk=high_risk)
+        assert contract["authorization_ok"]
+        notice = _render_four_eyes_advice({"four_eyes_advice_count": int(contract["four_eyes_advice_unfollowed"])})
+        assert ("Advies vier ogen niet gevolgd: 1 passage" in notice) is high_risk
 
 
 @pytest.mark.parametrize("uploader_id", ["", "   "])

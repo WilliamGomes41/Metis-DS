@@ -31,7 +31,7 @@ PASSWORD = "d54-secret"
 HTML = b"""<!doctype html><html><body><h1>Advies</h1><p>Interventie A is een behandeling.</p></body></html>"""
 
 
-def _system(tmp_path: Path, *, production_console) -> tuple[OperationsConsole, dict[str, dict], str, str]:
+def _system(tmp_path: Path, *, production_console, four_eyes=False) -> tuple[OperationsConsole, dict[str, dict], str, str]:
     console = production_console(processing_binder=bind_fixture_selections,
         root=tmp_path,
         source_store=tmp_path / "sources" / "private",
@@ -65,10 +65,10 @@ def _system(tmp_path: Path, *, production_console) -> tuple[OperationsConsole, d
         live_url="https://example.test/d54",
         class_="richtlijn",
         family="test",
-        named_reviewers=[
-            reviewer_a["account_id"],
-            reviewer_b["account_id"],
-        ],
+        named_reviewers=[],
+        review_choice={"contract": "review-configuration-v2", "option": "two_others",
+                       "reviewers": [reviewer_a["account_id"], reviewer_b["account_id"]],
+                       "readers": [], "four_eyes_required": four_eyes},
     )
     snapshot_id = receipt["snapshot_id"]
     rows = console._load_objects(snapshot_id)
@@ -297,7 +297,7 @@ def test_contextual_review_commits_interaction_evidence_with_existing_decision_e
 
 
 def test_second_review_uses_same_evidence_store_without_changing_object_tuple(tmp_path: Path, *, production_console) -> None:
-    console, accounts, snapshot_id, object_id = _system(tmp_path, production_console=production_console)
+    console, accounts, snapshot_id, object_id = _system(tmp_path, production_console=production_console, four_eyes=True)
     rows = console._load_objects(snapshot_id)
     target = next(row for row in rows if row["object_id"] == object_id)
     target["object_type"] = "recommendation"

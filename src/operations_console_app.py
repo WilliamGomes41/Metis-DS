@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
-from src.review.four_eyes_v1 import requires_four_eyes
+from src.review.four_eyes_v1 import requires_four_eyes, content_requires_four_eyes
 from src.settings.api_access_v1 import ApiAccessConflict, ApiAccessError, ApiAccessStoreError, PostgresApiAccessStore, DEFAULT_SCOPES, VALID_SCOPES
 from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES, review_path_for_klasse
 from src.vorming.heading_parent_list_v1 import (
@@ -234,12 +234,11 @@ BLOCKER_LABELS = {
     "blocked_pending_immutable_locator": "Duurzame opslag ontbreekt; publicatie blijft geblokkeerd.",
     "object_tuple_required": "Nog niet alle vereiste passagebeoordelingen zijn afgerond. Ga naar Review en rond de open beoordelingen af.",
     "pre_review_processing_incomplete": "De verwerking is nog niet afgerond. Open de documentkaart in Vorming om de status en de volgende stap te bekijken.",
-    "four_eyes_required": "High-risk objecten vereisen four-eyes: een tweede benoemde reviewer op hetzelfde objecttupel. Ontbreekt die, wijs dan bij Reviewdeelname een tweede verplichte beoordelaar toe.",
+    "four_eyes_required": "De gekozen reviewinstellingen vereisen een tweede goedkeuring op dezelfde passageversie.",
     "review_four_eyes_choice_required": "Kies bij twee personen of het vierogenprincipe verplicht is.",
     "review_configuration_four_eyes_needs_two_reviewers": "Het vierogenprincipe kan alleen bij twee aangewezen personen.",
     "decision_tree_needs_all_reviewers_required": "Een beslisboom met twee personen vraagt nu nog het vierogenprincipe. Kies Ja of één beoordelaar.",
     "review_configuration_source_text_unavailable": "De opgeslagen brontekst is niet te laden; daardoor is niet te controleren of alle passages volgens de reviewkeuze zijn beoordeeld. Publiceren is geblokkeerd. Meld dit bij de beheerder.",
-    "review_configuration_uploader_sole_high_risk": "Dit hoog-risico-object vereist een tweede benoemde reviewer. Met de reviewkeuze 'alleen de uploader' is publiceren daarom geblokkeerd.",
     "already_published": "Dit document is al gepubliceerd.",
     "g2_source_store_unavailable": "De bronopslag is niet bereikbaar. Publiceren is daarom geblokkeerd. Probeer later opnieuw; meld het bij de beheerder als dit blijft gebeuren.",
     "g2_source_checksum_mismatch": "Het opgeslagen bronbestand wijkt af van de gecontroleerde versie. Publiceren is geblokkeerd. Laat de beheerder dit onderzoeken.",
@@ -2891,6 +2890,8 @@ def _render_review_card(
             '<div class="banner warn">Voor deze passage is een '
             "<b>onafhankelijke tweede beoordeling nodig</b>.</div>"
         )
+    if content_requires_four_eyes(obj):
+        four_eyes_html += '<p data-four-eyes-advice>Metis adviseert een tweede beoordeling voor deze passage.</p>'
     path_text = found_under_path(obj)
     parent_id = str(obj.get('parent_object_id') or '')
     parent = next((row for row in snapshot_objects if row['object_id'] == parent_id), None)

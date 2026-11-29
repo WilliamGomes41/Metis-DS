@@ -191,6 +191,10 @@ def test_final_context_stays_closed_but_second_review_remains_open():
     obj["confirmed_object_type"] = "definition"
     obj["risk"] = {"risk_level": "high", "requires_second_review": True}
     doc["bindings"] = approved_bindings([obj], "reviewer-a")
+    assert build_report([doc], as_of=NOW)["open_passages"] == 0
+    obj["metadata"]["review_policy"] = {"contract": "explicit-review-v1", "revision": 1,
+        "primary": "reviewer-a", "assignments": [{"reviewer_id": "reviewer-b", "participation": "required"}]}
+    doc["bindings"] = approved_bindings([obj], "reviewer-a")
     assert build_report([doc], as_of=NOW)["open_passages"] == 1
     obj["governance"]["second_review"]["status"] = "approved"
     # A compatibility flag alone is insufficient; the exact independent binding closes review.

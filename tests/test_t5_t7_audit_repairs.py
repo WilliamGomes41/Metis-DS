@@ -92,6 +92,8 @@ def test_boom_tuple_uses_explicit_boom_contract_and_cannot_bypass_richtlijn(kind
 
 def test_stale_second_tuple_cannot_satisfy_four_eyes():
     obj = _allowed_candidate()
+    obj.setdefault("metadata", {})["review_policy"] = {"contract": "explicit-review-v1", "revision": 1,
+        "primary": "bert", "assignments": [{"reviewer_id": "carla", "participation": "required"}]}
     obj["risk"] = {"risk_level": "high"}
     _stamp_hash(obj)
     first, stale = _binding(obj, "bert"), _binding(obj, "carla")

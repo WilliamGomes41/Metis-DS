@@ -65,10 +65,10 @@ def _console(tmp_path: Path, *, production_console) -> tuple[OperationsConsole, 
         live_url="https://example.test/d53b",
         class_="richtlijn",
         family="test",
-        named_reviewers=[
-            reviewer_a["account_id"],
-            reviewer_b["account_id"],
-        ],
+        named_reviewers=[],
+        review_choice={"contract": "review-configuration-v2", "option": "two_others",
+                       "reviewers": [reviewer_a["account_id"], reviewer_b["account_id"]],
+                       "readers": [], "four_eyes_required": True},
     )
     snapshot_id = result["snapshot_id"]
 
@@ -243,13 +243,11 @@ def test_second_review_approval_preserves_canonical_tuple_and_is_idempotent(tmp_
 def test_first_reviewer_cannot_self_approve_second_review(tmp_path: Path, *, production_console) -> None:
     console, accounts, snapshot_id, object_id = _console(tmp_path, production_console=production_console)
 
-    with pytest.raises(ConsoleError, match="independent_second_reviewer_required"):
-        console.approve_second_review(
-            actor_id=accounts["reviewer_a"]["account_id"],
-            snapshot_id=snapshot_id,
-            object_id=object_id,
-            expected_revision=console.objects_revision(snapshot_id),
-        )
+    before = console.object_review_bindings(snapshot_id)
+    console.approve_second_review(actor_id=accounts["reviewer_a"]["account_id"],
+        snapshot_id=snapshot_id, object_id=object_id, expected_revision=console.objects_revision(snapshot_id))
+    assert console.object_review_bindings(snapshot_id) == before
+
 
 
 def test_stale_second_review_write_does_not_add_binding(tmp_path: Path, *, production_console) -> None:

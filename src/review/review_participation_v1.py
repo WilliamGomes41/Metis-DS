@@ -83,7 +83,6 @@ def _execute(console, *, actor_id: str, snapshot_id: str, command_id: str,
             if not old and (env.get("review_configuration") or {}).get("source") == "chosen":
                 # 2b-3: een gekozen B10-configuratie wint; deelname MAG NIET een policy erboven leggen.
                 raise ConsoleError("review_configuration_chosen_wins")
-            from src.review.four_eyes_v1 import requires_four_eyes
             ids = list(dict.fromkeys(env["named_reviewers"]))
             if not ids:
                 raise ConsoleError("review_primary_missing")
@@ -92,9 +91,7 @@ def _execute(console, *, actor_id: str, snapshot_id: str, command_id: str,
                       "assignments": [{**r, "status": "active"} for r in (old["assignments"] if old else
                           [{"reviewer_id": i, "participation": "required"} for i in ids[1:]])],
                       "review_basis": old,
-                      # Content-bound four eyes raises the floor under an existing policy too.
-                      "minimum_required": max(len(required_reviewers(old)) if old else len(ids),
-                                              2 if any(requires_four_eyes(o) for o in objects) else 1)}
+                      "minimum_required": len(required_reviewers(old)) if old else len(ids)}
         rows = policy["assignments"]
         target = next((r for r in rows if r["reviewer_id"] == reviewer_id), None)
         before = deepcopy(policy)

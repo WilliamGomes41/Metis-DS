@@ -18,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.retrieval.answerability_gate_v1 import evaluate_answerability
-from src.review.four_eyes_v1 import requires_four_eyes
+from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes
 from src.integrity_kernel import compute_canonical_object_hash
 from src.object_taxonomy_v1 import is_advice_weight, published_object_type
 from src.object_taxonomy_v1 import looks_like_structural_heading
@@ -702,7 +702,7 @@ def test_unclassified_not_supported_only_confirmed_recommendation_may_be() -> No
 # ---------------------------------------------------------------------------
 
 
-def test_four_eyes_still_required_for_exception_and_high_risk(tmp_path: Path, *, production_console) -> None:
+def test_four_eyes_advice_for_exception_and_high_risk(tmp_path: Path, *, production_console) -> None:
     html_src = (
         "<!doctype html><html lang=\"nl\"><body>"
         "<h1>Voorbeeldrichtlijn</h1>"
@@ -735,8 +735,10 @@ def test_four_eyes_still_required_for_exception_and_high_risk(tmp_path: Path, *,
         for obj in console.snapshot_objects(receipt["snapshot_id"])
         if obj["object_id"] == target["object_id"]
     )
-    assert requires_four_eyes({"confirmed_object_type": "exception"}) is True
-    assert requires_four_eyes(refreshed, confirmed_type="definition") is True
+    assert content_requires_four_eyes({"confirmed_object_type": "exception"})
+    assert not requires_four_eyes({"confirmed_object_type": "exception"})
+    assert content_requires_four_eyes(refreshed, confirmed_type="definition")
+    assert not requires_four_eyes(refreshed, confirmed_type="definition")
     console.review_object(
         actor_id=accounts["researcher"]["account_id"],
         snapshot_id=receipt["snapshot_id"],
@@ -750,8 +752,9 @@ def test_four_eyes_still_required_for_exception_and_high_risk(tmp_path: Path, *,
         snapshot_id=receipt["snapshot_id"],
     )
     assert considered["publish_allowed"] is False
-    assert considered["four_eyes_required"] is True
-    assert "four_eyes_required" in considered["blockers"]
+    assert considered["four_eyes_required"] is False
+    assert considered["four_eyes_advice_count"] == 1
+    assert "four_eyes_required" not in considered["blockers"]
 
 
 def test_fast_lane_heading_accept_does_not_bypass_four_eyes(tmp_path: Path, *, production_console) -> None:
@@ -786,7 +789,8 @@ def test_fast_lane_heading_accept_does_not_bypass_four_eyes(tmp_path: Path, *, p
         if obj["object_id"] == heading["object_id"]
     )
     assert refreshed["confirmed_object_type"] == "heading"
-    assert requires_four_eyes(refreshed) is True
+    assert content_requires_four_eyes(refreshed)
+    assert not requires_four_eyes(refreshed)
     considered = console.consider_publish(
         actor_id=accounts["publisher"]["account_id"],
         snapshot_id=receipt["snapshot_id"],
@@ -798,7 +802,7 @@ def test_fast_lane_heading_accept_does_not_bypass_four_eyes(tmp_path: Path, *, p
     assert considered["tuple_authorization"] is False
 
 
-def test_reclassify_heading_onto_exception_still_needs_four_eyes(tmp_path: Path, *, production_console) -> None:
+def test_reclassify_heading_as_exception_shows_four_eyes_advice(tmp_path: Path, *, production_console) -> None:
     html_src = (
         "<!doctype html><html lang=\"nl\"><body>"
         "<h1>Tenzij samen met de cliënt hiervan wordt afgezien</h1>"
@@ -831,7 +835,8 @@ def test_reclassify_heading_onto_exception_still_needs_four_eyes(tmp_path: Path,
         if obj["object_id"] == heading["object_id"]
     )
     assert refreshed["confirmed_object_type"] == "exception"
-    assert requires_four_eyes(refreshed, confirmed_type="exception") is True
+    assert content_requires_four_eyes(refreshed, confirmed_type="exception")
+    assert not requires_four_eyes(refreshed, confirmed_type="exception")
     assert refreshed['object_version'] != before['object_version']
     assert refreshed['governance']['validation_status'] == 'needs_review'
     assert refreshed['governance']['publication_status'] == 'unpublished'

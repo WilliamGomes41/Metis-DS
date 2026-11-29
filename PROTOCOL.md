@@ -6,7 +6,7 @@
 
 **Datum:** 2026-11-28 (v4.4.0: 2026-11-28; v4.3.0: 2026-10-22; v4.2.0: 2026-10-18; v4.1.0: 2026-10-18; v4.0.0: 2026-09-27)
 
-**Wijziging 4.5.0.** De uploader beslist of vier ogen geldt, ook bij risicovolle inhoud. Metis signaleert hoog risico, risicovelden en bevestigde uitzonderingen en geeft dan een advies dat niet bindend is (§6.3, besluit William 2026-11-28). De uitvoering staat open in [#1197](https://github.com/WilliamGomes41/Metis-DS/issues/1197).
+**Wijziging 4.5.0.** De uploader beslist of vier ogen geldt, ook bij risicovolle inhoud. Metis signaleert hoog risico, risicovelden en bevestigde uitzonderingen en geeft dan een advies dat niet bindend is (§6.3, besluit William 2026-11-28). Zie [#1197](https://github.com/WilliamGomes41/Metis-DS/issues/1197).
 
 **Wijziging 4.4.0.** De menselijke annotator wijst voor beslisbomen bronmateriaal aan en labelt het. Bij de omschakeling worden openstaande modelpogingen afgesloten met de zichtbare reden `decision_tree_model_route_retired`. De gebruiker kan via een nieuwe werkrevisie verder. Zie [besluit #1191](docs/change-contracts/1191-decision-tree-annotation-route.md#10-besluiten-over-review-en-omschakeling).
 
@@ -176,7 +176,7 @@ Metis signaleert inhoud met hoog risico, een aanwezig risicoveld (zoals een dose
 
 `explicit-review-v1` en `managed-review-v2` leggen de primaire reviewer en optional/required assignments vast. Iedere vereiste deelnemer moet onafhankelijk de exacte actuele objectversies en, bij beslisbomen, de graaf beoordelen; een optionele deelnemer vervangt geen ontbrekende required deelnemer. Bij een expliciet gekozen `review-configuration-v1` of `review-configuration-v2` bepaalt de versiegebonden configuratie wie mag beoordelen en hoeveel goedkeuringen nodig zijn. Onvoldoende bevoegde onafhankelijke reviewers blokkeert publicatie.
 
-**Open uitvoering.** Tot [#1197](https://github.com/WilliamGomes41/Metis-DS/issues/1197) is geïmplementeerd, dwingt de code nog de regel van 4.4.0 af: inhoudsgebonden vier ogen is verplicht onder iedere policy en configuratie. Die afwijking is strenger dan deze norm en verlaagt geen review- of publicatievoorwaarde.
+Voor open documenten geldt de gekozen goedkeuringsregel bij het lezen, ook voor passages die eerder uitsluitend vanwege de inhoud op een tweede beoordeling wachtten.
 
 Historische releases worden uitsluitend hergeverifieerd volgens hun vastgelegde reviewcontract en de vier-ogenregel waaronder ze zijn gepubliceerd. Een extra reviewer vervangt nooit ontbrekend bronbewijs. Vaststellingsstatus is een bronverklaring met herkomst, geen universele aanname en geen vervanging van transformatie-review.
 

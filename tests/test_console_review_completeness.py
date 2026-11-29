@@ -20,7 +20,7 @@ from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.product_api_v1 import ProductPaths, create_product_app
 from src.product_security_v1 import TenantPolicy, TenantRegistry, hash_api_key
 from src.publication.published_projection_v1 import atomic_replace_projection
-from src.review.four_eyes_v1 import requires_four_eyes
+from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes
 from src.serving_relations_v1 import binding_relations
 from src.usage_ledger_v1 import UsageLedger
 
@@ -608,11 +608,12 @@ def test_four_eyes_copy_visible_when_required(tmp_path: Path, *, production_app,
         for obj in console.snapshot_objects(receipt["snapshot_id"])
         if obj["object_id"] == target["object_id"]
     )
-    assert requires_four_eyes(refreshed, confirmed_type="exception") is True
+    assert content_requires_four_eyes(refreshed, confirmed_type="exception")
+    assert not requires_four_eyes(refreshed, confirmed_type="exception")
     client = TestClient(production_app(console))
     client.post("/login", data={"username": "reviewer.bert", "password": "bert-secret"})
     page = client.get(f"/review?document={receipt['snapshot_id']}&object={target['object_id']}").text
-    assert "onafhankelijke tweede beoordeling nodig" in page
+    assert "Metis adviseert een tweede beoordeling voor deze passage." in page
     assert "envelope" not in page.lower()
 
 

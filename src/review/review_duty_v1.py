@@ -13,7 +13,7 @@ from typing import Any, Iterable
 from src.review.review_card_facts_v1 import preserve_review_sources as preserve_fragments
 
 from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED, admission_of
-from src.review.four_eyes_v1 import requires_four_eyes, reviewer_is_agent
+from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes, reviewer_is_agent
 from src.knowledge_relations_v1 import (
     confirmed_knowledge_relations_of,
     proposed_knowledge_relations_of,
@@ -157,10 +157,7 @@ def review_stage(
             return FIRST_REVIEW
         if required_reviewers(policy) - set(approvers):
             return SECOND_REVIEW
-        from src.review.four_eyes_v1 import content_requires_four_eyes
-        # Content-bound four eyes holds under every policy.
-        content = content_requires_four_eyes(obj, confirmed_type=str(obj.get("confirmed_object_type") or "") or None)
-        return SECOND_REVIEW if content and len(set(approvers)) < 2 else None
+        return None
     four_eyes = requires_four_eyes(
         obj,
         confirmed_type=str(obj.get("confirmed_object_type") or "") or None,
@@ -208,10 +205,8 @@ def review_duty_lane(
 
     if (
         obj_type in _CONTEXTUAL_TYPES
-        or requires_four_eyes(
-            obj,
-            confirmed_type=str(obj.get("confirmed_object_type") or "") or None,
-        )
+        or content_requires_four_eyes(obj)
+        or requires_four_eyes(obj)
         or _relation_review_required(obj)
     ):
         return LANE_CONTEXTUAL
@@ -378,17 +373,14 @@ def _route_for_duty(obj, duty, *, reviewer_id, bindings):
     already_approved = reviewer_id in set(approvers)
     stage = str(duty["stage"])
     actionable = not already_approved and not reviewer_is_agent({"reviewer_id": reviewer_id})
-    from src.review.review_policy_v1 import object_policy, participants, required_reviewers
+    from src.review.review_policy_v1 import object_policy, required_reviewers
     policy = object_policy(obj)
     if policy is not None:
         required = required_reviewers(policy)
         if stage == FIRST_REVIEW:
             allowed = reviewer_id == policy["primary"]
-        elif required - set(approvers):
-            allowed = reviewer_id in required
         else:
-            # Content-bound four eyes: any active participant may give the independent second review.
-            allowed = reviewer_id in participants(policy)
+            allowed = reviewer_id in required
         actionable = actionable and allowed
     canonical_task = (
         "second_review"

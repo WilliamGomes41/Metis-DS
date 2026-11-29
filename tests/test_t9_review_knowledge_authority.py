@@ -24,16 +24,21 @@ from tests.semantic_fixture_support import bind_fixture_selections
 from test_t4_single_knowledge_path_invariants import _allowed_candidate, _allowed_source, _binding
 
 
-def _console(tmp_path, *, production_console, title="Begrippen"):
+def _console(tmp_path, *, production_console, title="Begrippen", two_reviewers=False):
     console = production_console(processing_binder=bind_fixture_selections, root=tmp_path, source_store=tmp_path / "sources", runtime=tmp_path / "runtime")
     existing = {a["username"]: a for a in console.list_accounts()}
     author = existing.get("anne") or console.create_account(username="anne", password="anne-secret", roles=("researcher",))
     reviewer = existing.get("bert") or console.create_account(username="bert", password="bert-secret", roles=("reviewer",))
+    choice = {}
+    if two_reviewers:
+        second = console.create_account(username="carla", password="carla-secret", roles=("reviewer",))
+        choice["review_choice"] = {"contract": "review-configuration-v2", "option": "two_others",
+            "reviewers": [reviewer["account_id"], second["account_id"]], "readers": [], "four_eyes_required": True}
     bind_fixture_selections(console, [("Oedeem is een ophoping van vocht.", "definition")])
     receipt = console.ingest(actor_id=author["account_id"], filename="source.html", content_type="text/html",
         data=b"<html><body><h1>Begrippen</h1><p>Oedeem is een ophoping van vocht.</p><p>Een aanvullende bronpassage.</p></body></html>",
         ingest_kind="new", title=title, version="1.0", date="2026-10-07", live_url="",
-        class_="richtlijn", family="test", named_reviewers=[reviewer["account_id"]])
+        class_="richtlijn", family="test", named_reviewers=[] if choice else [reviewer["account_id"]], **choice)
     sid = receipt["snapshot_id"]
     candidate = next(o for o in console.snapshot_objects(sid) if content_reviewable(o))
     return console, reviewer, sid, candidate
@@ -67,6 +72,8 @@ def test_unstamped_content_mutation_cannot_reuse_stored_hash(field):
 def test_binding_iterator_cannot_make_existing_approver_actionable():
     obj = _allowed_candidate()
     obj["confirmed_object_type"] = "definition"
+    obj.setdefault("metadata", {})["review_policy"] = {"contract": "explicit-review-v1", "revision": 1,
+        "primary": "bert", "assignments": [{"reviewer_id": "carla", "participation": "required"}]}
     obj["risk"] = {"risk_level": "high", "requires_second_review": True}
     stamp_canonical_hashes(obj)
     binding = _binding(obj, "bert")
@@ -304,6 +311,8 @@ def test_duplicate_submit_is_no_transition_and_not_a_second_reviewer(tmp_path, *
 def test_four_eyes_uses_unique_exact_human_bindings():
     from src.review.review_duty_v1 import review_stage, FIRST_REVIEW, SECOND_REVIEW
     obj = _allowed_candidate()
+    obj.setdefault("metadata", {})["review_policy"] = {"contract": "explicit-review-v1", "revision": 1,
+        "primary": "bert", "assignments": [{"reviewer_id": "carla", "participation": "required"}]}
     obj["risk"] = {"risk_level": "high", "requires_second_review": True}
     stamp_canonical_hashes(obj)
     a, b, agent = _binding(obj, "bert"), _binding(obj, "carla"), _binding(obj, "ai")
@@ -412,10 +421,8 @@ def test_direct_console_approve_cannot_create_authority_for_nonreview_work(tmp_p
 
 def test_actual_four_eyes_commands_require_an_independent_second_human(tmp_path, *, production_console):
     from src.review.review_duty_v1 import review_stage, SECOND_REVIEW
-    console, reviewer, sid, obj = _console(tmp_path, production_console=production_console)
-    second = console.create_account(username="carla", password="carla-secret", roles=("reviewer",))
-    console._envelopes[sid]["named_reviewers"].append(second["account_id"])
-    console._save_envelopes()
+    console, reviewer, sid, obj = _console(tmp_path, production_console=production_console, two_reviewers=True)
+    second = next(a for a in console.list_accounts() if a["username"] == "carla")
     rows = console._load_objects(sid)
     target = next(o for o in rows if o["object_id"] == obj["object_id"])
     target["risk"]["risk_level"] = "high"
@@ -428,9 +435,10 @@ def test_actual_four_eyes_commands_require_an_independent_second_human(tmp_path,
             "fragments": console.review_source_fragments(sid)}
     assert review_stage(current, **args) == SECOND_REVIEW
     before = _state(console, sid)
-    with pytest.raises(ConsoleError, match="independent_second_reviewer_required"):
-        console.approve_second_review(actor_id=reviewer["account_id"], snapshot_id=sid,
-            object_id=obj["object_id"], expected_revision=console.objects_revision(sid), assessment=affirmative_assessment(), evidence_not_applicable=True)
+    # Replaying the primary review under an explicit policy is idempotent.
+    console.approve_second_review(actor_id=reviewer["account_id"], snapshot_id=sid,
+        object_id=obj["object_id"], expected_revision=console.objects_revision(sid),
+        assessment=affirmative_assessment(), evidence_not_applicable=True)
     assert _state(console, sid) == before
     approved = console.approve_second_review(actor_id=second["account_id"], snapshot_id=sid,
         object_id=obj["object_id"], expected_revision=console.objects_revision(sid), assessment=affirmative_assessment(), evidence_not_applicable=True)
@@ -444,6 +452,8 @@ def test_actual_four_eyes_commands_require_an_independent_second_human(tmp_path,
 def test_forbidden_reviewer_account_alias_does_not_close_four_eyes():
     from src.review.review_duty_v1 import review_stage, SECOND_REVIEW
     obj = _allowed_candidate()
+    obj.setdefault("metadata", {})["review_policy"] = {"contract": "explicit-review-v1", "revision": 1,
+        "primary": "bert", "assignments": [{"reviewer_id": "carla", "participation": "required"}]}
     obj["risk"] = {"risk_level": "high"}
     stamp_canonical_hashes(obj)
     human = _binding(obj, "bert")
@@ -478,10 +488,8 @@ def test_direct_review_post_requires_the_reviewed_revision(tmp_path, pin, *, pro
 
 @pytest.mark.parametrize("pin", [None, "", "   ", "current"])
 def test_second_review_post_requires_the_reviewed_revision(tmp_path, pin, *, production_app, production_console):
-    console, reviewer, sid, obj = _console(tmp_path, production_console=production_console)
-    second = console.create_account(username="carla", password="carla-secret", roles=("reviewer",))
-    console._envelopes[sid]["named_reviewers"].append(second["account_id"])
-    console._save_envelopes()
+    console, reviewer, sid, obj = _console(tmp_path, production_console=production_console, two_reviewers=True)
+    second = next(a for a in console.list_accounts() if a["username"] == "carla")
     rows = console._load_objects(sid)
     target = next(o for o in rows if o["object_id"] == obj["object_id"])
     target["risk"]["risk_level"] = "high"
@@ -523,10 +531,8 @@ def test_completed_content_candidate_cannot_be_reopened_by_revise(tmp_path, *, p
 @pytest.mark.parametrize("independent", [False, True])
 def test_second_stage_review_refuses_self_but_independent_correction_reopens(tmp_path, independent, *, production_console):
     from src.review.review_duty_v1 import review_stage, SECOND_REVIEW
-    console, reviewer, sid, obj = _console(tmp_path, production_console=production_console)
-    second = console.create_account(username="carla", password="carla-secret", roles=("reviewer",))
-    console._envelopes[sid]["named_reviewers"].append(second["account_id"])
-    console._save_envelopes()
+    console, reviewer, sid, obj = _console(tmp_path, production_console=production_console, two_reviewers=True)
+    second = next(a for a in console.list_accounts() if a["username"] == "carla")
     rows = console._load_objects(sid)
     target = next(o for o in rows if o["object_id"] == obj["object_id"])
     target["risk"]["risk_level"] = "high"

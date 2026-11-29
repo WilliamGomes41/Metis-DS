@@ -18,7 +18,7 @@ from src.review.four_eyes_v1 import (
     four_eyes_satisfied,
     is_forbidden_reviewer,
     publish_authorization_contract,
-    requires_four_eyes,
+    requires_four_eyes, content_requires_four_eyes,
 )
 from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes
 from src.knowledge_relations_v1 import build_knowledge_relation
@@ -394,7 +394,7 @@ def test_published_recommendation_served_with_applies_if_except_if(tmp_path: Pat
         assert bound.get("advice_weight") is not True
 
 
-def test_four_eyes_required_for_exception_and_risk_fields_uploader_insufficient(tmp_path: Path, *, production_console) -> None:
+def test_four_eyes_advised_for_exception_and_risk_fields_with_g2_still_blocked(tmp_path: Path, *, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     bind_fixture_selections(console)
@@ -428,8 +428,8 @@ def test_four_eyes_required_for_exception_and_risk_fields_uploader_insufficient(
         for obj in console.snapshot_objects(receipt["snapshot_id"])
         if obj["object_id"] == target["object_id"]
     )
-    assert requires_four_eyes({"confirmed_object_type": "exception"}) is True
-    assert requires_four_eyes(refreshed, confirmed_type="definition") is True
+    assert content_requires_four_eyes({"confirmed_object_type": "exception"})
+    assert content_requires_four_eyes(refreshed) and not requires_four_eyes(refreshed)
     console.review_object(
         actor_id=accounts["researcher"]["account_id"],
         snapshot_id=receipt["snapshot_id"],
@@ -444,7 +444,8 @@ def test_four_eyes_required_for_exception_and_risk_fields_uploader_insufficient(
     )
     assert considered["publish_allowed"] is False
     assert considered["g2"] == "BLOCKED"
-    assert "four_eyes_required" in considered["blockers"] or considered.get("four_eyes_satisfied") is False
+    assert "four_eyes_required" not in considered["blockers"]
+    assert considered["four_eyes_advice_count"] == 1
 
     dosage = {
         "object_id": "dose-1",
@@ -452,7 +453,7 @@ def test_four_eyes_required_for_exception_and_risk_fields_uploader_insufficient(
         "risk": {"risk_level": "standard", "risk_fields": ["dosage", "unit"], "requires_second_review": True},
         "logic": {"predicates": [{"field": "dosage", "operator": "eq", "threshold": 5, "unit": "mg", "source_text": "5 mg"}], "score_points": None, "result_threshold": None, "result_action": None},
     }
-    assert requires_four_eyes(dosage, confirmed_type="recommendation") is True
+    assert content_requires_four_eyes(dosage) and not requires_four_eyes(dosage)
 
 
 def test_agents_cannot_satisfy_four_eyes() -> None:
@@ -476,7 +477,9 @@ def test_agents_cannot_satisfy_four_eyes() -> None:
     ]
     assert four_eyes_satisfied(bindings, object_id="exc-1", uploader_id="acc-uploader") is False
     contract = publish_authorization_contract(
-        obj={"object_id": "exc-1", "confirmed_object_type": "exception", "risk": {"risk_level": "high", "risk_fields": ["exception"]}},
+        obj={"object_id": "exc-1", "confirmed_object_type": "exception",
+             "metadata": {"review_policy": {"contract": "explicit-review-v1", "revision": 1, "primary": "acc-human",
+                 "assignments": [{"reviewer_id": "acc-other", "participation": "required"}]}}, "risk": {"risk_level": "high", "risk_fields": ["exception"]}},
         bindings=bindings,
         uploader_id="acc-uploader",
         immutable_locator=None,

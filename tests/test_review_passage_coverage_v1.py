@@ -92,6 +92,8 @@ def test_followup_counts_lists_and_final_blocked_history_are_disjoint():
 def test_open_second_review_is_not_reclassified_as_missing_disposition():
     obj = _obj("second", "exception")
     obj.update(object_version="1.0", confirmed_object_type="exception")
+    obj["metadata"]["review_policy"] = {"contract": "explicit-review-v1", "revision": 1,
+        "primary": "reviewer-a", "assignments": [{"reviewer_id": "reviewer-b", "participation": "required"}]}
     from src.integrity_kernel import stamp_canonical_hashes
     stamp_canonical_hashes(obj)
     binding = dict(valid=True, decision="approve", object_id="second", object_version="1.0",

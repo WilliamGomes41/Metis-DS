@@ -28,7 +28,7 @@ from src.publication.legacy_canonical_recovery_v1 import (
 )
 
 
-def _object(checksum: str) -> dict:
+def _object(checksum: str, *, risk_level: str) -> dict:
     obj = {
         "object_id": "object-1",
         "document_id": "document-1",
@@ -45,7 +45,7 @@ def _object(checksum: str) -> dict:
         "logic": {},
         "relations": [],
         "decision_graph": {},
-        "risk": {"risk_level": "low"},
+        "risk": {"risk_level": risk_level},
         "uncertainty": {"has_uncertainty": False},
         "provenance": {"source_fragments": []},
         "governance": {"validation_status": "approved"},
@@ -161,11 +161,11 @@ class Row:
         return [] if self.row is None else [self.row]
 
 
-def _fixture(tmp_path: Path) -> tuple[Path, Documents, Reviews, Blobs, dict]:
+def _fixture(tmp_path: Path, *, risk_level: str = "low") -> tuple[Path, Documents, Reviews, Blobs, dict]:
     source = b"immutable source bytes"
     checksum = hashlib.sha256(source).hexdigest()
     locator = f"azure://aidataservice/canonical-sources/{checksum}/source.pdf"
-    obj = _object(checksum)
+    obj = _object(checksum, risk_level=risk_level)
     snapshot_id = "snapshot-1"
     manifest = {
         "release_id": "release-legacy-1",
@@ -269,3 +269,16 @@ def test_historical_recovery_persists_release_without_rewinding_newer_registry(t
     assert not any(statement.startswith("INSERT INTO publication_registry") for statement in statements)
     audit_params = [params for query, params in connection.queries if query.startswith("INSERT INTO audit_events")]
     assert any('"registry_preserved": true' in str(params[-1]) for params in audit_params if params)
+
+def test_historical_high_risk_release_still_requires_two_exact_approvals(tmp_path):
+    path, documents, reviews, blobs, _ = _fixture(tmp_path, risk_level="high")
+    original_manifest = path.read_bytes()
+    with pytest.raises(LegacyCanonicalRecoveryError, match="legacy_release_object_four_eyes_missing"):
+        prepare_legacy_canonical_candidate(path, documents=documents, reviews=reviews, source_store=blobs)
+    bindings = reviews.read_bindings()
+    first, = bindings[reviews.snapshot_id]
+    bindings[reviews.snapshot_id].append({**first, "reviewer_id": "reviewer-2", "reviewer": "Second"})
+    reviews.read_bindings = lambda: bindings
+    result = prepare_legacy_canonical_candidate(path, documents=documents, reviews=reviews, source_store=blobs)
+    assert list(result.objects) == documents.objects
+    assert path.read_bytes() == original_manifest

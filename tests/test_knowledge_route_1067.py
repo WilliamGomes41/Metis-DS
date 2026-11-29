@@ -165,8 +165,7 @@ def test_the_route_shows_a_second_review_exactly_when_the_configuration_needs_tw
 
 @pytest.mark.parametrize('entries,second', [
     ([{'object_type': 'explanation', 'status': 'ready'}], False),
-    # Codex P2: an exception demands two approvals by its content, whatever the configuration says.
-    ([{'object_type': 'explanation', 'status': 'ready'}, {'object_type': 'exception', 'status': 'draft'}], True),
+    ([{'object_type': 'explanation', 'status': 'ready'}, {'object_type': 'exception', 'status': 'draft'}], False),
     ([{'object_type': 'exception', 'status': 'withdrawn'}], False),
 ])
 def test_the_document_route_counts_statements_that_need_a_second_review(entries, second):
