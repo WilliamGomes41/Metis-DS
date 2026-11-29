@@ -27,13 +27,7 @@ from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
 from src.review.four_eyes_v1 import requires_four_eyes, content_requires_four_eyes
 from src.settings.api_access_v1 import ApiAccessConflict, ApiAccessError, ApiAccessStoreError, PostgresApiAccessStore, DEFAULT_SCOPES, VALID_SCOPES
 from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES, review_path_for_klasse
-from src.vorming.heading_parent_list_v1 import (
-    heading_visible_text,
-    is_heading_object,
-    parent_choice_list,
-    parent_proposal_may_bind,
-    parse_outline_number,
-)
+from src.vorming.heading_parent_list_v1 import heading_visible_text
 from src.object_taxonomy_v1 import (
     CLOSED_OBJECT_TYPES,
     recommendation_strength_sentence,
@@ -85,7 +79,6 @@ from src.review.review_disposition_choices_ui_v1 import (
     follow_up_steps,
     suitability_choices_html,
 )
-from src.vorming.extract_coverage_v1 import coverage_panel_rows
 from src.review.review_cockpit_v1 import (
     SUITABILITY_VALUES,
     broncontext_parts,
@@ -1282,30 +1275,6 @@ def _review_location(
     return f"/review?document={snap}&object={quote(str(known), safe='')}{task_query}"
 
 
-def _coverage_panel(objects: list[dict[str, Any]]) -> str:
-    rows = coverage_panel_rows(objects)
-    if not rows:
-        return ""
-    items = []
-    for row in rows:
-        parts = [
-            f"{_esc(label)} {count}"
-            for label, count in (row.get("labels") or {}).items()
-            if count
-        ]
-        detail = ", ".join(parts) if parts else "geen passages"
-        items.append(
-            f"<li><b>{_esc(row['section'])}</b> — {detail}</li>"
-        )
-    return f"""
-      <details class="review-coverage" aria-label="Controleoverzicht per kop">
-        <summary>Controleoverzicht per kop <span class="info-tip" tabindex="0" aria-label="Dit overzicht laat zien wat al is afgehandeld en wat nog aandacht vraagt.">ⓘ<span class="info-tip-text">Dit overzicht laat zien wat al is afgehandeld en wat nog aandacht vraagt.</span></span></summary>
-        <p class="lead">Dit overzicht is bedoeld om de voortgang te controleren. Je hoeft hier geen extra stap uit te voeren.</p>
-        <ul>{"".join(items)}</ul>
-      </details>
-    """
-
-
 def _document_list_page(rows: list[dict[str, Any]], *, q: str, page: int, path: str,
                         quiet_single_page: bool = False) -> tuple[list[dict[str, Any]], str]:
     """Bound rendered document lists; search the complete authorized collection."""
@@ -1524,52 +1493,6 @@ def _recommendation_semantics_block(
                       </fieldset>
                       <select name="recommendation_strength" hidden disabled data-legacy-recommendation-strength-compat aria-hidden="true"></select>
                     </section>
-    """
-
-
-def _heading_chooser(
-    obj: dict[str, Any],
-    objects: list[dict[str, Any]],
-    snapshot_id: str,
-    selected_parent: str = "",
-) -> str:
-    choice = parent_choice_list(objects)
-    choice_items = []
-    for row in choice:
-        text = heading_visible_text(row)
-        outline = parse_outline_number(text)
-        loc = (row.get("provenance") or {}).get("source_locator") or row.get("source_locator") or {}
-        page = loc.get("page") or loc.get("locator_value")
-        object_id = str(row.get("object_id") or "")
-        attrs = f' data-object-id="{_esc(object_id)}"' * bool(object_id)
-        if outline:
-            attrs = f' data-outline="{".".join(str(part) for part in outline)}"' + attrs
-        locator = f' <span class="muted">({_esc(page)})</span>' * bool(page)
-        blocked = (
-            is_heading_object(obj)
-            and is_heading_object(row)
-            and not parent_proposal_may_bind(obj, row, objects)
-        )
-        may_select = bool(object_id) and object_id != obj.get("object_id") and not blocked
-        radio = (
-            f'<label class="heading-select"><input type="radio" name="parent_choice" '
-            f'value="{_esc(object_id)}"{_checked(selected_parent, object_id)}> Kies</label>'
-        ) * may_select
-        choice_items.append(
-            f'<li data-heading-role="body"{attrs}>'
-            f'<span>{_esc(text)}</span>'
-            f"{locator}{radio}</li>"
-        )
-    return f"""
-                    <div data-heading-chooser hidden>
-                      <p>Koppen in de hoofdtekst</p>
-                      <label>Zoek een kop
-                        <input type="search" data-heading-search autocomplete="off">
-                      </label>
-                      <div data-parent-choice-list>
-                        <ol class="parent-choice-rows">{"".join(choice_items)}</ol>
-                      </div>
-                    </div>
     """
 
 
@@ -2021,102 +1944,6 @@ _PROCESSING_FAMILY_LABELS = {
     "processing_completeness": "Verwerking niet volledig",
     "unclassified": "Nog niet ingedeeld",
 }
-
-
-def _diagnostic_count_list(rows: dict[str, int]) -> str:
-    if not rows:
-        return '<p class="muted">Geen gegevens.</p>'
-    return (
-        '<ul class="processing-diagnostic-list">'
-        + "".join(
-            f'<li><code>{_esc(name)}</code>: <b>{int(count)}</b></li>'
-            for name, count in rows.items()
-        )
-        + "</ul>"
-    )
-
-
-def _processing_diagnostics_html(
-    snapshot_objects: list[dict[str, Any]],
-) -> str:
-    diagnostics = processing_diagnostics(snapshot_objects)
-    blocked_count = int(diagnostics["blocked_candidate_count"])
-    if not blocked_count:
-        return ""
-
-    issue_count = int(diagnostics["issue_occurrence_count"])
-    without_reason = int(diagnostics["blocked_without_reason_count"])
-    families = diagnostics["by_family"]
-    family_rows = "".join(
-        (
-            "<tr>"
-            f"<td>{_esc(_PROCESSING_FAMILY_LABELS.get(family, family))}</td>"
-            f"<td>{int(values['candidate_count'])}</td>"
-            f"<td>{int(values['issue_occurrence_count'])}</td>"
-            "</tr>"
-        )
-        for family, values in families.items()
-    )
-    reason_rows = "".join(
-        (
-            "<tr>"
-            f"<td><code>{_esc(code)}</code></td>"
-            f"<td>{int(values['candidate_count'])}</td>"
-            f"<td>{int(values['issue_occurrence_count'])}</td>"
-            "</tr>"
-        )
-        for code, values in diagnostics["by_reason_code"].items()
-    )
-    anomaly = (
-        f'<p class="banner-error"><b>{without_reason}</b> geblokkeerde '
-        "passage(s) hebben geen reason code. Dit is een diagnostische anomalie.</p>"
-        if without_reason
-        else ""
-    )
-    unknown = diagnostics["unknown_reason_codes"]
-    unknown_html = (
-        '<p class="field-help">Niet ingedeelde reason codes: '
-        + ", ".join(f"<code>{_esc(code)}</code>" for code in unknown)
-        + ".</p>"
-        if unknown
-        else ""
-    )
-    return f"""
-      <section class="processing-diagnostics" aria-labelledby="processing-diagnostics-title">
-        <h3 id="processing-diagnostics-title">Waarom passages technisch geblokkeerd zijn</h3>
-        <p class="lead">
-          <b>{blocked_count}</b> passages hebben samen <b>{issue_count}</b> technische signalen.
-          Een passage kan meerdere signalen hebben. Deze signalen tonen welk admission-contract niet is gehaald; ze bewijzen niet automatisch de onderliggende root cause en zijn geen inhoudelijke afwijzing door een reviewer.
-        </p>
-        {anomaly}
-        <h4>Signalen per diagnostische familie</h4>
-        <table>
-          <thead><tr><th>Familie</th><th>Passages</th><th>Signalen</th></tr></thead>
-          <tbody>{family_rows}</tbody>
-        </table>
-        {unknown_html}
-        <details>
-          <summary>Bekijk exacte reason codes</summary>
-          <table>
-            <thead><tr><th>Reason code</th><th>Passages</th><th>Voorkomens</th></tr></thead>
-            <tbody>{reason_rows}</tbody>
-          </table>
-        </details>
-        <details>
-          <summary>Bekijk diagnostische uitsplitsing</summary>
-          <div class="review-diagnostic-breakdowns">
-            <h4>Voorgesteld type</h4>
-            {_diagnostic_count_list(diagnostics["by_proposed_type"])}
-            <h4>Brononderdeel</h4>
-            {_diagnostic_count_list(diagnostics["by_section_role"])}
-            <h4>Passagevorming</h4>
-            {_diagnostic_count_list(diagnostics["by_formation_strategy"])}
-            <h4>Selectie-oorsprong</h4>
-            {_diagnostic_count_list(diagnostics["by_selection_origin"])}
-          </div>
-        </details>
-      </section>
-    """
 
 
 def _review_route_objects(
