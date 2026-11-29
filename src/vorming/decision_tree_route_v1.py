@@ -10,7 +10,6 @@ from src.vorming.decision_tree_proposal_v1 import DecisionTreeProposalError
 from src.integrity_kernel import stamp_canonical_hashes
 
 POLICY_VERSION = "decision-tree-formation-policy-v1.0.0"
-SPEC_KEY = "_decision_tree_formation"
 ENVELOPE_KEY = "decision_tree_formation"
 
 
