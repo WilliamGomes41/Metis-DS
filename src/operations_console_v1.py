@@ -103,7 +103,7 @@ from src.vorming.recommendation_semantics_v1 import (
     proposed_recommendation_semantics_of, resolve_annotation_recommendation_review,
 )
 from src.review.open_original_v1 import OpenOriginalError, open_source_passage, researcher_visible_prose
-from src.publication.publish_authorization_v1 import record_authorization, invalidate_for_object, still_matches, tuple_record
+from src.publication.publish_authorization_v1 import current_review_bindings, record_authorization, invalidate_for_object, still_matches, tuple_record
 from src.review.review_ledger import append_event, read_events
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
 from src.review.review_interaction_v1 import validate_review_interaction_identity
@@ -1098,14 +1098,11 @@ class OperationsConsole:
     @diagnostic_phase("review_bindings")
     def object_review_bindings(self, snapshot_id: str, *, objects=None, bindings=None) -> list[dict[str, Any]]:
         self._envelope(snapshot_id)
-        current = {row["object_id"]: row for row in (self._read_current_objects(snapshot_id) if objects is None else objects)}
-        out = []
-        for row in (review_bindings_view(self).get(snapshot_id, []) if bindings is None else bindings):
-            item = dict(row)
-            obj = current.get(item.get("object_id"))
-            item["valid"] = bool(obj) and still_matches(item, obj)
-            out.append(item)
-        return out
+        if objects is None:
+            objects = self._read_current_objects(snapshot_id)
+        if bindings is None:
+            bindings = review_bindings_view(self).get(snapshot_id, [])
+        return current_review_bindings(objects, bindings)
 
     def _prepare_knowledge_revision(self, snapshot_id, previous, proposed, *, reason, actor):
         return revise_object(previous, proposed, snapshot_id=snapshot_id,

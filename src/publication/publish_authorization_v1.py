@@ -60,6 +60,15 @@ def still_matches(binding: dict[str, Any], obj: dict[str, Any]) -> bool:
     )
 
 
+def current_review_bindings(objects, bindings):
+    current = {row["object_id"]: row for row in objects}
+    result = []
+    for row in bindings:
+        obj = current.get(row.get("object_id"))
+        result.append({**row, "valid": bool(obj) and still_matches(row, obj)})
+    return result
+
+
 def invalidate_for_object(bindings: list[dict[str, Any]], object_id: str) -> list[dict[str, Any]]:
     out = []
     for row in bindings:

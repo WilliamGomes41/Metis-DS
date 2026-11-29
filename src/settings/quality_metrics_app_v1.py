@@ -1,6 +1,6 @@
 """Authorized quality table and report history in Inzicht; no workflow authority."""
 from copy import deepcopy
-from datetime import date
+from datetime import date, datetime, timezone
 from html import escape
 import logging
 from urllib.parse import urlencode
@@ -11,7 +11,10 @@ from fastapi.responses import HTMLResponse
 from src.settings.quality_evidence_v1 import instant
 from src.settings.quality_metrics_v1 import build_report
 from src.settings.quality_metrics_store_v1 import QualityReportStore
+from src.publication.publish_authorization_v1 import current_review_bindings
+from src.request_diagnostics_v1 import diagnostic_phase
 from src.review.review_ledger import read_events
+from src.review.revision_workflow import current_revisions
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 
 LOG = logging.getLogger(__name__)
@@ -32,29 +35,23 @@ def current_quality_scope(state, account):
 def capture(state, account):
     """Own metadata, then freeze assigned SQL inputs before external work.
 
-    Metadata and detail capture are independent SQL snapshots. No consumer or
+    Metadata and detail capture share one SQL snapshot. No consumer or
     source computation runs with an open read transaction.
     """
     owner = state.workflow_document_store
     with state.document_read_operation():
         with workflow_read_transaction(owner):
             cards = state.list_document_cards()
-        owned = _quality_documents(cards, account["account_id"])
-        with workflow_read_transaction(owner):
-            envelopes = [state._envelope(e["snapshot_id"]) for e in owned]
-            # Capture native rows only. Revision validation and detached copies may
-            # be CPU-heavy and belong after the transaction, just like source I/O.
-            reads = state._document_reads()
-            for envelope in envelopes:
-                state._load_objects(envelope["snapshot_id"], remember=False)
-            ids = [e["snapshot_id"] for e in envelopes]
+            ids = [row["snapshot_id"] for row in _quality_documents(cards, account["account_id"])]
+            envelopes = owner.get_envelopes(ids)
+            with diagnostic_phase("objects_read"):
+                histories = owner.list_object_histories_batch(ids)
             from src.operations_console_v1 import ConsoleError
             from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
             try:
                 bindings = state.workflow_review_store.read_bindings(ids)
             except WorkflowReviewStoreError as exc:
                 raise ConsoleError("workflow_review_unavailable", str(exc)) from exc
-            reads.bindings.update({sid: bindings.get(sid, []) for sid in ids})
             # Attribution needs IDs only; never fetch another source's object payloads.
             with owner._connect() as con:
                 object_ids = con.execute("SELECT DISTINCT snapshot_id,object_id FROM workflow.document_objects").fetchall()
@@ -63,9 +60,12 @@ def capture(state, account):
             ownership.setdefault(obj["object_id"], set()).add(obj["snapshot_id"])
         # Source verification/reconstruction may touch disk/Blob or extract data.
         # Ledger dispatch may also be file-backed. Neither belongs in a SQL read.
-        docs = [{"envelope": state._receipt(e), "objects": state.snapshot_objects(e["snapshot_id"]),
-                 "events": [], "bindings": state.object_review_bindings(e["snapshot_id"]),
-                 "fragments": None} for e in envelopes]
+        docs = []
+        for envelope in envelopes:
+            sid = envelope["snapshot_id"]
+            objects = current_revisions(histories[sid], snapshot_id=sid)
+            docs.append({"envelope": state._receipt(envelope), "objects": objects, "events": [],
+                         "bindings": current_review_bindings(objects, bindings.get(sid, [])), "fragments": None})
         by_id = {d["envelope"]["snapshot_id"]: d for d in docs}
         for doc in docs:
             doc["fragments"] = state.review_source_fragments(doc["envelope"]["snapshot_id"], envelope=doc["envelope"])
@@ -108,20 +108,20 @@ def quality_view(state, store, account, filters, requested_id=None):
     Same capture, authorization scope and immutable report store as before.
     """
     try:
-        inputs = capture(state, account)
-        inputs["filters"] = filters
-        inputs["observation_day"] = inputs["observed_at"][:10]
         if requested_id:
-            scope = {d["envelope"]["snapshot_id"] for d in inputs["documents"]}
+            scope = current_quality_scope(state, account)
             available = store.history(owner=account["account_id"], allowed_scope=scope)
             record = next((r for r in available if r["calculation_id"] == requested_id), None)
             if record is None:
                 raise QualityViewError(404, "Dit rapport is niet beschikbaar voor jou.")
         else:
+            inputs = capture(state, account)
+            inputs["filters"] = filters
+            inputs["observation_day"] = inputs["observed_at"][:10]
             record = store.calculate(owner=account["account_id"], inputs=inputs,
                 build=lambda i: build_report(i["documents"], as_of=i["observed_at"], filters=i["filters"]))
         allowed = current_quality_scope(state, account)
-        if not set(record["report"]["scope"]) <= allowed:
+        if not {d["envelope"]["snapshot_id"] for d in record["inputs"]["documents"]} <= allowed:
             raise QualityViewError(409, "Toegang is gewijzigd. Vernieuw de pagina.")
         history = store.history(owner=account["account_id"], allowed_scope=allowed)
     except QualityViewError:
@@ -167,8 +167,10 @@ def install_quality_routes(app, state, require, page, *, tabs=lambda current: ""
         for value, label in (("", "Alle routes"), ("deterministic", "Deterministisch"), ("semantic", "Semantisch"), ("mixed", "Gemengd"), ("remainder", "Resterende bronpassages"), ("unknown", "Onbekend")):
             selected = " selected" if filters.get("route", "") == value else ""
             body += f'<option value="{value}"{selected}>{label}</option>'
-        body += '</select></label> <button>Toon meting</button></form>'
-        body += f'<p>Beschikbaar · gegevensgrens {esc(report["as_of"])} · definitie {esc(report["definition_version"])} · {report["cohort_size"]} bronnen</p>'
+        body += '</select></label> <button class="btn-primary" type="submit">Verversen</button></form>'
+        completed = view["record"]["completed_at"]
+        display_time = datetime.fromisoformat(completed).astimezone(timezone.utc).strftime("%d-%m-%Y %H:%M UTC")
+        body += f'<p>Berekend op <time datetime="{esc(completed)}">{display_time}</time> · gegevensgrens {esc(report["as_of"])} · definitie {esc(report["definition_version"])} · {report["cohort_size"]} bronnen</p>'
         body += '<h2>Hoe vaak zijn voorstellen direct bruikbaar?</h2><table><thead><tr><th>Route van het voorstel</th><th>Direct / eerste besluiten</th><th>Vergelijkbaar</th><th>Percentage</th><th>Herstelverzoeken</th><th>Correcties</th></tr></thead><tbody>'
         labels = {"deterministic": "Deterministisch", "semantic": "Semantisch", "remainder": "Resterende bronpassages", "unknown": "Onbekend"}
         for route, row in report["routes"].items():

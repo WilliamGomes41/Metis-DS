@@ -348,9 +348,20 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
 
     @staticmethod
     def attempts(con, snapshot_id, *, include_versions=False):
-        return [{**row["payload"], **({"_record_version":row["record_version"]} if include_versions else {})} for row in con.execute(
-            "SELECT payload,record_version FROM workflow.processing_attempts WHERE snapshot_id=%s ORDER BY started_at,attempt_id",
-            (snapshot_id,)).fetchall()]
+        return FormationTaskStore.attempts_batch(con, [snapshot_id], include_versions=include_versions)[snapshot_id]
+
+    @staticmethod
+    def attempts_batch(con, snapshot_ids, *, include_versions=False):
+        result = {sid: [] for sid in snapshot_ids}
+        for row in con.execute(
+            "SELECT snapshot_id,payload,record_version FROM workflow.processing_attempts "
+            "WHERE snapshot_id=ANY(%s) ORDER BY snapshot_id,started_at,attempt_id", (snapshot_ids,)
+        ).fetchall():
+            attempt = dict(row["payload"])
+            if include_versions:
+                attempt["_record_version"] = row["record_version"]
+            result[row["snapshot_id"]].append(attempt)
+        return result
 
     @staticmethod
     def save_attempts(con, snapshot_id, attempts):
