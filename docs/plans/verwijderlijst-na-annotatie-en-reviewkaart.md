@@ -112,6 +112,14 @@ situatie. De referentiedatasets staan in `data/golden/`, `data/holdout/` en
 | `audit_semantic_safety_v1.load_frozen_safety_suite` | Semantische veiligheidsevaluatie | Verplaatst. Valideert de hash en risicodekking van de vaste referentieset. | `tests/test_audit_semantic_safety_v1.py` |
 | `audit_semantic_safety_v1.run_frozen_semantic_safety_suite` | Semantische veiligheidsevaluatie | Verplaatst. Rapporteert per casus onder meer een weggevallen voorwaarde of een afgewezen voorstel. | `tests/test_audit_semantic_safety_v1.py` |
 
+#### Stap 4 · Besluiten over afgeleide publicatie en kennis (#1213)
+
+| Symbool | Eigenaar en laatst aangetoonde aanroeper | Besluit en bewijs |
+| --- | --- | --- |
+| `PublishedProjection` | Publicatie. Alleen de terugtrekproef in `test_v212_kernel_v211_ingest_v210_console.py` gebruikte de klasse. | Verwijderd. `test_lifecycle_withdrawal_recovery_v1.py` trekt een release in via HTTP en controleert via de Product API zowel het ingetrokken document als het andere actieve document. |
+| `atomic_replace_projection` | Testdata voor de Product API. Drie fixturetestsuites schreven hiermee JSONL. | Verwijderd. De suites voor protocol v2.12, v2.13 en reviewvolledigheid gebruiken de bestaande `write_jsonl` uit `src.retrieval.retrieval_projection_v2` om hun testgegevens te schrijven. |
+| `compiled_knowledge_inputs` | Afgeleide kennis na publicatie (PROTOCOL §12.1). Alleen `tests/test_llm_provider_v1.py` importeert de functie. | Behouden op het gedocumenteerde importpad. De functie levert actieve objecten en publicatiegegevens na verificatie van de bronbytes. De tests bewaken ook weigering bij een afwijkende bron of dubbel object. De compiler zelf is een toekomstige functie. |
+
 ### A3. Modules zonder importeur in `src`
 
 Geen andere `src`-module importeert deze. Ze leven op een script, een test of een
