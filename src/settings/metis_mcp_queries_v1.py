@@ -130,6 +130,8 @@ class McpQueries:
                 store = FormationTaskStore(self.console.workflow_document_store)
                 task_evidence = {'input_resolver':lambda ref:store.resolve_input(ref,expected_snapshot_id=sid),
                                  'diagnostic_reader':store.diagnostic}
+            if envelope.get('human_formation_ref'):
+                task_evidence['source_reader'] = self.console._prepared_review_source
             tables, coverage = processing_evidence_tables(
                 snapshot_id=sid, revision=revision, envelope=envelope, objects=current_objects,**task_evidence)
             rows = tables[args.get('table', 'runs')]
