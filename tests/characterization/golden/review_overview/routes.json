@@ -55,6 +55,12 @@
       ]
     ],
     [
+      "/annotations/assets/{digest}/{name}",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/annotations/binding.mjs",
       [
         "GET"

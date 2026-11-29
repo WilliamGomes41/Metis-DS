@@ -1,0 +1,56 @@
+"""Release control evidence for #1200: authenticated, immutable script contents."""
+from hashlib import sha256
+from pathlib import Path
+from shutil import copy
+import re
+
+import pytest
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
+
+from src.vorming import human_annotation_scripts as scripts
+
+pytestmark = [
+    pytest.mark.release_control_scope_belofte, pytest.mark.release_control_releasebewijs,
+    pytest.mark.release_control_toegang, pytest.mark.release_control_kwaliteit,
+    pytest.mark.release_control_slop,
+]
+
+
+def test_version_change_and_rollback_keep_exact_module_pairs(tmp_path, monkeypatch):
+    root = Path(scripts.__file__).parent
+    for name in ("editor.js", "binding.mjs", "tree.js", "build_status.js"):
+        copy(root / ("human_annotation_" + name), tmp_path)
+    monkeypatch.setattr(scripts, "__file__", str(tmp_path / "scripts.py"))
+
+    def require(request: Request):
+        if not request.headers.get("Authorization"):
+            raise HTTPException(status_code=401)
+
+    def deploy():
+        app = FastAPI()
+        urls = scripts.install_annotation_scripts(app, require)
+        return TestClient(app), urls
+
+    old, old_urls = deploy()
+    binding = tmp_path / "human_annotation_binding.mjs"
+    binding.write_bytes(binding.read_bytes() + b"\n// next release\n")
+    new, new_urls = deploy()
+    auth = {"Authorization": "fixture"}
+    for client, urls in ((old, old_urls), (new, new_urls)):
+        for name, url in urls.items():
+            assert client.get(url).status_code == 401
+            response = client.get(url, headers=auth)
+            assert response.status_code == 200
+            assert url == f"/annotations/assets/{sha256(response.content).hexdigest()}/{name}"
+            assert response.headers["cache-control"] == "private, max-age=31536000, immutable"
+        editor = client.get(urls["editor.js"], headers=auth).text
+        assert re.search(r"import .*? from '([^']+)'", editor)[1] == urls["binding.mjs"]
+
+    for name in ("binding.mjs", "editor.js"):
+        for client, stale_url in ((new, old_urls[name]), (old, new_urls[name])):
+            mismatch = client.get(stale_url, headers=auth)
+            assert mismatch.status_code == 404
+            assert mismatch.headers["cache-control"] == "no-store"
+    for name in ("tree.js", "build.js"):
+        assert old_urls[name] == new_urls[name]

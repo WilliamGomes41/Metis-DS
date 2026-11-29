@@ -29,7 +29,7 @@ const assert=require('node:assert/strict');
   // A slow module keeps the card closed until it can save; nothing typed or selected is lost.
   let releaseModule, requestedModule;
   const moduleRequested=new Promise(resolve=>{requestedModule=resolve;});
-  await page.route('**/annotations/binding.mjs',async route=>{
+  await page.route('**/annotations/assets/*/binding.mjs',async route=>{
    const gate=new Promise(resolve=>{releaseModule=resolve;});
    requestedModule();await gate;await route.continue();
   });
@@ -41,7 +41,7 @@ const assert=require('node:assert/strict');
   if(await page.locator('#annotation-editor-inputs').isDisabled())
     assert.equal(await page.getByText('De annotatiewerkplek wordt klaargezet.',{exact:true}).isVisible(),true);
   releaseModule();await page.waitForLoadState('load');
-  await page.unroute('**/annotations/binding.mjs');
+  await page.unroute('**/annotations/assets/*/binding.mjs');
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
   assert.equal(await page.locator('#annotation-steps').isVisible(),false);
   const row=key=>page.locator('#annotation-simple-rows dd[data-row='+key+']');

@@ -11,6 +11,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from src.operations_console_v1 import ConsoleError
+from src.vorming.human_annotation_scripts import install_annotation_scripts
 from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import annotation_section_coverage_v1 as section_coverage
 from src.vorming import confirmed_document_structure_v1 as structure
@@ -344,6 +345,7 @@ def source_preparation_form(document, revision, label, esc):
             f'<button class="btn-primary" type="submit">{esc(label)}</button></form>')
 
 def install(app, console, require, page, nav, esc, *, dispatcher):
+    script_urls = install_annotation_scripts(app, require)
     def editor_state(actor, document, *, include_coverage=False):
         # Build state is read before and after the overview. A build read as running keeps the
         # editor polling; a build that changed in between means the overview may be older or
@@ -507,7 +509,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 +'</section>',title='Bron aanwijzen'),headers={'Cache-Control':'no-store'})
         if envelope['class'] == 'beslisboom':
             from src.vorming.human_annotation_tree_ui_v1 import tree_card
-            body = tree_card(console, actor['account_id'], envelope)
+            body = tree_card(console, actor['account_id'], envelope, script_urls['tree.js'])
             return HTMLResponse(page(nav(actor, 'selection')+'<section class="room">'+body+'</section>',
                                      title='Beslisboom annoteren'), headers={'Cache-Control':'no-store'})
         state = editor_state(actor, document, include_coverage=True)
@@ -578,7 +580,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 <div id="annotation-document-check-host">'''+document_check_panel(state, actor, document)+'''</div>
 <p id="annotation-document-check-feedback" role="alert"></p>
 </aside></div>
-<script type="application/json" id="annotation-data">'''+data+'''</script><script type="module" src="/annotations/editor.js"></script>'''
+<script type="application/json" id="annotation-data">'''+data+'''</script><script type="module" src="'''+script_urls['editor.js']+'''"></script>'''
         css = '''<style>
 .#annotation-source-work{margin:0 0 1rem;border-block-end:1px solid var(--line);padding:.5rem 0}
 .annotation-workspace-intro{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.25rem 1.5rem;align-items:center}
@@ -956,7 +958,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                     items.append(f'<li><a href="{esc(link)}">{build_state_label(row)} · '
                                  f'{show_time(row["started_at"])} · Annotatieversie {row["generation"]}</a></li>')
                 body += '<details><summary>Andere bouwopdrachten</summary><ul>' + ''.join(items) + '</ul></details>'
-            body += '<script src="/annotations/build.js" defer></script>'
+            body += f'<script src="{script_urls["build.js"]}" defer></script>'
         return HTMLResponse(page(nav(actor, 'selection') + '<section class="room annotation-build-room">' +
                             body + '</section>', title=title), headers={'Cache-Control': 'no-store'})
 
