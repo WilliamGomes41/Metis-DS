@@ -10,7 +10,7 @@ from src.vorming.decision_tree_construction_v1 import proposal_inputs
 from src.vorming.human_annotation_decision_tree_v1 import empty_entries, export_entries
 
 
-def tree_card(console, actor_id, envelope):
+def tree_card(console, actor_id, envelope, script_url):
     sid = envelope['snapshot_id']
     scope = {'actor_id': actor_id, 'snapshot_id': sid}
     state = build.overview(console, **scope)
@@ -57,4 +57,4 @@ def tree_card(console, actor_id, envelope):
     content += f'<p><a href="/annotations/build?{query}">Bouwstatus</a> · <a href="/review?{query}">Naar review</a></p>'
     if console.snapshot_is_published(sid):
         content = '<p>Deze gepubliceerde versie is alleen te lezen.</p><fieldset disabled>'+content+'</fieldset>'
-    return content+f'<script type="application/json" id="tree-input">{data}</script><script defer src="/annotations/tree.js"></script>'
+    return content+f'<script type="application/json" id="tree-input">{data}</script><script defer src="{script_url}"></script>'
