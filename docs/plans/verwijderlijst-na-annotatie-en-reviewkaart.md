@@ -138,6 +138,26 @@ paden. Behoud die status tot nieuw bewijs of een expliciet uitfaseringsbesluit.
 | `src/azure_step9_cutover_v1.py`, `src/g2_azure_preflight.py` | 693 | eenmalige cutover-scripts | Verwijderen als de cutover is afgesloten |
 | `src/workflows/workflow_postgres_migration_v1.py`, `workflow_chain_recovery_v1.py`, `account_retirement_v1.py` | 1.439 | scripts | Operatorgereedschap; houden |
 
+#### Stap 4 · Zelfstandige beheercommando’s (#1217)
+
+De controle op `main` `068b2a6f` omvatte Python-imports en CLI-aanroepen in
+`src/`, `scripts/` en tests, de runbooks, de GitHub-workflows, de Azure-pipeline
+en de verpakte ingang in `pyproject.toml`. In deze repository is geen geplande
+taak gevonden die een van de vijf commando’s start. De eigenaar hieronder is de
+rol die over behoud of uitfasering gaat. De tabel onderscheidt geteste functies
+van bekend gebruik door een beheerder.
+
+| Commando (vanaf de repositoryroot met `python -m`) | Eigenaar / aangetoond gebruik op de onderzochte basis | Besluit en toets |
+| --- | --- | --- |
+| `src.audit_pdf_text_completeness` | PDF-broncontrole. `test_pdf_text_completeness.py` gebruikt de functies voor visueel beoordeelde tekstankers. Het levenscyclusregister noemt dit operatorgereedschap. | **Behouden.** Bij twee ankers waarvan er één op de opgegeven pagina ontbreekt, schrijft de CLI het rapport met één geslaagd en één mislukt anker en eindigt met code 2. |
+| `src.evaluation.validate_golden_set` | Retrieval- en extractie-evaluatie. De retrievaltest gebruikt `validate`. Vier extractietestsuites gebruiken de Python-functie `validate_extract_gold`. De historische [stap 6](../history/STEP6_RETRIEVAL_ACCEPTANCE_PREP_REPORT.md) beschrijft de retrievalset. | **Behouden.** De CLI toetst retrievalvragen. De vastgelegde set voor fractuurpreventie levert 24 geldige vragen op, waarvan zes een onthouding vereisen. |
+| `src.ingest.register_source_binary` | Bronbeheer. `test_register_source_binary.py` en `test_g2_source_store.py` gebruiken de registratiecode voor de exacte bronbytes en de opslaglocatie. | **Behouden.** Het commando schrijft de SHA-256-hash van het bestand in een JSON-register. Bij lokale registratie zonder onveranderlijke opslaglocatie blijft de status `blocked_pending_immutable_storage`. |
+| `src.protocol_approval_manifest` | Projecteigenaar voor protocolgoedkeuring. De historische auditketen bevat goedkeuringsmanifesten onder `data/assurance/`. `test_protocol_approval_manifest.py` controleert het formaat. | **Behouden voor historische reconstructie.** Met het oorspronkelijke documentpad en de vastgelegde commit schrijft de CLI versie 2.2 byte voor byte gelijk aan `data/assurance/protocol_v2_2_approval.json`. |
+| `src.storage_prepare` | Projecteigenaar / beheerder van de pilot. Alleen het [historische stappenplan](../history/STEP5_PREP_README.md) noemt een uitvoering. In de applicatie, tests en beheerscripts is op de onderzochte basis geen aanroeper gevonden. | **Besluit nodig (OPENVRAAG-S3).** Wordt dit commando buiten Git nog gebruikt voor een import of taak? Tot de eigenaar uitfasering bevestigt, blijft het bestaande pad beschikbaar. De proef met twee objecten gaf één goedgekeurde uitvoerregel en één geblokkeerd object in het rapport. |
+
+De vier behouden module-ingangen zijn via een nieuw Python-proces getest, inclusief
+exitcode en geschreven bestand. [CLI-contracttests](../../tests/test_operator_cli_contracts.py)
+
 ## B. Tweede wegen die nog aanstaan: eerst ontkoppelen, dan verwijderen
 
 ### B1. Oude AI-vorming van proza naast annotatie
