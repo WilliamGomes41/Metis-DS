@@ -14,7 +14,7 @@ All paths below are relative to `src/publication/`.
 | `publish_refusal_audit_v1.py`, `publication_refusal_store_v1.py` | Publication refusal recording and retention; called by the console, durable publish boundary, audit export and retention script. |
 | `durable_publication_console_v1.py`, `azure_authoritative_publication_console_v1.py` | Existing console inheritance and locked publish/source-verification boundary; instantiated by `console_asgi.py`. |
 | `canonical_publication_postgres_v1.py` | Existing canonical publication store and registry; used by console composition, Product API, compiled knowledge and workflow/recovery adapters. |
-| `published_projection_v1.py` | Published JSONL projection used by console and Product API; remains derived from the registry. |
+| `published_projection_v1.py` | Local JSONL projection used by test fixtures. In REAL mode the Product API reads active releases from the PostgreSQL publication registry and verifies the source snapshot. |
 | `publish_readiness_ui_v1.py` | Publication and withdrawal routes installed by `console_asgi.py`; existing HTTP paths remain unchanged. |
 | `publication_evidence_v1.py` | Operational publication evidence from existing publish boundaries; read by the incident-export script. |
 | `publication_chain_recovery_v1.py`, `publication_chain_recovery_guard_v1.py` | Existing publication backup, integrity and guarded restore; composed by the workflow recovery adapter. |

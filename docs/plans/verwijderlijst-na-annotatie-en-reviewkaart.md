@@ -97,6 +97,21 @@ als methode op de console.
 | `src/vorming/decision_tree_experiment_v1.py` | `route_output` (1), `compare_to_reference` (1) |
 | Overig | `storage_app_settings` (`deploy_identity_v1`), `class_change_consequence` (`klasse_wijzigen_v1`), `validate_extract_gold` (`evaluation/validate_golden_set`), `assert_url_destination_allowed` (`ingest_limits_v1`), `apply_clean_wwwroot` (`runtime_data_inventory_v1`) |
 
+#### Stap 4 · Besluiten over kwaliteitsmeting (#1211, 29 november 2026)
+
+Beide modules zijn verplaatst naar `src/evaluation/`. Hun aanroepers in deze
+repository zijn acceptatietests. De inventaris hierboven beschrijft de eerdere
+situatie. De referentiedatasets staan in `data/golden/`, `data/holdout/` en
+`data/audit/`.
+
+| Module en functie | Eigenaar | Besluit en aangetoonde functie | Aanroeper die dit controleert |
+| --- | --- | --- | --- |
+| `extract_metrics_v1.compute_extract_metrics` | Extractie-evaluatie | Verplaatst. Een onterecht geselecteerde passage verlaagt de precisie. | `tests/test_extract_metrics_independent_quality.py` |
+| `extract_metrics_v1.extract_quality_claim_allowed` | Extractie-evaluatie | Verplaatst. Het vastgelegde onafhankelijke referentiepakket kan een kwaliteitsclaim dragen. Een ontwikkelfixture wordt geweigerd. | `tests/test_extract_metrics_wave4_quality_claim.py` |
+| `extract_metrics_v1.measure_admission_language_variation` | Extractie-evaluatie | Verplaatst. Telt gemiste passages en onterechte toelatingen bij taalvariatie. | `tests/test_admission_language_variation.py` |
+| `audit_semantic_safety_v1.load_frozen_safety_suite` | Semantische veiligheidsevaluatie | Verplaatst. Valideert de hash en risicodekking van de vaste referentieset. | `tests/test_audit_semantic_safety_v1.py` |
+| `audit_semantic_safety_v1.run_frozen_semantic_safety_suite` | Semantische veiligheidsevaluatie | Verplaatst. Rapporteert per casus onder meer een weggevallen voorwaarde of een afgewezen voorstel. | `tests/test_audit_semantic_safety_v1.py` |
+
 ### A3. Modules zonder importeur in `src`
 
 Geen andere `src`-module importeert deze. Ze leven op een script, een test of een
