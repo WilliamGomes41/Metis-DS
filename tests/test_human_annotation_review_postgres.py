@@ -702,7 +702,7 @@ def test_full_http_upload_pause_correction_build_review_publish_api_mcp_chain(pr
         workspace = client.get('/annotations', params={'document':sid})
         assert client.post('/annotations/round', data=form_data(workspace, '/annotations/round')).status_code == 200
         for cycle in range(2):
-            page = client.get('/annotations', params={'document':sid})
+            page = client.get('/annotations', params={'document': sid, 'overview': 'true'})
             assert page.status_code == 200 and 'Alleen bij klachten.' in page.text
             closed = client.post('/annotations/finalize', data=form_data(page, '/annotations/finalize'))
             assert closed.status_code == 200, closed.text
