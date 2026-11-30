@@ -7,7 +7,8 @@ const assert = require('node:assert/strict');
   const manifest = await (await fetch(base + '/browser-manifest')).json();
   const browser = await chromium.launch({executablePath: process.env.METIS_BROWSER_EXECUTABLE});
   try {
-    const page = await browser.newPage({viewport: {width: 1440, height: 1000}});
+    const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
+    const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base + '/login');
@@ -31,6 +32,45 @@ const assert = require('node:assert/strict');
     await panelHeading.waitFor();
     await page.waitForFunction(() => document.activeElement.id === 'annotation-document-check-title');
     assert.equal(new URL(page.url()).pathname, '/annotations');
+    // A second tab saves while Documentcontrole is opening on the original card.
+    const card = workspace + '&annotation=' + manifest.saved_command.annotation_id;
+    await page.goto(card);
+    const openCheck = page.getByRole('link', {name: 'Open Documentcontrole', exact: true});
+    await openCheck.waitFor();
+    assert.equal(await panelHeading.count(), 0);
+    const other = await page.context().newPage();
+    await other.goto(card);
+    async function saveFromOtherTab(status) {
+      return other.evaluate(async ({command, status}) => {
+        const state = await (await fetch('/annotations/api?document=' + command.snapshot_id)).json();
+        const entry = state.entries.find(row => row.annotation_id === command.annotation_id);
+        const response = await fetch('/annotations/api', {method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({...command, command_id:crypto.randomUUID(), expected_generation:state.generation,
+            expected_revision:entry.revision, selection:{...command.selection, status}})});
+        return response.status;
+      }, {command: manifest.saved_command, status});
+    }
+    let checkRequests = 0;
+    await page.route('**/annotations/api?*source_work=true', async route => {
+      if(++checkRequests === 1) assert.equal(await saveFromOtherTab('draft'), 200);
+      await route.continue();
+    });
+    await openCheck.click();
+    const currentCheck = page.getByRole('link', {name:'Open de actuele Documentcontrole'});
+    await currentCheck.waitFor();
+    assert.equal(checkRequests, 2);
+    assert.equal(page.url(), card);
+    assert.equal(await final.count(), 0);
+    assert.equal(await page.locator('#annotation-editor-inputs').isEnabled(), true);
+    assert.equal(await saveFromOtherTab('ready'), 200);
+    await other.close();
+    await page.unroute('**/annotations/api?*source_work=true');
+    await currentCheck.click();
+    await panelHeading.waitFor();
+    await page.goto(card);
+    await openCheck.click();
+    await page.waitForFunction(() => document.activeElement.id === 'annotation-document-check-title');
+    assert.equal(new URL(page.url()).searchParams.get('annotation'), manifest.saved_command.annotation_id);
     const markFull = toc.getByRole('button', {name: 'Dekking hele richtlijn controleren', exact: true});
     await markFull.click();
     await toc.locator('[data-section-status="open"]').first().waitFor();

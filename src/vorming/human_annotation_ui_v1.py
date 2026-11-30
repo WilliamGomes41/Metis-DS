@@ -346,7 +346,7 @@ def source_preparation_form(document, revision, label, esc):
 
 def install(app, console, require, page, nav, esc, *, dispatcher):
     script_urls = install_annotation_scripts(app, require)
-    def editor_state(actor, document, *, include_coverage=False):
+    def editor_state(actor, document, *, include_coverage=False, inspect_document=False):
         # Build state is read before and after the overview. A build read as running keeps the
         # editor polling; a build that changed in between means the overview may be older or
         # newer than the state shown, so the whole read is repeated.
@@ -360,16 +360,24 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         for _attempt in range(3):
             before = build_state()
             active, current_round = before
-            view = domain.overview(console, actor_id=actor['account_id'], snapshot_id=document,
-                                   include_coverage=include_coverage)
-            if build_state() == before:
+            if inspect_document and (current_round or {}).get('phase') == 'checking':
+                from src.vorming import human_annotation_build_v1 as build
+                view = build.overview(console, actor_id=actor['account_id'], snapshot_id=document,
+                                      include_coverage=include_coverage)
+                if (view['current_build'], view['document_round']) != build_state():
+                    continue
+            else:
+                view = domain.overview(console, actor_id=actor['account_id'], snapshot_id=document,
+                                       include_coverage=include_coverage)
+                if build_state() != before:
+                    continue
                 view['current_build'] = active
                 view['document_round'] = current_round
-                for entry in view.get('entries', ()):
-                    finding = domain.historical_finding(entry)
-                    if finding:
-                        entry['historical_finding'] = finding
-                return view
+            for entry in view.get('entries', ()):
+                finding = domain.historical_finding(entry)
+                if finding:
+                    entry['historical_finding'] = finding
+            return view
         domain.fail('annotation_overview_stale')
 
     def confirmed_contents(state, document):
@@ -408,24 +416,26 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         return ('<form method="post" action="/annotations/round" data-annotation-round>'
                 + hidden + '<button type="submit" class="btn-primary">Ik ben klaar met dit document</button></form>')
 
-    def document_check_panel(state, actor, document):
+    def document_check_panel(state, document, annotation=None):
         if console.snapshot_is_published(document):
             return ''
         if (state.get('document_round') or {}).get('phase') != 'checking':
             if state.get('document_round') is None and state.get('current_build'):
                 return '<p>Deze eerdere bouw heeft geen Documentcontrole.</p>'
             return round_form(state, document)
-        from src.vorming import human_annotation_build_v1 as build
-        checked = build.overview(console, actor_id=actor['account_id'], snapshot_id=document)
-        if (checked.get('document_round') or {}).get('phase') != 'checking':
-            return ''
-        findings = checked['inspection']['findings']
+        if 'inspection' not in state:
+            params = {'document': document, 'overview': 'true'}
+            if annotation:
+                params['annotation'] = annotation
+            url = '/annotations?' + urlencode(params) + '#annotation-document-check-title'
+            return f'<a class="btn-secondary" data-open-document-check href="{esc(url)}">Open Documentcontrole</a>'
+        findings = state['inspection']['findings']
         body = '<section class="annotation-document-check" aria-labelledby="annotation-document-check-title">'
         body += '<h2 id="annotation-document-check-title" tabindex="-1">Documentcontrole</h2>'
-        active = checked['current_build']
+        active = state['current_build']
         if active and active['state'] == 'running':
             body += '<p role="status">Metis bouwt de opgeslagen annotaties.</p>'
-        elif checked['already_built']:
+        elif state['already_built']:
             body += '<p>Metis heeft de opgeslagen annotaties gebouwd.</p>'
         elif active and active['state'] != 'succeeded':
             body += '<p role="status">De bouw is gestopt. Je opgeslagen annotaties zijn bewaard.</p>'
@@ -443,9 +453,9 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                     action = f' <a href="{esc(url)}">Open annotatie</a>'
                 body += f'<li>{esc(message)}{action}</li>'
             body += '</ul>'
-        elif checked['can_finalize']:
+        elif state['can_finalize']:
             body += '<p>De opgeslagen annotaties zijn klaar voor de bouw.</p>'
-        signals = [entry for entry in checked['inspection']['entries'] if entry.get('signals')]
+        signals = [entry for entry in state['inspection']['entries'] if entry.get('signals')]
         if signals:
             body += '<details><summary>Signalen voor Review</summary><ul>'
             for entry in signals:
@@ -453,9 +463,9 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 messages = [SIGNALS.get(code, 'Een onderdeel is niet vastgesteld.') for code in entry['signals']]
                 body += f'<li>{esc(" ".join(messages))} <a href="{esc(url)}">Open annotatie</a></li>'
             body += '</ul></details>'
-        if checked['can_finalize']:
-            fields = {'document': document, 'command_id': str(uuid4()), 'overview_hash': checked['overview_hash'],
-                      'expected_generation': str(checked['generation']), 'expected_revision': checked['objects_revision']}
+        if state['can_finalize']:
+            fields = {'document': document, 'command_id': str(uuid4()), 'overview_hash': state['overview_hash'],
+                      'expected_generation': str(state['generation']), 'expected_revision': state['objects_revision']}
             hidden = ''.join(f'<input type="hidden" name="{key}" value="{esc(value)}">' for key, value in fields.items())
             body += ('<form method="post" action="/annotations/finalize" data-confirmed-document-build>'
                      + hidden + '<button class="btn-primary" type="submit">Afronden en bouwen</button></form>')
@@ -512,7 +522,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             body = tree_card(console, actor['account_id'], envelope, script_urls['tree.js'])
             return HTMLResponse(page(nav(actor, 'selection')+'<section class="room">'+body+'</section>',
                                      title='Beslisboom annoteren'), headers={'Cache-Control':'no-store'})
-        state = editor_state(actor, document, include_coverage=True)
+        state = editor_state(actor, document, include_coverage=True,
+                             inspect_document=request.query_params.get('overview') == 'true')
         from src.vorming.source_bound_fields_v3 import FIELDS, TYPE_FIELDS, CONTEXT_FIELDS
         from src.vorming.human_annotation_contract_v1 import CONTEXT_BINDING_FIELDS, ROLE_MAP
         from src.vorming.human_annotation_v1 import TYPE_CORE_FIELDS
@@ -548,6 +559,9 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
         # #1060 slice 5: the card offers the kinds of statement; Metis proposes one, the worker may correct it.
         state['kinds'] = [{'value':key,'label':label} for key,label in TYPES.items() if key in CLOSED_OBJECT_TYPES]
+        panel = document_check_panel(state, document, request.query_params.get('annotation'))
+        for key in ('inspection', 'materialization_context'):
+            state.pop(key, None)
         data = json.dumps(state,ensure_ascii=False).replace('<','\\u003c')
         body = '<header class="annotation-workspace-intro">' + intro + '''</header><details class="annotation-instruction"><summary>Hulp bij annoteren</summary><p>Wijs een eigen uitspraak aan: iets wat de bron stelt, definieert, verklaart of aanbeveelt. Selecteer tekst in de bron en kies naast de selectie welke rol de tekst in het kennisobject heeft.</p></details>
 <nav class="annotation-mobile-nav" aria-label="Wisselen tussen bron en annotatie"><a id="annotation-to-controls" href="#annotation-controls">Naar huidige annotatie</a><a id="annotation-to-source" href="#'''+esc(state['blocks'][0]['block_id'] if state['blocks'] else '')+'''">Terug naar bron</a></nav>
@@ -577,7 +591,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 <ol id="annotation-saved-list"></ol>
 </section>
 '''+historical_annotations_html(state, back, esc)+'''
-<div id="annotation-document-check-host">'''+document_check_panel(state, actor, document)+'''</div>
+<div id="annotation-document-check-host">'''+panel+'''</div>
 <p id="annotation-document-check-feedback" role="alert"></p>
 </aside></div>
 <script type="application/json" id="annotation-data">'''+data+'''</script><script type="module" src="'''+script_urls['editor.js']+'''"></script>'''
@@ -706,7 +720,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         actor = require(request)
         form = await request.form()
         document = str(form.get('document') or '')
-        location = '/annotations?' + urlencode({'document': document})
+        location = '/annotations?' + urlencode({'document': document, 'overview': 'true'})
         try:
             generation = int(str(form.get('expected_generation', '')))
             revision = int(str(form.get('expected_round', '')))
@@ -744,7 +758,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                                 'annotation_coverage_scope_closed', 'annotation_coverage_build_locked'}:
                 raise
             error = exc.code
-        location = '/annotations?' + urlencode({'document': document})
+        location = '/annotations?' + urlencode({'document': document, 'overview': 'true'})
         if request.headers.get('accept') == 'application/json':
             state = await asyncio.to_thread(editor_state, actor, document, include_coverage=True)
             message = 'Sectie gemarkeerd als nagekeken.' if section else 'Reikwijdte opgeslagen.'
@@ -855,7 +869,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         except ConsoleError as error:
             if error.code in {'not_authenticated', 'researcher_role_required', 'reviewer_not_named_on_snapshot'}:
                 raise
-            params = {'document': document}
+            params = {'document': document, 'overview': 'true'}
             if form.get('annotation'):
                 params['annotation'] = str(form['annotation'])
             return_url = '/annotations?' + urlencode(params) + '#annotation-document-check-title'
@@ -946,7 +960,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 review = '/review?' + urlencode({'document': document})
                 body += f'<p><a id="annotation-build-review" class="btn-primary" href="{esc(review)}">Naar Review</a></p>'
             elif selected['can_recover'] and selected['document_check']:
-                recovery = '/annotations?' + urlencode({'document': document})
+                recovery = '/annotations?' + urlencode({'document': document, 'overview': 'true'})
                 recovery += '#annotation-document-check-title'
                 body += f'<p><a class="btn-secondary" href="{esc(recovery)}">Naar Documentcontrole</a></p>'
             body += '<p id="annotation-build-feedback" class="muted" role="status" hidden></p></article>'
@@ -1004,11 +1018,12 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
     @app.get('/annotations/api')
     def get(request: Request, document: str, source_work: bool = False):
         actor = require(request)
-        state = editor_state(actor, document, include_coverage=source_work)
+        state = editor_state(actor, document, include_coverage=source_work, inspect_document=source_work)
         if source_work:
-            output = {'generation': state['generation'],
-                      'document_check_html': document_check_panel(state, actor, document),
-                      'workplace_route_html': workplace_route(state, console._envelope(document))}
+            output = {key: state[key] for key in ('working_revision_id', 'extraction_hash', 'generation',
+                                                  'objects_revision', 'document_round', 'current_build')}
+            output['document_check_html'] = document_check_panel(state, document)
+            output['workplace_route_html'] = workplace_route(state, console._envelope(document))
             if section_coverage.KEY in state:
                 output['contents'] = confirmed_contents(state, document)
             state = output

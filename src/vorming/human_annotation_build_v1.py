@@ -111,12 +111,15 @@ def latest_build(connection, snapshot_id):
     return dict(active) if active else None
 
 
-def overview(console, *, actor_id, snapshot_id):
-    annotations.authorize(console, actor_id, console._envelope(snapshot_id))
+def overview(console, *, actor_id, snapshot_id, include_coverage=False):
+    envelope = console._envelope(snapshot_id)
+    annotations.authorize(console, actor_id, envelope)
     with console.workflow_document_store._connect() as con:
         con.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         row, entries, basis = _capture(con, snapshot_id, console.workflow_document_store, actor_id)
         active = latest_build(con, snapshot_id)
+        if 'tree_source' not in basis:
+            history, pending = annotations._overview_objects(con, snapshot_id)
     fragments = stored_extraction({**row['source_identity'], 'prepared_source_extraction': row['extraction']})
     if fragments is None or row['extraction']['record_hash'] != row['extraction_hash']:
         annotations.fail('annotation_representation_stale')
@@ -130,6 +133,7 @@ def overview(console, *, actor_id, snapshot_id):
                 'can_finalize': len(entries) == 1 and view['objects_revision'] == row['objects_revision']
                     and (not active or active['state'] != 'running') and not (row['current_seal_id'] and active and active['state'] == 'succeeded')}
     from src.vorming.prepared_source_views_v1 import prepare
+    source_fragments = fragments
     fragments = prepare(fragments).fragments
     from src.vorming import confirmed_document_structure_v1 as structure
     check_input = basis.get(document_check.KEY)
@@ -143,11 +147,11 @@ def overview(console, *, actor_id, snapshot_id):
         inspection['findings'].append({'annotation_id': None, 'code': 'annotation_document_round_required'})
     else:
         inspection['findings'].extend(document_check.findings(check_input, basis.get(structure.KEY), entries, fragments))
-    # Display is the existing source reader. A concurrent save requires a new
-    # overview; its entries may never be presented under this seal's hash.
-    view = annotations.overview(console, actor_id=actor_id, snapshot_id=snapshot_id)
-    if view['generation'] != basis['generation'] or view.get(structure.KEY) != basis.get(structure.KEY):
-        annotations.fail('annotation_overview_stale')
+    from src.vorming import annotation_section_coverage_v1 as coverage
+    capture = {'generation': basis['generation'], 'entries': entries, structure.KEY: basis.get(structure.KEY),
+               coverage.KEY: check_input}
+    view = annotations.project_overview(console, envelope, row, source_fragments, capture, history, pending,
+                                        include_coverage=include_coverage)
     if structure.KEY not in basis:
         inspection['findings'].append({'annotation_id': None, 'code': 'annotation_structure_confirmation_required'})
     from src.review.knowledge_route_v1 import build_is_current

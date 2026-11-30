@@ -107,10 +107,18 @@ import {bindRange} from '/annotations/binding.mjs';
   // A built object is not in the document check any more: its card speaks of the object, not the phase.
   const loadedStatus = () => built() ? (built().pending ? 'Aanpassing opgeslagen, nog niet opnieuw gebouwd.' : 'Opgebouwd kennisobject.') :
     entry.revision ? entry.status==='ready' ? 'Klaar voor documentcontrole en opgeslagen.' : 'Concept opgeslagen.' : 'Nieuwe annotatie. Nog niets opgeslagen.';
+  function documentCheckUrl() {
+    const url=new URL(location.href);
+    url.searchParams.set('overview','true');
+    url.hash='annotation-document-check-title';
+    return url;
+  }
   function setEntryUrl(id) {
     const url=new URL(location.href);
     if(id) url.searchParams.set('annotation',id);else url.searchParams.delete('annotation');
     history.replaceState(null,'',url);
+    const checkLink=documentCheckHost.querySelector('[data-open-document-check], [data-reload-document-check]');
+    if(checkLink) checkLink.href=documentCheckUrl();
   }
 
   // The meaning parts a kind has: the kernel binds exactly these, and a kind keeps no others.
@@ -767,7 +775,7 @@ import {bindRange} from '/annotations/binding.mjs';
       await flush();
       const response=await fetch(form.action,{method:'POST',body:new FormData(form),headers:{Accept:'application/json'}});
       const result=await response.json();
-      await refreshDocumentCheck();
+      if(el('document-check-title')) await refreshDocumentCheck();
       if(result.generation===state.generation) replaceContents(result.contents);
       notice.textContent=result.message || 'Dekking opslaan is niet gelukt.';
     } catch(error) {
@@ -779,13 +787,25 @@ import {bindRange} from '/annotations/binding.mjs';
   });
 
   let documentCheckRequest=0;
-  async function refreshDocumentCheck() {
+  async function refreshDocumentCheck(retry=true) {
     const request=++documentCheckRequest;
     const contentsRequest=coverageSaving ? null : coverageRequest;
     const response=await fetch('/annotations/api?'+new URLSearchParams({document:state.snapshot_id,source_work:'true'}));
     if(!response.ok) throw new Error('Documentcontrole kon niet worden vernieuwd.');
     const next=await response.json();
-    if(request!==documentCheckRequest || next.generation!==state.generation) return;
+    if(request!==documentCheckRequest) return;
+    if(['working_revision_id','extraction_hash','generation','objects_revision'].some(key=>next[key]!==state[key])
+        || next.document_round?.revision!==state.document_round?.revision
+        || next.current_build?.attempt_id!==state.current_build?.attempt_id
+        || next.current_build?.state!==state.current_build?.state) {
+      if(retry) return refreshDocumentCheck(false);
+      const link=document.createElement('a');
+      link.dataset.reloadDocumentCheck='';
+      link.href=documentCheckUrl();
+      link.textContent='Open de actuele Documentcontrole';
+      documentCheckHost.replaceChildren(link);
+      throw new Error('Het document is gewijzigd. Open de actuele Documentcontrole.');
+    }
     if(!coverageSaving && contentsRequest===coverageRequest && next.contents) replaceContents(next.contents);
     if(next.document_check_html!==undefined) {
       const headingFocused=document.activeElement === el('document-check-title');
@@ -796,6 +816,20 @@ import {bindRange} from '/annotations/binding.mjs';
       document.querySelector('.annotation-workspace-intro .ko-route').outerHTML=next.workplace_route_html;
     }
   }
+  async function openDocumentCheck() {
+    try {
+      await flush();
+      await refreshDocumentCheck();
+      if(!el('document-check-title')) return;
+      history.replaceState(null,'',documentCheckUrl());
+      focusDocumentCheck();
+    } catch(error) { el('document-check-feedback').textContent=error.message; }
+  }
+  documentCheckHost.addEventListener('click',event=>{
+    if(!event.target.closest('[data-open-document-check]') || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    openDocumentCheck();
+  });
   const pageNav = el('page-nav');
   if (pageNav) pageNav.addEventListener('change',() => revealSource(pageNav.value));
   document.addEventListener('click',event => {
@@ -882,7 +916,7 @@ import {bindRange} from '/annotations/binding.mjs';
           const index = state.entries.findIndex(e => e.annotation_id === entry.annotation_id);
           if (index < 0) state.entries.push(saved); else state.entries[index] = saved;
           committed = version; retryRequest = null;setEntryUrl(entry.annotation_id);
-          if(state.document_round?.phase==='checking') refreshDocumentCheck().catch(()=>{});
+          if(el('document-check-title')) refreshDocumentCheck().catch(error=>{el('document-check-feedback').textContent=error.message;});
           else for(const input of documentCheckHost.querySelectorAll('[name=expected_generation]')) input.value=data.generation;
           el('retry').hidden = true;
           status(built() ? 'Aanpassing opgeslagen.' : data.status === 'ready' ? 'Klaar voor documentcontrole en opgeslagen.' : data.status === 'withdrawn' ? 'Annotatie teruggenomen en opgeslagen.' : 'Concept opgeslagen.');renderCard();
@@ -958,11 +992,7 @@ import {bindRange} from '/annotations/binding.mjs';
   el('ready').addEventListener('click',async()=>{
     if(saving || finalizing) return;
     if(built()) {
-      if(!await saveCard()) return;
-      try {
-        await refreshDocumentCheck();
-        focusDocumentCheck();
-      } catch(error) {status(error.message);}
+      if(await saveCard()) await openDocumentCheck();
       return;
     }
     if(await saveCard()) {
@@ -1113,5 +1143,8 @@ import {bindRange} from '/annotations/binding.mjs';
   el('initializing').hidden=true;
   status(loadedStatus());
   if(!entry.revision) requestOffer(state.blocks.find(b=>location.hash==='#'+b.block_id)?.block_id);
-  if(location.hash==='#annotation-document-check-title') focusDocumentCheck();
+  if(location.hash==='#annotation-document-check-title') {
+    if(documentCheckHost.querySelector('[data-open-document-check]')) openDocumentCheck();
+    else focusDocumentCheck();
+  }
 })();

@@ -74,13 +74,26 @@ def test_same_workspace_check_build_review_and_publication(
     for _ in range(2):
         response = client.post('/annotations/round', data=form, follow_redirects=False)
         assert response.status_code == 303
-        assert response.headers['location'] == '/annotations?document=' + sid
+        assert response.headers['location'] == '/annotations?document=' + sid + '&overview=true'
     assert_no_build()
 
     resumed = restart_production(console)
     assert overview(resumed)['document_round']['revision'] == 1
     assert overview(resumed)['document_round']['phase'] == 'checking'
-    panel = client.get('/annotations', params={'document': sid, 'overview': 'true'})
+    with monkeypatch.context() as guard:
+        def unexpected_inspection(*args, **kwargs):
+            pytest.fail('Opening the selected prose card ran the full document inspection')
+        guard.setattr(build, 'inspect_for_overview', unexpected_inspection)
+        ordinary = client.get('/annotations', params={'document': sid, 'annotation': saved['annotation_id']})
+        assert ordinary.status_code == 200
+        assert 'data-open-document-check' in ordinary.text
+        assert 'data-confirmed-document-build' not in ordinary.text
+    with monkeypatch.context() as guard:
+        def unexpected_second_read(*args, **kwargs):
+            pytest.fail('Documentcontrole read the source again after capturing the seal input')
+        guard.setattr(annotation, '_read_set', unexpected_second_read)
+        panel = client.get('/annotations', params={'document': sid, 'overview': 'true'})
+        assert panel.status_code == 200
     assert 'Verder annoteren' not in panel.text and 'Overige begeleidende tekst' in panel.text
     assert panel.text.index('Opgeslagen annotaties') < panel.text.index('id="annotation-document-check-title"')
     assert 'data-confirmed-document-build' in panel.text
@@ -168,6 +181,33 @@ def test_same_workspace_check_build_review_and_publication(
     with console.workflow_document_store._connect() as con:
         assert con.execute('SELECT count(*) AS n FROM workflow.processing_attempts WHERE snapshot_id=%s',
                            (sid,)).fetchone()['n'] == 1
+
+
+def test_open_document_check_sees_build_that_finishes_during_inspection(
+        tmp_path, monkeypatch, production_console, production_app):
+    console, actor, sid, _ = saved_source(production_console, tmp_path)
+    scope = {'actor_id': actor, 'snapshot_id': sid}
+    receipt = build.finalize(console, actor_id=actor, **closing(build.overview(console, **scope)))
+    attempt = native_attempt(console, sid, receipt['attempt_id'])
+    inspect = build.inspect_for_overview
+    finished = False
+
+    def finish_during_read(*args, **kwargs):
+        nonlocal finished
+        if not finished:
+            finished = True
+            console.execute_source_selection(**scope, attempt=attempt)
+        return inspect(*args, **kwargs)
+
+    client = TestClient(production_app(console), base_url='https://testserver')
+    client.post('/login', data={'username': 'builder', 'password': 'human-build-secret'})
+    monkeypatch.setattr(build, 'inspect_for_overview', finish_during_read)
+    response = client.get('/annotations/api', params={'document': sid, 'source_work': 'true'})
+    assert response.status_code == 200
+    state = response.json()
+    assert finished and state['current_build']['state'] == 'succeeded'
+    assert 'Metis heeft de opgeslagen annotaties gebouwd.' in state['document_check_html']
+    assert 'data-confirmed-document-build' not in state['document_check_html']
 
 
 def test_annotation_round_history_survives_operational_restore(tmp_path, monkeypatch, production_console):
