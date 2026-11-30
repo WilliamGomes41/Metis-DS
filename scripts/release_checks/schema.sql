@@ -40,6 +40,11 @@ WITH rel AS (
  SELECT concat_ws('/','trigger',ns,relname,t.tgname),jsonb_build_array(pg_get_triggerdef(t.oid),t.tgenabled)::text
  FROM rel JOIN pg_trigger t ON t.tgrelid=rel.oid WHERE NOT t.tgisinternal
  UNION ALL
+ SELECT concat_ws('/','rule',ns,relname,r.rulename),
+ jsonb_build_array(pg_get_ruledef(r.oid),r.ev_enabled)::text
+ FROM rel JOIN pg_rewrite r ON r.ev_class=rel.oid
+ WHERE NOT (r.rulename='_RETURN' AND relkind IN ('v','m'))
+ UNION ALL
  SELECT concat_ws('/','function',n.nspname,p.proname,oidvectortypes(p.proargtypes)),
  pg_get_functiondef(p.oid)
  FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace

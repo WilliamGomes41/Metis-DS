@@ -38,7 +38,17 @@ def test_catalog_detects_sequence_table_and_collation_drift():
         clean = audit()
         assert len(clean) == 48
         assert all(row[3:6] == ["0", "KOMT OVEREEN", "0"] for row in clean)
+        # The built-in view rules already matched above. A separately defined
+        # rule must be reported even when its firing mode is disabled.
         with psycopg.connect(db.dsn) as connection:
+            connection.execute("CREATE RULE release_test_notice AS ON INSERT TO workflow.documents "
+                               "DO ALSO NOTIFY release_test")
+        assert next(row for row in audit() if row[0] == "000")[3] == "1"
+        with psycopg.connect(db.dsn) as connection:
+            connection.execute("ALTER TABLE workflow.documents DISABLE RULE release_test_notice")
+        assert next(row for row in audit() if row[0] == "000")[3] == "1"
+        with psycopg.connect(db.dsn) as connection:
+            connection.execute("DROP RULE release_test_notice ON workflow.documents")
             connection.execute("ALTER SEQUENCE workflow.publication_refusals_refusal_id_seq INCREMENT BY 2 CYCLE")
             connection.execute("ALTER TABLE workflow.documents ENABLE ROW LEVEL SECURITY")
             connection.execute('ALTER TABLE api_access.tenants ALTER COLUMN name TYPE text COLLATE "C"')

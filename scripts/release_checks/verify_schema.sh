@@ -39,7 +39,7 @@ if [[ "$expected_collation" != "$actual_collation" ]]; then
     exit 1
 fi
 git show HEAD:scripts/release_checks/schema.sql > "$work/check.sql"
-checksum=174b79ddc767fe17b7ef18777d425891e914336ad9ba39e7727a26c9429c610d
+checksum=0f9b09aab141baaf64e7afc8679b01c2438183172b983c7d9f8f784c7cf02366
 printf '%s  %s\n' "$checksum" "$work/check.sql" | sha256sum -c -
 psql -X -wqAt -v card_mode="$card_mode" -v ON_ERROR_STOP=1 -f "$work/check.sql" > "$work/result"
 awk -F '|' -v mode="$card_mode" '
