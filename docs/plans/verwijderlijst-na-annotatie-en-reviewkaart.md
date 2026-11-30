@@ -48,16 +48,16 @@ Alles hieronder wijkt van dit doelbeeld af of wordt er niet meer door gebruikt.
 
 #1047 verwijdert uitsluitend `validate_source_integrity`, `knowledge_open_count`,
 `session_is_expired` en `list_processing_history_inputs`. De tabel bewaart hun
-oorspronkelijke vindplaatsen. De twee overige functies en de module blijven behouden.
+oorspronkelijke vindplaatsen. #1221 behandelt de twee overige functies.
 
 | Plek | Naam | Opmerking |
 | --- | --- | --- |
 | `src/integrity_kernel.py:160` | `validate_source_integrity` | Komt nergens anders voor |
 | `src/operations_console_app.py:1997` | `knowledge_open_count` | Alleen nog genoemd in `docs/change-contracts/domain-workplaces.md` |
 | `src/operations_console_v1.py:355` | `session_is_expired` | Komt nergens anders voor |
-| `src/review/deterministic_review_repair_v1.py:360` | `_finalize_source_provenance` | Alleen nog in `console-read-dependencies.json` en het contract #505 |
+| `src/review/deterministic_review_repair_v1.py:360` | `_finalize_source_provenance` | Verwijderd in #1221. Bronselectie en samenvoegen gebruiken beide de bronverificatie en hashregels in `OperationsConsole.correct_object`. De oude wrapper had op `068b2a6f` geen aanroeper in de repository. De hersteltests doorlopen de reviewroute, herstart en rollback. |
 | `src/workflows/workflow_documents_cutover_v1.py:420` | `list_processing_history_inputs` | Komt nergens anders voor |
-| `src/workflows/workflow_remaining_cutover_v1.py:149` | `prior_object_audit_history` | Historische lezer; behoudscontract eerst beoordelen |
+| `src/workflows/workflow_remaining_cutover_v1.py:149` | `prior_object_audit_history` | Behouden in #1221 voor eerder gearchiveerde klassewijzigingen. De PostgreSQL-console leest de objecten uit het opgeslagen dossier. De regressietest leest twee wijzigingen na migratie en herstart, inclusief metadata, objectversies en volgorde. [Behoudsbesluit](../change-contracts/semantic-only-formation.md) · [Gedragstest](../../tests/test_workflow_remaining_cutover_v1.py) |
 | `src/storage_prepare.py` | hele module | `LEGACY-UNUSED`, maar expliciet behouden als OPENVRAAG-S3 in `docs/history/DEAD_CODE_REMOVAL.md`; extern operatorgebruik eerst besluiten |
 
 ### A2. Alleen nog door tests gebruikt
