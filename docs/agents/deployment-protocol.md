@@ -22,7 +22,7 @@ Elke stap heeft een stopcriterium. Faalt het, stop dan bij die stap en geef de l
 | 1 | Rollbackpunt vastleggen (runbook 1.1) | De huidige commit uit `/health` en de volledige `DOCKER\|…@sha256:…`-referentie staan samen in de registratie. |
 | 2 | App settings preflight (runbook 1.2) | `release_settings_preflight.py` exit 0 |
 | 3 | Geen lopende verwerking (runbook 1.3) | geen poging in uitvoering |
-| 4 | Migraties en rechten (runbook 1.5) met `--runtime-role vvn-metis-console` | `verify` geeft `PASS`, geen `BLOCKED`; ook het rechtenprofiel voor `public` en `api_access` is toegepast en geverifieerd met de runtime-identiteit; de [schemacontrole voor de release](#schemacontrole-voor-de-release) is geslaagd |
+| 4 | Migraties en rechten (runbook 1.5) met `--runtime-role vvn-metis-console` | `verify` geeft `PASS`, geen `BLOCKED`; ook het rechtenprofiel voor `public` en `api_access` is toegepast en geverifieerd met de runtime-identiteit; de [schemacontrole voor de release](#schemacontrole-voor-de-release) is geslaagd. STOP bij ontbrekend rechten- of schemabewijs. |
 | 5 | Image bouwen (runbook 2). Pin dezelfde SHA bij de dry-run en bij de goedgekeurde ACR-build. | De build drukt `release_image_reference=…@sha256:…` af. Leg ook het build-ID en de duur vast als ze beschikbaar zijn. |
 | 6 | Wisselen op digest (runbook 3). Bevestig vlak vóór de wissel opnieuw `0` lopende pogingen, inclusief bronvoorbereiding en handmatige bouw. | De actieve image komt overeen met het vastgelegde terugvalpunt, de nieuwe digest is bekend en de GO voor deze wissel is vastgelegd. Het wisselcommando slaagt. |
 | 7 | Verifiëren (zie hieronder) | alle vier de controles slagen |
