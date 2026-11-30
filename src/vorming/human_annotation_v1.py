@@ -681,6 +681,14 @@ def overview(console, *, actor_id, snapshot_id, include_source_work=False, inclu
     envelope = console._envelope(snapshot_id)
     authorize(console, actor_id, envelope)
     row, fragments = _read_set(console, snapshot_id)
+    capture, history, pending = _capture_heads(console, snapshot_id, include_coverage=include_source_work or include_coverage)
+    return project_overview(console, envelope, row, fragments, capture, history, pending,
+                            include_source_work=include_source_work, include_coverage=include_coverage)
+
+
+def project_overview(console, envelope, row, fragments, capture, history, pending, *,
+                     include_source_work=False, include_coverage=False):
+    snapshot_id = row['snapshot_id']
     if _identity(envelope) != row['source_identity'] or envelope['working_revision_id'] != row['working_revision_id']:
         fail('annotation_representation_stale')
     blocks = semantic_source_blocks(fragments)
@@ -689,7 +697,6 @@ def overview(console, *, actor_id, snapshot_id, include_source_work=False, inclu
         block['locations'] = [{'page':raw[f].get('source_page'),'locator':raw[f].get('source_locator')}
             for f in block['source_fragment_ids'] if f in raw]
     by_id = {b['block_id']:b for b in blocks}
-    capture, history, pending = _capture_heads(console, snapshot_id, include_coverage=include_source_work or include_coverage)
     entries = capture['entries']
     from src.vorming import confirmed_document_structure_v1 as structure
     confirmation = capture[structure.KEY]
@@ -757,10 +764,15 @@ def _capture_heads(console, snapshot_id, *, include_coverage=False):
         if include_coverage and capture[structure.KEY] is not None:
             from src.vorming import annotation_section_coverage_v1 as section_coverage
             capture[section_coverage.KEY] = section_coverage.read(con, snapshot_id)
-        history = [r['payload'] for r in con.execute('SELECT payload FROM workflow.document_objects WHERE snapshot_id=%s ORDER BY position', (snapshot_id,)).fetchall()]
-        revision_supported = con.execute("SELECT to_regprocedure('workflow.annotation_pending_objects(text)') AS name").fetchone()['name'] is not None
-        pending = {r['object_id'] for r in con.execute('SELECT object_id FROM workflow.annotation_pending_objects(%s)', (snapshot_id,)).fetchall()} if revision_supported else set()
+        history, pending = _overview_objects(con, snapshot_id)
     return capture, history, pending
+
+
+def _overview_objects(con, snapshot_id):
+    history = [r['payload'] for r in con.execute('SELECT payload FROM workflow.document_objects WHERE snapshot_id=%s ORDER BY position', (snapshot_id,)).fetchall()]
+    revision_supported = con.execute("SELECT to_regprocedure('workflow.annotation_pending_objects(text)') AS name").fetchone()['name'] is not None
+    pending = {r['object_id'] for r in con.execute('SELECT object_id FROM workflow.annotation_pending_objects(%s)', (snapshot_id,)).fetchall()} if revision_supported else set()
+    return history, pending
 
 
 def check_current(console, *, actor_id, snapshot_id, annotation_id):

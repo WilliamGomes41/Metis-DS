@@ -88,7 +88,9 @@ def test_named_reviewer_uses_documentcontrole_and_preserves_the_other_approval(
         assert parse_qs(urlsplit(repair).query)['annotation'] == [first['annotation_id']]
         workspace = client.get(repair)
         assert workspace.status_code == 200
-        assert workspace.text.index('Opgeslagen annotaties') < workspace.text.index('id="annotation-document-check-title"')
+        check_link, = re.findall(r'data-open-document-check href="([^"]+)"', workspace.text)
+        check_link = unescape(check_link)
+        assert parse_qs(urlsplit(check_link).query)['annotation'] == [first['annotation_id']]
         for obsolete in ('Kennisobject opnieuw bouwen', 'Opbouw bekijken', 'Opgeslagen bouwopdracht bekijken'):
             assert obsolete not in workspace.text
         denied = outsider.get(repair)
@@ -116,7 +118,7 @@ def test_named_reviewer_uses_documentcontrole_and_preserves_the_other_approval(
         assert [(row['title'], row['status']) for row in scope['sections']] == [
             ('Diagnostiek', 'stale'), ('Doelgroep', 'checked'),
         ]
-        assert 'Afronden en bouwen' not in client.get(repair).text.split('id="annotation-document-check-title"')[1]
+        assert 'Afronden en bouwen' not in client.get(check_link).text.split('id="annotation-document-check-title"')[1]
         with pytest.raises(ConsoleError, match='annotation_document_incomplete'):
             build.finalize(console, actor_id=reviewer, **stale)
         section = scope['sections'][0]
@@ -129,7 +131,7 @@ def test_named_reviewer_uses_documentcontrole_and_preserves_the_other_approval(
         assert removed.status_code == 404
 
         def build_form():
-            panel = client.get(repair).text
+            panel = client.get(check_link).text
             form, = re.findall(r'<form [^>]*data-confirmed-document-build>(.*?)</form>', panel)
             return {name: unescape(value) for name, value in re.findall(r'name="([^"]+)" value="([^"]*)"', form)}
 

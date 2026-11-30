@@ -5,7 +5,7 @@ from src.vorming import human_annotation_v1 as annotation
 
 app = browser_application('annotation-document-check')
 console = app.state.operations_kernel
-_, author, snapshot_id, _ = saved_source(lambda **_: console, None, review_option='uploader_sole', for_build=False,
+_, author, snapshot_id, saved_command = saved_source(lambda **_: console, None, review_option='uploader_sole', for_build=False,
     heading='<h1>Algemeen</h1><p>Overige begeleidende tekst.</p><h2>Diagnostiek</h2>')
 without_headings = console.receive_source(
     actor_id=author, filename='korte-bron.html', content_type='text/html',
@@ -22,4 +22,4 @@ annotation.prepare(console, actor_id=author, snapshot_id=without_headings,
 @app.get('/browser-manifest')
 def manifest():
     return {'username': 'builder', 'password': 'human-build-secret',
-            'snapshot_id': snapshot_id, 'without_headings': without_headings}
+            'snapshot_id': snapshot_id, 'without_headings': without_headings, 'saved_command': saved_command}
