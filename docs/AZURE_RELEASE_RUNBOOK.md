@@ -9,6 +9,8 @@ vóór app-settingmutaties of ZIP-deployment. Deze route voert geen eerste
 containerovergang uit. De ZIP-workflow mag pas definitief verdwijnen nadat de
 containerovergang met rollback- en capaciteitsbewijs is geaccepteerd.
 
+Voer vóór het starten van de ZIP-workflow dezelfde alleen-lezen schemacontrole uit als in stap 1.5. Leg de uitkomst bij de doel-SHA vast.
+
 Elke stap die Azure wijzigt (build, migratie, app settings, tijdelijke firewalltoegang, image-wissel en rollback) gebeurt alleen met GO van William. Bundeling van alleen-lezen controles volgt het [deploymentprotocol voor agents en Cloud Shell](agents/deployment-protocol.md).
 
 ## Benodigd
@@ -32,6 +34,21 @@ Elke stap die Azure wijzigt (build, migratie, app settings, tijdelijke firewallt
    - De app setting `WEBSITES_PORT` is `8000`. Gunicorn luistert in het image op `${PORT:-8000}`; App Service gaat zonder deze setting uit van poort 80.
 5. Migraties en runtime-rechten. Voer als database-beheerder uit:
    `python scripts/apply_workflow_postgres_migrations.py verify --host <host> --database metis --user <beheerder> --runtime-role vvn-metis-console`
+   Voer na de migratiestap de volledige cataloguscontrole uit vanuit de checkout van de doel-SHA. Zet `PGHOST` en `PGUSER` op de geverifieerde productiehost en de Entra-databasegebruiker. De controle opent database `metis` alleen-lezen met `verify-full`. Het script gebruikt `PGSSLROOTCERT` indien ingesteld en anders de systeem-CA.
+
+   Bepaal bij de voorbereiding de standaardcollatie op de schone **referentiedatabase** van de doel-SHA. Voer daar vanuit de releasecheckout `psql -XwqAt -v ON_ERROR_STOP=1 -d "$reference_dsn" -f scripts/release_checks/database_collation.sql` uit. Leg de digest bij de release vast en zet `reference_collation` op die vastgelegde waarde vóór de productiecontrole.
+
+   ```bash
+   (
+     set -e
+     export PGHOST PGUSER
+     token=$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)
+     mode=$(az webapp config appsettings list --subscription "$azure_subscription" -g "$resource_group" -n "$app_name" --query "[?name=='CONSOLE_REVIEW_CARD_READS'].value | [0]" -o tsv)
+     PGPASSWORD="$token" bash scripts/release_checks/verify_schema.sh "$release_sha" "${mode:-legacy}" "$reference_collation"
+   )
+   ```
+
+   Ga alleen door bij exit 0 en `schema_verified` voor de doel-SHA. Bewaar de bewijsregel. Het script controleert de checksum, de bronversie van het basisschema en de migratiemap, de volledige nummerreeks en elke resultaatrij. Rij 000 controleert het basisschema en onverwachte objecten. In de standaardmodus mag 027 volledig afwezig zijn. Bij een aanwezig kenmerk van 027 of in compactmodus geldt de volledige referentie, inclusief de bijbehorende functies uit 030. Bij gewijzigde schema-inputs moet de release een bijgewerkte, op een schone database getoetste referentie meeleveren. Herhaal de controle na een herstel.
    **STOP bij ontbrekend non-workflow-rechtenbewijs.** Een workflow-PASS bewijst
    geen volledige runtime-toegang. Vóór bouwen of wisselen moet het concrete
    rechtenprofiel voor `public` en `api_access` zijn toegepast en met de werkelijke

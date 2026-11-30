@@ -22,7 +22,7 @@ Elke stap heeft een stopcriterium. Faalt het, stop dan bij die stap en geef de l
 | 1 | Rollbackpunt vastleggen (runbook 1.1) | De huidige commit uit `/health` en de volledige `DOCKER\|…@sha256:…`-referentie staan samen in de registratie. |
 | 2 | App settings preflight (runbook 1.2) | `release_settings_preflight.py` exit 0 |
 | 3 | Geen lopende verwerking (runbook 1.3) | geen poging in uitvoering |
-| 4 | Migraties en rechten (runbook 1.5) met `--runtime-role vvn-metis-console` | `verify` geeft `PASS`, geen `BLOCKED`; ook het rechtenprofiel voor `public` en `api_access` is toegepast en geverifieerd met de runtime-identiteit; ontbrekend bewijs = STOP |
+| 4 | Migraties en rechten (runbook 1.5) met `--runtime-role vvn-metis-console` | `verify` geeft `PASS`, geen `BLOCKED`; ook het rechtenprofiel voor `public` en `api_access` is toegepast en geverifieerd met de runtime-identiteit; de [schemacontrole voor de release](#schemacontrole-voor-de-release) is geslaagd. STOP bij ontbrekend rechten- of schemabewijs. |
 | 5 | Image bouwen (runbook 2). Pin dezelfde SHA bij de dry-run en bij de goedgekeurde ACR-build. | De build drukt `release_image_reference=…@sha256:…` af. Leg ook het build-ID en de duur vast als ze beschikbaar zijn. |
 | 6 | Wisselen op digest (runbook 3). Bevestig vlak vóór de wissel opnieuw `0` lopende pogingen, inclusief bronvoorbereiding en handmatige bouw. | De actieve image komt overeen met het vastgelegde terugvalpunt, de nieuwe digest is bekend en de GO voor deze wissel is vastgelegd. Het wisselcommando slaagt. |
 | 7 | Verifiëren (zie hieronder) | alle vier de controles slagen |
@@ -32,6 +32,19 @@ Elke stap heeft een stopcriterium. Faalt het, stop dan bij die stap en geef de l
 Bundel de alleen-lezen controles van hosting, rollback, app-instellingen en ACR-toegang. Bundel de databasetellingen en `verify` die in hetzelfde controlemoment passen. Als tijdelijk PostgreSQL-firewalltoegang nodig is, volg dan het runbook voor begrensde verbindingspogingen en gecontroleerde opruiming. Plan de hertelling vlak vóór de wissel en gebruik het eerdere resultaat voor de voorbereiding. Geef het Azure-wisselcommando apart.
 
 Controleer ACR-toegang en de poort ook bij een bestaande inrichting. De aanvullende checks voor weergavecontrole en compacte reviewkaarten gelden wanneer die opties actief zijn, zoals beschreven in het runbook. Zoek eerder toegepast rechtenbewijs vóór de build op in de registratie en controleer of het dezelfde database, runtime-identiteit en het geldende profiel dekt. Leg de bewijsverwijzing vast bij deze release.
+
+## Schemacontrole voor de release
+
+Deze afspraak geldt voor de containerroute en de tijdelijke ZIP-route. Controleer na de migratiestap en vóór de nieuwe versie productieverkeer krijgt of het schema van de productiedatabase overeenkomt met de exacte releasecommit.
+
+1. Bouw de referentiedatabase op uit een lege PostgreSQL-database met het basisschema en alle migraties van de doel-SHA. Koppel het controlebestand en zijn SHA-256 aan die release. Leid de verwachte migratienummers uit die commit af.
+2. Gebruik het [commandoblok in runbook 1.5](../AZURE_RELEASE_RUNBOOK.md#1-vooraf) voor zowel de ZIP-route als de containerroute. Voer de controle alleen-lezen uit op de productiedatabase `metis`. Controleer de volledige lijst migratienummers, de dekking per migratie en de actuele objectdefinities, inclusief functies en views. Controleer bij wijzigingen aan gegevens of rechten ook het beoogde gegevensresultaat of de effectieve rechten van de runtime-identiteit.
+3. Stop de uitrol bij een afwijking, ontbrekende controle, verkeerde database, checksumfout of verbindingsfout. Tot de pipeline dit met een foutcode afdwingt, beoordeelt de operator het volledige resultaat vóór de GO. Een geslaagde SQL-uitvoering kan een tabel met afwijkingen opleveren.
+4. Leg doel-SHA, checksum, aantal verwachte en gecontroleerde migraties, aantal afwijkingen en bewijsverwijzing vast in het cutoververslag. Herhaal de volledige controle na herstel.
+
+**Migratieregistratie en CI.** De runner krijgt een register met migratienummer, bestandschecksum, release en tijdstip. Eén migratieproces tegelijk voert alleen openstaande migraties uit en stopt bij een gewijzigde checksum. Bij transactionele migraties vallen wijziging en registratie in dezelfde transactie. Registreer 001–046 als geverifieerde schemabasis voor 1.1.623. De historische uitvoermomenten zijn onbekend.
+
+CI moet tevens de echte upgrade vanaf de vorige productieversie uitvoeren en het resultaat met de schone referentie vergelijken. Een negatieve proef zet een oude functiedefinitie uit 046 terug en verifieert dat de release vóór livegang stopt. De automatisering, registratie en upgradeproef worden gevolgd in [GitHub-issue #1227](https://github.com/WilliamGomes41/Metis-DS/issues/1227).
 
 ## Verificatie
 
