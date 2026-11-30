@@ -1,4 +1,4 @@
--- Metis 1.1.623 / 7473ddb. Read-only catalog comparison; no application rows.
+-- Metis schema 001-047. Read-only catalog comparison; no application rows.
 \set ON_ERROR_STOP on
 \pset pager off
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -738,7 +738,7 @@ WITH rel AS (
 ('043','function/workflow/guard_annotation_structure_seal/','56cdab2a5d24bc2c58a07a74b3c9f206'),
 ('030','function/workflow/guard_archive_input_member/','4abb0120d44d11a8ed76c0980d7ae7ef'),
 ('030','function/workflow/guard_archive_input_root/','f8ad0a49c2dfff27c702456e3c084a86'),
-('030','function/workflow/guard_document_input_preparation/','07e5bd99fd6f02a5b599db633107bb9b'),
+('047','function/workflow/guard_document_input_preparation/','5f28f989b79663ded2161002dbb4562c'),
 ('046','function/workflow/guard_document_input_variant/','cad0f3c43e6f4cbf34b395d5818bf9d5'),
 ('030','function/workflow/guard_document_inputs_truncate/','375ce9423b198698384d444da2e53ff1'),
 ('030','function/workflow/guard_document_processing_record/','89e3cc1a0815071f3000b2fae61c3206'),
@@ -1129,7 +1129,8 @@ WITH rel AS (
 ('043','annotation_structure_confirmation'),
 ('044','annotation_section_coverage'),
 ('045','annotation_document_check'),
-('046','decision_tree_annotation_seals')),
+('046','decision_tree_annotation_seals'),
+('047','document_input_human_formation_pin')),
  diff AS (
   SELECT e.n, e.k, a.digest IS DISTINCT FROM e.h AS differs
   FROM expected e LEFT JOIN actual a USING(k)
@@ -1139,7 +1140,6 @@ WITH rel AS (
  )
  SELECT n AS nr,name AS migratie,checks,afwijkend,
  CASE WHEN checks=0 THEN 'GEEN EIGEN KENMERK' WHEN afwijkend>0 THEN 'ONDERZOEK' ELSE 'KOMT OVEREEN' END AS status,
- count(*) FILTER (WHERE n<'046' AND afwijkend>0) OVER () AS andere_met_afwijking,
- count(*) FILTER (WHERE n<'046' AND checks=0) OVER () AS andere_zonder_kenmerk
+ count(*) FILTER (WHERE afwijkend>0 OR checks=0) OVER () AS onvolledig
  FROM counts ORDER BY n;
 ROLLBACK;
