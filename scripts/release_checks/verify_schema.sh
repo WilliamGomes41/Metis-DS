@@ -19,7 +19,7 @@ printf '%s  %s\n' "$checksum" "$work/check.sql" | sha256sum -c -
 psql -X -wqAt -v ON_ERROR_STOP=1 -f "$work/check.sql" > "$work/result"
 awk -F '|' '
     { print }
-    NF != 6 || $1 != sprintf("%03d", NR) || $3 !~ /^[1-9][0-9]*$/ ||
+    NF != 6 || ("nr" $1) != sprintf("nr%03d", NR) || $3 !~ /^[1-9][0-9]*$/ ||
         $4 != "0" || $5 != "KOMT OVEREEN" || $6 != "0" { failed=1 }
     END { if (failed || NR != 47) exit 1 }
 ' "$work/result"
