@@ -41,11 +41,12 @@ Elke stap die Azure wijzigt (build, migratie, app settings, tijdelijke firewallt
      set -e
      export PGHOST PGUSER PGSSLMODE=require
      token=$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)
-     PGPASSWORD="$token" bash scripts/release_checks/verify_schema.sh "$release_sha"
+     mode=$(az webapp config appsettings list --subscription "$azure_subscription" -g "$resource_group" -n "$app_name" --query "[?name=='CONSOLE_REVIEW_CARD_READS'].value | [0]" -o tsv)
+     PGPASSWORD="$token" bash scripts/release_checks/verify_schema.sh "$release_sha" "${mode:-legacy}"
    )
    ```
 
-   Ga alleen door bij exit 0 en `schema_verified` voor de doel-SHA. Bewaar de bewijsregel. Het script controleert de checksum, de bronversie van het basisschema en de migratiemap, de volledige nummerreeks en elke resultaatrij. Bij gewijzigde schema-inputs moet de release een bijgewerkte, op een schone database getoetste referentie meeleveren. Herhaal de controle na een herstel.
+   Ga alleen door bij exit 0 en `schema_verified` voor de doel-SHA. Bewaar de bewijsregel. Het script controleert de checksum, de bronversie van het basisschema en de migratiemap, de volledige nummerreeks en elke resultaatrij. Rij 000 controleert het basisschema en onverwachte objecten. In de standaardmodus mag 027 volledig afwezig zijn. Bij een aanwezig kenmerk van 027 of in compactmodus geldt de volledige referentie, inclusief de bijbehorende functies uit 030. Bij gewijzigde schema-inputs moet de release een bijgewerkte, op een schone database getoetste referentie meeleveren. Herhaal de controle na een herstel.
    **STOP bij ontbrekend non-workflow-rechtenbewijs.** Een workflow-PASS bewijst
    geen volledige runtime-toegang. Vóór bouwen of wisselen moet het concrete
    rechtenprofiel voor `public` en `api_access` zijn toegepast en met de werkelijke
