@@ -1083,7 +1083,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         if not isinstance(body,dict) or not required <= set(body) or set(body) - required - {'expected_objects_revision'}:
             return JSONResponse({'error':'annotation_command_invalid','message':'Open de annotatie opnieuw.'},status_code=422)
         try:
-            result = domain.save(console,actor_id=actor['account_id'],**body)
+            result = await asyncio.to_thread(domain.save, console, actor_id=actor['account_id'], **body)
         except ConsoleError as exc:
             code = exc.code
             status = 409 if code in {'annotation_write_conflict','annotation_command_conflict','annotation_representation_stale','annotation_client_contract_stale','annotation_objects_stale','annotation_historical_read_only'} else 422
