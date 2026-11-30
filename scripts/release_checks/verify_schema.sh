@@ -25,10 +25,21 @@ if [[ $(git rev-parse HEAD) != "$release_sha" ||
     echo 'STOP: checkout or schema inputs differ from the verified reference' >&2
     exit 1
 fi
+expected_collation=${3:?Pass the database collation digest from the release reference}
+if [[ ! "$expected_collation" =~ ^[0-9a-f]{32}$ ]]; then
+    echo 'STOP: invalid reference database collation digest' >&2
+    exit 1
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+git show HEAD:scripts/release_checks/database_collation.sql > "$work/locale.sql"
+actual_collation=$(psql -X -wqAt -v ON_ERROR_STOP=1 -f "$work/locale.sql")
+if [[ "$expected_collation" != "$actual_collation" ]]; then
+    echo 'STOP: database collation differs from release reference' >&2
+    exit 1
+fi
 git show HEAD:scripts/release_checks/schema.sql > "$work/check.sql"
-checksum=69ff703fc7a5a75682ca91c67fb1e3329cabf91024fbd4c5cf4e6bda5f03fe0d
+checksum=174b79ddc767fe17b7ef18777d425891e914336ad9ba39e7727a26c9429c610d
 printf '%s  %s\n' "$checksum" "$work/check.sql" | sha256sum -c -
 psql -X -wqAt -v card_mode="$card_mode" -v ON_ERROR_STOP=1 -f "$work/check.sql" > "$work/result"
 awk -F '|' -v mode="$card_mode" '

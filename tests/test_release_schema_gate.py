@@ -26,7 +26,7 @@ def test_schema_gate_requires_readable_explicit_root(tmp_path):
     assert "trust root unavailable" in run.stderr
 
 
-def test_catalog_detects_existing_sequence_and_table_drift():
+def test_catalog_detects_sequence_table_and_collation_drift():
     # Execute the versioned query through the same psql variable path as the operator.
     with database(os.environ["METIS_TEST_POSTGRES_DSN"]) as db:
         install_schema(db.dsn)
@@ -41,6 +41,8 @@ def test_catalog_detects_existing_sequence_and_table_drift():
         with psycopg.connect(db.dsn) as connection:
             connection.execute("ALTER SEQUENCE workflow.publication_refusals_refusal_id_seq INCREMENT BY 2 CYCLE")
             connection.execute("ALTER TABLE workflow.documents ENABLE ROW LEVEL SECURITY")
+            connection.execute('ALTER TABLE api_access.tenants ALTER COLUMN name TYPE text COLLATE "C"')
         drift = audit()
-        assert sum(int(row[3]) for row in drift) == 2
+        assert sum(int(row[3]) for row in drift) == 3
+        assert next(row for row in drift if row[0] == "010")[3] == "1"
         assert all(row[5] != "0" for row in drift)

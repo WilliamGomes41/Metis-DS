@@ -36,13 +36,15 @@ Elke stap die Azure wijzigt (build, migratie, app settings, tijdelijke firewallt
    `python scripts/apply_workflow_postgres_migrations.py verify --host <host> --database metis --user <beheerder> --runtime-role vvn-metis-console`
    Voer na de migratiestap de volledige cataloguscontrole uit vanuit de checkout van de doel-SHA. Zet `PGHOST` en `PGUSER` op de geverifieerde productiehost en de Entra-databasegebruiker. De controle opent database `metis` alleen-lezen met `verify-full`. Het script gebruikt `PGSSLROOTCERT` indien ingesteld en anders de systeem-CA.
 
+   Bepaal bij de voorbereiding de standaardcollatie op de schone **referentiedatabase** van de doel-SHA. Voer daar vanuit de releasecheckout `psql -XwqAt -v ON_ERROR_STOP=1 -d "$reference_dsn" -f scripts/release_checks/database_collation.sql` uit. Leg de digest bij de release vast en zet `reference_collation` op die vastgelegde waarde vóór de productiecontrole.
+
    ```bash
    (
      set -e
      export PGHOST PGUSER
      token=$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)
      mode=$(az webapp config appsettings list --subscription "$azure_subscription" -g "$resource_group" -n "$app_name" --query "[?name=='CONSOLE_REVIEW_CARD_READS'].value | [0]" -o tsv)
-     PGPASSWORD="$token" bash scripts/release_checks/verify_schema.sh "$release_sha" "${mode:-legacy}"
+     PGPASSWORD="$token" bash scripts/release_checks/verify_schema.sh "$release_sha" "${mode:-legacy}" "$reference_collation"
    )
    ```
 
