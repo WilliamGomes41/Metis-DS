@@ -232,3 +232,30 @@ def test_full_plain_source_and_annotation_change_requires_new_section_check(
     assert any(f['code'] == 'annotation_document_coverage_required' for f in checked['inspection']['findings'])
     with pytest.raises(ConsoleError, match='annotation_coverage_stale'):
         coverage.write(console, **inputs, basis=basis, section=first['block_id'], fingerprint=first['fingerprint'])
+
+
+def test_another_request_completes_while_annotation_save_waits(
+        tmp_path, monkeypatch, production_console, production_app):
+    from threading import Event
+
+    console, _, sid, command = saved_source(production_console, tmp_path, for_build=False)
+    entered, release = Event(), Event()
+    save = annotation.save
+
+    def slow_save(*args, **kwargs):
+        entered.set()
+        assert release.wait(10), 'Independent request was blocked by the annotation save'
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(annotation, 'save', slow_save)
+    with TestClient(production_app(console)) as client, ThreadPoolExecutor(2) as workers:
+        client.post('/login', data={'username': 'builder', 'password': 'human-build-secret'})
+        pending = workers.submit(client.post, '/annotations/api', json=command)
+        try:
+            assert entered.wait(5)
+            read = workers.submit(client.get, '/annotations/api', params={'document': sid})
+            assert read.result(timeout=5).status_code == 200
+            assert not pending.done()
+        finally:
+            release.set()
+        assert pending.result().status_code == 200
