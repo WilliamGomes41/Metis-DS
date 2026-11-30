@@ -34,12 +34,12 @@ Elke stap die Azure wijzigt (build, migratie, app settings, tijdelijke firewallt
    - De app setting `WEBSITES_PORT` is `8000`. Gunicorn luistert in het image op `${PORT:-8000}`; App Service gaat zonder deze setting uit van poort 80.
 5. Migraties en runtime-rechten. Voer als database-beheerder uit:
    `python scripts/apply_workflow_postgres_migrations.py verify --host <host> --database metis --user <beheerder> --runtime-role vvn-metis-console`
-   Voer na de migratiestap de volledige cataloguscontrole uit vanuit de checkout van de doel-SHA. Zet `PGHOST` en `PGUSER` op de geverifieerde productiehost en de Entra-databasegebruiker. De controle opent database `metis` alleen-lezen.
+   Voer na de migratiestap de volledige cataloguscontrole uit vanuit de checkout van de doel-SHA. Zet `PGHOST` en `PGUSER` op de geverifieerde productiehost en de Entra-databasegebruiker. De controle opent database `metis` alleen-lezen met `verify-full`. Het script gebruikt `PGSSLROOTCERT` indien ingesteld en anders de systeem-CA.
 
    ```bash
    (
      set -e
-     export PGHOST PGUSER PGSSLMODE=require
+     export PGHOST PGUSER
      token=$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)
      mode=$(az webapp config appsettings list --subscription "$azure_subscription" -g "$resource_group" -n "$app_name" --query "[?name=='CONSOLE_REVIEW_CARD_READS'].value | [0]" -o tsv)
      PGPASSWORD="$token" bash scripts/release_checks/verify_schema.sh "$release_sha" "${mode:-legacy}"

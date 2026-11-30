@@ -9,6 +9,15 @@ case "$card_mode" in
 esac
 : "${PGHOST:?Set PGHOST to the verified production PostgreSQL host}"
 : "${PGUSER:?Set PGUSER to the read-only verification identity}"
+export PGSSLMODE=verify-full
+if [[ -z ${PGSSLROOTCERT:-} ]]; then
+    PGSSLROOTCERT=$(python3 -c 'import ssl; print(ssl.get_default_verify_paths().cafile or "")')
+fi
+if [[ ! -f "$PGSSLROOTCERT" || ! -r "$PGSSLROOTCERT" ]]; then
+    echo 'STOP: PostgreSQL trust root unavailable' >&2
+    exit 1
+fi
+export PGSSLROOTCERT
 export PGDATABASE=metis PGCONNECT_TIMEOUT=10 PGOPTIONS='-c default_transaction_read_only=on'
 if [[ $(git rev-parse HEAD) != "$release_sha" ||
       $(git rev-parse HEAD:db/migrations) != c38398664423cbbc33d7feca9b881c2074a8c292 ||
@@ -19,7 +28,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git show HEAD:scripts/release_checks/schema.sql > "$work/check.sql"
-checksum=df5d0a2684f1b777f5d40ad194ec33ad2b68f2851496f48d5b30a1946f7771cc
+checksum=69ff703fc7a5a75682ca91c67fb1e3329cabf91024fbd4c5cf4e6bda5f03fe0d
 printf '%s  %s\n' "$checksum" "$work/check.sql" | sha256sum -c -
 psql -X -wqAt -v card_mode="$card_mode" -v ON_ERROR_STOP=1 -f "$work/check.sql" > "$work/result"
 awk -F '|' -v mode="$card_mode" '

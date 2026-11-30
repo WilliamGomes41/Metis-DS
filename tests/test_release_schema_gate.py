@@ -1,0 +1,46 @@
+"""Release audit regressions for connection trust and catalog comparison.
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
+"""
+import os
+from pathlib import Path
+import subprocess
+
+import psycopg
+
+from tests.postgres_support import database, install_schema
+
+
+ROOT = Path(__file__).resolve().parents[1]
+AUDIT = ROOT / "scripts/release_checks/schema.sql"
+
+
+def test_schema_gate_requires_readable_explicit_root(tmp_path):
+    env = dict(os.environ, PGHOST="example.invalid", PGUSER="operator",
+               PGSSLROOTCERT=str(tmp_path / "missing.pem"))
+    run = subprocess.run(["bash", "scripts/release_checks/verify_schema.sh", "unused", "legacy"],
+                         env=env, cwd=ROOT, capture_output=True, text=True)
+    assert run.returncode == 1
+    assert "trust root unavailable" in run.stderr
+
+
+def test_catalog_detects_existing_sequence_and_table_drift():
+    # Execute the versioned query through the same psql variable path as the operator.
+    with database(os.environ["METIS_TEST_POSTGRES_DSN"]) as db:
+        install_schema(db.dsn)
+        def audit():
+            run = subprocess.run(["psql", "-XwqAt", "-v", "card_mode=compact",
+                                  "-d", db.dsn, "-f", str(AUDIT)],
+                                 check=True, capture_output=True, text=True)
+            return [line.split("|") for line in run.stdout.splitlines()]
+        clean = audit()
+        assert len(clean) == 48
+        assert all(row[3:6] == ["0", "KOMT OVEREEN", "0"] for row in clean)
+        with psycopg.connect(db.dsn) as connection:
+            connection.execute("ALTER SEQUENCE workflow.publication_refusals_refusal_id_seq INCREMENT BY 2 CYCLE")
+            connection.execute("ALTER TABLE workflow.documents ENABLE ROW LEVEL SECURITY")
+        drift = audit()
+        assert sum(int(row[3]) for row in drift) == 2
+        assert all(row[5] != "0" for row in drift)
