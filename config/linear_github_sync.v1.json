@@ -438,6 +438,10 @@
     {
       "github_issue": 1227,
       "linear_issue": "MET-164"
+    },
+    {
+      "github_issue": 1230,
+      "linear_issue": "MET-165"
     }
   ]
 }
