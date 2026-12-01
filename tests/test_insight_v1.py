@@ -33,6 +33,17 @@ def test_inzicht_requires_login_and_has_four_tabs(tmp_path, *, production_app, p
     assert 'aria-selected="true" aria-current="page">Kwaliteit &amp; werkproces' in page.text
     assert 'data-initial-tab="systeem"' in client.get('/inzicht?tab=onbekend').text
 
+    system_panel, rest = page.text.split('data-panel="systeem"', 1)[1].split('data-panel="kwaliteit"', 1)
+    quality_panel = rest.split('data-panel="documenten"', 1)[0]
+    for panel, card_ids in (
+        (system_panel, ('tm-p95', 'chart-latency', 'tm-volume', 'chart-volume')),
+        (quality_panel, ('q-total', 'q-change', 'q-trend', 'q-ranking', 'q-sources')),
+    ):
+        for card_id in card_ids:
+            assert f'id="{card_id}"' in panel
+            assert page.text.count(f'id="{card_id}"') == 1
+    assert 'href="#q-sources"' in quality_panel
+
 
 def test_quality_api_is_the_same_measurement_as_the_table_page(tmp_path, *, production_app, production_console):
     console, users, sid, _oid = _system(tmp_path, production_console=production_console)
