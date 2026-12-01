@@ -6,13 +6,13 @@ De expliciete bron-openopdracht reserveert bronvoorbereiding in de bestaande ver
 flowchart TD
     A[Bron openen voor annotatie] --> B[Bestaande processing_attempts: menselijke bronvoorbereiding]
     B --> C[Bestaande dispatcher en workerclaim]
-    B --> P[Annotatiepagina leest fase en verstreken tijd]
+    B --> P[Statusaanvraag leest de poging en bronvastlegging van dit document]
     C --> D[Bronbytes controleren en zo nodig converteren]
     D --> E[Bestaand onveranderlijk extractiecheckpoint]
     E --> F[Actuele rechten, bronversie en workerclaim controleren]
     F --> G[Bron vastleggen voor annotatie en opdracht afronden in één transactie]
     G --> H[Annotatiedocument]
-    P --> H
+    P -->|Bron vastgelegd| H
 ```
 
 Een dubbele klik maakt geen tweede lopende voorbereiding. Na een procesuitval kan de bestaande dispatcher dezelfde opdracht terugvinden; een afgerond extractiecheckpoint wordt hergebruikt. Verouderde of onbevoegde workers mogen geen bron vastleggen. Een fout blijft zichtbaar met een expliciete herstelactie.

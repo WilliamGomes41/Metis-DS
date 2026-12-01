@@ -3,10 +3,33 @@ import {bindRange} from '/annotations/binding.mjs';
 // #1060 slice 5: the card is the only way to annotate. The worker selects source text and chooses, in the menu
 // next to the selection, where it goes: the statement, what belongs to it, or its evidence. '−' in the card
 // removes. Metis derives the meaning; the reviewer confirms it. (Besluit William 2026-11-15: one way to add.)
-(() => {
+(async () => {
   'use strict';
   const state = JSON.parse(document.getElementById('annotation-data').textContent);
   const el = id => document.getElementById('annotation-' + id);
+  const requested = new URLSearchParams(window.location.search).get('annotation');
+  // A save from the previous page can commit after the HTML was rendered.
+  // Verify the saved card before registering any editing handlers.
+  if (requested) {
+    try {
+      const url = '/annotations/api?' + new URLSearchParams({document: state.snapshot_id});
+      const response = await fetch(url, {cache: 'no-store'});
+      if (!response.ok) throw new Error();
+      const latest = await response.json();
+      const revision = entries => entries.find(item => item.annotation_id === requested)?.revision;
+      if (['generation', 'working_revision_id', 'objects_revision', 'extraction_hash', 'normalization']
+          .some(key => latest[key] !== state[key]) || revision(latest.entries) !== revision(state.entries)) {
+        location.reload();
+        return;
+      }
+    } catch {
+      const retry = document.createElement('a');
+      retry.href = location.href;
+      retry.textContent = 'Open de annotatie opnieuw';
+      el('initializing').replaceChildren('De opgeslagen versie kon niet worden gecontroleerd. ', retry);
+      return;
+    }
+  }
   const fieldContract = state.field_contract;
   const documentCheckHost = el('document-check-host');
   function focusDocumentCheck() {
@@ -627,7 +650,11 @@ import {bindRange} from '/annotations/binding.mjs';
       if (!node) continue;
       const anchors = ranges.get(block.block_id) || [];
       if (!anchors.length) {
-        replaceBlock(node,[document.createTextNode(block.text)]);
+        // The server already rendered untouched source text. Preserve its DOM and selection.
+        if (node.childNodes.length !== 1 || node.firstChild.nodeType !== Node.TEXT_NODE ||
+            node.firstChild.data !== block.text) {
+          replaceBlock(node,[document.createTextNode(block.text)]);
+        }
         continue;
       }
       const chars = Array.from(block.text);
@@ -1136,7 +1163,6 @@ import {bindRange} from '/annotations/binding.mjs';
   window.addEventListener('beforeunload',event => { if (dirty !== committed || running) { event.preventDefault(); event.returnValue = ''; } });
   // #1067: a browser that remembered the retired step form forgets it.
   try {localStorage.removeItem('metis-annotation-form');} catch(_) { /* nothing remembered */ }
-  const requested = new URLSearchParams(window.location.search).get('annotation');
   if (!load(requested)) load('');
   if(location.hash.startsWith('#historisch-')) document.getElementById(location.hash.slice(1))?.focus();
   el('editor-inputs').disabled=false;

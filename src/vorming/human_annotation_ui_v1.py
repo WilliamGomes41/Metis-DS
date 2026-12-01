@@ -18,6 +18,17 @@ from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import human_annotation_v1 as domain
 from src.vorming.source_accountability_v1 import ROLES as SOURCE_ROLES
 
+PREPARATION_PHASES = {
+    'annotation_source_pending': 'Wachten op beschikbare verwerkingsruimte.',
+    'annotation_source_extract': 'De bron wordt uitgelezen. Bij PDF controleren we ook de pagina-indeling en tabellen.',
+    'annotation_source_check': 'De brontekst en selectieposities worden gecontroleerd.',
+}
+
+
+def preparation_message(phase):
+    return PREPARATION_PHASES.get(phase, 'De bron wordt voorbereid.')
+
+
 LABELS = {'core':'Kernuitspraak','population':'Doelgroep','context':'Context','condition':'Voorwaarde',
     'exception':'Uitzondering','explanation':'Toelichting','evidence':'Onderbouwing',
     'actor':'Uitvoerder','scope':'Toepassingssituatie','timing':'Tijdstip of periode',
@@ -471,6 +482,25 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                      + hidden + '<button class="btn-primary" type="submit">Afronden en bouwen</button></form>')
         return body + '</section>'
 
+    @app.get('/annotations/source-status', response_class=JSONResponse)
+    def preparation_status(request: Request, document: str):
+        from src.vorming.human_annotation_source_v1 import poll_status
+        headers = {'Cache-Control': 'no-store'}
+        try:
+            actor = require(request)
+            if actor.get('_view_document') and actor['_view_document'] != document:
+                raise ConsoleError('reviewer_not_named_on_snapshot')
+            result = poll_status(console, actor=actor, snapshot_id=document)
+            if result['state'] == 'running':
+                result['message'] = preparation_message(result['phase'])
+        except ConsoleError as exc:
+            if exc.code == 'not_authenticated':
+                return JSONResponse({'error': 'not_authenticated'}, status_code=401, headers=headers)
+            if exc.code in {'researcher_role_required', 'reviewer_not_named_on_snapshot'}:
+                return JSONResponse({'error': 'access_denied'}, status_code=403, headers=headers)
+            raise
+        return JSONResponse(result, headers=headers)
+
     @app.get('/annotations', response_class=HTMLResponse)
     def editor(request: Request, document: str = ''):
         actor = require(request)
@@ -483,16 +513,19 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 return RedirectResponse('/annotations?'+urlencode({'document':document}), status_code=303)
             if progress:
                 running = progress['state'] == 'running'
-                phases = {'annotation_source_pending':'Wachten op beschikbare verwerkingsruimte.',
-                          'annotation_source_extract':'De bron wordt uitgelezen. Bij PDF controleren we ook de pagina-indeling en tabellen.',
-                          'annotation_source_check':'De brontekst en selectieposities worden gecontroleerd.'}
                 elapsed = progress['elapsed_seconds']
                 duration = str(elapsed//60)+' min '+str(elapsed%60)+' sec'
                 body = nav(actor,'selection')+'<section class="room"><h1>'+('Bron wordt voorbereid' if running else 'Bronvoorbereiding gestopt')+'</h1><h2>'+esc(envelope['title'])+'</h2>'
                 if running:
-                    body += '<p role="status">'+esc(phases.get(progress['phase'],'De bron wordt voorbereid.'))+'</p>'
-                    body += '<p>Verstreken: '+duration+'.</p><p>Bij een grote PDF kan dit enkele minuten duren. Je kunt deze pagina verlaten en later terugkomen; de voorbereiding loopt door.</p>'
-                    body += '<p>Deze pagina vernieuwt elke 5 seconden. Zodra de bron gereed is, verschijnt het annotatiedocument.</p><meta http-equiv="refresh" content="5">'
+                    page_url = '/annotations?' + urlencode({'document': document})
+                    url = '/annotations/source-status?' + urlencode({'document': document})
+                    body += (f'<p role="status" id="annotation-preparation" data-status-url="{esc(url)}"'
+                             f' data-elapsed="{elapsed}">' + esc(preparation_message(progress['phase'])) + '</p>'
+                             + '<p>Verstreken: <span id="preparation-elapsed">' + duration + '</span>.</p>'
+                             + '<p>Je kunt deze pagina verlaten. De voorbereiding loopt door.</p>'
+                             + '<p id="preparation-feedback" role="status"></p><p><a href="' + esc(page_url)
+                             + '">Ververs de status</a></p><noscript><meta http-equiv="refresh" content="5"></noscript>'
+                             + f'<script defer src="{esc(script_urls["source-status.js"])}"></script>')
                 else:
                     reason = progress.get('retry_reason') or progress.get('error_code')
                     message = {
