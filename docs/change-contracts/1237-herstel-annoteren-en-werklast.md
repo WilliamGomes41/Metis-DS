@@ -21,6 +21,50 @@ Een bestaande gemengde fixture gaf ook **3** in Kwaliteit, **1** bronafhandeltaa
 
 **De productiemelding afhandelen.** Zoek de bestaande `calculation_id`, eigenaar, definitieversie, filters en peiltijd van de gemelde 25 op binnen de huidige inzagerechten. Neem de bevroren invoer en pas dezelfde cohortselectie toe. Herleid de oude ledenlijst met de rekenregel van dát rapport. Vergelijk per bron met de operationele lijst op exact dezelfde werkrevisie, reviewbindingen en bronbewijzen. De controle moet optellen tot `nieuw = 25 − alleen in oud + alleen in nieuw`. Leg aantallen vast voor werkelijke bronafhandeling, KO-review, gekoppelde context, afgehandelde informatie, herstel en ontbrekend bewijs, met één verklarende hoofdreden per afwijkend lid. Houd latere wijzigingen apart. Gebruik uitsluitend geaggregeerde uitkomsten voor de tracker. Een ontbrekend rapport of ontbrekende onderbouwing krijgt een expliciete uitkomst ‘onbekend’. Een waarde nul vereist een volledige controle.
 
+Voor de controle op een bestaande installatie kan een bevoegde operator het meet-ID uitlezen uit de kwaliteits-API of de historische tabelweergave. Gebruik vervolgens het bestaande leespad voor dat specifieke rapport. Het laten berekenen van een nieuwe meting verschuift het peiltijdstip. De onderstaande vergelijking werkt in het bestaande applicatieproces met de ingelogde account en geeft uitsluitend aantallen en vaste domeincodes terug. Controleer de actuele toegang bij het ophalen en opnieuw vlak voor het resultaat wordt afgegeven.
+
+```python
+from collections import Counter
+from src.review.beslisboom_path_v1 import review_path_for_klasse
+from src.review.review_disposition_v1 import definitive_review_disposition
+from src.review.review_duty_v1 import authoritative_review_type, review_stage
+from src.settings.quality_metrics_v1 import select_cohort
+from src.vorming.source_containers_v1 import source_accountability
+
+def compare_frozen(record):
+    report = record["report"]
+    if report["definition_version"] != "quality-workprocess-v1.1.0":
+        raise ValueError("onbekende meetdefinitie")
+    old, work, reasons = set(), set(), Counter()
+    for doc in select_cohort(record["inputs"]["documents"], report["filters"]):
+        env, rows = doc["envelope"], doc["objects"]
+        if doc.get("fragments") is None or doc.get("bindings") is None:
+            raise ValueError("onvolledige bevroren invoer")
+        scope = dict(review_path=review_path_for_klasse(env.get("class", "richtlijn")),
+                     bindings=doc["bindings"], fragments=doc["fragments"])
+        projection = source_accountability(rows, **scope)
+        for obj in rows:
+            oid = obj["object_id"]
+            key = (env["snapshot_id"], oid)
+            action = projection[oid]["human_action"]
+            if action == "source_disposition":
+                work.add(key)
+            if obj.get("object_type") == "document" or authoritative_review_type(obj) in {"heading", "path"}:
+                continue
+            disposition = definitive_review_disposition(obj)
+            pending = (disposition["register_status"] == "selected_as_candidate"
+                       and disposition["review_status"] == "approved"
+                       and review_stage(obj, **scope) is not None)
+            if not disposition["final"] or pending:
+                old.add(key)
+                reasons[(projection[oid]["role"], projection[oid]["closure"], action)] += 1
+    if len(old) != report["open_passages"]:
+        raise ValueError("oude ledenlijst verklaart rapport niet")
+    return len(old), len(old & work), len(old - work), len(work - old), len(work), dict(reasons)
+```
+
+Haal het record op via `quality_view(state, quality_store(state), account, {}, requested_id=calculation_id)["record"]`. Dat leest het bewaarde rapport met de bestaande toegangscontrole. Controleer met `current_quality_scope` of alle brondocumenten van het bevroren record bij vrijgave nog zijn toegestaan. Het antwoord bevat achtereenvolgens het gerapporteerde aantal, de overlap, alleen in oud, alleen in nieuw, het juiste aantal voor die peiltijd en de uitsplitsing van de oude leden.
+
 **Opslag en historie.** Geef de gewijzigde maat een nieuwe definitieversie. Bewaar bestaande rapporten met hun tijdstip en oorspronkelijke betekenis. Begin een nieuwe trendreeks. Vergelijk twee metingen uitsluitend binnen een vergelijkbare zichtbare verzameling, of noem de gewijzigde samenstelling afzonderlijk. Trek actuele autorisatie ook door naar totalen, historie en doorklik. Bij ingetrokken toegang vervalt inzage in de betreffende bron en in totalen waaruit die bron is af te leiden. Leid bij verouderde detailgegevens naar de meting zoals vastgelegd of meld de nieuwere revisie uitdrukkelijk.
 
 ## Kwaliteit bij een groeiende bibliotheek
@@ -84,7 +128,7 @@ Lees de actuele bron- en objectbinding van de geselecteerde annotatie zonder de 
 4. **Kwaliteitssnelheid.** Herhaal de 1/27-proef, het lege cohort en de wijziging van één document op beide leesroutes. Voorgesteld gebruikscriterium bij een actuele meting is een doorklik naar een gevuld en bedienbaar overzicht binnen 1 s mediaan en 2 s p95 onder dezelfde representatieve omstandigheden. Het openen van een actueel overzicht en het openen van een oude rapportkop vragen geen volledige bronlezing. Verifieer naast tijd ook bron-ID’s, queryaantallen, DB-JSON en rapportomvang. Eis dat na één wijziging de juiste cijfers voor die bron zichtbaar worden en dat gewijzigde rechten onmiddellijk gelden.
 5. **Volgorde.** Reconcileer eerst de productie-25 en vervang de telregel met haar herleidbare werklijst. Herstel de twee terugwegen als één werkplek. Splits daarna de editor-, voorstel- en opslaglezingen en meet het effect per stap. De huidige en nieuwe afgeleide uitkomsten kunnen op dezelfde vastgelegde basis naast elkaar worden getoetst. Historische gegevens blijven aan hun eigen definitieversie gebonden. Een eventuele nieuwe bronindex is afgeleid en herbouwbaar. Schakel terug naar de bestaande lezer bij onjuiste ankers of bindingsverschillen. Sluit een werkpakket pas met het bewijs voor de eigen gebruikershandeling.
 
-De documentatie valt onder change class C en rewrite risk none. Het navigatie- en leeswerk binnen de bestaande schrijvers is voorzien als B. Een uitvoeringsslice die een duurzame identiteit, schrijver of publicatievoorwaarde verandert, vereist een eigen Class A-ontwerp. De productietelling, de browserduur op de gemelde klik en de voorgestelde bovengrenzen zijn nog niet in productie geaccepteerd. [Prestatieplan #1219](https://github.com/WilliamGomes41/Metis-DS/issues/1219) · [Bestaande eerste-openingproef](https://github.com/WilliamGomes41/Metis-DS/pull/1234) · [Bestaande overlapproef](https://github.com/WilliamGomes41/Metis-DS/pull/1236)
+Het ontwerp en de projectkoppeling in deze PR vallen onder change class C en rewrite risk none. Het navigatie- en leeswerk binnen de bestaande schrijvers is voorzien als B. Een uitvoeringsslice die een duurzame identiteit, schrijver of publicatievoorwaarde verandert, vereist een eigen Class A-ontwerp. De productietelling, de browserduur op de gemelde klik en de voorgestelde bovengrenzen zijn nog niet in productie geaccepteerd. [Prestatieplan #1219](https://github.com/WilliamGomes41/Metis-DS/issues/1219) · [Bestaande eerste-openingproef](https://github.com/WilliamGomes41/Metis-DS/pull/1234) · [Bestaande overlapproef](https://github.com/WilliamGomes41/Metis-DS/pull/1236)
 
 ### Reproduceer de drie tellingen met dezelfde programmatuur
 
