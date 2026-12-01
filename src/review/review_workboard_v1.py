@@ -605,6 +605,10 @@ def _workboard_page(console: OperationsConsole, *, account: dict[str, Any],
         summaries = summary_reader(account['account_id'], snapshot_id=snapshot_id or None, metadata_only=True)
         envelopes = [summary['envelope'] for summary in summaries.values()]
         items = []
+    elif snapshot_id and callable(summary_reader):
+        items = review_workboard_items(console, account=account,
+                                       summaries=summary_reader(account['account_id'], snapshot_id))
+        envelopes = [item['envelope'] for item in items]
     elif snapshot_id:
         item = review_work_item(console, account=account, envelope=console._envelope(snapshot_id))
         items = [item] if item else []
@@ -674,6 +678,7 @@ def _workboard_page(console: OperationsConsole, *, account: dict[str, Any],
         back_params = {key: value for key, value in (('q', q), ('page', page if page > 1 else 0), ('theme', theme)) if value}
         back = '/review' + ('?' + urlencode(back_params) if back_params else '')
         return _page(_nav(account, 'review') + '<section class="room review-room"><h1>Review</h1>'
+            + console_ui._task_links('review')
             + f'<p><a href="{_esc(back)}">Terug naar Mijn reviewwerk</a></p>' + body + '</section>',
             title='Review — Metis', stylesheets=('review-workboard.css',))
 
