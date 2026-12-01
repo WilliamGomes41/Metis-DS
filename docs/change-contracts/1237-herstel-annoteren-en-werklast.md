@@ -47,6 +47,17 @@ from src.review.review_duty_v1 import authoritative_review_type, review_stage
 from src.settings.quality_metrics_v1 import select_cohort
 from src.vorming.source_containers_v1 import source_accountability
 
+def summarize(old, work, facts):
+    def explain(members):
+        counts = Counter(facts[key] for key in members)
+        return [{"rol": role, "status": closure, "actie": action, "reden": reason, "aantal": number}
+                for (role, closure, action, reason), number in sorted(counts.items())]
+
+    only_old, only_work = old - work, work - old
+    return {"oud": len(old), "overlap": len(old & work), "alleen_oud": len(only_old),
+            "alleen_werklijst": len(only_work), "werklijst": len(work),
+            "redenen": {"alleen_oud": explain(only_old), "alleen_werklijst": explain(only_work)}}
+
 def compare_frozen(record, *, report_commit, evaluator_commit):
     report = record["report"]
     tested_commit = "38412f799fa381eb79e35090878638b77e7fa16c"
@@ -54,17 +65,26 @@ def compare_frozen(record, *, report_commit, evaluator_commit):
         report_commit == evaluator_commit == tested_commit
     ):
         raise ValueError("historische meetdefinitie of makersversie onbevestigd")
-    old, work, reason_by_member = set(), set(), {}
+    reported = {row["snapshot_id"]: row["open_passages"] for row in report["documents"]}
+    if len(reported) != len(report["documents"]) or sorted(reported) != sorted(report["scope"]):
+        raise ValueError("onduidelijke bronselectie in het bewaarde rapport")
+    all_old, all_work, reason_by_member, by_source = set(), set(), {}, {}
     for doc in select_cohort(record["inputs"]["documents"], report["filters"]):
         env, rows = doc["envelope"], doc["objects"]
+        sid = env["snapshot_id"]
+        if sid not in reported or sid in by_source:
+            raise ValueError(f"onverwachte of dubbele bron in de bevroren invoer: {sid}")
         if doc.get("fragments") is None or doc.get("bindings") is None:
             raise ValueError("onvolledige bevroren invoer")
         scope = dict(review_path=review_path_for_klasse(env.get("class", "richtlijn")),
                      bindings=doc["bindings"], fragments=doc["fragments"])
         projection = source_accountability(rows, **scope)
+        old, work = set(), set()
         for obj in rows:
             oid = obj["object_id"]
-            key = (env["snapshot_id"], oid)
+            key = (sid, oid)
+            if not oid or key in reason_by_member:
+                raise ValueError(f"ontbrekende of dubbele objectidentiteit in bron {sid}")
             fact = projection[oid]
             action = fact["human_action"]
             reason_by_member[key] = (fact["role"], fact["closure"], action, fact["reason"])
@@ -78,19 +98,19 @@ def compare_frozen(record, *, report_commit, evaluator_commit):
                        and review_stage(obj, **scope) is not None)
             if not disposition["final"] or pending:
                 old.add(key)
-    if len(old) != report["open_passages"]:
-        raise ValueError("oude ledenlijst verklaart rapport niet")
-    def explain(members):
-        counts = Counter(reason_by_member[key] for key in members)
-        return [{"rol": role, "status": closure, "actie": action, "reden": reason, "aantal": number}
-                for (role, closure, action, reason), number in sorted(counts.items())]
-
-    only_old, only_work = old - work, work - old
-    reasons = {"alleen_oud": explain(only_old), "alleen_werklijst": explain(only_work)}
-    return len(old), len(old & work), len(only_old), len(only_work), len(work), reasons
+        if len(old) != reported[sid]:
+            raise ValueError(f"bron {sid}: rapport {reported[sid]}, herleid {len(old)}")
+        by_source[sid] = summarize(old, work, reason_by_member)
+        all_old.update(old)
+        all_work.update(work)
+    if missing := sorted(reported.keys() - by_source.keys()):
+        raise ValueError(f"bronnen ontbreken in de bevroren invoer: {missing}")
+    if len(all_old) != report["open_passages"]:
+        raise ValueError("som van de bronregels wijkt af van het rapporttotaal")
+    return {"per_bron": by_source, "totaal": summarize(all_old, all_work, reason_by_member)}
 ```
 
-Haal het record op via `quality_view(state, quality_store(state), account, {}, requested_id=calculation_id)["record"]`. Controleer met `current_quality_scope` of alle brondocumenten bij afgifte nog zijn toegestaan. Het antwoord bevat het gerapporteerde aantal, de overlap, beide verschillen, het destijds af te handelen aantal en per verschil de redenverdeling. Bij 25 oude leden en één overlappende taak verklaart de uitsplitsing precies 24 verschillen. Ook bij dezelfde herstelactie houdt zij de oorzaken uit elkaar, zoals verouderde context en ontbrekende bronherkomst.
+Haal het record op via `quality_view(state, quality_store(state), account, {}, requested_id=calculation_id)["record"]`. Controleer met `current_quality_scope` of alle brondocumenten bij afgifte nog zijn toegestaan. De vergelijking controleert elke bewaarde bronregel, ook een bron met nul leden. Een afwijking vermeldt de bron en beide aantallen. De operator krijgt voor elke geverifieerde bron en voor het totaal de overlap, beide verschillen, het destijds af te handelen aantal en de redenverdeling. Bij 25 oude leden en één overlappende taak verklaart de uitsplitsing precies 24 verschillen. Alleen het totaal en de geaggregeerde redenen gaan naar het werkpakket.
 
 **Opslag en historie.** Geef de gewijzigde maat een nieuwe definitieversie. Bewaar bestaande rapporten met hun tijdstip en oorspronkelijke betekenis. Begin een nieuwe trendreeks. Vergelijk twee metingen uitsluitend binnen een vergelijkbare zichtbare verzameling, of noem de gewijzigde samenstelling afzonderlijk. Trek actuele autorisatie ook door naar totalen, historie en doorklik. Bij ingetrokken toegang vervalt inzage in de betreffende bron en in totalen waaruit die bron is af te leiden. Leid bij verouderde detailgegevens naar de meting zoals vastgelegd of meld de nieuwere revisie uitdrukkelijk.
 
