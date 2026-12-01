@@ -182,3 +182,11 @@ def test_trimmed_numeric_span_preserves_geometry_and_exact_raw_bounds(tmp_path, 
         for span in row["_pdf_spans"]:
             assert row["raw_text"][span["raw_start"]:span["raw_end"]] == span["text"]
             assert 0 <= span["raw_start"] < span["raw_end"] <= len(row["raw_text"])
+
+
+@pytest.mark.parametrize("text", ["De zin.", "Controleer 👩🏽‍⚕️ de café.", "é"])
+def test_plain_text_maps_to_one_exact_raw_interval(text):
+    assert text_view(text, []) == {
+        "version": "source-layout-v1", "text": text, "exclusions": [],
+        "mapping": [{"start": 0, "end": len(text), "raw_start": 0, "raw_end": len(text)}],
+    }
