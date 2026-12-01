@@ -144,8 +144,12 @@ def test_actual_authenticated_routes_report_owner_phases(review_client,events):
         assert response.status_code==200
         finished=[r for r in events if r['event']=='request_finished' and r['route']==route][-1]
         assert finished['phases'][phase]['calls']>=1
-        # Selected detail reads own one document; a list warmup is unnecessary.
-        assert finished['phases']['document_load']['calls']>=1
+        if route == '/source-selection':
+            assert finished['phases']['document_load']['calls'] >= 1
+        else:
+            # The direct card uses the scoped work projection without loading a full envelope.
+            assert finished['phases']['review_work_items']['calls'] == 1
+            assert 'document_load' not in finished['phases']
     assert before==json.dumps(console.snapshot_objects(sid),sort_keys=True)
     assert sid not in json.dumps(events)
 
