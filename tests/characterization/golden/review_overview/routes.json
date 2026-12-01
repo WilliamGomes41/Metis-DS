@@ -139,6 +139,12 @@
       ]
     ],
     [
+      "/annotations/source-status",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/annotations/structure",
       [
         "POST"
