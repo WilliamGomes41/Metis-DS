@@ -9,6 +9,10 @@ VERSION = "source-layout-v1"
 
 def text_view(raw: str, exclusions: list[dict]) -> dict:
     """Keep exact raw offsets; only supplied, verified layout spans are omitted."""
+    # Already-normalized prose has one contiguous interval in the original text.
+    if raw and exclusions == [] and "\u00ad" not in raw and raw == " ".join(raw.split()):
+        return {"version": VERSION, "text": raw, "exclusions": exclusions,
+                "mapping": [{"start": 0, "end": len(raw), "raw_start": 0, "raw_end": len(raw)}]}
     removed = set()
     for exclusion in exclusions:
         start, end = exclusion["raw_start"], exclusion["raw_end"]
