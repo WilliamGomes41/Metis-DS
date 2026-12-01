@@ -130,17 +130,29 @@ const tasks=require('./browser_annotation_tasks.cjs');
  await row('population').getByText(population,{exact:true}).waitFor();
  await page.getByRole('button',{name:'Uitleg bij Voor wie?',exact:true}).click();
  await page.locator('#annotation-help-population').getByText('Dit mag een deel van de uitspraak zijn.',{exact:false}).waitFor();
+ // Capture the real editor response before the final role is written. Deliver it once
+ // on reload to reproduce a navigation that overlapped the preceding save.
+ const previousPage=await page.evaluate(async()=>{
+  const response=await fetch(location.href,{cache:'no-store'});
+  if(!response.ok) throw Error('Could not capture annotation page');
+  return response.text();
+ });
+ const savedRoles=page.waitForResponse(response=>{
+  const request=response.request();
+  if(new URL(response.url()).pathname!=='/annotations/api' || request.method()!=='POST') return false;
+  const ranges=request.postDataJSON().selection.ranges;
+  return ranges.some(a=>a.role==='population' && a.quote===population) &&
+         ['scope','condition','exception'].every(role=>ranges.some(a=>a.role===role && a.quote===support));
+ });
  for(const role of ['scope','condition','exception']) {
   await tasks.addAs(page,block(support),support,role);
   await row(role).getByText(support,{exact:true}).waitFor();
  }
- await page.waitForFunction(async ({sid,population,support})=>{
-  const data=await (await fetch('/annotations/api?document='+sid)).json();
-  const ranges=data.entries.find(entry=>entry.annotation_id===new URL(location.href).searchParams.get('annotation'))?.ranges;
-  return ranges?.some(a=>a.role==='population' && a.quote===population) &&
-         ['scope','condition','exception'].every(role=>ranges.some(a=>a.role===role && a.quote===support));
- },{sid,population,support});
- await page.reload();await page.locator('#annotation-editor-inputs:enabled').waitFor();
+ assert.equal((await savedRoles).status(),200);
+ await page.route(page.url(),route=>route.fulfill({contentType:'text/html',body:previousPage}),{times:1});
+ await page.reload();
+ await page.locator('#annotation-editor-inputs:enabled').waitFor();
+ await row('exception').getByText(support,{exact:true}).waitFor();
  await row('population').getByText(population,{exact:true}).waitFor();
  for(const [role,text] of [['population',population],...['scope','condition','exception'].map(role=>[role,support])]) {
   await minus(role,text).click();
