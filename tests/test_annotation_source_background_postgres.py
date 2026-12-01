@@ -229,6 +229,22 @@ c.execute_source_selection(actor_id=p['actor'],snapshot_id=p['sid'],attempt=p['a
     assert source.progress(resumed, actor_id=actor['account_id'], snapshot_id=sid)['state'] == 'succeeded'
 
 
+def test_open_session_loses_access_to_prepared_source_after_role_change(production_console, tmp_path):
+    from src.vorming import human_annotation_v1 as annotation
+    console, actor, reviewer, sid = received(production_console, tmp_path)
+    annotation.prepare(console, actor_id=actor['account_id'], snapshot_id=sid,
+                       expected_revision=console.objects_revision(sid))
+    params = {'document': sid}
+    with TestClient(application_for(console)) as client:
+        client.post('/login', data={'username': 'source-observer', 'password': 'fixture-only'})
+        assert client.get('/annotations/source-status', params=params).json() == {'state': 'ready'}
+        assert client.get('/annotations', params=params).status_code == 200
+        console.workflow_identity_store.update_roles(reviewer['account_id'], ['publisher'])
+        status = client.get('/annotations/source-status', params=params)
+        assert status.status_code == 403 and status.json() == {'error': 'access_denied'}
+        assert client.get('/annotations', params=params).status_code == 403
+
+
 def test_role_revoked_during_extraction_cannot_pin_source(production_console, tmp_path, monkeypatch):
     import pytest
     from src.operations_console_v1 import ConsoleError

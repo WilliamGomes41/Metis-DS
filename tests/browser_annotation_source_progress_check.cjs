@@ -66,6 +66,10 @@ const assert = require('node:assert/strict');
     assert.equal((await poll.json()).state, 'running');
     assert.equal(progressNavigations.length, navigationCount);
     assert.equal(await page.locator('meta[http-equiv=refresh]').count(),0);
+    // Lose one status request, then let the ordinary retry discover the finished source.
+    await page.route('**/annotations/source-status?*', route => route.abort('internetdisconnected'), {times:1});
+    await page.getByText('De status is tijdelijk niet beschikbaar. Metis probeert het opnieuw.', {exact:true}).waitFor();
+    assert.equal(progressNavigations.length, navigationCount);
     await context.request.post(base+'/browser-release');
     await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click({timeout:15000});
     await page.locator('[data-source-block]').first().waitFor({timeout:15000});
