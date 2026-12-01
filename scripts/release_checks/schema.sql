@@ -1,4 +1,4 @@
--- Metis schema 001-047. Read-only catalog comparison; no application rows.
+-- Metis schema 001-048. Read-only catalog comparison; no application rows.
 \set ON_ERROR_STOP on
 \pset pager off
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -897,6 +897,8 @@ WITH rel AS (
 ('036','index/workflow/annotation_build_attempt_command','3e5a9f8feff714406d6ab0b218af16e5'),
 ('036','index/workflow/annotation_build_commands_pkey','b7a53c4b468de8d53ed248c1b4ce516a'),
 ('034','index/workflow/annotation_commands_pkey','0a60ec7f8a860fc7296765df1413b979'),
+('048','index/workflow/annotation_editor_object_lookup','3915b262edfa98da4494c796b5b36e11'),
+('048','index/workflow/annotation_editor_range_lookup','0f854cac5cabbf68733c258e37b95eb6'),
 ('034','index/workflow/annotation_heads_pkey','fddc6441ed6f4119e6021573774aafab'),
 ('045','index/workflow/annotation_round_events_pkey','43520aaa04af47947cd8fb66dec885e2'),
 ('036','index/workflow/annotation_seals_pkey','27a4ac9f33b8b1f99275c0b4eb33dc8c'),
@@ -1262,7 +1264,8 @@ WITH rel AS (
 ('044','annotation_section_coverage'),
 ('045','annotation_document_check'),
 ('046','decision_tree_annotation_seals'),
-('047','document_input_human_formation_pin')),
+('047','document_input_human_formation_pin'),
+('048','annotation_editor_lookup')),
  diff AS (
   SELECT e.n, e.k, a.digest IS DISTINCT FROM e.h AS differs
   FROM expected e LEFT JOIN actual a USING(k)
