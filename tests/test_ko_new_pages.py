@@ -251,8 +251,8 @@ def test_other_review_destinations_keep_document_status_prefetch(tmp_path, produ
     original = console.list_document_lifecycle_statuses
     calls = []
 
-    def document_statuses():
-        result = original()
+    def document_statuses(snapshot_ids=None, **options):
+        result = original(snapshot_ids, **options)
         calls.append(result)
         return result
 

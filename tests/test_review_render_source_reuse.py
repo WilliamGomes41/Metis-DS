@@ -74,10 +74,15 @@ def review_client(tmp_path, request, monkeypatch, *, production_app, production_
             con.execute('TRUNCATE workflow.source_read_roots CASCADE')
     # PostgreSQL supplies this light list projection. Keep its storage I/O out
     # of this source-rendering regression; retain the actual middleware/routes.
-    console.list_document_lifecycle_statuses = lambda: {sid: {
-        "workflow_status": "in_review", "release_status": "none", "serving_status": "inactive",
-        "presentation_status": "in_review",
-    }}
+    def document_statuses(snapshot_ids=None, *, card_inputs=None):
+        if snapshot_ids is not None and sid not in snapshot_ids:
+            return {}
+        return {sid: {
+            "workflow_status": "in_review", "release_status": "none", "serving_status": "inactive",
+            "presentation_status": "in_review",
+        }}
+
+    console.list_document_lifecycle_statuses = document_statuses
     app = production_app(console)
     with TestClient(app, base_url="https://testserver") as client:
         response = client.post("/login", data={"username": "reviewer", "password": "fixture-only"},

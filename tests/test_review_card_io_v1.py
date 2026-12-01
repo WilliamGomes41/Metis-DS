@@ -113,3 +113,41 @@ def test_native_pagination_bounds_fact_rows_as_assigned_documents_grow(tmp_path,
             assert len(visible_last)==1
             facts=[row for row in measurements if 'FROM workflow.review_object_facts WHERE' in row[0]]
             assert len(facts)==1 and set(facts[0][1][0])==set(visible_last) and facts[0][2]==3
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'compact'])
+def test_direct_document_only_reads_its_card(tmp_path, production_console, production_app, monkeypatch, mode):
+    from tests.test_insight_v1 import _login
+    console, users, sid, _ = _system(tmp_path, production_console=lambda **options: production_console(
+        environment={'CONSOLE_REVIEW_CARD_READS': mode}, **options))
+    other = console.ingest(actor_id=users['researcher']['account_id'], filename='other.html', data=HTML,
+        content_type='text/html', ingest_kind='new', title='Another assigned document', version='1.0',
+        date='2026-09-25', class_='richtlijn', family='test', live_url=None,
+        named_reviewers=[users['reviewer_a']['account_id'], users['reviewer_b']['account_id']])['snapshot_id']
+    if mode == 'compact':
+        prepare_review_cards(console.workflow_document_store, sid)
+    client = _login(console, users['reviewer_a']['username'], production_app=production_app)
+    statuses = console.list_document_lifecycle_statuses
+    summaries = console.review_workboard_summaries
+    def scoped_statuses(snapshot_ids=None, **options):
+        assert snapshot_ids == [sid]
+        return statuses(snapshot_ids, **options)
+    def scoped_summaries(account_id, snapshot_id=None, **options):
+        assert snapshot_id == sid
+        return summaries(account_id, snapshot_id, **options)
+    with monkeypatch.context() as patch:
+        patch.setattr(console, 'list_document_lifecycle_statuses', scoped_statuses)
+        patch.setattr(console, 'review_workboard_summaries', scoped_summaries)
+        if mode == 'compact':
+            monitor_reads(patch)
+            patch.setattr(console, '_verified_source_bytes', lambda *a, **k: pytest.fail('Original source read'))
+        response = client.get('/review', params={'document':sid, 'q':'andere zoekterm', 'page':2})
+    assert response.status_code == 200
+    assert re.findall(r'data-workboard-document="([^"]+)"', response.text) == [sid]
+    assert 'data-personal-open>1<' in response.text and other not in response.text
+    assert 'Terug naar Mijn reviewwerk' in response.text
+    assert 'q=andere+zoekterm' in response.text
+    outsider = _login(console, users['researcher']['username'], production_app=production_app)
+    redirect = outsider.get('/review', params={'document':sid}, follow_redirects=False)
+    assert redirect.status_code == 303 and redirect.headers['location'] == '/review/trajectory?document=' + sid
+    assert client.get('/review?document=missing-review-card').status_code == 400
