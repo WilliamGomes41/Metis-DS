@@ -65,8 +65,9 @@ def compare_frozen(record, *, report_commit, evaluator_commit):
         for obj in rows:
             oid = obj["object_id"]
             key = (env["snapshot_id"], oid)
-            action = projection[oid]["human_action"]
-            reason_by_member[key] = (projection[oid]["role"], projection[oid]["closure"], action)
+            fact = projection[oid]
+            action = fact["human_action"]
+            reason_by_member[key] = (fact["role"], fact["closure"], action, fact["reason"])
             if action == "source_disposition":
                 work.add(key)
             if obj.get("object_type") == "document" or authoritative_review_type(obj) in {"heading", "path"}:
@@ -79,13 +80,17 @@ def compare_frozen(record, *, report_commit, evaluator_commit):
                 old.add(key)
     if len(old) != report["open_passages"]:
         raise ValueError("oude ledenlijst verklaart rapport niet")
+    def explain(members):
+        counts = Counter(reason_by_member[key] for key in members)
+        return [{"rol": role, "status": closure, "actie": action, "reden": reason, "aantal": number}
+                for (role, closure, action, reason), number in sorted(counts.items())]
+
     only_old, only_work = old - work, work - old
-    reasons = {name: dict(Counter(reason_by_member[key] for key in members))
-               for name, members in (("alleen_oud", only_old), ("alleen_werklijst", only_work))}
+    reasons = {"alleen_oud": explain(only_old), "alleen_werklijst": explain(only_work)}
     return len(old), len(old & work), len(only_old), len(only_work), len(work), reasons
 ```
 
-Haal het record op via `quality_view(state, quality_store(state), account, {}, requested_id=calculation_id)["record"]`. Controleer met `current_quality_scope` of alle brondocumenten bij afgifte nog zijn toegestaan. Het antwoord bevat het gerapporteerde aantal, de overlap, beide verschillen, het destijds af te handelen aantal en per verschil de redenverdeling. Bij 25 oude leden en één overlappende taak verklaart de uitsplitsing precies 24 verschillen.
+Haal het record op via `quality_view(state, quality_store(state), account, {}, requested_id=calculation_id)["record"]`. Controleer met `current_quality_scope` of alle brondocumenten bij afgifte nog zijn toegestaan. Het antwoord bevat het gerapporteerde aantal, de overlap, beide verschillen, het destijds af te handelen aantal en per verschil de redenverdeling. Bij 25 oude leden en één overlappende taak verklaart de uitsplitsing precies 24 verschillen. Ook bij dezelfde herstelactie houdt zij de oorzaken uit elkaar, zoals verouderde context en ontbrekende bronherkomst.
 
 **Opslag en historie.** Geef de gewijzigde maat een nieuwe definitieversie. Bewaar bestaande rapporten met hun tijdstip en oorspronkelijke betekenis. Begin een nieuwe trendreeks. Vergelijk twee metingen uitsluitend binnen een vergelijkbare zichtbare verzameling, of noem de gewijzigde samenstelling afzonderlijk. Trek actuele autorisatie ook door naar totalen, historie en doorklik. Bij ingetrokken toegang vervalt inzage in de betreffende bron en in totalen waaruit die bron is af te leiden. Leid bij verouderde detailgegevens naar de meting zoals vastgelegd of meld de nieuwere revisie uitdrukkelijk.
 
