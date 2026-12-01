@@ -55,6 +55,24 @@ html[data-theme="dark"] .tm { --surface-1:#172232; --plane:#101a27; --ink:#f0f4f
   .tm #tm-q { min-width:0; width:100%; }
   .tm #tm-window { max-width:100%; flex-wrap:wrap; }
 }
+.tm .q-overview { margin-bottom:14px; }
+.tm .q-trend-card { background:#10273a; --ink:#fff; --ink-2:#c5dce1; --muted:#c5dce1; --grid:#365364; --axis:#8299a7; --series-1:#7ee1e6; --surface-1:#10273a; color:var(--ink); }
+.tm .q-trend-card h2 { color:inherit; }
+.tm .q-total { display:block; font-size:clamp(34px,4vw,48px); line-height:1.15; margin:12px 0 4px; font-variant-numeric:tabular-nums; }
+.tm .q-ranking { list-style:none; padding:0; margin:12px 0; }
+.tm .q-ranking li { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:4px 12px; margin-bottom:12px; }
+.tm .q-ranking a { overflow-wrap:anywhere; }
+.tm .q-ranking .tree-track { grid-column:1 / -1; height:6px; overflow:hidden; }
+.tm .q-ranking .tree-exc { background:var(--paars); }
+.tm #q-body .tree-row { grid-template-columns:minmax(150px,36%) 1fr 150px; }
+.tm #q-kpis { grid-template-columns:repeat(4,minmax(0,1fr)); }
+@media (max-width:1000px) { .tm #q-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:600px) {
+  .tm #q-form { position:static; }
+  .tm #q-body .tree-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  .tm #q-body .tree-row .tree-track { grid-row:2; grid-column:1 / -1; }
+  .tm #q-repairs { overflow:auto; }
+}
 .tm .tm-cardhead { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
 .tm .tm-kpis { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:14px; margin-bottom:14px; }
 @media (max-width: 1000px) { .tm .tm-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
@@ -225,14 +243,21 @@ _BODY = r"""
     </form>
     <p class="tm-sub" id="q-status" role="status">Nog niet geladen.</p>
     <div id="q-body">
+      <div class="tm-grid q-overview">
+        <section class="tm-card half q-trend-card"><h2>Hoeveel passages staan open?</h2>
+          <strong id="q-total" class="q-total"></strong><p id="q-change" class="tm-sub"></p>
+          <div class="tm-chart" id="q-trend"></div></section>
+        <section class="tm-card half"><h2>Waar ligt het open werk?</h2>
+          <p class="tm-sub">Bronnen met de meeste open passages in deze meting. Kies een bron voor de documentdiagnose.</p>
+          <div id="q-ranking"></div><a href="#q-sources">Alle bronnen in het cohort</a></section>
+      </div>
       <div class="tm-kpis" id="q-kpis"></div>
       <div class="tm-grid">
         <div class="tm-card half"><h2>Hoe vaak is een voorstel direct bruikbaar?</h2><p class="tm-sub">Eerste inhoudelijke besluiten per route; onvolledig meetbaar is gemarkeerd, nooit als succes geteld</p><div id="q-direct"></div></div>
         <div class="tm-card half"><h2>Herstel, correcties en afwijzingen</h2><p class="tm-sub">Aantallen per route van het voorstel</p>
           <div class="tm-legend"><span><i class="box" style="background:var(--series-1)"></i>Herstelverzoeken</span><span><i class="box" style="background:var(--series-2)"></i>Correcties</span><span><i class="box" style="background:var(--series-3)"></i>Afwijzingen</span></div>
           <div id="q-repairs"></div></div>
-        <div class="tm-card"><h2>Waar blijft werk liggen?</h2><p class="tm-sub">Open passages per bron, met leeftijd van de onafgeronde bron. Klik voor de documentdiagnose of de verzoeken op dit document.</p><div class="tm-scroll" id="q-open"></div></div>
-        <div class="tm-card half"><h2>Open werk over tijd</h2><p class="tm-sub">Open passages per bewaarde meting (rapporthistorie)</p><div class="tm-chart" id="q-trend"></div></div>
+        <div class="tm-card"><h2 id="q-sources" tabindex="-1">Waar blijft werk liggen?</h2><p class="tm-sub">Open passages per bron, met leeftijd van de onafgeronde bron. Klik voor de documentdiagnose of de verzoeken op dit document.</p><div class="tm-scroll" id="q-open"></div></div>
         <div class="tm-card half"><h2>Wat wordt er aangepast?</h2><p class="tm-sub">Gewijzigde inhoud bij besluiten en correcties</p><div id="q-fields"></div></div>
         <div class="tm-card half"><h2>Verwerkingsruns</h2><p class="tm-sub">Uitkomst van de verwerkingsruns in het cohort</p><div id="q-runs"></div></div>
         <div class="tm-card half"><h2>Meetdefinities en beperkingen</h2><div id="q-defs" class="help"></div></div>
@@ -736,7 +761,7 @@ async function loadQuality(qs) {
 function hbars(box, rows, opts = {}) {
   if (!rows.length) { box.replaceChildren(el('p', { class: 'tm-empty', text: opts.empty || 'Geen gegevens.' })); return; }
   const max = Math.max(1, ...rows.map((r) => r.value || 0));
-  box.replaceChildren(...rows.map((r) => el('div', { class: 'tree-row', style: 'grid-template-columns:minmax(150px,36%) 1fr 150px', tabindex: 0,
+  box.replaceChildren(...rows.map((r) => el('div', { class: 'tree-row', tabindex: 0,
     onpointermove: (e) => showTip(e, r.label, r.tip || [[r.text, '', opts.color || 'var(--series-1)']]), onpointerleave: hideTip },
     el('span', { class: 'tree-name', style: 'font-family:inherit', text: r.label }),
     el('div', { class: 'tree-track', style: 'background:transparent' }, r.unmeasured ? el('div', { class: 'tree-exc hatch', style: 'width:100%;background-color:transparent' })
@@ -752,7 +777,6 @@ function renderQuality(d) {
   const days = (s) => s === null || s === undefined ? '—' : (s / 86400).toLocaleString('nl-NL', { maximumFractionDigits: 1 }) + ' dagen';
   const tiles = [
     ['Bronnen in cohort', nf.format(d.cohort_size), 'jouw bronnen als uploader of reviewer'],
-    ['Open passages', nf.format(d.open_passages), 'onafgehandeld, momentopname'],
     ['Oudste onafgeronde bron', d.oldest_unfinished_source_days === null ? '—' : days(d.oldest_unfinished_source_days * 86400), 'leeftijd van de bron, niet van de taak'],
     ['Ingest tot publicatie (mediaan)', days(pub.median), `${pub.samples || 0} waarnemingen · p90 ${days(pub.p90)}`],
     ['Beslisinteracties', nf.format(d.burden.review_interactions || 0), `${nf.format(d.burden.object_decisions || 0)} objectbesluiten`],
@@ -771,6 +795,14 @@ function renderQuality(d) {
         el('span', { class: 'bar', style: `width:${Math.max(2, (row[key] || 0) / maxRepair * 60)}px;background:${color}` }), nf.format(row[key] || 0)))))))));
   const docs = [...(d.documents || [])].sort((a, b) => (b.open_passages || 0) - (a.open_passages || 0) || (b.source_age_days || 0) - (a.source_age_days || 0));
   const maxOpen = Math.max(1, ...docs.map((x) => x.open_passages || 0));
+  const leaders = docs.filter((doc) => doc.open_passages > 0).slice(0, 5);
+  $('#q-ranking').replaceChildren(leaders.length ? el('ol', { class: 'q-ranking', 'aria-label': 'Maximaal vijf bronnen, op aantal open passages' },
+    leaders.map((doc) => el('li', {},
+      el('a', { href: '/inzicht/document?document=' + encodeURIComponent(doc.snapshot_id), text: doc.title || doc.snapshot_id }),
+      el('strong', { text: nf.format(doc.open_passages) }),
+      el('div', { class: 'tree-track', 'aria-hidden': 'true' },
+        el('div', { class: 'tree-exc', style: `width:${100 * doc.open_passages / maxOpen}%` })))))
+    : el('p', { class: 'tm-empty', text: docs.length ? 'Geen open passages bij deze bronnen.' : 'Geen bronnen in dit cohort.' }));
   $('#q-open').replaceChildren(docs.length ? el('table', {}, el('thead', {}, el('tr', {}, ['Bron', 'Route', 'Open passages', 'Leeftijd', 'Blokkade', ''].map((h, i) => el('th', { class: i === 2 || i === 3 ? 'num' : '', text: h })))),
     el('tbody', {}, docs.map((x) => el('tr', {}, el('td', { text: x.title }), el('td', { text: ROUTE_NL[x.route] || x.route || '—' }),
       el('td', { class: 'num' }, el('div', { class: 'barcell', style: 'justify-content:flex-end' }, el('span', { class: 'bar', style: `width:${Math.max(2, (x.open_passages || 0) / maxOpen * 90)}px` }), nf.format(x.open_passages || 0))),
@@ -779,7 +811,18 @@ function renderQuality(d) {
       el('td', {}, el('a', { href: '/inzicht/document?document=' + encodeURIComponent(x.snapshot_id) }, 'Diagnose'), ' · ',
         el('button', { type: 'button', class: 'linkbtn', onclick: () => openSystem(x.doc_ref) }, 'Verzoeken'))))))
     : el('p', { class: 'tm-empty', text: 'Geen bronnen in dit cohort.' }));
-  qualityTrend($('#q-trend'), d.trend || []);
+  const trend = (d.trend || []).filter((point) => Number.isFinite(point.open_passages) && Date.parse(point.as_of) <= Date.parse(d.as_of));
+  const previous = trend.filter((point) => Date.parse(point.as_of) < Date.parse(d.as_of)).at(-1);
+  $('#q-total').textContent = nf.format(d.open_passages);
+  let change = 'Open passages bij deze meting.';
+  if (previous) {
+    const delta = d.open_passages - previous.open_passages;
+    const when = new Date(previous.as_of).toLocaleString('nl-NL');
+    change = delta === 0 ? `Evenveel als bij de meting van ${when}.`
+      : `${nf.format(Math.abs(delta))} ${delta > 0 ? 'meer' : 'minder'} dan bij de meting van ${when}.`;
+  }
+  $('#q-change').textContent = change;
+  qualityTrend($('#q-trend'), trend);
   const fields = Object.entries(d.changed_fields || {}).sort((a, b) => b[1] - a[1]);
   hbars($('#q-fields'), fields.map(([k, v]) => ({ label: FIELD_NL[k] || k, value: v, text: nf.format(v) })), { empty: 'Geen vastgelegde inhoudswijzigingen.' });
   const runs = Object.entries(d.processing_runs || {}).sort((a, b) => b[1] - a[1]);
