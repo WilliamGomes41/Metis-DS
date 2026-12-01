@@ -7,6 +7,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 import pytest
@@ -195,6 +196,32 @@ def test_ready_annotation_across_042_uses_original_review_and_build_boundaries(
         if essential == 'withdrawal':
             assert 'Teruggenomen verband: Voorwaarde — Alleen bij klachten.' in page.text
             assert 'Controle &lt;eerder&gt; vastgelegd.' in page.text
+        if essential:
+            from html.parser import HTMLParser
+
+            class Links(HTMLParser):
+                def handle_starttag(self, tag, attrs):
+                    link = dict(attrs)
+                    if tag == 'a' and link.get('id') == 'annotation-close-card':
+                        self.close_href = link['href']
+
+            params = {'document': sid, 'annotation': request['annotation_id']}
+            origin = '/annotations?' + urlencode({'document': sid, 'view': 'source'}) + '#saved-' + params['annotation']
+            for supplied in (origin, 'https://other.invalid/private', '/annotations?document=other'):
+                card = client.get('/annotations', params={**params, 'back': supplied})
+                assert card.status_code == 200 and 'Sluit kaart' in card.text
+                assert 'id="annotation-editor-inputs"' not in card.text
+                links = Links()
+                links.feed(card.text)
+                if supplied == origin:
+                    assert links.close_href == origin
+                else:
+                    core = next(r for r in request['selection']['ranges'] if r['role'] == 'core')
+                    target = urlsplit(links.close_href)
+                    assert target.path == '/annotations' and not target.netloc
+                    assert parse_qs(target.query) == {'document': [sid], 'view': ['source'],
+                            'block': [core['block_id']], 'start': [str(core['start'])], 'end': [str(core['end'])]}
+                    assert target.fragment == core['block_id']
         updated = dict(request, command_id=str(uuid4()), expected_revision=1, expected_generation=1)
         response = client.post('/annotations/api', json=updated)
         if essential:

@@ -10,6 +10,23 @@ Op een voorbereide bron opent **Annoteren** de inhoudsopgave en een venster rond
 
 ## Welke gegevens de werkplek leest
 
+```mermaid
+flowchart LR
+    Bron[Bronversie] --> Voorbereiding[Bron voorbereiden]
+    Voorbereiding --> Index[Inhoudsopgave en geverifieerde tekstblokken]
+    Index --> Editor[Annoteren op de gekozen passage]
+    Editor -->|Uitspraak met kern opslaan| Uitspraak[Annotatierevisie]
+    Editor --> Controle[Documentcontrole]
+    Controle -->|Terug naar dezelfde passage| Editor
+    Controle -->|Bevestigd| Bouw[Bouwen]
+    Uitspraak --> Bouw
+    Bouw --> KO[KO met vaste objectidentiteit]
+    KO --> Review --> Publicatie[Actief release-item]
+    Uitspraak --> Meting[Kwaliteit en werkproces]
+    KO --> Meting
+    Publicatie --> Meting
+```
+
 | Gegeven | Schrijver en geldigheid | Lezen en herstel |
 | --- | --- | --- |
 | Bronvenster | De bronvoorbereider bindt de bestaande extractie, reconstructieversie, bronidentiteit en normalisatie aan geverifieerde blokken. | Gedeelde PostgreSQL-records leveren het gekozen venster en de extra ankers van één kaart. Bij een oudere gepinde bron vult de eerste lezer de afgeleide records vanuit die extractie aan. Herstart hergebruikt de voltooide projectie. |
@@ -26,6 +43,8 @@ Migratie `048_annotation_editor_lookup.sql` voegt twee partiële PostgreSQL-inde
 
 ## Bewijsgrenzen
 
-De browserproef meet de klik op de daadwerkelijke link tot aantoonbare tekstselectie met werkende rolkeuze. In gebruik registreert de editor twee tijden bij de eerste succesvolle opslag na zo’n klik. `selectable_ms` meet wanneer de bediening gereed is. `first_selection_ms` omvat ook de tijd die de gebruiker neemt om de passage aan te wijzen. De waarneming reist met een bestaand opslagverzoek en bevat een ondoorzichtige steekproef-ID. Opnieuw ontvangen van hetzelfde verzoek kan worden ontdubbeld op die ID. Hiervoor worden geen brontekst of documentnamen geëxporteerd.
+De browserproef meet de klik op de daadwerkelijke link tot aantoonbare tekstselectie met werkende rolkeuze. In gebruik registreert de editor twee tijden bij de eerste succesvolle opslag na zo’n klik. `selectable_ms` meet wanneer de bediening gereed is. `first_selection_ms` omvat ook de tijd die de gebruiker neemt om de passage aan te wijzen. De waarneming onderscheidt een verse bron, een lopende voorbereiding en een voorbereide bron. Bij een verse bron telt de tijd voor het bevestigen van de inhoudsopgave mee. De waarneming reist met een bestaand opslagverzoek en bevat een ondoorzichtige steekproef-ID. Opnieuw ontvangen van hetzelfde verzoek kan worden ontdubbeld op die ID. Hiervoor worden geen brontekst of documentnamen geëxporteerd. Een gebruiker die alleen leest of de kaart ongewijzigd sluit, levert geen opslagwaarneming op.
 
-Lokale tijden en productieacceptatie hebben een eigen meetbasis. Een productieverzoek van 5,69 seconde voor Review rechtvaardigt de gerichte detailproef. Het bekende Publicatieverzoek van 0,42 seconde betrof het overzicht. Daaruit is de wachttijd van publiceren of intrekken niet af te leiden.
+Bij tien nieuwe versies van dezelfde synthetische PDF van twintig pagina’s duurde het vanaf het vastleggen van de bron tot de zichtbare inhoudsopgave mediaan 830 ms (447–909 ms). Vanaf de eerste klik duurde het mediaan 1,86 s tot de inhoudsopgave en 2,46 s tot de na bevestiging bedienbare editor. Chromium selecteerde daarna bij alle dertig heropeningen tekst. Die heropeningen veroorzaakten nul extracties of nieuwe voorbereidingsopdrachten. Deze lokale proef gebruikte de PDF-lezing met PyMuPDF en Docling uitgeschakeld. [Alle PDF-waarnemingen](../../evidence/annotation-opening-1239/verse-pdf.csv)
+
+Bij Review lezen de eerste en tweede inhoudelijke beoordeling op de synthetische dossierhistorie elk 232.648 bytes PostgreSQL-JSON per verzoek, tegen 901.577 op 1.1.645. De tijdsverschillen waren gevoelig voor de meetopstelling. Het bekende productieverzoek van 0,42 seconde voor Publicatie betrof het overzicht. De duur van publiceren of intrekken op productie is nog onbekend. [Review- en publicatiemetingen](../../evidence/annotation-opening-1239/review-publicatie.md)

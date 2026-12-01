@@ -51,7 +51,7 @@ def build_is_current(entries, bindings) -> bool:
                for entry in entries if entry.get('status') != 'withdrawn')
 
 
-def annotation_route(*, checking: bool, second_review: bool, finalized: str = '') -> str:
+def annotation_route(*, checking: bool, second_review: bool, finalized: str = '', round_open: bool = False) -> str:
     """The annotation card and the document check. ``finalized`` is the build state after closing, if any."""
     if finalized == 'running':
         return route_html('build', 'Hierna: Metis bouwt de kennisobjecten. Daarna gaan ze naar de review.',
@@ -61,8 +61,9 @@ def annotation_route(*, checking: bool, second_review: bool, finalized: str = ''
     if checking:
         return route_html('check', 'Gebruik ‘Afronden en bouwen’ zodra de documentcontrole gereed is.',
                           second_review=second_review)
-    return route_html('annotate', 'Kies ‘Ik ben klaar met dit document’ om de documentcontrole te openen.',
-                      second_review=second_review)
+    next_step = ('Open Documentcontrole om de bestaande controle te hervatten.' if round_open else
+                 'Kies ‘Ik ben klaar met dit document’ om de documentcontrole te openen.')
+    return route_html('annotate', next_step, second_review=second_review)
 
 
 def review_route(state: str | None, *, stage_second: bool, required_second: bool, rebuilding: str = '',

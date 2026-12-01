@@ -34,6 +34,12 @@ def sections(definition, blocks):
     return outline, by_block
 
 
+def section_progress(basis, section, core_ranges, receipt):
+    fingerprint = stable_hash([basis, section['block_id'], sorted(core_ranges)])
+    status = ('checked' if receipt['fingerprint'] == fingerprint else 'stale') if receipt else 'open'
+    return {**section, 'fingerprint': fingerprint, 'status': status}
+
+
 def project(definition, blocks, heads, recorded):
     outline, by_block = sections(definition, blocks)
     recorded = recorded or {'scope': 'selection', 'confirmations': {}}
@@ -53,10 +59,7 @@ def project(definition, blocks, heads, recorded):
     result = []
     for row in outline:
         key = row['block_id']
-        fingerprint = stable_hash([basis, key, sorted(fingerprints[key])])
-        receipt = confirmed.get(key)
-        status = ('checked' if receipt['fingerprint'] == fingerprint else 'stale') if receipt else 'open'
-        result.append({**row, 'fingerprint': fingerprint, 'status': status})
+        result.append(section_progress(basis, row, fingerprints[key], confirmed.get(key)))
     return {'basis': basis, 'scope': recorded['scope'], 'sections': result}
 
 

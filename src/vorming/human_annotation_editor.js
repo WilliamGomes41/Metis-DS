@@ -7,18 +7,37 @@ import {bindRange} from '/annotations/binding.mjs';
   'use strict';
   const state = JSON.parse(document.getElementById('annotation-data').textContent);
   const el = id => document.getElementById('annotation-' + id);
+  // Record only a click on the corresponding document in this tab. The first
+  // confirmed save carries the sample, so opening and closing need no telemetry POST.
+  let clickTime = null, opening = null, readyMs = null, firstSelectionMs = null, timingSent = false;
+  try {
+    const savedClick = sessionStorage.getItem('metis-annotation-click');
+    sessionStorage.removeItem('metis-annotation-click');
+    const click = savedClick && JSON.parse(savedClick);
+    const age = click ? performance.timeOrigin - click.time : -1;
+    if (click && ['prepared','preparing','fresh'].includes(click.opening) && click.path === location.pathname + location.search && Number.isFinite(age) && age >= -5 && age < 600000) {
+      clickTime = click.time;
+      opening = click.opening;
+    }
+  } catch (_) { /* An unavailable clock or session store does not affect the editor. */ }
+  const elapsedFromClick = () => Math.max(0, Math.round(performance.timeOrigin + performance.now() - clickTime));
+
+  const sourceElements = new Map([...document.querySelectorAll('[data-source-block]')].map(node => [node.dataset.sourceBlock,node]));
+  const sourceText = new Map((state.anchor_blocks || []).map(block => [block.block_id,block.text]));
+  for (const [id,node] of sourceElements) sourceText.set(id,node.textContent);
+  state.cardSummaries = new Map();
   const requested = new URLSearchParams(window.location.search).get('annotation');
   // A save from the previous page can commit after the HTML was rendered.
   // Verify the saved card before registering any editing handlers.
   if (requested) {
     try {
-      const url = '/annotations/api?' + new URLSearchParams({document: state.snapshot_id});
+      const url = '/annotations/card-basis?' + new URLSearchParams({document: state.snapshot_id,annotation: requested,objects_revision:state.objects_revision});
       const response = await fetch(url, {cache: 'no-store'});
       if (!response.ok) throw new Error();
       const latest = await response.json();
-      const revision = entries => entries.find(item => item.annotation_id === requested)?.revision;
+      const revision = state.entries.find(item => item.annotation_id === requested)?.revision;
       if (['generation', 'working_revision_id', 'objects_revision', 'extraction_hash', 'normalization']
-          .some(key => latest[key] !== state[key]) || revision(latest.entries) !== revision(state.entries)) {
+          .some(key => latest[key] !== state[key]) || latest.revision !== (revision ?? 0)) {
         location.reload();
         return;
       }
@@ -123,23 +142,100 @@ import {bindRange} from '/annotations/binding.mjs';
   const openProposals = () => checkIsCurrent() ? check.proposals || [] : [];
   const linkId = a => a.relationship_id || 'link-v1:'+JSON.stringify([entry.annotation_id,a.role,a.block_id,a.start,a.end]);
   const literal = span => {
-    const block=state.blocks.find(b => b.block_id === span.block_id);
-    return block ? Array.from(block.text).slice(span.start,span.end).join('') : '';
+    const text=sourceText.get(span.block_id);
+    return text === undefined ? span.quote || '' : Array.from(text).slice(span.start,span.end).join('');
   };
   const status = text => { el('status').textContent = text; };
   // A built object is not in the document check any more: its card speaks of the object, not the phase.
   const loadedStatus = () => built() ? (built().pending ? 'Aanpassing opgeslagen, nog niet opnieuw gebouwd.' : 'Opgebouwd kennisobject.') :
     entry.revision ? entry.status==='ready' ? 'Klaar voor documentcontrole en opgeslagen.' : 'Concept opgeslagen.' : 'Nieuwe annotatie. Nog niets opgeslagen.';
+  const parameters = new URLSearchParams(location.search);
+  let lastSource = null, leaving = false, meaningRequest = null;
+  function anchorId(hash) {
+    try {return decodeURIComponent(hash.slice(1));} catch {return '';}
+  }
+  function sourcePosition() {
+    if(lastSource) return lastSource;
+    const hashBlock=anchorId(location.hash);
+    const requestedBlock=parameters.get('block');
+    if(sourceElements.has(hashBlock) && hashBlock!==requestedBlock) return {block_id:hashBlock};
+    if(requestedBlock) return {block_id:requestedBlock, start:parameters.get('start'), end:parameters.get('end')};
+    return entry?.pending_range || entry?.ranges.find(range=>range.role==='core') || {block_id:sourceElements.keys().next().value};
+  }
+  function place(url, source) {
+    if(!source?.block_id) return;
+    url.searchParams.set('block',source.block_id);
+    for(const key of ['start','end']) {
+      if(source[key]!=null && /^\d+$/.test(String(source[key]))) url.searchParams.set(key,source[key]);
+      else url.searchParams.delete(key);
+    }
+  }
+  function readerUrl(source=sourcePosition(), focus='') {
+    const url=new URL('/annotations',location.origin);
+    url.searchParams.set('document',state.snapshot_id);
+    url.searchParams.set('view','source');
+    place(url,source);
+    url.hash=focus || source?.block_id || '';
+    return url;
+  }
+  // Returns can only target known views of this document. Never follow a supplied URL directly.
+  function cardReturn() {
+    const raw=entry?.annotation_id===requested && parameters.get('back');
+    if(raw) {
+      try {
+        const supplied=new URL(raw,location.origin);
+        const review=supplied.pathname==='/review', samePage=supplied.pathname==='/annotations';
+        if(supplied.origin===location.origin && supplied.searchParams.get('document')===state.snapshot_id &&
+            ((review && supplied.searchParams.get('object')) || (samePage && !supplied.searchParams.has('annotation')))) {
+          const url=new URL(supplied.pathname,location.origin);
+          const allowed=review ? ['document','object','task','q','page','theme','queue_page'] :
+            ['document','overview','view','block','start','end','list_offset'];
+          for(const key of allowed) if(supplied.searchParams.has(key)) url.searchParams.set(key,supplied.searchParams.get(key));
+          if(samePage) url.hash=supplied.hash;
+          return url;
+        }
+      } catch { /* An incomplete link returns to the statement in its source. */ }
+    }
+    return readerUrl();
+  }
+  function cardUrl(id,back,focus) {
+    const url=new URL('/annotations',location.origin);
+    url.searchParams.set('document',state.snapshot_id);
+    url.searchParams.set('annotation',id);
+    place(url,focus);
+    url.searchParams.set('back',back.pathname+back.search+back.hash);
+    url.hash='annotation-controls';
+    return url;
+  }
+  async function leaveFor(destination) {
+    if(leaving || saving || finalizing) return;
+    leaving=true;
+    dismissOffer();
+    meaningRequest?.abort();
+    if(queued) {const pending=queued;queued=null;captureSelection(pending,true);}
+    try {
+      await flush();
+      location.assign(destination);
+    } catch(error) {
+      leaving=false;
+      status(error.message+' Je werk blijft op deze kaart.');
+    }
+  }
+  function ordinaryClick(event) {
+    return event.button===0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+  }
   function documentCheckUrl() {
     const url=new URL(location.href);
     url.searchParams.set('overview','true');
+    place(url,sourcePosition());
     url.hash='annotation-document-check-title';
     return url;
   }
   function setEntryUrl(id) {
     const url=new URL(location.href);
-    if(id) url.searchParams.set('annotation',id);else url.searchParams.delete('annotation');
-    history.replaceState(null,'',url);
+    if(id) url.searchParams.set('annotation',id);
+    else {url.searchParams.delete('annotation');url.searchParams.delete('back');}
+    history.replaceState(history.state,'',url);
     const checkLink=documentCheckHost.querySelector('[data-open-document-check], [data-reload-document-check]');
     if(checkLink) checkLink.href=documentCheckUrl();
   }
@@ -285,17 +381,20 @@ import {bindRange} from '/annotations/binding.mjs';
     deriving=true;renderCard();
     try {await proposeMeaning();}
     finally {
-      deriving=false;el('suggestion-note').textContent='';await runCheck();
+      deriving=false;el('suggestion-note').textContent='';
+      if(!leaving) await runCheck();
       if(queued) {const value=queued;queued=null;captureSelection(value);}
     }
   }
   async function proposeMeaning() {
     if(entry.disposition) return;
     const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),55000);
+    meaningRequest=controller;
     el('suggestion-note').textContent='Metis leest je selectie. Dit kan tot een minuut duren.';
     try {
       if(!hasCore()) throw Error('Selecteer eerst de volledige uitspraak.');
       await flush();
+      if(controller.signal.aborted) return;
       const id=entry.annotation_id,version=dirty,revision=entry.revision,basis=suggestionBasis();
       // Controls cannot change the meaning while this response is outstanding.
       // Source selection remains usable; its dirty version invalidates the answer.
@@ -303,6 +402,7 @@ import {bindRange} from '/annotations/binding.mjs';
       const response=await fetch('/annotations/suggest',{method:'POST',headers:{'Content-Type':'application/json'},
         signal:controller.signal,body:JSON.stringify({snapshot_id:state.snapshot_id,annotation_id:id,revision,basis})});
       const data=await response.json();
+      if(controller.signal.aborted) return;
       if(!response.ok) throw Error(data.error==='annotation_suggestion_stale' ? 'Het opgeslagen werk is gewijzigd. Heropen de annotatie voordat je opnieuw een voorstel vraagt.' : data.message || 'Het voorstel kon niet worden gemaakt.');
       if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision || JSON.stringify(data.basis)!==JSON.stringify(basis))
         throw Error('Je selectie of opgeslagen werk is gewijzigd. Het oude voorstel is niet toegepast.');
@@ -320,6 +420,7 @@ import {bindRange} from '/annotations/binding.mjs';
     } catch(error) {
       el('suggestion-note').textContent=(error.name==='AbortError' ? 'Het voorstel duurde te lang.' : error.message)+' Je opgeslagen werk blijft bewaard. Kies het soort en ga verder.';
     } finally {
+      if(meaningRequest===controller) meaningRequest=null;
       clearTimeout(deadline);el('editor-inputs').disabled=false;renderCard();
     }
   }
@@ -341,15 +442,36 @@ import {bindRange} from '/annotations/binding.mjs';
       el('ready').hidden=!!object || !hasCore() && !provisional;
       el('ready').disabled=busy || !(provisional || complete);
     }
+    const close=el('close-card');
+    close.hidden=!entry.revision;
+    const fresh=el('new-card');
+    fresh.hidden=true;
+    if(!close.hidden) {
+      close.href=cardReturn();
+      fresh.href=readerUrl();
+      fresh.hidden=close.href===fresh.href;
+    }
     renderRows();
     renderMenu();
     renderSavedAnnotations();
   }
 
   // Only acknowledged versions belong here. The active card may contain newer, unsaved work.
+  function belongsInSavedList(item) {
+    return Boolean(item && item.revision>0 && item.status!=='withdrawn' && !item.disposition &&
+      (item.excerpt || item.ranges?.some(range=>range.role==='core') || item.pending_range));
+  }
+  function savedCardOrigin(id) {
+    const origin=readerUrl(sourcePosition(),'saved-'+id);
+    if(el('document-check-title')) origin.searchParams.set('overview','true');
+    const offset=state.cardSummaries?.get(id)?.list_offset;
+    if(offset) origin.searchParams.set('list_offset',offset);
+    return origin;
+  }
   function renderSavedAnnotations() {
-    const entries=state.entries.filter(item=>item.revision>0 && item.status!=='withdrawn' && !item.disposition &&
-      (item.ranges.some(range=>range.role==='core') || item.pending_range));
+    const rows=new Map(state.cardSummaries);
+    for(const item of state.entries) rows.set(item.annotation_id,item);
+    const entries=[...rows.values()].filter(belongsInSavedList);
     const list=el('saved-list'),ids=new Set(entries.map(item=>item.annotation_id));
     for(const [id,row] of savedRows) if(!ids.has(id)) {row.remove();savedRows.delete(id);}
     entries.forEach((item,index)=>{
@@ -368,26 +490,24 @@ import {bindRange} from '/annotations/binding.mjs';
         row=document.createElement('li');row.dataset.annotationId=id;
         const link=document.createElement('a'),status=document.createElement('span'),note=document.createElement('span');
         status.className='annotation-saved-status';note.className='annotation-saved-detail';
-        link.addEventListener('click',async event=>{
-          if(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          if(finalizing || saving || checking || deriving) return;
-          try {await flush();window.location.assign(link.href);}
-          catch(error) {el('status').textContent=error.message;}
-        });
+        link.id='saved-'+id;
+        link.dataset.openCard='';
         row.append(link,status,note);savedRows.set(id,row);
       }
       const [link,status,note]=row.children;
-      const text=item.ranges.filter(range=>range.role==='core').map(range=>range.quote).join(' ') || item.pending_range?.quote || 'Uitspraak nog aanvullen';
+      const text=item.ranges?.filter(range=>range.role==='core').map(range=>range.quote).join(' ') || item.pending_range?.quote || item.excerpt || 'Uitspraak nog aanvullen';
       const chars=Array.from(text),excerpt=chars.slice(0,100).join('')+(chars.length>100 ? '…' : '');
       link.textContent=excerpt;link.setAttribute('aria-label','Opgeslagen annotatie openen: '+excerpt);
-      link.href='/annotations?'+new URLSearchParams({document:state.snapshot_id,annotation:id})+'#annotation-controls';
+      const focus=item.ranges?.find(range=>range.role==='core') || item.pending_range || item;
+      link.href=cardUrl(id,savedCardOrigin(id),focus);
       if(id===entry.annotation_id) link.setAttribute('aria-current','true');else link.removeAttribute('aria-current');
-      link.setAttribute('aria-disabled',String(finalizing || saving || checking || deriving));
+      link.setAttribute('aria-disabled',String(finalizing || saving));
       status.textContent=label;note.textContent=detail;
       if(list.children[index]!==row) list.insertBefore(row,list.children[index] || null);
     });
-    el('saved-summary').textContent=entries.length ? entries.length+' '+(entries.length===1 ? 'annotatie opgeslagen.' : 'annotaties opgeslagen.') :
+    const total=state.source_window ? state.cardsTotal : entries.length;
+    el('saved-summary').textContent=total==null ? 'De opgeslagen annotaties worden geladen.' :
+      total ? total+' '+(total===1 ? 'annotatie opgeslagen.' : 'annotaties opgeslagen.') :
       'Nog geen annotaties opgeslagen. Je opgeslagen uitspraken verschijnen hier.';
   }
 
@@ -614,7 +734,6 @@ import {bindRange} from '/annotations/binding.mjs';
   function render() {renderSourceHighlights();renderCard();}
 
   // ---- The source: marks for what is linked and proposed, and the selection being made.
-  const sourceElements = new Map([...document.querySelectorAll('[data-source-block]')].map(node => [node.dataset.sourceBlock,node]));
   // #1067: re-rendering a source block must not drop a selection the user is making in it. The block's text never
   // changes, so the selection is kept as text positions and put back on the new nodes, direction included.
   function replaceBlock(node, children) {
@@ -634,6 +753,12 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   function renderSourceHighlights() {
     const ranges = new Map();
+    const localIds = new Set([entry.annotation_id, ...state.entries.map(item => item.annotation_id)]);
+    for (const mark of state.marks || []) {
+      if(localIds.has(mark.annotation_id) || !sourceElements.has(mark.block_id)) continue;
+      if(!ranges.has(mark.block_id)) ranges.set(mark.block_id,[]);
+      ranges.get(mark.block_id).push({...mark,owner:mark.annotation_id,current:false});
+    }
     for (const saved of [...state.entries.filter(e => e.annotation_id !== entry.annotation_id && e.status !== 'withdrawn'),entry]) {
       for (const anchor of saved.ranges || []) {
         if (!ranges.has(anchor.block_id)) ranges.set(anchor.block_id,[]);
@@ -645,19 +770,18 @@ import {bindRange} from '/annotations/binding.mjs';
       if (!ranges.has(proposal.block_id)) ranges.set(proposal.block_id,[]);
       ranges.get(proposal.block_id).push({...proposal,proposal:true});
     }
-    for (const block of state.blocks) {
-      const node = sourceElements.get(block.block_id);
-      if (!node) continue;
-      const anchors = ranges.get(block.block_id) || [];
+    for (const [id, node] of sourceElements) {
+      const text = sourceText.get(id);
+      const anchors = ranges.get(id) || [];
       if (!anchors.length) {
         // The server already rendered untouched source text. Preserve its DOM and selection.
         if (node.childNodes.length !== 1 || node.firstChild.nodeType !== Node.TEXT_NODE ||
-            node.firstChild.data !== block.text) {
-          replaceBlock(node,[document.createTextNode(block.text)]);
+            node.firstChild.data !== text) {
+          replaceBlock(node,[document.createTextNode(text)]);
         }
         continue;
       }
-      const chars = Array.from(block.text);
+      const chars = Array.from(text);
       const cuts = [...new Set([0,chars.length,...anchors.flatMap(a => [a.start,a.end])])].sort((a,b) => a-b);
       const content = document.createDocumentFragment();
       for (let i=0;i<cuts.length-1;i++) {
@@ -683,24 +807,32 @@ import {bindRange} from '/annotations/binding.mjs';
       replaceBlock(node,[content]);
     }
   }
-  function captureSelection(value) {
+  function captureSelection(value, closing=false) {
+    lastSource=value;
     dismissOffer();
     // A selection made while Metis reads the statement waits; it must not make that answer stale.
-    if(deriving) {queued=value;renderCard();return;}
+    if(deriving && !closing) {queued=value;renderCard();return;}
     showApplicationChoices(false);
     selected=value;lostSelection='';
     el('to-source').href='#'+value.block_id;
     const role=!hasCore() ? 'core' : 'context';
     entry.pending_range={...selected,role,evidence_function:null};
     change();
-    onSelection();
+    if(!closing) onSelection();
+  }
+  let pressedMark=null;
+  function tappedMark(event) {
+    const point=event.changedTouches?.[0] || event;
+    return pressedMark && event.target.closest?.('mark[data-annotation]')===pressedMark.node &&
+      Math.hypot(point.clientX-pressedMark.x,point.clientY-pressedMark.y)<4;
   }
   function rememberSelection(event) {
     // Sidebar clicks must never replace an explicitly chosen block with the
     // browser's older, still-visible selection.
     if (event.type==='mouseup' || event.type==='touchend') {
       const started=selectingFromSource; selectingFromSource=false;
-      if (!started) return;
+      // A click on a restored highlight opens the saved card even if the browser kept the old range.
+      if (!started || tappedMark(event)) return;
     } else if (!event.target.closest?.('[data-source-block]')) return;
     const selection = window.getSelection();
     if (!selection.rangeCount || selection.isCollapsed) return;
@@ -719,6 +851,7 @@ import {bindRange} from '/annotations/binding.mjs';
     // A key that does not change the selection (Escape, Tab back) does not reopen a menu the worker closed.
     if(event.type==='keyup' && selected && ['block_id','start','end'].every(key=>selected[key]===value[key])) return;
     menuClosed=false;
+    if (clickTime !== null && readyMs !== null && firstSelectionMs === null) firstSelectionMs = elapsedFromClick();
     captureSelection(value);
   }
   document.addEventListener('mouseup',rememberSelection);
@@ -726,13 +859,19 @@ import {bindRange} from '/annotations/binding.mjs';
   // Starting a new selection in the source puts the menu away; it returns at the new selection. Only its buttons
   // take a click or tap, so the text it lies over stays selectable.
   const startSelecting=event=>{
+    const point=event.changedTouches?.[0] || event;
+    const mark=event.target.closest?.('mark[data-annotation]');
+    pressedMark=mark ? {node:mark,x:point.clientX,y:point.clientY} : null;
     selectingFromSource=!!event.target.closest?.('[data-source-block]');
     if(selectingFromSource && !menu.hidden) dismissMenu();
   };
   document.addEventListener('mousedown',startSelecting);
   document.addEventListener('touchstart',startSelecting);
   document.addEventListener('keyup',rememberSelection);
-  for (const node of sourceElements.values()) node.addEventListener('keydown',event => moveSourceSelection(event,node));
+  document.querySelector('.annotation-document').addEventListener('keydown',event => {
+    const node=event.target.closest('[data-source-block]');
+    if(node) moveSourceSelection(event,node);
+  });
   function moveSourceSelection(event,node) {
     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key) || event.altKey || event.metaKey || event.ctrlKey && !['Home','End'].includes(event.key)) return;
     event.preventDefault();
@@ -764,13 +903,201 @@ import {bindRange} from '/annotations/binding.mjs';
     // The existing keyup handler captures exact source codepoint offsets;
     // source text and the save/receipt owner remain unchanged.
   }
-  function revealSource(target) {
-    const node = document.getElementById(target);
-    if (!node || !node.closest('.annotation-document')) return;
-    for(let parent=node.parentElement; parent; parent=parent.parentElement) {
-      if(parent instanceof HTMLDetailsElement) parent.open = true;
+  const sourcePane=document.querySelector('.annotation-document');
+  const sourceHost=el('source-windows'),beforeSource=el('source-before'),afterSource=el('source-after');
+  let displayed=state.source_window && {...state.source_window},windowRequest=null;
+  const sourceParams=()=>({document:state.snapshot_id,extraction_hash:state.extraction_hash,normalization:state.normalization});
+  function showSourceControls() {
+    if(!beforeSource || !displayed) return;
+    beforeSource.hidden=displayed.start===0;
+    afterSource.hidden=displayed.end>=displayed.total;
+    beforeSource.disabled=afterSource.disabled=Boolean(windowRequest);
+  }
+  async function sourceResponse(path,params,signal) {
+    let response;
+    try {
+      response=await fetch(path+'?'+new URLSearchParams(params),{cache:'no-store',signal});
+    } catch(error) {
+      if(signal.aborted) throw error;
+      throw new Error('Geen verbinding met de server. Je werk staat hier nog. Probeer opnieuw.');
+    }
+    if(response.status===401) throw new Error('Je sessie is verlopen. Meld je opnieuw aan om deze bron te openen.');
+    if(response.status===403) throw new Error('Je hebt geen toegang meer tot deze bron.');
+    if(response.status===404) throw new Error('Deze passage of kaart is niet meer beschikbaar. Kies een sectie uit de inhoudsopgave.');
+    if(response.status===409) throw new Error('De bron of je werk is gewijzigd. Open de werkplek opnieuw.');
+    if(!response.ok) throw new Error('De tekst kon niet worden geladen. Probeer opnieuw.');
+    return response.json();
+  }
+  function insertWindow(data,direction) {
+    const template=document.createElement('template');
+    template.innerHTML=data.html;
+    const arriving=template.content;
+    const next=data.source_window;
+    const append=direction==='after' && next.start===displayed.end;
+    const prepend=direction==='before' && next.end>=displayed.start && next.start<displayed.start;
+    const adjacent=append || prepend;
+    if(!adjacent) {
+      sourceElements.clear();
+      sourceHost.replaceChildren();
+      state.marks=[];
+    }
+    const original=prepend ? sourceHost.querySelector('[data-source-block]') : null;
+    const top=original?.getBoundingClientRect().top;
+    const added=new Set();
+    for(const node of arriving.querySelectorAll('[data-source-block]')) {
+      const id=node.dataset.sourceBlock;
+      if(sourceElements.has(id)) {
+        const wrapper=node.parentElement;
+        node.remove();
+        if(wrapper && !wrapper.querySelector('[data-source-block]')) wrapper.remove();
+        continue;
+      }
+      added.add(id);
+      sourceElements.set(id,node);
+      sourceText.set(id,node.textContent);
+    }
+    for(const section of arriving.querySelectorAll('.annotation-page')) {
+      if(!section.querySelector('[data-source-block]')) section.remove();
+      else if(document.getElementById(section.id)) section.removeAttribute('id');
+    }
+    if(prepend) sourceHost.prepend(arriving); else sourceHost.append(arriving);
+    displayed={start:adjacent?Math.min(next.start,displayed.start):next.start,
+      end:adjacent?Math.max(next.end,displayed.end):next.end,total:next.total,
+      previous_start:append?displayed.previous_start:next.previous_start};
+    state.marks=[...(state.marks || []),...(data.marks || []).filter(mark=>added.has(mark.block_id))];
+    renderSourceHighlights();
+    if(original?.isConnected) sourcePane.scrollTop+=original.getBoundingClientRect().top-top;
+    if(!adjacent) sourcePane.scrollTop=0;
+  }
+  function loadWindow(params,direction='jump') {
+    const key=JSON.stringify(params);
+    if(windowRequest?.key===key) return windowRequest.promise;
+    windowRequest?.controller.abort();
+    const controller=new AbortController();
+    const request={key,controller};
+    windowRequest=request;
+    showSourceControls();
+    request.promise=(async()=>{
+      try {
+        const data=await sourceResponse('/annotations/source-window',{...sourceParams(),...params},controller.signal);
+        if(windowRequest!==request) return false;
+        if(['snapshot_id','extraction_hash','working_revision_id','normalization','generation'].some(key=>state[key]!==data[key])) {
+          throw new Error('De versie van deze bron is gewijzigd. Open de werkplek opnieuw.');
+        }
+        insertWindow(data,direction);
+        el('window-status').textContent='';
+        return true;
+      } catch(error) {
+        if(!controller.signal.aborted) el('window-status').textContent=error.message;
+        return false;
+      } finally {
+        if(windowRequest===request){windowRequest=null;showSourceControls();}
+      }
+    })();
+    return request.promise;
+  }
+  function adjacentWindow(direction) {
+    if(!displayed) return;
+    const position=direction==='after' ? displayed.end : displayed.previous_start;
+    if(position==null) return;
+    return loadWindow({position},direction);
+  }
+  async function turnSourcePage(direction,button) {
+    const earlier=new Set(sourceElements.keys());
+    const focus=document.activeElement;
+    if(!await adjacentWindow(direction) || (document.activeElement!==focus && document.activeElement!==document.body)) return;
+    const target=[...sourceHost.querySelectorAll('[data-source-block]')].find(node=>!earlier.has(node.dataset.sourceBlock));
+    if(target && (focus===button || focus===document.body)) {
+      target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
+    }
+  }
+  beforeSource?.addEventListener('click',()=>turnSourcePage('before',beforeSource));
+  afterSource?.addEventListener('click',()=>turnSourcePage('after',afterSource));
+  // An intentional scroll can fetch the next section. A short first page never starts a chain
+  // of background reads just because its last paragraph already fits on screen.
+  let reading=false,lastSourceScroll=sourcePane.scrollTop;
+  function browse(direction) {
+    reading=true;
+    if(!displayed || windowRequest) return;
+    const atEnd=sourcePane.scrollHeight-sourcePane.scrollTop-sourcePane.clientHeight<50;
+    if(direction==='after' && atEnd && displayed.end<displayed.total ||
+       direction==='before' && sourcePane.scrollTop<10 && displayed.start>0) {
+      reading=false;
+      adjacentWindow(direction);
+    }
+  }
+  sourcePane.addEventListener('wheel',event=>{if(event.deltaY) browse(event.deltaY>0?'after':'before');},{passive:true});
+  let touchStart;
+  sourcePane.addEventListener('touchstart',event=>{touchStart=event.touches[0]?.clientY;},{passive:true});
+  sourcePane.addEventListener('touchmove',event=>{
+    const distance=touchStart-event.touches[0]?.clientY;
+    if(Math.abs(distance)>20) {browse(distance>0?'after':'before');touchStart=undefined;}
+  },{passive:true});
+  sourcePane.addEventListener('pointerdown',()=>{reading=true;},{passive:true});
+  sourcePane.addEventListener('keydown',event=>{
+    if(event.key==='PageUp' || event.key==='PageDown') browse(event.key==='PageDown'?'after':'before');
+  });
+  sourcePane.addEventListener('scroll',()=>{
+    const top=sourcePane.scrollTop;
+    const down=top>lastSourceScroll;
+    const up=top<lastSourceScroll;
+    lastSourceScroll=top;
+    if(!reading || !displayed || windowRequest) return;
+    const nearEnd=sourcePane.scrollHeight-top-sourcePane.clientHeight<50;
+    if(down && nearEnd && displayed.end<displayed.total) {
+      reading=false;adjacentWindow('after');
+    } else if(up && top<10 && displayed.start>0) {
+      reading=false;adjacentWindow('before');
+    }
+  },{passive:true});
+  showSourceControls();
+  async function revealSource(target) {
+    if(target.startsWith('source-page-') && state.source_pages) {
+      const page=state.source_pages.find(item=>'source-page-'+item.page===target);
+      if(page) target=page.block_id;
+    }
+    if(!document.getElementById(target) && displayed && target.startsWith('semblock-')) {
+      if(!await loadWindow({block:target})) return null;
+    }
+    const node=document.getElementById(target);
+    if(!node || !node.closest('.annotation-document')) return null;
+    for(let parent=node.parentElement;parent;parent=parent.parentElement) {
+      if(parent instanceof HTMLDetailsElement) parent.open=true;
     }
     node.scrollIntoView({block:'start'});
+    return node;
+  }
+  const searchForm=el('source-search');
+  if(searchForm) {
+    let searchRequest=null,nextMatch=null,searchText='';
+    const results=el('search-results'),more=el('search-more'),feedback=el('search-status');
+    async function findText(append) {
+      const query=el('query').value.trim();
+      if(!query || append && (query!==searchText || nextMatch==null)) return;
+      searchRequest?.abort();
+      const controller=new AbortController();
+      searchRequest=controller;
+      if(!append){results.replaceChildren();nextMatch=null;more.hidden=true;}
+      searchText=query;
+      try {
+        const data=await sourceResponse('/annotations/source-search',
+          {...sourceParams(),query,after:append?nextMatch:-1},controller.signal);
+        if(controller.signal.aborted) return;
+        for(const match of data.matches) {
+          const li=document.createElement('li'),link=document.createElement('a');
+          link.href='#'+encodeURIComponent(match.block_id);
+          link.textContent=match.excerpt;
+          li.append(link);results.append(li);
+        }
+        nextMatch=data.next;
+        more.hidden=nextMatch==null;
+        feedback.textContent=results.childElementCount ? '' : 'Geen overeenkomende tekst in deze bron.';
+      } catch(error) {
+        if(!controller.signal.aborted) feedback.textContent=error.message;
+      }
+    }
+    searchForm.addEventListener('submit',event=>{event.preventDefault();findText(false);});
+    more.addEventListener('click',()=>findText(true));
   }
   let coverageSaving=false, coverageRequest=0;
   function replaceContents(next) {
@@ -817,7 +1144,7 @@ import {bindRange} from '/annotations/binding.mjs';
   async function refreshDocumentCheck(retry=true) {
     const request=++documentCheckRequest;
     const contentsRequest=coverageSaving ? null : coverageRequest;
-    const response=await fetch('/annotations/api?'+new URLSearchParams({document:state.snapshot_id,source_work:'true'}));
+    const response=await fetch('/annotations/api?'+new URLSearchParams({document:state.snapshot_id,source_work:'true',objects_revision:state.objects_revision}));
     if(!response.ok) throw new Error('Documentcontrole kon niet worden vernieuwd.');
     const next=await response.json();
     if(request!==documentCheckRequest) return;
@@ -842,13 +1169,15 @@ import {bindRange} from '/annotations/binding.mjs';
     if(next.workplace_route_html!==undefined) {
       document.querySelector('.annotation-workspace-intro .ko-route').outerHTML=next.workplace_route_html;
     }
+    renderSavedAnnotations();
   }
   async function openDocumentCheck() {
     try {
       await flush();
       await refreshDocumentCheck();
       if(!el('document-check-title')) return;
-      history.replaceState(null,'',documentCheckUrl());
+      const url=documentCheckUrl();
+      if(location.href!==url.href) history.pushState(null,'',url);
       focusDocumentCheck();
     } catch(error) { el('document-check-feedback').textContent=error.message; }
   }
@@ -857,21 +1186,139 @@ import {bindRange} from '/annotations/binding.mjs';
     event.preventDefault();
     openDocumentCheck();
   });
+  function sourceLink(target) {
+    const link=target.closest?.('.annotation-contents a,#annotation-search-results a,.annotation-document-check a');
+    if(!link?.hash) return null;
+    const id=anchorId(link.hash);
+    if(!id.startsWith('semblock-')) return null;
+    const url=new URL(location.href);
+    url.searchParams.set('block',id);
+    url.searchParams.delete('start');url.searchParams.delete('end');
+    url.hash=id;
+    link.href=url;
+    return {link,id,url};
+  }
+  // Also give copy-link, keyboard and open-in-new-tab an address the server can resolve
+  // directly. URL fragments alone are never sent with the editor request.
+  for(const type of ['pointerdown','focusin','contextmenu']) {
+    document.addEventListener(type,event=>sourceLink(event.target));
+  }
+  let sourceNavigation=0;
+  async function followSource(id) {
+    const ticket=++sourceNavigation,focus=document.activeElement;
+    const node=await revealSource(id);
+    if(ticket===sourceNavigation && node?.matches('[data-source-block]') &&
+        (document.activeElement===focus || document.activeElement===document.body)) node.focus({preventScroll:true});
+  }
   const pageNav = el('page-nav');
-  if (pageNav) pageNav.addEventListener('change',() => revealSource(pageNav.value));
+  if (pageNav) pageNav.addEventListener('change',() => followSource(pageNav.value));
   document.addEventListener('click',event => {
+    const destination=sourceLink(event.target);
+    if(destination && ordinaryClick(event)) {
+      event.preventDefault();
+      menuClosed=true;renderMenu();
+      if(location.href!==destination.url.href) {
+        const previous=sourcePosition()?.block_id;
+        if(previous) history.replaceState({...history.state,sourceBlock:previous},'',location.href);
+        history.pushState({sourceBlock:destination.id},'',destination.url);
+      }
+      lastSource={block_id:destination.id};
+      followSource(destination.id);
+      return;
+    }
     const link=event.target.closest?.('a[href^="#"]');
     if (link?.closest('.annotation-contents')) {
       menuClosed = true;
       renderMenu();
     }
-    if (link?.hash) revealSource(decodeURIComponent(link.hash.slice(1)));
+    if (link?.hash) {
+      const target=anchorId(link.hash);
+      if(link.closest('.annotation-contents,.annotation-document-check') && !link.hasAttribute('data-open-card')) lastSource={block_id:target};
+      revealSource(target);
+    }
     // A marked passage of another statement opens that statement's card.
     const mark=event.target.closest?.('mark[data-annotation]');
-    if(mark && window.getSelection().isCollapsed) switchEntry(mark.dataset.annotation).catch(()=>{});
+    if(mark && ordinaryClick(event) && (tappedMark(event) || window.getSelection().isCollapsed)) {
+      const block=mark.closest('[data-source-block]');
+      if(block) {
+        const prefix=document.createRange();
+        prefix.selectNodeContents(block);prefix.setEndBefore(mark);
+        const start=Array.from(prefix.toString()).length;
+        const focus={block_id:block.dataset.sourceBlock,start,end:start+Array.from(mark.textContent).length};
+        leaveFor(cardUrl(mark.dataset.annotation,readerUrl(focus),focus));
+      }
+    }
+    const nav=event.target.closest?.('[data-open-card],[data-resume-annotations],#annotation-close-card,#annotation-new-card');
+    if(nav && ordinaryClick(event)) {
+      event.preventDefault();
+      const destination=nav.hasAttribute('data-resume-annotations') ? readerUrl() :
+        nav.id==='annotation-close-card' ? cardReturn() : new URL(nav.href);
+      const row=nav.closest('#annotation-saved-list li');
+      if(row) {
+        const back=savedCardOrigin(row.dataset.annotationId);
+        destination.searchParams.set('back',back.pathname+back.search+back.hash);
+      }
+      leaveFor(destination);
+    }
   });
-  window.addEventListener('hashchange',() => revealSource(decodeURIComponent(location.hash.slice(1))));
-  if (location.hash) revealSource(decodeURIComponent(location.hash.slice(1)));
+  document.addEventListener('focusin',event=>{
+    const node=event.target.closest?.('[data-source-block]');
+    if(node && node.dataset.sourceBlock!==lastSource?.block_id) lastSource={block_id:node.dataset.sourceBlock};
+  });
+  // An in-page check has its own history entry. Re-authorize when the destination changes.
+  window.addEventListener('popstate',event=>{
+    const params=new URLSearchParams(location.search);
+    const checkView=params.get('overview')==='true';
+    if(state.document_round?.phase==='checking' && checkView!==!!el('document-check-title')) {
+      location.reload();return;
+    }
+    const target=anchorId(location.hash) || params.get('block') || event.state?.sourceBlock;
+    if(target?.startsWith('semblock-')) {lastSource={block_id:target};followSource(target);}
+  });
+  window.addEventListener('pagehide',event=>{if(event.persisted) document.body.hidden=true;});
+  window.addEventListener('pageshow',event=>{if(event.persisted) location.reload();});
+  window.addEventListener('hashchange',() => revealSource(anchorId(location.hash)));
+  if (location.hash) revealSource(anchorId(location.hash));
+
+  let cardsRequest=null,cardsOffset=0,cardsNext=null;
+  async function loadCardPage(offset) {
+    cardsRequest?.abort();
+    const controller=new AbortController();
+    cardsRequest=controller;
+    const generation=state.generation;
+    const previous=el('saved-previous'),more=el('saved-more'),feedback=el('saved-feedback');
+    try {
+      const data=await sourceResponse('/annotations/saved-cards',{document:state.snapshot_id,offset},controller.signal);
+      if(controller.signal.aborted) return;
+      if(state.generation!==generation) return loadCardPage(offset);
+      if(data.generation!==state.generation) {
+        feedback.textContent='Opgeslagen annotaties zijn gewijzigd. Heropen de werkplek voor de actuele lijst.';
+        return;
+      }
+      cardsOffset=data.offset;
+      cardsNext=cardsOffset+data.entries.length<data.total ? cardsOffset+data.entries.length : null;
+      state.cardsTotal=data.total;
+      state.cardSummaries.clear();
+      for(const row of data.entries) state.cardSummaries.set(row.annotation_id,{...row,list_offset:offset});
+      Object.assign(savedBindings,data.object_bindings || {});
+      previous.hidden=cardsOffset===0;
+      more.hidden=cardsNext===null;
+      feedback.textContent='';
+      renderSavedAnnotations();
+      document.dispatchEvent(new CustomEvent('metis:annotation-cards-loaded'));
+    } catch(error) {
+      if(controller.signal.aborted) return;
+      feedback.textContent=error.message;
+      more.hidden=false;
+      more.textContent='Opgeslagen annotaties opnieuw laden';
+      cardsNext=offset;
+    }
+  }
+  el('saved-previous').addEventListener('click',()=>loadCardPage(Math.max(0,cardsOffset-40)));
+  el('saved-more').addEventListener('click',()=>{
+    el('saved-more').textContent='Meer opgeslagen annotaties';
+    if(cardsNext!==null) loadCardPage(cardsNext);
+  });
 
   // ---- Saving: one writer, the kernel's annotation command; every edit is a numbered version.
   function change() {
@@ -914,7 +1361,10 @@ import {bindRange} from '/annotations/binding.mjs';
         status('Opslaan…');
         try {
           // A lost connection is said in the worker's language; the browser's own text is not.
-          const response = await fetch('/annotations/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+          const headers = {'Content-Type':'application/json'};
+          const includeTiming = !timingSent && firstSelectionMs !== null;
+          if (includeTiming) headers['X-Metis-Annotation-Timing'] = [opening, readyMs, firstSelectionMs].join(',');
+          const response = await fetch('/annotations/api',{method:'POST',headers,body:JSON.stringify(body)})
             .catch(() => {throw new Error('Geen verbinding met de server. Je werk staat nog hier; probeer opnieuw.');});
           const data = await response.json();
           el('conflict').hidden = true;
@@ -933,6 +1383,7 @@ import {bindRange} from '/annotations/binding.mjs';
             if (answer) { retryRequest = null; }
             const error = new Error(data.message || 'Opslaan mislukt.'); error.validation = answer; throw error;
           }
+          if (includeTiming) timingSent = true;
           entry.revision = data.revision; state.generation = data.generation;
           if (data.objects_revision) state.objects_revision = data.objects_revision;
           if (built() && data.revision > body.expected_revision) built().pending = true;
@@ -941,6 +1392,10 @@ import {bindRange} from '/annotations/binding.mjs';
           delete entry.historical_finding;
           const saved = {...clone(entry),...body.selection,revision:data.revision};
           const index = state.entries.findIndex(e => e.annotation_id === entry.annotation_id);
+          if(state.cardsTotal!=null) {
+            const previous=index<0 ? state.cardSummaries.get(saved.annotation_id) : state.entries[index];
+            state.cardsTotal+=Number(belongsInSavedList(saved))-Number(belongsInSavedList(previous));
+          }
           if (index < 0) state.entries.push(saved); else state.entries[index] = saved;
           committed = version; retryRequest = null;setEntryUrl(entry.annotation_id);
           if(el('document-check-title')) refreshDocumentCheck().catch(error=>{el('document-check-feedback').textContent=error.message;});
@@ -974,7 +1429,7 @@ import {bindRange} from '/annotations/binding.mjs';
           await flush();
           if(!entry.revision) {status('Wijs eerst een uitspraak aan.');break;}
           const id=entry.annotation_id, version=dirty;
-          const response=await fetch('/annotations/check?'+new URLSearchParams({document:state.snapshot_id,annotation:id}),{cache:'no-store'});
+          const response=await fetch('/annotations/check?'+new URLSearchParams({document:state.snapshot_id,annotation:id,objects_revision:state.objects_revision}),{cache:'no-store'});
           const data=await response.json();
           if(!response.ok) throw new Error(data.message || 'Controle kon niet worden gelezen. Probeer opnieuw.');
           if(entry.annotation_id===id && dirty===version) check=data;
@@ -1009,7 +1464,7 @@ import {bindRange} from '/annotations/binding.mjs';
     try {
       if(!hasCore() && selected) await useAs('core');
       saved=hasCore() && await finishCurrent();
-    } finally {saving=false;kindSelect.disabled=deriving;}
+    } finally {saving=false;kindSelect.disabled=deriving;renderCard();}
     if(!saved && openProposals().length) {
       asked=true;renderCard();
       document.querySelector('#annotation-simple-rows [data-proposal=add]')?.focus();
@@ -1057,8 +1512,8 @@ import {bindRange} from '/annotations/binding.mjs';
       const active=new URLSearchParams(location.search).get('annotation');
       if(active) target.searchParams.set('annotation',active);
       target.hash='annotation-document-check-title';
-      history.replaceState(null, "", target);
-      location.reload();
+      place(target,sourcePosition());
+      location.assign(target);
     };
     try {
       if(checkRun) await checkRun;
@@ -1156,19 +1611,86 @@ import {bindRange} from '/annotations/binding.mjs';
     dirty = committed = 0;setEntryUrl(saved?.annotation_id);
     el('conflict').hidden = true;
     render();
-    if(hasCore()) runCheck();
+    if(hasCore()) {
+      const loadedId=entry.annotation_id;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(entry.annotation_id===loadedId && dirty===committed && !checking) runCheck();
+      }));
+    }
     return true;
   }
-  async function switchEntry(id) { await flush(); if (load(id)) status(loadedStatus()); }
   window.addEventListener('beforeunload',event => { if (dirty !== committed || running) { event.preventDefault(); event.returnValue = ''; } });
   // #1067: a browser that remembered the retired step form forgets it.
   try {localStorage.removeItem('metis-annotation-form');} catch(_) { /* nothing remembered */ }
   if (!load(requested)) load('');
   if(location.hash.startsWith('#historisch-')) document.getElementById(location.hash.slice(1))?.focus();
   el('editor-inputs').disabled=false;
+  if (clickTime !== null) readyMs = elapsedFromClick();
   el('initializing').hidden=true;
   status(loadedStatus());
-  if(!entry.revision) requestOffer(state.blocks.find(b=>location.hash==='#'+b.block_id)?.block_id);
+  async function restorePlace() {
+    const target=anchorId(location.hash);
+    if(/^(saved-|finding-|signal-)/.test(target)) {
+      const focusLink=()=>{
+        const link=document.getElementById(target);
+        if(!link) return false;
+        const details=link.closest('details');
+        if(details) details.open=true;
+        link.focus();
+        return true;
+      };
+      if(focusLink()) return;
+      if(target.startsWith('saved-')) {
+        const finish=()=>{
+          if(focusLink()) return;
+          const heading=el('saved-heading');
+          heading.tabIndex=-1;heading.focus();
+        };
+        if(state.source_window && state.cardsTotal==null) document.addEventListener('metis:annotation-cards-loaded',finish,{once:true});
+        else finish();
+      } else {
+        focusDocumentCheck();
+      }
+      return;
+    }
+    if(parameters.get('overview')==='true' || (parameters.get('view')!=='source' &&
+        (!parameters.has('block') || parameters.has('annotation')))) return;
+    const position=sourcePosition();
+    if(!position?.block_id) return;
+    await revealSource(position.block_id);
+    const node=document.getElementById(position.block_id);
+    if(!node?.matches('[data-source-block]')) return;
+    node.focus({preventScroll:true});
+    const from=parameters.get('start'), to=parameters.get('end');
+    if(from==null || to==null || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return;
+    const start=Number(from),end=Number(to),text=Array.from(node.textContent);
+    if(start>=end || end>text.length) return;
+    const range=document.createRange(), walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
+    let offset=0;
+    for(let child=walker.nextNode(); child;child=walker.nextNode()) {
+      const characters=Array.from(child.data);
+      const next=offset+characters.length;
+      if(start>=offset && start<next) range.setStart(child,characters.slice(0,start-offset).join('').length);
+      if(end>offset && end<=next) {range.setEnd(child,characters.slice(0,end-offset).join('').length);break;}
+      offset=next;
+    }
+    const selection=window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    lastSource={block_id:position.block_id,start,end};
+  }
+  restorePlace().catch(()=>{status('De eerdere bronpositie kon niet worden geopend. Kies een passage uit de inhoudsopgave.');});
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    if(state.source_window) {
+      const offset=Number(parameters.get('list_offset'));
+      loadCardPage(Number.isSafeInteger(offset) && offset>0 ? offset : 0);
+    }
+    if(!entry.revision && !selected && !dirty && parameters.get('view')!=='source' && parameters.get('overview')!=='true') {
+      const focused=document.activeElement?.closest('[data-source-block]')?.dataset.sourceBlock;
+      const hash=anchorId(location.hash);
+      requestOffer(focused || (sourceElements.has(hash) ? hash : sourceElements.keys().next().value));
+    }
+  }));
   if(location.hash==='#annotation-document-check-title') {
     if(documentCheckHost.querySelector('[data-open-document-check]')) openDocumentCheck();
     else focusDocumentCheck();

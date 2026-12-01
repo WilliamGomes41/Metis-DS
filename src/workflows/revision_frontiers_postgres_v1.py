@@ -14,6 +14,13 @@ from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreEr
 CONTRACT = 'object-revision-frontier-v1/' + LINEAGE_CONTRACT + '/' + KERNEL_VERSION + '/human-selection-v1'
 CONFLICT = 'snapshot_object_write_conflict'
 
+# Migration 032 retains deleted identities and advances both affected snapshots on
+# moves, as well as on truncation. Callers supply the selected document as "d".
+OBJECT_EPOCH_DIGEST_SQL = """(SELECT encode(sha256(convert_to(jsonb_build_array(
+    d.snapshot_id, COALESCE(jsonb_agg(jsonb_build_array(f.object_id, f.mutation_epoch)
+                                     ORDER BY f.object_id), '[]'::jsonb))::text, 'UTF8')), 'hex')
+    FROM workflow.object_revision_frontiers f WHERE f.snapshot_id = d.snapshot_id)"""
+
 
 def available(con):
     return con.execute("SELECT to_regclass('workflow.object_revision_frontiers') AS name").fetchone()['name'] is not None

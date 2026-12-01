@@ -182,6 +182,15 @@ def test_dashboard_accounts_for_every_passage_without_hiding_followup_work():
     assert 'Kennisvoorstellen beoordelen' in dashboard
     assert inventory.count('data-passage-id=') == 25
     assert followup.count('data-passage-id=') == 25
+    basis = re.search(r'worklist=([0-9a-f]{64})&amp;task=disposition', inventory)[1]
+    pinned = _render_review_index('snap-430', rows, 'richtlijn', task='disposition', expected_source_list=basis,
+                                  fragments=fragments, bindings=approved_bindings(rows))
+    assert 'Onbeslist (338)' in pinned and 'worklist=' + basis in pinned
+    remaining = [r for r in rows if r['object_id'] != 'u0']
+    changed = _render_review_index('snap-430', remaining, 'richtlijn', task='disposition', expected_source_list=basis,
+                                   fragments=fragments, bindings=approved_bindings(remaining))
+    assert 'sinds de getoonde telling gewijzigd' in changed and 'data-passage-id=' not in changed
+
     for task, expected in (('inventory', {row['object_id'] for row in rows}),
                            ('disposition', {f'u{i}' for i in range(338)})):
         seen = set()

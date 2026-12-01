@@ -11,7 +11,7 @@ import pytest
 from tests.test_review_render_source_reuse import review_client  # noqa: F401
 
 
-@pytest.mark.parametrize('task', ['contextual', 'batch', 'inventory'])
+@pytest.mark.parametrize('task', ['contextual', 'second_review', 'batch', 'inventory'])
 def test_document_tasks_use_compact_inputs_and_prepared_source(review_client, monkeypatch, task):
     import src.vorming.knowledge_materialisation_v1 as materialisation
 
@@ -50,7 +50,7 @@ def test_document_tasks_use_compact_inputs_and_prepared_source(review_client, mo
     assert not counts['source_comparisons'], counts
     assert not counts['deep_status'], counts
     assert not counts['full_envelope'], counts
-    assert counts['objectset'] == (0 if task == 'batch' else 1), counts
+    assert counts['objectset'] == (1 if task == 'inventory' else 0), counts
     assert console.snapshot_objects(sid) == before
     assert console._envelope(sid) == envelope_before
 
@@ -116,6 +116,11 @@ def test_batch_pages_keep_every_candidate_and_the_existing_form_pin(review_clien
         assert pin.startswith('review-generation-v1:')
         assert resolve_review_revision(console, sid, pin) == before
     assert seen == candidates
+    for task in ('contextual', 'second_review'):
+        response = client.get('/review', params={'document': sid, 'task': task, 'queue_page': 3})
+        assert response.status_code == 200
+        assert set(re.findall(r'name="object_ids" value="([^"]+)"', response.text)) == ids
+        assert re.search(r'name="snapshot_revision" value="([^"]+)"', response.text)[1] == pin
 
 
 @pytest.mark.parametrize('review_client', ['batch-large'], indirect=True)
@@ -227,3 +232,27 @@ def test_document_capture_keeps_objectset_pin_when_a_writer_commits(review_clien
     with console.document_read_operation():
         fresh = read_review_document(console, actor, sid)
     assert any(o.get('read_race_marker') == 'new-committed-state' for o in fresh.objects)
+
+
+def test_complete_source_validates_shared_block_maps_once(review_client, monkeypatch):
+    from src.vorming import semantic_passage_v1 as semantic
+
+    console, _client, sid = review_client
+    original = semantic._block_id
+    verified = []
+
+    def observe(source, text):
+        result = original(source, text)
+        verified.append(result)
+        return result
+
+    monkeypatch.setattr(semantic, '_block_id', observe)
+    fragments = console.review_source_fragments(sid)
+    assert fragments.root.complete
+    views = fragments.root.payload['views']
+    unique = {id(view['blocks']): view['blocks'] for view in views.values()}
+    assert len(unique) < len(views)
+    assert Counter(verified) == Counter(block['block_id'] for blocks in unique.values() for block, _ in blocks)
+    for name in views:
+        carrier = fragments.root.carriers[name]
+        assert list(carrier.block_index) == [block['block_id'] for block, _ in carrier.blocks]

@@ -151,7 +151,7 @@ def test_document_diagnosis_links_to_the_hand_annotated_build_attempt(tmp_path, 
 def test_quality_table_history_and_graphs_stay_in_one_tab_and_same_report(tmp_path, *, production_app, production_console):
     state, users, _, _ = _system(tmp_path, production_console=production_console)
     client = login(production_app(state), users['researcher']['username'])
-    data = client.get('/inzicht/api/quality', params={'kind': 'richtlijn'}).json()
+    data = client.get('/inzicht/api/quality', params={'kind': 'richtlijn', 'analysis':'review'}).json()
     params = {'tab': 'kwaliteit', 'view': 'table', 'kind': 'richtlijn', 'report': data['calculation_id']}
     table = client.get('/inzicht', params=params)
     assert table.status_code == 200

@@ -647,7 +647,7 @@ class PostgresCanonicalPublicationStore:
             raise CanonicalPublicationStoreError("canonical_postgres_write_failed") from exc
 
     def object_publication_membership(
-        self, snapshot_id: str, object_tuples: list[tuple[str, str, str]],
+        self, snapshot_id: str, object_tuples: list[tuple[str, str, str]], *, connection: Any = None,
     ) -> dict[tuple[str, str, str], dict[str, Any]]:
         """Read exact selected-tuple history and registry facts in one SQL snapshot.
 
@@ -667,7 +667,7 @@ class PostgresCanonicalPublicationStore:
             raise CanonicalPublicationStoreError("canonical_object_selector_invalid")
         ids, versions, hashes = map(list, zip(*selected))
         try:
-            with self._connect() as con:
+            with (nullcontext(connection) if connection is not None else self._connect()) as con:
                 rows = con.execute(
                     """
                     WITH selected AS (

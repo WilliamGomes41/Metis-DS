@@ -4,7 +4,7 @@ import json
 import regex
 
 from src.operations_console_v1 import ConsoleError
-from src.vorming import human_annotation_v1 as annotations
+from src.vorming import annotation_editor_read_v1 as editor
 from src.vorming.bounded_model_call_v1 import ModelCallLimits, extract_output_text, logged_post_json
 from src.vorming.llm_provider_v1 import OPENAI_RESPONSES_URL, load_llm_provider_config
 from src.vorming.source_bound_fields_v3 import FIELDS, MISSING, bind_fields, evidence_schema
@@ -126,21 +126,35 @@ def bind_proposal(raw, selected, object_type=None):
             'open_points': open_points}
 
 
+BASIS = ('snapshot_id', 'working_revision_id', 'extraction_hash', 'normalization', 'generation', 'objects_revision')
+
+
+def read_arguments(actor_id, request):
+    basis = request['basis']
+    if not isinstance(basis, dict) or set(basis) != set(BASIS) or not isinstance(basis['objects_revision'], str):
+        raise ConsoleError('annotation_suggestion_stale')
+    return {'actor_id': actor_id, 'snapshot_id': request['snapshot_id'],
+            'expected_objects_revision': basis['objects_revision']}
+
+
+def require_basis(view, request):
+    if request['basis'] != {key: view[key] for key in BASIS}:
+        raise ConsoleError('annotation_suggestion_stale')
+
+
 def _capture(console, actor_id, request):
     if not isinstance(request, dict) or set(request) != {'snapshot_id', 'annotation_id', 'revision', 'basis'}:
         raise ConsoleError('annotation_suggestion_invalid')
-    view = annotations.overview(console, actor_id=actor_id, snapshot_id=request['snapshot_id'])
-    basis = {key: view[key] for key in ('snapshot_id', 'working_revision_id', 'extraction_hash',
-                                      'normalization', 'generation', 'objects_revision')}
-    entry = next((entry for entry in view['entries'] if entry['annotation_id'] == request['annotation_id']), None)
-    if basis != request['basis'] or not entry or entry['revision'] != request['revision']:
+    arguments = read_arguments(actor_id, request)
+    view = editor.overview(console, annotation_id=request['annotation_id'], **arguments)
+    require_basis(view, request)
+    entry = next((e for e in view['entries'] if e['annotation_id'] == request['annotation_id']), None)
+    if entry is None or entry['revision'] != request['revision']:
         raise ConsoleError('annotation_suggestion_stale')
     if entry['status'] != 'draft' or entry.get('disposition'):
         raise ConsoleError('annotation_suggestion_invalid')
-    blocks = {block['block_id']: block for block in view['blocks']}
-    selected = [{key: anchor[key] for key in ('block_id', 'start', 'end')} |
-                {'text': blocks[anchor['block_id']]['text'][anchor['start']:anchor['end']]}
-                for anchor in entry['ranges'] if anchor['role'] == 'core']
+    selected = [{'block_id': anchor['block_id'], 'start': anchor['start'], 'end': anchor['end'],
+                 'text': anchor['quote']} for anchor in entry['ranges'] if anchor['role'] == 'core']
     if not selected or len(selected) > 8 or sum(len(row['text']) for row in selected) > 8000:
         raise ConsoleError('annotation_suggestion_input_limit')
     return selected, entry['object_type']
@@ -167,6 +181,9 @@ def suggest(console, *, actor_id, request, post_json=None):
         raise
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         raise ConsoleError('annotation_suggestion_invalid') from exc
-    _capture(console, actor_id, request)  # rights and exact basis still current?
+    current = editor.basis(console, annotation_id=request['annotation_id'], **read_arguments(actor_id, request))
+    require_basis(current, request)
+    if current['revision'] != request['revision']:
+        raise ConsoleError('annotation_suggestion_stale')
     return {**proposal, 'annotation_id': request['annotation_id'], 'revision': request['revision'],
             'basis': deepcopy(request['basis'])}

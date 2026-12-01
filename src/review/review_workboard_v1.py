@@ -6,7 +6,7 @@ is added; explicit task links continue to use the existing review room.
 """
 from __future__ import annotations
 
-from src.request_diagnostics_v1 import diagnostic_phase
+from src.request_diagnostics_v1 import diagnostic_count, diagnostic_phase
 
 import html
 import re
@@ -809,7 +809,12 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
         elif document and chosen_task and chosen_task != 'structure':
             from src.review.review_passage_read_v1 import read_review_document
             try:
-                read_inputs = read_review_document(console, account, document, current_only=chosen_task == 'batch')
+                # All three content links render the same lanes and the same
+                # generation-pinned batch form. Inventory also carries source
+                # commands which use the original full objectset revision.
+                content_queue = chosen_task in {'contextual', 'second_review', 'batch'}
+                diagnostic_count('review_content_queue' if content_queue else 'review_source_queue')
+                read_inputs = read_review_document(console, account, document, current_only=content_queue)
             except ConsoleError as exc:
                 if exc.code == 'reviewer_not_named_on_snapshot':
                     return RedirectResponse('/review/trajectory?' + urlencode({'document': document}), status_code=303)
@@ -841,6 +846,7 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
             html.escape(object, quote=True),
             task=html.escape(chosen_task, quote=True),
             context_mode=context_mode,
+            expected_source_list=request.query_params.get("worklist", ""),
             read_inputs=read_inputs,
             queue_page=queue_page,
             review_revision=review_revision,

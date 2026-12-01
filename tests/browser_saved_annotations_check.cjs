@@ -48,11 +48,48 @@ const tasks=require('./browser_annotation_tasks.cjs');
     assert(persisted.entries.every(item=>item.status==='ready'));
     assert.equal(Object.keys(persisted.object_bindings).length,0,'saving alone must not build objects');
     await page.reload();await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await savedRow(second).getByRole('link').waitFor();
     assert.equal(await list().count(),2,'saved work survives a new page');
     await savedRow(first).getByRole('link').focus();await page.keyboard.press('Enter');
     await page.waitForURL(url=>url.searchParams.get('annotation')===firstId);
     await page.locator('#annotation-simple-rows dd[data-row=core]').getByText(first,{exact:true}).waitFor();
     assert.equal(await savedRow(first).getByRole('link').getAttribute('aria-current'),'true');
+    const closeCard=page.getByRole('link',{name:'Sluit kaart',exact:true});
+    const writes=[];
+    page.on('request',req=>{
+      if(req.method()==='POST' && ['/annotations/api','/annotations/round','/annotations/finalize',
+        '/annotations/coverage','/annotations/source'].includes(new URL(req.url()).pathname)) writes.push(req.url());
+    });
+    const beforeClose=await read();
+    await closeCard.focus();await page.keyboard.press('Enter');
+    await page.waitForURL(url=>!url.searchParams.has('annotation'));
+    await blank();
+    assert.equal(await savedRow(first).getByRole('link').evaluate(link=>link===document.activeElement),true);
+    assert.deepEqual(writes,[],'leaving a clean card must not write or build');
+    const afterClose=await read();
+    assert.equal(afterClose.generation,beforeClose.generation);
+    assert.deepEqual(afterClose.object_bindings,beforeClose.object_bindings);
+    await page.goBack();
+    await page.locator('#annotation-simple-rows dd[data-row=core]').getByText(first,{exact:true}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('annotation'),firstId);
+    await page.goForward();await blank();
+    const direct=base+'/annotations?'+new URLSearchParams({document:sid,annotation:firstId});
+    await page.goto(direct);await closeCard.click();
+    await page.waitForURL(url=>!url.searchParams.has('annotation'));
+    await blank();
+    assert.equal(await block(first).evaluate(node=>node===document.activeElement),true);
+    assert.equal(await page.evaluate(()=>getSelection().toString()),first,'the direct-link return restores the exact passage');
+    const mark=block(first).locator('mark[data-annotation]').first();
+    const marked=await mark.textContent();
+    await mark.click();
+    await page.waitForURL(url=>url.searchParams.get('annotation')===firstId);
+    await closeCard.click();
+    await page.waitForURL(url=>!url.searchParams.has('annotation'));
+    await page.waitForFunction(text=>getSelection().toString()===text,marked);
+    assert.equal(await block(first).evaluate(node=>node===document.activeElement),true);
+    assert.deepEqual(writes,[]);
+    await savedRow(first).getByRole('link').click();
+    await page.locator('#annotation-simple-rows dd[data-row=core]').getByText(first,{exact:true}).waitFor();
 
     // A failed update keeps the last committed version and prevents navigation through the list.
     await page.route('**/annotations/api',route=>route.request().method()==='POST' ? route.abort('failed') : route.continue());
@@ -60,6 +97,9 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.locator('#annotation-status').filter({hasText:'Opslaan mislukt'}).waitFor();
     await savedRow(first).getByText('Wijzigingen nog niet opgeslagen; de opgeslagen versie is bewaard.',{exact:true}).waitFor();
     const oldUrl=page.url();
+    await closeCard.click();
+    assert.equal(page.url(),oldUrl,'an unconfirmed edit stays open, including its local ranges');
+    assert.equal(await page.locator('#annotation-simple-rows dd[data-row=context]').getByText(second,{exact:true}).count(),1);
     await savedRow(second).getByRole('link').click();
     assert.equal(page.url(),oldUrl,'failed save must keep the active work open');
     persisted=await read();
@@ -112,6 +152,35 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await savedRow(first).getByRole('link').click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     assert.equal(await page.getByRole('button',{name:'Terug naar review',exact:true}).count(),0);
+
+    // The writer commits, but the client loses the receipt. Closing must keep the work available.
+    const requestIds=[];
+    page.on('request',req=>{
+      if(req.method()==='POST' && new URL(req.url()).pathname==='/annotations/api') requestIds.push(req.postDataJSON().command_id);
+    });
+    let accepted;
+    await page.route('**/annotations/api',async route=>{
+      if(route.request().method()!=='POST') return route.continue();
+      const response=await route.fetch();
+      assert.equal(response.status(),200);
+      accepted=await response.json();await route.abort('failed');
+    });
+    const kind=page.locator('#annotation-simple-type-select');
+    const changedKind=await kind.inputValue()==='definition' ? 'explanation' : 'definition';
+    await kind.selectOption(changedKind);
+    await page.locator('#annotation-retry').waitFor();
+    const unfinished=page.url();
+    await closeCard.click();
+    assert.equal(page.url(),unfinished);
+    assert.equal(await kind.inputValue(),changedKind);
+    await page.unroute('**/annotations/api');
+    await page.locator('#annotation-retry').click();
+    await page.locator('#annotation-retry').waitFor({state:'hidden'});
+    await closeCard.click();
+    await page.waitForURL(url=>!url.searchParams.has('annotation'));
+    assert.equal((await read()).generation,accepted.generation,'the retry must reuse the acknowledged edit');
+    assert.equal(requestIds.length,2);
+    assert.equal(requestIds[0],requestIds[1]);
     assert.deepEqual(errors,[]);
     fs.writeFileSync(output+'/saved-annotations.json',JSON.stringify({
       savedAcrossNextAndReload:true,keyboardReopen:true,failedSaveKeepsReceipt:true,

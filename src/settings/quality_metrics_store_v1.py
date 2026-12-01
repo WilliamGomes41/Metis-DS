@@ -87,16 +87,17 @@ class QualityReportStore:
                 if name and os.path.exists(name):
                     os.unlink(name)
 
-    def calculate(self, *, owner: str, inputs: dict[str, Any], build: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+    def calculate(self, *, owner: str, inputs: dict[str, Any], build: Callable[[dict[str, Any]], dict[str, Any]],
+                  definition: str = DEFINITION_VERSION) -> dict[str, Any]:
         frozen = deepcopy(inputs)
-        key = stable_hash({"owner": owner, "definition": DEFINITION_VERSION, "inputs": {k: v for k, v in frozen.items() if k != "observed_at"}})
+        key = stable_hash({"owner": owner, "definition": definition, "inputs": {k: v for k, v in frozen.items() if k != "observed_at"}})
         with self._locked(key) as con:
             record = self._read(key, con)
             if record and record["status"] == "available":
                 return record
             if record is None:
                 record = {"calculation_id": key, "owner_account_id": owner,
-                          "definition_version": DEFINITION_VERSION, "status": "requested",
+                          "definition_version": definition, "status": "requested",
                           "created_at": instant(), "inputs": frozen, "attempts": []}
                 self._write(record, con)
             elif record["status"] == "running":
@@ -121,15 +122,69 @@ class QualityReportStore:
             self._write(record, con)
             return deepcopy(record)
 
+    def get_measurement(self, key: str, *, owner: str) -> dict[str, Any] | None:
+        if not re.fullmatch(r"[0-9a-f]{64}", key):
+            return None
+        if self.connect is not None:
+            with self.connect() as con:
+                row = con.execute("SELECT payload FROM workflow.quality_measurements "
+                                  "WHERE calculation_id=%s AND owner_account_id=%s", (key, owner)).fetchone()
+                record = row["payload"] if row else None
+        else:
+            record = self._read(key)
+        if record and record.get("owner_account_id") == owner and record.get("status") == "available":
+            return record
+        return None
+
+    def history_headers(self, *, owner: str, allowed_scope: set[str], limit: int = 40,
+                        legacy_only: bool = False) -> list[dict[str, Any]]:
+        """Only report headers and trend scalars cross the SQL boundary for a history list."""
+        if self.connect is not None:
+            with self.connect() as con:
+                rows = con.execute("""
+                    SELECT calculation_id, payload->>'completed_at' AS completed_at,
+                           jsonb_array_length(payload->'attempts') AS attempt_count,
+                           jsonb_build_object('definition_version',payload->>'definition_version',
+                             'as_of',payload#>'{report,as_of}', 'filters',payload#>'{report,filters}',
+                             'cohort_size',jsonb_array_length(payload#>'{report,documents}'),
+                             'open_passages',payload#>'{report,open_passages}',
+                             'routes',payload#>'{report,routes}') AS report
+                      FROM workflow.quality_measurements
+                     WHERE owner_account_id=%s AND payload->>'status'='available'
+                       AND (NOT %s OR payload->>'definition_version' LIKE 'quality-workprocess-%%')
+                       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(payload#>'{inputs,documents}') d
+                                      WHERE (d#>>'{envelope,snapshot_id}'=ANY(%s::text[])) IS NOT TRUE)
+                     ORDER BY payload->>'completed_at' DESC,calculation_id DESC LIMIT %s
+                    """, (owner, legacy_only, list(allowed_scope), limit)).fetchall()
+            return [dict(row) for row in rows]
+        files = self.directory.glob('*.json') if self.directory.exists() else ()
+        headers = []
+        for path in files:
+            r = json.loads(path.read_text())
+            if r.get('owner_account_id') != owner or r.get('status') != 'available':
+                continue
+            if legacy_only and not r['definition_version'].startswith('quality-workprocess-'):
+                continue
+            if not {d['envelope']['snapshot_id'] for d in r['inputs']['documents']} <= allowed_scope:
+                continue
+            report = r['report']
+            headers.append({'calculation_id': r['calculation_id'], 'completed_at': r['completed_at'],
+                            'attempt_count': len(r['attempts']), 'report': {
+                                **{k: report.get(k) for k in ('definition_version','as_of','filters','open_passages','routes')},
+                                'cohort_size': len(report['documents'])}})
+        return sorted(headers, key=lambda r: (r['completed_at'],r['calculation_id']), reverse=True)[:limit]
+
     def history(self, *, owner: str, allowed_scope: set[str]) -> list[dict[str, Any]]:
         if self.connect is not None:
             with self.connect() as con:
                 rows = [r["payload"] for r in con.execute(
-                    "SELECT payload FROM workflow.quality_measurements WHERE owner_account_id=%s ORDER BY updated_at DESC",
+                    "SELECT payload FROM workflow.quality_measurements WHERE owner_account_id=%s "
+                    "AND payload->>'definition_version' LIKE 'quality-workprocess-%%' ORDER BY updated_at DESC",
                     (owner,)).fetchall()]
         else:
             rows = [json.loads(p.read_text()) for p in self.directory.glob("*.json")] if self.directory.exists() else []
         return sorted([r for r in rows if r.get("owner_account_id") == owner
+                       and str(r.get("definition_version", "")).startswith("quality-workprocess-")
                        and r.get("status") == "available"
                        and {d["envelope"]["snapshot_id"] for d in r.get("inputs", {}).get("documents", [])} <= allowed_scope],
                       key=lambda r: r["completed_at"], reverse=True)

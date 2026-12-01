@@ -37,21 +37,24 @@ def test_inzicht_requires_login_and_has_four_tabs(tmp_path, *, production_app, p
     quality_panel = rest.split('data-panel="documenten"', 1)[0]
     for panel, card_ids in (
         (system_panel, ('tm-p95', 'chart-latency', 'tm-volume', 'chart-volume')),
-        (quality_panel, ('q-total', 'q-change', 'q-trend', 'q-ranking', 'q-sources')),
+        (quality_panel, ('q-flow', 'q-documents', 'q-download', 'q-analysis', 'q-sources')),
     ):
         for card_id in card_ids:
             assert f'id="{card_id}"' in panel
             assert page.text.count(f'id="{card_id}"') == 1
-    assert 'href="#q-sources"' in quality_panel
+    assert 'Hoeveel passages staan open?' not in quality_panel
+    assert 'Van uitspraak tot publicatie' in quality_panel
 
 
 def test_quality_api_is_the_same_measurement_as_the_table_page(tmp_path, *, production_app, production_console):
     console, users, sid, _oid = _system(tmp_path, production_console=production_console)
     client = _login(console, users['researcher']['username'], production_app=production_app)
-    data = client.get('/inzicht/api/quality').json()
+    data = client.get('/inzicht/api/quality?analysis=review').json()
     expected = build_report(capture(console, users['researcher'])['documents'], as_of=data['as_of'])
     assert data['cohort_size'] == expected['cohort_size'] == 1
-    assert data['open_passages'] == expected['open_passages']
+    assert 'open_passages' not in data
+    archived = client.get('/inzicht/api/quality', params={'report':data['calculation_id']}).json()
+    assert archived['open_passages'] == expected['open_passages']
     assert data['routes'] == expected['routes']
     assert data['documents'][0]['snapshot_id'] == sid and data['documents'][0]['doc_ref'] == doc_ref(sid)
     assert data['trend'] and data['trend'][-1]['calculation_id'] == data['calculation_id']
@@ -174,11 +177,11 @@ def test_quality_batches_assigned_documents_with_identical_inputs(tmp_path, prod
 def test_quality_refresh_and_history_follow_assignment(tmp_path, production_app, production_console):
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     client = _login(console, users['reviewer_a']['username'], production_app=production_app)
-    url = '/inzicht/api/quality'
+    url = '/inzicht/api/quality?analysis=review'
     first = client.get(url).json()
-    historical = url + '?report=' + first['calculation_id']
+    historical = '/inzicht/api/quality?report=' + first['calculation_id']
     assert client.get(url).json()['calculated_at'] == first['calculated_at']
-    table = client.get('/inzicht?tab=kwaliteit&view=table').text
+    table = client.get('/inzicht?tab=kwaliteit&view=table&analysis=review').text
     assert 'Verversen' in table and first['calculated_at'] in table
 
     store = console.workflow_document_store
@@ -188,7 +191,8 @@ def test_quality_refresh_and_history_follow_assignment(tmp_path, production_app,
     fresh = client.get(url).json()
     assert fresh['documents'][0]['title'] == 'Gewijzigde titel'
     assert first['calculation_id'] != fresh['calculation_id']
-    assert client.get(historical).json()['documents'] == first['documents']
+    old = client.get(historical).json()['documents']
+    assert [row['title'] for row in old] == [row['title'] for row in first['documents']]
 
     env['named_reviewers'] = [users['reviewer_b']['account_id']]
     store.write_bundle(envelope=env)

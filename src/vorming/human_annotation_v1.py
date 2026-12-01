@@ -129,7 +129,16 @@ def source_record(console, envelope, *, deadline=None):
 
 def pin_source(console, *, actor_id, snapshot_id, expected_revision, envelope, record, attempt=None):
     """One existing native admission; a claimed worker finishes in this same commit."""
+    from src.vorming import annotation_source_window_v1 as windows
     store = console.workflow_document_store
+    indexed = windows.prepare_index(store, record) if envelope['class'] != 'beslisboom' else None
+    if indexed is not None and attempt is not None:
+        # The dispatcher checkpoint already retains this exact extraction.
+        # Publish only derived records here, before taking the document lock.
+        # No reader can discover them from an unprepared annotation set.
+        with store._connect() as con:
+            windows.retain(con, store, indexed)
+        indexed = None
     with workflow_transaction(store) as con:
         current = _locked(console, con, actor_id, snapshot_id)
         if (_identity(current) != _identity(envelope)
@@ -151,6 +160,8 @@ def pin_source(console, *, actor_id, snapshot_id, expected_revision, envelope, r
         if not present:
             FormationTaskStore(store)._immutable(con, 'prepared_extraction_versions', 'record_hash', record['record_hash'],
                 ['snapshot_id'], [snapshot_id], record)
+            if indexed is not None:
+                windows.retain(con, store, indexed)
             con.execute('INSERT INTO workflow.annotation_sets(snapshot_id,working_revision_id,extraction_hash,source_identity,objects_revision,normalization,created_by) '
                 'VALUES(%s,%s,%s,%s::jsonb,%s,%s,%s)',
                 (snapshot_id, current['working_revision_id'], record['record_hash'], _json_text(_identity(current)), expected_revision, NORMALIZATION, actor_id))
@@ -393,11 +404,30 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
             fail('annotation_command_invalid')
     except (ValueError,TypeError,AttributeError):
         fail('annotation_command_invalid')
-    row, fragments = _read_set(console, snapshot_id)
+    from src.vorming.annotation_editor_read_v1 import source_for_anchors
+    from src.vorming.human_annotation_contract_v1 import selection_block_ids
+    selected_source = None
+    if source_role_group is None and isinstance(selection, dict):
+        # A valid multi-core command lists the cores in original reading order.
+        ranges = selection.get('ranges')
+        first_core = None
+        if selection.get('status') == 'ready' and isinstance(ranges, list):
+            first_core = next((span.get('block_id') for span in ranges
+                               if isinstance(span, dict) and span.get('role') == 'core'), None)
+        selected_source = source_for_anchors(console, actor_id=actor_id, snapshot_id=snapshot_id,
+                                             block_ids=selection_block_ids(selection), core_block=first_core)
+    if selected_source is None:
+        row, fragments = _read_set(console, snapshot_id)
+        source_blocks = semantic_source_blocks(fragments)
+        proposal_blocks = source_blocks
+        tree_source = row['extraction'].get('tree_source')
+    else:
+        row, fragments = selected_source['row'], selected_source['fragments']
+        source_blocks = selected_source['blocks']
+        proposal_blocks = selected_source['proposal_blocks']
+        tree_source = None
     if extraction_hash != row['extraction_hash'] or normalization != NORMALIZATION:
         fail('annotation_representation_stale')
-    source_blocks = semantic_source_blocks(fragments)
-    tree_source = row['extraction'].get('tree_source')
     if tree_source:
         from src.vorming.human_annotation_decision_tree_v1 import INPUT_CONTRACT, proposal_from_entries, validate_export_choices
         from src.vorming.decision_tree_proposal_v1 import DecisionTreeProposalError
@@ -416,7 +446,7 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
         payload = _validate(selection, {b['block_id']:b for b in source_blocks})
         # #1060 slice 4: a proposal is answered by adding or declining it, never by
         # ignoring it. Only a live save applies this; recovery and build do not.
-        if payload['status']=='ready' and payload.get('disposition') is None and open_proposals(source_blocks, payload):
+        if payload['status']=='ready' and payload.get('disposition') is None and open_proposals(proposal_blocks, payload):
             fail('annotation_context_proposal_open')
         _relationship_history(None,payload,annotation_id)
         core = [{k:a[k] for k in ('block_id','start','end')} for a in payload['ranges'] if a['role']=='core']
@@ -443,12 +473,20 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
                 fail('annotation_command_conflict')
             return receipt['result']
         producer = con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (snapshot_id,)).fetchone()['formation_evidence_id']
-        frontier = console.workflow_document_store.objects_revision(snapshot_id)
+        from src.vorming.annotation_editor_read_v1 import WITNESS, object_witness
+        compact = (expected_objects_revision or '').startswith(WITNESS)
+        frontier = object_witness(con, snapshot_id) if compact else console.workflow_document_store.objects_revision(snapshot_id)
         if producer:
             from src.vorming.human_annotation_build_v1 import require_revision_storage
             require_revision_storage(con)
-        if frontier != (expected_objects_revision if producer else active['objects_revision']):
-            fail('annotation_objects_stale')
+            if frontier != expected_objects_revision:
+                fail('annotation_objects_stale')
+        else:
+            # Until the first activation the set's immutable admission revision
+            # remains the precondition even for an older caller without a token.
+            original = console.workflow_document_store.objects_revision(snapshot_id) if compact else frontier
+            if original != active['objects_revision'] or (compact and frontier != expected_objects_revision):
+                fail('annotation_objects_stale')
         head = con.execute('SELECT h.revision,h.position,v.payload,v.payload_hash FROM workflow.annotation_heads h JOIN workflow.annotation_versions v '
             'USING(snapshot_id,annotation_id,revision) WHERE h.snapshot_id=%s AND h.annotation_id=%s', (snapshot_id,annotation_id)).fetchone()
         if active['generation'] != expected_generation or (head['revision'] if head else 0) != expected_revision:
@@ -478,7 +516,9 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
                 fail('annotation_integrity_failed')
             if historical == HISTORICAL_DECISION:
                 fail(historical)
-            validate_historical_display(head['payload'], fragments=fragments, annotation_id=annotation_id)
+            # Earlier formats can retain withdrawn relationship anchors absent from today's command.
+            historical_fragments = _read_set(console, snapshot_id)[1] if selected_source is not None else fragments
+            validate_historical_display(head['payload'], fragments=historical_fragments, annotation_id=annotation_id)
         if head and head['payload'].get('selection_version') and payload.get('selection_version')!=head['payload']['selection_version']:
             fail('annotation_client_contract_stale')
         _relationship_history(head['payload'] if head else None,payload,annotation_id)
@@ -539,7 +579,7 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
                     reset_review_state(obj)
                 from src.review.review_ledger import append_event
                 console._commit_prepared_store(objects=(snapshot_id, history), bindings={snapshot_id: bindings},
-                    expected_revision=frontier,
+                    expected_revision=console.workflow_document_store.objects_revision(snapshot_id) if compact else frontier,
                     ledger_fn=lambda: append_event(console._ledger_path, event_type='annotation_correction_saved',
                         object_id=annotation_id, object_version=str(revision), actor=actor_id,
                         details={'snapshot_id': snapshot_id, 'generation': generation, 'affected_objects': affected}))
@@ -548,7 +588,8 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
             result['input_precondition'] = {'entry_revision': expected_revision,
                 'generation': expected_generation, 'objects_revision': expected_objects_revision}
         if producer:
-            result['objects_revision'] = console.workflow_document_store.objects_revision(snapshot_id)
+            result['objects_revision'] = (object_witness(con,snapshot_id) if compact else
+                                          console.workflow_document_store.objects_revision(snapshot_id))
         con.execute('INSERT INTO workflow.annotation_commands(snapshot_id,command_id,actor_id,request_hash,result) VALUES(%s,%s,%s,%s,%s::jsonb)',
             (snapshot_id,command_id,actor_id,request_hash,_json_text(result)))
     return result
@@ -775,17 +816,25 @@ def _overview_objects(con, snapshot_id):
     return history, pending
 
 
-def check_current(console, *, actor_id, snapshot_id, annotation_id):
-    """Inspect one stored head; never mutate it or account for the document."""
-    envelope = console._envelope(snapshot_id)
-    authorize(console, actor_id, envelope)
-    row, fragments = _read_set(console, snapshot_id)
-    if _identity(envelope) != row['source_identity'] or envelope['working_revision_id'] != row['working_revision_id']:
-        fail('annotation_representation_stale')
-    capture, history, _ = _capture_heads(console, snapshot_id)
-    entry = next((entry for entry in capture['entries'] if entry['annotation_id'] == annotation_id), None)
-    if entry is None:
-        fail('annotation_not_found')
+def check_current(console, *, actor_id, snapshot_id, annotation_id, expected_objects_revision=None):
+    """Inspect one stored head, with the same basis as the requesting editor."""
+    from src.vorming import annotation_editor_read_v1 as editor
+    if isinstance(expected_objects_revision, str) and expected_objects_revision.startswith(editor.WITNESS):
+        entry, fragments, proposal_blocks, basis = editor.check_input(
+            console, actor_id=actor_id, snapshot_id=snapshot_id, annotation_id=annotation_id)
+    else:
+        envelope = console._envelope(snapshot_id)
+        authorize(console, actor_id, envelope)
+        row, fragments = _read_set(console, snapshot_id)
+        if _identity(envelope) != row['source_identity'] or envelope['working_revision_id'] != row['working_revision_id']:
+            fail('annotation_representation_stale')
+        capture, history, _ = _capture_heads(console, snapshot_id)
+        entry = next((entry for entry in capture['entries'] if entry['annotation_id'] == annotation_id), None)
+        if entry is None:
+            fail('annotation_not_found')
+        basis = {key:row[key] for key in ('snapshot_id', 'working_revision_id', 'extraction_hash', 'normalization')}
+        basis.update(generation=capture['generation'], objects_revision=console.workflow_document_store.revision_for_rows(history))
+        proposal_blocks = semantic_source_blocks(fragments)
     from src.vorming.human_annotation_preview_v1 import inspect_annotation
     historical = historical_finding(entry['payload'])
     if historical:
@@ -796,12 +845,9 @@ def check_current(console, *, actor_id, snapshot_id, annotation_id):
     else:
         signals = []
         codes = inspect_annotation(entry, fragments=fragments, require_ready=False, signals=signals)
-        proposals = open_proposals(semantic_source_blocks(fragments), entry['payload']) if entry['payload'].get('disposition') is None else []
+        proposals = open_proposals(proposal_blocks, entry['payload']) if entry['payload'].get('disposition') is None else []
         if proposals:
             codes.append('annotation_context_proposal_open')
     return {'annotation_id': annotation_id, 'revision': entry['revision'],
-            'basis': {'snapshot_id': snapshot_id, 'working_revision_id': row['working_revision_id'],
-                      'extraction_hash': row['extraction_hash'], 'normalization': row['normalization'],
-                      'generation': capture['generation'],
-                      'objects_revision': console.workflow_document_store.revision_for_rows(history)},
+            'basis': basis,
             'codes': codes, 'signals': signals, 'proposals': proposals}

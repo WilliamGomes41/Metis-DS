@@ -22,6 +22,13 @@ def handoff(**changes):
     return "<!-- metis-linear-handoff-v1\n" + json.dumps(value) + "\n-->"
 
 
+def test_annotation_workprocess_implementation_has_its_own_work_package():
+    bindings = sync.load_bindings()
+    assert sync.Binding(1239, "MET-170") in bindings
+    body = "Part of MET-170.\n" + handoff(linear_issue="MET-170")
+    sync.validate_pr_handoff(body, SHA, bindings, branch="feat/annoteren-werkproces")
+
+
 def test_incident_pr_handoff_is_supported_by_repository_bindings():
     bindings = sync.load_bindings()
     body = "Part of MET-48.\n" + handoff(linear_issue="MET-48")

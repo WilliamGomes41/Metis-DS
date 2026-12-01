@@ -191,6 +191,17 @@ def test_selected_publish_page_explains_open_objects_without_changing_work(tmp_p
     assert client.post('/login', data={'username': 'publisher', 'password': 'test-publisher'},
                        follow_redirects=False).status_code == 303
 
+    from src.request_diagnostics_v1 import RequestDiagnostics
+
+    requests = []
+    emit = RequestDiagnostics.emit
+
+    def capture(self, event):
+        if event.get('event') == 'request_finished' and event['route'] == '/publish':
+            requests.append(event)
+        return emit(self, event)
+
+    monkeypatch.setattr(RequestDiagnostics, 'emit', capture)
     considered = []
     original = console.consider_publish
 
@@ -214,6 +225,12 @@ def test_selected_publish_page_explains_open_objects_without_changing_work(tmp_p
     assert 'Dit document is niet beschikbaar.' not in overview.text
     assert 'Dit document is niet beschikbaar.' not in selected.text
     assert considered == [sid]
+    overview_trace, missing_trace, detail_trace = requests
+    assert 'publish_overview' in overview_trace['phases']
+    assert 'publish_check' not in overview_trace['phases']
+    assert 'publish_document' in missing_trace['phases'] and 'publish_check' not in missing_trace['phases']
+    assert detail_trace['phase_tree']['publish_document/publish_check']['calls'] == 1
+    assert missing_id not in str(missing_trace)
     assert 'data-object-readiness' not in overview.text
     assert 'data-publish-form' not in overview.text
     assert f'data-readiness-object="{candidate["object_id"]}"' in selected.text

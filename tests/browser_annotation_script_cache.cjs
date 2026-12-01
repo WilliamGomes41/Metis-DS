@@ -1,11 +1,11 @@
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.METIS_PLAYWRIGHT_MODULE || 'playwright');
 
-async function openNewDocument(page, base, title) {
+async function openNewDocument(page, base, title, source) {
   await page.goto(base + '/ingest');
   await page.locator('[name=file]').setInputFiles({
     name: title + '.html', mimeType: 'text/html',
-    buffer: Buffer.from('<h1>' + title + '</h1><p>Beoordeel de huid.</p>'),
+    buffer: Buffer.from(source || '<h1>' + title + '</h1><p>Beoordeel de huid.</p>'),
   });
   await page.locator('[name=title]').fill(title);
   await page.locator('[name=version]').fill('1');
@@ -39,7 +39,53 @@ async function openNewDocument(page, base, title) {
     const first = await openNewDocument(page, base, 'Eerste bron');
     await page.screenshot({path: process.env.METIS_BROWSER_OUTPUT + '/cache-desktop.png'});
     await page.setViewportSize({width: 390, height: 900});
-    const second = await openNewDocument(page, base, 'Tweede bron');
+    const sections = Array.from({length: 65}, (_, index) =>
+      `<h2>Hoofdstuk ${index + 1}</h2><p>Lees passage ${index + 1} met zorg.</p>`).join('');
+    const second = await openNewDocument(page, base, 'Tweede bron', '<html><body>' + sections + '</body></html>');
+    let releaseOffer;
+    await page.route('**/annotations/passage-offer', async route => {
+      await new Promise(resolve => { releaseOffer = resolve; });
+      await route.fulfill({json: {ranges: []}}).catch(() => {});
+    });
+    const opened=await page.reload();
+    assert.ok(!(await opened.text()).includes('Lees passage 65 met zorg.'),
+      'the initial response does not carry the full text in hidden state');
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    const last = page.locator('[data-source-block]').filter({hasText: 'Lees passage 65 met zorg.'});
+    assert.equal(await last.count(), 0, 'a distant section is not transported and mounted on opening');
+    const lateHeading = page.getByRole('navigation', {name: 'Inhoudsopgave', exact: true})
+      .getByRole('link', {name: 'Hoofdstuk 65', exact: true});
+    await lateHeading.click();
+    await last.waitFor({state: 'visible'});
+    assert.ok(new URL(page.url()).searchParams.get('block'), 'the selected section has a directly requestable address');
+    await page.goBack();
+    await page.locator('[data-source-block]').filter({hasText:'Lees passage 1 met zorg.'}).waitFor();
+    await page.goForward();
+    await last.waitFor({state:'visible'});
+    const anchor = await last.getAttribute('data-source-block');
+    const saved=page.waitForResponse(response=>new URL(response.url()).pathname==='/annotations/api'
+      && response.request().method()==='POST' && response.ok());
+    await last.focus();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.getByRole('button', {name: 'Toevoegen als uitspraak', exact: true}).waitFor();
+    assert.equal(await page.evaluate(() => getSelection().toString()), 'L');
+    assert.equal(typeof releaseOffer, 'function', 'selecting works while the automatic offer is pending');
+    releaseOffer();
+    await saved;
+    await page.unroute('**/annotations/passage-offer');
+    await page.goto(base + '/annotations?' + new URLSearchParams({document:second.document, block:anchor}));
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    assert.equal(await last.getAttribute('data-source-block'), anchor);
+    assert.equal(await page.locator('[data-source-block]').filter({hasText:'Lees passage 1 met zorg.'}).count(), 0);
+
+    const results=page.locator('#annotation-search-results');
+    await page.getByRole('searchbox', {name:'Zoek in brontekst'}).fill('Lees passage 1 met zorg.');
+    await page.getByRole('button', {name:'Zoeken', exact:true}).click();
+    await results.getByRole('link').click();
+    await page.locator('[data-source-block]').filter({hasText:'Lees passage 1 met zorg.'}).waitFor();
+    await page.getByRole('button', {name:'Verder lezen', exact:true}).click();
+    await page.locator('[data-source-block]').filter({hasText:'Lees passage 2 met zorg.'}).waitFor();
     await page.screenshot({path: process.env.METIS_BROWSER_OUTPUT + '/cache-mobile.png'});
     assert.ok(first.document && second.document && first.document !== second.document);
     assert.equal(first.scripts.length, 2);

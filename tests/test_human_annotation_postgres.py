@@ -410,3 +410,28 @@ def test_pre_annotation_backup_upgrades_without_inventing_selections(tmp_path, p
         target=PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(target_config))
         target.restore_state(legacy)
         assert target.export_state()['formation_recovery']==current['formation_recovery']
+
+
+def test_editor_reads_recheck_access_when_a_signed_in_reviewer_loses_the_role(production_console, production_app, tmp_path):
+    console, actor, reviewer, sid, view, _ = source(production_console, tmp_path)
+    selection = command(view, ranges=[anchor(view, 'Controleer')])
+    annotation.save(console, actor_id=actor, **selection)
+    basis = {'extraction_hash': view['extraction_hash'], 'normalization': view['normalization']}
+    paths = [
+        ('/annotations/source-window', {**basis, 'block': selection['selection']['ranges'][0]['block_id']}),
+        ('/annotations/source-search', {**basis, 'query': 'Controleer'}),
+        ('/annotations/saved-cards', {'offset': 0}),
+        ('/annotations/card-basis', {'annotation': selection['annotation_id']}),
+    ]
+    with TestClient(production_app(console), base_url='https://testserver') as client:
+        assert client.post('/login', data={'username': 'observer', 'password': 'annotation-secret'},
+                           follow_redirects=False).status_code == 303
+        for path, params in paths:
+            response = client.get(path, params={'document': sid, **params})
+            assert response.status_code == 200
+            assert 'no-store' in response.headers['cache-control']
+        console.workflow_identity_store.update_roles(reviewer['account_id'], ['publisher'])
+        for path, params in paths:
+            response = client.get(path, params={'document': sid, **params}, follow_redirects=False)
+            assert response.status_code == 403
+            assert 'Controleer' not in response.text

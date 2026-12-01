@@ -14,3 +14,24 @@ ROLE_MAP = {'population':'target_group','context':'context','condition':'conditi
             'actor':'scope','scope':'scope','timing':'timing','list_introduction':'list_introduction',
             'row_header':'row_header','column_header':'column_header'}
 
+
+
+def selection_block_ids(selection):
+    """Text needed for an annotation, including evidence outside its main ranges."""
+    if not isinstance(selection, dict):
+        return set()
+    anchors = [selection.get('pending_range'), selection.get('recommendation_strength_label')]
+    for name in ('ranges', 'declined_context'):
+        if isinstance(selection.get(name), list):
+            anchors.extend(selection[name])
+    fields = selection.get('field_evidence')
+    if isinstance(fields, dict):
+        anchors.extend(item.get('span') for item in fields.values() if isinstance(item, dict))
+    semantics = selection.get('recommendation_semantics')
+    if isinstance(semantics, dict):
+        for name in ('direction_evidence', 'strength_evidence'):
+            item = semantics.get(name)
+            if isinstance(item, dict):
+                anchors.append(item.get('span', item))
+    return {item['block_id'] for item in anchors
+            if isinstance(item, dict) and isinstance(item.get('block_id'), str)}

@@ -94,7 +94,12 @@ def test_same_workspace_check_build_review_and_publication(
         guard.setattr(annotation, '_read_set', unexpected_second_read)
         panel = client.get('/annotations', params={'document': sid, 'overview': 'true'})
         assert panel.status_code == 200
-    assert 'Verder annoteren' not in panel.text and 'Overige begeleidende tekst' in panel.text
+    assert 'Terug naar annoteren' in panel.text and 'Overige begeleidende tekst' in panel.text
+    prior_round = overview()['document_round']
+    editor = client.get('/annotations', params={'document': sid, 'view': 'source'})
+    assert 'data-route="annotate"' in editor.text and 'data-open-document-check' in editor.text
+    assert overview(resumed)['document_round'] == prior_round
+    assert_no_build()
     assert panel.text.index('Opgeslagen annotaties') < panel.text.index('id="annotation-document-check-title"')
     assert 'data-confirmed-document-build' in panel.text
     section_view = state()[coverage.KEY]

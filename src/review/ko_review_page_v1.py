@@ -1,6 +1,6 @@
 """Focused review and saved-result pages over existing authorised read inputs."""
 from html import escape
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from src.review.review_cockpit_v1 import found_under_path, knowledge_review_projection
 
@@ -206,7 +206,7 @@ def _offers_route_type(console, sid, envelope, obj):
 
 
 def render_review_page(console, account, inputs, obj, *, task='', draft=None, error='', conflict=False,
-                       origin_revision='', overview_url=''):
+                       origin_revision='', overview_url='', queue_page=1):
     from src.operations_console_app import _object_type_label, _source_bound_fields_html, new_review_interaction_id
     from src.review.review_assessment_v1 import displayed_review_descriptor
     from src.review.knowledge_object_state_v1 import derive_ko_state
@@ -245,7 +245,14 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
                + escape(str(lineage['previous_object_version'])) + '</span>') if annotation and lineage.get('previous_object_version') else ''
     correction_link = ''
     if annotation:
-        repair = '/annotations?' + urlencode({'document': sid, 'annotation': annotation['annotation_id']})
+        review_params = dict(parse_qsl(urlsplit(overview_url).query))
+        review_params.update(document=sid, object=obj['object_id'])
+        if task:
+            review_params['task'] = task
+        if queue_page > 1:
+            review_params['queue_page'] = queue_page
+        back = '/review?' + urlencode(review_params)
+        repair = '/annotations?' + urlencode({'document': sid, 'annotation': annotation['annotation_id'], 'back': back})
         repair += '#annotation-controls'
         correction_link = '<a href="' + escape(repair, quote=True) + '">Aanpassen in de kaart</a>'
     elif path == 'boom' and 'decision_graph' in inputs.envelope and _offers_route_type(console, sid, inputs.envelope, obj):

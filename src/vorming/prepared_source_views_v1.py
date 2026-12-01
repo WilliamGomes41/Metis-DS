@@ -82,12 +82,15 @@ def freeze_extraction(fragments):
 
 
 class SourceFragments(FrozenList):
-    def __init__(self,root,name):
+    def __init__(self,root,name,*,blocks_from=None):
         self.root,self.name=root,name
         self.indices=tuple(root.payload['views'][name]['fragment_indices'])
         list.__init__(self,[root.raw[i] for i in self.indices])
-        self.blocks=FrozenList((freeze(public),freeze(source)) for public,source in root.payload['views'][name]['blocks'])
-        self.block_index=FrozenDict({public['block_id']:(public,source) for public,source in self.blocks})
+        if blocks_from is None:
+            self.blocks=FrozenList((freeze(public),freeze(source)) for public,source in root.payload['views'][name]['blocks'])
+            self.block_index=FrozenDict({public['block_id']:(public,source) for public,source in self.blocks})
+        else:
+            self.blocks, self.block_index = blocks_from.blocks, blocks_from.block_index
         self.fragment_index=FrozenDict({row['fragment_id']:row for row in self})
     def __deepcopy__(self,memo):
         return self
@@ -110,9 +113,9 @@ class PreparedSource:
         self.raw=freeze(raw)
         self.payload=freeze(payload)
         self.docling_record=deepcopy(docling_record)
-        self._populate(raw, payload)
+        self._populate(self.raw, self.payload)
 
-    def _populate(self, raw, payload):
+    def _populate(self, raw, payload, *, stored_filters=None):
         """Shared block/mapping validation for complete and checked scoped reads."""
         self.carriers={}
         try:
@@ -123,11 +126,18 @@ class PreparedSource:
             raw_ids=set(raw_by_id)
             if len(raw_by_id)!=len(raw):
                 raise ValueError()
+            checked_block_maps = {}
             for name,view in payload['views'].items():
                 with diagnostic_phase('source_views_validate'):
                     indices=view['fragment_indices']
                     if indices!=sorted(set(indices)) or any(type(i) is not int or not 0<=i<len(raw) for i in indices):
                         raise ValueError()
+                    # A sealed alias shares the very same immutable block list. Its
+                    # fragment selection is still checked independently above.
+                    block_map = id(view['blocks'])
+                    if block_map in checked_block_maps:
+                        self.carriers[name] = SourceFragments(self, name, blocks_from=checked_block_maps[block_map])
+                        continue
                     seen=set()
                     for public,source in view['blocks']:
                         if (public['block_id'] in seen or public['text']!=source['clean_text']
@@ -151,6 +161,11 @@ class PreparedSource:
                             raise ValueError()
                         seen.add(public['block_id'])
                 self.carriers[name]=SourceFragments(self,name)
+                checked_block_maps[block_map] = self.carriers[name]
+            if stored_filters is not None:
+                self.filters = {(name, target): self.carriers[result] if result is not None else None
+                                for name, targets in stored_filters.items() for target, result in targets.items()}
+                return
             # Six immutable views have at most 36 intersections. Resolve them
             # once instead of intersecting the complete source per candidate.
             self.filters = {}
@@ -182,10 +197,7 @@ class ReadSource(PreparedSource):
         self.raw = freeze(raw)
         self.payload = freeze({**header, 'views': views,
                                'read_scope': 'complete' if complete else 'dependency_window'})
-        self._populate(raw, self.payload)
-        self.filters = {(name, target): self.carriers[result] if result is not None else None
-                        for name, targets in header['filters'].items()
-                        for target, result in targets.items()}
+        self._populate(self.raw, self.payload, stored_filters=header['filters'])
 
     @property
     def docling_record(self):
