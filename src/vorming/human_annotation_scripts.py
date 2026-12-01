@@ -1,4 +1,4 @@
-"""Immutable URLs for the release's four document-independent annotation scripts."""
+"""Immutable URLs for the release's document-independent annotation scripts."""
 from hashlib import sha256
 from pathlib import Path
 
@@ -14,6 +14,7 @@ def annotation_scripts(directory: Path):
         ("editor.js", "human_annotation_editor.js"),
         ("tree.js", "human_annotation_tree.js"),
         ("build.js", "human_annotation_build_status.js"),
+        ("source-status.js", "human_annotation_source_status.js"),
     ):
         body = (directory / filename).read_bytes()
         if name == "editor.js":

@@ -19,7 +19,7 @@ pytestmark = [
 
 def test_version_change_and_rollback_keep_exact_module_pairs(tmp_path, monkeypatch):
     root = Path(scripts.__file__).parent
-    for name in ("editor.js", "binding.mjs", "tree.js", "build_status.js"):
+    for name in ("editor.js", "binding.mjs", "tree.js", "build_status.js", "source_status.js"):
         copy(root / ("human_annotation_" + name), tmp_path)
     monkeypatch.setattr(scripts, "__file__", str(tmp_path / "scripts.py"))
 

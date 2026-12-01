@@ -9,7 +9,18 @@ const assert = require('node:assert/strict');
   try {
     const context = await browser.newContext({viewport:{width:1440,height:1000}});
     const page = await context.newPage();
-    const errors = [], semanticRequests = [];
+    await page.addInitScript(() => {
+      window.rebuiltSourceTexts = 0;
+      const createTextNode = Document.prototype.createTextNode;
+      Document.prototype.createTextNode = function (text) {
+        if (text === 'Controleer de huid.') window.rebuiltSourceTexts++;
+        return createTextNode.call(this, text);
+      };
+    });
+    const errors = [], semanticRequests = [], progressNavigations = [];
+    page.on('request', r => {
+      if (r.isNavigationRequest() && new URL(r.url()).pathname === '/annotations') progressNavigations.push(r.url());
+    });
     page.on('pageerror', e => errors.push(e.message));
     page.on('request', r => {if (r.url().includes('/source-selection/start')) semanticRequests.push(r.url());});
     await page.goto(base+'/login');
@@ -50,6 +61,11 @@ const assert = require('node:assert/strict');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=window.innerWidth));
       await page.screenshot({path:`${output}/annotation-source-progress-${width}.png`,fullPage:true});
     }
+    const navigationCount = progressNavigations.length;
+    const poll = await page.waitForResponse(r => new URL(r.url()).pathname === '/annotations/source-status');
+    assert.equal((await poll.json()).state, 'running');
+    assert.equal(progressNavigations.length, navigationCount);
+    assert.equal(await page.locator('meta[http-equiv=refresh]').count(),0);
     await context.request.post(base+'/browser-release');
     await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click({timeout:15000});
     await page.locator('[data-source-block]').first().waitFor({timeout:15000});
@@ -62,6 +78,9 @@ const assert = require('node:assert/strict');
     await card.getByRole('link',{name:'Annoteren',exact:true}).click();
     await page.waitForURL(annotationURL);
     await page.locator('[data-source-block]').first().waitFor();
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    assert.ok(await page.locator('[data-source-block]').filter({hasText:'Controleer de huid.'}).count());
+    assert.equal(await page.evaluate(() => window.rebuiltSourceTexts),0);
     assert.deepEqual(semanticRequests,[]);
     assert.deepEqual(errors,[]);
     fs.writeFileSync(output+'/annotation-source-progress-result.json',JSON.stringify({responseMilliseconds,errors,semanticRequests}));

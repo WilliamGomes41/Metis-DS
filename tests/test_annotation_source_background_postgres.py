@@ -69,6 +69,12 @@ def test_source_open_returns_progress_before_extractor_finishes(production_conso
             assert progress.status_code == 200
             assert 'Bron wordt voorbereid' in progress.text
             assert 'refresh' in progress.text
+            with monkeypatch.context() as scoped:
+                scoped.setattr(console, '_envelope', lambda *args: pytest.fail('Poll loaded full document'))
+                status = client.get('/annotations/source-status', params={'document':sid})
+            assert status.status_code == 200 and status.json()['state'] == 'running'
+            assert status.headers['cache-control'] == 'no-store'
+            assert client.get('/annotations/source-status', params={'document':'unknown'}).status_code == 403
             assert 'data-source-block=' not in progress.text
             again = client.get('/source-selection', params={'selected_document': sid})
             assert '>Annoteren</a>' in again.text and 'data-source-attempt=' not in again.text
@@ -87,6 +93,13 @@ def test_source_open_returns_progress_before_extractor_finishes(production_conso
         assert 'Inhoudsopgave bevestigen' in opened.text, preparation_progress(
             console, actor_id=actor['account_id'], snapshot_id=sid)
         from src.vorming import confirmed_document_structure_v1 as structure
+        assert client.get('/annotations/source-status', params={'document':sid}).json()['state'] == 'ready'
+        client.post('/login', data={'username':'source-observer','password':'fixture-only'})
+        assert client.get('/annotations/source-status', params={'document':sid}).json() == {'state':'ready'}
+        console.create_account(username='unassigned', password='fixture-only', roles=('reviewer',))
+        client.post('/login', data={'username':'unassigned','password':'fixture-only'})
+        assert client.get('/annotations/source-status', params={'document':sid}).status_code == 403
+        client.post('/login', data={'username':'source-worker','password':'fixture-only'})
         saved_view = client.get('/annotations/api', params={'document': sid}).json()
         outline = structure.proposed(saved_view['blocks'])
         confirmed = client.post('/annotations/structure', data={
@@ -145,6 +158,7 @@ def test_failed_extraction_is_visible_and_explicit_retry_preserves_source(produc
     with TestClient(application_for(console)) as client:
         client.post('/login', data={'username':'source-worker','password':'fixture-only'})
         failed = client.get('/annotations', params={'document':sid})
+        assert client.get('/annotations/source-status', params={'document':sid}).json() == {'state':'stopped'}
         assert 'Bronvoorbereiding gestopt' in failed.text
         assert 'Bronvoorbereiding opnieuw proberen' in failed.text
         assert 'Het uitlezen van de PDF duurde te lang.' in failed.text
@@ -338,6 +352,7 @@ def test_source_preparation_uses_existing_narrow_runtime_grants(production_conso
     console.execute_source_selection(actor_id=actor['account_id'], snapshot_id=sid, attempt=attempt)
     assert source.progress(console, actor_id=actor['account_id'], snapshot_id=sid)['ready']
     assert console.snapshot_objects(sid) == []
+    assert source.poll_status(console, actor=actor, snapshot_id=sid) == {'state':'ready'}
 
 
 @pytest.mark.parametrize('storage', ['legacy', 'v1'])

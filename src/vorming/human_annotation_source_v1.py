@@ -164,6 +164,37 @@ def execute(console, *, actor_id, snapshot_id, attempt, deadline):
     return {'snapshot_id': snapshot_id, 'prepared':True}
 
 
+def poll_status(console, *, actor, snapshot_id):
+    """Observe this document's prepared set and latest source preparation attempt in one statement."""
+    from src.vorming.source_selection_v1 import authorize_account
+    with console.workflow_document_store._connect() as con:
+        row = con.execute("""
+            SELECT d.source_selection_summary->'named_reviewers' AS named_reviewers,
+                   ARRAY(SELECT r.account_id FROM workflow.document_reviewers r
+                         WHERE r.snapshot_id=d.snapshot_id ORDER BY r.account_id) AS reviewers,
+                   EXISTS(SELECT 1 FROM workflow.annotation_sets s WHERE s.snapshot_id=d.snapshot_id) AS ready,
+                   attempt.state, attempt.phase
+            FROM workflow.documents d
+            LEFT JOIN LATERAL (
+                SELECT a.payload->>'state' AS state, a.payload->>'phase' AS phase
+                FROM workflow.processing_attempts a
+                WHERE a.snapshot_id=d.snapshot_id AND a.payload->>'kind'=%s
+                ORDER BY a.started_at DESC, a.attempt_id DESC LIMIT 1
+            ) attempt ON TRUE
+            WHERE d.snapshot_id=%s
+        """, (KIND, snapshot_id)).fetchone()
+    if row is None:
+        raise ConsoleError('reviewer_not_named_on_snapshot')
+    if not isinstance(row['named_reviewers'], list) or sorted(row['named_reviewers']) != row['reviewers']:
+        raise ConsoleError('workflow_document_unavailable')
+    authorize_account(actor, row)
+    if row['ready']:
+        return {'state': 'ready'}
+    if row['state'] == 'running':
+        return {'state': 'running', 'phase': row['phase']}
+    return {'state': 'stopped'}
+
+
 def progress(console, *, actor_id, snapshot_id):
     annotations.authorize(console, actor_id, console._envelope(snapshot_id))
     with console.workflow_document_store._connect() as con:

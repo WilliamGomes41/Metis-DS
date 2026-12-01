@@ -627,7 +627,11 @@ import {bindRange} from '/annotations/binding.mjs';
       if (!node) continue;
       const anchors = ranges.get(block.block_id) || [];
       if (!anchors.length) {
-        replaceBlock(node,[document.createTextNode(block.text)]);
+        // The server already rendered untouched source text. Preserve its DOM and selection.
+        if (node.childNodes.length !== 1 || node.firstChild.nodeType !== Node.TEXT_NODE ||
+            node.firstChild.data !== block.text) {
+          replaceBlock(node,[document.createTextNode(block.text)]);
+        }
         continue;
       }
       const chars = Array.from(block.text);
