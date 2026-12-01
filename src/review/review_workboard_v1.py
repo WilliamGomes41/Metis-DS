@@ -592,37 +592,53 @@ _WORKBOARD_FILTER_LAYOUT = """<script>
 
 @diagnostic_phase("review_render")
 def _workboard_page(console: OperationsConsole, *, account: dict[str, Any],
-                    snapshot_id: str = '', q: str = '', page: int = 1, theme: str = '') -> str:
+                    snapshot_id: str = '', q: str = '', page: int = 1, theme: str = '') -> str | RedirectResponse:
     """Personal visible-page inventory over the existing authorized read path."""
     if 'reviewer' not in set(account.get('roles') or []):
+        if snapshot_id and account['account_id'] not in console._envelope(snapshot_id)['named_reviewers']:
+            return RedirectResponse('/review/trajectory?' + urlencode({'document': snapshot_id}), status_code=303)
         raise ConsoleError('reviewer_role_required')
     summary_reader = getattr(console, 'review_workboard_summaries', None)
     enrich = getattr(console, '_enrich_review_workboard_summaries', None)
     summaries = None
     if callable(summary_reader) and callable(enrich):
-        summaries = summary_reader(account['account_id'], metadata_only=True)
+        summaries = summary_reader(account['account_id'], snapshot_id=snapshot_id or None, metadata_only=True)
         envelopes = [summary['envelope'] for summary in summaries.values()]
         items = []
+    elif snapshot_id and callable(summary_reader):
+        items = review_workboard_items(console, account=account,
+                                       summaries=summary_reader(account['account_id'], snapshot_id))
+        envelopes = [item['envelope'] for item in items]
+    elif snapshot_id:
+        item = review_work_item(console, account=account, envelope=console._envelope(snapshot_id))
+        items = [item] if item else []
+        envelopes = [item['envelope'] for item in items]
     else:
         items = review_workboard_items(console, account=account)
         envelopes = [item['envelope'] for item in items]
-    if theme:
-        envelopes = [row for row in envelopes if row.get('family') == theme]
-    by_envelope = {row['snapshot_id']: row for row in envelopes}
-    if snapshot_id and snapshot_id not in by_envelope:
-        raise ConsoleError('reviewer_not_named_on_snapshot')
-    visible, pagination = console_ui._document_list_page(envelopes, q=q, page=page, path='/review')
-    from src.review.review_participation_ui_v1 import filters
-    pagination = pagination[pagination.index('<nav '):]
-    pagination = pagination.replace('/review?', '/review?' + _esc(urlencode({'work': 'mine', 'theme': theme})) + '&amp;')
-    if snapshot_id and not any(row['snapshot_id'] == snapshot_id for row in visible):
-        visible = [by_envelope[snapshot_id], *visible]
+
+    if snapshot_id:
+        if not envelopes:
+            # Distinguish an unknown document, a trajectory reader and a blocked assignment.
+            envelope = console._envelope(snapshot_id)
+            if account['account_id'] not in envelope['named_reviewers']:
+                return RedirectResponse('/review/trajectory?' + urlencode({'document': snapshot_id}), status_code=303)
+            raise ConsoleError('reviewer_not_named_on_snapshot')
+        visible = envelopes
+    else:
+        if theme:
+            envelopes = [row for row in envelopes if row.get('family') == theme]
+        visible, pagination = console_ui._document_list_page(envelopes, q=q, page=page, path='/review')
+        pagination = pagination[pagination.index('<nav '):]
+        pagination = pagination.replace('/review?', '/review?' + _esc(urlencode({'work': 'mine', 'theme': theme})) + '&amp;')
     if summaries is not None:
         selected = {row['snapshot_id']: summaries[row['snapshot_id']] for row in visible}
         enrich(account['account_id'], selected)
         items = review_workboard_items(console, account=account, summaries=selected)
     by_id = {item['snapshot_id']: item for item in items}
     visible = [row for row in visible if row['snapshot_id'] in by_id]
+    if snapshot_id and not visible:
+        raise ConsoleError('reviewer_not_named_on_snapshot')
     ledger_path = getattr(console, '_ledger_path', None)
     store = getattr(console, 'workflow_review_store', None)
     reader = getattr(store, 'read_review_participation_events', None)
@@ -658,6 +674,15 @@ def _workboard_page(console: OperationsConsole, *, account: dict[str, Any],
     if not visible:
         body += ('<p class="review-empty" data-personal-empty>Geen documenten gevonden.</p>' if q else
                  '<p class="review-empty" data-personal-empty>Geen aan jou toegewezen reviewdocumenten. Nieuw werk verschijnt hier zodra iemand je als reviewer kiest.</p>')
+    if snapshot_id:
+        back_params = {key: value for key, value in (('q', q), ('page', page if page > 1 else 0), ('theme', theme)) if value}
+        back = '/review' + ('?' + urlencode(back_params) if back_params else '')
+        return _page(_nav(account, 'review') + '<section class="room review-room"><h1>Review</h1>'
+            + console_ui._task_links('review')
+            + f'<p><a href="{_esc(back)}">Terug naar Mijn reviewwerk</a></p>' + body + '</section>',
+            title='Review — Metis', stylesheets=('review-workboard.css',))
+
+    from src.review.review_participation_ui_v1 import filters
     active_filters = ' · '.join(f'{label}: {_esc(value)}'
                                 for label, value in (('Thema', theme), ('Zoekterm', q.strip())) if value)
     filter_summary = ('<div class="review-workboard-filter-summary">'
@@ -768,6 +793,8 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
                         reviewer_id=account['account_id'], bindings=navigation.bindings,
                         fragments=navigation.fragments)) and route.get('actionable')
                     and route.get('canonical_task') == chosen_task), '')
+        if not chosen_task and not object.strip():
+            return _workboard_page(console, account=account, snapshot_id=document, q=q, page=page, theme=theme)
         read_inputs = None
         if document and object.strip():
             from src.review.review_passage_read_v1 import read_review_passage
@@ -802,9 +829,8 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
                 bindings=read_inputs.bindings, fragments=read_inputs.fragments)
             if not remaining:
                 return RedirectResponse('/review?' + urlencode({'document':document}), status_code=303)
-        if not chosen or (not object.strip() and not chosen_task):
-            rendered = _workboard_page(console, account=account, snapshot_id=chosen, q=q, page=page, theme=theme)
-            return rendered
+        if not chosen:
+            return _workboard_page(console, account=account, q=q, page=page, theme=theme)
         back = "/review?" + urlencode({"document": chosen, "q": q, "page": page})
         if theme:
             back += '&' + urlencode({'theme': theme})

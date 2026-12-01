@@ -8,6 +8,10 @@
       "linear_issue": "MET-167"
     },
     {
+      "github_issue": 1235,
+      "linear_issue": "MET-168"
+    },
+    {
       "github_issue": 1071,
       "linear_issue": "MET-79"
     },
@@ -446,6 +450,10 @@
     {
       "github_issue": 1230,
       "linear_issue": "MET-165"
+    },
+    {
+      "github_issue": 1231,
+      "linear_issue": "MET-166"
     }
   ]
 }
