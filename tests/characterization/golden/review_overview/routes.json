@@ -387,6 +387,12 @@
       ]
     ],
     [
+      "/mijn-werk/status",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/openapi.json",
       [
         "GET",

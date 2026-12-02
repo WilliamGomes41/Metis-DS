@@ -33,7 +33,7 @@ def summary_database():
     # Isolated test schema: only columns consumed by the read-only query.
     definitions = {
         "documents": """snapshot_id text, class text, envelope_payload jsonb, publication_eligibility text,
-            document_id text DEFAULT 'parity-document', source_id text DEFAULT 'parity-source',
+            document_id text DEFAULT 'parity-document', logical_document_id text DEFAULT 'parity-logical', source_id text DEFAULT 'parity-source',
             title text DEFAULT 'Parity', state text DEFAULT 'in_review', source_date date,
             replaces_snapshot_id text, source_version text DEFAULT '1.0', source_sha256 text,
             uploader_account_id text DEFAULT 'a', topic_id text DEFAULT 'parity-topic'""",

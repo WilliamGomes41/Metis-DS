@@ -1,4 +1,4 @@
-"""Role-specific console landing and shared navigation.
+"""Dashboard landing and shared navigation.
 
 # release-control-evidence: toegang
 # release-control-evidence: scope/belofte
@@ -157,29 +157,77 @@ def _rule(css: str, selector: str) -> str:
     return match.group(1)
 
 
-@pytest.mark.parametrize(("roles", "destination"), [
-    (("researcher",), "/source-selection"),
-    (("reviewer",), "/review"),
-    (("publisher",), "/publish"),
-    (("researcher", "reviewer"), "/source-selection"),
-    (("publisher", "researcher"), "/source-selection"),
-    (("publisher", "reviewer"), "/review"),
-    (("reviewer", "publisher", "researcher"), "/source-selection"),
+@pytest.mark.parametrize("roles", [
+    ("researcher",),
+    ("reviewer",),
+    ("publisher",),
+    ("researcher", "reviewer"),
+    ("publisher", "researcher"),
+    ("publisher", "reviewer"),
+    ("reviewer", "publisher", "researcher"),
 ])
-def test_authenticated_start_opens_the_workspace_for_the_account(tmp_path, roles, destination, production_app, production_console):
+def test_authenticated_start_opens_my_work(tmp_path, roles, production_app, production_console):
     console = _console(tmp_path, production_console=production_console)
     console.create_account(username="start.user", password=TEST_PASSWORD, roles=roles)
     client = _fresh_client(console, production_app=production_app)
     login = client.post("/login", data={"username": "start.user", "password": TEST_PASSWORD})
-    assert login.status_code == 200
-    assert login.url.path == destination
-    start = client.get("/", follow_redirects=False)
-    assert start.status_code == 303
-    assert start.headers["location"] == destination
-    assert start.headers["cache-control"] == "no-store"
-    assert _nav_entry(login.text, destination)[1] == "page"
-    assert "/" not in _nav_hrefs(login.text)
-    assert 'class="brand metis-brand" href="/"' in login.text
+    assert login.status_code == 200 and login.url.path == "/"
+    assert login.headers["cache-control"] == "no-store"
+    assert _h1s(login.text) == ["Mijn werk"]
+    assert re.search(r'data-my-work-count[^>]*>0<', login.text)
+    assert 'class="brand metis-brand" href="/" aria-current="page"' in login.text
+    assert 'class="my-work-document-card" href="/tree"' in login.text
+    assert _h1s(client.get("/tree").text) == ["Documenten"]
+
+
+def test_catalog_count_groups_versions_and_refreshes_for_both_roles(tmp_path, production_app, production_console):
+    from tests.test_test_document_deletion_postgres import receive
+
+    console = _console(tmp_path, production_console=production_console)
+    accounts = _accounts(console)
+    client = _client(console, production_app=production_app)
+    reviewer = _client(console, "reviewer.bert", production_app=production_app)
+    assert client.get("/mijn-werk/status").json() == {"documents": 0}
+    assert reviewer.get("/mijn-werk/status").json() == {"documents": 0}
+
+    first = receive(console, accounts, version="1.0", title="Eerste bron")
+    receive(console, accounts, prior=first, version="2.0", title="Eerste bron")
+    assert re.search(r'data-my-work-count[^>]*>1<', reviewer.get("/").text)
+    assert client.get("/mijn-werk/status").json() == {"documents": 1}
+
+    other_reviewer = console.create_account(username="reviewer.other", password=TEST_PASSWORD, roles=("reviewer",))
+    second = receive(console, {**accounts, "reviewer": other_reviewer}, title="Andere bron")
+    for session in (client, reviewer):
+        assert session.get("/mijn-werk/status").json() == {"documents": 2}
+        assert "Andere bron" in session.get("/tree").text
+    denied = reviewer.get("/source-selection", params={"document": second})
+    assert denied.status_code == 400
+    assert 'data-error-code="reviewer_not_named_on_snapshot"' in denied.text
+    assert client.get("/source-selection", params={"document": second}).status_code == 200
+
+
+def test_refresh_reports_read_failure_and_denies_an_ended_session(tmp_path, monkeypatch, production_app, production_console):
+    from src.operations_console_v1 import ConsoleError
+
+    console = _console(tmp_path, production_console=production_console)
+    _accounts(console)
+    client = _client(console, production_app=production_app)
+    other_browser = _fresh_client(console, production_app=production_app)
+    assert other_browser.get("/mijn-werk/status").status_code == 401
+    assert client.get("/mijn-werk/status").headers["cache-control"] == "no-store"
+
+    def unavailable():
+        raise ConsoleError("workflow_document_unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(console, "list_document_cards", unavailable)
+        assert "Tijdelijk niet beschikbaar" in client.get("/").text
+        failed = client.get("/mijn-werk/status")
+        assert failed.status_code == 503 and failed.json() == {"documents": None}
+    assert client.get("/mijn-werk/status").json() == {"documents": 0}
+    console.logout(client.cookies.get("console_session"))
+    expired = client.get("/mijn-werk/status", follow_redirects=False)
+    assert expired.status_code == 401 and "documents" not in expired.json()
 
 
 def test_tree_documenten_unchanged_v232(tmp_path: Path, *, production_app, production_console) -> None:

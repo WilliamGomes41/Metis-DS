@@ -43,7 +43,7 @@ REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE = "workflow_review_store_required_for_d
 
 
 # Shared compact card shape; every consumer retains the same metadata checks.
-_DOCUMENT_CARD_COLUMNS = """d.snapshot_id,d.document_id,d.source_id,d.title,d.class,d.state,
+_DOCUMENT_CARD_COLUMNS = """d.snapshot_id,d.document_id,d.logical_document_id,d.source_id,d.title,d.class,d.state,
                            to_char(d.source_date,'YYYY-MM-DD') AS date,
                            d.replaces_snapshot_id,
                            d.source_version AS version,d.source_sha256 AS sha256,

@@ -1,0 +1,37 @@
+.my-work-document-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1.5rem;
+  gap: .45rem 1rem;
+  align-items: center;
+  max-width: 24rem;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--edge);
+  background: var(--white);
+  color: var(--text);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.my-work-document-card:hover {
+  border-color: var(--paars);
+  background: var(--surface-soft);
+}
+
+.my-work-document-card:focus-visible {
+  outline: 2px solid var(--paars);
+  outline-offset: 3px;
+}
+
+.my-work-document-card [data-my-work-count] {
+  grid-column: 1;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.my-work-document-card svg {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  width: 1.5rem;
+  color: var(--paars);
+}

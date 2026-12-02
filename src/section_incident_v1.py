@@ -90,7 +90,7 @@ def build_incident(probe, application_events, platform_events=()):
             'step': choice(diagnostic.get('step'), {'page_usability'}),
             'expected': choice(diagnostic.get('expected'), {'task_controls_available', 'navigation_available',
                 'upload_form_available', 'document_choice_and_status', 'review_inventory_or_empty',
-                'publication_inventory_or_empty', 'document_inventory_or_empty', 'settings_navigation_available', 'document_inventory_loaded'}),
+                'publication_inventory_or_empty', 'document_inventory_or_empty', 'settings_navigation_available', 'document_inventory_loaded', 'document_catalog_count_available'}),
             'observed': choice(diagnostic.get('observed'), {'pending','ready','partial','error','loaded','timeout','network_error','probe_error'}),
             'elapsed_ms': number(diagnostic.get('elapsed_ms')),
         }

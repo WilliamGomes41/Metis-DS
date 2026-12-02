@@ -369,7 +369,7 @@ def test_installed_layout_receipt_opens_annotation_for_uploaded_source(tmp_path,
     console=state(tmp_path, production_console=production_console);_,reviewer=accounts(console)
     with TestClient(installed_app(console),base_url='https://testserver') as client:
         login(client)
-        assert client.get('/').url.path == '/source-selection'
+        assert client.get('/').url.path == '/'
         receipt=upload(client,reviewer)
         selected=client.get(receipt.headers['location'])
         sid=console.list_envelopes()[0]['snapshot_id']
