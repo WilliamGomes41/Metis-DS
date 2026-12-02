@@ -8,15 +8,16 @@ therefore re-checks all publication gates through ``publish()``.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse
 
 from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError, PostgresCanonicalPublicationStore
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
+from src.publication.publication_readiness_v1 import READINESS_AUTHORITY_UNAVAILABLE
 from src.documents.document_status_v1 import derive_lifecycle_status
-from src.request_diagnostics_v1 import diagnostic_phase
+from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error
 
 from src.operations_console_app import (
     BLOCKER_LABELS,
@@ -28,7 +29,8 @@ from src.operations_console_app import (
     _page,
     _task_links,
 )
-from src.operations_console_v1 import ConsoleError, OperationsConsole
+from src.operations_console_v1 import ConsoleError, OperationsConsole, PRE_REVIEW_BLOCKED
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 
 CURATION_BLOCKER_LABELS = {
     "review_work_incomplete": (
@@ -396,6 +398,76 @@ def _compact_card(console: OperationsConsole, envelope: dict[str, Any]) -> str:
     view = unchecked_publish_view(snapshot_id=snapshot_id)
     _apply_release_state(console, envelope, view)
     return _card(envelope, view, _RELEASE_DISPLAY[view["overall_state"]])
+
+
+def dashboard_publication_actions(console, account, documents):
+    """Offer the existing publisher action only for a currently ready open revision."""
+    if "publisher" not in account["roles"]:
+        return [], False
+    candidates = [row for row in documents if row["publication_eligibility"] != PRE_REVIEW_BLOCKED]
+    summaries = console.publication_summaries([row["snapshot_id"] for row in candidates])
+    actions = []
+    incomplete = False
+    for row in candidates:
+        snapshot_id = row["snapshot_id"]
+        if summaries[snapshot_id].get("release_id"):
+            continue
+        try:
+            readiness = console.consider_publish(actor_id=account["account_id"], snapshot_id=snapshot_id)
+        except (ConsoleError, WorkflowDocumentStoreError) as exc:
+            note_handled_error(getattr(exc, "code", None) or str(exc))
+            incomplete = True
+            continue
+        if READINESS_AUTHORITY_UNAVAILABLE in readiness.get("blockers", ()):
+            incomplete = True
+        if readiness.get("publication_ready") is True:
+            actions.append({
+                "title": row["title"], "version": row["version"],
+                "href": "/publish?" + urlencode({"document": snapshot_id}),
+                "label": "Publicatie afronden",
+            })
+    return actions, incomplete
+
+
+def active_publications_page(console, account):
+    """Read-only catalog over the same active registry metadata as Mijn werk."""
+    headers = {"Cache-Control": "no-store"}
+    status = 200
+    try:
+        catalog = console.canonical_publication_store.active_publication_catalog()
+    except CanonicalPublicationStoreError as exc:
+        note_handled_error(str(exc))
+        content = '<p class="banner warn" role="status">Actieve publicaties zijn tijdelijk niet beschikbaar.</p>'
+        status = 503
+    else:
+        try:
+            documents = {row["snapshot_id"]: row for row in console.list_document_cards()} if catalog else {}
+        except ConsoleError as exc:
+            note_handled_error(exc.code)
+            documents = {}
+        rows = []
+        for release in catalog:
+            snapshot_id = release["snapshot_id"]
+            document = documents.get(snapshot_id)
+            title = document["title"] if document else "Publicatie " + release["release_version"]
+            source = f'<p class="muted">Bronversie {_esc(document["version"])}</p>' if document else ""
+            link = ""
+            if document and "publisher" in account["roles"]:
+                href = "/publish?" + urlencode({"document": snapshot_id})
+                link = f'<p><a href="{_esc(href)}">Bekijk publicatie</a></p>'
+            rows.append(
+                '<article class="doc-card">'
+                f'<h2>{_esc(title)}</h2>{source}'
+                f'<p>Actieve kennisobjecten <strong>{release["object_count"]}</strong></p>'
+                f'<p class="muted">Gepubliceerd op {_esc(release["published_at"][:10])}</p>'
+                f'{link}</article>'
+            )
+        content = '<div class="doc-list">' + "".join(rows) + '</div>' if rows else '<p>Er zijn geen actieve publicaties.</p>'
+    return HTMLResponse(_page(
+        _nav(account) + '<section class="room"><h1>Actieve publicaties</h1>'
+        '<p><a href="/">Terug naar Mijn werk</a></p>' + content + '</section>',
+        title="Actieve publicaties — Metis",
+    ), status_code=status, headers=headers)
 
 
 def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> None:
