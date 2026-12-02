@@ -34,6 +34,8 @@ The G0 local operations console MVP is implemented in this repository (`vvn-data
 
 ## 2. Dependency inventory
 
+The [optional Windows client](../desktop/windows/README.md) uses Electron to open the existing Metis console in a transparent desktop window. It runs locally and uses the existing Metis address and sign-in. The browser console and server deployments can run independently of this desktop dependency.
+
 | Capability | Current implementation | Target / production implication | Required by | Cost/setup exposure | Status |
 |---|---|---|---|---|---|
 | Authoritative code | GitHub repository `WilliamGomes41/VENVN-DS` (public during the declared MVP period under Protocol v2.5) | After MVP restore private hosting or an organization plan that can protect a private default branch | G1 | Current free personal plan cannot protect a private default branch (403); public MVP is the accepted workaround | **Implemented:** G1 technical protection is ON |
