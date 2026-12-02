@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse
 from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError, PostgresCanonicalPublicationStore
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
 from src.documents.document_status_v1 import derive_lifecycle_status
+from src.request_diagnostics_v1 import diagnostic_phase
 
 from src.operations_console_app import (
     BLOCKER_LABELS,
@@ -408,6 +409,10 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
 
     @app.get("/publish", response_class=HTMLResponse)
     def publish_get(request: Request, document: str = "") -> str:
+        with diagnostic_phase("publish_document" if document else "publish_overview"):
+            return publish_page(request, document)
+
+    def publish_page(request: Request, document: str) -> str:
         account = _publisher_account(console, request)
         rows: list[str] = []
         other_rows: list[str] = []
@@ -423,10 +428,11 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
                 other_rows.append(_compact_card(console, envelope))
                 continue
             try:
-                considered = console.consider_publish(
-                    actor_id=account["account_id"],
-                    snapshot_id=envelope["snapshot_id"],
-                )
+                with diagnostic_phase("publish_check"):
+                    considered = console.consider_publish(
+                        actor_id=account["account_id"],
+                        snapshot_id=envelope["snapshot_id"],
+                    )
             except ConsoleError as exc:
                 considered = {
                     "state": envelope.get("state"),
@@ -493,10 +499,11 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
                 raise ConsoleError("withdrawal_confirmation_required")
             if not isinstance(console, DurablePublicationConsole):
                 raise ConsoleError("durable_publication_store_required")
-            result = console.withdraw_document(
-                actor_id=account["account_id"], snapshot_id=snapshot_id,
-                expected_release_id=expected_release_id, reason=reason,
-            )
+            with diagnostic_phase("publish_withdraw"):
+                result = console.withdraw_document(
+                    actor_id=account["account_id"], snapshot_id=snapshot_id,
+                    expected_release_id=expected_release_id, reason=reason,
+                )
         except ConsoleError as exc:
             messages = {
                 "withdrawal_confirmation_required": "Bevestig expliciet welke publicatie je wilt intrekken.",

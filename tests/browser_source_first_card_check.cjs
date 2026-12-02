@@ -130,58 +130,94 @@ const tasks=require('./browser_annotation_tasks.cjs');
  await row('population').getByText(population,{exact:true}).waitFor();
  await page.getByRole('button',{name:'Uitleg bij Voor wie?',exact:true}).click();
  await page.locator('#annotation-help-population').getByText('Dit mag een deel van de uitspraak zijn.',{exact:false}).waitFor();
+ const cardId=new URL(page.url()).searchParams.get('annotation');
+ assert.ok(cardId,'The opened card must have a saved identity');
+ const hasRole=(command,role,text)=>command.selection.ranges.some(a=>a.role===role && a.quote===text);
+ function matchesSave(request,match) {
+  if(request.method()!=='POST' || new URL(request.url()).pathname!=='/annotations/api') return false;
+  const command=request.postDataJSON();
+  return command.snapshot_id===sid && command.annotation_id===cardId && match(command);
+ }
+ async function receiptFor(match) {
+  const response=await page.waitForResponse(response=>matchesSave(response.request(),match));
+  assert.equal(response.status(),200);
+  const command=response.request().postDataJSON(),receipt=await response.json();
+  assert.deepEqual([receipt.annotation_id,receipt.revision,receipt.generation],
+   [cardId,command.expected_revision+1,command.expected_generation+1]);
+  return receipt;
+ }
+ async function storedAt(receipt) {
+  const overview=await read();
+  const saved=overview.entries.find(e=>e.annotation_id===cardId);
+  assert.ok(saved,'The acknowledged card must still exist');
+  assert.deepEqual([saved.revision,overview.generation],[receipt.revision,receipt.generation]);
+  return saved;
+ }
  // Capture the real editor response before the final role is written. Deliver it once
  // on reload to reproduce a navigation that overlapped the preceding save.
- const previousPage=await page.evaluate(async()=>{
+ const previousPage=await page.evaluate(async id=>{
   const response=await fetch(location.href,{cache:'no-store'});
   if(!response.ok) throw Error('Could not capture annotation page');
-  return response.text();
- });
- const savedRoles=page.waitForResponse(response=>{
-  const request=response.request();
-  if(new URL(response.url()).pathname!=='/annotations/api' || request.method()!=='POST') return false;
-  const ranges=request.postDataJSON().selection.ranges;
-  return ranges.some(a=>a.role==='population' && a.quote===population) &&
-         ['scope','condition','exception'].every(role=>ranges.some(a=>a.role===role && a.quote===support));
- });
+  const html=await response.text();
+  const state=JSON.parse(new DOMParser().parseFromString(html,'text/html').getElementById('annotation-data').textContent);
+  return {html,revision:state.entries.find(e=>e.annotation_id===id).revision};
+ },cardId);
+ const savedRoles=receiptFor(command=>hasRole(command,'population',population) &&
+  ['scope','condition','exception'].every(role=>hasRole(command,role,support)));
  for(const role of ['scope','condition','exception']) {
   await tasks.addAs(page,block(support),support,role);
   await row(role).getByText(support,{exact:true}).waitFor();
  }
- assert.equal((await savedRoles).status(),200);
- await page.route(page.url(),route=>route.fulfill({contentType:'text/html',body:previousPage}),{times:1});
+ const beforeReload=await savedRoles;
+ assert.ok(previousPage.revision<beforeReload.revision,'The injected page must predate the acknowledged role changes');
+ await page.route(page.url(),route=>route.fulfill({contentType:'text/html',body:previousPage.html}),{times:1});
  await page.reload();
  await page.locator('#annotation-editor-inputs:enabled').waitFor();
  await row('exception').getByText(support,{exact:true}).waitFor();
  await row('population').getByText(population,{exact:true}).waitFor();
+ const restored=JSON.parse(await page.locator('#annotation-data').textContent());
+ assert.equal(restored.entries.find(e=>e.annotation_id===cardId).revision,beforeReload.revision);
  for(const [role,text] of [['population',population],...['scope','condition','exception'].map(role=>[role,support])]) {
   await minus(role,text).click();
   await row(role).getByText(text,{exact:true}).waitFor({state:'detached'});
  }
  // One literal in two application roles: removing one role clears that role's field only.
- const fieldsOf=async()=>page.evaluate(async sid=>{
-  const data=await (await fetch('/annotations/api?document='+sid)).json();
-  return data.entries.find(entry=>entry.annotation_id===new URL(location.href).searchParams.get('annotation'))?.field_evidence;
- },sid);
+ const savedBoth=receiptFor(command=>hasRole(command,'population',support) && hasRole(command,'scope',support));
  for(const role of ['population','scope']) {
   await tasks.addAs(page,block(support),support,role);
   await row(role).getByText(support,{exact:true}).waitFor();
  }
- await page.waitForFunction(async sid=>{
-  const data=await (await fetch('/annotations/api?document='+sid)).json();
-  const fields=data.entries.find(entry=>entry.annotation_id===new URL(location.href).searchParams.get('annotation'))?.field_evidence;
-  return fields?.target_group_span?.span && fields?.scope_span?.span;
- },sid);
- await minus('population',support).click();
- await row('population').getByText(support,{exact:true}).waitFor({state:'detached'});
- await page.waitForFunction(async sid=>{
-  const data=await (await fetch('/annotations/api?document='+sid)).json();
-  const entry=data.entries.find(entry=>entry.annotation_id===new URL(location.href).searchParams.get('annotation'));
-  return !entry?.ranges.some(a=>a.role==='population');
- },sid);
- let fields=await fieldsOf();
- assert.equal(fields.target_group_span.span,null,JSON.stringify(fields.target_group_span));
- assert(fields.scope_span.span,JSON.stringify(fields.scope_span));
+ const both=await savedBoth;
+ const shared={block_id:await block(support).getAttribute('data-source-block'),start:0,end:Array.from(support).length};
+ const onlyScope=command=>command.expected_revision===both.revision && hasRole(command,'scope',support) &&
+  !command.selection.ranges.some(a=>a.role==='population');
+ // Hold the actual write: the UI updates immediately while PostgreSQL still serves both roles.
+ let release;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const delayRemoval=async route=>{
+  if(matchesSave(route.request(),onlyScope)) await gate;
+  await route.continue();
+ };
+ await page.route('**/annotations/api',delayRemoval);
+ try {
+  const sent=page.waitForRequest(request=>matchesSave(request,onlyScope));
+  const savedRemoval=receiptFor(onlyScope);
+  await minus('population',support).click();
+  await row('population').getByText(support,{exact:true}).waitFor({state:'detached'});
+  await sent;
+  const previous=await storedAt(both);
+  assert.deepEqual(previous.field_evidence.target_group_span.span,shared);
+  assert.deepEqual(previous.field_evidence.scope_span.span,shared);
+  release();
+  const latest=await storedAt(await savedRemoval);
+  assert.equal(latest.ranges.some(a=>a.role==='population'),false);
+  assert.ok(latest.ranges.some(a=>a.role==='scope' && a.quote===support));
+  assert.equal(latest.field_evidence.target_group_span.span,null);
+  assert.deepEqual(latest.field_evidence.scope_span.span,shared);
+ } finally {
+  release();
+  await page.unroute('**/annotations/api',delayRemoval);
+ }
  await minus('scope',support).click();
  await row('scope').getByText(support,{exact:true}).waitFor({state:'detached'});
  await page.setViewportSize({width:1440,height:1000});

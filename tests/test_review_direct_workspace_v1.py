@@ -159,14 +159,17 @@ def test_waiting_duties_are_not_counted_as_completed_work():
     assert 'afgerond' not in response.text
 
 
-@pytest.mark.parametrize('task', ['contextual', 'batch'])
-def test_task_page_returns_to_selected_document(monkeypatch, task):
+@pytest.mark.parametrize(('task', 'current_heads', 'worklist'), [
+    ('contextual', True, ''), ('second_review', True, ''), ('batch', True, ''),
+    ('inventory', False, ''), ('disposition', False, 'selected-source-list'),
+])
+def test_task_page_returns_to_selected_document(monkeypatch, task, current_heads, worklist):
     from src.review.review_passage_read_v1 import ReviewDocumentInputs
     captured = []
 
     def read(console, account, snapshot_id, *, current_only=False):
         assert snapshot_id == 'two' and account['account_id'] == 'reviewer'
-        assert current_only is (task == 'batch')
+        assert current_only is current_heads
         inputs = ReviewDocumentInputs(console._envelope(snapshot_id), [], [], 'captured-revision', None)
         captured.append(inputs)
         return inputs
@@ -175,16 +178,19 @@ def test_task_page_returns_to_selected_document(monkeypatch, task):
     selected_task = task
     def render(console, account, document, object='', *, task='', counts=None,
                context_target='', context_mode='', context_saved=False, read_inputs=None, queue_page=1,
-               review_revision='', overview_url=''):
+               review_revision='', overview_url='', expected_source_list=''):
         assert document == 'two' and task == selected_task
         assert (context_target, context_mode, context_saved) == ('', '', False)
         assert captured == [read_inputs] and read_inputs.revision == 'captured-revision'
         assert queue_page == 1 and review_revision == ''
-        assert overview_url == ''
+        assert overview_url == '' and expected_source_list == worklist
         return '<h1>Passages beoordelen</h1><a class="btn-secondary" href="/review">Ander document kiezen</a>'
     monkeypatch.setattr('src.review.review_workboard_v1._render_review_room', render)
     console = Console(documents=[('one', document('One')), ('two', document('Two'))])
-    response = client(console).get('/review', params={'document':'two','task':task})
+    params = {'document': 'two', 'task': task}
+    if worklist:
+        params['worklist'] = worklist
+    response = client(console).get('/review', params=params)
     assert response.status_code == 200
     assert 'Passages beoordelen' in response.text
     assert 'href="/review?document=two&amp;q=&amp;page=1"' in response.text

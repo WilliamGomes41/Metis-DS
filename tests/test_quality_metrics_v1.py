@@ -122,7 +122,8 @@ def test_settings_and_capture_do_not_expand_document_access(tmp_path, *, product
     assert 'href="/settings/quality/compare"' not in response.text
     assert response.status_code == 200, response.text
     assert 'Kwaliteit &amp; werkproces' in response.text
-    assert 'Niet volledig meetbaar' in response.text
+    assert 'Gebouwde KO’s' in response.text
+    assert 'Niet volledig meetbaar' in client.get('/inzicht?tab=kwaliteit&view=table&analysis=review').text
     assert client.get('/inzicht?tab=kwaliteit&view=table&from=invalid').status_code == 400
 
 

@@ -85,6 +85,12 @@
       ]
     ],
     [
+      "/annotations/card-basis",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/annotations/check",
       [
         "GET"
@@ -127,6 +133,18 @@
       ]
     ],
     [
+      "/annotations/saved-cards",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/section-coverage",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/annotations/source",
       [
         "POST"
@@ -139,7 +157,19 @@
       ]
     ],
     [
+      "/annotations/source-search",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/annotations/source-status",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/source-window",
       [
         "GET"
       ]

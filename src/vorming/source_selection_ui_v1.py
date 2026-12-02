@@ -587,7 +587,8 @@ def install(app, console, require, page, nav, esc):
             query = esc(urlencode({'document': sid}))
             latest = next(reversed(envelope.get('processing_attempts') or []), {})
             if envelope['annotation_source_prepared'] or envelope.get('annotation_source_started'):
-                annotate = f'<a class="btn-primary" href="/annotations?{query}">Annoteren</a>'
+                readiness = 'prepared' if envelope['annotation_source_prepared'] else 'preparing'
+                annotate = f'<a class="btn-primary" data-open-annotation="{readiness}" href="/annotations?{query}">Annoteren</a>'
             elif not envelope.get('received_source') or envelope['annotation_has_formed_work']:
                 annotate = '<p>Lever een nieuwe bronversie in om deze tekst te annoteren.</p>'
                 if 'researcher' in actor['roles']:
@@ -738,6 +739,30 @@ def install(app, console, require, page, nav, esc):
         notice = '<div class="banner ok">Document veilig ontvangen. Start de bronverwerking wanneer je wilt.</div>' if request.query_params.get('received') == 'yes' else ''
         controls = ''
         script = '<script>document.addEventListener("submit",function(event){const form=event.target;if(!form.matches("form[action=\\"/source-selection/start\\"]"))return;if(form.dataset.submitting){event.preventDefault();return;}form.dataset.submitting="yes";form.querySelector("button").disabled=true;});</script>'
+        script += """<script>
+(() => {
+const room = document.getElementById('source-selection');
+function remember(path, opening) {
+  try {
+    sessionStorage.setItem('metis-annotation-click', JSON.stringify({
+      path, opening, time: performance.timeOrigin + performance.now()
+    }));
+  } catch (_) { /* Timing is optional when browser storage is disabled. */ }
+}
+room.addEventListener('click', event => {
+  const link = event.target.closest('a[data-open-annotation]');
+  if (link && !event.defaultPrevented && event.button === 0 && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
+    remember(link.pathname + link.search, link.dataset.openAnnotation);
+  }
+});
+room.addEventListener('submit', event => {
+  const form = event.target;
+  if (!event.defaultPrevented && form.matches('form[action="/annotations/source"]')) {
+    remember('/annotations?' + new URLSearchParams({document:form.elements.document.value}), 'fresh');
+  }
+});
+})();
+</script>"""
         if running_visible and not scoped_document:
             refresh_url = request.url.path + (f'?{request.url.query}' if request.url.query else '')
             refresh = f'<a class="btn-secondary" href="{esc(refresh_url)}">Ververs status</a>'

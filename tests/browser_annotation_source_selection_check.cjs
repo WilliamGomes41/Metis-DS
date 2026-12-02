@@ -8,7 +8,7 @@ const fs=require('node:fs');
  try {
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   const page=await context.newPage(),errors=[];
-  page.on('pageerror',error=>errors.push(error.message));
+  page.on('pageerror',error=>errors.push(error.stack || error.message));
   await page.goto(base+'/login');await page.locator('[name=username]').fill(manifest.username);await page.locator('[name=password]').fill(manifest.password);
   await Promise.all([page.waitForURL(url=>url.pathname!='/login'),page.locator('button[type=submit]').click()]);
   await page.goto(base+'/ingest');
@@ -90,11 +90,12 @@ const fs=require('node:fs');
   saved=(await read(page)).entries[0];assert.equal(saved.pending_range.block_id,firstId);assert.equal(saved.pending_range.quote,emoji);assert.equal(saved.pending_range.start,2);assert.equal(saved.pending_range.end,7);
   await page.screenshot({path:output+'/source-keyboard-desktop.png',fullPage:true});
   const mobile=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,storageState:await context.storageState()});
-  const touchPage=await mobile.newPage();touchPage.on('pageerror',error=>errors.push(error.message));
+  const touchPage=await mobile.newPage();touchPage.on('pageerror',error=>errors.push(error.stack || error.message));
   await touchPage.goto(base+'/annotations?'+new URLSearchParams({document:sid,annotation}));
   const mobileContents=touchPage.getByRole('navigation',{name:'Inhoudsopgave',exact:true});
   {
     await mobileContents.getByRole('link',{name:'Bevestigde bronselectie',exact:true}).waitFor();
+    await mobileContents.locator('[data-section-status="checked"]').waitFor();
     assert.equal(await mobileContents.locator('[data-section-status="checked"]').count(),1);
     await touchPage.screenshot({path:output+'/section-coverage-mobile.png',fullPage:true});
     await mobileContents.getByRole('button',{name:'Alleen selectie vastleggen',exact:true}).click();

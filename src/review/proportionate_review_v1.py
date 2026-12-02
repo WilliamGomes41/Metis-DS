@@ -118,7 +118,7 @@ def regular_individual_review_queue(objects: Iterable[dict[str, Any]], *, review
     key=review_priority_rank)
 
 
-def review_queue_page(rows, snapshot_id, task, page, *, page_size=25, label='passages'):
+def review_queue_page(rows, snapshot_id, task, page, *, page_size=25, label='passages', worklist=''):
     """Page a fully validated queue; required context remains outside the slice."""
     total = len(rows)
     pages = max(1, (total + page_size - 1) // page_size)
@@ -129,7 +129,8 @@ def review_queue_page(rows, snapshot_id, task, page, *, page_size=25, label='pas
     links = []
     for number, text in ((page - 1, 'Vorige'), (page + 1, 'Volgende')):
         if 1 <= number <= pages:
-            query = urlencode({'document': snapshot_id, 'task': task, 'queue_page': number})
+            query = urlencode({'document': snapshot_id, 'task': task, 'queue_page': number,
+                               **({'worklist': worklist} if worklist else {})})
             links.append(f'<a href="/review?{escape(query, quote=True)}">{text}</a>')
     navigation = (f'<nav aria-label="Reviewpassages">{total} {label} · pagina {page} van {pages}'
                   f' · {" · ".join(links)}</nav>')

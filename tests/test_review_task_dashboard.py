@@ -182,6 +182,15 @@ def test_dashboard_accounts_for_every_passage_without_hiding_followup_work():
     assert 'Kennisvoorstellen beoordelen' in dashboard
     assert inventory.count('data-passage-id=') == 25
     assert followup.count('data-passage-id=') == 25
+    basis = re.search(r'worklist=([0-9a-f]{64})&amp;task=disposition', inventory)[1]
+    pinned = _render_review_index('snap-430', rows, 'richtlijn', task='disposition', expected_source_list=basis,
+                                  fragments=fragments, bindings=approved_bindings(rows))
+    assert 'Onbeslist (338)' in pinned and 'worklist=' + basis in pinned
+    remaining = [r for r in rows if r['object_id'] != 'u0']
+    changed = _render_review_index('snap-430', remaining, 'richtlijn', task='disposition', expected_source_list=basis,
+                                   fragments=fragments, bindings=approved_bindings(remaining))
+    assert 'sinds de getoonde telling gewijzigd' in changed and 'data-passage-id=' not in changed
+
     for task, expected in (('inventory', {row['object_id'] for row in rows}),
                            ('disposition', {f'u{i}' for i in range(338)})):
         seen = set()
@@ -205,3 +214,41 @@ def test_dashboard_counts_passages_without_implying_semantic_or_selected_groups(
     assert "review-task-grid" not in html
     assert "1 selecties" not in html
 
+
+
+def test_workboard_source_filter_pins_actual_members_and_rechecks_delivery_rights(tmp_path, production_console, production_app):
+    from html import unescape
+    import re
+    from fastapi.testclient import TestClient
+    from tests.test_source_context_review_v1 import _system
+    from src.review.review_workboard_v1 import review_work_item
+
+    state, _, reviewer, _, _, command = _system(tmp_path, production_console=production_console)
+    sid = command['snapshot_id']
+    client = TestClient(production_app(state), base_url='https://testserver')
+    assert client.post('/login',data={'username':'bert','password':'bert-secret'}, follow_redirects=False).status_code == 303
+    board = client.get('/review').text
+    inventory = unescape(re.search(r'data-review-inventory[^>]*?href="([^"]+)"',board)[1])
+    assert sid in inventory
+    def pill():
+        html = client.get(inventory).text
+        link, count = re.search(r'href="([^"]*worklist=[^"]+)">Onbeslist \((\d+)\)',html).groups()
+        return unescape(link), int(count)
+    def ids(path):
+        page = client.get(path)
+        assert page.status_code == 200
+        return set(re.findall(r'data-(?:passage-id|source-record)="([^"]+)"', page.text))
+    before, count = pill()
+    expected = set(review_work_item(state, account=reviewer, envelope=state._envelope(sid))['closure_gap_ids'])
+    assert count == len(expected) and expected and ids(before) == expected
+    state.confirm_source_context(**command)
+    changed = client.get(before)
+    assert 'sinds de getoonde telling gewijzigd' in changed.text and 'data-source-record=' not in changed.text and 'data-passage-id=' not in changed.text
+    after, count_after = pill()
+    actual = set(review_work_item(state, account=reviewer, envelope=state._envelope(sid))['closure_gap_ids'])
+    assert after != before and count_after == len(actual) and ids(after) == actual
+    envelope = state.workflow_document_store.get_envelope(sid)
+    envelope['named_reviewers'] = []
+    state.workflow_document_store.write_bundle(envelope=envelope)
+    denied = client.get(after, follow_redirects=False)
+    assert denied.status_code in (303,403,404) and 'data-passage-id' not in denied.text

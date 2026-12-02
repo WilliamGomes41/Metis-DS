@@ -108,9 +108,22 @@ def _verified_context(target, cached, window, fragment_count, additions):
 
 
 class ReviewSourceRecords:
-    @diagnostic_phase('source_views_prepare_records')
     def prepare_review_source(self, input_reference, payload, *, extraction=None):
-        from src.vorming.prepared_source_views_v1 import contract, prepare
+        if not isinstance(payload, dict):
+            fail('source_read_oracle_mismatch')
+        prepared, _ = self._prepare_source_records(input_reference, payload, extraction)
+        return prepared
+
+    def prepare_annotation_source(self, extraction):
+        # The annotation producer starts with canonical extracted bytes and has
+        # no caller-supplied view to compare. Return its verified blocks too.
+        return self._prepare_source_records(
+            {'snapshot_id': extraction['source']['snapshot_id'], 'extraction_hash': extraction['record_hash']},
+            None, extraction)
+
+    @diagnostic_phase('source_views_prepare_records')
+    def _prepare_source_records(self, input_reference, payload, extraction):
+        from src.vorming.prepared_source_views_v1 import VERSION, contract, prepare
         from src.vorming.source_preparation_context_v1 import KEY, stored_extraction
         if extraction is None:
             with self.documents._connect() as con:
@@ -145,26 +158,27 @@ class ReviewSourceRecords:
                     or header.get('views_id') != views_id or header.get('layout') != 1
                     or header.get('extraction_hash') != row['record_hash']
                     or header.get('source') != extraction['source']
-                    or header.get('version') != payload.get('version')
+                    or header.get('version') != (payload.get('version') if payload is not None else VERSION)
                     or header.get('fragments_hash') != extraction['fragments_hash']
                     or header.get('docling_hash') != stable_hash(extraction.get('docling_record'))
                     or header.get('extractor_contract') != extraction['extractor_contract']
                     or header.get('contract') != contract()):
                 fail()
-            recorded = {**payload, 'extraction_hash': row['record_hash'],
-                        'extractor_contract': extraction['extractor_contract']}
-            if stable_hash(recorded) != header['payload_hash']:
-                fail('source_read_oracle_mismatch')
+            if payload is not None:
+                recorded = {**payload, 'extraction_hash': row['record_hash'],
+                            'extractor_contract': extraction['extractor_contract']}
+                if stable_hash(recorded) != header['payload_hash']:
+                    fail('source_read_oracle_mismatch')
             # This exact payload already passed the complete source oracle at
             # immutable publication. Reuse its proof on retry, without rebuilding.
             return PreparedReadSource(views_id, row['record_hash'], _json_text(header),
-                                      existing['header_hash'], (), (), ())
+                                      existing['header_hash'], (), (), ()), raw
         # Constructor checks alone establish mapping shape, not that supplied
         # text was actually reconstructed from the recorded raw source. Compare
         # the complete existing oracle before publishing any derived membership.
         # This one-time work happens outside document/claim transactions.
         root = prepare(raw)
-        if stable_hash(payload) != stable_hash(root.payload):
+        if payload is not None and stable_hash(payload) != stable_hash(root.payload):
             fail('source_read_oracle_mismatch')
         # JSONB dictionary order has no identity meaning. Derive aliases and
         # record order from the canonical oracle, never deserialization order.
@@ -214,7 +228,7 @@ class ReviewSourceRecords:
                 members.extend((views_id, name, public['block_id'], fid, hashes[fid]) for fid in sorted(deps))
         header['block_count'] = len(blocks)
         return PreparedReadSource(views_id, row['record_hash'], _json_text(header), stable_hash(header),
-                                  tuple(fragments), tuple(blocks), tuple(members))
+                                  tuple(fragments), tuple(blocks), tuple(members)), root.fragments
 
     @diagnostic_phase('source_views_publish_records')
     def publish_review_source(self, prepared, *, con=None):

@@ -185,3 +185,27 @@ def install_console_performance(app: Any) -> None:
     # Outermost observer sees request start and the complete ASGI response.
     from src.request_diagnostics_v1 import RequestDiagnostics
     app.add_middleware(RequestDiagnostics)
+
+
+def record_annotation_click(timing, command_id):
+    """Client-observed timings carried on the first successful save after selection."""
+    import re
+    from uuid import UUID
+    from src.telemetry.hub import record_event
+
+    if not isinstance(timing, str):
+        return
+    values = re.fullmatch(r"(prepared|preparing|fresh),([0-9]{1,6}),([0-9]{1,6})", timing)
+    if values is None:
+        return
+    try:
+        # A retry may deliver the same observation. Only a client-generated UUID
+        # can become a sample ID; annotate commands can also have free-form IDs.
+        sample_id = str(UUID(command_id))
+    except (ValueError, TypeError, AttributeError):
+        return
+    opening, ready_text, selected_text = values.groups()
+    ready, selected = int(ready_text), int(selected_text)
+    if ready <= selected <= 600_000:
+        record_event("annotation_click_observed", kind="measurement", opening=opening, sample_id=sample_id,
+                     selectable_ms=ready, first_selection_ms=selected)

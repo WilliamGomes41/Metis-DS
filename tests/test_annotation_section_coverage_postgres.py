@@ -61,7 +61,13 @@ def test_scope_and_exact_sections_survive_edits_and_recovery(tmp_path, monkeypat
     assert client.post('/login', data={'username': 'builder', 'password': 'human-build-secret'},
                        follow_redirects=False).status_code == 303
     page = client.get('/annotations', params={'document': sid})
-    assert 'Dekking hele richtlijn controleren' in page.text
+    def editor_contents():
+        response = client.get('/annotations/section-coverage', params={
+            'document':sid, 'extraction_hash':state['extraction_hash'], 'normalization':state['normalization']})
+        assert response.status_code == 200
+        return response.json()['contents']
+
+    assert 'Dekking hele richtlijn controleren' in editor_contents()
     assert 'data-section-status="' not in page.text
     result = client.post('/annotations/coverage', data={'document': sid, 'basis': initial['basis'], 'scope': 'full'},
                          headers={'Accept': 'application/json'})
@@ -86,9 +92,9 @@ def test_scope_and_exact_sections_survive_edits_and_recovery(tmp_path, monkeypat
     assert [row['status'] for row in view(reopened)['sections']] == ['open', 'checked', 'stale']
     with pytest.raises(ConsoleError, match='annotation_coverage_stale'):
         mark(third)
-    assert client.get('/annotations', params={'document': sid}).text.count('Opnieuw nakijken') == 1
+    assert editor_contents().count('Opnieuw nakijken') == 1
     write(scope='selection')
-    assert 'data-section-status="' not in client.get('/annotations', params={'document': sid}).text
+    assert 'data-section-status="' not in editor_contents()
 
     config = console.workflow_document_store.config
     archive = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(config)).export_state()

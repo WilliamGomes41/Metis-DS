@@ -36,7 +36,8 @@ def test_catalog_detects_sequence_table_and_collation_drift():
                                  check=True, capture_output=True, text=True)
             return [line.split("|") for line in run.stdout.splitlines()]
         clean = audit()
-        assert len(clean) == 48
+        assert len(clean) == 49
+        assert clean[-1] == ['048', 'annotation_editor_lookup', '2', '0', 'KOMT OVEREEN', '0']
         assert all(row[3:6] == ["0", "KOMT OVEREEN", "0"] for row in clean)
         # The built-in view rules already matched above. A separately defined
         # rule must be reported even when its firing mode is disabled.
@@ -52,7 +53,9 @@ def test_catalog_detects_sequence_table_and_collation_drift():
             connection.execute("ALTER SEQUENCE workflow.publication_refusals_refusal_id_seq INCREMENT BY 2 CYCLE")
             connection.execute("ALTER TABLE workflow.documents ENABLE ROW LEVEL SECURITY")
             connection.execute('ALTER TABLE api_access.tenants ALTER COLUMN name TYPE text COLLATE "C"')
+            connection.execute('DROP INDEX workflow.annotation_editor_object_lookup, workflow.annotation_editor_range_lookup')
         drift = audit()
-        assert sum(int(row[3]) for row in drift) == 3
+        assert sum(int(row[3]) for row in drift) == 5
         assert next(row for row in drift if row[0] == "010")[3] == "1"
+        assert drift[-1][3:5] == ['2', 'ONDERZOEK']
         assert all(row[5] != "0" for row in drift)

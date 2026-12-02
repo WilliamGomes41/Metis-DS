@@ -16,7 +16,16 @@ const assert = require('node:assert/strict');
       await page.goto(base + '/inzicht?tab=kwaliteit');
       const status = page.locator('#q-status');
       await status.filter({hasText: 'Berekend op'}).waitFor();
+      assert.equal(await page.locator('#q-route select').isVisible(), false);
       const before = await status.innerText();
+      const links = page.locator('#q-flow a');
+      assert.equal(await links.count(), 3);
+      const frozen = new URL(await links.first().getAttribute('href'), base).searchParams.get('measurement');
+      await links.first().click();
+      await page.getByRole('heading', {name:'Uitspraken', exact:true}).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('measurement'), frozen);
+      await page.goBack();
+      await status.filter({hasText: before}).waitFor();
       await Promise.all([page.waitForResponse(res => res.url().includes('/inzicht/api/quality')),
                          page.getByRole('button', {name: 'Verversen'}).click()]);
       await status.filter({hasText: before}).waitFor();
@@ -36,6 +45,9 @@ const assert = require('node:assert/strict');
       await status.filter({hasText: 'Geen toegang'}).waitFor();
       assert.equal(await page.locator('#q-body').isVisible(), false);
       await page.unroute('**/inzicht/api/quality*');
+      await page.goto(base + '/inzicht?tab=kwaliteit&analysis=review');
+      await status.filter({hasText: 'Berekend op'}).waitFor();
+      assert.equal(await page.locator('#q-route select').isVisible(), true);
     }
   } finally {
     await browser.close();

@@ -2250,6 +2250,7 @@ def _review_inventory(
     source_only: bool = False,
     edit_exclusions: bool = False,
     page: int = 1,
+    expected_source_list: str = "",
 ) -> str:
     """Every current passage remains reachable; no admission or finality writes."""
     from src.vorming.source_containers_v1 import source_accountability, partition
@@ -2285,6 +2286,7 @@ def _review_inventory(
     source_usage = {row["record"]["object_id"]: row["usage"] for row in containers["source"]}
     from src.vorming.source_accountability_v1 import is_source_record, evidence_of
     selected = []
+    disposition_ids = []
     for obj in objects:
         if obj.get("object_type") == "document":
             continue
@@ -2304,13 +2306,28 @@ def _review_inventory(
         disposition = definitive_review_disposition(obj)
         category = ("repair" if followup_tasks.get(object_id) == "repair" else
                     route_task or followup_tasks.get(object_id) or "handled")
+        if followup_tasks.get(object_id) == "disposition":
+            disposition_ids.append(object_id)
+            if task == "disposition":
+                category = "disposition"
         if task != "inventory" and category != task:
             continue
         selected.append((obj, category, disposition))
     # Source-selection owns its existing complete exclusion form. Review pages
     # render only visible rows after exact source/actor classification.
+    source_list = ''
+    source_count = ''
+    if task in {'inventory', 'disposition'} and not source_only:
+        from src.integrity_kernel import stable_hash
+        source_list = stable_hash([snapshot_id, reviewer_id, snapshot_revision, disposition_ids])
+        source_count = f' ({len(disposition_ids)})'
+        if task == 'disposition' and expected_source_list and expected_source_list != source_list:
+            href = _esc(urlencode({'document':snapshot_id,'worklist':source_list,'task':'disposition'}))
+            return ('<section><h2>Bronpassages afhandelen</h2><p>De werklijst is sinds de getoonde telling gewijzigd.</p>'
+                    f'<a href="/review?{href}">Open de actuele werklijst{source_count}</a></section>')
     visible, navigation = ((selected, '') if source_only else
-                           _review_queue_page(selected, snapshot_id, task, page))
+                           _review_queue_page(selected, snapshot_id, task, page,
+                                              worklist=source_list if task == 'disposition' else ''))
     for obj, category, disposition in visible:
         object_id = str(obj.get('object_id') or '')
         if is_source_record(obj) and (evidence_of(obj).get("version") == "source-accountability-v2" or role_of(obj) or projection[object_id]["human_action"] == "technical_repair"):
@@ -2510,6 +2527,8 @@ def _review_inventory(
     if source_only:
         return source_html or '<p class="review-task-empty">Er zijn geen bronregels om af te handelen.</p>'
     title = ("Kennisvoorstellen en bronverantwoording" if source_groups else "Alle passages en hun afhandeling") if task == "inventory" else labels[task]
+    source_filter = _esc(urlencode({'document': snapshot_id, **({'worklist':source_list} if source_list else {}),
+                                    'task':'disposition'}))
     return (
         '<section class="review-passage-inventory">'
         + _review_task_header(snapshot_id, title, "Beoordelingswerk en bronafhandeling zijn afzonderlijke controles; de aantallen mogen overlappen")
@@ -2517,7 +2536,7 @@ def _review_inventory(
         + f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Alle passages bekijken</a></p>'
         + (f'<nav class="review-filter" data-review-filter aria-label="Filter bronafhandeling">'
            f'<a{" aria-current=\"page\"" if task == "disposition" else ""} '
-           f'href="/review?document={_esc(snapshot_id)}&amp;task=disposition">Onbeslist</a> · '
+           f'href="/review?{source_filter}">Onbeslist{source_count}</a> · '
            f'<a{" aria-current=\"page\"" if task == "inventory" else ""} '
            f'href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Alles</a></nav>'
            if task in {"inventory", "disposition"} else '')
@@ -2585,13 +2604,15 @@ def _render_review_index(
     page: int = 1,
     console: OperationsConsole | None = None,
     batch_selection=None,
+    expected_source_list: str = "",
 ) -> str:
     task = normalize_review_task(task)
     bindings = list(bindings) if bindings is not None else None
     if task in {"inventory", "disposition", "waiting", "repair"}:
         return _review_inventory(snapshot_id, snapshot_objects, review_path=review_path,
                                  bindings=bindings, reviewer_id=reviewer_id, task=task,
-                                 snapshot_revision=snapshot_revision, fragments=fragments, page=page)
+                                 snapshot_revision=snapshot_revision, fragments=fragments, page=page,
+                                 expected_source_list=expected_source_list)
     if task in {"", "contextual", "batch", "second_review"}:
         # This existing renderer owns all presentations of the one content task.
         routes = None
@@ -2949,6 +2970,7 @@ def _render_review_room(
     queue_page: int = 1,
     review_revision: str = "",
     overview_url: str = "",
+    expected_source_list: str = "",
 ) -> str:
     reviewer_id = str(account.get("account_id") or "")
     chosen = document.strip()
@@ -3004,6 +3026,7 @@ def _render_review_room(
                 review_path,
                 snapshot_revision,
                 task=chosen_task,
+                expected_source_list=expected_source_list,
                 bindings=bindings,
                 reviewer_id=reviewer_id, fragments=fragments,
                 page=queue_page, console=console, batch_selection=batch_selection,
@@ -3029,7 +3052,7 @@ def _render_review_room(
                         snapshot_revision, local_fragments, source_available)
                 return render_review_page(console, account, focused_inputs, obj,
                     task=chosen_task, draft=draft, conflict=conflict,
-                    origin_revision=review_revision, overview_url=overview_url)
+                    origin_revision=review_revision, overview_url=overview_url, queue_page=queue_page)
             objects_html += '<h2>Kennisvoorstellen beoordelen</h2>'
             if review_revision and review_revision != snapshot_revision:
                 objects_html += '<p class="banner warn" data-review-return-changed>De revisie is gewijzigd sinds je naar Vorming ging. Controleer het huidige voorstel en beoordeel deze versie opnieuw.</p>'
@@ -5442,7 +5465,8 @@ def create_console_app(
         account = _require(request)
         if publish_confirmed != "yes":
             raise ConsoleError("publish_confirmation_required")
-        result = state.publish(actor_id=account["account_id"], snapshot_id=snapshot_id)
+        with diagnostic_phase("publish_commit"):
+            result = state.publish(actor_id=account["account_id"], snapshot_id=snapshot_id)
         if result.get("status") != "PASS":
             blockers = result.get("blockers") or ["object_tuple_required"]
             raise ConsoleError(str(blockers[0]))

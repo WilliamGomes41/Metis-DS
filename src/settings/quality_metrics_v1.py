@@ -20,6 +20,7 @@ from src.review.closed_review_loop_v1 import REVIEW_AUDIT_EVIDENCE_EVENT
 from src.review.source_discrepancy_v1 import CRITICAL, DETAILS_KEY, FORMATION_KEY
 
 DEFINITION_VERSION = "quality-workprocess-v1.1.0"
+REVIEW_DEFINITION = "quality-workprocess-v1.2.0"
 ROUTES = ("deterministic", "semantic", "remainder", "unknown")
 DEFINITIONS = {
     "direct": "Eerste inhoudelijke besluiten over oorspronkelijke kandidaten; uitstel en structuur uitgesloten. Onbekende vergelijking is geen succes.",
@@ -75,7 +76,8 @@ def select_cohort(documents: list[dict[str, Any]], filters: dict[str, str]) -> l
 
 
 def build_report(documents: list[dict[str, Any]], *, as_of: str,
-                 filters: dict[str, str] | None = None) -> dict[str, Any]:
+                 filters: dict[str, str] | None = None, definition: str = DEFINITION_VERSION) -> dict[str, Any]:
+    historical_passages = definition == DEFINITION_VERSION
     filters = filters or {}
     cohort = select_cohort(documents, filters)
     events = []
@@ -168,7 +170,7 @@ def build_report(documents: list[dict[str, Any]], *, as_of: str,
                     metric["changed_fields"].update(evidence.get("changed_fields") or [])
         dispositions = Counter()
         open_ids = []
-        for obj in objects:
+        for obj in objects if historical_passages else ():
             if obj.get("object_type") == "document":
                 continue
             disposition = (obj.get("metadata") or {}).get("passage_register") or obj.get("passage_register") or {}
@@ -193,8 +195,8 @@ def build_report(documents: list[dict[str, Any]], *, as_of: str,
                         "ingest_kind": env.get("ingest_kind"), "route": document_route(env, objects),
                         "object_count": sum(o.get("object_type") != "document" for o in objects),
                         "high_risk_objects": sum(bool((o.get("risk") or {}).get("requires_second_review")) for o in objects),
-                        "open_passages": len(open_ids), "source_age_days": age,
-                        "dispositions": dict(dispositions),
+                        **({"open_passages": len(open_ids), "source_age_days": age, "dispositions": dict(dispositions)}
+                           if historical_passages else {}),
                         "interactions": burden["review_interactions"], "object_decisions": burden["object_decisions"],
                         "run_count": len(run_by_id), "ready_observed": doc.get("ready_observed"),
                         "processing_blocker": env.get("processing_blocker")})
@@ -215,13 +217,13 @@ def build_report(documents: list[dict[str, Any]], *, as_of: str,
         row["coverage"] = coverage(row["known_comparisons"], row["first_decisions"])
         row["direct_rate"] = row["direct"] / row["first_decisions"] if row["coverage"] == "measurable" else None
     durations = sorted(publications)
-    return {"definition_version": DEFINITION_VERSION, "definitions": DEFINITIONS,
+    return {"definition_version": definition, "definitions": {k:v for k,v in DEFINITIONS.items() if historical_passages or k != "open"},
             "as_of": as_of, "filters": filters, "scope": [d["snapshot_id"] for d in details],
             "cohort_size": len(details), "source_count_before_filters": len(documents),
             "routes": per_route, "burden": burden, "documents": details,
             "processing_runs": dict(processing), "semantic_configurations": list(versions.values()),
-            "open_passages": pending_total,
-            "oldest_unfinished_source_days": max(pending_age) if pending_age else None,
+            **({"open_passages": pending_total, "oldest_unfinished_source_days": max(pending_age) if pending_age else None}
+               if historical_passages else {}),
             "publication_duration_seconds": {"samples": len(durations),
                 "median": ((durations[(len(durations)-1)//2] + durations[len(durations)//2]) / 2) if durations else None,
                 "p90": durations[max(0, (9 * len(durations) + 9)//10 - 1)] if durations else None},
@@ -233,7 +235,8 @@ def build_report(documents: list[dict[str, Any]], *, as_of: str,
                 "by_formation": [{"formation_mode": mode, "model": model, "reports": count}
                                  for (mode, model), count in sorted(by_formation.items())]},
             "limitations": ["Vergelijking betreft een ingestcohort; gebeurtenissen beslaan het werk aan deze bronnen tot de gegevensgrens.",
-                "Open werk is een momentopname. Ouderdom betreft de bron, niet het ontstaan van een individuele taak.",
+                *(["Open werk is een momentopname. Ouderdom betreft de bron, niet het ontstaan van een individuele taak."]
+                  if historical_passages else []),
                 "Veldverschillen tellen per vastgelegd besluit of correctie; dit is geen telling van unieke inhoudelijke fouten.",
                 "Onbekende herkomst/vergelijking blijft zichtbaar. Geen werktijdmeting of bewijs van klinische correctheid.",
                 "Gemengde bronnen worden niet volledig aan één route toegeschreven. Verschillen bewijzen geen causaliteit.",

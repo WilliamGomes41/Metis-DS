@@ -34,9 +34,12 @@ PHASES = frozenset({'authorization', 'document_list', 'document_store_read', 'do
     'source_prepare', 'source_build_blocks', 'review_capture', 'review_revision',
     'source_views_prepare_records', 'source_views_publish_records', 'source_views_read_records',
     'source_views_hydrate', 'source_views_validate',
-    'review_projection', 'source_accountability', 'formation_replay'})
+    'review_projection', 'source_accountability', 'formation_replay',
+    'publish_overview', 'publish_document',
+    'publish_check', 'publish_commit', 'publish_withdraw'})
 COUNTERS = frozenset({'document_snapshot_reused', 'source_reconstruction_built', 'source_reconstruction_reused',
-    'source_reconstruction_unscoped', 'source_input_compared', 'source_input_hashed'})
+    'source_reconstruction_unscoped', 'source_input_compared', 'source_input_hashed',
+    'review_content_queue', 'review_source_queue'})
 HEARTBEAT_SECONDS = 15
 MAX_PHASE_EVENTS = 40
 MAX_TREE_NODES = 64

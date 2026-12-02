@@ -51,7 +51,8 @@ const assert = require('node:assert/strict');
       }, {command: manifest.saved_command, status});
     }
     let checkRequests = 0;
-    await page.route('**/annotations/api?*source_work=true', async route => {
+    const sourceWork=url=>url.pathname==='/annotations/api' && url.searchParams.get('source_work')==='true';
+    await page.route(sourceWork, async route => {
       if(++checkRequests === 1) assert.equal(await saveFromOtherTab('draft'), 200);
       await route.continue();
     });
@@ -62,9 +63,17 @@ const assert = require('node:assert/strict');
     assert.equal(page.url(), card);
     assert.equal(await final.count(), 0);
     assert.equal(await page.locator('#annotation-editor-inputs').isEnabled(), true);
+    await other.goto(workspace+'&overview=true');
+    const finding=other.locator('[id^="finding-"]').first();
+    await finding.waitFor();
+    const findingId=await finding.getAttribute('id');
+    await finding.click();
+    await other.getByRole('link',{name:'Sluit kaart',exact:true}).click();
+    await other.waitForURL(url=>url.searchParams.get('overview')==='true' && !url.searchParams.has('annotation'));
+    await other.waitForFunction(id=>document.activeElement?.id===id,findingId);
     assert.equal(await saveFromOtherTab('ready'), 200);
     await other.close();
-    await page.unroute('**/annotations/api?*source_work=true');
+    await page.unroute(sourceWork);
     await currentCheck.click();
     await panelHeading.waitFor();
     await page.goto(card);
@@ -81,7 +90,25 @@ const assert = require('node:assert/strict');
     await page.screenshot({path: output + '/document-check-open.png', fullPage: true});
     await page.reload();
     await toc.locator('[data-section-status="open"]').first().waitFor();
-    assert.equal(await page.getByRole('button', {name: 'Verder annoteren', exact: true}).count(), 0);
+    const back=page.getByRole('link',{name:'Terug naar annoteren',exact:true});
+    const section=(await toc.getByRole('link',{name:'Diagnostiek',exact:true}).getAttribute('href')).split('#').pop();
+    const navWrites=[];
+    page.on('request',req=>{
+      if(req.method()==='POST' && ['/annotations/api','/annotations/round','/annotations/finalize',
+        '/annotations/coverage'].includes(new URL(req.url()).pathname)) navWrites.push(req.url());
+    });
+    await back.click();
+    await page.waitForURL(url=>!url.searchParams.has('overview') && !url.searchParams.has('annotation'));
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    assert.equal(await page.locator('.ko-route [aria-current=step]').textContent(),'Annoteren');
+    assert.equal(await page.evaluate(()=>document.activeElement?.id),section);
+    await page.goBack();
+    await panelHeading.waitFor();
+    await page.goForward();
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await openCheck.click();await panelHeading.waitFor();
+    assert.equal(await page.locator('.ko-route [aria-current=step]').textContent(),'Documentcontrole');
+    assert.deepEqual(navWrites,[], 'a round is resumed, without starting a new round or build');
     assert.equal(await done.count(), 0);
     assert.equal(await page.locator('#annotation-editor-inputs').isEnabled(), true);
     await toc.getByRole('button', {name: 'Markeer als nagekeken: Algemeen', exact: true}).click();
@@ -91,7 +118,8 @@ const assert = require('node:assert/strict');
 
     await page.setViewportSize({width: 390, height: 844});
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    assert.equal(await page.getByText('Overige begeleidende tekst.', {exact: true}).isVisible(), true);
+    await toc.getByRole('link',{name:'Algemeen',exact:true}).click();
+    await page.getByText('Overige begeleidende tekst.', {exact:true}).waitFor();
     await page.screenshot({path: output + '/document-check-ready-mobile.png', fullPage: true});
     await final.click();
     await page.waitForURL(url => url.pathname === '/annotations/build');

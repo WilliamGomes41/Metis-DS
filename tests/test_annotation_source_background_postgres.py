@@ -10,10 +10,12 @@
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from threading import Event
 from time import monotonic, sleep
+from urllib.parse import urlencode
 
 import pytest
 from starlette.testclient import TestClient
 from tests.production_support import application_for
+from tests.test_execution_workspace_separation_v1 import Surface
 from tests.test_formation_repair_workplace import form_data
 from tests.test_workflow_runtime_privileges_v1 import runtime_role  # noqa: F401
 
@@ -163,7 +165,12 @@ def test_failed_extraction_is_visible_and_explicit_retry_preserves_source(produc
         assert 'Bronvoorbereiding opnieuw proberen' in failed.text
         assert 'Het uitlezen van de PDF duurde te lang.' in failed.text
         card = client.get('/source-selection', params={'selected_document': sid})
-        assert '>Annoteren</a>' in card.text and 'action="/annotations/source"' not in card.text
+        assert card.status_code == 200
+        page = Surface(card.text)
+        assert 'Annoteren' in page.text
+        assert [attrs['href'] for tag, attrs in page.tags if tag == 'a' and 'data-open-annotation' in attrs] == [
+            '/annotations?' + urlencode({'document': sid})]
+        assert not any(tag == 'form' and attrs.get('action') == '/annotations/source' for tag, attrs in page.tags)
         assert 'http-equiv="refresh"' not in failed.text
         with monkeypatch.context() as patch:
             patch.setenv('METIS_PROCESSING_ADMISSION', 'closed')

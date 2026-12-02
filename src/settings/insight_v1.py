@@ -562,7 +562,7 @@ def quality_projection(view: dict[str, Any]) -> dict[str, Any]:
         "calculation_id": view["record"]["calculation_id"], "as_of": report["as_of"],
         "calculated_at": view["record"]["completed_at"],
         "definition_version": report["definition_version"], "filters": report["filters"],
-        "cohort_size": report["cohort_size"], "open_passages": report["open_passages"],
+        "cohort_size": report["cohort_size"], "open_passages": report.get("open_passages"),
         "oldest_unfinished_source_days": report.get("oldest_unfinished_source_days"),
         "publication": report["publication_duration_seconds"], "burden": report["burden"],
         "routes": report["routes"], "changed_fields": dict(changed),
@@ -728,6 +728,9 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
 
     @app.get("/inzicht/api/quality")
     def insight_quality(request: Request) -> JSONResponse:
+        requested = request.query_params.get("report")
+        if not requested and request.query_params.get("analysis") != "review":
+            return app.state.insight_workprocess_api(request)
         account = require_account(request)
         store = getattr(app.state, "quality_store", None) or quality_store(state)
         try:
@@ -735,7 +738,18 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
             view = quality_view(state, store, account, filters, request.query_params.get("report"))
         except QualityViewError as exc:
             return JSONResponse({"error": exc.reason}, status_code=exc.status, headers=_HEADERS)
-        return JSONResponse(quality_projection(view), headers=_HEADERS)
+        result = quality_projection(view)
+        if 'open_passages' not in view['report']:
+            # Historical reports retain their original definition, including their passage count.
+            result.pop('open_passages')
+            result.pop('oldest_unfinished_source_days')
+            result['definitions'] = {key: value for key, value in result['definitions'].items() if key != 'open'}
+            for doc in result['documents']:
+                doc.pop('open_passages', None)
+                doc.pop('source_age_days', None)
+            for previous in result['trend']:
+                previous.pop('open_passages', None)
+        return JSONResponse(result, headers=_HEADERS)
 
     @app.get("/inzicht/api/documents")
     def insight_documents(request: Request) -> JSONResponse:

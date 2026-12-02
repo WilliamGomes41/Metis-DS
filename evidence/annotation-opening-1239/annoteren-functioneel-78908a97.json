@@ -1,0 +1,83 @@
+{
+  "release_sha": "38412f799fa381eb79e35090878638b77e7fa16c",
+  "kandidaat_sha": "78908a97d349a242005b7cb3370db26e654c2d6b",
+  "1.1.645": {
+    "reeds_gevormde_buren": 27,
+    "totaal_gevormd_inclusief_doelbron": 28,
+    "eerste_heropening_uit_review_ms": 1761,
+    "getoonde_blokken": 528,
+    "opgeslagen_anker_met_offsets_en_inhoudshash": true,
+    "schrijfacties_bij_heropenen": 0,
+    "nieuwe_extracties_bij_heropenen": 0,
+    "nieuwe_bouwopdrachten_bij_heropenen": 0,
+    "nieuwe_pogingen_bij_heropenen": 0,
+    "originele_bronlezingen_op_review": 3,
+    "originele_bronlezingen_vanaf_klik_en_controle": 0,
+    "originele_bronlezingen_met_verzoek": [
+      {
+        "path": "/review",
+        "request": "16c556c8ac3a4ec2b04326829a645f80",
+        "phase": "before_click"
+      },
+      {
+        "path": "/review",
+        "request": "b7dbdc6ef3244658a9f3277001682c81",
+        "phase": "before_click"
+      },
+      {
+        "path": "/review",
+        "request": "b7dbdc6ef3244658a9f3277001682c81",
+        "phase": "before_click"
+      }
+    ],
+    "aparte_correctie_onderbouwing_met_anker_opgeslagen": true,
+    "originele_bronlezingen_bij_correctie": 0
+  },
+  "kandidaat": {
+    "reeds_gevormde_buren": 27,
+    "totaal_gevormd_inclusief_doelbron": 28,
+    "eerste_heropening_uit_review_ms": 826,
+    "getoonde_blokken": 9,
+    "opgeslagen_anker_met_offsets_en_inhoudshash": true,
+    "schrijfacties_bij_heropenen": 0,
+    "nieuwe_extracties_bij_heropenen": 0,
+    "nieuwe_bouwopdrachten_bij_heropenen": 0,
+    "nieuwe_pogingen_bij_heropenen": 0,
+    "originele_bronlezingen_op_review": 3,
+    "originele_bronlezingen_vanaf_klik_en_controle": 0,
+    "originele_bronlezingen_met_verzoek": [
+      {
+        "path": "/review",
+        "request": "df5b5c7ac33a42c58d7e29b27678b343",
+        "phase": "before_click"
+      },
+      {
+        "path": "/review",
+        "request": "2eaf8239f8a5449ba1948c61f6a62848",
+        "phase": "before_click"
+      },
+      {
+        "path": "/review",
+        "request": "2eaf8239f8a5449ba1948c61f6a62848",
+        "phase": "before_click"
+      }
+    ],
+    "aparte_correctie_onderbouwing_met_anker_opgeslagen": true,
+    "originele_bronlezingen_bij_correctie": 0
+  },
+  "bronbereik_van_de_echte_opgeslagen_uitspraak_geverifieerd": true,
+  "echte_telemetrie_na_opslaan": {
+    "matched": 1,
+    "opening": "prepared",
+    "selectable_ms": 174,
+    "first_selection_ms": 264
+  },
+  "eerste_historische_klik_zonder_beheeropdracht": {
+    "gevormde_buren": 27,
+    "browsercontext": "nieuw ingelogd zonder eerdere editoropening",
+    "klik_ms": 2271,
+    "ttfb_ms": 1815,
+    "blokken": 24,
+    "anker_geverifieerd": true
+  }
+}
