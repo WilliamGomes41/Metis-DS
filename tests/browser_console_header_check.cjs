@@ -146,7 +146,9 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
           await writer.locator('[name=date]').fill('2026-10-09');
           await writer.locator('[name=family]').fill('fixture');
           await writer.locator('[name=review_option][value=one_other]').check();
-          await writer.locator('[name=review_reviewers]').selectOption(manifest.reviewer);
+          const reviewers = writer.locator('[name=review_reviewers]');
+          const reviewerOption = reviewers.locator('option').filter({hasText:'('+manifest.reviewer+')'});
+          await reviewers.selectOption(await reviewerOption.getAttribute('value'));
           await Promise.all([writer.waitForURL('**/annotations?**'), writer.locator('#ingest-submit').click()]);
         } finally {
           await writerContext.close();
