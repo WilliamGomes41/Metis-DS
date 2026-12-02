@@ -178,24 +178,8 @@ import {bindRange} from '/annotations/binding.mjs';
     url.hash=focus || source?.block_id || '';
     return url;
   }
-  // Returns can only target known views of this document. Never follow a supplied URL directly.
   function cardReturn() {
-    const raw=entry?.annotation_id===requested && parameters.get('back');
-    if(raw) {
-      try {
-        const supplied=new URL(raw,location.origin);
-        const review=supplied.pathname==='/review', samePage=supplied.pathname==='/annotations';
-        if(supplied.origin===location.origin && supplied.searchParams.get('document')===state.snapshot_id &&
-            ((review && supplied.searchParams.get('object')) || (samePage && !supplied.searchParams.has('annotation')))) {
-          const url=new URL(supplied.pathname,location.origin);
-          const allowed=review ? ['document','object','task','q','page','theme','queue_page'] :
-            ['document','overview','view','block','start','end','list_offset'];
-          for(const key of allowed) if(supplied.searchParams.has(key)) url.searchParams.set(key,supplied.searchParams.get(key));
-          if(samePage) url.hash=supplied.hash;
-          return url;
-        }
-      } catch { /* An incomplete link returns to the statement in its source. */ }
-    }
+    if(entry?.annotation_id===requested && state.card_return) return new URL(state.card_return,location.origin);
     return readerUrl();
   }
   function cardUrl(id,back,focus) {
@@ -1028,9 +1012,9 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   sourcePane.addEventListener('wheel',event=>{if(event.deltaY) browse(event.deltaY>0?'after':'before');},{passive:true});
   let touchStart;
-  sourcePane.addEventListener('touchstart',event=>{touchStart=event.touches[0]?.clientY;},{passive:true});
+  sourcePane.addEventListener('touchstart',event=>{touchStart=event.touches?.[0]?.clientY;},{passive:true});
   sourcePane.addEventListener('touchmove',event=>{
-    const distance=touchStart-event.touches[0]?.clientY;
+    const distance=touchStart-event.touches?.[0]?.clientY;
     if(Math.abs(distance)>20) {browse(distance>0?'after':'before');touchStart=undefined;}
   },{passive:true});
   sourcePane.addEventListener('pointerdown',()=>{reading=true;},{passive:true});
@@ -1099,7 +1083,39 @@ import {bindRange} from '/annotations/binding.mjs';
     searchForm.addEventListener('submit',event=>{event.preventDefault();findText(false);});
     more.addEventListener('click',()=>findText(true));
   }
-  let coverageSaving=false, coverageRequest=0;
+  let coverageSaving=false, coverageRequest=0, coverageOffset=0, coverageController=null;
+  async function loadSectionCoverage(offset=coverageOffset) {
+    if(!state.source_window || !state.confirmed_document_structure ||
+       state.document_round?.phase!=='checking' || coverageSaving || el('document-check-title')) return;
+    coverageController?.abort();
+    const controller=new AbortController(), request=++coverageRequest;
+    coverageController=controller;
+    try {
+      const result=await sourceResponse('/annotations/section-coverage',{...sourceParams(),offset},controller.signal);
+      if(request!==coverageRequest || coverageSaving || el('document-check-title')) return;
+      if(['working_revision_id','extraction_hash','normalization','generation'].some(key=>result[key]!==state[key]) ||
+         result.document_round?.revision!==state.document_round?.revision ||
+         result.current_build?.attempt_id!==state.current_build?.attempt_id ||
+         result.current_build?.state!==state.current_build?.state) {
+        throw new Error('De werkplek is gewijzigd. Open de actuele Documentcontrole.');
+      }
+      replaceContents(result.contents);
+      coverageOffset=offset;
+      el('coverage-status').replaceChildren();
+    } catch(error) {
+      if(controller.signal.aborted || request!==coverageRequest) return;
+      const retry=document.createElement('button');
+      retry.type='button'; retry.textContent='Sectiecontroles opnieuw laden';
+      retry.addEventListener('click',()=>loadSectionCoverage(offset));
+      el('coverage-status').replaceChildren(document.createTextNode(error.message+' '),retry);
+    } finally {
+      if(coverageController===controller) coverageController=null;
+    }
+  }
+  document.querySelector('.annotation-workplace').addEventListener('click',event=>{
+    const button=event.target.closest('[data-coverage-page]');
+    if(button) loadSectionCoverage(Number(button.dataset.coveragePage));
+  });
   function replaceContents(next) {
     const contents=document.querySelector('.annotation-contents');
     if(!contents || !next) return;
@@ -1127,10 +1143,14 @@ import {bindRange} from '/annotations/binding.mjs';
     notice.textContent='Dekking opslaan…';
     try {
       await flush();
-      const response=await fetch(form.action,{method:'POST',body:new FormData(form),headers:{Accept:'application/json'}});
+      const data=new FormData(form);
+      if(state.source_window && !el('document-check-title')) data.set('coverage_offset',String(coverageOffset));
+      const response=await fetch(form.action,{method:'POST',body:data,headers:{Accept:'application/json'}});
       const result=await response.json();
       if(el('document-check-title')) await refreshDocumentCheck();
-      if(result.generation===state.generation) replaceContents(result.contents);
+      if(result.generation===state.generation && (!el('document-check-title') || !data.has('coverage_offset'))) {
+        replaceContents(result.contents);
+      }
       notice.textContent=result.message || 'Dekking opslaan is niet gelukt.';
     } catch(error) {
       notice.textContent='Dekking opslaan is niet gelukt. Je kunt het opnieuw proberen.';
@@ -1142,6 +1162,7 @@ import {bindRange} from '/annotations/binding.mjs';
 
   let documentCheckRequest=0;
   async function refreshDocumentCheck(retry=true) {
+    coverageController?.abort();
     const request=++documentCheckRequest;
     const contentsRequest=coverageSaving ? null : coverageRequest;
     const response=await fetch('/annotations/api?'+new URLSearchParams({document:state.snapshot_id,source_work:'true',objects_revision:state.objects_revision}));
@@ -1396,10 +1417,14 @@ import {bindRange} from '/annotations/binding.mjs';
             const previous=index<0 ? state.cardSummaries.get(saved.annotation_id) : state.entries[index];
             state.cardsTotal+=Number(belongsInSavedList(saved))-Number(belongsInSavedList(previous));
           }
+          const previousStatus=state.entries[index]?.status;
           if (index < 0) state.entries.push(saved); else state.entries[index] = saved;
           committed = version; retryRequest = null;setEntryUrl(entry.annotation_id);
           if(el('document-check-title')) refreshDocumentCheck().catch(error=>{el('document-check-feedback').textContent=error.message;});
-          else for(const input of documentCheckHost.querySelectorAll('[name=expected_generation]')) input.value=data.generation;
+          else {
+            for(const input of documentCheckHost.querySelectorAll('[name=expected_generation]')) input.value=data.generation;
+            if(coverageController || previousStatus==='ready' || saved.status==='ready') loadSectionCoverage();
+          }
           el('retry').hidden = true;
           status(built() ? 'Aanpassing opgeslagen.' : data.status === 'ready' ? 'Klaar voor documentcontrole en opgeslagen.' : data.status === 'withdrawn' ? 'Annotatie teruggenomen en opgeslagen.' : 'Concept opgeslagen.');renderCard();
         } catch (error) {
@@ -1682,6 +1707,7 @@ import {bindRange} from '/annotations/binding.mjs';
   restorePlace().catch(()=>{status('De eerdere bronpositie kon niet worden geopend. Kies een passage uit de inhoudsopgave.');});
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
     if(state.source_window) {
+      loadSectionCoverage();
       const offset=Number(parameters.get('list_offset'));
       loadCardPage(Number.isSafeInteger(offset) && offset>0 ? offset : 0);
     }

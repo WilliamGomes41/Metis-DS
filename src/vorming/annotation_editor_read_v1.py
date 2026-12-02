@@ -54,20 +54,24 @@ def _document(con, actor, snapshot_id):
     return row
 
 
-def landing(console, *,actor_id,snapshot_id):
-    actor = console._account(actor_id,current=True)
-    with workflow_read_transaction(console.workflow_document_store) as con:
-        row = _document(con, actor, snapshot_id)
-        return {'ready': row['source_identity'] is not None, 'envelope':row['envelope']}
+def landing(console, *, actor_id, snapshot_id, open_editor=False, annotation_id=None, block=None):
+    with _capture(console, actor_id, snapshot_id, indexed=open_editor, landing=True) as (con, row, nav, header):
+        result = {'ready':row['source_identity'] is not None, 'envelope':row['envelope']}
+        if nav is not None:
+            result['editor'] = _overview(console, con, row, nav, header, annotation_id, block, None, None)
+        return result
 
 
 @contextmanager
-def _capture(console, actor_id, snapshot_id, *, indexed=True):
+def _capture(console, actor_id, snapshot_id, *, indexed=True, landing=False):
     store = console.workflow_document_store
     for attempt in range(2):
         actor = console._account(actor_id,current=True)
         with workflow_read_transaction(store) as con:
             row = _document(con, actor, snapshot_id)
+            if landing and (not indexed or row['source_identity'] is None or row['class'] == 'beslisboom'):
+                yield con, row, None, None
+                return
             if row['source_identity'] is None:
                 raise ConsoleError('annotation_source_not_prepared')
             if not indexed:
@@ -167,6 +171,44 @@ def _quote(anchor, blocks):
     return text
 
 
+def _pending_bindings(con, snapshot_id, object_ids):
+    """Follow 037's current evidence edges starting at the requested cards."""
+    rows = con.execute("""
+        WITH RECURSIVE reachable(root, object_id) AS (
+          SELECT id, id FROM unnest(%(ids)s::text[]) AS requested(id)
+          UNION
+          SELECT r.root, target.id FROM reachable r
+          CROSS JOIN LATERAL (
+            SELECT payload, review_dependency_keys->'objects' AS object_keys
+              FROM workflow.document_objects
+             WHERE snapshot_id=%(sid)s AND object_id=r.object_id ORDER BY position DESC LIMIT 1
+          ) head
+          CROSS JOIN LATERAL jsonb_array_elements(head.object_keys) dependency(value)
+          CROSS JOIN LATERAL (SELECT dependency.value #>> '{}' AS id) target
+          WHERE jsonb_typeof(dependency.value)='string' AND (
+            EXISTS (SELECT 1 FROM unnest(ARRAY[head.payload->'proposed_knowledge_relations',
+                       head.payload->'confirmed_knowledge_relations',head.payload->'relations',
+                       head.payload->'confirmed_relations']) family(links)
+                    CROSS JOIN LATERAL jsonb_array_elements(
+                        CASE WHEN jsonb_typeof(links)='array' THEN links ELSE '[]'::jsonb END) edge
+                    WHERE edge->>'target_object_id'=target.id
+                      AND edge->>'relation_type' NOT IN ('parent','child','child_of'))
+            OR head.payload @> jsonb_build_object('metadata',jsonb_build_object('confirmed_source_context',
+                 jsonb_build_array(jsonb_build_object('source_object_id',target.id)))))
+        )
+        SELECT DISTINCT r.root FROM reachable r
+        CROSS JOIN LATERAL (
+          SELECT payload#>>'{metadata,human_annotation,annotation_id}' AS annotation_id,
+                 payload#>>'{metadata,human_annotation,revision}' AS revision
+            FROM workflow.document_objects
+           WHERE snapshot_id=%(sid)s AND object_id=r.object_id ORDER BY position DESC LIMIT 1
+        ) head
+        JOIN workflow.annotation_heads h ON h.snapshot_id=%(sid)s AND h.annotation_id=head.annotation_id
+        WHERE h.revision::text IS DISTINCT FROM head.revision
+        """, {'sid': snapshot_id, 'ids': object_ids}).fetchall()
+    return {row['root'] for row in rows}
+
+
 def _bindings(con,row,ids):
     if not ids or not row['formation_evidence_id']:
         return {}
@@ -176,6 +218,7 @@ def _bindings(con,row,ids):
         SELECT DISTINCT ON (o.payload#>>'{metadata,human_annotation,annotation_id}')
                o.payload#>>'{metadata,human_annotation,annotation_id}' AS annotation_id,
                o.object_id,o.object_version,o.payload#>>'{content,clean_text}' AS text,
+               jsonb_array_length(o.review_dependency_keys->'objects') > 0 AS has_dependencies,
                h.revision::text IS DISTINCT FROM o.payload#>>'{metadata,human_annotation,revision}' AS pending
         FROM workflow.document_objects o JOIN workflow.annotation_heads h
           ON h.snapshot_id=o.snapshot_id AND h.annotation_id=o.payload#>>'{metadata,human_annotation,annotation_id}'
@@ -184,12 +227,13 @@ def _bindings(con,row,ids):
                           WHERE later.snapshot_id=o.snapshot_id AND later.object_id=o.object_id AND later.position>o.position)
         ORDER BY o.payload#>>'{metadata,human_annotation,annotation_id}',o.position DESC
         """,(row['snapshot_id'],ids)).fetchall()
-    if bindings and row['generation'] != row['sealed_generation']:
-        pending = {r['object_id'] for r in con.execute(
-            'SELECT object_id FROM workflow.annotation_pending_objects(%s) WHERE object_id=ANY(%s)',
-            (row['snapshot_id'],[b['object_id'] for b in bindings])).fetchall()}
+    # A mismatching own head is already pending. A matching isolated object
+    # cannot inherit pending status, so it never needs a source-wide traversal.
+    indirect = [b['object_id'] for b in bindings if b.pop('has_dependencies') and not b['pending']]
+    if indirect and row['generation'] != row['sealed_generation']:
+        inherited = _pending_bindings(con, row['snapshot_id'], indirect)
         for binding in bindings:
-            binding['pending'] = binding['object_id'] in pending
+            binding['pending'] = binding['pending'] or binding['object_id'] in inherited
     return {r.pop('annotation_id'):r for r in bindings}
 
 
@@ -264,45 +308,50 @@ def coverage_view(console, *, actor_id, snapshot_id, offset=0, extraction_hash=N
 
 
 def overview(console, *,actor_id,snapshot_id,annotation_id=None,block=None,position=None,expected_objects_revision=None):
+    with _capture(console,actor_id,snapshot_id) as (con,row,nav,header):
+        return _overview(console, con, row, nav, header, annotation_id, block, position, expected_objects_revision)
+
+
+def _overview(console, con, row, nav, header, annotation_id, block, position, expected_objects_revision):
     from src.vorming.annotation_document_check_v1 import read as read_round
     from src.vorming.human_annotation_build_v1 import latest_build
     from src.vorming.human_annotation_v1 import historical_finding
-    with _capture(console,actor_id,snapshot_id) as (con,row,nav,header):
-        entry = _entry(con,snapshot_id,annotation_id)
-        anchors = []
-        if entry:
-            anchors = list(entry['ranges']) + list(entry.get('declined_context',[]))
-            anchors.extend(a for a in (entry.get('pending_range'),entry.get('recommendation_strength_label')) if a)
-            if block is None and position is None and anchors:
-                primary = next((a for a in anchors if a.get('role')=='core'),anchors[0])
-                block = primary['block_id']
-        state = _read_page(console,con,row,nav,header,block,position,expected_objects_revision)
-        by_id = {b['block_id']:b for b in state['blocks']}
-        linked = selection_block_ids(entry)
-        if entry and entry.get('required_links'):
-            from src.vorming.human_annotation_v1 import _validate_historical_links, _validate_relationship_id
-            for relationship in entry['required_links']:
-                key = relationship['relationship_id']
-                _validate_relationship_id(key,relationship['role'],annotation_id)
-                linked.add(json.loads(key.removeprefix('link-v1:'))[2])
-        extra = source.read_blocks(con,nav,header,block_ids=linked-by_id.keys())
-        by_id.update({b['block_id']:b for b in extra})
-        if entry and entry.get('required_links'):
-            _validate_historical_links(entry,annotation_id,by_id)
-        for a in anchors:
-            a['quote'] = _quote(a,by_id)
-        if entry and (finding := historical_finding(entry)):
-            entry['historical_finding'] = finding
-        definition = structure.read(con,snapshot_id)
-        current_round = read_round(con,snapshot_id)
-        active = latest_build(con,snapshot_id)
-        state.update(source_identity=row['source_identity'], title=row['title'], entries=[entry] if entry else [],
-                     anchor_blocks=extra,object_bindings=_bindings(con,row,[annotation_id] if entry else []),
-                     document_round=current_round,current_build=active,
-                     build_is_current=bool(row['current_seal_id'] and row['sealed_generation']==row['generation']))
-        if definition is not None:
-            state[structure.KEY]=definition
-        return state
+    snapshot_id = row['snapshot_id']
+    entry = _entry(con,snapshot_id,annotation_id)
+    anchors = []
+    if entry:
+        anchors = list(entry['ranges']) + list(entry.get('declined_context',[]))
+        anchors.extend(a for a in (entry.get('pending_range'),entry.get('recommendation_strength_label')) if a)
+        if block is None and position is None and anchors:
+            primary = next((a for a in anchors if a.get('role')=='core'),anchors[0])
+            block = primary['block_id']
+    state = _read_page(console,con,row,nav,header,block,position,expected_objects_revision)
+    by_id = {b['block_id']:b for b in state['blocks']}
+    linked = selection_block_ids(entry)
+    if entry and entry.get('required_links'):
+        from src.vorming.human_annotation_v1 import _validate_historical_links, _validate_relationship_id
+        for relationship in entry['required_links']:
+            key = relationship['relationship_id']
+            _validate_relationship_id(key,relationship['role'],annotation_id)
+            linked.add(json.loads(key.removeprefix('link-v1:'))[2])
+    extra = source.read_blocks(con,nav,header,block_ids=linked-by_id.keys())
+    by_id.update({b['block_id']:b for b in extra})
+    if entry and entry.get('required_links'):
+        _validate_historical_links(entry,annotation_id,by_id)
+    for a in anchors:
+        a['quote'] = _quote(a,by_id)
+    if entry and (finding := historical_finding(entry)):
+        entry['historical_finding'] = finding
+    definition = structure.read(con,snapshot_id)
+    current_round = read_round(con,snapshot_id)
+    active = latest_build(con,snapshot_id)
+    state.update(source_identity=row['source_identity'], title=row['title'], entries=[entry] if entry else [],
+                 anchor_blocks=extra,object_bindings=_bindings(con,row,[annotation_id] if entry else []),
+                 document_round=current_round,current_build=active,
+                 build_is_current=bool(row['current_seal_id'] and row['sealed_generation']==row['generation']))
+    if definition is not None:
+        state[structure.KEY]=definition
+    return state
 
 
 def cards(console, *,actor_id,snapshot_id,offset=0,limit=40):
@@ -380,14 +429,26 @@ def _source_for_anchors(console, con, row, nav, header, block_ids, core_block):
 def check_input(console, *, actor_id, snapshot_id, annotation_id):
     """Capture one protected card, its original anchors and the edit precondition together."""
     from src.vorming.human_annotation_v1 import _read_set, historical_finding
-    with _capture(console, actor_id, snapshot_id) as (con, row, nav, header):
-        entry = _entry(con, snapshot_id, annotation_id, stored=True)
-        payload = entry['payload']
-        basis = _basis(console, con, row)
-        if historical_finding(payload):
-            # A historical relationship may refer to a removed range.
-            return entry, _read_set(console, snapshot_id)[1], [], basis
-        core = next((a for a in payload['ranges'] if a['role'] == 'core'), payload.get('pending_range'))
-        data = _source_for_anchors(console, con, row, nav, header, selection_block_ids(payload),
-                                   core['block_id'] if core and core['role'] == 'core' else None)
-        return entry, data['fragments'], data['proposal_blocks'], basis
+    for require_index in (False, True):
+        with _capture(console, actor_id, snapshot_id, indexed=require_index) as (con, row, nav, header):
+            if row['class'] == 'beslisboom':
+                raise ConsoleError('annotation_source_window_unavailable')
+            entry = _entry(con, snapshot_id, annotation_id, stored=True)
+            payload = entry['payload']
+            basis = _basis(console, con, row)
+            if historical_finding(payload):
+                # A historical relationship may refer to a removed range.
+                return entry, _read_set(console, snapshot_id)[1], [], basis
+            ids = selection_block_ids(payload)
+            if not ids:
+                return entry, [], [], basis
+            if nav is None:
+                index = source.navigation(con, row)
+                if index is None:
+                    # Only a legacy card with actual anchors needs an index upgrade.
+                    continue
+                nav, header = index
+            core = next((a for a in payload['ranges'] if a['role'] == 'core'), payload.get('pending_range'))
+            data = _source_for_anchors(console, con, row, nav, header, ids,
+                                       core['block_id'] if core and core['role'] == 'core' else None)
+            return entry, data['fragments'], data['proposal_blocks'], basis

@@ -8,6 +8,7 @@
 # release-control-evidence: metrics teller noemer score-must-drop
 # release-control-evidence: releasebewijs
 """
+import json
 from uuid import uuid4
 
 import pytest
@@ -64,6 +65,40 @@ def test_saved_card_check_matches_full_preflight_without_document_read(productio
     monkeypatch.setattr(annotations, '_read_set', full_read)
     checked = annotations.check_current(console, expected_objects_revision=expected_basis['objects_revision'], **args)
     assert checked == {**complete, 'basis': expected_basis}
+
+
+def test_1645_can_reopen_and_edit_the_same_windowed_annotation(production_console, tmp_path, monkeypatch):
+    from src.vorming import annotation_editor_read_v1 as editor
+    from tests import test_d5_code_rollback_postgres as rollback
+    from tests.production_support import restart_production
+
+    console, actor, _, sid, _, command, _ = setup(production_console, tmp_path / 'runtime')
+    identity = dict(actor_id=actor, snapshot_id=sid, annotation_id=command['annotation_id'])
+    current = editor.basis(console, **identity)
+    command.update(command_id=str(uuid4()), expected_revision=1, expected_generation=current['generation'],
+                   expected_objects_revision=current['objects_revision'])
+    command['selection']['object_type'] = 'condition'
+    assert annotations.save(console, actor_id=actor, **command)['revision'] == 2
+
+    monkeypatch.setattr(rollback, 'ANNOTATION_ROLLBACK', '38412f799fa381eb79e35090878638b77e7fa16c')
+    rollback.run_previous_annotation(console, tmp_path, """
+import json
+from uuid import uuid4
+from src.vorming import human_annotation_v1 as annotations
+command = json.loads(extra[0])
+view = annotations.overview(console, **scope)
+entry, = view['entries']
+assert entry['revision'] == 2 and entry['object_type'] == 'condition'
+assert entry['ranges'][0]['quote'] == command['selection']['ranges'][0]['quote']
+command.update(command_id=str(uuid4()), expected_revision=2, expected_generation=view['generation'],
+               expected_objects_revision=view['objects_revision'])
+command['selection']['object_type'] = 'recommendation'
+assert annotations.save(console, actor_id=actor, **command)['revision'] == 3
+""", actor, sid, json.dumps(command))
+
+    restored = editor.overview(restart_production(console), **identity)['entries'][0]
+    assert restored['revision'] == 3 and restored['object_type'] == 'recommendation'
+    assert restored['ranges'][0]['quote'] == command['selection']['ranges'][0]['quote']
 
 
 def test_click_observation_accepts_only_two_ordered_durations_and_an_opaque_id(monkeypatch):

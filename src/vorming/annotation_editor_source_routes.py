@@ -6,7 +6,7 @@ from src.operations_console_v1 import ConsoleError
 from src.vorming import annotation_editor_read_v1 as editor_read
 
 
-def install_source_routes(app, console, require, *, source_document_html):
+def install_source_routes(app, console, require, *, source_document_html, confirmed_contents):
     def respond(request, document, read, **options):
         try:
             actor = require(request)
@@ -37,6 +37,17 @@ def install_source_routes(app, console, require, *, source_document_html):
                       extraction_hash: str = Query(), normalization: str = Query(), after: int = Query(-1, ge=-1)):
         return respond(request, document, editor_read.search, query=query, after=after,
                        extraction_hash=extraction_hash, normalization=normalization)
+
+    @app.get('/annotations/section-coverage')
+    def section_coverage(request: Request, document: str, extraction_hash: str, normalization: str,
+                         offset: int = Query(0, ge=0)):
+        def read(*args, **kwargs):
+            view = editor_read.coverage_view(*args, **kwargs)
+            published = document in console.published_snapshot_ids([document])
+            return {key: view[key] for key in ('working_revision_id','extraction_hash','normalization',
+                                                'generation','document_round','current_build')} | {
+                    'contents': confirmed_contents(view, document, published=published)}
+        return respond(request, document, read, offset=offset, extraction_hash=extraction_hash, normalization=normalization)
 
     @app.get('/annotations/card-basis')
     def card_basis(request: Request, document: str, annotation: str, objects_revision: str | None = None):

@@ -192,14 +192,20 @@ def test_frozen_ko_and_publication_follow_cutover_and_partial_evidence(tmp_path,
     assert [r['release_id'] for r in partial['members']['published']] == [other_release]
     assert other_release in _rows(partial, 'published', other)
     assert 'niet volledig beschikbaar' in _rows(partial, 'published', second)
-    # 032 also invalidates a native-v1 object disappearing without a new annotation generation.
+    # Reorder the immutable revisions in this disposable v1 fixture. The current KO follows
+    # append position; its earlier version has no membership in the active release.
     current = next(r for r in partial['members']['built'] if r['snapshot_id'] == other)
     with console.workflow_document_store._connect() as con:
         con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
-        con.execute('DELETE FROM workflow.document_objects WHERE snapshot_id=%s AND object_id=%s',
-                    (other, current['object_id']))
-    deleted = report.measure(actor, {})
-    assert next(d['counts'] for d in deleted['documents'] if d['snapshot_id'] == other) == dict(statements=1,built=0,published=0)
+        old_version = con.execute('SELECT object_version FROM workflow.document_objects WHERE snapshot_id=%s '
+            'AND object_id=%s ORDER BY position LIMIT 1', (other,current['object_id'])).fetchone()['object_version']
+        assert old_version != current['object_version']
+        con.execute('UPDATE workflow.document_objects SET position=(SELECT max(position)+1 FROM workflow.document_objects '
+            'WHERE snapshot_id=%s) WHERE snapshot_id=%s AND object_id=%s AND object_version=%s',
+            (other,other,current['object_id'],old_version))
+    moved = report.measure(actor, {})
+    assert next(d['counts'] for d in moved['documents'] if d['snapshot_id'] == other) == dict(statements=1,built=1,published=0)
+    assert next(r['object_version'] for r in moved['members']['built'] if r['snapshot_id'] == other) == old_version
     assert partial == report.saved(actor, partial['id'])
 
 

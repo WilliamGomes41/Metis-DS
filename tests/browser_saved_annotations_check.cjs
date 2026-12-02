@@ -55,6 +55,8 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.locator('#annotation-simple-rows dd[data-row=core]').getByText(first,{exact:true}).waitFor();
     assert.equal(await savedRow(first).getByRole('link').getAttribute('aria-current'),'true');
     const closeCard=page.getByRole('link',{name:'Sluit kaart',exact:true});
+    assert(await closeCard.isVisible());
+    await page.locator('#annotation-controls').screenshot({path:output+'/saved-card-close-desktop.png'});
     const writes=[];
     page.on('request',req=>{
       if(req.method()==='POST' && ['/annotations/api','/annotations/round','/annotations/finalize',
@@ -152,6 +154,8 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await savedRow(first).getByRole('link').click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     assert.equal(await page.getByRole('button',{name:'Terug naar review',exact:true}).count(),0);
+    assert(await closeCard.isVisible());
+    await page.locator('#annotation-controls').screenshot({path:output+'/saved-card-close-mobile.png'});
 
     // The writer commits, but the client loses the receipt. Closing must keep the work available.
     const requestIds=[];

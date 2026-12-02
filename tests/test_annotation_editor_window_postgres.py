@@ -130,6 +130,132 @@ def test_window_authorizes_without_optional_review_card_projection(production_co
         reader.cards(restarted,actor_id=outsider['account_id'],snapshot_id=sid)
 
 
+@pytest.mark.parametrize('storage', ['legacy', 'v1'])
+def test_empty_card_save_check_and_withdraw_read_no_source(production_console, tmp_path, monkeypatch, storage):
+    from src.vorming import annotation_editor_read_v1 as reader
+    from src.vorming import annotation_source_window_v1 as index
+
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
+    if storage == 'v1':
+        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+    console, actor, _, sid, full, _ = source(production_console, tmp_path)
+    request = command(full)
+    args = dict(actor_id=actor, snapshot_id=sid, annotation_id=request['annotation_id'])
+    request['expected_objects_revision'] = reader.basis(console, **args)['objects_revision']
+
+    def unexpected_source(*args, **kwargs):
+        pytest.fail('an empty prose card reconstructed, indexed or read the pinned text')
+
+    monkeypatch.setattr(annotations, '_read_set', unexpected_source)
+    for method in ('navigation', 'read_blocks', 'exact_fragments', 'prepare_index'):
+        monkeypatch.setattr(index, method, unexpected_source)
+    for status in ('draft', 'withdrawn'):
+        request['selection']['status'] = status
+        saved = annotations.save(console, actor_id=actor, **request)
+        checked = annotations.check_current(console, **args, expected_objects_revision=request['expected_objects_revision'])
+        assert checked['revision'] == saved['revision']
+        assert checked['basis']['generation'] == saved['generation']
+        request.update(command_id=str(uuid4()), expected_revision=saved['revision'],
+                       expected_generation=saved['generation'])
+    with console.workflow_document_store._connect() as con:
+        assert con.execute('SELECT count(*) AS n FROM workflow.annotation_versions WHERE snapshot_id=%s',
+                           (sid,)).fetchone()['n'] == 2
+        assert not con.execute('SELECT 1 FROM workflow.annotation_build_commands WHERE snapshot_id=%s',
+                               (sid,)).fetchone()
+
+
+def test_frontier_follows_object_move_and_removal_on_both_documents(complete_postgres):
+    from src.vorming.annotation_editor_read_v1 import object_witness
+    from tests.test_review_command_storage_v1 import seed
+    from tests.test_workflow_postgres_concurrency import _envelope
+
+    store, _, origin, reviewer = seed(complete_postgres)
+    target = 'second-snapshot'
+    source_doc = store.get_envelope(origin)
+    store.write_bundle(envelope=_envelope(target, source_doc['uploader_account_id'], reviewer), objects=[])
+    with store._connect() as con:
+        first = object_witness(con, origin)
+        empty_target = object_witness(con, target)
+        assert first != empty_target
+        assert con.execute("UPDATE workflow.document_objects SET snapshot_id=%s WHERE snapshot_id=%s "
+                           "AND object_id='delta-b'", (target, origin)).rowcount == 1
+    with store._connect() as con:
+        moved_from, moved_to = object_witness(con, origin), object_witness(con, target)
+        assert moved_from != first and moved_to != empty_target
+        assert con.execute("DELETE FROM workflow.document_objects WHERE snapshot_id=%s AND object_id='delta-b'",
+                           (target,)).rowcount == 1
+    with store._connect() as con:
+        assert object_witness(con, origin) == moved_from
+        assert object_witness(con, target) not in {empty_target, moved_to}
+
+
+@pytest.mark.parametrize('storage', ['legacy', 'v1'])
+def test_fresh_compact_frontier_allows_exactly_one_correction(production_console, tmp_path, monkeypatch, storage):
+    from src.vorming import annotation_editor_read_v1 as reader
+    from tests.test_human_annotation_build_postgres import saved_source
+    from tests.test_human_annotation_review_postgres import candidate, correction_request, execute_build
+
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
+    if storage == 'v1':
+        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+    console, actor, sid, original = saved_source(production_console, tmp_path, context_function='supported_by')
+    execute_build(console, actor, sid)
+    correction = correction_request(console, sid, original)
+    args = dict(actor_id=actor, snapshot_id=sid, annotation_id=original['annotation_id'])
+    before = reader.basis(console, **args)
+    correction['expected_objects_revision'] = before['objects_revision']
+    next(a for a in correction['selection']['ranges'] if a['role'] == 'evidence')['evidence_function'] = 'explains'
+    # Normal review mutation after opening, through the supported public command.
+    reviewer = console._envelope(sid)['named_reviewers'][0]
+    console.confirm_object_type(actor_id=reviewer, snapshot_id=sid, object_id=candidate(console, sid)['object_id'],
+                                confirmed_object_type='explanation', expected_revision=console.objects_revision(sid))
+    fresh = reader.basis(console, **args)
+    assert fresh['objects_revision'] != before['objects_revision']
+    with pytest.raises(ConsoleError, match='annotation_objects_stale'):
+        annotations.save(console, actor_id=actor, **correction)
+    correction.update(command_id=str(uuid4()), expected_objects_revision=fresh['objects_revision'])
+    accepted = annotations.save(console, actor_id=actor, **correction)
+    assert accepted['revision'] == fresh['revision'] + 1
+    assert annotations.save(restart_production(console), actor_id=actor, **correction) == accepted
+    assert reader.basis(console, **args)['objects_revision'] == accepted['objects_revision']
+
+
+def test_selected_pending_edges_match_document_check_in_cycles_and_missing_targets(production_console, tmp_path):
+    from psycopg.types.json import Jsonb
+    from src.vorming import annotation_editor_read_v1 as reader
+    from tests.test_human_annotation_build_postgres import saved_source
+    from tests.test_human_annotation_review_postgres import correction_request, execute_build, save_second_claim
+
+    console, actor, sid, original = saved_source(production_console, tmp_path, context_function='supported_by')
+    second = save_second_claim(console, actor, sid)
+    execute_build(console, actor, sid)
+    objects = {o['metadata']['human_annotation']['annotation_id']: o['object_id']
+               for o in console.snapshot_objects(sid) if o.get('metadata', {}).get('human_annotation')}
+    first_id, second_id = objects[original['annotation_id']], objects[second['annotation_id']]
+    correction = correction_request(console, sid, original)
+    next(a for a in correction['selection']['ranges'] if a['role'] == 'evidence')['evidence_function'] = 'explains'
+    annotations.save(console, actor_id=actor, **correction)
+    # Only the first human statement changed. Probe independent, missing,
+    # mutually supporting and hierarchical edges on these actual current KOs.
+    for relation, target, expected in (
+            ('supported_by', 'absent-object', {first_id}),
+            ('supported_by', first_id, {first_id, second_id}),
+            ('parent', first_id, {first_id})):
+        with console.workflow_document_store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+            for oid, kind, destination in ((first_id, 'supported_by', second_id), (second_id, relation, target)):
+                con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{confirmed_relations}',%s) "
+                            "WHERE snapshot_id=%s AND object_id=%s",
+                            (Jsonb([{'relation_type': kind, 'target_object_id': destination}]), sid, oid))
+            oracle = {r['object_id'] for r in con.execute(
+                'SELECT object_id FROM workflow.annotation_pending_objects(%s)', (sid,)).fetchall()}
+            assert oracle == expected
+            for chosen in ([first_id], [second_id], ['absent-object'], [first_id, second_id]):
+                assert reader._pending_bindings(con, sid, chosen) == oracle.intersection(chosen)
+        selected = reader.overview(console, actor_id=actor, snapshot_id=sid, annotation_id=second['annotation_id'])
+        assert selected['object_bindings'][second['annotation_id']]['pending'] == (second_id in expected)
+
+
 def test_open_round_with_many_cards_keeps_section_checks_off_the_editor_request(
         production_console, production_app, tmp_path, monkeypatch):
     from starlette.testclient import TestClient
@@ -162,18 +288,56 @@ def test_open_round_with_many_cards_keeps_section_checks_off_the_editor_request(
 
     def forbidden(*args, **kwargs):
         pytest.fail('Opening the editor read other cards or the full section coverage before selection')
-    original = reader.overview
-    def narrow(*args, **kwargs):
-        assert not kwargs.get('include_coverage'), 'ordinary editor requested coverage for every saved card'
-        return original(*args, **kwargs)
-
+    documents = []
+    read_document = reader._document
+    def count_document(con, account, snapshot_id):
+        documents.append(snapshot_id)
+        return read_document(con, account, snapshot_id)
     with monkeypatch.context() as guard:
-        guard.setattr(reader, 'overview', narrow)
-        guard.setattr(reader, 'coverage_view', forbidden, raising=False)
+        guard.setattr(reader, '_document', count_document)
+        guard.setattr(reader, '_section_cores', forbidden)
+        guard.setattr(reader, 'coverage_view', forbidden)
         guard.setattr(reader, 'cards', forbidden)
         guard.setattr(annotations, '_read_set', forbidden)
         guard.setattr(annotations, '_annotation_heads', forbidden)
         page = client.get('/annotations', params={'document':sid, 'view':'source', 'block':late['block_id']})
         assert page.status_code == 200 and 'Keuze 26 vastgelegd.' in page.text
-        assert 'Keuze 0 vastgelegd.' not in page.text and 'data-section-status=' not in page.text
+        assert 'Keuze 0 vastgelegd.' not in page.text and 'data-section-status="' not in page.text
         assert 'data-open-document-check' in page.text
+        assert documents == [sid], 'the prepared source must authorize and read its envelope exactly once'
+
+    params = {'document':sid, 'extraction_hash':full['extraction_hash'], 'normalization':full['normalization']}
+    loaded_intervals = []
+    read_cores = reader._section_cores
+    def measure(con, row, nav, header, start, end):
+        loaded_intervals.append((start, end))
+        return read_cores(con, row, nav, header, start, end)
+    monkeypatch.setattr(reader, '_section_cores', measure)
+    authoritative = annotations.overview(console, **access, include_coverage=True)[coverage.KEY]
+    all_seen = []
+    for offset in range(0, len(authoritative['sections']), reader.COVERAGE_PAGE):
+        partial = reader.coverage_view(console, **access, offset=offset)
+        assert len(partial[coverage.KEY]['sections']) <= reader.COVERAGE_PAGE
+        all_seen.extend(partial[coverage.KEY]['sections'])
+    assert all_seen == authoritative['sections']
+    assert len(loaded_intervals) == 3 and all(end - start <= 2 * reader.COVERAGE_PAGE for start, end in loaded_intervals)
+    response = client.get('/annotations/section-coverage', params={**params, 'offset':24})
+    assert response.status_code == 200 and 'private' in response.headers['Cache-Control']
+    assert response.json()['contents'].count('data-section-status=') == 3
+    assert response.json()['contents'].count('data-section-status="checked"') == 1
+    assert client.get('/annotations/section-coverage', params={**params,'extraction_hash':'stale'}).status_code == 409
+    coverage.write(console, **access, basis=reference['basis'], scope='selection')
+    with monkeypatch.context() as guard:
+        guard.setattr(reader, '_section_cores', forbidden)
+        assert reader.coverage_view(console, **access)[coverage.KEY]['scope'] == 'selection'
+    outsider = console.create_account(username='outside', password='fixture-outside', roles=('reviewer',))['account_id']
+    with pytest.raises(ConsoleError, match='reviewer_not_named_on_snapshot'):
+        reader.coverage_view(console, actor_id=outsider, snapshot_id=sid)
+    console.workflow_identity_store.update_roles(actor, ['publisher'])
+    for path, query in (
+        ('/annotations', {'document':sid, 'view':'source', 'block':late['block_id']}),
+        ('/annotations/section-coverage', params),
+    ):
+        denied = client.get(path, params=query, follow_redirects=False)
+        assert denied.status_code == 403
+        assert 'Keuze 26 vastgelegd.' not in denied.text and 'data-section-status="' not in denied.text

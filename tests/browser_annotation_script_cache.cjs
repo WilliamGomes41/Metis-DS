@@ -87,6 +87,28 @@ async function openNewDocument(page, base, title, source) {
     await page.getByRole('button', {name:'Verder lezen', exact:true}).click();
     await page.locator('[data-source-block]').filter({hasText:'Lees passage 2 met zorg.'}).waitFor();
     await page.screenshot({path: process.env.METIS_BROWSER_OUTPUT + '/cache-mobile.png'});
+    await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
+    await page.getByRole('heading',{name:'Documentcontrole',exact:true}).waitFor();
+    let releaseCoverage, releaseCards;
+    const pending=[];
+    for(const [routeName,hold] of [['section-coverage',resolve=>releaseCoverage=resolve],
+                                   ['saved-cards',resolve=>releaseCards=resolve]]) {
+      pending.push(page.waitForRequest(request=>new URL(request.url()).pathname==='/annotations/'+routeName));
+      await page.route('**/annotations/'+routeName+'?**',async route=>{
+        await new Promise(hold);
+        await route.continue().catch(()=>{});
+      },{times:1});
+    }
+    const editor=await page.goto(base+'/annotations?'+new URLSearchParams({document:second.document,view:'source',block:anchor}));
+    assert.ok(!(await editor.text()).includes('data-section-status="'));
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await Promise.all(pending);
+    await last.focus(); await page.keyboard.press('Home'); await page.keyboard.press('Shift+ArrowRight');
+    await page.getByRole('button',{name:'Toevoegen als uitspraak',exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>getSelection().toString()),'L',
+      'the correct late passage is selectable while both open-round section checks and saved cards are unavailable');
+    releaseCoverage(); releaseCards();
+    await page.getByRole('button',{name:'Dekking hele richtlijn controleren',exact:true}).waitFor();
     assert.ok(first.document && second.document && first.document !== second.document);
     assert.equal(first.scripts.length, 2);
     assert.deepEqual(first.scripts.map(s => s.url), second.scripts.map(s => s.url));
