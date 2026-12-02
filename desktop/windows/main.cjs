@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, screen, session, shell, WebContentsView } =
 const { readFileSync, renameSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { externalTarget, permissionAllowed, popupTarget } = require('./policy.cjs');
 
 const toolbarHeight = 48;
 const shellFile = path.join(__dirname, 'shell.html');
@@ -42,8 +43,12 @@ function createWindow() {
     webPreferences: { ...secure, preload: path.join(__dirname, 'preload.cjs') },
   });
   const webSession = session.fromPartition('persist:metis-desktop');
-  webSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  webSession.setPermissionCheckHandler(() => false);
+  webSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    callback(permissionAllowed(permission, details?.requestingUrl, address));
+  });
+  webSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) => (
+    permissionAllowed(permission, requestingOrigin, address)
+  ));
   const view = new WebContentsView({ webPreferences: { ...secure, session: webSession } });
   const contents = view.webContents;
   view.setBackgroundColor('#00000000');
@@ -98,29 +103,48 @@ function createWindow() {
   });
 
   function openExternal(url) {
-    const target = new URL(url);
-    if (target.protocol === 'https:' && !target.username && !target.password) {
-      void shell.openExternal(target.href).catch(() => undefined);
-    }
+    const target = externalTarget(url);
+    if (target) void shell.openExternal(target).catch(() => undefined);
   }
 
   function mayNavigate(url) {
     return sameMetisOrigin(url) || new URL(url).origin === entraOrigin;
   }
 
-  contents.on('will-navigate', (event) => {
-    if (mayNavigate(event.url)) return;
-    event.preventDefault();
-    openExternal(event.url);
-  });
+  function guardNavigation(target) {
+    target.on('will-navigate', (event) => {
+      if (mayNavigate(event.url)) return;
+      event.preventDefault();
+      openExternal(event.url);
+    });
+  }
+  guardNavigation(contents);
   contents.on('will-redirect', (event) => {
     if (!event.isMainFrame || mayNavigate(event.url)) return;
     event.preventDefault();
     show('address', 'Metis verwijst naar een extern aanmeldadres. Open Metis in je browser om in te loggen.');
   });
-  contents.setWindowOpenHandler(({ url }) => {
+  // A Metis link in a new tab (such as the original source) opens in a second app
+  // window with the same signed-in session; other links leave the app.
+  function popupHandler({ url }) {
+    if (popupTarget(url, address) === 'app') {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: Math.min(1200, area.width - 96),
+          height: Math.min(900, area.height - 96),
+          autoHideMenuBar: true,
+          webPreferences: { ...secure, session: webSession },
+        },
+      };
+    }
     openExternal(url);
     return { action: 'deny' };
+  }
+  contents.setWindowOpenHandler(popupHandler);
+  contents.on('did-create-window', (child) => {
+    guardNavigation(child.webContents);
+    child.webContents.setWindowOpenHandler(popupHandler);
   });
   contents.on('render-process-gone', () => {
     if (!window.isDestroyed()) show('address', 'Metis is gestopt. Open het adres opnieuw om verder te gaan.');

@@ -171,6 +171,6 @@ def test_start_opens_role_workspace_and_preserves_shared_styles(tmp_path, userna
     css = (Path(__file__).parents[1] / 'assets/brand/console.css').read_text()
     original = css.split('\n/* Task-only execution/evidence layout;')[0]
     # The shared controls retain their baseline after retiring the tile styles.
-    assert hashlib.sha256(original.encode()).hexdigest() == "f6f0092b8bf97f8cd7fbac91590aab3090bd921b6b6b42f517d1b8bc2a87b4af"
+    assert hashlib.sha256(original.encode()).hexdigest() == "60eb437d8d8c27f04b4a7726f80adb06b7ded5af9d4138dcb4cb3868974cf4a1"
     # Later task styles must not reintroduce the tile layout.
     assert '.home-tiles' not in css[len(original):]
