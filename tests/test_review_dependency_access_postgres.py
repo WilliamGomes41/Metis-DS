@@ -1,6 +1,8 @@
 """Real dependency lookup budget and derived-access parity, not a closure oracle.
 
-# release-control-evidence: scope/belofte opslag kwaliteit beschikbaarheid releasebewijs
+# release-control-evidence: scope/belofte opslag kwaliteit beschikbaarheid
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 import json
 import random
@@ -72,6 +74,31 @@ def test_current_dependencies_ignore_superseded_edges_and_keep_all_required_curr
     with workflow_read_transaction(store):
         assert set(store.review_neighbor_ids('snapshot', ['target'], ['block'])) == {'current-link', 'block-link'}
         assert set(store.review_command_neighbor_ids('snapshot', ['target'])) == {'current-link'}
+
+
+def test_dependency_lookup_bounds_head_probes_for_repeated_historical_edges(dependency_store):
+    store = dependency_store
+    with store._connect() as con:
+        con.execute("""
+            INSERT INTO workflow.document_objects(snapshot_id,object_id,position,payload)
+            SELECT 'snapshot', CASE WHEN n % 2 = 0 THEN 'retained' ELSE 'removed' END,
+                   n, '{"relations":[{"target_object_id":"target"}]}'::jsonb
+            FROM generate_series(1,1500) AS revisions(n)
+            """)
+        con.execute("""INSERT INTO workflow.document_objects(snapshot_id,object_id,position,payload)
+                       VALUES ('snapshot','removed',1501,'{}')""")
+        con.execute('ANALYZE workflow.document_objects')
+    # Count real scan starts in this transaction. One lookup per retained row
+    # is a regression even on a runner fast enough to pass the wall-clock gate.
+    scans = """SELECT seq_scan + COALESCE(idx_scan, 0) AS count FROM pg_stat_xact_user_tables
+               WHERE relid='workflow.document_objects'::regclass"""
+    with workflow_read_transaction(store) as con:
+        before = con.execute(scans).fetchone()['count']
+        assert store.review_command_neighbor_ids('snapshot', ['target']) == ['retained']
+        started = con.execute(scans).fetchone()['count'] - before
+    print(json.dumps({'proof': 'review_dependency_scan_starts', 'revisions': 1500,
+                      'candidate_objects': 2, 'scans': started}))
+    assert started <= 12, f'{started} scans for two candidate objects'
 
 
 @pytest.mark.parametrize('payload', [

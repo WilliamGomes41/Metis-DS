@@ -231,10 +231,13 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             return []
         try:
             with self._connect() as con:
+                # Only the newest matching revision can still be current. Compare
+                # its position with the head once per candidate object.
                 rows = con.execute("""
-                    SELECT DISTINCT d.object_id FROM workflow.document_objects d
+                    SELECT d.object_id FROM workflow.document_objects d
                     WHERE d.snapshot_id=%s AND d.review_dependency_keys @> ANY(%s::jsonb[])
-                      AND d.position=(SELECT max(latest.position)
+                    GROUP BY d.snapshot_id, d.object_id
+                    HAVING max(d.position)=(SELECT max(latest.position)
                           FROM workflow.document_objects latest
                           WHERE latest.snapshot_id=d.snapshot_id AND latest.object_id=d.object_id)
                     """, (snapshot_id, probes)).fetchall()

@@ -6,6 +6,7 @@ relation store. See docs/SOURCE_CONTEXT_REVIEW_CONTRACT.md.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from copy import deepcopy
 from typing import Any, Iterable
 
@@ -540,6 +541,7 @@ def confirm_source_context(console: Any, **command: Any) -> dict[str, Any]:
     from src.workflows.workflow_transaction_v1 import workflow_transaction, workflow_transaction_active
     if documents is None or reviews is None or workflow_transaction_active():
         raise ConsoleError("source_context_independent_transaction_required")
+    from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
     from src.review.review_command_v1 import execute_review_command
     targets, payload_hash = _context_submission(**command)
     command['target_object_ids'] = targets
@@ -558,11 +560,15 @@ def confirm_source_context(console: Any, **command: Any) -> dict[str, Any]:
             raise ConsoleError('source_context_command_conflict')
         return {**deepcopy(details['result']), 'idempotent': True}
 
-    return execute_review_command(console, {'actor_id': command['actor_id'], 'snapshot_id': sid,
-        'object_id': oid, 'expected_revision': command['expected_revision'],
-        '_dependency_ids': targets, '_original_ids': [oid]},
-        lambda internal: _confirm_source_context(console, **{**command,
-            'expected_revision': internal['expected_revision']}), completed_command=completed)
+    canonical = getattr(console, 'canonical_publication_store', None)
+    release_reads = (canonical.reuse_release_connection() if isinstance(canonical, PostgresCanonicalPublicationStore)
+                     else nullcontext())
+    with release_reads:
+        return execute_review_command(console, {'actor_id': command['actor_id'], 'snapshot_id': sid,
+            'object_id': oid, 'expected_revision': command['expected_revision'],
+            '_dependency_ids': targets, '_original_ids': [oid]},
+            lambda internal: _confirm_source_context(console, **{**command,
+                'expected_revision': internal['expected_revision']}), completed_command=completed)
 
 
 def _confirm_source_context(console: Any, *, actor_id: str, snapshot_id: str,

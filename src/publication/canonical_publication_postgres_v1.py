@@ -14,7 +14,8 @@ from src.console_performance_v1 import connect_postgres
 
 import json
 import os
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Mapping
@@ -25,6 +26,7 @@ from src.azure_postgres_credential_v1 import azure_postgres_tls_options, postgre
 from src.integrity_kernel import compute_canonical_object_hash
 
 AZURE_POSTGRES_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
+_RELEASE_READER = ContextVar('metis_canonical_release_reader', default=None)
 REQUIRED_TABLES = frozenset(
     {
         "canonical_object_versions",
@@ -127,6 +129,26 @@ class PostgresCanonicalPublicationStore:
         self.config = config or PostgresCanonicalConfig.from_environ()
         self.config.validate()
         self._credential = credential
+
+    @contextmanager
+    def reuse_release_connection(self):
+        """Keep the canonical session for a command. Each release read gets a fresh transaction."""
+        with ExitStack() as lifetime:
+            connection = None
+
+            @contextmanager
+            def read():
+                nonlocal connection
+                if connection is None:
+                    connection = lifetime.enter_context(self._connect())
+                with connection.transaction():
+                    yield connection
+
+            token = _RELEASE_READER.set((self, read))
+            try:
+                yield
+            finally:
+                _RELEASE_READER.reset(token)
 
     def _connect(self) -> Any:
         try:
@@ -902,7 +924,9 @@ class PostgresCanonicalPublicationStore:
         if not snapshot_id:
             raise CanonicalPublicationStoreError("canonical_snapshot_id_required")
         try:
-            with self._connect() as con:
+            scoped = _RELEASE_READER.get()
+            reader = scoped[1] if scoped is not None and scoped[0] is self else self._connect
+            with reader() as con:
                 release = con.execute(
                     """
                     SELECT rel.release_id,
