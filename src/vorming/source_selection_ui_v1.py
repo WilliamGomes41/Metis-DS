@@ -577,13 +577,12 @@ def require_decision_tree(envelope):
 
 def install(app, console, require, page, nav, esc):
     from src.vorming.source_processing_dispatch_v1 import install_dispatcher
+    from src.vorming.source_selection_v1 import uses_annotation_card
     dispatcher = install_dispatcher(app, console)
 
     def render_card(envelope, actor, observations, *, selected, detail, offset):
         sid = envelope['snapshot_id']
-        if (envelope['class'] != 'beslisboom' or envelope.get('annotation_source_prepared')
-                or (envelope.get('received_source') and not envelope.get('annotation_has_formed_work')
-                    and not envelope.get('processing_attempts'))):
+        if uses_annotation_card(envelope):
             query = esc(urlencode({'document': sid}))
             latest = next(reversed(envelope.get('processing_attempts') or []), {})
             if envelope['annotation_source_prepared'] or envelope.get('annotation_source_started'):

@@ -553,8 +553,8 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 rows = con.execute(f"""
                     SELECT d.snapshot_id,d.title,d.source_version AS version,d.class,d.content_kind,
                            d.publication_eligibility,(d.source_selection_summary || COALESCE(p.payload,'{{}}'::jsonb)) AS summary,
-                           EXISTS(SELECT 1 FROM workflow.annotation_sets a WHERE a.snapshot_id=d.snapshot_id)
-                               AS annotation_source_prepared,
+                           (a.snapshot_id IS NOT NULL) AS annotation_source_prepared,
+                           (a.snapshot_id IS NOT NULL AND a.current_seal_id IS NULL) AS annotation_unsealed,
                            EXISTS(SELECT 1 FROM workflow.document_objects o WHERE o.snapshot_id=d.snapshot_id)
                                AS annotation_has_formed_work,
                            ARRAY(SELECT r.account_id FROM workflow.document_reviewers r
@@ -563,6 +563,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                                d.source_selection_summary->'named_reviewers','[]'::jsonb)) ORDER BY 1)
                            AS reviewers_consistent
                     FROM workflow.documents d
+                    LEFT JOIN workflow.annotation_sets a ON a.snapshot_id=d.snapshot_id
                     LEFT JOIN workflow.processing_document_summaries p ON p.snapshot_id=d.snapshot_id
                     {scope}
                     ORDER BY d.acquired_at,d.snapshot_id

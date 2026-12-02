@@ -35,3 +35,52 @@
   width: 1.5rem;
   color: var(--paars);
 }
+
+.my-work-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  max-width: 49rem;
+}
+
+.my-work-document-card[hidden] {
+  display: none;
+}
+
+.my-work-attention {
+  margin-top: 2rem;
+  max-width: 49rem;
+}
+
+.my-work-action-list {
+  list-style: none;
+  padding: 0 1rem;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--edge);
+}
+
+.my-work-action {
+  display: grid;
+  grid-template-columns: minmax(5rem, auto) minmax(0, 1fr) minmax(0, 11rem);
+  align-items: baseline;
+  gap: .5rem 1rem;
+  padding: .8rem 0;
+  overflow-wrap: anywhere;
+}
+
+.my-work-action + .my-work-action {
+  border-top: 1px solid var(--line);
+}
+
+.my-work-workplace {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+@media (max-width: 560px) {
+  .my-work-action {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .25rem;
+  }
+}

@@ -525,6 +525,29 @@ def _personal_review_view(item: dict[str, Any]) -> dict[str, Any]:
     return dict(state=state, opened=opened, first=opened - second, second=second, href=href, graph=graph)
 
 
+def dashboard_review(console: OperationsConsole, account: dict[str, Any]) -> tuple[int | None, list[dict[str, str]]]:
+    """The open object count and personal actions within the Review workboard scope."""
+    items = review_workboard_items(console, account=account)
+    total = 0
+    complete = True
+    actions = []
+    for item in items:
+        if 'unavailable' in item:
+            complete = False
+            continue
+        if item['lifecycle_status']['workflow_status'] == 'closed':
+            continue
+        total += item['review_duties']
+        view = _personal_review_view(item)
+        if view['href']:
+            envelope = item['envelope']
+            actions.append({
+                'title': envelope['title'], 'version': envelope['version'], 'href': view['href'],
+                'label': item['next_title'] or 'Naar beoordeling',
+            })
+    return total if complete else None, actions
+
+
 def _workboard_card(item: dict[str, Any], *, started: bool = False,
                     observed_at: str = '', q: str = '', page: int = 1) -> str:
     """One visible personal action over one existing actor-specific work item."""

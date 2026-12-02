@@ -187,18 +187,18 @@ def test_catalog_count_groups_versions_and_refreshes_for_both_roles(tmp_path, pr
     accounts = _accounts(console)
     client = _client(console, production_app=production_app)
     reviewer = _client(console, "reviewer.bert", production_app=production_app)
-    assert client.get("/mijn-werk/status").json() == {"documents": 0}
-    assert reviewer.get("/mijn-werk/status").json() == {"documents": 0}
+    assert client.get("/mijn-werk/status").json()["documents"] == 0
+    assert reviewer.get("/mijn-werk/status").json()["documents"] == 0
 
     first = receive(console, accounts, version="1.0", title="Eerste bron")
     receive(console, accounts, prior=first, version="2.0", title="Eerste bron")
     assert re.search(r'data-my-work-count[^>]*>1<', reviewer.get("/").text)
-    assert client.get("/mijn-werk/status").json() == {"documents": 1}
+    assert client.get("/mijn-werk/status").json()["documents"] == 1
 
     other_reviewer = console.create_account(username="reviewer.other", password=TEST_PASSWORD, roles=("reviewer",))
     second = receive(console, {**accounts, "reviewer": other_reviewer}, title="Andere bron")
     for session in (client, reviewer):
-        assert session.get("/mijn-werk/status").json() == {"documents": 2}
+        assert session.get("/mijn-werk/status").json()["documents"] == 2
         assert "Andere bron" in session.get("/tree").text
     denied = reviewer.get("/source-selection", params={"document": second})
     assert denied.status_code == 400
@@ -223,8 +223,8 @@ def test_refresh_reports_read_failure_and_denies_an_ended_session(tmp_path, monk
         patch.setattr(console, "list_document_cards", unavailable)
         assert "Tijdelijk niet beschikbaar" in client.get("/").text
         failed = client.get("/mijn-werk/status")
-        assert failed.status_code == 503 and failed.json() == {"documents": None}
-    assert client.get("/mijn-werk/status").json() == {"documents": 0}
+        assert failed.status_code == 503 and failed.json()["documents"] is None
+    assert client.get("/mijn-werk/status").json()["documents"] == 0
     console.logout(client.cookies.get("console_session"))
     expired = client.get("/mijn-werk/status", follow_redirects=False)
     assert expired.status_code == 401 and "documents" not in expired.json()
@@ -273,3 +273,138 @@ def test_mobile_nav_does_not_clip_publiceren_to_pub(tmp_path: Path, *, productio
     assert "overflow: hidden" not in rooms_a
     assert "text-overflow" not in rooms_a
     assert "ellipsis" not in rooms_a
+
+
+@pytest.mark.parametrize("mode", ["legacy", "compact"])
+def test_dashboard_review_duty_handoff_and_rebuild(tmp_path, monkeypatch, mode, production_app, production_console):
+    from urllib.parse import urlencode
+
+    from src.vorming import human_annotation_v1 as annotation
+    from tests.ko_review_fixture_support import affirmative_assessment
+    from tests.test_human_annotation_build_postgres import saved_source
+    from tests.test_human_annotation_review_postgres import approve, candidate, correction_request, execute_build
+
+    monkeypatch.setenv("CONSOLE_REVIEW_CARD_READS", mode)
+    console, actor, snapshot, original = saved_source(
+        production_console, tmp_path, review_option="two_others", four_eyes=True,
+        context_function="supported_by",
+    )
+    app = production_app(console)
+
+    def signed_in(username):
+        client = TestClient(app, base_url="https://testserver")
+        assert client.post("/login", data={"username": username, "password": "human-build-secret"}).status_code == 200
+        return client
+
+    owner, primary, secondary = map(signed_in, ("builder", "reviewer", "reviewer2"))
+    document_query = urlencode({"document": snapshot})
+    assert f"/annotations?{document_query}" in owner.get("/mijn-werk/status").json()["actions_html"]
+    execute_build(console, actor, snapshot)
+    policy = console._envelope(snapshot)["review_policy"]
+    primary_id, secondary_id = policy["primary"], policy["assignments"][0]["reviewer_id"]
+    obj = candidate(console, snapshot)
+    assert obj["object_id"]
+
+    def dashboard(client, *, count, linked):
+        payload = client.get("/mijn-werk/status").json()
+        assert payload["review"] == count
+        assert (f'/review?{document_query}' in payload["actions_html"]) is linked
+        return payload["actions_html"]
+
+    dashboard(primary, count=1, linked=True)
+    dashboard(secondary, count=1, linked=False)
+    assert dashboard(owner, count=0, linked=False) == ""
+    first = primary.get(f"/review?{document_query}")
+    assert first.status_code == 200 and snapshot in first.text
+
+    approve(console, snapshot, obj["object_id"], primary_id)
+    assert dashboard(primary, count=1, linked=False) == ""
+    assert "Tweede beoordeling" in dashboard(secondary, count=1, linked=True)
+    stale = primary.get(f"/review?{document_query}&task=contextual")
+    assert stale.status_code == 200 and 'data-ko-assessment-form' not in stale.text
+
+    console.approve_second_review(
+        actor_id=secondary_id, snapshot_id=snapshot, object_id=obj["object_id"], assessment=affirmative_assessment(),
+    )
+    assert dashboard(secondary, count=0, linked=False) == ""
+
+    correction = correction_request(console, snapshot, original)
+    next(row for row in correction["selection"]["ranges"] if row["role"] == "evidence")["evidence_function"] = "explains"
+    annotation.save(console, actor_id=actor, **correction)
+    assert f"/annotations?{document_query}&amp;overview=true" in owner.get("/mijn-werk/status").json()["actions_html"]
+    execute_build(console, actor, snapshot)
+    dashboard(primary, count=1, linked=True)
+    console.logout(primary.cookies["console_session"])
+    signed_out = primary.get("/mijn-werk/status")
+    assert signed_out.status_code == 401 and "actions_html" not in signed_out.json()
+
+
+def test_dashboard_formation_links_only_visible_decision_tree(tmp_path, production_app, production_console):
+    from src.vorming import human_annotation_v1 as annotation
+    from tests.test_v225_beslisboom_path import _boom_freeze_bytes
+
+    console = _console(tmp_path, production_console=production_console)
+    accounts = _accounts(console)
+    actor = accounts["researcher"]["account_id"]
+    console.create_account(username="reviewer.outside", password=TEST_PASSWORD, roles=("reviewer",))
+    snapshot = console.receive_source(
+        actor_id=actor, filename="tree.json", data=_boom_freeze_bytes(), content_type="application/json",
+        ingest_kind="new", title="Beslisboom persoonlijke taak", version="1", date="2026-11-10", live_url="",
+        class_="beslisboom", family="test", named_reviewers=[accounts["reviewer"]["account_id"]],
+    )["snapshot_id"]
+    assigned = _client(console, "reviewer.bert", production_app=production_app)
+    outsider = _client(console, "reviewer.outside", production_app=production_app)
+    path = "/annotations?document=" + snapshot
+    assert path in assigned.get("/mijn-werk/status").json()["actions_html"]
+    assert assigned.get(path).status_code == 200
+    assert outsider.get("/mijn-werk/status").json()["actions_html"] == ""
+    assert outsider.get(path).status_code in {400, 403}
+    annotation.prepare(console, actor_id=actor, snapshot_id=snapshot, expected_revision=console.objects_revision(snapshot))
+    projected = assigned.get("/mijn-werk/status").json()["actions_html"]
+    assert path in projected and ">Annoteren" in projected
+
+
+@pytest.mark.parametrize(("expires_at", "expected"), [
+    ("2000-01-01T00:00:00+00:00", ["Vorming hervatten"]),
+    ("2999-01-01T00:00:00+00:00", []),
+])
+def test_dashboard_offers_recovery_for_an_expired_running_attempt(expires_at, expected):
+    # A worker can die with its attempt still stored as running. Once the
+    # attempt has expired, processing_status treats it as retryable, so the
+    # dashboard must offer recovery instead of hiding it as work in progress.
+    from src.vorming.source_selection_v1 import dashboard_formation_actions
+
+    envelope = {"snapshot_id": "snap-1", "title": "Beslisboom", "version": "1", "class": "beslisboom",
+                "received_source": True, "annotation_has_formed_work": False,
+                "processing_attempts": [{"state": "running", "expires_at": expires_at}]}
+
+    class Console:
+        def source_selection_documents(self, *, actor_id):
+            return [envelope]
+
+        def processing_status(self, snapshot_id, *, actor_id):
+            return {"retry_allowed": True, "resume_allowed": False, "formation_checked": True}
+
+    actions = dashboard_formation_actions(Console(), {"account_id": "researcher"})
+    assert [action["label"] for action in actions] == expected
+
+
+def test_review_store_failure_keeps_the_rest_of_my_work(tmp_path, monkeypatch, production_app, production_console):
+    # A transient PostgreSQL failure in the Review summary must not take down
+    # the start page: Review becomes unknown and the other parts stay visible.
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    console = _console(tmp_path, production_console=production_console)
+    _accounts(console)
+    client = _client(console, production_app=production_app)
+
+    def unavailable(*args, **kwargs):
+        raise WorkflowDocumentStoreError("workflow_review_workboard_read_failed")
+
+    monkeypatch.setattr(console, "review_workboard_summaries", unavailable, raising=False)
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "Een deel van je acties is tijdelijk niet beschikbaar." in home.text
+    status = client.get("/mijn-werk/status").json()
+    assert status["review"] is None and status["documents"] == 0
+    assert "tijdelijk niet beschikbaar" in status["actions_html"]
