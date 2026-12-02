@@ -37,10 +37,15 @@
 }
 
 .my-work-metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
-  max-width: 49rem;
+  max-width: 74rem;
+}
+
+.my-work-metrics .my-work-document-card {
+  flex: 1 1 16rem;
+  min-width: 0;
 }
 
 .my-work-document-card[hidden] {
@@ -49,7 +54,7 @@
 
 .my-work-attention {
   margin-top: 2rem;
-  max-width: 49rem;
+  max-width: 74rem;
 }
 
 .my-work-action-list {

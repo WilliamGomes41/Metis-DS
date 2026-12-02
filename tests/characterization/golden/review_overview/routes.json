@@ -406,6 +406,12 @@
       ]
     ],
     [
+      "/publicaties",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/publish",
       [
         "GET"

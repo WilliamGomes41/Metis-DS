@@ -894,6 +894,24 @@ class PostgresCanonicalPublicationStore:
             )
         return out
 
+    def active_publication_catalog(self) -> list[dict[str, Any]]:
+        """Group the serving view by exact source and release without loading content."""
+        try:
+            with self._connect() as con:
+                rows = con.execute("""
+                    SELECT s.snapshot_id, p.release_id, p.release_version,
+                           MAX(p.published_at) AS published_at, COUNT(*) AS object_count
+                    FROM published_knowledge_objects p
+                    JOIN canonical_object_sources s USING (object_id, object_version)
+                    GROUP BY s.snapshot_id, p.release_id, p.release_version
+                    ORDER BY published_at DESC, p.release_id, s.snapshot_id
+                """).fetchall()
+        except CanonicalPublicationStoreError:
+            raise
+        except Exception as exc:
+            raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
+        return [{**row, "published_at": _timestamp_text(row["published_at"])} for row in rows]
+
     def active_release_items(self, release_id: str, *, limit: int = 2048) -> list[dict[str, str]]:
         """Compact bounded registry membership for a diagnostic release read."""
         if not release_id or not 1 <= limit <= 2048:

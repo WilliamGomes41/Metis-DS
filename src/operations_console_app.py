@@ -869,9 +869,9 @@ def _home_metric(label, href, key, value, *, hidden=False):
     """
 
 
-def _home_actions(formation, review, *, incomplete):
+def _home_actions(formation, review, publication, *, incomplete):
     rows = []
-    for workplace, actions in (("Vorming", formation), ("Review", review)):
+    for workplace, actions in (("Vorming", formation), ("Review", review), ("Publicatie", publication)):
         for action in actions:
             rows.append(
                 '<li class="my-work-action">'
@@ -894,6 +894,7 @@ _MY_WORK_REFRESH = """
 (() => {
   const panel = document.querySelector('.my-work');
   const documents = panel.querySelector('[data-my-work-metric="documents"] [data-my-work-count]');
+  const published = panel.querySelector('[data-my-work-metric="published"] [data-my-work-count]');
   const review = panel.querySelector('[data-my-work-metric="review"]');
   const reviewCount = review.querySelector('[data-my-work-count]');
   const actions = panel.querySelector('[data-my-work-actions]');
@@ -916,11 +917,13 @@ _MY_WORK_REFRESH = """
   };
   const clear = () => {
     show(documents, '');
+    show(published, '');
     show(reviewCount, '');
     updateActions('');
   };
   const unavailable = () => {
     show(documents, display(null));
+    show(published, display(null));
     show(reviewCount, display(null));
     updateActions('<p class="muted">Je acties zijn tijdelijk niet beschikbaar.</p>');
   };
@@ -951,6 +954,7 @@ _MY_WORK_REFRESH = """
         return;
       }
       show(documents, display(payload.documents));
+      show(published, display(payload.published));
       show(reviewCount, display(payload.review));
       review.hidden = !payload.review_visible;
       updateActions(payload.actions_html);
@@ -3460,17 +3464,9 @@ def create_console_app(
         )
         return HTMLResponse(body, status_code=status)
 
-    def _home_document_count() -> int | None:
-        # Documenten uses these same catalog cards before search and pagination.
-        try:
-            return len({card["logical_document_id"] for card in state.list_document_cards()})
-        except ConsoleError as exc:
-            if exc.code != "workflow_document_unavailable":
-                raise
-            note_handled_error(exc.code)
-            return None
-
     def _home_dashboard(account):
+        from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError
+        from src.publication.publish_readiness_ui_v1 import dashboard_publication_actions
         from src.review.review_workboard_v1 import dashboard_review
         from src.vorming.source_selection_v1 import dashboard_formation_actions
 
@@ -3479,6 +3475,8 @@ def create_console_app(
         review_count = None
         review_actions = []
         formation_actions = []
+        publication_actions = []
+        published_count = None
         incomplete = False
         # A failing read (also a PostgreSQL store failure) only marks that part
         # unknown; the rest of Mijn werk stays visible.
@@ -3496,11 +3494,33 @@ def create_console_app(
             except (ConsoleError, WorkflowDocumentStoreError) as exc:
                 note_handled_error(getattr(exc, "code", None) or str(exc))
                 incomplete = True
+        try:
+            documents = state.list_document_cards()
+        except ConsoleError as exc:
+            if exc.code != "workflow_document_unavailable":
+                raise
+            note_handled_error(exc.code)
+            documents = None
+        try:
+            published_count = sum(row["object_count"] for row in state.canonical_publication_store.active_publication_catalog())
+        except CanonicalPublicationStoreError as exc:
+            note_handled_error(str(exc))
+        if "publisher" in roles:
+            if documents is None:
+                incomplete = True
+            else:
+                try:
+                    publication_actions, unavailable = dashboard_publication_actions(state, account, documents)
+                    incomplete = incomplete or unavailable
+                except (ConsoleError, WorkflowDocumentStoreError) as exc:
+                    note_handled_error(getattr(exc, "code", None) or str(exc))
+                    incomplete = True
         return {
-            "documents": _home_document_count(),
+            "documents": None if documents is None else len({row["logical_document_id"] for row in documents}),
             "review": review_count,
             "review_visible": review_visible,
-            "actions_html": _home_actions(formation_actions, review_actions, incomplete=incomplete),
+            "published": published_count,
+            "actions_html": _home_actions(formation_actions, review_actions, publication_actions, incomplete=incomplete),
         }
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -3524,6 +3544,7 @@ def create_console_app(
                 {_home_metric("Documenten", "/tree", "documents", dashboard["documents"])}
                 {_home_metric("Kennisobjecten in review", "/review", "review", dashboard["review"],
                               hidden=not dashboard["review_visible"])}
+                {_home_metric("Gepubliceerde kennisobjecten", "/publicaties", "published", dashboard["published"])}
               </div>
               <div data-my-work-actions>{dashboard["actions_html"]}</div>
               <p data-my-work-signed-out hidden>Je sessie is verlopen.
@@ -3550,6 +3571,12 @@ def create_console_app(
             return JSONResponse({"error": "not_authenticated"}, status_code=401, headers=headers)
         dashboard = _home_dashboard(account)
         return JSONResponse(dashboard, status_code=503 if dashboard["documents"] is None else 200, headers=headers)
+
+    @app.get("/publicaties", response_class=HTMLResponse, include_in_schema=False)
+    def active_publications(request: Request) -> HTMLResponse:
+        from src.publication.publish_readiness_ui_v1 import active_publications_page
+
+        return active_publications_page(state, _require(request))
 
     @app.get("/help/{topic}", response_class=HTMLResponse)
     def task_instructions(request: Request, topic: str) -> str:

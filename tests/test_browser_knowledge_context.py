@@ -50,6 +50,7 @@ import pytest
     ('tests.browser_test_document_deletion_fixture', 'browser_test_document_deletion_check.cjs'),
     ('tests.browser_human_build_fixture', 'browser_human_build_check.cjs'),
     ('tests.browser_human_review_fixture', 'browser_human_review_check.cjs'),
+    ('tests.browser_my_work_publication_fixture', 'browser_my_work_publication_check.cjs'),
 ])
 def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_path, fixture, script):
     root = Path(__file__).resolve().parents[1]
@@ -97,7 +98,8 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                                     'browser_annotation_source_progress_check.cjs':4,
                                     'browser_test_document_deletion_check.cjs':5,
                                     'browser_human_build_check.cjs':10,
-                                    'browser_human_review_check.cjs':10}.get(script,6)
+                                    'browser_human_review_check.cjs':10,
+                                    'browser_my_work_publication_check.cjs':2}.get(script,6)
             assert len(list(tmp_path.glob('*.png'))) == expected_screenshots
         finally:
             server.terminate()
