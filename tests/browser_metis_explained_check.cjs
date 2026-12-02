@@ -61,13 +61,26 @@ const assert = require('node:assert/strict');
       await verify('uitleg-model', width);
 
       const menu = page.getByRole('button', {name:/^Menu/});
+      const theme = page.getByRole('combobox', {name: 'Weergave'});
       if (width === 390) await menu.click();
-      await page.getByRole('button', {name: 'Wissel tussen lichte en donkere modus'}).click();
+      await theme.selectOption('dark');
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
       if (width === 390) await menu.click();
       await verify('uitleg-model-donker', width);
+
       if (width === 390) await menu.click();
-      await page.getByRole('button', {name: 'Wissel tussen lichte en donkere modus'}).click();
+      await theme.focus();
+      await theme.press('End');
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'glass');
+      await page.reload();
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'glass');
+      assert.equal(await page.locator('.canvas').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(255, 255, 255, 0.62)');
+      assert.equal(await page.getByRole('searchbox').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
+      await verify('uitleg-model-matglas', width);
+      if (width === 390) await menu.click();
+      assert.equal(await theme.inputValue(), 'glass');
+      await theme.selectOption('light');
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
 
       await page.goto(base + '/over-console?q=zzzonbestaand');
       assert.ok(await page.getByText('Geen uitleg gevonden.', {exact: false}).isVisible());
@@ -80,12 +93,13 @@ const assert = require('node:assert/strict');
     const noScript = await browser.newContext({javaScriptEnabled: false, storageState: await page.context().storageState()});
     const plain = await noScript.newPage();
     await plain.goto(base + '/over-console');
+    assert.equal(await plain.getByRole('combobox', {name: 'Weergave'}).count(), 0);
     await plain.getByRole('searchbox').fill('brontrouw');
     await Promise.all([plain.waitForURL(url => url.searchParams.get('q') === 'brontrouw'), plain.getByRole('button', {name: 'Zoeken', exact: true}).click()]);
     await plain.getByRole('link', {name: 'Bron- en herkomstmodel', exact: true}).click();
     assert.ok(await plain.getByRole('heading', {name: 'Bron- en herkomstmodel', exact: true}).isVisible());
     assert.deepEqual(errors, []);
-    console.log('Metis uitgelegd: desktop, mobile, dark theme, keyboard and no-JS flows PASS');
+    console.log('Metis uitgelegd: desktop, mobile, themes, keyboard and no-JS flows PASS');
   } finally {
     await browser.close();
   }

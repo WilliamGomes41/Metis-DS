@@ -41,7 +41,7 @@ def test_metis_explained_desktop_mobile_and_no_javascript(tmp_path):
                 pytest.fail((tmp_path / "server.log").read_text())
             subprocess.run([env.get("METIS_BROWSER_NODE", "node"), str(root / "tests/browser_metis_explained_check.cjs")],
                            cwd=root, env=env, check=True, timeout=90)
-            assert len(list(tmp_path.glob("*.png"))) == 8
+            assert len(list(tmp_path.glob("*.png"))) == 10
         finally:
             server.terminate()
             server.wait(timeout=15)

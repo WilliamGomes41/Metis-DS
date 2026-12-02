@@ -540,7 +540,7 @@ def _page(body: str, *, title: str | None = None, light: bool = False,
 <script>
 try {{
   const saved = location.pathname === '/login' || {'true' if light else 'false'} ? 'light' : localStorage.getItem('metis-theme');
-  document.documentElement.dataset.theme = saved === 'light' || saved === 'dark'
+  document.documentElement.dataset.theme = ['light', 'dark', 'glass'].includes(saved)
     ? saved : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 }} catch (_) {{ document.documentElement.dataset.theme = 'light'; }}
 </script>
@@ -671,19 +671,13 @@ if (consoleMenu) {{
     consoleMenu.focus();
   }});
 }}
-document.querySelectorAll('[data-theme-toggle]').forEach((button) => {{
-  const sync = () => {{
-    const dark = document.documentElement.dataset.theme === 'dark';
-    button.title = dark ? 'Lichte modus' : 'Donkere modus';
-    button.setAttribute('aria-pressed', String(dark));
-  }};
-  button.addEventListener('click', () => {{
-    const dark = document.documentElement.dataset.theme === 'dark';
-    document.documentElement.dataset.theme = dark ? 'light' : 'dark';
-    try {{ localStorage.setItem('metis-theme', document.documentElement.dataset.theme); }} catch (_) {{}}
-    sync();
+document.querySelectorAll('[data-theme-picker]').forEach((picker) => {{
+  picker.value = document.documentElement.dataset.theme;
+  picker.hidden = false;
+  picker.addEventListener('change', () => {{
+    document.documentElement.dataset.theme = picker.value;
+    try {{ localStorage.setItem('metis-theme', picker.value); }} catch (_) {{}}
   }});
-  sync();
 }});
 document.querySelectorAll('[data-select-review-batch]').forEach((button) => {{
   button.addEventListener('click', () => {{
@@ -948,10 +942,11 @@ def _nav(account: dict[str, Any] | None, current: str = "", *, include_care: boo
               aria-expanded="false" aria-controls="console-menu-panel">Menu{active_room}</button>
       <div class="console-menu-panel" id="console-menu-panel">
         <nav class="rooms">{"".join(links)}</nav>
-        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Wissel tussen lichte en donkere modus" title="Donkere modus">
-          <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
-          <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-        </button>
+        <select class="theme-picker" data-theme-picker aria-label="Weergave" hidden>
+          <option value="light">Licht</option>
+          <option value="dark">Donker</option>
+          <option value="glass">Matglas</option>
+        </select>
         <div class="who">{who}</div>
       </div>
     </header>

@@ -10,6 +10,29 @@
   ],
   "dependencies": [
     {
+      "capability_id": "desktop-windows-electron",
+      "capability": "Optional Metis Windows window",
+      "environment": "local_development",
+      "requirement_status": "optional",
+      "implementation_status": "implemented",
+      "current_implementation": "Electron version pinned in desktop/windows/package.json; portable Windows x64 package built separately",
+      "target_implementation": "Optional desktop client for the existing Metis console",
+      "provider": "Electron project; no provider account or hosted service required",
+      "data_classification": "Existing Metis console web content and local client preferences",
+      "region": "local_windows_machine",
+      "persistence": "Local server address and isolated browser profile; existing Metis server owns work data",
+      "identity_secret_boundary": "Existing HTTPS and Metis authentication; no desktop-specific secrets",
+      "cost_model": "local_client_compute_and_distribution",
+      "expected_cost_range": "No new paid service; local resources and package distribution only",
+      "budget_owner": "project_owner",
+      "operational_owner": "project_owner",
+      "decision_deadline_gate": "Confirm target Windows and organizational sign-in before wider distribution",
+      "evidence": [
+        "desktop/windows/README.md",
+        "desktop/windows/package.json"
+      ]
+    },
+    {
       "capability_id": "repo-authority-local",
       "capability": "Authoritative source repository",
       "environment": "local_development",
