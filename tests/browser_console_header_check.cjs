@@ -60,18 +60,18 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
           assert.ok(await menu.evaluate(button => button === document.activeElement), 'Escape restores focus');
           if (!isReviewer) {
             await menu.click();
-            const theme = header.getByRole('button', {name:'Wissel tussen lichte en donkere modus'});
-            const previous = await theme.getAttribute('aria-pressed');
-            await theme.click();
-            assert.notEqual(await theme.getAttribute('aria-pressed'), previous);
-            await theme.click();
+            const theme = header.getByRole('combobox', {name:'Weergave'});
+            const previous = await theme.inputValue();
+            await theme.selectOption(previous === 'dark' ? 'light' : 'dark');
+            assert.notEqual(await theme.inputValue(), previous);
+            await theme.selectOption(previous);
             await header.getByRole('link', {name:'Vorming', exact:true}).click();
             assert.equal(new URL(page.url()).pathname, '/source-selection');
           }
         }
       } else {
         assert.equal(await menu.count(), 0);
-        const centers = await header.locator('.brand, .rooms, .theme-toggle, .who')
+        const centers = await header.locator('.brand, .rooms, .theme-picker, .who')
           .evaluateAll(nodes => nodes.map(node => {
             const rect = node.getBoundingClientRect();
             return rect.top + rect.height / 2;
