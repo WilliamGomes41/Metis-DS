@@ -23,13 +23,14 @@ def install_source_routes(app, console, require, *, source_document_html, confir
 
     @app.get('/annotations/source-window')
     def source_window(request: Request, document: str, extraction_hash: str, normalization: str,
-                      block: str | None = None, position: int | None = Query(None, ge=0)):
+                      block: str | None = None, position: int | None = Query(None, ge=0),
+                      before: int | None = Query(None, gt=0)):
         def read(*args, **kwargs):
             value = editor_read.window(*args, **kwargs)
             return {key: value[key] for key in ('snapshot_id', 'working_revision_id', 'extraction_hash',
                     'normalization', 'source_window', 'marks', 'generation') if key in value} | {
                         'html': source_document_html(value['blocks'])}
-        return respond(request, document, read, block=block, position=position,
+        return respond(request, document, read, block=block, position=position, before=before,
                        extraction_hash=extraction_hash, normalization=normalization)
 
     @app.get('/annotations/source-search')
