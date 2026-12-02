@@ -134,17 +134,17 @@ def _marks(con, sid, block_ids):
     """,(sid,block_ids,block_ids)).fetchall()
 
 
-def _read_page(console, con, row, nav, header, block, position, expected):
-    view = source.page(con,nav,header,block=block,position=position)
+def _read_page(console, con, row, nav, header, block, position, expected, *, before=None):
+    view = source.page(con,nav,header,block=block,position=position,before=before)
     return {**_basis(console,con,row,expected),**view,
             'marks':_marks(con,row['snapshot_id'],[b['block_id'] for b in view['blocks']])}
 
 
-def window(console, *,actor_id,snapshot_id,block=None,position=None,extraction_hash=None,normalization=None,
+def window(console, *,actor_id,snapshot_id,block=None,position=None,before=None,extraction_hash=None,normalization=None,
            expected_objects_revision=None):
     with _capture(console,actor_id,snapshot_id) as (con,row,nav,header):
         _check_source(row,extraction_hash,normalization)
-        return _read_page(console,con,row,nav,header,block,position,expected_objects_revision)
+        return _read_page(console,con,row,nav,header,block,position,expected_objects_revision,before=before)
 
 
 def _entry(con, sid, annotation, *, stored=False):

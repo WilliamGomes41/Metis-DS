@@ -817,7 +817,8 @@ import {bindRange} from '/annotations/binding.mjs';
       const started=selectingFromSource; selectingFromSource=false;
       // A click on a restored highlight opens the saved card even if the browser kept the old range.
       if (!started || tappedMark(event)) return;
-    } else if (!event.target.closest?.('[data-source-block]')) return;
+    } else if (!event.target.closest?.('[data-source-block]') ||
+               !['ArrowLeft','ArrowRight','Home','End','Shift'].includes(event.key)) return;
     const selection = window.getSelection();
     if (!selection.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
@@ -888,14 +889,46 @@ import {bindRange} from '/annotations/binding.mjs';
     // source text and the save/receipt owner remain unchanged.
   }
   const sourcePane=document.querySelector('.annotation-document');
+  const sourceToolbar=sourcePane.querySelector('.annotation-document-tools'),pageNav=el('page-nav');
   const sourceHost=el('source-windows'),beforeSource=el('source-before'),afterSource=el('source-after');
   let displayed=state.source_window && {...state.source_window},windowRequest=null;
   const sourceParams=()=>({document:state.snapshot_id,extraction_hash:state.extraction_hash,normalization:state.normalization});
+  function fitSourcePane() {
+    const workplace=sourcePane.closest('.annotation-workplace');
+    const top=workplace.getBoundingClientRect().top + window.scrollY;
+    workplace.style.setProperty('--annotation-pane-height', `${Math.max(256,window.innerHeight-top-16)}px`);
+  }
+  function visibleSourceNode(selector) {
+    const top=sourceToolbar.getBoundingClientRect().bottom;
+    const bottom=sourcePane.getBoundingClientRect().bottom;
+    return [...sourceHost.querySelectorAll(selector)].find(node=>{
+      if(!node.matches('summary') && node.closest('details:not([open])')) return false;
+      const box=node.getBoundingClientRect();
+      return box.height>0 && box.bottom>top && box.top<bottom;
+    });
+  }
+  let readingFrame=0;
+  function syncReadingPage() {
+    if(!pageNav || readingFrame) return;
+    readingFrame=requestAnimationFrame(()=>{
+      readingFrame=0;
+      const section=visibleSourceNode('.annotation-page[data-source-page]:not([data-source-page=""])');
+      if(section) pageNav.value='source-page-'+section.dataset.sourcePage;
+    });
+  }
+  function scrollToSource(node) {
+    sourcePane.scrollTop+=node.getBoundingClientRect().top-sourceToolbar.getBoundingClientRect().bottom-8;
+    syncReadingPage();
+  }
+  fitSourcePane();
+  addEventListener('resize',()=>{fitSourcePane();syncReadingPage();});
+  sourceHost.addEventListener('toggle',syncReadingPage,true);
   function showSourceControls() {
     if(!beforeSource || !displayed) return;
     beforeSource.hidden=displayed.start===0;
     afterSource.hidden=displayed.end>=displayed.total;
     beforeSource.disabled=afterSource.disabled=Boolean(windowRequest);
+    sourceHost.setAttribute('aria-busy', Boolean(windowRequest));
   }
   async function sourceResponse(path,params,signal) {
     let response;
@@ -912,20 +945,44 @@ import {bindRange} from '/annotations/binding.mjs';
     if(!response.ok) throw new Error('De tekst kon niet worden geladen. Probeer opnieuw.');
     return response.json();
   }
+  function joinSourceBoundary(existing,incoming,prepend) {
+    if(existing?.matches('.annotation-page') && incoming?.matches('.annotation-page') &&
+       existing.dataset.sourcePage===incoming.dataset.sourcePage) {
+      const left=prepend?incoming:existing,right=prepend?existing:incoming;
+      const rowEnd=left.lastElementChild,rowStart=right.firstElementChild.nextElementSibling;
+      if(rowEnd?.matches('.annotation-toc-row') && rowStart?.matches('.annotation-toc-row[data-toc-continuation]')) {
+        rowEnd.append(' ',...rowStart.childNodes);
+        rowStart.remove();
+      }
+      if(!existing.id && incoming.id) existing.id=incoming.id;
+      incoming.firstElementChild.remove();
+      if(prepend) existing.firstElementChild.after(...incoming.childNodes);
+      else existing.append(...incoming.childNodes);
+      incoming.remove();
+    } else if(existing?.matches('.annotation-toc') && incoming?.matches('.annotation-toc')) {
+      const heading=existing.firstElementChild;
+      incoming.firstElementChild.remove();
+      joinSourceBoundary(prepend?heading.nextElementSibling:existing.lastElementChild,
+        prepend?incoming.lastElementChild:incoming.firstElementChild,prepend);
+      if(prepend) heading.after(...incoming.childNodes);
+      else existing.append(...incoming.childNodes);
+      incoming.remove();
+    }
+  }
   function insertWindow(data,direction) {
     const template=document.createElement('template');
     template.innerHTML=data.html;
     const arriving=template.content;
     const next=data.source_window;
     const append=direction==='after' && next.start===displayed.end;
-    const prepend=direction==='before' && next.end>=displayed.start && next.start<displayed.start;
+    const prepend=direction==='before' && next.end===displayed.start;
     const adjacent=append || prepend;
     if(!adjacent) {
       sourceElements.clear();
       sourceHost.replaceChildren();
       state.marks=[];
     }
-    const original=prepend ? sourceHost.querySelector('[data-source-block]') : null;
+    const original=prepend ? visibleSourceNode('[data-source-block],.annotation-toc > summary') : null;
     const top=original?.getBoundingClientRect().top;
     const added=new Set();
     for(const node of arriving.querySelectorAll('[data-source-block]')) {
@@ -942,8 +999,13 @@ import {bindRange} from '/annotations/binding.mjs';
     }
     for(const section of arriving.querySelectorAll('.annotation-page')) {
       if(!section.querySelector('[data-source-block]')) section.remove();
-      else if(document.getElementById(section.id)) section.removeAttribute('id');
+      else if(section.id && document.getElementById(section.id)) section.removeAttribute('id');
     }
+    for(const contents of arriving.querySelectorAll('.annotation-toc')) {
+      if(!contents.querySelector('.annotation-page')) contents.remove();
+    }
+    if(adjacent) joinSourceBoundary(prepend?sourceHost.firstElementChild:sourceHost.lastElementChild,
+      prepend?arriving.lastElementChild:arriving.firstElementChild,prepend);
     if(prepend) sourceHost.prepend(arriving); else sourceHost.append(arriving);
     displayed={start:adjacent?Math.min(next.start,displayed.start):next.start,
       end:adjacent?Math.max(next.end,displayed.end):next.end,total:next.total,
@@ -952,6 +1014,7 @@ import {bindRange} from '/annotations/binding.mjs';
     renderSourceHighlights();
     if(original?.isConnected) sourcePane.scrollTop+=original.getBoundingClientRect().top-top;
     if(!adjacent) sourcePane.scrollTop=0;
+    syncReadingPage();
   }
   function loadWindow(params,direction='jump') {
     const key=JSON.stringify(params);
@@ -961,6 +1024,7 @@ import {bindRange} from '/annotations/binding.mjs';
     const request={key,controller};
     windowRequest=request;
     showSourceControls();
+    el('window-status').textContent='Brontekst laden…';
     request.promise=(async()=>{
       try {
         const data=await sourceResponse('/annotations/source-window',{...sourceParams(),...params},controller.signal);
@@ -982,22 +1046,29 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   function adjacentWindow(direction) {
     if(!displayed) return;
-    const position=direction==='after' ? displayed.end : displayed.previous_start;
-    if(position==null) return;
-    return loadWindow({position},direction);
+    if(direction==='before' && displayed.start>0) return loadWindow({before:displayed.start},direction);
+    if(direction==='after' && displayed.end<displayed.total) return loadWindow({position:displayed.end},direction);
   }
   async function turnSourcePage(direction,button) {
     const earlier=new Set(sourceElements.keys());
     const focus=document.activeElement;
-    if(!await adjacentWindow(direction) || (document.activeElement!==focus && document.activeElement!==document.body)) return;
-    const target=[...sourceHost.querySelectorAll('[data-source-block]')].find(node=>!earlier.has(node.dataset.sourceBlock));
-    if(target && (focus===button || focus===document.body)) {
-      target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
+    let target;
+    do {
+      if(!await adjacentWindow(direction) || (document.activeElement!==focus && document.activeElement!==document.body)) return;
+      target=[...sourceHost.querySelectorAll('[data-source-block]')].find(node=>
+        !earlier.has(node.dataset.sourceBlock) && !node.closest('details:not([open])'));
+      // An explicit Continue can cross a collapsed PDF contents without opening it.
+    } while(!target && direction==='after' && displayed.end<displayed.total);
+    if(target) {
+      target.focus({preventScroll:true});
+      scrollToSource(target);
+    } else if(button.hidden) {
+      sourcePane.focus({preventScroll:true});
     }
   }
   beforeSource?.addEventListener('click',()=>turnSourcePage('before',beforeSource));
   afterSource?.addEventListener('click',()=>turnSourcePage('after',afterSource));
-  // An intentional scroll can fetch the next section. A short first page never starts a chain
+  // An intentional scroll can fetch more text. A short first page never starts a chain
   // of background reads just because its last paragraph already fits on screen.
   let reading=false,lastSourceScroll=sourcePane.scrollTop;
   function browse(direction) {
@@ -1019,9 +1090,14 @@ import {bindRange} from '/annotations/binding.mjs';
   },{passive:true});
   sourcePane.addEventListener('pointerdown',()=>{reading=true;},{passive:true});
   sourcePane.addEventListener('keydown',event=>{
-    if(event.key==='PageUp' || event.key==='PageDown') browse(event.key==='PageDown'?'after':'before');
+    if(event.key!=='PageUp' && event.key!=='PageDown' || event.target.matches('input,select,textarea')) return;
+    event.preventDefault();
+    const down=event.key==='PageDown';
+    browse(down?'after':'before');
+    sourcePane.scrollTop+=(down?1:-1)*Math.max(1,sourcePane.clientHeight-sourceToolbar.offsetHeight-24);
   });
   sourcePane.addEventListener('scroll',()=>{
+    syncReadingPage();
     const top=sourcePane.scrollTop;
     const down=top>lastSourceScroll;
     const up=top<lastSourceScroll;
@@ -1035,6 +1111,7 @@ import {bindRange} from '/annotations/binding.mjs';
     }
   },{passive:true});
   showSourceControls();
+  syncReadingPage();
   async function revealSource(target) {
     if(target.startsWith('source-page-') && state.source_pages) {
       const page=state.source_pages.find(item=>'source-page-'+item.page===target);
@@ -1048,7 +1125,7 @@ import {bindRange} from '/annotations/binding.mjs';
     for(let parent=node.parentElement;parent;parent=parent.parentElement) {
       if(parent instanceof HTMLDetailsElement) parent.open=true;
     }
-    node.scrollIntoView({block:'start'});
+    scrollToSource(node);
     return node;
   }
   const searchForm=el('source-search');
@@ -1231,7 +1308,6 @@ import {bindRange} from '/annotations/binding.mjs';
     if(ticket===sourceNavigation && node?.matches('[data-source-block]') &&
         (document.activeElement===focus || document.activeElement===document.body)) node.focus({preventScroll:true});
   }
-  const pageNav = el('page-nav');
   if (pageNav) pageNav.addEventListener('change',() => followSource(pageNav.value));
   document.addEventListener('click',event => {
     const destination=sourceLink(event.target);

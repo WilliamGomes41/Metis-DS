@@ -210,7 +210,7 @@ def read_blocks(con, nav, header, *, start=0, end=0, block_ids=(),
     return result
 
 
-def page(con, nav, header, *, block=None, position=None):
+def page(con, nav, header, *, block=None, position=None, before=None):
     total = nav['total']
     if block:
         target = ordinals(con, nav, header, [block]).get(block)
@@ -220,13 +220,18 @@ def page(con, nav, header, *, block=None, position=None):
         target = position if position is not None else 0
     if type(target) is not int or target < 0 or target >= max(1, total):
         fail('annotation_source_position_invalid')
-    # Align to section boundaries so a direct link always opens its own section.
-    starts = sorted({0, *nav['section_starts'], total})
-    section_start = max(p for p in starts if p <= target)
-    section_end = next((p for p in starts if p > target), total)
-    start = max(section_start, target - SIZE // 3) if block else target
-    end = min(start + SIZE, section_end)
-    previous = max(start - SIZE, max(p for p in starts if p < start)) if start else None
+    start, limit = target, total
+    if before is not None:
+        if block or position is not None or type(before) is not int or not 0 < before <= total:
+            fail('annotation_source_position_invalid')
+        start, limit = max(0, before - SIZE), before
+    elif block:
+        # A direct link still opens in the context of its section.
+        starts = sorted({0, *nav['section_starts'], total})
+        start = max(max(p for p in starts if p <= target), target - SIZE // 3)
+        limit = next((p for p in starts if p > target), total)
+    end = min(start + SIZE, limit)
+    previous = max(0, start - SIZE) if start else None
     return {'source_window': {'start':start,'end':end,'total':total,'previous_start':previous},
             'blocks':read_blocks(con, nav, header, start=start,end=end),
             'proposed_contents':nav['headings'],'source_pages':nav['pages']}

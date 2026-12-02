@@ -56,12 +56,13 @@ def test_confirm_outline_then_build_and_review_same_document(tmp_path, monkeypat
     assert 'annotation-simple-rows' in reopened.text
     target = entries[1]['block_id']
     assert f'href="#{target}">Klinische kenmerken</a>' in reopened.text
-    assert f'data-source-block="{target}"' not in reopened.text
+    assert f'data-source-block="{target}"' in reopened.text
     passage = client.get('/annotations/source-window', params={'document':sid, 'block':target,
         'extraction_hash':view['extraction_hash'], 'normalization':view['normalization']})
     assert passage.status_code == 200
     window = passage.json()
     assert window['working_revision_id'] == view['working_revision_id']
+    assert f'data-source-block="{entries[0]["block_id"]}"' not in window['html']
     assert re.search(rf'<span [^>]*data-source-block="{re.escape(target)}"[^>]*>Kenmerken</span>', window['html'])
 
     resumed = restart_production(console)
