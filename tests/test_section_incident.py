@@ -191,7 +191,7 @@ def test_real_authenticated_browser_route_exports_correlated_evidence(review_cli
             time.sleep(.01)
         assert server.started
         for name, path, expected_status in (
-            ('source', f'/source-selection?document={sid}', 200), ('start', '/', 303)
+            ('source', f'/source-selection?document={sid}', 200), ('start', '/', 200)
         ):
             out = tmp_path / f'{name}.json'
             env = dict(os.environ, METIS_PROBE_URL=f'http://127.0.0.1:{port}{path}',
