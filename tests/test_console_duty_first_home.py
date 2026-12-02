@@ -387,3 +387,24 @@ def test_dashboard_offers_recovery_for_an_expired_running_attempt(expires_at, ex
 
     actions = dashboard_formation_actions(Console(), {"account_id": "researcher"})
     assert [action["label"] for action in actions] == expected
+
+
+def test_review_store_failure_keeps_the_rest_of_my_work(tmp_path, monkeypatch, production_app, production_console):
+    # A transient PostgreSQL failure in the Review summary must not take down
+    # the start page: Review becomes unknown and the other parts stay visible.
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    console = _console(tmp_path, production_console=production_console)
+    _accounts(console)
+    client = _client(console, production_app=production_app)
+
+    def unavailable(*args, **kwargs):
+        raise WorkflowDocumentStoreError("workflow_review_workboard_read_failed")
+
+    monkeypatch.setattr(console, "review_workboard_summaries", unavailable, raising=False)
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "Een deel van je acties is tijdelijk niet beschikbaar." in home.text
+    status = client.get("/mijn-werk/status").json()
+    assert status["review"] is None and status["documents"] == 0
+    assert "tijdelijk niet beschikbaar" in status["actions_html"]

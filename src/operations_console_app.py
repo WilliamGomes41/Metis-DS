@@ -3480,18 +3480,21 @@ def create_console_app(
         review_actions = []
         formation_actions = []
         incomplete = False
+        # A failing read (also a PostgreSQL store failure) only marks that part
+        # unknown; the rest of Mijn werk stays visible.
+        from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
         if review_visible:
             try:
                 review_count, review_actions = dashboard_review(state, account)
                 incomplete = review_count is None
-            except ConsoleError as exc:
-                note_handled_error(exc.code)
+            except (ConsoleError, WorkflowDocumentStoreError) as exc:
+                note_handled_error(getattr(exc, "code", None) or str(exc))
                 incomplete = True
         if roles & {"researcher", "reviewer"}:
             try:
                 formation_actions = dashboard_formation_actions(state, account)
-            except ConsoleError as exc:
-                note_handled_error(exc.code)
+            except (ConsoleError, WorkflowDocumentStoreError) as exc:
+                note_handled_error(getattr(exc, "code", None) or str(exc))
                 incomplete = True
         return {
             "documents": _home_document_count(),
