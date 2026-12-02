@@ -104,7 +104,7 @@ def capture_histories(console, snapshot_id, object_id, command, *, admission_con
         pending.update(store.review_command_heading_ids(snapshot_id))
     pending.update(store.review_command_neighbor_ids(snapshot_id, sorted(focals)))
     if admission_context:
-        pending.update(store.review_command_neighbor_ids(snapshot_id, sorted(pending)))
+        pending.update(store.review_command_neighbor_ids(snapshot_id, sorted(pending - focals)))
         # Source group eligibility also consumes automatic context-by-span,
         # which has no object-ID edge and need not be an adjacent paragraph.
         # Use the existing generated block index; the original partition owner
