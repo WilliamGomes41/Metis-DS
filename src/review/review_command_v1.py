@@ -23,7 +23,7 @@ from src.review.revision_workflow import current_revisions
 from src.workflows.store_command_v1 import open_store_command, close_store_command
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
-from src.workflows.workflow_transaction_v1 import workflow_transaction
+from src.workflows.workflow_transaction_v1 import connected_workflow_transaction, workflow_transaction
 
 
 @dataclass(frozen=True)
@@ -298,11 +298,11 @@ def execute_review_command(console, submitted, invoke, *, completed_command=None
             _prepare_review_source_inputs(console, envelope, original_ids))
         identity = _source_identity(envelope)
         try:
-            with console._store_write_lock():
+            with connected_workflow_transaction(reviews) as transaction, console._store_write_lock():
                 owner, token = open_store_command(console)
                 owner.fresh = True
                 try:
-                    with diagnostic_phase('store_transaction'), workflow_transaction(reviews) as con:
+                    with diagnostic_phase('store_transaction'), transaction as con:
                         reviews._lock_authorizations(con)
                         console._lock_document_row(con, sid)
                         console._require_role(command['actor_id'], 'reviewer', current=True, key_share=True)

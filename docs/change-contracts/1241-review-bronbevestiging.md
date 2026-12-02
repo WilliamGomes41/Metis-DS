@@ -15,3 +15,11 @@ De regressieproef bewaart 1.500 passende revisies voor twee objecten en verwijde
 De bestaande tijdproef meet de echte bevestiging na het openen van de Reviewpagina. Ze controleert dat herextractie en het inlezen van de volledige objectgeschiedenis uitblijven, de andere documenten hun koppelingen behouden en de oude beoordeling van het gewijzigde object vervalt. De tijd op de GitHub-runner en de responstijd in productie zijn afzonderlijke metingen.
 
 Een aanvullende lokale proef verhoogde alleen het aantal revisies naar 15.000. Vóór de wijziging brak PostgreSQL dezelfde zoekopdracht tijdens het openen van de Reviewpagina af wegens een statement-time-out. De pagina gaf HTTP 400. Na de wijziging opende de pagina en slaagde de hele proef. Het schrijfslot bleef 97,6 ms bezet bij 15.000 revisies en 85,3 ms bij dezelfde revisies plus de onafhankelijke documenten, auditregels en koppelingen. Dit is één voor- en nameting op PostgreSQL 17.11.
+
+## Databaseverbindingen tijdens bevestiging
+
+Bij tien herhalingen op de eerste reparatie (`cd404878`) was de slotduur één keer 271,8 ms voor 1.500 revisies. Bij die uitvoering had de voorafgaande Reviewpagina 1.494 ms nodig, waarvan 508 ms voor zes databaseverbindingen. Een afzonderlijke meting liet zien dat de bevestiging zelf drie verbindingen opende met het schrijfslot bezet. Eén was voor de workflowtransactie en twee waren voor de actuele publicatiestatus. De timing van elke verbinding tijdens de overschrijding is onbekend.
+
+De workflowverbinding opent nu vóór het schrijfslot. De transactie begint na het verkrijgen van het slot en commit voordat het vrijkomt. De publicatiecontrole gebruikt de eigen verbinding van de canonieke opslag opnieuw. Iedere controle leest de publicatie opnieuw in een eigen transactie. Een wachtende bevestiging kan beide databasesessies open hebben. Beide worden bij het verlaten van de opdracht gesloten.
+
+De regressieproef controleert op de echte bronbevestiging dat geen nieuwe databaseverbinding opent terwijl het slot bezet is. Een tweede proef publiceert via een onafhankelijke sessie tussen twee controles, verifieert dat de tweede controle de publicatie ziet en dat een afgebroken opdracht de verbinding sluit.
