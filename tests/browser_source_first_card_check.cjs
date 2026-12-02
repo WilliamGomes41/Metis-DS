@@ -33,8 +33,8 @@ const tasks=require('./browser_annotation_tasks.cjs');
  assert.equal(await page.locator('#annotation-simple-heading').innerText(),'Selecteer de uitspraak in de bron');
  // #1060 slice 5: the step form is gone, not hidden.
  assert.equal(await page.locator('#annotation-steps, #annotation-fields, #annotation-type, #annotation-suggest, #annotation-entry, #annotation-more, #annotation-task-1, #annotation-task-2, #annotation-task-3').count(),0);
- // This fixture returns no initial offer. Wait for the request to settle before counting the actions.
- await page.locator('#annotation-offer-message').getByText('Geen voorstel gevonden.',{exact:false}).waitFor();
+ // Metis proposes no statement: the empty card is ready for the worker's own selection at once.
+ assert.equal(await page.locator('#annotation-offer, #annotation-take-offer, #annotation-skip-offer').count(),0);
  // Only one action exists before anything is selected: there is nothing to save yet.
  assert.deepEqual(await page.locator('#annotation-controls button:visible').allInnerTexts(),['Ik ben klaar met dit document']);
  const minus=(key,text)=>row(key).locator('.annotation-line').filter({hasText:text}).locator('button.annotation-sign');

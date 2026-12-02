@@ -14,14 +14,13 @@ from uuid import uuid4
 
 import pytest
 
-from src.vorming import human_annotation_passage_offer as offers
 from src.vorming import human_annotation_suggestion_v1 as suggestions
 from src.vorming import human_annotation_v1 as annotations
 from src.workflows.workflow_transaction_v1 import workflow_transaction
 from tests.test_annotation_suggestions import configure, proposal, provider, setup
 
 
-@pytest.mark.parametrize("operation", ["passage", "meaning", "save", "save_in_command"])
+@pytest.mark.parametrize("operation", ["meaning", "save", "save_in_command"])
 def test_warm_interaction_uses_only_selected_source(production_console, tmp_path, monkeypatch, operation):
     console, actor, _, sid, view, cmd, request = setup(production_console, tmp_path)
     configure(monkeypatch)
@@ -32,17 +31,11 @@ def test_warm_interaction_uses_only_selected_source(production_console, tmp_path
 
     def transport(*args):
         calls.append(True)
-        return provider({"ranges": []} if operation == "passage" else proposal())
+        return provider(proposal())
 
     monkeypatch.setattr(annotations, "overview", full_read)
     monkeypatch.setattr(annotations, "_read_set", full_read)
-    monkeypatch.setattr(offers.meaning, "logged_post_json", transport)
-    if operation == "passage":
-        result = offers.suggest(console, actor_id=actor, request={
-            "snapshot_id": sid, "focus": cmd["selection"]["ranges"][0]["block_id"], "basis": request["basis"],
-        })
-        assert result == {"ranges": []}
-    elif operation == "meaning":
+    if operation == "meaning":
         result = suggestions.suggest(console, actor_id=actor, request=request, post_json=transport)
         assert result["revision"] == 1 and result["object_type"] == proposal()["object_type"]
     else:
@@ -51,7 +44,7 @@ def test_warm_interaction_uses_only_selected_source(production_console, tmp_path
         with (workflow_transaction(console.workflow_document_store) if operation == "save_in_command" else nullcontext()):
             result = annotations.save(console, actor_id=actor, **cmd)
         assert result["revision"] == 2
-    assert len(calls) == int(operation in {"passage", "meaning"})
+    assert len(calls) == int(operation == "meaning")
 
 
 def test_enclosing_command_verifies_legacy_source_without_rebuilding_it(production_console, tmp_path, monkeypatch):

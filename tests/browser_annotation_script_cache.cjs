@@ -86,10 +86,9 @@ async function checkColdModules(browser, page, base, first) {
       `<h2>Hoofdstuk ${index + 1}</h2><p>Lees passage ${index + 1} met zorg.</p>`).join('');
     const renamed = {number:65, title:'Klinische kenmerken'};
     const second = await openNewDocument(page, base, 'Tweede bron', '<html><body>' + sections + '</body></html>', renamed);
-    let releaseOffer;
-    await page.route('**/annotations/passage-offer', async route => {
-      await new Promise(resolve => { releaseOffer = resolve; });
-      await route.fulfill({json: {ranges: []}}).catch(() => {});
+    const offers = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/annotations/passage-offer') offers.push(request.url());
     });
     const opened=await page.reload();
     assert.ok(!(await opened.text()).includes('Lees passage 65 met zorg.'),
@@ -122,10 +121,8 @@ async function checkColdModules(browser, page, base, first) {
     await page.keyboard.press('Shift+ArrowRight');
     await page.getByRole('button', {name: 'Toevoegen als uitspraak', exact: true}).waitFor();
     assert.equal(await page.evaluate(() => getSelection().toString()), 'L');
-    assert.equal(typeof releaseOffer, 'function', 'selecting works while the automatic offer is pending');
-    releaseOffer();
     await saved;
-    await page.unroute('**/annotations/passage-offer');
+    assert.deepEqual(offers, [], 'opening and saving never ask Metis for a statement');
     await page.goto(base + '/annotations?' + new URLSearchParams({document:second.document, block:anchor}));
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     assert.equal(await last.getAttribute('data-source-block'), anchor);
