@@ -245,6 +245,7 @@ def confirm_contents_html(document, basis, entries, *, annotation=''):
 def source_document_html(blocks):
     """Read the pinned blocks as one document without changing their anchors."""
     parts = []
+    labelled_pages = set()
     page = None
     page_open = toc_open = toc_row_open = False
 
@@ -270,7 +271,7 @@ def source_document_html(blocks):
             if toc_open:
                 parts.append('</details>')
             if in_toc:
-                parts.append('<details class="annotation-toc"><summary>Inhoudsopgave</summary>')
+                parts.append('<details class="annotation-toc"><summary>Inhoudsopgave uit de PDF</summary>')
             toc_open = in_toc
             page = None
         if not page_open or page != current_page:
@@ -282,7 +283,9 @@ def source_document_html(blocks):
             page = current_page
             page_label = 'Pagina ' + str(page) if page else 'Brontekst'
             page_id = 'source-page-' + str(page) if page else 'source-page-unknown'
-            parts.append('<section class="annotation-page" id="' + page_id + '" aria-label="' +
+            anchor = f' id="{page_id}"' if page not in labelled_pages else ''
+            labelled_pages.add(page)
+            parts.append('<section class="annotation-page" data-source-page="' + str(page or '') + '"' + anchor + ' aria-label="' +
                          escape(page_label, quote=True) + '"><p class="annotation-page-label">' +
                          escape(page_label) + '</p>')
             page_open = True
@@ -293,7 +296,7 @@ def source_document_html(blocks):
             if not toc_row_open or not continuation:
                 if toc_row_open:
                     parts.append('</p>')
-                parts.append('<p class="annotation-toc-row">')
+                parts.append('<p class="annotation-toc-row"' + (' data-toc-continuation' if continuation else '') + '>')
                 toc_row_open = True
             else:
                 parts.append(' ')
@@ -693,11 +696,11 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         windowed = 'source_window' in state
         source_tools = ''
         before = after = ''
-        if windowed and state['source_window']['total'] > len(state['blocks']):
+        if windowed and state['source_window']['total']:
             source_tools = (
                 '<form id="annotation-source-search" role="search"><label for="annotation-query">Zoek in brontekst</label>'
                 '<input type="search" id="annotation-query" maxlength="200" required>'
-                '<button type="submit">Zoeken</button></form><p id="annotation-search-status" role="status"></p>'
+                '<button class="btn-secondary" type="submit">Zoeken</button></form><p id="annotation-search-status" role="status"></p>'
                 '<ul id="annotation-search-results"></ul><button id="annotation-search-more" type="button" hidden>'
                 'Meer zoekresultaten</button>')
             before = '<button type="button" id="annotation-source-before" hidden>Vorige tekst laden</button>'
@@ -705,7 +708,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         body = '<header class="annotation-workspace-intro">' + intro + '''</header><details class="annotation-instruction"><summary>Hulp bij annoteren</summary><p>Wijs een eigen uitspraak aan: iets wat de bron stelt, definieert, verklaart of aanbeveelt. Selecteer tekst in de bron en kies naast de selectie welke rol de tekst in het kennisobject heeft.</p></details>
 <nav class="annotation-mobile-nav" aria-label="Wisselen tussen bron en annotatie"><a id="annotation-to-controls" href="#annotation-controls">Naar huidige annotatie</a><a id="annotation-to-source" href="#'''+esc(state['blocks'][0]['block_id'] if state['blocks'] else '')+'''">Terug naar bron</a></nav>
 <p id="annotation-coverage-status" role="status"></p>
-<div class="annotation-workplace">'''+contents+'''<div class="annotation-document" aria-label="Document in leesvolgorde"><div class="annotation-document-tools"><strong>Documenttekst</strong><span id="annotation-keyboard-hint" class="sr-only">Selecteer rechtstreeks in de bron. Met toetsenbord: focus een passage en gebruik Shift met de pijltoetsen naar links of rechts. Home en End gaan naar begin en einde van de passage.</span>'''+('<label for="annotation-page-nav">Ga naar pagina</label><select id="annotation-page-nav">'+page_options+'</select>' if pages else '')+source_tools+'''</div>'''+before+'''<div id="annotation-source-windows">'''+blocks+'''</div>'''+after+'''<p id="annotation-window-status" role="status"></p></div>
+<div class="annotation-workplace">'''+contents+'''<div class="annotation-document" tabindex="-1" aria-label="Document in leesvolgorde"><div class="annotation-document-tools"><strong>Documenttekst</strong><span id="annotation-keyboard-hint" class="sr-only">Selecteer rechtstreeks in de bron. Met toetsenbord: focus een passage en gebruik Shift met de pijltoetsen naar links of rechts. Home en End gaan naar begin en einde van de passage.</span>'''+('<label for="annotation-page-nav">Ga naar pagina</label><select id="annotation-page-nav">'+page_options+'</select>' if pages else '')+source_tools+'''</div>'''+before+'''<div id="annotation-source-windows">'''+blocks+'''</div>'''+after+'''<p id="annotation-window-status" role="status"></p></div>
 <aside id="annotation-controls" tabindex="-1" aria-label="Huidige annotatie"><h2>Kennisobject voorbereiden</h2>
 <p id="annotation-initializing" role="status">De annotatiewerkplek wordt klaargezet.</p>
 <section id="annotation-offer" aria-label="Voorstel van Metis" hidden>
@@ -803,13 +806,21 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 @media(min-width:1081px){
   .annotation-workplace:has(.annotation-contents){grid-template-columns:minmax(10rem, .65fr) minmax(0, 1.8fr) minmax(19rem, 1fr)}
   .annotation-contents{position:sticky;top:1rem}
-  .annotation-contents ul{max-height:calc(100dvh - 5rem)}
+  .annotation-contents ul{max-height:calc(var(--annotation-pane-height,100dvh - 2rem) - 3rem)}
 }
 @media(max-width:1080px){.annotation-contents{grid-column:1/-1}}
 #annotation-editor-inputs{min-width:0;margin:0;padding:0;border:0}
-.annotation-document{position:relative;min-width:0;background:var(--wit);border:1px solid var(--line);border-radius:12px;max-height:calc(100vh - 8rem);overflow:auto}
-.annotation-document-tools{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:.75rem;padding:.75rem 1.5rem;background:var(--wit);border-bottom:1px solid var(--line)}
+.annotation-document{position:relative;min-width:0;background:var(--wit);border:1px solid var(--line);border-radius:12px;max-height:var(--annotation-pane-height,calc(100dvh - 8rem));overflow:auto;overflow-anchor:none}
+@media(min-width:801px){.annotation-document{overscroll-behavior-y:contain}}
+.annotation-document-tools{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem;padding:.75rem 1.5rem;background:var(--wit);border-bottom:1px solid var(--line)}
 .annotation-document-tools label{margin:0 0 0 auto!important}.annotation-document-tools select{width:auto;max-width:10rem}
+#annotation-window-status{margin:.5rem 1rem;color:var(--muted)}
+@media(max-width:800px){
+  .annotation-document-tools{padding:.75rem 3.25rem .75rem 1rem}
+  .annotation-document-tools>strong,#annotation-source-search,#annotation-source-search label{flex:1 0 100%}
+  .annotation-document-tools label{margin:0!important}
+  #annotation-search-results{max-height:min(8rem,18dvh)}
+}
 .annotation-page{max-width:76ch;margin:0 auto;padding:2rem 2.25rem;border-bottom:1px solid var(--line)}
 .annotation-page-label,.annotation-page-number{font-size:.84rem;color:var(--muted)}.annotation-page-label{margin:0 0 1.75rem}.annotation-page-number{text-align:right;margin:1rem 0 0}
 .annotation-document-heading{color:var(--paars);line-height:1.35;margin:2rem 0 .65rem}.annotation-page>.annotation-document-heading:first-of-type{margin-top:0}
@@ -819,7 +830,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 .annotation-source-text mark[data-current][data-role=belongs]{background:color-mix(in srgb,var(--water) 30%,var(--wit));text-decoration:underline dotted 2px var(--water);text-underline-offset:3px}.annotation-source-text mark[data-current][data-role=evidence]{background:none;text-decoration:underline solid 3px var(--paars);text-underline-offset:3px}
 #annotation-simple-rows dt:is([data-row=core],[data-related],[data-row=evidence]) .annotation-row-name::before{content:'';display:inline-block;width:1.1em;height:.75em;margin-right:.4em;border-radius:2px;vertical-align:baseline}#annotation-simple-rows dt[data-row=core] .annotation-row-name::before{background:color-mix(in srgb,var(--paars) 25%,var(--wit))}#annotation-simple-rows dt[data-related] .annotation-row-name::before{background:color-mix(in srgb,var(--water) 30%,var(--wit));border-bottom:2px dotted var(--water)}#annotation-simple-rows dt[data-row=evidence] .annotation-row-name::before{background:none;border-bottom:3px solid var(--paars);border-radius:0}
 .annotation-toc{padding:1rem 1.5rem;border-bottom:1px solid var(--line)}.annotation-toc>summary{font-weight:700;color:var(--paars);cursor:pointer}.annotation-toc .annotation-page{padding-inline:.75rem}.annotation-toc-row{line-height:1.6;margin:.35rem 0;overflow-wrap:anywhere}
-.annotation-workplace aside{align-self:start;position:sticky;top:1rem;max-height:90vh;overflow:auto;min-width:0;background:var(--wit);border:1px solid var(--line);border-radius:12px;padding:1.25rem}.annotation-workplace aside h2{color:var(--paars)}.annotation-workplace label{display:block;margin-top:1rem}.annotation-workplace select{max-width:100%}.annotation-workplace .btn-secondary{min-height:2.75rem;white-space:normal}.annotation-workplace li{overflow-wrap:anywhere;margin-block:1rem}.annotation-workplace .actions{display:flex;flex-wrap:wrap;gap:.75rem}.annotation-workplace [hidden]{display:none!important}.annotation-workplace ::selection{background:var(--water-soft)}#annotation-controls{scroll-margin-top:6rem}.annotation-mobile-nav{display:none}
+.annotation-workplace aside{align-self:start;position:sticky;top:1rem;max-height:var(--annotation-pane-height,90dvh);overflow:auto;min-width:0;background:var(--wit);border:1px solid var(--line);border-radius:12px;padding:1.25rem}.annotation-workplace aside h2{color:var(--paars)}.annotation-workplace label{display:block;margin-top:1rem}.annotation-workplace select{max-width:100%}.annotation-workplace .btn-secondary{min-height:2.75rem;white-space:normal}.annotation-workplace li{overflow-wrap:anywhere;margin-block:1rem}.annotation-workplace .actions{display:flex;flex-wrap:wrap;gap:.75rem}.annotation-workplace [hidden]{display:none!important}.annotation-workplace ::selection{background:var(--water-soft)}#annotation-controls{scroll-margin-top:6rem}.annotation-mobile-nav{display:none}
 @media(max-width:800px){.annotation-mobile-nav{display:flex;flex-wrap:wrap;gap:.75rem;margin-block:1rem;background:var(--wit);padding:.75rem;border:1px solid var(--line);border-radius:12px}.annotation-workplace{grid-template-columns:1fr}.annotation-document{max-height:65vh}.annotation-page{padding:1.25rem}.annotation-workplace aside{position:static;max-height:none}}
 #annotation-controls h2{font-size:1.3rem;margin:0 0 1rem}#annotation-controls h3{font-size:1.1rem;line-height:1.4;margin:1.5rem 0 .5rem}#annotation-controls p{line-height:1.5;overflow-wrap:anywhere}#annotation-status{margin:.75rem 0;color:var(--muted);font-size:.9rem;min-height:1.5em}#annotation-controls details{margin-block:1rem}#annotation-controls summary{cursor:pointer;min-height:2.75rem;display:list-item;align-content:center}.annotation-task-actions{position:sticky;bottom:0;display:flex;flex-wrap:wrap;gap:.5rem;background:var(--wit);padding-block:1rem;border-top:1px solid var(--line);z-index:2}.annotation-task-actions .btn-primary{flex:1;min-height:2.75rem;white-space:normal}.annotation-task-actions .btn-secondary{flex:0 1 auto}#annotation-simple-rows dt{font-weight:600;margin-top:1.25rem;display:flex;align-items:center;justify-content:space-between;gap:.75rem;min-height:2.25rem}#annotation-simple-rows dd{margin:.35rem 0 0;overflow-wrap:anywhere}#annotation-simple-rows dd p{margin:.35rem 0}#annotation-simple-rows dd>.btn-secondary{margin-top:.35rem}.annotation-hint{color:var(--muted)}.annotation-line{display:flex;gap:.75rem;align-items:flex-start;justify-content:space-between;margin:.35rem 0}.annotation-line p{margin:0!important;min-width:0}.annotation-line.annotation-proposal{padding:.5rem;margin-inline:calc(-.5rem - 1px);border:1px dashed var(--paars);border-radius:8px}.annotation-proposal-label{display:block;color:var(--muted);font-size:.9rem;margin-bottom:.15rem}.annotation-signs{flex:none;display:flex;gap:.5rem}.annotation-sign{flex:none;display:inline-grid;place-items:center;width:2.25rem;height:2.25rem;padding:0;border:1px solid var(--paars);border-radius:8px;background:var(--wit);color:var(--paars);font:inherit;font-weight:700;font-size:1.15rem;line-height:1;cursor:pointer}.annotation-sign:focus-visible{outline:2px solid var(--paars);outline-offset:2px}@media(pointer:coarse){.annotation-sign{width:2.75rem;height:2.75rem}}.annotation-selection-menu{position:absolute;pointer-events:none;display:flex;flex-wrap:wrap;align-items:center;gap:.375rem;max-width:calc(100% - 1rem);padding:.375rem .5rem;background:var(--wit);border-radius:10px;box-shadow:0 4px 14px rgb(0 0 0/.14),0 1px 3px rgb(0 0 0/.1);text-indent:0;line-height:1.2;font-size:.95rem}.annotation-selection-menu[hidden]{display:none}
 .annotation-application-choices{display:flex;flex:1 0 100%;flex-wrap:wrap;gap:.375rem}
