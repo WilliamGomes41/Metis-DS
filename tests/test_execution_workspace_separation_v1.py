@@ -160,13 +160,14 @@ def test_publish_keeps_review_recovery_and_hides_technical_diagnosis(tmp_path, m
 
 
 @pytest.mark.parametrize('username', ['researcher.anne', 'reviewer.bert'])
-def test_start_opens_role_workspace_and_preserves_shared_styles(tmp_path, username, *, production_app, production_console):
+def test_start_opens_my_work_and_preserves_shared_styles(tmp_path, username, *, production_app, production_console):
     console, _, _, _ = _console_with_document(tmp_path, production_console=production_console)
     client = client_for(console, production_app=production_app)
     login(client, username)
     response = client.get('/')
     assert response.status_code == 200
-    assert response.url.path == ('/source-selection' if username == 'researcher.anne' else '/review')
+    assert response.url.path == '/'
+    assert 'Mijn werk' in response.text
     assert 'home-tile' not in response.text
     css = (Path(__file__).parents[1] / 'assets/brand/console.css').read_text()
     original = css.split('\n/* Task-only execution/evidence layout;')[0]
