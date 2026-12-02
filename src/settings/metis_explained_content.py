@@ -48,7 +48,7 @@ class Model:
 
 
 # References describe this inspected revision, never an inferred deployment.
-REFERENCE_REVISION = "cfc1449da96af25be8fc3f1e0479d5127553f96e"
+REFERENCE_REVISION = "1c4d2ddc9fd93b91ccf23b5230c2a85455608ea4"
 
 MODELS = (
     Model(

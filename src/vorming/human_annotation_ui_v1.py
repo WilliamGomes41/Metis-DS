@@ -410,6 +410,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
     from src.vorming.annotation_editor_source_routes import install_source_routes
 
     script_urls = install_annotation_scripts(app, require)
+    editor_modules = ', '.join(f'<{script_urls[name]}>; rel=modulepreload; as=script'
+                               for name in ('editor.js', 'binding.mjs'))
     def editor_state(actor, document, *, include_coverage=False, inspect_document=False):
         # Build state is read before and after the overview. A build read as running keeps the
         # editor polling; a build that changed in between means the overview may be older or
@@ -827,7 +829,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 .annotation-selection-menu button{min-height:2.25rem;padding:0 .75rem;border:1px solid var(--paars);border-radius:8px;background:var(--wit);color:var(--paars);font:inherit;font-weight:600;cursor:pointer;max-width:100%;white-space:normal;touch-action:manipulation;pointer-events:auto}.annotation-selection-menu button:hover{background:color-mix(in srgb,var(--paars) 10%,var(--wit))}.annotation-selection-menu button:active{opacity:.8}.annotation-selection-menu button:focus-visible{outline:2px solid var(--paars);outline-offset:2px}@media(pointer:coarse){.annotation-selection-menu button{min-height:2.75rem}}#annotation-simple-notes{padding-left:1.1rem;margin:.5rem 0}#annotation-simple-notes:empty,#annotation-simple-status:empty,#annotation-suggestion-note:empty{display:none}#annotation-simple-type{margin-top:1.25rem}#annotation-local-work{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}#annotation-controls button{touch-action:manipulation}#annotation-controls button:focus-visible,#annotation-controls summary:focus-visible{outline:2px solid var(--paars);outline-offset:3px}#annotation-controls button:active{opacity:.8}
 @media(max-width:800px){.annotation-task-actions{padding-bottom:max(1rem,env(safe-area-inset-bottom))}#annotation-controls select{font-size:1rem}.annotation-document{max-height:60dvh}}
 </style>'''
-        return HTMLResponse(page(nav(actor,'selection')+'<section class="room">'+body+'</section>'+css,title='Bron aanwijzen'),headers={'Cache-Control':'no-store'})
+        return HTMLResponse(page(nav(actor,'selection')+'<section class="room">'+body+'</section>'+css,title='Bron aanwijzen'),
+                            headers={'Cache-Control':'no-store', 'Link':editor_modules})
 
     @app.post('/annotations/structure')
     async def confirm_structure(request: Request):
