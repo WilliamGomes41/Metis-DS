@@ -96,7 +96,7 @@ def upgrade_legacy(store, row):
         con.execute('SELECT pg_advisory_lock(%s)', (key,))
         try:
             if navigation(con, row) is not None:
-                return
+                return False
             record = con.execute('SELECT payload FROM workflow.prepared_extraction_versions '
                                  'WHERE record_hash=%s AND snapshot_id=%s',
                                  (row['extraction_hash'], row['snapshot_id'])).fetchone()
@@ -106,8 +106,49 @@ def upgrade_legacy(store, row):
             prepared = prepare_index(store, record['payload'])
             with con.transaction():
                 retain(con, store, prepared)
+            return True
         finally:
             con.execute('SELECT pg_advisory_unlock(%s)', (key,))
+
+
+def prepare_existing_windows(store, *, apply=False, snapshot_id=None):
+    """Prepare already pinned sources outside the user's first request.
+
+    Check mode only reads identities and navigation headers. Each missing
+    projection commits independently, so an interrupted run can resume.
+    """
+    from src.workflows.workflow_transaction_v1 import workflow_read_transaction
+
+    after = ''
+    checked = indexed = remaining = 0
+    while True:
+        with workflow_read_transaction(store) as con:
+            rows = con.execute("""
+                SELECT s.snapshot_id,s.extraction_hash,s.normalization,s.source_identity,
+                       s.working_revision_id=d.working_revision_id AND s.source_identity=jsonb_build_object(
+                           'snapshot_id',d.snapshot_id,'source_id',d.source_id,'document_id',d.document_id,
+                           'version',d.source_version,'content_kind',d.content_kind,'sha256',d.source_sha256) AS valid
+                  FROM workflow.annotation_sets s JOIN workflow.documents d USING(snapshot_id)
+                 WHERE d.class <> 'beslisboom' AND s.snapshot_id>%s
+                   AND (%s::text IS NULL OR s.snapshot_id=%s)
+                 ORDER BY s.snapshot_id LIMIT 32
+                """, (after, snapshot_id, snapshot_id)).fetchall()
+            if not rows:
+                break
+            if any(not row['valid'] for row in rows):
+                fail()
+            missing = [row for row in rows if navigation(con, row) is None]
+        checked += len(rows)
+        if apply:
+            for row in missing:
+                indexed += int(upgrade_legacy(store, row))
+        else:
+            remaining += len(missing)
+        after = rows[-1]['snapshot_id']
+    if snapshot_id is not None and not checked:
+        fail('annotation_source_not_prepared')
+    return {'checked': checked, 'indexed': indexed, 'remaining': remaining,
+            'status': 'pending' if remaining else 'ready'}
 
 
 def ordinals(con, nav, header, block_ids):
