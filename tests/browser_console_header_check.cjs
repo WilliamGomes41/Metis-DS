@@ -129,7 +129,7 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
       await page.clock.install();
       await page.goto(base+'/');
       if (username===manifest.author) {
-        const count = page.locator('[data-my-work-count]');
+        const count = page.locator('[data-my-work-metric="documents"] [data-my-work-count]');
         const before = Number(await count.textContent());
         const writerContext = await newContext();
         try {
@@ -155,13 +155,14 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
         }
         await page.bringToFront();
         await page.clock.fastForward(15000);
-        await page.waitForFunction(value => document.querySelector('[data-my-work-count]').textContent === value,
+        await page.waitForFunction(value => document.querySelector('[data-my-work-metric="documents"] [data-my-work-count]').textContent === value,
           String(before+1));
       }
       await context.clearCookies();
       await page.clock.fastForward(15000);
       await page.locator('[data-my-work-signed-out]').waitFor();
-      assert.equal(await page.locator('[data-my-work-count]').textContent(), '');
+      assert.ok((await page.locator('[data-my-work-count]').allTextContents()).every(value => value === ''));
+      assert.equal(await page.locator('[data-my-work-actions]').textContent(), '');
       await context.close();
     }
   });
