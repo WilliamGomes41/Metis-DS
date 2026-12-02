@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, screen, session, shell, WebContentsView } =
 const { readFileSync, renameSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { externalTarget, inAppTarget, permissionAllowed, popupTarget } = require('./policy.cjs');
+const { externalTarget, guardWindowTree, inAppTarget, permissionAllowed, popupTarget } = require('./policy.cjs');
 
 const toolbarHeight = 48;
 const shellFile = path.join(__dirname, 'shell.html');
@@ -110,14 +110,6 @@ function createWindow() {
     return inAppTarget(url, address);
   }
 
-  function guardNavigation(target) {
-    target.on('will-navigate', (event) => {
-      if (mayNavigate(event.url)) return;
-      event.preventDefault();
-      openExternal(event.url);
-    });
-  }
-  guardNavigation(contents);
   contents.on('will-redirect', (event) => {
     if (!event.isMainFrame || mayNavigate(event.url)) return;
     event.preventDefault();
@@ -140,17 +132,9 @@ function createWindow() {
     openExternal(url);
     return { action: 'deny' };
   }
-  contents.setWindowOpenHandler(popupHandler);
-  contents.on('did-create-window', (child) => {
-    guardNavigation(child.webContents);
-    // A redirect away from Metis must not load inside the signed-in session.
-    child.webContents.on('will-redirect', (event) => {
-      if (!event.isMainFrame || mayNavigate(event.url)) return;
-      event.preventDefault();
-      openExternal(event.url);
-    });
-    child.webContents.setWindowOpenHandler(popupHandler);
-  });
+  // Every app window, including windows opened from a second window, gets the
+  // navigation, redirect and popup guards.
+  guardWindowTree(contents, { mayNavigate, openExternal, popupHandler });
   contents.on('render-process-gone', () => {
     if (!window.isDestroyed()) show('address', 'Metis is gestopt. Open het adres opnieuw om verder te gaan.');
   });

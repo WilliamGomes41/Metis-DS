@@ -61,3 +61,36 @@ def test_only_metis_and_entra_sign_in_may_load_inside_the_app():
     for url in ('https://example.com/', 'https://metis.example.org.evil.test/', 'mailto:a@example.org', '', 'about:blank'):
         assert _policy(f'p.inAppTarget({json.dumps(url)}, {json.dumps(METIS)})') is False, url
     assert _policy('p.inAppTarget("https://metis.example.org/review", "")') is False
+
+
+def test_every_nested_app_window_gets_the_navigation_and_popup_guards():
+    # Electron emits did-create-window on the webContents that opened the window,
+    # so a grandchild window must receive the same guards as its parent.
+    script = f'''
+const {{ EventEmitter }} = require('events');
+const p = require({json.dumps(str(POLICY))});
+function fake() {{ const c = new EventEmitter(); c.setWindowOpenHandler = h => {{ c.opener = h; }}; return c; }}
+const opened = [];
+const popup = () => ({{ action: 'allow' }});
+const root = fake();
+p.guardWindowTree(root, {{ mayNavigate: u => u.startsWith('https://metis.example.org/'), openExternal: u => opened.push(u), popupHandler: popup }});
+const child = fake(); root.emit('did-create-window', {{ webContents: child }});
+const grandchild = fake(); child.emit('did-create-window', {{ webContents: grandchild }});
+const results = [];
+for (const kind of ['will-navigate', 'will-redirect']) {{
+  let stopped = false;
+  grandchild.emit(kind, {{ url: 'https://evil.example/', isMainFrame: true, preventDefault() {{ stopped = true; }} }});
+  results.push(stopped);
+  let kept = false;
+  grandchild.emit(kind, {{ url: 'https://metis.example.org/x', isMainFrame: true, preventDefault() {{ kept = true; }} }});
+  results.push(kept);
+}}
+process.stdout.write(JSON.stringify({{ results, opened, popup: grandchild.opener === popup, root: root.opener === popup }}));
+'''
+    outcome = json.loads(subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True).stdout)
+    assert outcome == {
+        'results': [True, False, True, False],
+        'opened': ['https://evil.example/', 'https://evil.example/'],
+        'popup': True,
+        'root': True,
+    }

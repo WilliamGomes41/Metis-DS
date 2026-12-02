@@ -44,4 +44,28 @@ function permissionAllowed(permission, requestingOrigin, address) {
     && Boolean(origin) && Boolean(requester) && requester.origin === origin;
 }
 
-module.exports = { entraOrigin, externalTarget, inAppTarget, popupTarget, permissionAllowed };
+// Guards a Metis window and, recursively, every app window it opens. Electron emits
+// did-create-window on the webContents that opened the window, so each allowed
+// child installs the same guards for its own children. The root window keeps its
+// own redirect handling; children send a redirect away from Metis to the browser.
+function guardWindowTree(root, { mayNavigate, openExternal, popupHandler }) {
+  function guard(contents, child) {
+    contents.on('will-navigate', (event) => {
+      if (mayNavigate(event.url)) return;
+      event.preventDefault();
+      openExternal(event.url);
+    });
+    if (child) {
+      contents.on('will-redirect', (event) => {
+        if (!event.isMainFrame || mayNavigate(event.url)) return;
+        event.preventDefault();
+        openExternal(event.url);
+      });
+    }
+    contents.setWindowOpenHandler(popupHandler);
+    contents.on('did-create-window', (window) => guard(window.webContents, true));
+  }
+  guard(root, false);
+}
+
+module.exports = { entraOrigin, externalTarget, guardWindowTree, inAppTarget, popupTarget, permissionAllowed };
