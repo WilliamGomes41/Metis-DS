@@ -139,6 +139,12 @@
       ]
     ],
     [
+      "/annotations/section-coverage",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/annotations/source",
       [
         "POST"

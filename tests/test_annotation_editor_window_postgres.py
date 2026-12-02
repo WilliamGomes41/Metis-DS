@@ -288,23 +288,37 @@ def test_open_round_with_many_cards_keeps_section_checks_off_the_editor_request(
 
     def forbidden(*args, **kwargs):
         pytest.fail('Opening the editor read other cards or the full section coverage before selection')
-    documents = []
-    read_document = reader._document
+    documents, opened_cards = [], []
+    read_document, read_entry = reader._document, reader._entry
     def count_document(con, account, snapshot_id):
         documents.append(snapshot_id)
         return read_document(con, account, snapshot_id)
+
+    def count_entry(con, snapshot_id, annotation_id, **options):
+        if annotation_id is not None:
+            opened_cards.append(annotation_id)
+        return read_entry(con, snapshot_id, annotation_id, **options)
+
     with monkeypatch.context() as guard:
         guard.setattr(reader, '_document', count_document)
+        guard.setattr(reader, '_entry', count_entry)
         guard.setattr(reader, '_section_cores', forbidden)
         guard.setattr(reader, 'coverage_view', forbidden)
         guard.setattr(reader, 'cards', forbidden)
         guard.setattr(annotations, '_read_set', forbidden)
         guard.setattr(annotations, '_annotation_heads', forbidden)
-        page = client.get('/annotations', params={'document':sid, 'view':'source', 'block':late['block_id']})
-        assert page.status_code == 200 and 'Keuze 26 vastgelegd.' in page.text
-        assert 'Keuze 0 vastgelegd.' not in page.text and 'data-section-status="' not in page.text
-        assert 'data-open-document-check' in page.text
-        assert documents == [sid], 'the prepared source must authorize and read its envelope exactly once'
+        for selected in (None, request['annotation_id']):
+            documents.clear()
+            opened_cards.clear()
+            query = {'document':sid, 'view':'source', 'block':late['block_id']}
+            if selected:
+                query['annotation'] = selected
+            page = client.get('/annotations', params=query)
+            assert page.status_code == 200 and 'Keuze 26 vastgelegd.' in page.text
+            assert 'Keuze 0 vastgelegd.' not in page.text and 'data-section-status="' not in page.text
+            assert 'data-open-document-check' in page.text
+            assert documents == [sid], 'the prepared source must authorize and read its envelope exactly once'
+            assert opened_cards == ([selected] if selected else [])
 
     params = {'document':sid, 'extraction_hash':full['extraction_hash'], 'normalization':full['normalization']}
     loaded_intervals = []

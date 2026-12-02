@@ -53,8 +53,14 @@ def test_quality_api_is_the_same_measurement_as_the_table_page(tmp_path, *, prod
     expected = build_report(capture(console, users['researcher'])['documents'], as_of=data['as_of'])
     assert data['cohort_size'] == expected['cohort_size'] == 1
     assert 'open_passages' not in data
-    archived = client.get('/inzicht/api/quality', params={'report':data['calculation_id']}).json()
-    assert archived['open_passages'] == expected['open_passages']
+    frozen_new = client.get('/inzicht/api/quality',params={'report':data['calculation_id']}).json()
+    assert 'open_passages' not in frozen_new and 'open' not in frozen_new['definitions']
+    assert 'Open passages' not in client.get('/inzicht',params={'tab':'kwaliteit','view':'table','report':data['calculation_id']}).text
+    old_input = capture(console, users['researcher'])
+    old_report = production_app(console).state.quality_store.calculate(owner=users['researcher']['account_id'],
+        inputs=old_input, build=lambda i: build_report(i['documents'], as_of=i['observed_at']))
+    archived = client.get('/inzicht/api/quality', params={'report':old_report['calculation_id']}).json()
+    assert archived['definition_version'] != data['definition_version'] and archived['open_passages'] == expected['open_passages']
     assert data['routes'] == expected['routes']
     assert data['documents'][0]['snapshot_id'] == sid and data['documents'][0]['doc_ref'] == doc_ref(sid)
     assert data['trend'] and data['trend'][-1]['calculation_id'] == data['calculation_id']

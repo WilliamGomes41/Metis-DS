@@ -562,7 +562,7 @@ def quality_projection(view: dict[str, Any]) -> dict[str, Any]:
         "calculation_id": view["record"]["calculation_id"], "as_of": report["as_of"],
         "calculated_at": view["record"]["completed_at"],
         "definition_version": report["definition_version"], "filters": report["filters"],
-        "cohort_size": report["cohort_size"], "open_passages": report["open_passages"],
+        "cohort_size": report["cohort_size"], "open_passages": report.get("open_passages"),
         "oldest_unfinished_source_days": report.get("oldest_unfinished_source_days"),
         "publication": report["publication_duration_seconds"], "burden": report["burden"],
         "routes": report["routes"], "changed_fields": dict(changed),
@@ -739,8 +739,8 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
         except QualityViewError as exc:
             return JSONResponse({"error": exc.reason}, status_code=exc.status, headers=_HEADERS)
         result = quality_projection(view)
-        if not requested:
-            # The old passage count remains reproducible on explicitly requested frozen reports.
+        if 'open_passages' not in view['report']:
+            # Historical reports retain their original definition, including their passage count.
             result.pop('open_passages')
             result.pop('oldest_unfinished_source_days')
             result['definitions'] = {key: value for key, value in result['definitions'].items() if key != 'open'}

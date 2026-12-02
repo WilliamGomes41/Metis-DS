@@ -9,7 +9,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse
 
 from src.settings.quality_evidence_v1 import instant
-from src.settings.quality_metrics_v1 import build_report
+from src.settings.quality_metrics_v1 import REVIEW_DEFINITION, build_report
 from src.settings.quality_metrics_store_v1 import QualityReportStore
 from src.publication.publish_authorization_v1 import current_review_bindings
 from src.request_diagnostics_v1 import diagnostic_phase
@@ -50,7 +50,7 @@ def current_quality_scope(state, account, snapshot_ids=None):
     return {row['snapshot_id'] for row in rows if row['valid']}
 
 
-def capture(state, account):
+def capture(state, account, *, include_fragments=True):
     """Own metadata, then freeze assigned SQL inputs before external work.
 
     Metadata and detail capture share one SQL snapshot. No consumer or
@@ -85,7 +85,7 @@ def capture(state, account):
             docs.append({"envelope": state._receipt(envelope), "objects": objects, "events": [],
                          "bindings": current_review_bindings(objects, bindings.get(sid, [])), "fragments": None})
         by_id = {d["envelope"]["snapshot_id"]: d for d in docs}
-        for doc in docs:
+        for doc in docs if include_fragments else ():
             doc["fragments"] = state.review_source_fragments(doc["envelope"]["snapshot_id"], envelope=doc["envelope"])
         for event in read_events(state._ledger_path):
             payload = event.get("details") or {}
@@ -131,11 +131,12 @@ def quality_view(state, store, account, filters, requested_id=None):
             if record is None or not record['definition_version'].startswith('quality-workprocess-'):
                 raise QualityViewError(404, "Dit rapport is niet beschikbaar voor jou.")
         else:
-            inputs = capture(state, account)
+            inputs = capture(state, account, include_fragments=False)
             inputs["filters"] = filters
             inputs["observation_day"] = inputs["observed_at"][:10]
-            record = store.calculate(owner=account["account_id"], inputs=inputs,
-                build=lambda i: build_report(i["documents"], as_of=i["observed_at"], filters=i["filters"]))
+            record = store.calculate(owner=account["account_id"], inputs=inputs, definition=REVIEW_DEFINITION,
+                build=lambda i: build_report(i["documents"], as_of=i["observed_at"], filters=i["filters"],
+                                             definition=REVIEW_DEFINITION))
         allowed = current_quality_scope(state, account)
         if not {d["envelope"]["snapshot_id"] for d in record["inputs"]["documents"]} <= allowed:
             raise QualityViewError(404 if requested_id else 409, "Dit rapport is niet beschikbaar voor jou.")
@@ -194,7 +195,7 @@ def install_quality_routes(app, state, require, page, *, tabs=lambda current: ""
             body += f'<tr><td>{labels[route]}</td><td>{row["direct"]} / {row["first_decisions"]}</td><td>{row["known_comparisons"]} / {row["first_decisions"]}</td><td>{rate}</td><td>{row["repair_requests"]}</td><td>{row["corrections"]}</td></tr>'
         burden = report["burden"]
         body += f'</tbody></table><h2>Menselijke handelingen</h2><p>{burden["review_interactions"]} vastgelegde beslisinteracties; {burden["object_decisions"]} objectbesluiten. Legacy-besluiten zonder interactiebewijs: {burden["legacy_unmeasured_decisions"]}. Een batch telt als één interactie.</p>'
-        if request.query_params.get('report'):
+        if 'open_passages' in report:
             body += '<h2>Oorspronkelijke passagetelling</h2><table><thead><tr><th>Bron</th><th>Route</th><th>Open passages</th><th>Leeftijd onafgehandelde bron</th><th>Verwerkingsblokkade</th></tr></thead><tbody>'
             for doc in report["documents"]:
                 age = f'{doc["source_age_days"]:.1f} dagen' if doc["source_age_days"] is not None else 'Niet van toepassing / onbekend'
@@ -223,7 +224,7 @@ def install_quality_routes(app, state, require, page, *, tabs=lambda current: ""
             for row in discrepancies["by_formation"]:
                 body += f'<tr><td>{esc(row["formation_mode"])}</td><td>{esc(row["model"])}</td><td>{row["reports"]}</td></tr>'
             body += '</tbody></table>'
-        body += '<details><summary>Meetdefinities en beperkingen</summary>' + ''.join('<p>' + esc(v) + '</p>' for v in [*(v for k, v in report["definitions"].items() if k != "open" or request.query_params.get("report")), *report["limitations"]]) + '</details>'
+        body += '<details><summary>Meetdefinities en beperkingen</summary>' + ''.join('<p>' + esc(v) + '</p>' for v in [*report["definitions"].values(), *report["limitations"]]) + '</details>'
         body += '<h2>Rapporthistorie</h2><p>Eerdere beschikbare metingen blijven ongewijzigd bewaard.</p><ul>'
         for old in history[:20]:
             r = old["report"]

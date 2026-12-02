@@ -20,6 +20,7 @@ html[data-theme="dark"] .tm { --surface-1:#172232; --plane:#101a27; --ink:#f0f4f
 .tm * { box-sizing:border-box; }
 .tm .tm-head { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
 .tm .tm-filters label { display:inline-flex; gap:6px; align-items:center; font-size:14px; color:var(--ink-2); }
+.tm .tm-filters label[hidden] { display:none; }
 .tm .tm-filters input[type=date] { font:inherit; font-size:14px; padding:6px 8px; border-radius:9px; border:1px solid var(--ring); background:var(--surface-1); color:var(--ink); }
 .tm .q-cov { font-size:12px; color:var(--ink-2); }
 .tm .hatch { background:repeating-linear-gradient(45deg, var(--grid) 0 4px, transparent 4px 8px); border:1px dashed var(--axis); }
@@ -791,7 +792,7 @@ function renderWorkprocess(data) {
   $('#q-flow').replaceChildren(...Object.keys(labels).map(key =>
     el('li', {}, countLink(data.counts[key], key, null, true))));
   $('#q-documents').replaceChildren(data.documents.length ? el('table', {},
-    el('thead', {}, el('tr', {}, ['Bronversie', ...Object.values(labels)].map(text => el('th', {scope:'col', text})))),
+    el('thead', {}, el('tr', {}, el('th', {scope:'col', text:'Bronversie'}), Object.values(labels).map(text => el('th', {scope:'col', class:'num', text})))),
     el('tbody', {}, data.documents.map(doc => el('tr', {}, el('th', {scope:'row', text:doc.title + ' · ' + doc.version}),
       Object.keys(labels).map(key => el('td', {class:'num'}, countLink(doc.counts[key], key, doc, false)))))))
     : el('p', {text:'Geen bronversies met handmatige annotaties in deze selectie.'}));
