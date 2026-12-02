@@ -189,7 +189,7 @@ def test_entra_session_slides_for_thirty_minutes_warns_and_keeps_eight_hour_cap(
     progress = client.get('/source-selection/progress', params={'snapshot': 'no-visible-document'})
     assert progress.status_code == 200 and progress.json() == {'rows': []}
     assert client.get('/annotations/source-status', params={'document':'no-visible-document'}).status_code == 403
-    assert client.get('/mijn-werk/status').json() == {'documents': 0}
+    assert client.get('/mijn-werk/status').json()['documents'] == 0
     assert client.get('/session/status').json()['idle_remaining_seconds'] <= 61
 
     # A real protected navigation renews idle time and the page carries the warning UI.

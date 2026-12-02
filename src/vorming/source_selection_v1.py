@@ -266,6 +266,60 @@ def projection(console, *, actor_id, snapshot_id, documents, observations=None, 
             "progress": processing.get("formation_progress", {})}
 
 
+def uses_annotation_card(envelope):
+    return (envelope['class'] != 'beslisboom' or envelope.get('annotation_source_prepared')
+            or (envelope.get('received_source') and not envelope.get('annotation_has_formed_work')
+                and not envelope.get('processing_attempts')))
+
+
+def dashboard_formation_actions(console, account):
+    """Continue confirmed work through its existing authorization and command routes."""
+    from urllib.parse import urlencode
+
+    from src.vorming.human_annotation_source_v1 import progress
+    from src.vorming.processing_retry_v1 import admission_closed
+
+    actor_id = account['account_id']
+    actions = []
+    for envelope in console.source_selection_documents(actor_id=actor_id):
+        sid = envelope['snapshot_id']
+        latest = next(reversed(envelope.get('processing_attempts') or []), {})
+        query = urlencode({'document': sid})
+        if latest.get('state') == 'running':
+            continue
+        if uses_annotation_card(envelope) or envelope.get('annotation_source_started'):
+            if envelope.get('annotation_has_formed_work'):
+                if not envelope.get('annotation_unsealed'):
+                    continue
+                label, href = 'Aanpassing afronden', '/annotations?' + query + '&overview=true'
+            elif envelope.get('annotation_source_prepared'):
+                label, href = 'Annoteren', '/annotations?' + query
+            elif not envelope.get('received_source') or admission_closed():
+                continue
+            elif envelope.get('annotation_source_started'):
+                try:
+                    current = progress(console, actor_id=actor_id, snapshot_id=sid)
+                except ConsoleError as exc:
+                    if exc.code in {'reviewer_not_named_on_snapshot', 'researcher_role_required', 'unknown_snapshot'}:
+                        continue
+                    raise
+                if not current or not current.get('retry_allowed'):
+                    continue
+                label, href = 'Bronvoorbereiding opnieuw proberen', '/annotations?' + query
+            else:
+                label, href = 'Bron openen voor annotatie', '/annotations?' + query
+        elif latest.get('state') in {'failed', 'expired', 'interrupted', 'incomplete_budget', 'succeeded'}:
+            current = console.processing_status(sid, actor_id=actor_id)
+            if (not (current['retry_allowed'] or current['resume_allowed'])
+                    or latest.get('state') == 'succeeded' and not current.get('formation_checked')):
+                continue
+            label, href = 'Vorming hervatten', '/source-selection?' + query
+        else:
+            continue
+        actions.append({'title': envelope['title'], 'version': envelope['version'], 'href': href, 'label': label})
+    return actions
+
+
 def summary_projection(console, *, envelope, observations):
     """Stored progress only. Counts, review availability and start rights need detail."""
     from pathlib import Path

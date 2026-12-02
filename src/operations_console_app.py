@@ -852,16 +852,77 @@ def _session_warning() -> str:
 </div>'''
 
 
+_MY_WORK_UNAVAILABLE = "Tijdelijk niet beschikbaar"
+
+
+def _home_metric(label, href, key, value, *, hidden=False):
+    visibility = ' hidden' if hidden else ''
+    return f"""
+    <a class="my-work-document-card" href="{href}" data-my-work-metric="{key}"{visibility}>
+      <span>{label}</span>
+      <span data-my-work-count role="status">{_MY_WORK_UNAVAILABLE if value is None else value}</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.75" aria-hidden="true" focusable="false">
+        <path d="M4 12h15m-6-6 6 6-6 6"/>
+      </svg>
+    </a>
+    """
+
+
+def _home_actions(formation, review, *, incomplete):
+    rows = []
+    for workplace, actions in (("Vorming", formation), ("Review", review)):
+        for action in actions:
+            rows.append(
+                '<li class="my-work-action">'
+                f'<span class="my-work-workplace">{workplace}</span>'
+                f'<span>{_esc(action["title"])} <span class="muted">· {_esc(action["version"])}</span></span>'
+                f'<a href="{_esc(action["href"])}">{_esc(action["label"])}'
+                f'<span class="sr-only"> — {_esc(action["title"])}</span></a></li>'
+            )
+    if not rows and not incomplete:
+        return ""
+    notice = '<p class="muted">Een deel van je acties is tijdelijk niet beschikbaar.</p>' if incomplete else ""
+    tasks = '<ul class="my-work-action-list">' + "".join(rows) + '</ul>' if rows else ""
+    return '<section class="my-work-attention" aria-labelledby="my-work-attention">' + (
+        '<h2 id="my-work-attention">Vraagt jouw aandacht</h2>' + notice + tasks + '</section>'
+    )
+
+
 _MY_WORK_REFRESH = """
 <script>
 (() => {
-  const count = document.querySelector('[data-my-work-count]');
-  const signedOut = document.querySelector('[data-my-work-signed-out]');
+  const panel = document.querySelector('.my-work');
+  const documents = panel.querySelector('[data-my-work-metric="documents"] [data-my-work-count]');
+  const review = panel.querySelector('[data-my-work-metric="review"]');
+  const reviewCount = review.querySelector('[data-my-work-count]');
+  const actions = panel.querySelector('[data-my-work-actions]');
+  const signedOut = panel.querySelector('[data-my-work-signed-out]');
   let inFlight = false;
   let expired = false;
 
-  const show = (value) => {
-    if (count.textContent !== value) count.textContent = value;
+  const show = (node, value) => {
+    if (node.textContent !== value) node.textContent = value;
+  };
+  const display = (value) => Number.isSafeInteger(value) ? String(value) : 'Tijdelijk niet beschikbaar';
+  const updateActions = (html) => {
+    if (actions.innerHTML === html) return;
+    const link = actions.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+    actions.innerHTML = html;
+    if (link) {
+      const replacement = Array.from(actions.querySelectorAll('a')).find(node => node.getAttribute('href') === link);
+      (replacement || panel.querySelector('[data-my-work-metric="documents"]')).focus();
+    }
+  };
+  const clear = () => {
+    show(documents, '');
+    show(reviewCount, '');
+    updateActions('');
+  };
+  const unavailable = () => {
+    show(documents, display(null));
+    show(reviewCount, display(null));
+    updateActions('<p class="muted">Je acties zijn tijdelijk niet beschikbaar.</p>');
   };
 
   const refresh = async () => {
@@ -875,14 +936,26 @@ _MY_WORK_REFRESH = """
       });
       if (response.status === 401 || response.status === 403) {
         expired = true;
-        show('');
+        clear();
+        review.hidden = true;
         signedOut.hidden = false;
         return;
       }
-      const payload = response.ok ? await response.json() : null;
-      show(Number.isSafeInteger(payload?.documents) ? String(payload.documents) : 'Tijdelijk niet beschikbaar');
+      if (!response.ok && response.status !== 503) {
+        unavailable();
+        return;
+      }
+      const payload = await response.json();
+      if (typeof payload.actions_html !== 'string') {
+        unavailable();
+        return;
+      }
+      show(documents, display(payload.documents));
+      show(reviewCount, display(payload.review));
+      review.hidden = !payload.review_visible;
+      updateActions(payload.actions_html);
     } catch (_) {
-      show('Tijdelijk niet beschikbaar');
+      unavailable();
     } finally {
       inFlight = false;
     }
@@ -892,7 +965,7 @@ _MY_WORK_REFRESH = """
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) {
-      show('');
+      clear();
       refresh();
     }
   });
@@ -3397,6 +3470,36 @@ def create_console_app(
             note_handled_error(exc.code)
             return None
 
+    def _home_dashboard(account):
+        from src.review.review_workboard_v1 import dashboard_review
+        from src.vorming.source_selection_v1 import dashboard_formation_actions
+
+        roles = set(account["roles"])
+        review_visible = "reviewer" in roles
+        review_count = None
+        review_actions = []
+        formation_actions = []
+        incomplete = False
+        if review_visible:
+            try:
+                review_count, review_actions = dashboard_review(state, account)
+                incomplete = review_count is None
+            except ConsoleError as exc:
+                note_handled_error(exc.code)
+                incomplete = True
+        if roles & {"researcher", "reviewer"}:
+            try:
+                formation_actions = dashboard_formation_actions(state, account)
+            except ConsoleError as exc:
+                note_handled_error(exc.code)
+                incomplete = True
+        return {
+            "documents": _home_document_count(),
+            "review": review_count,
+            "review_visible": review_visible,
+            "actions_html": _home_actions(formation_actions, review_actions, incomplete=incomplete),
+        }
+
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def home(request: Request):
         account = _current(request)
@@ -3409,20 +3512,17 @@ def create_console_app(
                 if exc.code != "not_authenticated":
                     raise
                 return login_form()
-        count = _home_document_count()
-        value = "Tijdelijk niet beschikbaar" if count is None else str(count)
+        dashboard = _home_dashboard(account)
         body = _page(
             _nav(account, "home") + f"""
             <section class="room my-work" aria-labelledby="my-work-title">
               <h1 id="my-work-title">Mijn werk</h1>
-              <a class="my-work-document-card" href="/tree">
-                <span>Documenten</span>
-                <span data-my-work-count role="status">{value}</span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                     stroke-width="1.75" aria-hidden="true" focusable="false">
-                  <path d="M4 12h15m-6-6 6 6-6 6"/>
-                </svg>
-              </a>
+              <div class="my-work-metrics">
+                {_home_metric("Documenten", "/tree", "documents", dashboard["documents"])}
+                {_home_metric("Kennisobjecten in review", "/review", "review", dashboard["review"],
+                              hidden=not dashboard["review_visible"])}
+              </div>
+              <div data-my-work-actions>{dashboard["actions_html"]}</div>
               <p data-my-work-signed-out hidden>Je sessie is verlopen.
                 <a href="/login">Meld opnieuw aan</a>.
               </p>
@@ -3445,8 +3545,8 @@ def create_console_app(
             return JSONResponse({"documents": None}, status_code=503, headers=headers)
         if not account:
             return JSONResponse({"error": "not_authenticated"}, status_code=401, headers=headers)
-        count = _home_document_count()
-        return JSONResponse({"documents": count}, status_code=503 if count is None else 200, headers=headers)
+        dashboard = _home_dashboard(account)
+        return JSONResponse(dashboard, status_code=503 if dashboard["documents"] is None else 200, headers=headers)
 
     @app.get("/help/{topic}", response_class=HTMLResponse)
     def task_instructions(request: Request, topic: str) -> str:

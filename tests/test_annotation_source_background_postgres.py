@@ -163,6 +163,9 @@ def test_failed_extraction_is_visible_and_explicit_retry_preserves_source(produc
         assert client.get('/annotations/source-status', params={'document':sid}).json() == {'state':'stopped'}
         assert 'Bronvoorbereiding gestopt' in failed.text
         assert 'Bronvoorbereiding opnieuw proberen' in failed.text
+        dashboard = client.get('/mijn-werk/status').json()
+        assert 'Bronvoorbereiding opnieuw proberen' in dashboard['actions_html']
+        assert '/annotations?' + urlencode({'document': sid}) in dashboard['actions_html']
         assert 'Het uitlezen van de PDF duurde te lang.' in failed.text
         card = client.get('/source-selection', params={'selected_document': sid})
         assert card.status_code == 200
@@ -177,6 +180,7 @@ def test_failed_extraction_is_visible_and_explicit_retry_preserves_source(produc
             paused = client.get('/annotations', params={'document':sid})
             assert 'Nieuwe voorbereidingen zijn tijdelijk gepauzeerd.' in paused.text
             assert 'Bronvoorbereiding opnieuw proberen' not in paused.text
+            assert client.get('/mijn-werk/status').json()['actions_html'] == ''
     retry = reservation(console, actor, sid, 'explicit-retry')
     console.execute_source_selection(actor_id=actor['account_id'], snapshot_id=sid, attempt=retry)
     assert source.progress(console, actor_id=actor['account_id'], snapshot_id=sid)['ready']

@@ -63,6 +63,7 @@ MODELS = (
         "Het compositiediagram en het wijzigingscontract leggen de leesgrenzen, opslagovergang en herstelvoorwaarden vast. Alleen tijdens expliciet ingeschakeld testen kan een publisher een hele testdocumentlijn, inclusief publicaties, verwijderen. De kernel voert dat atomair uit; een verwijderregistratie voorkomt dat oude taken de verwijderde bronversies terugzetten. De bestaande controlehistorie en het bewaarbeleid voor bronbestanden blijven gelden.",
         (Reference("Compositie van documentopslag", "docs/architecture/operational-document-inputs-950.md"),
          Reference("Documenttelling in Mijn werk", "docs/change-contracts/1245-mijn-werk.md"),
+         Reference("Review en Vorming op Mijn werk", "docs/change-contracts/1246-mijn-werk-review.md"),
          Reference("Bronvoorbereiding voor annotatie", "docs/architecture/annotation-source-preparation.md"),
          Reference("Begeleide annotatiewerkplek", "docs/architecture/annotation-workplace-guided.md"),
          Reference("Bronvensters en voortgang van uitspraken", "docs/change-contracts/1239-annoteren-en-werkproces.md"),
