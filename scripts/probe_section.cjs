@@ -16,6 +16,13 @@ const sections = {
   '/publish': 'h1:text-is("Publiceren")',
 };
 
+function readDashboardReadiness() {
+  const count = document.querySelector('.my-work-document-card[href="/tree"] [data-my-work-count]');
+  const ready = Boolean(count?.getClientRects().length && /^[0-9]+$/.test(count.textContent.trim()));
+  return {step: 'page_usability', expected: 'document_catalog_count_available',
+    observed: ready ? 'ready' : 'pending', verdict: ready ? 'pass' : 'not_established'};
+}
+
 async function probe(browser, {url, storageState, timeout = 30000}) {
   const target = new URL(url);
   if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || (target.pathname !== '/' && !Object.hasOwn(sections, target.pathname))) {
@@ -73,8 +80,8 @@ async function probe(browser, {url, storageState, timeout = 30000}) {
       result.navigation = error.name === 'TimeoutError' ? 'timeout' : 'network_error';
     }
     const current = new URL(page.url());
-    // Root is a role-specific redirect. Correlate its original response, and
-    // check actual task readiness only after the direct redirect succeeds.
+    // Older releases may still redirect from the root to a role workplace.
+    // Correlate that direct redirect with the original request.
     const roleLanding = target.pathname === '/' && result.status === 303 &&
       current.origin === target.origin && ['/source-selection', '/review', '/publish'].includes(current.pathname) &&
       landingResponse?.status() === 200 && landingResponse.request().redirectedFrom() === firstNavigation;
@@ -91,17 +98,18 @@ async function probe(browser, {url, storageState, timeout = 30000}) {
     }
     if (result.navigation === 'loaded' && result.final_location === 'target' && (result.status === 200 || roleLanding)) {
       const readinessPath = roleLanding ? current.pathname : target.pathname;
+      const readiness = readinessPath === '/' ? readDashboardReadiness : readPageReadiness;
       // Same task-specific readiness evidence as Raad; no heading/shell pass.
       try {
         if (target.pathname === '/login') {
           await page.locator(sections[target.pathname]).first().waitFor({state:'visible', timeout});
         } else {
-          await page.waitForFunction('() => (' + readPageReadiness.toString() + ')("' + readinessPath + '").verdict === "pass"',
+          await page.waitForFunction('() => (' + readiness.toString() + ')("' + readinessPath + '").verdict === "pass"',
             null, {timeout: Math.max(1, timeout - (performance.now() - started))});
         }
         result.usability = result.response_complete && !result.page_errors ? 'passed' : 'failed';
       } catch (_) { result.usability = 'not_established'; }
-      if (target.pathname !== '/login') result.diagnosis = await page.evaluate(readPageReadiness, readinessPath);
+      if (target.pathname !== '/login') result.diagnosis = await page.evaluate(readiness, readinessPath);
       if (result.diagnosis?.request?.state === '401') result.usability = 'not_checked_access';
 
     }

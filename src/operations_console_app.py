@@ -6,7 +6,7 @@ Chat is not a room.
 """
 from __future__ import annotations
 
-from src.request_diagnostics_v1 import diagnostic_phase
+from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error
 
 import asyncio
 import hashlib
@@ -858,6 +858,55 @@ def _session_warning() -> str:
 </div>'''
 
 
+_MY_WORK_REFRESH = """
+<script>
+(() => {
+  const count = document.querySelector('[data-my-work-count]');
+  const signedOut = document.querySelector('[data-my-work-signed-out]');
+  let inFlight = false;
+  let expired = false;
+
+  const show = (value) => {
+    if (count.textContent !== value) count.textContent = value;
+  };
+
+  const refresh = async () => {
+    if (expired || inFlight || document.visibilityState !== 'visible') return;
+    inFlight = true;
+    try {
+      const response = await fetch('/mijn-werk/status', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(10000),
+      });
+      if (response.status === 401 || response.status === 403) {
+        expired = true;
+        show('');
+        signedOut.hidden = false;
+        return;
+      }
+      const payload = response.ok ? await response.json() : null;
+      show(Number.isSafeInteger(payload?.documents) ? String(payload.documents) : 'Tijdelijk niet beschikbaar');
+    } catch (_) {
+      show('Tijdelijk niet beschikbaar');
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  window.setInterval(refresh, 15000);
+  document.addEventListener('visibilitychange', refresh);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+      show('');
+      refresh();
+    }
+  });
+})();
+</script>
+"""
+
+
 def _nav(account: dict[str, Any] | None, current: str = "", *, include_care: bool = True) -> str:
     who = (
         f'<span class="who-name">{_esc(account.get("display_name") or account.get("username"))}</span>'
@@ -883,9 +932,12 @@ def _nav(account: dict[str, Any] | None, current: str = "", *, include_care: boo
             active_room = f'<span class="console-menu-room">{label}</span>'
         links.append(f'<a href="{href}"{current_attr}>{label}</a>')
     links.append('<form method="post" action="/logout"><button class="quiet" type="submit">Uitloggen</button></form>')
+    home_current = ' aria-current="page"' if current_key == "home" else ""
+    if home_current:
+        active_room = '<span class="console-menu-room">Mijn werk</span>'
     return f"""
     <header class="topbar">
-      <a class="brand metis-brand" href="/" aria-label="Metis — V&amp;VN Data Services">
+      <a class="brand metis-brand" href="/"{home_current} aria-label="Metis — V&amp;VN Data Services">
         <span class="metis-mark-frame">{_metis_mark()}</span>
         <span class="brand-copy">
           <strong>Metis</strong>
@@ -3280,7 +3332,7 @@ def create_console_app(
 
     def _console_error_page(_request: Request, exc: ConsoleError, submitted_revision: str | None) -> HTMLResponse:
         from src.console_entra_routes_v1 import identity_unavailable_response
-        from src.request_diagnostics_v1 import current_request_id, note_handled_error
+        from src.request_diagnostics_v1 import current_request_id
         if exc.code == "workflow_document_unavailable":
             from src.request_diagnostics_v1 import note_handled_exception
             note_handled_exception(exc)
@@ -3340,19 +3392,66 @@ def create_console_app(
         )
         return HTMLResponse(body, status_code=status)
 
+    def _home_document_count() -> int | None:
+        # Documenten uses these same catalog cards before search and pagination.
+        try:
+            return len({card["logical_document_id"] for card in state.list_document_cards()})
+        except ConsoleError as exc:
+            if exc.code != "workflow_document_unavailable":
+                raise
+            note_handled_error(exc.code)
+            return None
+
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def home(request: Request):
         account = _current(request)
         if not account:
             return login_form()
-        roles = account["roles"]
-        if "researcher" in roles:
-            destination = "/source-selection"
-        elif "reviewer" in roles:
-            destination = "/review"
-        else:
-            destination = "/publish"
-        return RedirectResponse(destination, status_code=303, headers={"Cache-Control": "no-store"})
+        if entra is not None and getattr(request.state, "view_check_account", None) is None:
+            try:
+                entra.renew_session(request.cookies.get(COOKIE))
+            except ConsoleError as exc:
+                if exc.code != "not_authenticated":
+                    raise
+                return login_form()
+        count = _home_document_count()
+        value = "Tijdelijk niet beschikbaar" if count is None else str(count)
+        body = _page(
+            _nav(account, "home") + f"""
+            <section class="room my-work" aria-labelledby="my-work-title">
+              <h1 id="my-work-title">Mijn werk</h1>
+              <a class="my-work-document-card" href="/tree">
+                <span>Documenten</span>
+                <span data-my-work-count role="status">{value}</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="1.75" aria-hidden="true" focusable="false">
+                  <path d="M4 12h15m-6-6 6 6-6 6"/>
+                </svg>
+              </a>
+              <p data-my-work-signed-out hidden>Je sessie is verlopen.
+                <a href="/login">Meld opnieuw aan</a>.
+              </p>
+            </section>
+            """ + _MY_WORK_REFRESH,
+            title="Mijn werk — V&amp;VN Data Services",
+            stylesheets=("my-work.css",),
+        )
+        return HTMLResponse(body, headers={"Cache-Control": "no-store"})
+
+    @app.get("/mijn-werk/status", include_in_schema=False)
+    def home_status(request: Request) -> JSONResponse:
+        headers = {"Cache-Control": "no-store"}
+        try:
+            account = _current(request)
+        except ConsoleError as exc:
+            if exc.code != "workflow_identity_unavailable":
+                raise
+            note_handled_error(exc.code)
+            return JSONResponse({"documents": None}, status_code=503, headers=headers)
+        if not account:
+            return JSONResponse({"error": "not_authenticated"}, status_code=401, headers=headers)
+        count = _home_document_count()
+        return JSONResponse({"documents": count}, status_code=503 if count is None else 200, headers=headers)
 
     @app.get("/help/{topic}", response_class=HTMLResponse)
     def task_instructions(request: Request, topic: str) -> str:

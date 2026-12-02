@@ -6,14 +6,14 @@ const {withBrowserEvidence}=require('./browser_evidence.cjs');
 
 async function checkConsoleHeader(page, base, directory, isReviewer) {
   const routes = isReviewer ? [['/publish', 403, 'Actie niet uitgevoerd']] : [
-    ['/', 200, 'Vorming'], ['/ingest', 200, 'Document inleveren'],
+    ['/', 200, 'Mijn werk'], ['/ingest', 200, 'Document inleveren'],
     ['/source-selection', 200, 'Vorming'], ['/review', 200, 'Review'],
     ['/publish', 200, 'Publiceren'], ['/tree', 200, 'Documenten'],
     ['/settings', 200, 'Instellingen'], ['/over-console', 200, 'Metis uitgelegd'],
   ];
   for (const [width, height] of isReviewer ? [[320, 844]] : [[390, 844], [1360, 900], [1440, 900]]) {
     await page.setViewportSize({width, height});
-    for (const [path, status, heading] of width <= 390 ? routes : [routes[1]]) {
+    for (const [path, status, heading] of width <= 390 ? routes : [routes[0], routes[1]]) {
       const response = await page.goto(base + path);
       assert.equal(response.status(), status, path);
       await page.getByRole('heading', {name:heading, exact:true}).first().waitFor();
@@ -95,8 +95,23 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
       await page.goto(base+'/login');
       await page.locator('[name=username]').fill(username);
       await page.locator('[name=password]').fill(manifest.password);
-      await Promise.all([page.waitForURL(base+(username===manifest.reviewer?'/review':'/source-selection')),page.locator('button[type=submit]').click()]);
+      await Promise.all([page.waitForURL(base+'/'),page.locator('button[type=submit]').click()]);
       await checkConsoleHeader(page, base, directory, username===manifest.reviewer);
+      if (username===manifest.author) {
+        for (const width of [390, 1440]) {
+          await page.setViewportSize({width,height:900});
+          await page.goto(base+'/');
+          const card = page.getByRole('link', {name:/Documenten/}).filter({has:page.locator('[data-my-work-count]')});
+          await card.waitFor();
+          assert.match(await card.innerText(), /[0-9]/);
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+          await page.screenshot({path:directory+'/mijn-werk-'+width+'.png'});
+          await card.click();
+          await page.getByRole('heading', {name:'Documenten',exact:true}).waitFor();
+          await page.locator('header .metis-brand').click();
+          await page.getByRole('heading', {name:'Mijn werk',exact:true}).waitFor();
+        }
+      }
       if (username===manifest.author) {
         const fallback = await newContext({javaScriptEnabled:false, viewport:{width:390,height:844},
           storageState:await context.storageState()});
@@ -111,6 +126,40 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
           await fallback.close();
         }
       }
+      await page.clock.install();
+      await page.goto(base+'/');
+      if (username===manifest.author) {
+        const count = page.locator('[data-my-work-count]');
+        const before = Number(await count.textContent());
+        const writerContext = await newContext();
+        try {
+          const writer = await writerContext.newPage();
+          await writer.goto(base+'/login');
+          await writer.locator('[name=username]').fill(manifest.author);
+          await writer.locator('[name=password]').fill(manifest.password);
+          await Promise.all([writer.waitForURL(base+'/'), writer.locator('button[type=submit]').click()]);
+          await writer.goto(base+'/ingest');
+          await writer.locator('[name=file]').setInputFiles({name:'dashboard-test.html',mimeType:'text/html',
+            buffer:Buffer.from('<html><body><p>Beoordeel voorlichting.</p></body></html>')});
+          await writer.locator('[name=title]').fill('Dashboardtest');
+          await writer.locator('[name=version]').fill('1');
+          await writer.locator('[name=date]').fill('2026-10-09');
+          await writer.locator('[name=family]').fill('fixture');
+          await writer.locator('[name=review_option][value=one_other]').check();
+          await writer.locator('[name=review_reviewers]').selectOption(manifest.reviewer);
+          await Promise.all([writer.waitForURL('**/annotations?**'), writer.locator('#ingest-submit').click()]);
+        } finally {
+          await writerContext.close();
+        }
+        await page.bringToFront();
+        await page.clock.fastForward(15000);
+        await page.waitForFunction(value => document.querySelector('[data-my-work-count]').textContent === value,
+          String(before+1));
+      }
+      await context.clearCookies();
+      await page.clock.fastForward(15000);
+      await page.locator('[data-my-work-signed-out]').waitFor();
+      assert.equal(await page.locator('[data-my-work-count]').textContent(), '');
       await context.close();
     }
   });
