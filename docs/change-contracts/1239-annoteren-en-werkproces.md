@@ -72,3 +72,9 @@ Vanuit Review opende **Aanpassen in de kaart** het al gebouwde KO verderop in de
 Op de definitieve code is ook de eerste opening van de historische bron herhaald. Zonder voorbereiding duurde deze 2.305 ms. De releaseopdracht kostte 1.527 ms en indexeerde bij herhaling nul bronnen. De eerste klik na die voorbereiding duurde 468 ms. [Waarnemingen van de opgeslagen kaart, de bewuste correctie en de historische bron](../../evidence/annotation-opening-1239/annoteren-functioneel.json)
 
 Bij Review lezen de eerste en tweede inhoudelijke beoordeling op de synthetische dossierhistorie elk 232.648 bytes PostgreSQL-JSON per verzoek, tegen 901.577 op 1.1.645. De tijdsverschillen waren gevoelig voor de meetopstelling. Het bekende productieverzoek van 0,42 seconde voor Publicatie betrof het overzicht. De duur van publiceren of intrekken op productie is nog onbekend. [Review- en publicatiemetingen](../../evidence/annotation-opening-1239/review-publicatie.md)
+
+## Verificatie van de PR-overdracht
+
+Bij het bijwerken van PR #1240 met `main` op 2 december 2026 kreeg de branch commit `52f7c67`. De overdracht aan Linear verwees nog naar `cecd8ac`. De applicatietests slaagden en de overdrachtscontrole wees de verouderde verwijzing af. Een herstart gebruikte opnieuw de oorspronkelijke PR-beschrijving. Na het bijwerken van de beschrijving slaagden de 82 tests van de overdrachtscontrole en accepteerde de controle de juiste commit. GitHub toonde beide uitkomsten op dezelfde commit. [Oorspronkelijke controle](https://github.com/WilliamGomes41/Metis-DS/actions/runs/46820771130) · [Controle na de correctie](https://github.com/WilliamGomes41/Metis-DS/actions/runs/46825849433)
+
+Bij een volgende push kan de auteur de nieuwe commit eerst lokaal maken en de SHA in de PR-overdracht invullen. De controle die de push start krijgt dan meteen de bijbehorende beschrijving.
