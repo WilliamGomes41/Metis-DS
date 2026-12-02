@@ -285,7 +285,12 @@ def dashboard_formation_actions(console, account):
         sid = envelope['snapshot_id']
         latest = next(reversed(envelope.get('processing_attempts') or []), {})
         query = urlencode({'document': sid})
-        if latest.get('state') == 'running':
+        state = latest.get('state')
+        # A dead worker can leave an attempt running past its deadline; like
+        # processing_status, treat it as expired so recovery stays visible.
+        if state == 'running' and latest.get('expires_at') and datetime.fromisoformat(latest['expires_at']) <= now():
+            state = 'expired'
+        if state == 'running':
             continue
         if uses_annotation_card(envelope) or envelope.get('annotation_source_started'):
             if envelope.get('annotation_has_formed_work'):
@@ -308,10 +313,10 @@ def dashboard_formation_actions(console, account):
                 label, href = 'Bronvoorbereiding opnieuw proberen', '/annotations?' + query
             else:
                 label, href = 'Bron openen voor annotatie', '/annotations?' + query
-        elif latest.get('state') in {'failed', 'expired', 'interrupted', 'incomplete_budget', 'succeeded'}:
+        elif state in {'failed', 'expired', 'interrupted', 'incomplete_budget', 'succeeded'}:
             current = console.processing_status(sid, actor_id=actor_id)
             if (not (current['retry_allowed'] or current['resume_allowed'])
-                    or latest.get('state') == 'succeeded' and not current.get('formation_checked')):
+                    or state == 'succeeded' and not current.get('formation_checked')):
                 continue
             label, href = 'Vorming hervatten', '/source-selection?' + query
         else:

@@ -362,3 +362,28 @@ def test_dashboard_formation_links_only_visible_decision_tree(tmp_path, producti
     annotation.prepare(console, actor_id=actor, snapshot_id=snapshot, expected_revision=console.objects_revision(snapshot))
     projected = assigned.get("/mijn-werk/status").json()["actions_html"]
     assert path in projected and ">Annoteren" in projected
+
+
+@pytest.mark.parametrize(("expires_at", "expected"), [
+    ("2000-01-01T00:00:00+00:00", ["Vorming hervatten"]),
+    ("2999-01-01T00:00:00+00:00", []),
+])
+def test_dashboard_offers_recovery_for_an_expired_running_attempt(expires_at, expected):
+    # A worker can die with its attempt still stored as running. Once the
+    # attempt has expired, processing_status treats it as retryable, so the
+    # dashboard must offer recovery instead of hiding it as work in progress.
+    from src.vorming.source_selection_v1 import dashboard_formation_actions
+
+    envelope = {"snapshot_id": "snap-1", "title": "Beslisboom", "version": "1", "class": "beslisboom",
+                "received_source": True, "annotation_has_formed_work": False,
+                "processing_attempts": [{"state": "running", "expires_at": expires_at}]}
+
+    class Console:
+        def source_selection_documents(self, *, actor_id):
+            return [envelope]
+
+        def processing_status(self, snapshot_id, *, actor_id):
+            return {"retry_allowed": True, "resume_allowed": False, "formation_checked": True}
+
+    actions = dashboard_formation_actions(Console(), {"account_id": "researcher"})
+    assert [action["label"] for action in actions] == expected
