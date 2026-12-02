@@ -27,6 +27,48 @@ async function openNewDocument(page, base, title, source, renameHeading) {
   }));
 }
 
+async function checkColdModules(browser, page, base, first) {
+  const client = await browser.newContext({storageState: await page.context().storageState()});
+  try {
+    const probe = await client.newPage();
+    const modules = first.scripts.map(script => new URL(script.url).pathname);
+    const requests = [];
+    probe.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith('/annotations/assets/')) requests.push(path);
+    });
+    const formation = await probe.goto(base + '/source-selection?selected_document=' + first.document);
+    const entry = probe.locator('[data-source-document="' + first.document + '"]').getByRole('link', {name:'Annoteren', exact:true});
+    const editorUrl = await entry.getAttribute('href');
+    assert.ok(!(await formation.headerValue('link') || '').includes('/annotations/assets/'));
+    assert.deepEqual(requests, []);
+
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await probe.route('**/annotations/assets/**/editor.js', async route => {
+      const response = await route.fetch();
+      await gate;
+      await route.fulfill({response});
+    });
+    const bindingPath = modules.find(path => path.endsWith('/binding.mjs'));
+    const binding = probe.waitForResponse(response => new URL(response.url()).pathname === bindingPath, {timeout: 10000});
+    const editor = await probe.goto(new URL(editorUrl, base).href, {waitUntil:'commit'});
+    try {
+      // Chromium must fetch the authenticated dependency while the main module is still unavailable.
+      assert.equal((await binding).status(), 200);
+    } finally {
+      release();
+      await probe.waitForLoadState('domcontentloaded');
+    }
+    await probe.locator('#annotation-editor-inputs:enabled').waitFor();
+    assert.deepEqual(requests.sort(), modules.slice().sort());
+    const links = (await editor.headerValue('link')).split(',').map(link => link.trim()).sort();
+    assert.deepEqual(links, modules.map(path => `<${path}>; rel=modulepreload; as=script`).sort());
+  } finally {
+    await client.close();
+  }
+}
+
 (async () => {
   const base = process.env.METIS_BROWSER_BASE;
   const manifest = await (await fetch(base + '/browser-manifest')).json();
@@ -124,6 +166,7 @@ async function openNewDocument(page, base, title, source, renameHeading) {
     assert.deepEqual(first.scripts.map(s => s.url), second.scripts.map(s => s.url));
     assert.ok(first.scripts.every(s => s.transfer > 0 && s.bytes > 0));
     assert.ok(second.scripts.every(s => s.transfer === 0 && s.bytes > 0));
+    await checkColdModules(browser, page, base, first);
   } finally {
     await browser.close();
   }
