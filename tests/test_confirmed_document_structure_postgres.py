@@ -9,6 +9,7 @@
 """
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import re
 from urllib.parse import urlencode
 
 import psycopg
@@ -53,8 +54,15 @@ def test_confirm_outline_then_build_and_review_same_document(tmp_path, monkeypat
     assert confirmed.status_code == 303 and confirmed.headers['location'] == location
     reopened = client.get(location)
     assert 'annotation-simple-rows' in reopened.text
-    assert f'href="#{entries[1]["block_id"]}">Klinische kenmerken</a>' in reopened.text
-    assert '>Kenmerken</span>' in reopened.text
+    target = entries[1]['block_id']
+    assert f'href="#{target}">Klinische kenmerken</a>' in reopened.text
+    assert f'data-source-block="{target}"' not in reopened.text
+    passage = client.get('/annotations/source-window', params={'document':sid, 'block':target,
+        'extraction_hash':view['extraction_hash'], 'normalization':view['normalization']})
+    assert passage.status_code == 200
+    window = passage.json()
+    assert window['working_revision_id'] == view['working_revision_id']
+    assert re.search(rf'<span [^>]*data-source-block="{re.escape(target)}"[^>]*>Kenmerken</span>', window['html'])
 
     resumed = restart_production(console)
     open_document_check(resumed, actor, sid)

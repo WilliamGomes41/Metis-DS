@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.METIS_PLAYWRIGHT_MODULE || 'playwright');
 
-async function openNewDocument(page, base, title, source) {
+async function openNewDocument(page, base, title, source, renameHeading) {
   await page.goto(base + '/ingest');
   await page.locator('[name=file]').setInputFiles({
     name: title + '.html', mimeType: 'text/html',
@@ -15,6 +15,7 @@ async function openNewDocument(page, base, title, source) {
   await page.locator('[name=review_option][value=uploader_sole]').check();
   await page.locator('#ingest-submit').click();
   await page.getByRole('button', {name: 'Bron openen voor annotatie', exact: true}).click();
+  if(renameHeading) await page.getByLabel('Kop '+renameHeading.number,{exact:true}).fill(renameHeading.title);
   await page.getByRole('button', {name: 'Bevestig en ga annoteren', exact: true}).click();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
   return page.evaluate(() => ({
@@ -41,7 +42,8 @@ async function openNewDocument(page, base, title, source) {
     await page.setViewportSize({width: 390, height: 900});
     const sections = Array.from({length: 65}, (_, index) =>
       `<h2>Hoofdstuk ${index + 1}</h2><p>Lees passage ${index + 1} met zorg.</p>`).join('');
-    const second = await openNewDocument(page, base, 'Tweede bron', '<html><body>' + sections + '</body></html>');
+    const renamed = {number:65, title:'Klinische kenmerken'};
+    const second = await openNewDocument(page, base, 'Tweede bron', '<html><body>' + sections + '</body></html>', renamed);
     let releaseOffer;
     await page.route('**/annotations/passage-offer', async route => {
       await new Promise(resolve => { releaseOffer = resolve; });
@@ -54,10 +56,18 @@ async function openNewDocument(page, base, title, source) {
     const last = page.locator('[data-source-block]').filter({hasText: 'Lees passage 65 met zorg.'});
     assert.equal(await last.count(), 0, 'a distant section is not transported and mounted on opening');
     const lateHeading = page.getByRole('navigation', {name: 'Inhoudsopgave', exact: true})
-      .getByRole('link', {name: 'Hoofdstuk 65', exact: true});
+      .getByRole('link', {name: renamed.title, exact: true});
+    await lateHeading.focus();
+    const address = await lateHeading.evaluate(link=>link.href);
+    const headingId = new URL(address).searchParams.get('block');
+    assert.ok(headingId, 'the confirmed navigation link has a directly requestable source address');
+    const original = page.locator('[data-source-block]').filter({hasText:/^Hoofdstuk 65$/});
+    assert.equal(await original.count(),0);
     await lateHeading.click();
     await last.waitFor({state: 'visible'});
-    assert.ok(new URL(page.url()).searchParams.get('block'), 'the selected section has a directly requestable address');
+    assert.equal(await original.getAttribute('id'),headingId, 'the renamed navigation label opens the original heading');
+    await page.waitForFunction(id=>document.activeElement.id===id,headingId);
+    assert.equal(page.url(),address);
     await page.goBack();
     await page.locator('[data-source-block]').filter({hasText:'Lees passage 1 met zorg.'}).waitFor();
     await page.goForward();
