@@ -1,0 +1,4 @@
+situatie,uitspraken,gebouwde_kos,gepubliceerd,servermediaan_voor_ms,servermediaan_na_ms,controlemediaan_voor_ms,controlemediaan_na_ms,oude_meetrij_json_bytes,samenvatting_warme_json_bytes,opslagstempel_bytes,browser_bytes,gedeelde_bufferhits_voor,gedeelde_bufferhits_na
+1 bron,3,3,3,64.594,66.193,0.443,0.633,4688,0,38,439,20,20
+27 bronnen,81,81,81,60.122,54.994,4.316,4.705,103361,0,38,3952,620,543
+27 bronnen na één intrekking,81,81,78,76.102,63.992,5.224,3.786,101690,0,38,3952,802,543

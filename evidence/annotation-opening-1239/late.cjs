@@ -55,6 +55,23 @@ const call = async (path, method = 'GET') => {
     const mark = p.locator('[data-source-block="' + m.block + '"] mark[data-current=true][data-role=core]').first();
     await mark.waitFor();
     const quote = await mark.textContent();
+    const positions = await mark.evaluate(el => {
+      const block = el.closest('[data-source-block]'),
+        before = document.createRange(),
+        through = document.createRange();
+      before.selectNodeContents(block);
+      before.setEndBefore(el);
+      through.selectNodeContents(block);
+      through.setEndAfter(el);
+      return {
+        begin: [...before.toString()].length,
+        end: [...through.toString()].length
+      };
+    });
+    assert.deepEqual(positions, {
+      begin: m.core.begin,
+      end: m.core.end
+    });
     assert.equal(createHash('sha256').update(quote).digest('hex'), m.core.quote_hash);
     assert.equal(new URL(p.url()).searchParams.get('annotation'), m.annotation);
     const elapsed = Math.round(performance.now() - t),
@@ -85,6 +102,7 @@ const call = async (path, method = 'GET') => {
       elapsed,
       blocks: await p.locator('[data-source-block]').count(),
       exact_original_block: true,
+      exact_original_offsets: true,
       exact_original_quote: true,
       human_writes: 0,
       extra_attempts: 0,
@@ -106,11 +124,12 @@ const call = async (path, method = 'GET') => {
     for (let i = 0; i < 2; i++) await p.keyboard.press('Shift+ArrowRight');
     const role = p.locator('#annotation-selection-menu button[data-add=evidence]');
     await role.waitFor();
+    const correctionHash = createHash('sha256').update(await p.evaluate(() => getSelection().toString())).digest('hex');
     await role.click();
     let validated = false;
     for (let i = 0; i < 100; i++) {
       const current = await call('/fixture/saved?aid=' + m.annotation);
-      if (current.ranges.some(row => row.role === 'evidence' && row.block === neighbor && row.begin === 0 && row.end === 2)) {
+      if (current.ranges.some(row => row.role === 'evidence' && row.block === neighbor && row.begin === 0 && row.end === 2 && row.quote_hash === correctionHash)) {
         validated = true;
         break;
       }

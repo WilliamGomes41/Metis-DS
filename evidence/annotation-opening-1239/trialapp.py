@@ -156,11 +156,13 @@ def state():
         ).fetchone()["count"]
     assert visible == n + 1
     from src import console_performance_v1
+    from src.vorming.llm_provider_v1 import load_llm_provider_config
 
     return {
         "n": n,
         "visible": visible,
         "formed": formed,
+        "model_configured": load_llm_provider_config().configured,
         "telemetry": hasattr(console_performance_v1, "record_annotation_click"),
         "target": target,
         "anchor": fixed["anchor"],
@@ -320,3 +322,9 @@ def click_telemetry():
 def original_reads():
     with lock:
         return list(source_reads)
+
+
+if os.environ.get("CLICK_PREFILL") == "1":
+    from backfill import install
+
+    install(app, c.workflow_document_store, target)

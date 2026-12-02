@@ -87,6 +87,11 @@ def main():
         "--samples", type=int, default=40, help="Per size/cache/worker combination"
     )
     parser.add_argument("--label", choices=("both", "before", "after"), default="both")
+    parser.add_argument(
+        "--historical-first",
+        action="store_true",
+        help="For a candidate with the historical backfill, measure one first cold-browser click after preparing the restored target.",
+    )
     args = parser.parse_args()
     baseline, candidate, directory = (
         path.resolve() for path in (args.baseline, args.candidate, args.artifacts)
@@ -102,8 +107,13 @@ def main():
         "CLICK_DATA": str(directory),
         "CLICK_N": str(args.samples),
     }
-    env.pop("OPENAI_API_KEY", None)
-    env.pop("AZURE_OPENAI_API_KEY", None)
+    for name in (
+        "OPENAI_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "METIS_LLM_API_KEY",
+        "METIS_LLM_MODEL",
+    ):
+        env.pop(name, None)
     # This file only authenticates disposable synthetic users on loopback.
     credential = directory / "fixture-auth"
     if not credential.exists():
@@ -142,6 +152,19 @@ def main():
                     stderr=subprocess.STDOUT,
                     check=True,
                 )
+        if args.historical_first:
+            label = "first-after-preparation"
+            if (directory / (label + ".jsonl")).exists():
+                raise RuntimeError(f"{label} already exists in this scratch directory")
+            start_trial(
+                candidate,
+                {**env, "CLICK_PREFILL": "1"},
+                directory,
+                label,
+                27,
+                "click.cjs",
+            )
+            return
         tags = []
         for label, checkout in (("before", baseline), ("after", candidate)):
             if args.label not in ("both", label):

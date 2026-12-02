@@ -43,6 +43,7 @@ const modeTag = process.env.CLICK_TAG;
       objects: full.objects,
       sourceDigest: full.digest,
       extractionHash: full.extraction_hash,
+      modelConfigured: full.model_configured,
       initial: full.counters
     });
     async function user(name) {
@@ -62,10 +63,50 @@ const modeTag = process.env.CLICK_TAG;
         p
       };
     }
+    assert.equal(full.model_configured, false);
     assert.equal(full.visible, full.n + 1);
     assert.equal(full.formed, full.n);
+    assert.equal(full.counters.annotations, 3);
+    assert.equal(full.counters.generation, 3);
     const a = await user('worker'),
       b = await user('witness');
+    async function closeTab(tab) {
+      if (!tab || tab.isClosed()) return;
+      const url = tab.url(),
+        closing = tab.close({
+          runBeforeUnload: false
+        });
+      let timer;
+      try {
+        const done = await Promise.race([closing.then(() => true), new Promise(resolve => {
+          timer = setTimeout(() => resolve(false), 4000);
+        })]);
+        if (done) return;
+        // Chromium can acknowledge closing a completed tab without retiring it.
+        // Retry only the same exact target after the measured interaction has finished.
+        const session = await browser.newBrowserCDPSession();
+        try {
+          const {
+            targetInfos
+          } = await session.send('Target.getTargets');
+          const matches = targetInfos.filter(item => item.type === 'page' && item.url === url);
+          assert.ok(matches.length <= 1);
+          if (matches.length) await session.send('Target.closeTarget', {
+            targetId: matches[0].targetId
+          });
+        } finally {
+          await session.detach();
+        }
+        log({
+          kind: 'tab_cleanup_retry'
+        });
+        await Promise.race([closing, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Error('Chromium tab cleanup timed out')), 10000);
+        })]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     async function trial(cache, busy, index, write = false) {
       const p = await b.ctx.newPage(),
         workerPage = busy ? await a.ctx.newPage() : null,
@@ -114,15 +155,17 @@ const modeTag = process.env.CLICK_TAG;
         const startWall = Date.now(),
           start = performance.now();
         await link.click();
+        const navigationMs = Math.round(performance.now() - start);
         await p.locator('#annotation-editor-inputs:enabled').waitFor();
+        const usableMs = Math.round(performance.now() - start);
         const hit = p.locator('[data-source-block="' + full.anchor + '"]');
         await hit.waitFor({
           timeout: 15000
         });
         await hit.focus();
+        const focusMs = Math.round(performance.now() - start);
         await p.keyboard.press('Home');
-        // A single real chord selects a word. Use codepoint movement on the source
-        // itself where Control/Shift+Arrow is intentionally reserved to the browser.
+        // Extend Chromium’s native caret across the fixture’s exact Unicode code points.
         for (let k = 0; k < full.end; k++) await p.keyboard.press('Shift+ArrowRight');
         const role = p.locator('#annotation-selection-menu button[data-add=core]');
         await role.waitFor({
@@ -155,6 +198,17 @@ const modeTag = process.env.CLICK_TAG;
         });
         const elapsed = Math.round(performance.now() - start),
           endWall = Date.now();
+        // Inspect native Resource Timing only after the independent click clock has stopped.
+        const assets = await p.evaluate(() => performance.getEntriesByType('resource').filter(entry => {
+          const asset = new URL(entry.name).pathname.split('/').at(-1);
+          return ['editor.js', 'binding.mjs'].includes(asset);
+        }).map(entry => ({
+          asset: new URL(entry.name).pathname.split('/').at(-1),
+          initiator: entry.initiatorType,
+          start: Math.round(entry.startTime),
+          end: Math.round(entry.responseEnd),
+          transferred: entry.transferSize
+        })));
         const digest = createHash('sha256').update(observation.quote).digest('hex');
         assert.deepEqual([observation.block, observation.last, observation.begin, observation.end, digest],
           [full.anchor, full.anchor, full.begin, full.end, full.quote_hash]);
@@ -220,18 +274,66 @@ const modeTag = process.env.CLICK_TAG;
           html: observation.html,
           blocks: observation.blocks,
           ttfb: observation.ttfb,
+          navigationMs,
+          usableMs,
+          focusMs,
+          assets,
+          workerId: other,
           overlap,
           extractOverlap,
           anchor_verified: true
         });
       } finally {
-        await p.close({
-          runBeforeUnload: false
-        });
-        if (workerPage) await workerPage.close({
-          runBeforeUnload: false
-        });
+        await closeTab(p);
+        await closeTab(workerPage);
       }
+    }
+    if (process.env.CLICK_PREFILL === '1') {
+      const prep = await call('/fixture/prepare-historical', 'POST');
+      const pending = {
+          checked: 1,
+          indexed: 0,
+          remaining: 1,
+          status: 'pending'
+        },
+        ready = {
+          checked: 1,
+          indexed: 0,
+          remaining: 0,
+          status: 'ready'
+        };
+      assert.deepEqual(prep.before, pending);
+      assert.deepEqual(prep.applied, {
+        ...ready,
+        indexed: 1
+      });
+      assert.deepEqual(prep.after, ready);
+      assert.deepEqual(prep.repeated, ready);
+      for (const method of ['upgrade_legacy', 'prepare_index', 'prepare_annotation_source']) assert.equal(prep.calls[method], 1, method);
+      const before = await call('/fixture/state');
+      assert.deepEqual(before.counters, full.counters);
+      log({
+        kind: 'historical_preparation',
+        ...prep
+      });
+      await trial('cold', false, -1);
+      const after = await call('/fixture/state'),
+        calls = await call('/fixture/historical-work');
+      assert.deepEqual(after.counters, before.counters);
+      const delta = Object.fromEntries(Object.keys(calls).map(key => [key, calls[key] - prep.calls[key]]));
+      for (const method of ['upgrade_legacy', 'prepare_index', 'prepare_annotation_source', 'source_record']) assert.equal(delta[method], 0, method);
+      assert.ok(delta.read_blocks > 0);
+      log({
+        kind: 'first_after_preparation',
+        cold_cache: true,
+        source_work: delta,
+        corpus_unchanged: true,
+        extra_attempts: 0,
+        extra_builds: 0,
+        extra_extractions: 0,
+        extra_original_reads: 0
+      });
+      return;
     }
     await trial('warm', false, -1);
     for (const state of modes) {
