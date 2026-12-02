@@ -9,7 +9,7 @@ import base64
 from copy import deepcopy
 from dataclasses import dataclass
 import json
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 
 from src.console_read_snapshot_v1 import detached_document_reads
 from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
@@ -298,7 +298,10 @@ def execute_review_command(console, submitted, invoke, *, completed_command=None
             _prepare_review_source_inputs(console, envelope, original_ids))
         identity = _source_identity(envelope)
         try:
-            with connected_workflow_transaction(reviews) as transaction, console._store_write_lock():
+            # Source commands recheck their receipt in a preconnected session.
+            connection_scope = (connected_workflow_transaction(reviews) if completed_command is not None
+                                else nullcontext(workflow_transaction(reviews)))
+            with connection_scope as transaction, console._store_write_lock():
                 owner, token = open_store_command(console)
                 owner.fresh = True
                 try:
