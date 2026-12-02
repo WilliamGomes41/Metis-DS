@@ -2,13 +2,12 @@ const { app, BrowserWindow, ipcMain, screen, session, shell, WebContentsView } =
 const { readFileSync, renameSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { externalTarget, permissionAllowed, popupTarget } = require('./policy.cjs');
+const { externalTarget, inAppTarget, permissionAllowed, popupTarget } = require('./policy.cjs');
 
 const toolbarHeight = 48;
 const shellFile = path.join(__dirname, 'shell.html');
 const shellUrl = pathToFileURL(shellFile).href;
 const glassCss = readFileSync(path.join(__dirname, 'glass.css'), 'utf8');
-const entraOrigin = 'https://login.microsoftonline.com';
 
 function metisAddress(value) {
   const url = new URL(value);
@@ -108,7 +107,7 @@ function createWindow() {
   }
 
   function mayNavigate(url) {
-    return sameMetisOrigin(url) || new URL(url).origin === entraOrigin;
+    return inAppTarget(url, address);
   }
 
   function guardNavigation(target) {
@@ -144,6 +143,12 @@ function createWindow() {
   contents.setWindowOpenHandler(popupHandler);
   contents.on('did-create-window', (child) => {
     guardNavigation(child.webContents);
+    // A redirect away from Metis must not load inside the signed-in session.
+    child.webContents.on('will-redirect', (event) => {
+      if (!event.isMainFrame || mayNavigate(event.url)) return;
+      event.preventDefault();
+      openExternal(event.url);
+    });
     child.webContents.setWindowOpenHandler(popupHandler);
   });
   contents.on('render-process-gone', () => {
@@ -182,7 +187,8 @@ function createWindow() {
         break;
       }
       case 'cancel':
-        if (sameMetisOrigin(contents.getURL())) show('metis');
+        // Return to Metis, or to the organizational sign-in that was in progress.
+        if (mayNavigate(contents.getURL())) show('metis');
         break;
       case 'transparent':
         state.transparent = !state.transparent;

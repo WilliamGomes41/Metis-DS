@@ -53,3 +53,11 @@ def test_only_clipboard_writes_from_metis_are_permitted():
         expression = f'p.permissionAllowed({json.dumps(permission)}, {json.dumps(origin)}, {json.dumps(METIS)})'
         assert _policy(expression) is False, (permission, origin)
     assert _policy('p.permissionAllowed("clipboard-sanitized-write", "https://metis.example.org", "")') is False
+
+
+def test_only_metis_and_entra_sign_in_may_load_inside_the_app():
+    for url in ('https://metis.example.org/review', 'https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize'):
+        assert _policy(f'p.inAppTarget({json.dumps(url)}, {json.dumps(METIS)})') is True, url
+    for url in ('https://example.com/', 'https://metis.example.org.evil.test/', 'mailto:a@example.org', '', 'about:blank'):
+        assert _policy(f'p.inAppTarget({json.dumps(url)}, {json.dumps(METIS)})') is False, url
+    assert _policy('p.inAppTarget("https://metis.example.org/review", "")') is False

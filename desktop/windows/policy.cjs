@@ -1,6 +1,8 @@
 // Navigation and permission decisions for the Metis desktop shell.
 // Plain Node, so tests/test_desktop_windows_policy.py can check it without Electron.
 
+const entraOrigin = 'https://login.microsoftonline.com';
+
 function parse(value) {
   return URL.canParse(value) ? new URL(value) : null;
 }
@@ -8,6 +10,13 @@ function parse(value) {
 function metisOrigin(address) {
   const url = address ? parse(address) : null;
   return url ? url.origin : null;
+}
+
+// Metis itself and the organizational sign-in may load inside the app's session.
+function inAppTarget(value, address) {
+  const url = parse(value);
+  const origin = metisOrigin(address);
+  return Boolean(url) && (url.origin === origin || url.origin === entraOrigin);
 }
 
 // The only links the system may open: HTTPS without credentials, and mail.
@@ -35,4 +44,4 @@ function permissionAllowed(permission, requestingOrigin, address) {
     && Boolean(origin) && Boolean(requester) && requester.origin === origin;
 }
 
-module.exports = { externalTarget, popupTarget, permissionAllowed };
+module.exports = { entraOrigin, externalTarget, inAppTarget, popupTarget, permissionAllowed };
