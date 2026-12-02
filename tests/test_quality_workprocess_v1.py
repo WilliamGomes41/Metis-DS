@@ -116,6 +116,39 @@ def test_current_and_frozen_dashboard_share_members_scope_and_rights(tmp_path, p
     table = client.get('/inzicht', params={'tab':'kwaliteit','view':'table','metric':'statements','measurement':second['id']})
     assert table.status_code == 200 and member['annotation_id'] in table.text and second['as_of'] in table.text
     assert 'Open passages' not in table.text and 'Rapporthistorie' in table.text
+    # Dashboard, plain table and historical summary use the physical row stamp. A changed
+    # stamp may hydrate a new compact header; a matching stamp transfers no JSON at all.
+    work = app.state.workprocess
+    observed = []
+    project = work.store.workprocess_view
+    def projection(*args, **options):
+        result = project(*args, **options)
+        observed.append((options['metric'], options['snapshot_id'], result[1] if result else None))
+        return result
+    def unexpected_full_read(*args, **options):
+        raise AssertionError('a summary or selected member list fetched the complete immutable measurement')
+    with monkeypatch.context() as guarded:
+        guarded.setattr(work.store, 'workprocess_view', projection)
+        guarded.setattr(work.store, 'get_measurement', unexpected_full_read)
+        guarded.setattr(work.store, '_read', unexpected_full_read)
+        guarded.setattr(work, '_freeze', unexpected_full_read)
+        assert live()['id'] == second['id']
+        assert client.get('/inzicht',params={'tab':'kwaliteit','view':'table','measurement':second['id']}).status_code == 200
+        assert live(measurement=second['id'])['as_of'] == second['as_of']
+        assert observed == [(None,None,None)] * 3
+        with console.workflow_document_store._connect() as con:
+            # Even maintenance that preserves the timestamp changes the physical row version.
+            con.execute('UPDATE workflow.quality_measurements SET updated_at=updated_at WHERE calculation_id=%s',
+                        (second['id'],))
+        assert live(measurement=second['id'])['as_of'] == second['as_of']
+        assert 'members' not in observed[-1][2]
+        detail = work.saved(reviewer['account_id'], second['id'], detail='statements', document=sid)
+        assert detail['members'] == {'statements':[member]}
+        assert observed[-1][:2] == ('statements',sid) and list(observed[-1][2]['members']) == ['statements']
+        with console.workflow_document_store._connect() as con:
+            con.execute('DELETE FROM workflow.quality_measurements WHERE calculation_id=%s', (first['id'],))
+        deleted = client.get('/inzicht/api/quality',params={'measurement':first['id']})
+        assert deleted.status_code == 404
     filtered = live(kind='absent')
     assert filtered['counts'] == {'statements':0, 'built':0, 'published':0}
     assert client.get('/inzicht/api/quality?from=invalid').status_code == 400
@@ -177,6 +210,9 @@ def test_frozen_ko_and_publication_follow_cutover_and_partial_evidence(tmp_path,
     new_release = publish(second)
     after = report.measure(actor, {})
     assert {r['release_id'] for r in after['members']['published']} == {other_release, new_release}
+    siblings = report.saved(actor, after['id'], detail='published', document=second)
+    assert siblings['as_of'] == after['as_of'] and siblings['counts'] == after['counts']
+    assert siblings['members'] == {'published':[r for r in after['members']['published'] if r['snapshot_id'] == second]}
     assert [r['counts']['published'] for r in after['documents'] if r['snapshot_id'] == old] == [0]
     assert report.saved(actor, frozen['id']) == frozen
     old_html = _rows(frozen, 'published', old)
@@ -248,3 +284,45 @@ def test_unchanged_large_cohort_retains_every_workflow_and_publication_detail(mo
     assert reads() == ({sids[0]},set(sids[:2]))
     assert reads() == (set(),set())
     assert len(service._facts) <= count and len(service._publications) <= count
+
+
+def test_canonical_lineage_does_not_rescan_audit_per_selected_document(tmp_path, production_console):
+    from hashlib import sha256
+    from src.settings.workprocess_publication_v1 import RELEASE_BASES_SQL, release_bases
+    from tests.test_successor_release_cutover_v1 import _object
+
+    store = production_console(root=tmp_path).canonical_publication_store
+    snapshots = [f'quality-source-{n}' for n in range(27)]
+    for n, sid in enumerate(snapshots):
+        checksum = sha256(sid.encode()).hexdigest()
+        objects = [_object(object_id=f'obj-{n}-{j}',version='1.0',document_id=sid,
+                           checksum=checksum,text=f'Uitspraak {j}') for j in range(3)]
+        store.persist_published_release(snapshot_id=sid,logical_document_id=f'logical-{n}',working_revision_id=f'work-{n}',
+            source_sha256=checksum,source_locator=f'g2://sha256/{checksum}/source.html',release_id=f'release-{n}',
+            release_version=f'1.0.{n}',release_owner='local-test',published_at='2026-11-08T00:00:00Z',objects=objects)
+
+    def inspect():
+        with store._connect() as con:
+            for table in ('audit_events','publication_releases','publication_registry','publication_release_items',
+                          'canonical_object_sources','canonical_object_versions'):
+                con.execute('ANALYZE ' + table)
+            plan = con.execute('EXPLAIN (ANALYZE, FORMAT JSON) ' + RELEASE_BASES_SQL,
+                               {'ids':snapshots}).fetchone()['QUERY PLAN'][0]['Plan']
+            bases = release_bases(con, snapshots)
+        assert set(bases) == set(snapshots) and all(b['valid'] for b in bases.values())
+        nodes = [plan]
+        audit = []
+        while nodes:
+            node = nodes.pop()
+            if node.get('Relation Name') == 'audit_events':
+                audit.append(node)
+            nodes.extend(node.get('Plans', []))
+        assert audit
+        assert all(n['Actual Loops'] <= 1 for n in audit if n['Node Type'] == 'Seq Scan')
+        return bases
+
+    before = inspect()
+    store.withdraw_logical_document(logical_document_id='logical-0',expected_release_id='release-0',
+        actor='local-test',reason='Controle van de actuele registerleden',withdrawn_at='2026-11-09T00:00:00Z')
+    after = inspect()
+    assert [s for s in snapshots if before[s] != after[s]] == [snapshots[0]]

@@ -1,5 +1,6 @@
 """Read human statements, activated objects and current registry membership for one cohort."""
 from collections import OrderedDict
+from copy import deepcopy
 from datetime import datetime, timezone
 from threading import RLock
 
@@ -8,6 +9,7 @@ from src.settings import workprocess_publication_v1 as publication
 from src.integrity_kernel import stable_hash
 from src.settings.quality_metrics_app_v1 import (ASSIGNED_DOCUMENT, REVIEWERS_CONSISTENT, QualityViewError,
                                                 current_quality_scope, quality_store)
+from src.settings.quality_metrics_store_v1 import calculation_key
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 
@@ -102,6 +104,7 @@ class Workprocess:
         self.store = quality_store(state)
         self._facts = OrderedDict()
         self._publications = OrderedDict()
+        self._summaries = OrderedDict()
         self._lock = RLock()
 
     def _capture(self, actor, filters):
@@ -123,7 +126,8 @@ class Workprocess:
 
     def _active(self, cohort, facts):
         selected = {row['snapshot_id']:row for row in cohort if facts[row['snapshot_id']]['built']}
-        result = {sid: [] if local['built'] == [] else None for sid, local in facts.items()}
+        empty_or_unknown = {sid: ([], '') if local['built'] == [] else (None, None) for sid, local in facts.items()}
+        result = dict(empty_or_unknown)
         store = self.state.canonical_publication_store
         if not selected or store is None:
             return result
@@ -147,19 +151,21 @@ class Workprocess:
                         value = []
                     else:
                         value = publication.published_objects(store, con, sid, facts[sid]['built'])
-                    result[sid] = value
+                    # A source's certified member identities are hashed only when that source changes.
+                    signature = stable_hash(value) if value else ('' if value == [] else None)
+                    result[sid] = (value, signature)
                     with self._lock:
-                        self._publications[key] = value
+                        self._publications[key] = result[sid]
                 # Trim after all hits have been touched. Keep this entire authorized cohort,
                 # including cohorts larger than the normal small-cache budget.
                 with self._lock:
                     while len(self._publications) > max(256, len(selected)):
                         self._publications.popitem(last=False)
         except Exception:
-            return {sid: [] if local['built'] == [] else None for sid, local in facts.items()}
+            return empty_or_unknown
         return result
 
-    def measure(self, actor, filters):
+    def measure(self, actor, filters, *, detail='all', document=None):
         for _ in range(2):
             cohort, facts = self._capture(actor, filters)
             active = self._active(cohort, facts)
@@ -172,12 +178,27 @@ class Workprocess:
         else:
             raise QualityViewError(409, 'De documenten zijn tijdens het meten gewijzigd. Vernieuw de meting.')
 
+        inputs = {'documents': [{'envelope': {'snapshot_id': row['snapshot_id']}} for row in cohort],
+                  'filters': filters, 'basis': stable_hash([cohort, {sid: value[1] for sid,value in active.items()}])}
+        key = calculation_key(actor, VERSION, inputs)
+        existing = self._read(actor, key, detail, document)
+        if existing is not None:
+            return self._authorized(existing, actor)
+        # Only a new snapshot needs to materialize the three full immutable lists for the store.
+        record = self.store.calculate(owner=actor, inputs=inputs, definition=VERSION,
+            build=lambda _: self._freeze(cohort, facts, active, filters, as_of))
+        if detail != 'all':
+            return self.saved(actor, key, detail=detail, document=document)
+        return self._authorized(record, actor)
+
+    @staticmethod
+    def _freeze(cohort, facts, active, filters, as_of):
         docs = []
         members = {key: [] for key in LABELS}
         unknown_sources = {key: [] for key in LABELS}
         for row in cohort:
             sid = row['snapshot_id']
-            group = {**facts[sid], 'published':active[sid]}
+            group = {**facts[sid], 'published':active[sid][0]}
             counts = {key: len(rows) if rows is not None else None for key, rows in group.items()}
             docs.append({'snapshot_id': sid, 'title': row['title'], 'version': row['version'], 'counts': counts})
             for key, rows in group.items():
@@ -186,17 +207,39 @@ class Workprocess:
                 else:
                     members[key].extend(rows)
         counts = {key: None if unknown_sources[key] else len(rows) for key, rows in members.items()}
-        report = {'definition_version': VERSION, 'as_of': as_of, 'filters': filters,
-                  'documents': docs, 'counts': counts, 'members': members, 'unknown_sources': unknown_sources}
-        # Only the small authorized cohort, identities and read result enter this immutable observation.
-        inputs = {'documents': [{'envelope': {'snapshot_id': d['snapshot_id']}} for d in docs],
-                  'filters': filters, 'basis': stable_hash([cohort, docs, members])}
-        record = self.store.calculate(owner=actor, inputs=inputs, build=lambda _: report, definition=VERSION)
-        return self._authorized(record, actor)
+        return {'definition_version': VERSION, 'as_of': as_of, 'filters': filters,
+                'documents': docs, 'counts': counts, 'members': members, 'unknown_sources': unknown_sources}
 
-    def saved(self, actor, measurement):
-        record = self.store.get_measurement(measurement, owner=actor)
-        if not record or record['definition_version'] != VERSION:
+    def _read(self, actor, measurement, detail, document):
+        if detail == 'all':
+            record = self.store.get_measurement(measurement, owner=actor)
+            return record if record and record['definition_version'] == VERSION else None
+        if detail != 'summary' and detail not in LABELS:
+            raise QualityViewError(404, 'Deze selectie is niet beschikbaar.')
+        cache_key = (actor, measurement)
+        with self._lock:
+            cached = self._summaries.get(cache_key) if detail == 'summary' else None
+        data = self.store.workprocess_view(measurement, owner=actor, definition=VERSION,
+            metric=None if detail == 'summary' else detail, snapshot_id=document, cached_stamp=cached[0] if cached else None)
+        if data is None:
+            return None
+        stamp,report = data
+        if cached and cached[0] == stamp:
+            report = cached[1]
+        if report is None:
+            return None
+        if detail == 'summary':
+            with self._lock:
+                self._summaries[cache_key] = (stamp, report)
+                self._summaries.move_to_end(cache_key)
+                while len(self._summaries) > 32:
+                    self._summaries.popitem(last=False)
+            report = deepcopy(report)
+        return {'calculation_id':measurement, 'report':report}
+
+    def saved(self, actor, measurement, *, detail='all', document=None):
+        record = self._read(actor, measurement, detail, document)
+        if record is None:
             raise QualityViewError(404, 'Deze meting is niet beschikbaar voor jou.')
         return self._authorized(record, actor)
 

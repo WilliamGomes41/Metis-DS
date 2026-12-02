@@ -12,7 +12,9 @@ from src.vorming import annotation_section_coverage_v1 as coverage
 from src.vorming.human_annotation_contract_v1 import selection_block_ids
 from src.vorming.source_selection_v1 import authorize_account
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
-from src.workflows.workflow_transaction_v1 import workflow_read_transaction
+from src.workflows.workflow_transaction_v1 import (
+    workflow_read_transaction, workflow_transaction, workflow_transaction_active,
+)
 
 WITNESS = 'annotation-frontier-v1:'
 
@@ -401,23 +403,43 @@ def search(console, *,actor_id,snapshot_id,query,after=-1,limit=20,extraction_ha
                 'extraction_hash':row['extraction_hash']}
 
 
-def source_for_anchors(console, *,actor_id,snapshot_id,block_ids,core_block=None):
-    with _capture(console,actor_id,snapshot_id,indexed=False) as (_,row,__,___):
-        if row['class']=='beslisboom':
-            return None
-        # An empty draft or withdrawal has no text to reconstruct or index.
-        if not block_ids:
-            return {'row': row, 'blocks': [], 'proposal_blocks': [], 'fragments': []}
-    with _capture(console,actor_id,snapshot_id) as (con,row,nav,header):
-        return _source_for_anchors(console, con, row, nav, header, block_ids, core_block)
+def source_for_anchors(console, *,actor_id,snapshot_id,extraction_hash,normalization,block_ids,core_block=None):
+    # A correction can already own the native command serializing publication.
+    # Ordinary saves take a read-only snapshot before acquiring the write lock.
+    in_command = workflow_transaction_active()
+    transaction = workflow_transaction if in_command else workflow_read_transaction
+    store = console.workflow_document_store
+    for attempt in range(2):
+        actor = console._account(actor_id, current=True)
+        with transaction(store) as con:
+            row = _document(con, actor, snapshot_id)
+            if row['source_identity'] is None:
+                raise ConsoleError('annotation_source_not_prepared')
+            if row['class'] == 'beslisboom':
+                return None
+            _check_source(row, extraction_hash, normalization)
+            if not block_ids:
+                return {'row': row, 'blocks': [], 'proposal_blocks': [], 'fragments': []}
+            index = source.navigation(con, row)
+            if index is not None:
+                return _source_for_anchors(console, con, row, *index, block_ids, core_block,
+                                           missing_block_error='annotation_anchor_invalid')
+            if in_command:
+                # A pre-index pin still has its verified original extraction. The
+                # enclosing command must not start independent index maintenance.
+                return None
+        if attempt == 0:
+            source.upgrade_legacy(store, row)
+    raise ConsoleError('annotation_representation_stale')
 
 
-def _source_for_anchors(console, con, row, nav, header, block_ids, core_block):
+def _source_for_anchors(console, con, row, nav, header, block_ids, core_block, *,
+                        missing_block_error='annotation_representation_stale'):
     from src.vorming.human_annotation_context_proposal_v1 import MAX_BETWEEN
     ids = set(block_ids)
-    blocks = source.read_blocks(con, nav, header, block_ids=ids) if ids else []
+    blocks = source.read_blocks(con, nav, header, block_ids=ids, missing_block_error=missing_block_error) if ids else []
     previous = []
-    if core_block:
+    if isinstance(core_block, str) and core_block:
         position = source.ordinals(con, nav, header, [core_block]).get(core_block)
         if position is None:
             raise ConsoleError('annotation_representation_stale')

@@ -160,7 +160,8 @@ def ordinals(con, nav, header, block_ids):
     return {r['block_id']: r['ordinal'] for r in rows}
 
 
-def read_blocks(con, nav, header, *, start=0, end=0, block_ids=()):
+def read_blocks(con, nav, header, *, start=0, end=0, block_ids=(),
+                missing_block_error='annotation_representation_stale'):
     if start == end and not block_ids:
         return []
     name = header['aliases']['full']
@@ -171,9 +172,10 @@ def read_blocks(con, nav, header, *, start=0, end=0, block_ids=()):
                        'FROM workflow.source_read_blocks b WHERE b.views_id=%s AND b.view_name=%s AND '
                        '((b.ordinal >= %s AND b.ordinal < %s) OR b.block_id=ANY(%s)) ORDER BY b.ordinal',
                        (nav['root'], name, start, end, list(block_ids))).fetchall()
-    if (set(range(start, end)) - {r['ordinal'] for r in rows} or
-            set(block_ids) - {r['block_id'] for r in rows}):
+    if set(range(start, end)) - {r['ordinal'] for r in rows}:
         fail('annotation_representation_stale')
+    if set(block_ids) - {r['block_id'] for r in rows}:
+        fail(missing_block_error)
     membership = {}
     for r in rows:
         if len(r['members']) != r['fragment_count'] or r['members'].keys() != block_fragments(r['payload']):

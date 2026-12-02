@@ -83,20 +83,21 @@ def install_workprocess_routes(app, state, require, page, nav, tabs):
     work = Workprocess(state)
     app.state.workprocess = work
 
-    def observation(request, account):
+    def observation(request, account, detail, document=None):
         measurement = request.query_params.get('measurement')
         if measurement:
-            return work.saved(account['account_id'], measurement)
-        return work.measure(account['account_id'], validate_filters(request.query_params))
+            return work.saved(account['account_id'], measurement, detail=detail, document=document)
+        return work.measure(account['account_id'], validate_filters(request.query_params), detail=detail, document=document)
 
     def api(request: Request):
         account = require(request)
         try:
-            report = observation(request, account)
-            if request.query_params.get('download') == '1':
+            download = request.query_params.get('download') == '1'
+            report = observation(request, account, 'all' if download else 'summary')
+            if download:
                 return JSONResponse(report, headers={**HEADERS, 'Content-Disposition':
                                     'attachment; filename="metis-werkproces.json"'})
-            return JSONResponse({k:v for k,v in report.items() if k != 'members'}, headers=HEADERS)
+            return JSONResponse(report, headers=HEADERS)
         except QualityViewError as exc:
             return JSONResponse({'error':exc.reason}, status_code=exc.status, headers=HEADERS)
 
@@ -106,14 +107,18 @@ def install_workprocess_routes(app, state, require, page, nav, tabs):
         account = require(request)
         body = nav(account, 'settings') + '<section class="room">' + tabs('kwaliteit') + '<h1>Kwaliteit &amp; werkproces</h1>'
         try:
-            report = observation(request, account)
+            metric = request.query_params.get('metric')
+            document = request.query_params.get('document') or None
+            if metric and metric not in LABELS:
+                raise QualityViewError(404, 'Deze selectie is niet beschikbaar.')
+            report = observation(request, account, metric or 'summary', document)
             graph = _url('/inzicht', {'tab':'kwaliteit','measurement':report['id']})
             export = _url('/inzicht/api/quality', {'measurement':report['id'],'download':'1'})
             body += (f'<nav aria-label="Kwaliteitsweergave"><a href="{graph}">Overzicht</a> · '
                      '<strong aria-current="page">Tabel</strong></nav>' + _filters_form(report['filters']) +
                      '<p>Berekend op <time datetime="' + escape(report['as_of']) + '">' + escape(report['as_of'])
                      + '</time> · ' + str(len(report['documents'])) + ' bronversie(s)</p>')
-            body += _table(report, request.query_params.get('metric'), request.query_params.get('document'))
+            body += _table(report, metric, document)
             body += f'<p><a download href="{export}">Download deze meting als JSON</a></p>'
             review = _url('/inzicht', {**report['filters'],'tab':'kwaliteit','view':'table','analysis':'review'})
             body += f'<p><a href="{review}">Kwaliteitsmetingen over Review openen</a></p><h2>Rapporthistorie</h2>'

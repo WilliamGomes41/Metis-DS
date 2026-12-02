@@ -415,6 +415,7 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
             first_core = next((span.get('block_id') for span in ranges
                                if isinstance(span, dict) and span.get('role') == 'core'), None)
         selected_source = source_for_anchors(console, actor_id=actor_id, snapshot_id=snapshot_id,
+                                             extraction_hash=extraction_hash, normalization=normalization,
                                              block_ids=selection_block_ids(selection), core_block=first_core)
     if selected_source is None:
         row, fragments = _read_set(console, snapshot_id)

@@ -1422,6 +1422,10 @@ import {bindRange} from '/annotations/binding.mjs';
           committed = version; retryRequest = null;setEntryUrl(entry.annotation_id);
           if(el('document-check-title')) refreshDocumentCheck().catch(error=>{el('document-check-feedback').textContent=error.message;});
           else {
+            if(state.workplace_route_after_edit_html && data.revision>body.expected_revision) {
+              document.querySelector('.annotation-workspace-intro .ko-route').outerHTML=state.workplace_route_after_edit_html;
+              delete state.workplace_route_after_edit_html;
+            }
             for(const input of documentCheckHost.querySelectorAll('[name=expected_generation]')) input.value=data.generation;
             if(coverageController || previousStatus==='ready' || saved.status==='ready') loadSectionCoverage();
           }

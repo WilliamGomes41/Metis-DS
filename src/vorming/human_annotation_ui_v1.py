@@ -405,6 +405,7 @@ def source_preparation_form(document, revision, label, esc):
             f'<button class="btn-primary" type="submit">{esc(label)}</button></form>')
 
 def install(app, console, require, page, nav, esc, *, dispatcher):
+    from src.review.knowledge_route_v1 import annotation_build_phase, annotation_route
     from src.vorming import annotation_editor_read_v1 as editor_read
     from src.vorming.annotation_editor_source_routes import install_source_routes
 
@@ -449,12 +450,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         if (state.get('document_round') or {}).get('phase') != 'checking':
             coverage = None
         editable = coverage is not None and not (console.snapshot_is_published(document) if published is None else published)
-        active = state.get('current_build')
-        if editable and active:
-            from src.review.knowledge_route_v1 import build_is_current
-            editable = active['state'] != 'running' and not (
-                active['state'] == 'succeeded' and (state['build_is_current'] if 'build_is_current' in state
-                                                    else build_is_current(state['entries'], state['object_bindings'])))
+        editable = editable and annotation_build_phase(state) not in {'running', 'succeeded'}
         entries = (state['coverage_outline'] if coverage and coverage['scope'] == 'full' and 'coverage_outline' in state
                    else definition['entries'])
         if not entries and state['blocks']:
@@ -464,12 +460,12 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
     install_source_routes(app, console, require, source_document_html=source_document_html,
                           confirmed_contents=confirmed_contents)
 
-    def workplace_route(state, envelope):
+    def workplace_route(state, envelope, *, after_edit=False):
         from src.review.four_eyes_v1 import document_requires_second_review
-        from src.review.knowledge_route_v1 import annotation_route
 
         round_open = (state.get('document_round') or {}).get('phase') == 'checking'
         return annotation_route(checking=round_open and 'inspection' in state, round_open=round_open,
+                                finalized='' if after_edit else annotation_build_phase(state),
                                 second_review=document_requires_second_review(envelope, state['entries']))
 
     def round_form(state, document):
@@ -658,6 +654,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         intro = '<h1>Bron aanwijzen</h1><h2>'+esc(state['title'])+'</h2><p data-working-revision="'+esc(state['working_revision_id'])+'">Bronversie '+version+'</p>'
         intro += '<p><a target="_blank" rel="noopener" href="/annotations/original?'+esc(urlencode({'document':document}))+'">Open het vastgelegde origineel</a></p>'
         intro += workplace_route(state, envelope)
+        if 'inspection' not in state and annotation_build_phase(state) == 'succeeded':
+            state['workplace_route_after_edit_html'] = workplace_route(state, envelope, after_edit=True)
         proposed_contents = state['proposed_contents'] if 'proposed_contents' in state else structure.proposed(state['blocks'])
         confirmed = state.get(structure.KEY)
         needs_confirmation = False

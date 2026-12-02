@@ -76,12 +76,16 @@ def test_unknown_milestone_is_refused():
 
 
 def test_document_check_route_follows_the_real_build(tmp_path, production_console):
-    """Black-box: before the build the check is current; after an unchanged successful build it is the review."""
+    """The open view selects the working step until the build takes over for this revision."""
+    from contextlib import closing
     from starlette.testclient import TestClient
+    from src.vorming import human_annotation_build_v1 as build
     from src.vorming import human_annotation_v1 as annotation
+    from src.vorming.worker_handover_v1 import native_attempt
     from tests.production_support import application_for
+    from tests.test_human_annotation_build_postgres import closing as build_command, open_document_check
     from tests.test_human_annotation_postgres import anchor, command
-    from tests.test_human_annotation_review_postgres import execute_build
+    from tests.test_human_annotation_review_postgres import candidate, correction_request, execute_build
     console = production_console(root=tmp_path)
     actor = console.create_account(username='route', password='route-secret-1067',
                                    roles=('researcher', 'reviewer'))['account_id']
@@ -99,15 +103,39 @@ def test_document_check_route_follows_the_real_build(tmp_path, production_consol
     fields.update(type_evidence_spans={'core': True}, **{TYPE_CORE_FIELDS['explanation']: {'core': True}})
     request['selection'].update(object_type='explanation', field_evidence=fields)
     annotation.save(console, actor_id=actor, **request)
-    from tests.test_human_annotation_build_postgres import open_document_check
     open_document_check(console, actor, sid)
-    with TestClient(application_for(console)) as client:
+    # Drive the native worker once, from its receipt. Only the HTTP handlers run in the client.
+    with closing(TestClient(application_for(console))) as client:
         client.post('/login', data={'username': 'route', 'password': 'route-secret-1067'})
-        page = lambda: client.get('/annotations', params={'document': sid, 'overview': 'true'}).text
-        assert current(page()) == 'Documentcontrole'
-        execute_build(console, actor, sid)
-        after = page()
+        def page(**params):
+            response = client.get('/annotations', params={'document': sid, **params})
+            assert response.status_code == 200
+            return response.text
+
+        def refreshed_check():
+            response = client.get('/annotations/api', params={'document': sid, 'source_work': 'true'})
+            assert response.status_code == 200
+            return current(response.json()['workplace_route_html'])
+
+        assert current(page(view='source')) == 'Annoteren'
+        assert current(page(overview='true')) == refreshed_check() == 'Documentcontrole'
+        receipt = build.finalize(console, actor_id=actor, **build_command(build.overview(console, actor_id=actor, snapshot_id=sid)))
+        assert current(page(overview='true')) == refreshed_check() == 'Bouwen'
+        console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=native_attempt(console, sid, receipt['attempt_id']))
+        built = candidate(console, sid)
+        assert built['metadata']['human_annotation']['annotation_id'] == request['annotation_id']
+        after = page(overview='true')
         assert current(after) == 'Review' and 'de reviewer beoordeelt' in following(after)
+        assert current(page()) == refreshed_check() == 'Review'
+
+        correction = correction_request(console, sid, request)
+        correction['selection']['field_evidence']['subject_span'] = {'span': None, 'missing_reason': 'not_stated'}
+        annotation.save(console, actor_id=actor, **correction)
+        assert current(page(annotation=request['annotation_id'])) == 'Annoteren'
+        assert current(page(overview='true')) == refreshed_check() == 'Documentcontrole'
+        execute_build(console, actor, sid)
+        assert candidate(console, sid)['object_id'] == built['object_id']
+        assert current(page()) == refreshed_check() == 'Review'
 
 
 @pytest.mark.parametrize('entries,bindings,current_build', [

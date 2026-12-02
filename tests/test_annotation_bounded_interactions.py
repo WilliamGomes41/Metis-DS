@@ -8,6 +8,7 @@
 # release-control-evidence: metrics teller noemer score-must-drop
 # release-control-evidence: releasebewijs
 """
+from contextlib import nullcontext
 import json
 from uuid import uuid4
 
@@ -16,10 +17,11 @@ import pytest
 from src.vorming import human_annotation_passage_offer as offers
 from src.vorming import human_annotation_suggestion_v1 as suggestions
 from src.vorming import human_annotation_v1 as annotations
+from src.workflows.workflow_transaction_v1 import workflow_transaction
 from tests.test_annotation_suggestions import configure, proposal, provider, setup
 
 
-@pytest.mark.parametrize("operation", ["passage", "meaning", "save"])
+@pytest.mark.parametrize("operation", ["passage", "meaning", "save", "save_in_command"])
 def test_warm_interaction_uses_only_selected_source(production_console, tmp_path, monkeypatch, operation):
     console, actor, _, sid, view, cmd, request = setup(production_console, tmp_path)
     configure(monkeypatch)
@@ -46,9 +48,34 @@ def test_warm_interaction_uses_only_selected_source(production_console, tmp_path
     else:
         cmd.update(command_id=str(uuid4()), expected_revision=1, expected_generation=view["generation"])
         cmd["selection"]["object_type"] = "condition"
-        result = annotations.save(console, actor_id=actor, **cmd)
+        with (workflow_transaction(console.workflow_document_store) if operation == "save_in_command" else nullcontext()):
+            result = annotations.save(console, actor_id=actor, **cmd)
         assert result["revision"] == 2
-    assert len(calls) == int(operation != "save")
+    assert len(calls) == int(operation in {"passage", "meaning"})
+
+
+def test_enclosing_command_verifies_legacy_source_without_rebuilding_it(production_console, tmp_path, monkeypatch):
+    from src.operations_console_v1 import ConsoleError
+    from src.vorming import annotation_source_window_v1 as windows
+    from tests.test_human_annotation_postgres import anchor, command, source
+
+    with monkeypatch.context() as old_writer:
+        old_writer.setattr(windows, 'prepare_index', lambda *args: None)
+        console, actor, _, sid, view, _ = source(production_console, tmp_path)
+    original = anchor(view, 'Controleer')
+    request = command(view, ranges=[original])
+    monkeypatch.setattr(windows, 'upgrade_legacy',
+                        lambda *args: pytest.fail('an enclosing write attempted independent index maintenance'))
+    with workflow_transaction(console.workflow_document_store):
+        with pytest.raises(ConsoleError, match='annotation_representation_stale'):
+            annotations.save(console, actor_id=actor, **{**request, 'extraction_hash':'other'})
+        forged = {**request['selection'], 'ranges':[{**original, 'quote':'Andere tekst'}]}
+        with pytest.raises(ConsoleError, match='annotation_anchor_mismatch'):
+            annotations.save(console, actor_id=actor, **{**request, 'selection':forged})
+        receipt = annotations.save(console, actor_id=actor, **request)
+    entry, = annotations.overview(console, actor_id=actor, snapshot_id=sid)['entries']
+    assert entry['revision'] == receipt['revision'] == 1
+    assert entry['ranges'][0]['quote'] == original['quote']
 
 
 def test_saved_card_check_matches_full_preflight_without_document_read(production_console, tmp_path, monkeypatch):

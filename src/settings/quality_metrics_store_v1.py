@@ -25,6 +25,11 @@ class QualityStoreError(RuntimeError):
     pass
 
 
+def calculation_key(owner, definition, inputs):
+    return stable_hash({'owner': owner, 'definition': definition,
+                        'inputs': {k:v for k,v in inputs.items() if k != 'observed_at'}})
+
+
 class QualityReportStore:
     def __init__(self, directory: Path, *, connect: Callable | None = None):
         self.directory = directory
@@ -90,7 +95,7 @@ class QualityReportStore:
     def calculate(self, *, owner: str, inputs: dict[str, Any], build: Callable[[dict[str, Any]], dict[str, Any]],
                   definition: str = DEFINITION_VERSION) -> dict[str, Any]:
         frozen = deepcopy(inputs)
-        key = stable_hash({"owner": owner, "definition": definition, "inputs": {k: v for k, v in frozen.items() if k != "observed_at"}})
+        key = calculation_key(owner, definition, frozen)
         with self._locked(key) as con:
             record = self._read(key, con)
             if record and record["status"] == "available":
@@ -135,6 +140,51 @@ class QualityReportStore:
         if record and record.get("owner_account_id") == owner and record.get("status") == "available":
             return record
         return None
+
+    def workprocess_view(self, key, *, owner, definition, metric=None, snapshot_id=None, cached_stamp=None):
+        """Read summary or one drill-down. A matching stamp reads only the ordinary row columns.
+
+        Return (storage_stamp, projected report). A null projection with the same non-null
+        stamp confirms the caller's immutable summary, including on a compressed PG row.
+        """
+        if not re.fullmatch(r'[0-9a-f]{64}', key):
+            return None
+        if self.connect is not None:
+            projection = "((payload->'report') - 'members')"
+            if metric:
+                projection += """ || jsonb_build_object('members',jsonb_build_object(%(metric)s::text,
+                    COALESCE((SELECT jsonb_agg(m.value ORDER BY m.n) FROM jsonb_array_elements(
+                        payload #> ARRAY['report','members',%(metric)s::text]) WITH ORDINALITY m(value,n)
+                      WHERE %(sid)s::text IS NULL OR m.value->>'snapshot_id'=%(sid)s), '[]'::jsonb)))"""
+            with self.connect() as con:
+                row = con.execute(f"""SELECT updated_at, xmin::text AS row_version,
+                    CASE WHEN (updated_at,xmin::text)=(%(stamp)s::timestamptz,%(version)s::text) THEN NULL
+                    WHEN payload->>'status'='available' AND payload->>'definition_version'=%(definition)s
+                    THEN {projection} END AS report FROM workflow.quality_measurements
+                    WHERE calculation_id=%(key)s AND owner_account_id=%(owner)s""",
+                    {'key':key,'owner':owner,'definition':definition,'metric':metric,'sid':snapshot_id,
+                     'stamp':cached_stamp[0] if cached_stamp else None,
+                     'version':cached_stamp[1] if cached_stamp else None}).fetchone()
+            return ((row['updated_at'],row['row_version']),row['report']) if row else None
+        path = self.directory / (key + '.json')
+        try:
+            with path.open() as handle:
+                stat = os.fstat(handle.fileno())
+                stamp = (stat.st_mtime_ns, stat.st_ino)
+                if stamp == cached_stamp:
+                    return stamp,None
+                record = json.load(handle)
+        except FileNotFoundError:
+            return None
+        if (record.get('owner_account_id') != owner or record.get('definition_version') != definition
+                or record.get('status') != 'available'):
+            return None
+        report = record['report']
+        projected = {k:v for k,v in report.items() if k != 'members'}
+        if metric:
+            projected['members'] = {metric:[m for m in report['members'][metric]
+                                            if snapshot_id is None or m['snapshot_id'] == snapshot_id]}
+        return stamp,projected
 
     def history_headers(self, *, owner: str, allowed_scope: set[str], limit: int = 40,
                         legacy_only: bool = False) -> list[dict[str, Any]]:

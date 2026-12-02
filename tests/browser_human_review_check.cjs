@@ -29,7 +29,9 @@ const assert = require('node:assert/strict');
   await page.getByRole('link',{name:'Aanpassen in de kaart',exact:true}).click();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
   const row = key => page.locator('#annotation-simple-rows dd[data-row='+key+']');
+  const workplaceRoute=page.locator('.annotation-workspace-intro nav.ko-route');
   await row('core').getByText('De kwetsbare huid verklaart de pijn.',{exact:true}).waitFor();
+  assert.equal(await workplaceRoute.getAttribute('data-route'),'review');
   // An unchanged object has no separate save or rebuild action.
   assert.equal(await page.locator('#annotation-current-object').isVisible(),false);
   assert.equal(await page.locator('#annotation-rebuild').count(),0);
@@ -53,7 +55,15 @@ const assert = require('node:assert/strict');
   await page.setViewportSize({width:390,height:844});
   // The reviewer turns the context sentence into evidence: '−' on Aanvullende context, then Onderbouwing in the menu.
   const moved='De beoordeling betreft volwassenen.';
+  const correction=page.waitForResponse(response=>{
+    const request=response.request();
+    return request.method()==='POST' && new URL(response.url()).pathname==='/annotations/api' &&
+      request.postDataJSON().annotation_id===m.annotation;
+  });
   await row('context').locator('.annotation-line').filter({hasText:moved}).locator('button.annotation-sign').click();
+  assert.equal((await correction).status(),200);
+  await page.locator('#annotation-status').getByText('Aanpassing opgeslagen.',{exact:true}).waitFor();
+  assert.equal(await workplaceRoute.getAttribute('data-route'),'annotate');
   await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:'De beoordeling'}),moved,'evidence');
   await row('evidence').getByText(moved,{exact:true}).waitFor();
   // #1067: a wrong kind is corrected in the same card, like any other row.

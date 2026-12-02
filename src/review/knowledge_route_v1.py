@@ -51,6 +51,17 @@ def build_is_current(entries, bindings) -> bool:
                for entry in entries if entry.get('status') != 'withdrawn')
 
 
+def annotation_build_phase(state) -> str:
+    phase = (state.get('current_build') or {}).get('state', '')
+    if phase != 'succeeded':
+        return phase
+    # Documentcontrole verifies all bindings. The windowed reader verifies the sealed generation.
+    current = state.get('already_built', state.get('build_is_current'))
+    if current is None:
+        current = build_is_current(state['entries'], state['object_bindings'])
+    return phase if current else ''
+
+
 def annotation_route(*, checking: bool, second_review: bool, finalized: str = '', round_open: bool = False) -> str:
     """The annotation card and the document check. ``finalized`` is the build state after closing, if any."""
     if finalized == 'running':

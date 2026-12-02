@@ -1,15 +1,6 @@
 """Small per-source change observations and exact immutable publication tuple checks."""
 
-def release_bases(con, ids):
-    """One fingerprint per source, no object JSON or member lists across the connection.
-
-    The native store has no single counter covering registry, releases and source binding.
-    Its compact sides, release receipt cardinality and successor activation all participate.
-    A concurrent change is observed wholly before/after this repeatable read.
-    """
-    if not ids:
-        return {}
-    rows = con.execute("""
+RELEASE_BASES_SQL = """
         WITH wanted AS (SELECT unnest(%(ids)s::text[]) AS sid),
         roots AS MATERIALIZED (
             SELECT e.details->>'snapshot_id' AS sid, e.entity_id AS rid, r.status,
@@ -48,25 +39,47 @@ def release_bases(con, ids):
               LEFT JOIN publication_release_items ri USING(release_id,object_id,object_version)
               LEFT JOIN roots root ON root.sid=s.snapshot_id AND root.rid=r.release_id
              WHERE s.snapshot_id=ANY(%(ids)s) GROUP BY s.snapshot_id
+        ), related_releases AS MATERIALIZED (
+            -- One scan for the logical documents in scope, including successors whose own
+            -- snapshot is outside the filter. Never join every source back to the audit table.
+            SELECT e.entity_id AS rid, e.details->>'logical_document_id' AS logical_id
+              FROM audit_events e WHERE e.entity_type='release' AND e.event_type='release_published'
+               AND e.details->>'logical_document_id'=ANY(ARRAY(SELECT DISTINCT logical_id FROM roots WHERE logical_id<>''))
+        ), activated AS MATERIALIZED (
+            SELECT DISTINCT a.details->>'release_id' AS rid FROM audit_events a
+             WHERE a.entity_type='object' AND a.event_type='published'
+               AND a.details->>'release_id'=ANY(ARRAY(SELECT rid FROM related_releases))
+               AND COALESCE(a.details->>'historical_recovery','false')<>'true'
+               AND COALESCE(a.details->>'registry_preserved','false')<>'true'
+        ), registered AS MATERIALIZED (
+            SELECT DISTINCT r.release_id AS rid FROM publication_registry r WHERE r.state='active'
+               AND r.release_id=ANY(ARRAY(SELECT rid FROM related_releases))
+        ), logical_state AS MATERIALIZED (
+            SELECT e.logical_id,md5(jsonb_agg(jsonb_build_array(e.rid,rel.status,
+                    g.rid IS NOT NULL,a.rid IS NOT NULL) ORDER BY e.rid)::text) AS basis
+              FROM related_releases e JOIN publication_releases rel ON rel.release_id=e.rid
+              LEFT JOIN registered g ON g.rid=e.rid LEFT JOIN activated a ON a.rid=e.rid GROUP BY e.logical_id
         ), lineage AS (
-            SELECT q.sid, md5(jsonb_agg(jsonb_build_array(candidate.entity_id, rel.status,
-                     EXISTS (SELECT 1 FROM publication_registry active
-                              WHERE active.release_id=rel.release_id AND active.state='active'),
-                     EXISTS (SELECT 1 FROM audit_events a WHERE a.entity_type='object' AND a.event_type='published'
-                              AND a.details->>'release_id'=rel.release_id
-                              AND COALESCE(a.details->>'historical_recovery','false')<>'true'
-                              AND COALESCE(a.details->>'registry_preserved','false')<>'true'))
-                                         ORDER BY candidate.entity_id)::text) AS basis
+            SELECT q.sid,md5(jsonb_agg(jsonb_build_array(q.logical_id,l.basis) ORDER BY q.logical_id)::text) AS basis
               FROM (SELECT DISTINCT sid,logical_id FROM roots WHERE logical_id<>'') q
-              JOIN audit_events candidate ON candidate.entity_type='release' AND candidate.event_type='release_published'
-                  AND candidate.details->>'logical_document_id'=q.logical_id
-              JOIN publication_releases rel ON rel.release_id=candidate.entity_id
-             GROUP BY q.sid
+              JOIN logical_state l ON l.logical_id=q.logical_id GROUP BY q.sid
         )
         SELECT w.sid, COALESCE(h.valid,true) AND COALESCE(p.valid,true) AS valid,
                h.basis AS release_basis,p.basis AS registry_basis,l.basis AS lineage_basis
           FROM wanted w LEFT JOIN history h USING(sid) LEFT JOIN pointers p USING(sid) LEFT JOIN lineage l USING(sid)
-        """, {'ids':ids}).fetchall()
+        """
+
+
+def release_bases(con, ids):
+    """One fingerprint per source, no object JSON or member lists across the connection.
+
+    The native store has no single counter covering registry, releases and source binding.
+    Its compact sides, release receipt cardinality and successor activation all participate.
+    A concurrent change is observed wholly before/after this repeatable read.
+    """
+    if not ids:
+        return {}
+    rows = con.execute(RELEASE_BASES_SQL, {'ids':ids}).fetchall()
     return {r['sid']:r for r in rows}
 
 
