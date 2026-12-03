@@ -152,6 +152,22 @@ const assert = require('node:assert/strict');
   await page.getByText('Versie: 2.3',{exact:true}).waitFor();
   await page.getByText('Controleer de huid dagelijks.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
+  // Codex review #1261 (P1): a built card in the old storage format keeps its save, which converts it.
+  await page.setViewportSize({width:1440,height:1000});
+  const oldBuilt=await page.evaluate(async body=>(await fetch('/browser-test/old-format',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json(),{snapshot_id:sid,annotation_id:builtId});
+  await page.goto(base+'/annotations?'+new URLSearchParams({document:sid,annotation:builtId}));
+  await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  const convert=page.getByRole('button',{name:'Aanpassing opslaan',exact:true});
+  await convert.waitFor();
+  await page.locator('#annotation-ready:enabled').waitFor({timeout:15000});
+  await convert.click();
+  await page.getByRole('heading',{name:'Documentcontrole',exact:true}).waitFor();
+  const builtAfter=(await page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid))
+    .entries.find(entry=>entry.annotation_id===builtId);
+  assert.equal(builtAfter.historical_finding,undefined,'the built card is stored in the current format');
+  assert.equal(builtAfter.status,'ready');
+  assert.ok(builtAfter.revision>oldBuilt.revision);
   assert.deepEqual(errors,[]);
   fs.writeFileSync(output+'/result.json', JSON.stringify({upload:true,ingestChoice:'uploader_sole',mouse:true,
     exactFields:true,pause:true,newSession:true,documentCheck:true,seal:true,durableDispatch:true,
