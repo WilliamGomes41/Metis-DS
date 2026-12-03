@@ -71,6 +71,13 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.keyboard.press('Escape');
     await confirm.waitFor({state:'hidden'});
     await page.waitForFunction(()=>document.activeElement.id==='annotation-discard-card');
+    // Escape still cancels after Tab moved the focus out of the question.
+    await trash.click();
+    await confirm.waitFor();
+    await page.keyboard.press('Tab');await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(()=>document.getElementById('annotation-discard-confirm').contains(document.activeElement)),false);
+    await page.keyboard.press('Escape');
+    await confirm.waitFor({state:'hidden'});
     await trash.click();
     await page.getByRole('button',{name:'Annuleren',exact:true}).click();
     await confirm.waitFor({state:'hidden'});

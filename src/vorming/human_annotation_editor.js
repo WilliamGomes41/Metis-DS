@@ -334,8 +334,9 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   el('discard-card').addEventListener('click',()=>askDiscard(true));
   el('discard-no').addEventListener('click',()=>askDiscard(false));
-  el('discard-confirm').addEventListener('keydown',event=>{
-    if(event.key==='Escape') {event.preventDefault();askDiscard(false);}
+  // Escape cancels wherever the focus went while the question is open; a handler that already used it wins.
+  document.addEventListener('keydown',event=>{
+    if(confirmingDiscard && event.key==='Escape' && !event.defaultPrevented) {event.preventDefault();askDiscard(false);}
   });
   el('discard-yes').addEventListener('click',async()=>{
     if(saving || finalizing || deriving) return;
