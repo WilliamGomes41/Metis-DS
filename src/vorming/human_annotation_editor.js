@@ -111,6 +111,9 @@ import {bindRange} from '/annotations/binding.mjs';
   let selectingFromSource=false, lostSelection='';
   let check=null, checking=false, finalizing=false, saving=false, deriving=false;
   let confirmingDiscard=false, discarding=false;
+  // #1258: Metis' proposal for the Toepassing rows, only on request. Nothing is stored until the worker accepts it.
+  const APP_ROLES=new Set(['population','scope','condition','exception','context','evidence']);
+  let appProposals=[], appRequest=null, appNote='', appAnswers={accepted:{},declined:{}};
   // A selection made while Metis reads waits in 'queued'. The menu stands at the selection; 'menuClosed' says the
   // worker closed it for this selection.
   // #1060 slice 4: a proposal is answered with + or −, never by ignoring it; 'asked' says saving met an open one.
@@ -264,7 +267,8 @@ import {bindRange} from '/annotations/binding.mjs';
     try {
       // What the card links belongs; '−' simply removes it. Evidence supports the statement.
       entry=bindRange(entry,selected,{role,evidenceFunction:'supported_by'},fieldContract).entry;
-      if(role==='core') resetFields();
+      // #1258: proposals belong to the statement they were made for; a changed statement drops them.
+      if(role==='core') {resetFields();clearApplicationProposals();}
     } catch(error) {status(error.message);return;}
     window.getSelection().removeAllRanges();
     selected=null;entry.pending_range=null;
@@ -323,6 +327,7 @@ import {bindRange} from '/annotations/binding.mjs';
   function removeStatement(anchor) {
     const rest=anchor ? entry.ranges.filter(a=>a.role==='core' && a!==anchor) : [];
     if(!rest.length && !built()) {discardObject().catch(()=>{});return;}
+    clearApplicationProposals();
     entry.ranges=entry.ranges.filter(a=>anchor ? a!==anchor : a.role!=='core');entry.object_type=null;
     entry.field_evidence=null;resetFields();change();render();
     if(hasCore()) derive().catch(()=>{});
@@ -345,6 +350,90 @@ import {bindRange} from '/annotations/binding.mjs';
     await discardObject();
     if(!entry.revision && !hasCore()) el('simple-heading').focus();
   });
+  // ---- #1258: Toepassing automatisch invullen. The worker's own selection stays the ordinary way to fill the rows.
+  function clearApplicationProposals() {
+    appRequest?.abort();appRequest=null;
+    if(appProposals.length) sendApplicationAnswers();
+    appProposals=[];appNote='';
+  }
+  function applicationActions() {
+    const dd=document.createElement('dd'),note=document.createElement('p');
+    dd.className='annotation-application-actions';dd.dataset.row='application';
+    const button=(text,run,primary)=>{const b=document.createElement('button');b.type='button';b.className=primary ? 'btn-secondary annotation-application-fill' : 'btn-secondary';b.textContent=text;b.disabled=deriving || finalizing || saving;b.addEventListener('click',run);dd.append(b);return b;};
+    if(appRequest) {note.textContent='Metis zoekt voorstellen in deze sectie…';note.setAttribute('role','status');dd.append(note);return dd;}
+    if(appProposals.length) {
+      note.textContent=appProposals.length===1 ? '1 voorstel van Metis. Neem het over met + of wijs het af met −.' :
+        appProposals.length+' voorstellen van Metis. Beoordeel ze per rij met + en −, of in één keer.';
+      dd.append(note);
+      button('Alles accepteren',()=>answerAllApplication(true)).id='annotation-application-accept-all';
+      button('Weigeren',()=>answerAllApplication(false)).id='annotation-application-decline-all';
+      return dd;
+    }
+    if(entry.revision>0 && !built() && !entry.disposition)
+      button('Toepassing automatisch invullen',()=>{proposeApplication().catch(()=>{});},true).id='annotation-application-fill';
+    if(appNote) {note.textContent=appNote;note.setAttribute('role','status');dd.append(note);}
+    return dd;
+  }
+  function applicationLine(dd,label,proposal) {
+    const div=document.createElement('div'),text=document.createElement('p'),name=document.createElement('span'),quote=document.createElement('span'),signs=document.createElement('span');
+    div.className='annotation-line annotation-proposal';name.className='annotation-proposal-label';name.textContent='Voorstel van Metis';
+    quote.textContent=proposal.quote;text.append(name,quote);signs.className='annotation-signs';
+    const sign=(glyph,title,accept)=>{const b=document.createElement('button');b.type='button';b.className='annotation-sign';b.textContent=glyph;b.setAttribute('aria-label',title);b.title=title;b.dataset.application=accept ? 'accept' : 'decline';b.addEventListener('click',()=>answerApplication([proposal],accept));signs.append(b);};
+    sign('+','Overnemen bij '+label+': '+proposal.quote,true);
+    sign('−','Afwijzen, hoort niet bij '+label+': '+proposal.quote,false);
+    div.append(text,signs);dd.append(div);
+  }
+  async function proposeApplication() {
+    if(appRequest || !hasCore() || built() || entry.disposition || deriving || finalizing) return;
+    const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),55000);
+    appRequest=controller;appNote='';renderCard();
+    try {
+      await flush();
+      const id=entry.annotation_id,revision=entry.revision,version=dirty,basis=suggestionBasis();
+      const response=await fetch('/annotations/application-proposal',{method:'POST',headers:{'Content-Type':'application/json'},
+        signal:controller.signal,body:JSON.stringify({snapshot_id:state.snapshot_id,annotation_id:id,revision,basis})});
+      const data=await response.json();
+      if(!response.ok) throw Error(data.error==='annotation_suggestion_stale' ? 'Je kaart is intussen gewijzigd.' : data.message || 'Het voorstel kon niet worden gemaakt.');
+      if(appRequest!==controller) return;
+      if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision)
+        throw Error('Je kaart is intussen gewijzigd.');
+      appProposals=data.proposals;
+      appNote=appProposals.length ? '' : 'Metis vond in deze sectie niets om voor te stellen. Vul de Toepassing zelf in.';
+    } catch(error) {
+      if(appRequest!==controller) return;
+      appNote=(error.name==='AbortError' ? 'Het voorstel duurde te lang.' : error.message)+' Je kunt de Toepassing zelf invullen.';
+    } finally {
+      clearTimeout(deadline);
+      if(appRequest===controller) {appRequest=null;render();}
+    }
+  }
+  function answerApplication(chosen,accept) {
+    if(finalizing || saving || deriving) return;
+    let added=false,stale=0;
+    const overlaps=(a,b)=>a.block_id===b.block_id && a.start<b.end && b.start<a.end;
+    for(const proposal of chosen) {
+      if(!appProposals.includes(proposal)) continue;
+      appProposals=appProposals.filter(p=>p!==proposal);
+      // Checked again against the card as it is now: text linked by hand meanwhile is never added a second time.
+      if(accept && entry.ranges.some(range=>overlaps(range,proposal))) {stale+=1;continue;}
+      const bucket=accept ? appAnswers.accepted : appAnswers.declined;
+      bucket[proposal.role]=(bucket[proposal.role] || 0)+1;
+      if(!accept) continue;
+      // Like choosing Onderbouwing by hand: linked evidence replaces an earlier 'not applicable'.
+      if(proposal.role==='evidence') entry.evidence_not_applicable=false;
+      try {entry=bindRange(entry,proposal,{role:proposal.role,evidenceFunction:'supported_by'},fieldContract).entry;added=true;}
+      catch(error) {status(error.message);}
+    }
+    if(!appProposals.length) sendApplicationAnswers();
+    if(added) {change();render();runCheck();} else render();
+    if(stale) status(stale===1 ? 'Eén voorstel is niet overgenomen: die tekst staat al op de kaart.' : stale+' voorstellen zijn niet overgenomen: die tekst staat al op de kaart.');
+  }
+  function answerAllApplication(accept) {answerApplication([...appProposals],accept);}
+  function sendApplicationAnswers() {
+    const body=appAnswers;appAnswers={accepted:{},declined:{}};
+    if(!Object.keys(body.accepted).length && !Object.keys(body.declined).length) return;
+    fetch('/annotations/application-proposal/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).catch(()=>{});
+  }
   function finishDiscard() {
     load('');status('Weggehaald. Selecteer de volgende uitspraak.');
   }
@@ -451,7 +540,7 @@ import {bindRange} from '/annotations/binding.mjs';
       el('ready').hidden=confirmedReady && entry.historical_finding!=='annotation_historical_format';
       el('ready').disabled=busy || saving || !hasCore() || !complete;
     } else {
-      el('ready').textContent='Opslaan en naar volgend kennisobject';
+      el('ready').textContent='Opslaan';
       el('ready').hidden=!!object || !hasCore() && !provisional;
       el('ready').disabled=busy || !(provisional || complete);
     }
@@ -466,6 +555,8 @@ import {bindRange} from '/annotations/binding.mjs';
     el('discard-confirm').hidden=!confirmingDiscard;
     el('discard-yes').disabled=busy || saving;
     if(confirmingDiscard) el('ready').hidden=true;
+    // #1258: requested proposals are answered (+, −, or in one go) before the card is finished.
+    if(appProposals.length || appRequest) el('ready').disabled=true;
     renderRows();
     renderMenu();
     renderSavedAnnotations();
@@ -661,6 +752,7 @@ import {bindRange} from '/annotations/binding.mjs';
       if(HELP[key]) explain(name,dd,key,label);
       if(kind && kindBox.parentNode===dd) for(const child of [...dd.childNodes]) if(child!==kindBox) dd.insertBefore(child,kindBox);
       build(dd);
+      if(APP_ROLES.has(key)) for(const proposal of appProposals.filter(p=>p.role===key)) applicationLine(dd,label,proposal);
       if(kind) {if(!dt.isConnected) rows.append(dt,dd);beforeType=null;}
       else if(beforeType) {rows.insertBefore(dt,beforeType);rows.insertBefore(dd,beforeType);}
       else rows.append(dt,dd);
@@ -689,6 +781,7 @@ import {bindRange} from '/annotations/binding.mjs';
     if(core.length || provisional) {
       const application=document.createElement('dt');
       application.className='annotation-row-group';application.textContent='Toepassing';rows.append(application);
+      if(core.length) rows.append(applicationActions());
       for(const [role,label] of APPLICATION_ROLES) row(role,label,dd=>{
         for(const a of entry.ranges.filter(a=>a.role===role)) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
       });
@@ -773,7 +866,7 @@ import {bindRange} from '/annotations/binding.mjs';
       }
     }
     // A proposal is marked apart: exact source text that is not linked yet.
-    for (const proposal of entry ? openProposals() : []) {
+    for (const proposal of entry ? [...openProposals(), ...appProposals] : []) {
       if (!ranges.has(proposal.block_id)) ranges.set(proposal.block_id,[]);
       ranges.get(proposal.block_id).push({...proposal,proposal:true});
     }
@@ -1677,7 +1770,7 @@ import {bindRange} from '/annotations/binding.mjs';
   });
   // ---- Loading a statement's card.
   function load(id) {
-    confirmingDiscard=false;discarding=false;
+    confirmingDiscard=false;discarding=false;clearApplicationProposals();
     const saved = state.entries.find(e => e.annotation_id === id);
     if (saved?.historical_finding === 'annotation_historical_read_only') {
       document.getElementById('historisch-'+id)?.focus();

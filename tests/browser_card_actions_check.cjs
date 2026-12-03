@@ -60,6 +60,13 @@ const tasks=require('./browser_annotation_tasks.cjs');
       assert.ok(box.width>=44 && box.height>=44,'touch target at '+width+'px');
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no horizontal scroll at '+width+'px');
       await close.scrollIntoViewIfNeeded();
+      // The card actions are one row of one height: save, close and delete line up (#1253 follow-up).
+      const boxes=await Promise.all(['#annotation-ready','#annotation-close-card','#annotation-discard-card']
+        .map(selector=>page.locator(selector).boundingBox()));
+      for(const box of boxes) {
+        assert.ok(Math.abs(box.height-boxes[0].height)<=1,'equal height at '+width+'px');
+        assert.ok(Math.abs(box.y-boxes[0].y)<=1,'one line at '+width+'px');
+      }
       await page.locator('.annotation-task-actions').screenshot({path:output+'/card-actions-'+width+'.png'});
     }
     await close.focus();
