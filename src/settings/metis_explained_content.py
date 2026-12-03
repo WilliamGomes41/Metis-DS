@@ -274,7 +274,7 @@ SECTIONS = (
              'Na het bouwen staat elk aangewezen kennisobject als kandidaat of in review klaar voor de beoordelaar.', ('kandidaat',), ''),
         Term('annotatiekaart', 'Annotatiekaart',
              'Het scherm waarin een medewerker één kennisobject vastlegt: de uitspraak selecteren in de bron, en met + en − toevoegen wat erbij hoort en de onderbouwing. Eén kaart per kennisobject; er zijn geen stappen of formulieren in te vullen.',
-             'Na ‘Opslaan en naar volgend kennisobject’ is de kaart leeg voor de volgende uitspraak.', ('kaart', 'annotatie', 'aanwijzen'), ''),
+             'Na ‘Opslaan’ is de kaart leeg voor de volgende uitspraak.', ('kaart', 'annotatie', 'aanwijzen'), ''),
         Term('voorstel-van-metis', 'Voorstel van Metis',
              'Wat Metis zelf aandraagt bij een kennisobject: het soort uitspraak, de zinsdelen en de inleidende zin van een opsomming. Een voorstel is altijd letterlijke brontekst en is gemarkeerd in de bron. De medewerker voegt het toe met + of wijst het af met −; negeren kan niet.',
              'Metis stelt bij een opsommingspunt de inleidende zin voor; de medewerker klikt + en de zin hoort erbij.', ('voorstel',),

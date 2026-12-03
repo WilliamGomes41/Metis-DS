@@ -540,7 +540,7 @@ import {bindRange} from '/annotations/binding.mjs';
       el('ready').hidden=confirmedReady && entry.historical_finding!=='annotation_historical_format';
       el('ready').disabled=busy || saving || !hasCore() || !complete;
     } else {
-      el('ready').textContent='Opslaan en naar volgend kennisobject';
+      el('ready').textContent='Opslaan';
       el('ready').hidden=!!object || !hasCore() && !provisional;
       el('ready').disabled=busy || !(provisional || complete);
     }

@@ -230,7 +230,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  // "−" (and a proposal's "+") share one column beside each text.
  const column=await page.evaluate(()=>[...document.querySelectorAll('#annotation-simple-rows .annotation-sign')].map(b=>Math.round(b.getBoundingClientRect().right)));
  assert.equal(new Set(column).size,1,JSON.stringify(column));
- assert.equal(await page.locator('#annotation-ready').innerText(),'Opslaan en naar volgend kennisobject');
+ assert.equal(await page.locator('#annotation-ready').innerText(),'Opslaan');
  const first=new URL(page.url()).searchParams.get('annotation');
  await page.locator('#annotation-ready').click();
  // Saved as ready, and the card is empty for the next statement: no second click, no other route.
@@ -384,7 +384,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  await page.setViewportSize({width:1440,height:1000});
  // The card no longer offers that route: a selection is the statement.
  await page.locator('#annotation-editor-inputs:enabled').waitFor();
- await page.getByRole('button',{name:'Opslaan en naar volgend kennisobject',exact:true}).click();
+ await page.getByRole('button',{name:'Opslaan',exact:true}).click();
  await page.getByRole('heading',{name:'Selecteer de uitspraak in de bron',exact:true}).waitFor();
  await tasks.selectText(page,block(support),support);
  await row('core').getByText(support,{exact:true}).waitFor();
