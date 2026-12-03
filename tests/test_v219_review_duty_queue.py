@@ -9,6 +9,7 @@ PROTOCOL.md and docs/PROTOCOL_V2_* are not edited here.
 """
 from __future__ import annotations
 from tests.semantic_fixture_support import bind_fixture_selections
+from tests.test_v215_ingest_date_version_review_lanes import _compact_review_form
 from tests.review_authority_fixture_support import materialised_row, source_fragments
 
 import re
@@ -20,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from src.retrieval.answerability_gate_v1 import evaluate_answerability
 from src.vorming.extract_html_v1 import extract as extract_html
-from src.review.four_eyes_v1 import requires_four_eyes
+from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes
 from src.vorming.admission_gate_v1 import is_inhoudelijk_candidate
 from src.integrity_kernel import sha256_bytes
 from src.review.knowledge_path_v1 import content_reviewable
@@ -401,7 +402,7 @@ def test_researchers_are_not_required_to_open_thousands_of_inhoud_cards(tmp_path
     assert {obj["object_id"] for obj in leftover}.isdisjoint({obj["object_id"] for obj in duty})
     client = _client(console, production_app=production_app)
     dashboard = client.get(f"/review?document={receipt['snapshot_id']}").text
-    html = client.get(f"/review?document={receipt['snapshot_id']}&task=individual").text
+    html = client.get(f"/review?document={receipt['snapshot_id']}&task=contextual").text
     control = client.get(f"/review?document={receipt['snapshot_id']}&task=inventory").text
     visible = _visible_text(dashboard + html + control)
     assert 'data-workboard-document=' in dashboard
@@ -437,7 +438,8 @@ def test_leftover_unclassified_stays_in_store_and_is_openable_not_duty(tmp_path:
         f"/review?document={receipt['snapshot_id']}&object={planted['object_id']}"
     ).text
     assert _text_of(planted) in _visible_text(card)
-    assert "review-card-two-column" in card
+    assert _compact_review_form(card)
+    assert card.count('class="ko-question"') == 3
     assert "batch-confirm" not in card
 
 
@@ -457,13 +459,9 @@ def test_koppen_remain_batch_confirmable_as_structure_never_advice(tmp_path: Pat
     assert koppen
     assert all(review_lane(obj) == "fast" for obj in koppen)
     html = _client(console, production_app=production_app).get(
-        f"/review?document={receipt['snapshot_id']}&task=headings"
+        f"/review?document={receipt['snapshot_id']}&task=structure"
     ).text
-    fast = _section(html, "review-section review-lane-fast")
-    assert "/review/headings/batch-confirm" in fast
-    assert "Bevestig geselecteerde koppen als structuur" in fast
-    assert "veranderen de inhoud niet" not in fast.casefold()
-    assert 'href="/help/review"' in html
+    assert "/review/headings/batch-confirm" not in html
     confirmed = console.batch_confirm_headings(
         actor_id=accounts["reviewer"]["account_id"],
         snapshot_id=receipt["snapshot_id"],
@@ -538,7 +536,8 @@ def test_slow_duty_is_recommendation_condition_exception_and_high_risk() -> None
     not_duty = {obj["object_id"] for obj in remaining_not_duty(objects, fragments=source_fragments())}
     assert "d1" in not_duty and "x1" in not_duty
     high = next(obj for obj in objects if obj["object_id"] == "hr1")
-    assert requires_four_eyes(high) is True
+    assert content_requires_four_eyes(high)
+    assert not requires_four_eyes(high)
 
 
 def test_console_inhoud_lists_only_slow_duty_cards(tmp_path: Path, *, production_app, production_console) -> None:
@@ -551,7 +550,7 @@ def test_console_inhoud_lists_only_slow_duty_cards(tmp_path: Path, *, production
     duty = slow_review_duty(objects, fragments=console.review_source_fragments(receipt["snapshot_id"]))
     leftover = remaining_unclassified(objects, fragments=source_fragments())
     client = _client(console, production_app=production_app)
-    html = client.get(f"/review?document={receipt['snapshot_id']}&task=individual").text
+    html = client.get(f"/review?document={receipt['snapshot_id']}&task=contextual").text
     slow = _section(html, "review-lane-slow")
     titles = _index_link_titles(slow)
     assert len(titles) == len(duty)
@@ -562,8 +561,8 @@ def test_console_inhoud_lists_only_slow_duty_cards(tmp_path: Path, *, production
         card = _client(console, production_app=production_app).get(
             f"/review?document={receipt['snapshot_id']}&object={obj['object_id']}"
         ).text
-        assert "review-card-two-column" in card
-        assert card.count('class="review-decision-form"') == 1
+        assert _compact_review_form(card)
+        assert card.count('class="ko-question"') == 3
         assert "batch-confirm" not in card
     visible = _visible_text(html)
     assert "Kennisvoorstellen beoordelen" in visible
@@ -680,7 +679,7 @@ def test_unclassified_never_served_only_confirmed_recommendation_mag_supported()
     assert supported["answerability"] == "supported"
 
 
-def test_four_eyes_unchanged_on_exception_and_high_risk() -> None:
+def test_four_eyes_advised_on_exception_and_high_risk() -> None:
     exception = _knowledge_obj(
         "e1",
         "exception",
@@ -698,8 +697,10 @@ def test_four_eyes_unchanged_on_exception_and_high_risk() -> None:
         "unclassified",
         "Gewone toelichtende tekst nummer 1 zonder advieszin.",
     )
-    assert requires_four_eyes(exception, confirmed_type="exception") is True
-    assert requires_four_eyes(high) is True
+    assert content_requires_four_eyes(exception, confirmed_type="exception")
+    assert not requires_four_eyes(exception, confirmed_type="exception")
+    assert content_requires_four_eyes(high)
+    assert not requires_four_eyes(high)
     assert requires_four_eyes(ordinary) is False
 
 

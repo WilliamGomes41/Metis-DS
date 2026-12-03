@@ -152,8 +152,28 @@ class _SchemaCon:
             return _Res(self.tables)
         if 'information_schema.columns' in sql:
             return _Res(self.columns)
+        if 'FROM pg_trigger t' in sql:
+            from src.workflows.workflow_postgres_migration_v1 import REQUIRED_TRIGGERS
+            return _Res([{'table_name': table, 'trigger_name': trigger} for table, trigger in REQUIRED_TRIGGERS])
         if 'pg_constraint' in sql:
-            return _Res([self.constraint_row] if self.constraint else [])
+            return _Res(([self.constraint_row] if self.constraint else []) + [
+                {'conname': 'require_human_annotation_binding', 'table_name': 'document_objects',
+                 'contype': 't', 'columns': []},
+                {'conname': 'guard_annotation_build_receipt', 'table_name': 'annotation_build_commands',
+                 'contype': 't', 'columns': []},
+                {'conname': 'require_annotation_build_receipt', 'table_name': 'processing_attempts',
+                 'contype': 't', 'columns': []},
+                {'conname': 'formation_evidence_producer', 'table_name': 'formation_evidence_roots',
+                 'contype': 'c', 'columns': ['context_id', 'header', 'annotation_seal_id']},
+                {'conname': 'guard_annotation_input_transition', 'table_name': 'annotation_versions',
+                 'contype': 't', 'columns': []},
+                {'conname': 'guard_annotation_head_transition', 'table_name': 'annotation_heads',
+                 'contype': 't', 'columns': []},
+                {'conname': 'object_revision_frontiers_pkey', 'table_name': 'object_revision_frontiers',
+                 'contype': 'p', 'columns': ['snapshot_id', 'object_id']},
+                {'conname': 'workflow_object_revision_frontier_fk', 'table_name': 'document_objects',
+                 'contype': 'f', 'columns': ['snapshot_id', 'object_id']},
+            ])
         return _Res([{'count': 0}])
 
 

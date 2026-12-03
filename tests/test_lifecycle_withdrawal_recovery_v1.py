@@ -61,7 +61,6 @@ def _client(console, username="publisher.carla"):
 def _ingest(console, accounts, title, version, prior=None):
     bind_fixture_selections(console)
     import uuid
-    import asyncio
     with TestClient(application_for(console, trusted_origin="https://testserver"),
                     base_url="https://testserver", headers={"Origin": "https://testserver"}) as client:
         response = client.post("/login", data={"username": accounts["researcher"]["username"], "password": TEST_PASSWORD},
@@ -81,13 +80,8 @@ def _ingest(console, accounts, title, version, prior=None):
         sid = parse_qs(urlparse(response.headers["location"]).query)["document"][0]
         assert console.snapshot_objects(sid) == []
         assert not console._envelope(sid).get("processing_attempts")
-        response = client.post("/source-selection/start", data={"document": sid,
-            "command_id": "start-" + uuid.uuid4().hex, "expected_revision": console.objects_revision(sid)},
-            follow_redirects=False)
-        assert response.status_code == 303, response.text
-        async def wait():
-            await asyncio.gather(*tuple(client.app.state.source_selection_workers))
-        client.portal.call(wait)
+        from tests.test_review_formation_problems import execute
+        execute(console, sid, accounts['researcher']['account_id'], 'start-' + uuid.uuid4().hex)
         assert console._envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
     receipt = {"snapshot_id": sid}
     return console._envelope(receipt["snapshot_id"])
@@ -118,7 +112,8 @@ def _complete_review_http(console, accounts, receipt):
         }, follow_redirects=False)
         assert response.status_code == 303, response.text
         requests.append((obj["object_id"], decision))
-    decide(target, "approve", confirmed_object_type="explanation")
+    decide(target, "approve", confirmed_object_type="explanation", applicable="yes",
+           complete="yes", placed_correctly="yes", evidence_not_applicable="yes")
     for obj in console.snapshot_objects(sid):
         if obj["object_id"] == target["object_id"] or passage_register_of(obj).get("status") != "selected_as_candidate":
             continue
@@ -187,7 +182,7 @@ def _assert_review_projection(console, client, snapshot_id):
     expected = {obj["object_id"] for obj in before if obj.get("object_type") != "document"}
     assert len(rows) == len(expected)
     assert {oid for oid, _ in rows} == expected
-    assert all(category in {"structure", "contextual", "batch", "second_review", "waiting", "repair", "disposition", "history"} for _, category in rows)
+    assert all(category in {"structure", "contextual", "batch", "second_review", "waiting", "repair", "disposition", "handled"} for _, category in rows)
     assert console.snapshot_objects(snapshot_id) == before
     assert console.object_review_bindings(snapshot_id) == bindings
     return sorted(rows)
@@ -212,7 +207,6 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     _assert_review_projection(console, review_client, v1["snapshot_id"])
     r1 = _publish_http(console, client, accounts, v1)
     published_v1 = deepcopy(console.snapshot_objects(v1["snapshot_id"]))
-    console.migrate_legacy_revise_to_review()
     assert console.snapshot_objects(v1["snapshot_id"]) == published_v1
     v2 = _ingest(console, accounts, "document-a", "2.0", v1["snapshot_id"])
     _assert_review_projection(console, review_client, v2["snapshot_id"])
@@ -243,6 +237,12 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     api = _api(tmp_path / "api-before", config, source)
     assert _documents(api, active) == (200, sorted({v2["document_id"], other["document_id"]}))
     assert _documents(api, revoked) == (401, [])
+    headers = {"Authorization": f"Bearer {active.credential}"}
+    target_url = f"/v1/documents/{v2['document_id']}"
+    other_url = f"/v1/documents/{other['document_id']}"
+    assert api.get(target_url, headers=headers).status_code == 200
+    kept = api.get(other_url, headers=headers).json()
+    assert kept["document_id"] == other["document_id"]
 
     payload = {**stale, "snapshot_id": v2["snapshot_id"], "expected_release_id": r2["release_id"]}
     with monkeypatch.context() as patch:
@@ -251,6 +251,11 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     assert response.status_code == 200
     assert 'data-withdrawal-result="pending"' in response.text
     assert _documents(api, active) == (200, [other["document_id"]])
+    retired = api.get(target_url, headers=headers)
+    assert retired.status_code == 404
+    assert retired.json()["detail"]["code"] == "document_not_found"
+    remaining = api.get(other_url, headers=headers).json()
+    assert remaining == {**kept, "request_id": remaining["request_id"]}
     assert client.post("/publish/withdraw", data=payload).status_code == 200
     with console.canonical_publication_store._connect() as con:
         events = con.execute("SELECT actor,details FROM audit_events WHERE entity_id=%s AND event_type='release_withdrawn'", (r2["release_id"],)).fetchall()
@@ -315,15 +320,10 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     assert restored_retention.restore(archived["audit_id"], actor_id=accounts["publisher"]["account_id"]) == archived
     researcher_client = _client(fresh, "researcher.anne")
     resumed = researcher_client.post("/tree/reprocess", data={"snapshot_id": v3["snapshot_id"]}, follow_redirects=False)
-    assert resumed.status_code == 303, resumed.text
-    assert resumed.headers["location"] == f'/source-selection?document={v3["snapshot_id"]}'
+    assert resumed.status_code == 404
     assert not fresh.snapshot_objects(v3["snapshot_id"])
-    with researcher_client:
-        from tests.test_availability_repair import drain
-        assert researcher_client.post("/source-selection/start", data={"document": v3["snapshot_id"],
-            "command_id": "recover-v3", "expected_revision": fresh.objects_revision(v3["snapshot_id"])},
-            follow_redirects=False).status_code == 303
-        drain(researcher_client, researcher_client.app)
+    from tests.test_review_formation_problems import execute
+    execute(fresh, v3["snapshot_id"], accounts["researcher"]["account_id"], 'recover-v3')
     assert fresh.snapshot_objects(v3["snapshot_id"])
     _assert_review_projection(fresh, researcher_client, v3["snapshot_id"])
     resumed_envelope = fresh._envelope(v3["snapshot_id"])

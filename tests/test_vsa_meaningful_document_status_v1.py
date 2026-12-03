@@ -7,6 +7,8 @@
 # release-control-evidence: releasebewijs
 """
 from __future__ import annotations
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from tests.semantic_fixture_support import bind_fixture_selections
 
 from pathlib import Path
@@ -17,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from src.documents.document_status_v1 import (
     DocumentStatusReadinessMixin,
-    derive_document_status,
+    derive_lifecycle_status,
 )
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
 from src.g2_source_store import G2SourceStoreError, build_g2_locator
@@ -118,6 +120,7 @@ def _complete_review(
         object_id=target["object_id"],
         decision="approve",
         confirmed_object_type="explanation",
+        assessment=affirmative_assessment(), evidence_not_applicable=True,
     )
     for obj in console.snapshot_objects(snapshot_id):
         if obj.get("object_id") == target["object_id"]:
@@ -202,26 +205,26 @@ def _assert_room_statuses(
 
 
 def test_status_precedence_is_deterministic_and_fail_closed() -> None:
-    assert derive_document_status(
-        envelope_state="published",
+    assert derive_lifecycle_status(
+        release_status="published", serving_status="active",
         readiness={"publication_ready": False},
-    ) == "published"
-    assert derive_document_status(
-        envelope_state="captured_not_published",
+    )["presentation_status"] == "published"
+    assert derive_lifecycle_status(
+        release_status="none", serving_status="inactive",
         readiness={"publication_ready": True},
-    ) == "ready_for_publication"
-    assert derive_document_status(
-        envelope_state="captured_not_published",
+    )["presentation_status"] == "ready_for_publication"
+    assert derive_lifecycle_status(
+        release_status="none", serving_status="inactive",
         readiness={"curation_ready": True, "technical_ready": False},
-    ) == "blocked"
-    assert derive_document_status(
-        envelope_state="captured_not_published",
+    )["presentation_status"] == "blocked"
+    assert derive_lifecycle_status(
+        release_status="none", serving_status="inactive",
         readiness={"curation_ready": False, "technical_ready": True},
-    ) == "in_review"
-    assert derive_document_status(
-        envelope_state="captured_not_published",
+    )["presentation_status"] == "in_review"
+    assert derive_lifecycle_status(
+        release_status="none", serving_status="inactive",
         readiness={},
-    ) == "processing"
+    )["presentation_status"] == "processing"
 
 
 def test_read_only_status_does_not_widen_publisher_authority(tmp_path: Path, *, production_console) -> None:
@@ -284,7 +287,7 @@ def test_fast_lists_stay_conservative_while_publication_checks_current_readiness
         client,
         researcher_username="researcher.anne",
         publisher_username="publisher.carla",
-        expected_label="geblokkeerd",
+        expected_label="vastgelopen",
         expected_list_label="in review",
     )
 
@@ -327,5 +330,5 @@ def test_publish_evaluates_readiness_once_per_document_and_refreshes_next_reques
     calls.clear()
     second = client.get("/publish", params={"document": receipt["snapshot_id"]})
     assert second.status_code == 200
-    assert "geblokkeerd" in second.text
+    assert "vastgelopen" in second.text
     assert calls == [receipt["snapshot_id"]]

@@ -58,7 +58,7 @@ async function run(input) {
     await context.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
-      const paths = ['/source-selection','/review','/formation-problems','/inzicht/document/passages'];
+      const paths = ['/source-selection','/review','/inzicht/document/passages'];
       if (url.origin !== origin || request.method() !== 'GET' ||
           !(paths.includes(url.pathname) || url.pathname.startsWith('/brand/'))) return route.abort();
       return route.continue();
@@ -70,7 +70,7 @@ async function run(input) {
     page.on('request', request => {
       const route = new URL(request.url()).pathname;
       const asset = route.startsWith('/brand/');
-      if (asset ? assets.length >= 8 : !['/source-selection','/review','/formation-problems','/inzicht/document/passages'].includes(route) || requests.length >= 12) return;
+      if (asset ? assets.length >= 8 : !['/source-selection','/review','/inzicht/document/passages'].includes(route) || requests.length >= 12) return;
       const row = {route:asset ? '/brand/*' : route, state:'pending', reference:null};
       (asset ? assets : requests).push(row);
       request._viewObservation = row;
@@ -103,12 +103,18 @@ async function run(input) {
     }, origin+'/inzicht/document/passages?'+query+'&format=json');
     if (exported.snapshot_id !== input.document || exported.objects_revision !== input.revision || exported.rows.length>1000) throw Error('context_changed');
     const selected = await page.locator('[data-source-document][data-selected="true"]').getAttribute('data-source-document');
-    const selectedValue = await page.locator('select[name=document]').inputValue();
+    const selectedValue = await page.locator('select#source-document').inputValue();
     step='formation_problems'; expectedState='problem_room_and_existing_actions';
     // Problem details now share the selected source page. Observe the same
     // captured page instead of repeating its potentially deep document read.
-    await page.getByRole('heading', {name:'Vormingsproblemen', exact:true}).waitFor();
-    coverage.formation_problems='first_page_read_only';
+    const card = page.locator('[data-source-document][data-selected="true"]');
+    if (await card.getAttribute('data-document-class') === 'beslisboom') {
+      await card.getByRole('heading', {name:'Vormingsproblemen', exact:true}).waitFor();
+      coverage.formation_problems='first_page_read_only';
+    } else {
+      await card.getByRole('link', {name:'Bekijk status bouwopdrachten', exact:true}).waitFor();
+      coverage.formation_problems='not_applicable';
+    }
     step='review_inventory'; expectedState='visible_inventory_with_stored_text';
     const review = await page.goto(origin+'/review?'+query+'&task=inventory');
     if (review.status() !== 200 || new URL(page.url()).pathname !== '/review') throw Error('review_unavailable');

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from src.vorming.extract_metrics_v1 import (
+from src.evaluation.extract_metrics_v1 import (
     compute_extract_metrics,
     extract_quality_claim_allowed,
     gold_supports_independent_quality_claim,
@@ -143,13 +143,13 @@ def _row(
 
 
 def _claim_checks(gold, holdout=None, lock=None):
-    from src.vorming.extract_metrics_v1 import independent_quality_claim_checks
+    from src.evaluation.extract_metrics_v1 import independent_quality_claim_checks
 
     return independent_quality_claim_checks(gold, holdout=holdout, lock=lock)
 
 
 def _overlap(train, holdout):
-    from src.vorming.extract_metrics_v1 import train_holdout_source_overlap
+    from src.evaluation.extract_metrics_v1 import train_holdout_source_overlap
 
     return train_holdout_source_overlap(train, holdout)
 
@@ -673,9 +673,13 @@ def test_extract_workload_counts_admitted_slow_rows_without_runtime_fragments(ob
     assert objects == before
 
 
-def test_extract_workload_high_risk_definition_is_counted_without_authorizing_review():
+@pytest.mark.parametrize("risk", [{"risk_level": "high"}, {"risk_fields": ["dosage"]}])
+def test_extract_workload_counts_risky_passage_once_without_requiring_two_approvals(risk):
+    from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes
     obj = _obj(TRUE_A, source_id="src-a", object_type="definition")
-    obj["risk"] = {"risk_level": "high"}
+    obj["risk"] = risk
+    assert content_requires_four_eyes(obj)
+    assert not requires_four_eyes(obj)
     gold = {
         "kind": "extract_quality", "version": "0.1", "status": "fixture_gold",
         "expected_ordinary_review_count": 2,

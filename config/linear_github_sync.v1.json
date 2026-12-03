@@ -1,0 +1,515 @@
+{
+  "version": 1,
+  "repository": "WilliamGomes41/Metis-DS",
+  "team_id": "2766ee91-9cc4-449b-92db-12ce6593d76a",
+  "bindings": [
+    {
+      "github_issue": 1258,
+      "linear_issue": "MET-182"
+    },
+    {
+      "github_issue": 1257,
+      "linear_issue": "MET-181"
+    },
+    {
+      "github_issue": 1256,
+      "linear_issue": "MET-180"
+    },
+    {
+      "github_issue": 1255,
+      "linear_issue": "MET-179"
+    },
+    {
+      "github_issue": 1254,
+      "linear_issue": "MET-178"
+    },
+    {
+      "github_issue": 1253,
+      "linear_issue": "MET-177"
+    },
+    {
+      "github_issue": 1247,
+      "linear_issue": "MET-175"
+    },
+    {
+      "github_issue": 1246,
+      "linear_issue": "MET-174"
+    },
+    {
+      "github_issue": 1245,
+      "linear_issue": "MET-173"
+    },
+    {
+      "github_issue": 1243,
+      "linear_issue": "MET-172"
+    },
+    {
+      "github_issue": 1241,
+      "linear_issue": "MET-171"
+    },
+    {
+      "github_issue": 1237,
+      "linear_issue": "MET-169"
+    },
+    {
+      "github_issue": 1233,
+      "linear_issue": "MET-167"
+    },
+    {
+      "github_issue": 1235,
+      "linear_issue": "MET-168"
+    },
+    {
+      "github_issue": 1239,
+      "linear_issue": "MET-170"
+    },
+    {
+      "github_issue": 1071,
+      "linear_issue": "MET-79"
+    },
+    {
+      "github_issue": 1133,
+      "linear_issue": "MET-132"
+    },
+    {
+      "github_issue": 1125,
+      "linear_issue": "MET-128"
+    },
+    {
+      "github_issue": 1104,
+      "linear_issue": "MET-111"
+    },
+    {
+      "github_issue": 1098,
+      "linear_issue": "MET-109"
+    },
+    {
+      "github_issue": 1096,
+      "linear_issue": "MET-108"
+    },
+    {
+      "github_issue": 1094,
+      "linear_issue": "MET-107"
+    },
+    {
+      "github_issue": 1047,
+      "linear_issue": "MET-69"
+    },
+    {
+      "github_issue": 878,
+      "linear_issue": "MET-5"
+    },
+    {
+      "github_issue": 880,
+      "linear_issue": "MET-6"
+    },
+    {
+      "github_issue": 530,
+      "linear_issue": "MET-7"
+    },
+    {
+      "github_issue": 881,
+      "linear_issue": "MET-8"
+    },
+    {
+      "github_issue": 879,
+      "linear_issue": "MET-13"
+    },
+    {
+      "github_issue": 885,
+      "linear_issue": "MET-14"
+    },
+    {
+      "github_issue": 886,
+      "linear_issue": "MET-15"
+    },
+    {
+      "github_issue": 887,
+      "linear_issue": "MET-16"
+    },
+    {
+      "github_issue": 888,
+      "linear_issue": "MET-17"
+    },
+    {
+      "github_issue": 891,
+      "linear_issue": "MET-18"
+    },
+    {
+      "github_issue": 892,
+      "linear_issue": "MET-19"
+    },
+    {
+      "github_issue": 893,
+      "linear_issue": "MET-20"
+    },
+    {
+      "github_issue": 894,
+      "linear_issue": "MET-21"
+    },
+    {
+      "github_issue": 895,
+      "linear_issue": "MET-22"
+    },
+    {
+      "github_issue": 902,
+      "linear_issue": "MET-23"
+    },
+    {
+      "github_issue": 903,
+      "linear_issue": "MET-24"
+    },
+    {
+      "github_issue": 904,
+      "linear_issue": "MET-25"
+    },
+    {
+      "github_issue": 905,
+      "linear_issue": "MET-26"
+    },
+    {
+      "github_issue": 910,
+      "linear_issue": "MET-27"
+    },
+    {
+      "github_issue": 911,
+      "linear_issue": "MET-28"
+    },
+    {
+      "github_issue": 915,
+      "linear_issue": "MET-29"
+    },
+    {
+      "github_issue": 930,
+      "linear_issue": "MET-30"
+    },
+    {
+      "github_issue": 931,
+      "linear_issue": "MET-31"
+    },
+    {
+      "github_issue": 932,
+      "linear_issue": "MET-32"
+    },
+    {
+      "github_issue": 933,
+      "linear_issue": "MET-33"
+    },
+    {
+      "github_issue": 940,
+      "linear_issue": "MET-34"
+    },
+    {
+      "github_issue": 942,
+      "linear_issue": "MET-35"
+    },
+    {
+      "github_issue": 729,
+      "linear_issue": "MET-36"
+    },
+    {
+      "github_issue": 948,
+      "linear_issue": "MET-39"
+    },
+    {
+      "github_issue": 949,
+      "linear_issue": "MET-40"
+    },
+    {
+      "github_issue": 950,
+      "linear_issue": "MET-41"
+    },
+    {
+      "github_issue": 951,
+      "linear_issue": "MET-42"
+    },
+    {
+      "github_issue": 952,
+      "linear_issue": "MET-43"
+    },
+    {
+      "github_issue": 953,
+      "linear_issue": "MET-44"
+    },
+    {
+      "github_issue": 959,
+      "linear_issue": "MET-45"
+    },
+    {
+      "github_issue": 863,
+      "linear_issue": "MET-46"
+    },
+    {
+      "github_issue": 963,
+      "linear_issue": "MET-47"
+    },
+    {
+      "github_issue": 974,
+      "linear_issue": "MET-48"
+    },
+    {
+      "github_issue": 986,
+      "linear_issue": "MET-49"
+    },
+    {
+      "github_issue": 987,
+      "linear_issue": "MET-50"
+    },
+    {
+      "github_issue": 988,
+      "linear_issue": "MET-51"
+    },
+    {
+      "github_issue": 989,
+      "linear_issue": "MET-52"
+    },
+    {
+      "github_issue": 990,
+      "linear_issue": "MET-53"
+    },
+    {
+      "github_issue": 991,
+      "linear_issue": "MET-54"
+    },
+    {
+      "github_issue": 992,
+      "linear_issue": "MET-55"
+    },
+    {
+      "github_issue": 995,
+      "linear_issue": "MET-56"
+    },
+    {
+      "github_issue": 1013,
+      "linear_issue": "MET-57"
+    },
+    {
+      "github_issue": 1014,
+      "linear_issue": "MET-58"
+    },
+    {
+      "github_issue": 1015,
+      "linear_issue": "MET-59"
+    },
+    {
+      "github_issue": 1016,
+      "linear_issue": "MET-60"
+    },
+    {
+      "github_issue": 1017,
+      "linear_issue": "MET-61"
+    },
+    {
+      "github_issue": 1043,
+      "linear_issue": "MET-67"
+    },
+    {
+      "github_issue": 1045,
+      "linear_issue": "MET-68"
+    },
+    {
+      "github_issue": 1139,
+      "linear_issue": "MET-135"
+    },
+    {
+      "github_issue": 1141,
+      "linear_issue": "MET-136"
+    },
+    {
+      "github_issue": 1145,
+      "linear_issue": "MET-138"
+    },
+    {
+      "github_issue": 1147,
+      "linear_issue": "MET-139"
+    },
+    {
+      "github_issue": 1150,
+      "linear_issue": "MET-141"
+    },
+    {
+      "github_issue": 1152,
+      "linear_issue": "MET-142"
+    },
+    {
+      "github_issue": 1154,
+      "linear_issue": "MET-143"
+    },
+    {
+      "github_issue": 1156,
+      "linear_issue": "MET-144"
+    },
+    {
+      "github_issue": 1051,
+      "linear_issue": "MET-71"
+    },
+    {
+      "github_issue": 1053,
+      "linear_issue": "MET-72"
+    },
+    {
+      "github_issue": 1055,
+      "linear_issue": "MET-73"
+    },
+    {
+      "github_issue": 1058,
+      "linear_issue": "MET-74"
+    },
+    {
+      "github_issue": 1060,
+      "linear_issue": "MET-75"
+    },
+    {
+      "github_issue": 1064,
+      "linear_issue": "MET-76"
+    },
+    {
+      "github_issue": 1066,
+      "linear_issue": "MET-77"
+    },
+    {
+      "github_issue": 1067,
+      "linear_issue": "MET-78"
+    },
+    {
+      "github_issue": 1074,
+      "linear_issue": "MET-80"
+    },
+    {
+      "github_issue": 1081,
+      "linear_issue": "MET-82"
+    },
+    {
+      "github_issue": 1083,
+      "linear_issue": "MET-83"
+    },
+    {
+      "github_issue": 1085,
+      "linear_issue": "MET-84"
+    },
+    {
+      "github_issue": 1087,
+      "linear_issue": "MET-85"
+    },
+    {
+      "github_issue": 1091,
+      "linear_issue": "MET-106"
+    },
+    {
+      "github_issue": 1107,
+      "linear_issue": "MET-113"
+    },
+    {
+      "github_issue": 1106,
+      "linear_issue": "MET-112"
+    },
+    {
+      "github_issue": 1111,
+      "linear_issue": "MET-115"
+    },
+    {
+      "github_issue": 1123,
+      "linear_issue": "MET-126"
+    },
+    {
+      "github_issue": 1130,
+      "linear_issue": "MET-131"
+    },
+    {
+      "github_issue": 1135,
+      "linear_issue": "MET-133"
+    },
+    {
+      "github_issue": 1137,
+      "linear_issue": "MET-134"
+    },
+    {
+      "github_issue": 1143,
+      "linear_issue": "MET-137"
+    },
+    {
+      "github_issue": 1159,
+      "linear_issue": "MET-145"
+    },
+    {
+      "github_issue": 1166,
+      "linear_issue": "MET-146"
+    },
+    {
+      "github_issue": 1167,
+      "linear_issue": "MET-147"
+    },
+    {
+      "github_issue": 1176,
+      "linear_issue": "MET-149"
+    },
+    {
+      "github_issue": 1191,
+      "linear_issue": "MET-150"
+    },
+    {
+      "github_issue": 1221,
+      "linear_issue": "MET-163"
+    },
+    {
+      "github_issue": 1197,
+      "linear_issue": "MET-151"
+    },
+    {
+      "github_issue": 1200,
+      "linear_issue": "MET-152"
+    },
+    {
+      "github_issue": 1202,
+      "linear_issue": "MET-153"
+    },
+    {
+      "github_issue": 1204,
+      "linear_issue": "MET-155"
+    },
+    {
+      "github_issue": 755,
+      "linear_issue": "MET-154"
+    },
+    {
+      "github_issue": 1208,
+      "linear_issue": "MET-158"
+    },
+    {
+      "github_issue": 1217,
+      "linear_issue": "MET-161"
+    },
+    {
+      "github_issue": 1207,
+      "linear_issue": "MET-157"
+    },
+    {
+      "github_issue": 1211,
+      "linear_issue": "MET-156"
+    },
+    {
+      "github_issue": 1213,
+      "linear_issue": "MET-159"
+    },
+    {
+      "github_issue": 1215,
+      "linear_issue": "MET-160"
+    },
+    {
+      "github_issue": 1227,
+      "linear_issue": "MET-164"
+    },
+    {
+      "github_issue": 1230,
+      "linear_issue": "MET-165"
+    },
+    {
+      "github_issue": 1231,
+      "linear_issue": "MET-166"
+    },
+    {
+      "github_issue": 1249,
+      "linear_issue": "MET-176"
+    }
+  ]
+}

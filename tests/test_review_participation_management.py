@@ -7,6 +7,8 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -19,6 +21,7 @@ from src.operations_console_v1 import ConsoleError
 from src.integrity_kernel import canonical_object_payload
 from src.review.review_policy_v1 import object_policy, participants, missing_reviewers
 from tests.test_decision_graph_chain import _console, _accounts, ingest, finish, command
+from tests.decision_tree_test_support import confirmed_type
 
 
 @pytest.fixture(params=['local', 'postgres'])
@@ -52,7 +55,7 @@ def passages(console,sid):
 
 def approve_all(console, accounts, sid, actor):
     for o in passages(console,sid):
-        console.approve_second_review(actor_id=actor, snapshot_id=sid, object_id=o['object_id'])
+        console.approve_second_review(actor_id=actor, snapshot_id=sid, object_id=o['object_id'], assessment=affirmative_assessment(), evidence_not_applicable=True)
     c=command(console,accounts,sid,uuid4().hex);c['actor_id']=actor
     console.confirm_decision_graph(**c)
 
@@ -91,7 +94,7 @@ def test_archive_required_then_replace_keeps_primary_and_demands_new_person(setu
     assert 'archived_required_review_unfilled' in result['blockers']
     assert all(secondary in missing_reviewers(o,console.object_review_bindings(sid)) for o in passages(console,sid))
     with pytest.raises(ConsoleError,match='reviewer_not_named'):
-        console.approve_second_review(actor_id=secondary,snapshot_id=sid,object_id=passages(console,sid)[0]['object_id'])
+        console.approve_second_review(actor_id=secondary,snapshot_id=sid,object_id=passages(console,sid)[0]['object_id'], assessment=affirmative_assessment(), evidence_not_applicable=True)
     with pytest.raises(ConsoleError,match='independent_replacement_required'):
         change(console,accounts,sid,'replace',secondary,replacement_id=primary)
     replacement=person(console)
@@ -139,7 +142,7 @@ def test_http_all_mine_theme_readonly_and_escalation(tmp_path, *, production_app
         assert console._envelope(sid)['title'] not in client.get('/review?work=all&theme=nonexistent').text
         before=deepcopy(console._envelope(sid));bindings=deepcopy(console.object_review_bindings(sid))
         assert client.get('/review/trajectory',params={'document':sid}).status_code==200
-        assert client.get('/review',params={'document':sid,'task':'individual'}).status_code==200
+        assert client.get('/review',params={'document':sid,'task':'contextual'}).status_code==200
         assert console._envelope(sid)==before and console.object_review_bindings(sid)==bindings
         denied=client.post('/review/participants',data={'document':sid,'action':'add_optional','reviewer_id':accounts['reviewer']['account_id'],'reason':'self','command_id':'bad','expected_revision':console.objects_revision(sid)})
         assert denied.status_code>=400
@@ -157,7 +160,7 @@ def test_primary_replacement_and_readd_do_not_resurrect_evidence(setup):
     change(console,accounts,sid,'replace',primary,replacement_id=new,actor_id=new)
     assert all(new in missing_reviewers(o,console.object_review_bindings(sid)) for o in passages(console,sid))
     for o in passages(console,sid):
-        console.review_object(actor_id=new,snapshot_id=sid,object_id=o['object_id'],decision='approve',confirmed_object_type='node')
+        console.review_object(actor_id=new,snapshot_id=sid,object_id=o['object_id'],decision='approve',**confirmed_type(o), assessment=affirmative_assessment(), evidence_not_applicable=True)
     c=command(console,accounts,sid,'primary-confirm');c['actor_id']=new
     console.confirm_decision_graph(**c)
     change(console,accounts,sid,'add_required',primary)
@@ -204,7 +207,6 @@ def test_native_participation_publication_race_and_rollback(tmp_path, monkeypatc
 
 def test_native_concurrent_roster_changes_and_late_extraction(tmp_path, monkeypatch, *, complete_postgres):
     from tests.decision_graph_native_support import native_state
-    from threading import Event
     state,_,_=native_state(tmp_path, config=complete_postgres);console=state('setup');accounts=_accounts(console)
     sid=ingest(console,accounts)['snapshot_id'];extra=person(console)
     workers=[state('one'),state('two')];barrier=Barrier(2);rev=console.objects_revision(sid)
@@ -215,24 +217,22 @@ def test_native_concurrent_roster_changes_and_late_extraction(tmp_path, monkeypa
     with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(race,range(2)))
     assert sum(isinstance(r,dict) for r in results)==1
     assert results.count('snapshot_object_write_conflict')==1
-    worker=state('extract');editor=state('edit');started=Event();proceed=Event();original=worker._fragments_and_spec
-    def delayed(*args,**kwargs):
-        started.set();assert proceed.wait(timeout=5);return original(*args,**kwargs)
-    monkeypatch.setattr(worker,'_fragments_and_spec',delayed)
+    # A formed tree is never re-extracted: its source changes only through the annotation.
+    worker=state('extract');editor=state('edit')
     target=next(i for i in [extra,accounts['reviewer']['account_id']] if i not in editor._envelope(sid)['named_reviewers'])
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        future=pool.submit(worker.reextract_unpublished,actor_id=accounts['researcher']['account_id'],snapshot_id=sid)
-        assert started.wait(timeout=5)
-        try:change(editor,accounts,sid,'add_required',target)
-        finally:proceed.set()
-        with pytest.raises(ConsoleError,match='snapshot_object_write_conflict'):future.result(timeout=10)
+    before=deepcopy(worker.snapshot_objects(sid))
+    with pytest.raises(ConsoleError,match='decision_tree_annotation_required'):
+        worker.reextract_unpublished(actor_id=accounts['researcher']['account_id'],snapshot_id=sid)
+    assert worker.snapshot_objects(sid)==before
+    change(editor,accounts,sid,'add_required',target)
     assert target in state('after')._envelope(sid)['named_reviewers']
 
 
 def test_legacy_requires_explicit_publisher_and_preserves_exact_old_approvals(tmp_path, *, production_console):
-    from tests.test_v225_beslisboom_path import _ingest_boom
+    # Only a source without an explicit review policy is legacy; a decision tree always has one.
+    from tests.test_v225_beslisboom_path import _ingest_richtlijn
     console=_console(tmp_path, production_console=production_console);accounts=_accounts(console)
-    sid=_ingest_boom(console,accounts)['snapshot_id']
+    sid=_ingest_richtlijn(console,accounts)['snapshot_id']
     extra=person(console)
     before=[canonical_object_payload(o) for o in passages(console,sid)]
     named=console._envelope(sid)['named_reviewers']
@@ -246,11 +246,16 @@ def test_legacy_requires_explicit_publisher_and_preserves_exact_old_approvals(tm
 
 def test_managed_route_correction_invalidates_evidence(setup):
     from tests.test_decision_graph_chain import complete_graph
+    from tests.decision_tree_test_support import correct_by_annotation
     state,accounts,sid,_=setup;console=state()
     change(console,accounts,sid,'add_optional',accounts['reviewer']['account_id'])
     graph=complete_graph(console,sid);graph['nodes'][0]['mode']='unresolved'
-    console.update_decision_graph(**command(console,accounts,sid,'changed-route',graph=graph))
-    assert console._envelope(sid)['decision_graph_reviews']==[]
+    with pytest.raises(ConsoleError,match='decision_graph_annotation_correction_required'):
+        console.update_decision_graph(**command(console,accounts,sid,'changed-route',graph=graph))
+    def reopen_route(entries):
+        entries['connections']=[]
+    correct_by_annotation(console,accounts['researcher']['account_id'],sid,reopen_route)
+    assert not console._envelope(sid).get('decision_graph_reviews')
     result = console.consider_publish(actor_id=accounts['publisher']['account_id'],snapshot_id=sid)
     assert any(b.startswith('decision_graph_') for b in result['blockers'])
 

@@ -344,13 +344,27 @@ def test_ci_runs_release_control_after_repository_preflight() -> None:
     assert workflow.index("repository_preflight") < workflow.index("release_control_preflight")
 
 
-def test_ci_retains_required_matrix_and_full_verification() -> None:
-    """Scheduling/cache optimizations must preserve both required test checks."""
+def test_ci_retains_full_production_verification_and_python_312_compatibility() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     import yaml
     jobs = yaml.safe_load(workflow)['jobs']
-    for name in ('preflight', 'suite', 'test'):
-        assert jobs[name]['strategy']['matrix']['python-version'] == ['3.12', '3.13']
+    expected_versions = {
+        'preflight': '3.13',
+        'suite': '3.13',
+        'browser': '3.13',
+        'test': '3.13',
+        'characterization-evidence': '3.12',
+    }
+    for name, version in expected_versions.items():
+        setup = next(s for s in jobs[name]['steps'] if s.get('uses', '').startswith('actions/setup-python@'))
+        assert setup['with']['python-version'] == version, name
+    compatibility = next(s for s in jobs['characterization-evidence']['steps']
+                         if 'char-python312-compatibility.xml' in s.get('run', ''))
+    assert 'if' not in compatibility and 'continue-on-error' not in compatibility
+    assert 'bash scripts/test_postgres.sh' in compatibility['run']
+    assert 'pytest -q tests/test_docling_contract_v1.py tests/test_product_api_contract_guard_v1.py' in compatibility['run']
+    assert "assert list(root.iter('testcase'))" in compatibility['run']
+    assert "assert not list(root.iter('skipped'))" in compatibility['run']
     preflight = '\n'.join(s.get('run', '') for s in jobs['preflight']['steps'])
     for command in (
         "python scripts/repository_preflight.py",
@@ -403,7 +417,16 @@ def test_ci_reuses_full_suite_for_native_proof_artifacts() -> None:
     import re
     workflow = (ROOT / ".github/workflows/ci.yml").read_text().split("\n  test:\n", 1)[1]
     proof_commands = re.findall(r"export_test_evidence.py ([^\n]+)", workflow)
-    assert len(proof_commands) == 7
+    outputs = [command.split("--output ", 1)[1].split()[0] for command in proof_commands]
+    assert len(set(outputs)) == len(outputs)
+    assert set(outputs) == {
+        "output/pg-without-mirrors.xml", "output/reprocessing-708.xml", "output/blockage-diagnostics.xml",
+        "output/refusal-postgres.xml", "output/a10-native.xml", "output/a08-native.xml",
+        "output/processing-trace.xml", "output/publication-references.xml",
+    }
+    reference_command = proof_commands[outputs.index("output/publication-references.xml")]
+    assert reference_command.endswith(" tests/test_publication_references_v1.py")
+    assert "python scripts/check_publication_reference_evidence.py output/publication-references.xml" in workflow
     for command in proof_commands:
         assert "--source output/d6a-after.xml" in command
     # A timing-gate failure still leaves executed JUnit evidence. Every native
@@ -453,7 +476,7 @@ def test_room_packages_keep_flat_src_category_rules() -> None:
         "src/ingest/ingest_limits_v1.py": "beschikbaarheid",
         "src/vorming/admission_gate_v1.py": "kwaliteit",
         "src/settings/quality_metrics_v1.py": "metrics",
-        "src/vorming/extract_metrics_v1.py": "metrics",
+        "src/evaluation/extract_metrics_v1.py": "metrics",
     }
     for path, category in cases.items():
         item = preflight.classify_paths([path])[category]

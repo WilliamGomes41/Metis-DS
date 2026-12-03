@@ -13,12 +13,12 @@ import time
 import logging
 from html import escape
 from typing import Any, Callable
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import urlencode
 
 from src.vorming.source_selection_ui_v1 import _source_pages_html
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 TABS = (("systeem", "Systeem"), ("kwaliteit", "Kwaliteit & werkproces"),
         ("documenten", "Documenten"), ("controles", "Controles"))
@@ -85,7 +85,11 @@ _DIAGNOSIS_STYLE = """<style>
 .diagnosis-card { border:1px solid var(--line); border-radius:8px; padding:12px 16px; min-width:0; }
 .diagnosis-summary { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; }
 .diagnosis-summary dd { margin:0; }
+.diagnosis-attempt-evidence dt { font-weight:600; }
+.diagnosis-attempt-evidence dd { margin:0 0 10px; }
+.document-diagnosis #bewijs { scroll-margin-top:6rem; }
 @media (max-width:640px) {
+  .document-diagnosis #bewijs { scroll-margin-top:18rem; }
   .diagnosis-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
   .diagnosis-table, .diagnosis-table tbody, .diagnosis-table tr, .diagnosis-table th, .diagnosis-table td { display:block; width:auto; }
   .diagnosis-table tr { border-bottom:1px solid var(--line); padding:8px 0; }
@@ -221,7 +225,6 @@ def _diagnosis_steps_html(processing: dict, blocking_code: str, progress: dict, 
 
 def _diagnosis_actions_html(diagnostics: dict | None, document: str, objects: list[dict]) -> str:
     from src.vorming.processing_diagnostics_v1 import processing_diagnostic_rows
-    from src.vorming.source_accountability_v1 import is_source_record
 
     families = _diagnosis_families(diagnostics)
     if not families:
@@ -231,9 +234,7 @@ def _diagnosis_actions_html(diagnostics: dict | None, document: str, objects: li
     actual = {str(obj['object_id']): obj for obj in objects if obj.get('object_id')}
     links = {family: [] for family, _ in families}
     for row in processing_diagnostic_rows(actual.values()):
-        obj = actual[row['object_id']]
-        owner = '/source-selection?' + urlencode(dict(document=document, object=row['object_id'],
-            task='disposition' if is_source_record(obj) else 'repair'))
+        owner = '/review?' + urlencode(dict(document=document, object=row['object_id'], task='inventory'))
         link = f'<li><a href="{escape(owner, quote=True)}">{escape(row["candidate_text"] or "Passage bekijken")}</a></li>'
         for family in row['families'] or ['unclassified']:
             links[family].append(link)
@@ -242,7 +243,7 @@ def _diagnosis_actions_html(diagnostics: dict | None, document: str, objects: li
         f'<td data-label="Actie">{escape(_DIAGNOSIS_FAMILY_COPY.get(family, (family,))[0])}</td>'
         f'<td data-label="Passages" class="num">{int(values["candidate_count"])}</td>'
         f'<td data-label="Punten" class="num">{int(values["issue_occurrence_count"])}</td>'
-        '<td>' + ('<details><summary>Passages openen in Vorming</summary><ul>'
+        '<td>' + ('<details><summary>Passages bekijken in Review</summary><ul>'
                   + ''.join(links[family]) + '</ul></details>' if links[family]
                   else 'Geen herleidbare passage; onderzoek het diagnosebewijs.') + '</td></tr>'
         for index, (family, values) in enumerate(families, start=1))
@@ -292,6 +293,71 @@ def _diagnosis_coverage_html(objects: list[dict]) -> str:
     return ('<details><summary>Controleoverzicht per kop</summary>'
             '<table class="diagnosis-coverage diagnosis-table"><caption>Status van de passages per kop van de bron</caption>'
             f'<thead><tr><th scope="col">Kop</th>{head}</tr></thead><tbody>{body}</tbody></table></details>')
+
+def _attempt_evidence_html(envelope: dict, document: str, *, attempt: str | None,
+                           origin_request: str | None) -> tuple[str, str]:
+    from src.vorming.processing_trace_v1 import MAX_ATTEMPTS, attempt_id, select_processing_attempt, timestamp
+
+    selection = select_processing_attempt(envelope, attempt=attempt, origin_request=origin_request)
+    selected = selection.get("attempt") or {}
+    selected_id = selected.get("attempt_id")
+    options = []
+    for row in reversed((envelope.get("processing_attempts") or [])[-MAX_ATTEMPTS:]):
+        value = attempt_id(row.get("attempt_id")) if isinstance(row, dict) else None
+        if value is None:
+            continue
+        started = timestamp(row.get("started_at")) or "Tijd niet vastgelegd"
+        selected_attr = " selected" if value == selected_id else ""
+        options.append(f'<option value="{value}"{selected_attr}>{escape(started)} · {value[-8:]}</option>')
+    hidden = f'<input type="hidden" name="document" value="{escape(document, quote=True)}">'
+    controls = ""
+    if options:
+        placeholder = '<option value="" disabled selected>Kies een poging</option>' if not selected_id else ""
+        controls = f'''<form method="get" action="/inzicht/document#bewijs">{hidden}
+          <label>Verwerkingspoging <select name="attempt" required>{placeholder}{"".join(options)}</select></label>
+          <button type="submit" class="btn-secondary">Bekijk poging</button></form>
+          <details><summary>Zoeken op verzoek-ID</summary>
+            <form method="get" action="/inzicht/document#bewijs">{hidden}
+              <label>Oorspronkelijk verzoek-ID <input name="origin_request" type="text" required
+                minlength="32" maxlength="32" pattern="[0-9a-f]{{32}}"></label>
+              <button type="submit" class="btn-secondary">Zoek poging</button></form>
+          </details>'''
+    if selected:
+        rows = (
+            ("Poging-ID", selected_id),
+            ("Oorspronkelijk verzoek-ID", selected.get("origin_request_id")),
+            ("Verwachte bronrevisie (SHA-256)", selected.get("expected_revision_sha256")),
+            ("Gereserveerd contract (SHA-256)", selected.get("reserved_contract_sha256")),
+            ("Gebruikt contract (SHA-256)", selected.get("executed_contract_sha256")),
+        )
+        details = "".join(
+            f'<dt>{escape(label)}</dt><dd>{f"<code>{escape(value)}</code>" if value else "Niet vastgelegd"}</dd>'
+            for label, value in rows)
+        contract = selected.get("executed_contract_version")
+        version = (f'<details><summary>Volledige versie van het gebruikte contract</summary>'
+                   f'<p><code>{escape(contract)}</code></p></details>' if contract else "")
+        evidence = f'<dl class="diagnosis-attempt-evidence">{details}</dl>{version}'
+    else:
+        reason = {
+            "empty": "Er is geen verwerkingspoging vastgelegd.",
+            "invalid_selector": "Kies een poging of vul één geldig oorspronkelijk verzoek-ID in.",
+            "ambiguous": "Meer dan één poging komt overeen. Kies de poging uit de lijst.",
+            "history_truncated": "De beschikbare poginghistorie is begrensd. Deze selectie kan niet worden vastgesteld.",
+            "not_found": "Voor dit document is geen poging gevonden met deze selectie.",
+        }[selection["status"]]
+        evidence = f'<p role="status">{escape(reason)}</p>'
+    params = {"document": document}
+    if selected_id:
+        params["attempt"] = selected_id
+    elif attempt is not None or origin_request is not None:
+        # Do not place unvalidated selector input in page links.
+        from src.section_incident_v1 import identifier
+        if attempt_id(attempt):
+            params["attempt"] = attempt
+        if identifier(origin_request):
+            params["origin_request"] = origin_request
+    return f'<div class="diagnosis-card"><h3>Bewijs per verwerkingspoging</h3>{controls}{evidence}</div>', urlencode(params)
+
 
 def _authorized_documents(state, account, documents) -> list[dict[str, Any]]:
     """Processing scope plus publishers' existing publication document list."""
@@ -494,8 +560,9 @@ def quality_projection(view: dict[str, Any]) -> dict[str, Any]:
                       "direct_rate": {route: (row or {}).get("direct_rate") for route, row in routes.items()}})
     return {
         "calculation_id": view["record"]["calculation_id"], "as_of": report["as_of"],
+        "calculated_at": view["record"]["completed_at"],
         "definition_version": report["definition_version"], "filters": report["filters"],
-        "cohort_size": report["cohort_size"], "open_passages": report["open_passages"],
+        "cohort_size": report["cohort_size"], "open_passages": report.get("open_passages"),
         "oldest_unfinished_source_days": report.get("oldest_unfinished_source_days"),
         "publication": report["publication_duration_seconds"], "burden": report["burden"],
         "routes": report["routes"], "changed_fields": dict(changed),
@@ -528,7 +595,8 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
         return HTMLResponse(html, headers=_HEADERS)
 
     @app.get("/inzicht/document", response_class=HTMLResponse)
-    def document_diagnosis(request: Request, document: str = "") -> HTMLResponse:
+    def document_diagnosis(request: Request, document: str = "", attempt: str | None = None,
+                           origin_request: str | None = None) -> HTMLResponse:
         from src.review.domain_dimensions_v1 import processing_issue_objects
         from src.operations_console_app import ERROR_COPY
         from src.vorming.processing_diagnostics_v1 import processing_diagnostics
@@ -550,6 +618,8 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
         else:
             state._require_role(account["account_id"], "publisher", current=True)
             processing = {}
+        if processing_access:
+            envelope=state._processing_history_envelope(document)
         query = escape(urlencode({"document": document}), quote=True)
         code = ("source_formation_incomplete" if processing.get("formation_incomplete")
                 else processing.get("error_code") or processing.get("reason_code") or "")
@@ -559,9 +629,10 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
                          and not processing.get("formation_incomplete") and not processing.get("error_code") else code)
         processing_blocked = bool(blocking_code) or processing.get("state") in _DIAGNOSIS_UNFINISHED_STATES
         controls = ""
-        if processing.get("resume_allowed") or processing.get("retry_allowed"):
+        tree = envelope["class"] == "beslisboom"
+        if tree and (processing.get("resume_allowed") or processing.get("retry_allowed")):
             controls += f'<p><a class="btn-primary" href="/source-selection?{query}">Naar Vorming voor Starten of Hervatten</a></p>'
-        if processing_access and processing_blocked and processing.get("reason_code") == "processing_attempt_limit_reached":
+        if tree and processing_access and processing_blocked and processing.get("reason_code") == "processing_attempt_limit_reached":
             controls += f'<p><a href="/source-selection?{query}#processing-recovery">Herstelvoorwaarden bekijken in Vorming</a></p>'
         progress = processing.get("formation_progress") or {}
         attempts = (envelope.get("processing_attempts") or []) if processing_access else []
@@ -571,11 +642,15 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
         pages_html += _source_pages_html(envelope, diagnostic, document) if processing_access else ""
         passages = '<p>Passagediagnostiek en passage-exports zijn beschikbaar voor de aangewezen reviewer.</p>'
         passage_exports = ""
-        source_exports = (f'<li><a href="/inzicht/document/verwerkingsspoor?{query}">Verwerkingsspoor (JSON)</a></li>'
+        attempt_card, attempt_query = (_attempt_evidence_html(envelope, document, attempt=attempt,
+                                                               origin_request=origin_request)
+                                       if processing_access else ("", ""))
+        source_exports = (f'<li><a href="/inzicht/document/verwerkingsspoor?{escape(attempt_query, quote=True)}">'
+                          f'Verwerkingsspoor (JSON)</a></li>'
+                          f'<li><a href="/inzicht/document/blokkade?{query}">Blokkade en bewijs per verwerkingspoging onderzoeken</a></li>'
                           if processing_access else "")
         publication_export = (f'<li><a href="/inzicht/document/publicatiebewijs?{query}">Publicatiebewijs (JSON)</a></li>'
                               if "publisher" in roles else "")
-        repair = f'/source-selection?{query}&amp;task=repair'
         diagnostics = None
         admission_blocked = False
         if processing_access:
@@ -592,8 +667,7 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
             passages = (_diagnosis_findings_html(diagnostics) + _diagnosis_coverage_html(objects)
                 + f'<details><summary>Reviewinteracties</summary><p>{int(burden["review_interactions"])} gemeten menselijke interacties voor '
                   f'{int(burden["object_decisions"])} objectbesluiten. Historische besluiten zonder meting: '
-                  f'{int(burden["legacy_unmeasured_decisions"])}.</p></details>'
-                + f'<p><a class="btn-secondary" href="{repair}">Passages corrigeren in Vorming</a></p>')
+                  f'{int(burden["legacy_unmeasured_decisions"])}.</p></details>')
             passage_exports = f'''<li>Bronpassages: <a href="/inzicht/document/passages?{query}&amp;format=csv">CSV</a> ·
               <a href="/inzicht/document/passages?{query}&amp;format=json">JSON</a></li>
               <li><a href="/inzicht/document/diagnostiek?{query}">Diagnostiek (JSON)</a></li>
@@ -611,12 +685,14 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
                           ("Controlepunten", int(diagnostics["issue_occurrence_count"]))]
             facts.append(("Opgeslagen pogingen", len(attempts)))
             facts_html = "".join(f"<div><dt>{escape(name)}</dt><dd>{escape(str(value))}</dd></div>" for name, value in facts)
-            review_button = (f'<p class="diagnosis-buttons"><a class="btn-primary" href="{repair}">Passages corrigeren in Vorming</a>'
+            review_button = ('<p class="diagnosis-buttons">'
                              '<a class="btn-secondary" href="#acties">Bekijk wat er moet gebeuren</a></p>' if reviewer else "")
             attempt_rows = "".join(
                 f'<dt>{escape(name)}</dt><dd><code>{escape(str(diagnostic[key]))}</code></dd>'
                 for key, name in (("outcome", "Uitkomst laatste poging"), ("reason_code", "Reden laatste poging"),
                                   ("recovery_advice", "Advies laatste poging")) if diagnostic.get(key))
+            retry_not_before = str(processing.get("retry_not_before") or "niet van toepassing")
+            retry_row = f"<dt>Nieuwe poging vanaf</dt><dd>{escape(retry_not_before)}</dd>"
             verdict = f'''<div class="diagnosis-verdict"{' data-state="blocked"' if label == "Niet publiceerbaar" else ""} role="status">
               <p class="diagnosis-label">{_diagnosis_icon(label)} {escape(label)}</p>
               <p class="lead">{escape(ERROR_COPY.get(blocking_code, "Controleer de actuele verwerking."))}</p>
@@ -624,7 +700,7 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
               <dl class="diagnosis-facts">{facts_html}</dl>{review_button}
               <details><summary>Technische details</summary><dl class="diagnosis-summary">
                 <dt>Status</dt><dd><code>{escape(str(processing.get("state") or "niet vastgelegd"))}</code></dd>
-                <dt>Code</dt><dd><code>{escape(str(code))}</code></dd>{attempt_rows}</dl></details></div>'''
+                <dt>Code</dt><dd><code>{escape(str(code))}</code></dd>{attempt_rows}{retry_row}</dl></details></div>'''
             processing_html = (f'''<section id="verwerking" aria-labelledby="oordeel"><h2 id="oordeel">Oordeel</h2>{verdict}</section>
           {_diagnosis_steps_html(processing, blocking_code, progress, diagnostics, diagnostic, admission_blocked=admission_blocked)}
           <section id="acties"><h2>Wat er nu moet gebeuren</h2>
@@ -633,12 +709,6 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
             processing_html = ('<section id="verwerking" aria-labelledby="oordeel"><h2 id="oordeel">Oordeel</h2>'
                                '<div class="diagnosis-verdict" role="status"><p class="diagnosis-label">Geen verwerkingsinzage</p>'
                                '<p>Verwerkingsdiagnostiek is beschikbaar voor onderzoekers en aangewezen reviewers.</p></div></section>')
-        attempt_card = (f'''<div class="diagnosis-card"><h3>Laatste verwerkingspoging</h3><dl class="diagnosis-summary">
-              <dt>Opgeslagen pogingen</dt><dd>{len(attempts)}</dd>
-              <dt>Bronversie</dt><dd>{escape(str(envelope.get("version") or ""))}</dd>
-              <dt>Nieuwe poging vanaf</dt><dd>{escape(str(processing.get("retry_not_before") or "niet van toepassing"))}</dd></dl>
-              <p><a href="/inzicht/document/blokkade?{query}">Blokkade en bewijs per verwerkingspoging onderzoeken</a></p></div>'''
-                        if processing_access else "")
         from src.settings.view_check import panel as view_check_panel
         view_checks = view_check_panel(app, state, account, document, request.query_params.get('attempt', ''))
         body = f'''{nav(account, "settings")}{_DIAGNOSIS_STYLE}<section class="room document-diagnosis">
@@ -656,13 +726,11 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
             {source_exports}{publication_export}{passage_exports}</ul></div></div></section></section>'''
         return HTMLResponse(render_page(body, title="Documentdiagnose — Inzicht — Metis"), headers=_HEADERS)
 
-    @app.get("/telemetry")
-    def telemetry_alias(request: Request) -> RedirectResponse:
-        require_account(request)
-        return RedirectResponse("/inzicht?tab=systeem", status_code=303)
-
     @app.get("/inzicht/api/quality")
     def insight_quality(request: Request) -> JSONResponse:
+        requested = request.query_params.get("report")
+        if not requested and request.query_params.get("analysis") != "review":
+            return app.state.insight_workprocess_api(request)
         account = require_account(request)
         store = getattr(app.state, "quality_store", None) or quality_store(state)
         try:
@@ -670,7 +738,18 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
             view = quality_view(state, store, account, filters, request.query_params.get("report"))
         except QualityViewError as exc:
             return JSONResponse({"error": exc.reason}, status_code=exc.status, headers=_HEADERS)
-        return JSONResponse(quality_projection(view), headers=_HEADERS)
+        result = quality_projection(view)
+        if 'open_passages' not in view['report']:
+            # Historical reports retain their original definition, including their passage count.
+            result.pop('open_passages')
+            result.pop('oldest_unfinished_source_days')
+            result['definitions'] = {key: value for key, value in result['definitions'].items() if key != 'open'}
+            for doc in result['documents']:
+                doc.pop('open_passages', None)
+                doc.pop('source_age_days', None)
+            for previous in result['trend']:
+                previous.pop('open_passages', None)
+        return JSONResponse(result, headers=_HEADERS)
 
     @app.get("/inzicht/api/documents")
     def insight_documents(request: Request) -> JSONResponse:
@@ -683,48 +762,3 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
         page = documents_projection(state, account, query=(params.get("q") or "")[:120],
                                     state_filter=params.get("state") or "", offset=offset, limit=limit)
         return JSONResponse(page, headers=_HEADERS)
-
-
-def install_insight_legacy_routes(app: FastAPI, require_account: Callable[[Request], dict]) -> None:
-    """Old GET addresses navigate to the same authorized owner, preserving context."""
-    destinations = {
-        "/settings/technical/processing": "/inzicht/document",
-        "/source-selection/processing-trace": "/inzicht/document/verwerkingsspoor",
-        "/source-selection/publication-evidence": "/inzicht/document/publicatiebewijs",
-        "/source-selection/blockage": "/inzicht/document/blokkade",
-        "/review/passages-export": "/inzicht/document/passages",
-        "/review/processing-evidence-export": "/inzicht/document/verwerkingsbewijs",
-        "/review/processing-diagnostics": "/inzicht/document/diagnostiek",
-        "/review/processing-diagnostics-detail": "/inzicht/document/detaildiagnostiek",
-        "/review/processing-diagnostic-replay": "/inzicht/document/poging",
-        "/settings/quality": "/inzicht?tab=kwaliteit&view=table",
-        "/settings/quality/compare": "/inzicht/routevergelijking",
-    }
-
-    def redirect_to(target: str):
-        def legacy(request: Request) -> RedirectResponse:
-            require_account(request)
-            destination = urlsplit(target)
-            fixed = parse_qsl(destination.query)
-            reserved = {key for key, _ in fixed}
-            context = [(key, value) for key, value in request.query_params.multi_items() if key not in reserved]
-            query = urlencode(fixed + context)
-            return RedirectResponse(destination.path + ("?" + query if query else ""), status_code=303, headers=_HEADERS)
-        return legacy
-
-    for old, target in destinations.items():
-        app.add_api_route(old, redirect_to(target), methods=["GET"], include_in_schema=False)
-
-    @app.get("/settings/technical/exports", include_in_schema=False)
-    def legacy_exports(request: Request) -> RedirectResponse:
-        require_account(request)
-        query = request.url.query
-        if request.query_params.get("document"):
-            return RedirectResponse("/inzicht/document?" + query + "#bewijs", status_code=303, headers=_HEADERS)
-        return redirect_to("/inzicht?tab=documenten")(request)
-
-    @app.get("/settings/quality/compare/{comparison_id}", include_in_schema=False)
-    def legacy_comparison(request: Request, comparison_id: str) -> RedirectResponse:
-        from urllib.parse import quote
-        target = "/inzicht/routevergelijking/" + quote(comparison_id, safe="")
-        return redirect_to(target)(request)

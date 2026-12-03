@@ -38,7 +38,7 @@ def _read(path: Path) -> str:
 
 
 def _lock_section() -> str:
-    roadmap = _read(ROOT / "ROADMAP.md")
+    roadmap = _read(ROOT / "docs/history/protocol-v2/ROADMAP_PRE_V3_2026-09-10.md")
     start = roadmap.index(LOCK_HEADING)
     rest = roadmap[start:]
     next_lock = rest.find("\n## ", 1)
@@ -46,7 +46,7 @@ def _lock_section() -> str:
 
 
 def test_roadmap_records_duty_first_home_owner_lock() -> None:
-    roadmap = _read(ROOT / "ROADMAP.md")
+    roadmap = _read(ROOT / "docs/history/protocol-v2/ROADMAP_PRE_V3_2026-09-10.md")
     changelog = _read(ROOT / "CHANGELOG.md")
     assert LOCK_HEADING in roadmap
     assert "William Gomes" in _lock_section()
@@ -66,7 +66,7 @@ def test_roadmap_records_duty_first_home_owner_lock() -> None:
 
 def test_roadmap_supersedes_sketch_b_as_locked_home() -> None:
     section = _lock_section()
-    roadmap = _read(ROOT / "ROADMAP.md")
+    roadmap = _read(ROOT / "docs/history/protocol-v2/ROADMAP_PRE_V3_2026-09-10.md")
     changelog = _read(ROOT / "CHANGELOG.md")
     live = roadmap[roadmap.index("Wat nu de code stuurt:") : roadmap.index("### Historische supersessie-index")]
     assert "SUPERSEDES sketch B" in section or "superseded" in section.lower()
@@ -110,7 +110,7 @@ def test_roadmap_locks_duty_first_home_copy_and_cards() -> None:
 
 def test_roadmap_locks_post_auth_home_and_documenten_unchanged() -> None:
     section = _lock_section()
-    roadmap = _read(ROOT / "ROADMAP.md")
+    roadmap = _read(ROOT / "docs/history/protocol-v2/ROADMAP_PRE_V3_2026-09-10.md")
     changelog = _read(ROOT / "CHANGELOG.md")
     live = roadmap[roadmap.index("Wat nu de code stuurt:") : roadmap.index("### Historische supersessie-index")]
     assert "Post-auth" in section or "post-auth" in section.lower()
@@ -145,8 +145,6 @@ def test_duty_first_does_not_rewrite_protocol_and_is_in_console() -> None:
     assert not (ROOT / "docs" / "PROTOCOL_V2_33_DUTY_FIRST_HOME_DELTA.md").exists()
     assert not (ROOT / "docs" / "PROTOCOL_V2_32_DUTY_FIRST_HOME_DELTA.md").exists()
     src = _read(ROOT / "src" / "operations_console_app.py")
-    assert "Mijn werk" in src
-    assert "Kies de volgende stap in het proces." in src
-    assert "home-tile" in src
-    assert 'href="/publish"' in src
+    assert "home-tile" not in src
+    assert "Kies de volgende stap in het proces." not in src
     assert not (ROOT / "HANDOFF.md").exists()

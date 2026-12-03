@@ -8,7 +8,10 @@
 # release-control-evidence: releasebewijs
 """
 from __future__ import annotations
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from tests.semantic_fixture_support import bind_fixture_selections
+from tests.test_v215_ingest_date_version_review_lanes import _compact_review_form
 
 from copy import deepcopy
 from pathlib import Path
@@ -181,12 +184,14 @@ def _approve(
     snapshot_id: str,
     object_id: str,
     choices: list[str],
+    *, evidence_not_applicable: bool = False,
 ) -> list[dict]:
     return console.review_object(
         actor_id=accounts["reviewer"]["account_id"],
         snapshot_id=snapshot_id,
         object_id=object_id,
         decision="approve",
+        assessment=affirmative_assessment(), evidence_not_applicable=evidence_not_applicable,
         confirmed_object_type="recommendation",
         relation_choices=choices,
         relation_review_ack=True,
@@ -210,6 +215,7 @@ def test_confirmation_rebinds_relation_ids_to_new_source_version_atomically(tmp_
         snapshot_id,
         rec["object_id"],
         [relation_choice_value(proposals[0])],
+        evidence_not_applicable=True,
     )
 
     live = _rows(console, snapshot_id)[REC]
@@ -270,6 +276,7 @@ def test_reviewer_can_reject_one_machine_relation_from_atomic_set(tmp_path: Path
         snapshot_id,
         rec["object_id"],
         [relation_choice_value(applies)],
+        evidence_not_applicable=True,
     )
 
     live = _rows(console, snapshot_id)[REC]
@@ -296,7 +303,7 @@ def test_empty_selection_is_valid_only_with_explicit_relation_acknowledgement(tm
             expected_revision=console.objects_revision(snapshot_id),
         )
 
-    _approve(console, accounts, snapshot_id, rec["object_id"], [])
+    _approve(console, accounts, snapshot_id, rec["object_id"], [], evidence_not_applicable=True)
     live = _rows(console, snapshot_id)[REC]
     assert live[CONFIRMED_FIELD] == []
     assert live["confirmed_relations"] == []
@@ -379,6 +386,7 @@ def test_identical_human_confirmation_is_semantically_idempotent(tmp_path: Path,
         snapshot_id,
         rec["object_id"],
         [relation_choice_value(proposals[0])],
+        evidence_not_applicable=True,
     )
 
     first = _rows(console, snapshot_id)[REC]
@@ -392,13 +400,14 @@ def test_identical_human_confirmation_is_semantically_idempotent(tmp_path: Path,
         snapshot_id,
         rec["object_id"],
         [relation_choice_value(confirmed)],
+        evidence_not_applicable=True,
     )
     second = _rows(console, snapshot_id)[REC]
     assert second["object_version"] == first_version
     assert compute_canonical_object_hash(second) == first_hash
 
 
-def test_review_ui_shows_version_bound_relations_and_requires_ack(tmp_path: Path, *, production_app, production_console) -> None:
+def test_review_ui_shows_version_bound_relations_with_three_explicit_answers(tmp_path: Path, *, production_app, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     snapshot_id = _ingest(console, accounts)["snapshot_id"]
@@ -412,11 +421,27 @@ def test_review_ui_shows_version_bound_relations_and_requires_ack(tmp_path: Path
     html = client.get(
         f"/review?document={snapshot_id}&object={rec['object_id']}"
     ).text
-    assert "Welke relaties kloppen?" in html
-    assert 'name="relation_choice"' in html
-    assert relation_choice_value(proposals[0]) in html
-    assert 'name="relation_review_ack"' in html
-    assert "versie 1.0" in html
+    form = _compact_review_form(html)
+    assert not any(item.get('name') in {'relation_choice', 'relation_review_ack'} for item in form['inputs'])
+    assert COND in html and 'Voorstel, nog niet bevestigd' in html
+    assert f'data-reviewed-version="{rec["object_version"]}"' in html
+    assert html.count('class="ko-question"') == 3
+    answers = [item for item in form['inputs'] if item.get('type') == 'radio']
+    assert len(answers) == 6
+    assert {item['name'] for item in answers} == {'applicable', 'complete', 'placed_correctly'}
+    assert not any('checked' in item for item in answers)
+    current = _rows(console, snapshot_id)[COND]
+    assert proposals[0]['target_object_id'] == current['object_id']
+    assert proposals[0]['target_object_version'] == current['object_version']
+
+    from tests.test_ko_new_pages import compact_submission
+    from tests.test_review_command_bounded_http_v1 import physical_state
+    page = client.get(f'/review?document={snapshot_id}&object={rec["object_id"]}')
+    assert form['attrs']['data-can-approve'] == 'false'
+    before = physical_state(console, snapshot_id)
+    saved = client.post('/review', data=compact_submission(page), follow_redirects=False)
+    assert saved.status_code == 400
+    assert physical_state(console, snapshot_id) == before
 
 
 def test_d43_does_not_make_new_format_relations_serving_authority(tmp_path: Path, *, production_console) -> None:
@@ -432,6 +457,7 @@ def test_d43_does_not_make_new_format_relations_serving_authority(tmp_path: Path
         snapshot_id,
         rec["object_id"],
         [relation_choice_value(proposals[0])],
+        evidence_not_applicable=True,
     )
     live = _rows(console, snapshot_id)[REC]
 
@@ -469,6 +495,8 @@ def test_semantic_retry_preserves_relation_decisions(tmp_path: Path, choice_coun
         "suitability": "ja", "eindoordeel": "goedkeuren",
         "recommendation_direction": "for", "recommendation_strength_level": "strong",
         "relation_choice": selected, "relation_review_ack": "1",
+        "applicable": "yes", "complete": "yes", "placed_correctly": "yes",
+        "evidence_not_applicable": "yes" if choice_count < 2 else "",
     }
     response = client.post("/review", data=data)
     assert response.status_code == 400

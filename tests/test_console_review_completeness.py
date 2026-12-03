@@ -19,8 +19,8 @@ from src.object_taxonomy_v1 import published_object_type
 from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.product_api_v1 import ProductPaths, create_product_app
 from src.product_security_v1 import TenantPolicy, TenantRegistry, hash_api_key
-from src.publication.published_projection_v1 import atomic_replace_projection
-from src.review.four_eyes_v1 import requires_four_eyes
+from src.retrieval.retrieval_projection_v2 import write_jsonl
+from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes
 from src.serving_relations_v1 import binding_relations
 from src.usage_ledger_v1 import UsageLedger
 
@@ -309,7 +309,7 @@ def test_type_select_does_not_silently_submit_heading(tmp_path: Path, *, product
     assert "Type wijzigen" not in html
     assert 'name="confirmed_object_type" value="heading"' in html
     assert 'data-type-chooser' not in html
-    assert "Passage herstellen in Vorming" in html
+    assert "Passage herstellen in Vorming" not in html and "task=repair" not in html
     assert 'data-submit-review' in html
 
 
@@ -385,7 +385,7 @@ def test_type_and_approve_disabled_when_open_source_passage_fails(tmp_path: Path
     assert 'data-type-chooser' not in html
     assert 'data-heading-owner' in html
     assert 'name="eindoordeel" value="goedkeuren"' not in html
-    assert 'value="goedkeuren_na_correctie"' in html
+    assert 'value="goedkeuren_na_correctie"' not in html
     assert 'value="afwijzen"' in html
 
     with pytest.raises(ConsoleError, match="structure_confirmation_command_required"):
@@ -435,6 +435,8 @@ def test_type_confirm_succeeds_after_open_original(tmp_path: Path, *, production
             "object_id": target["object_id"],
             "snapshot_revision": console.objects_revision(receipt["snapshot_id"]),
             "decision": "approve",
+            "applicable": "yes", "complete": "yes", "placed_correctly": "yes",
+            "evidence_not_applicable": "yes",
             "confirmed_object_type": "explanation",
             "suitability": "ja",
             "eindoordeel": "goedkeuren",
@@ -548,7 +550,7 @@ def test_knowledge_get_abstains_without_locator_or_unclassified_or_historical(tm
         text="Leeftijd ≥ 60 jaar -> 1 punt",
     )
     path = tmp_path / "projection.jsonl"
-    atomic_replace_projection(path, [ok, missing, unclassified, historical])
+    write_jsonl([ok, missing, unclassified, historical], path)
     client, headers = _product_client(tmp_path, path)
 
     served = client.get("/v1/knowledge/ok-1", headers=headers)
@@ -606,11 +608,12 @@ def test_four_eyes_copy_visible_when_required(tmp_path: Path, *, production_app,
         for obj in console.snapshot_objects(receipt["snapshot_id"])
         if obj["object_id"] == target["object_id"]
     )
-    assert requires_four_eyes(refreshed, confirmed_type="exception") is True
+    assert content_requires_four_eyes(refreshed, confirmed_type="exception")
+    assert not requires_four_eyes(refreshed, confirmed_type="exception")
     client = TestClient(production_app(console))
     client.post("/login", data={"username": "reviewer.bert", "password": "bert-secret"})
     page = client.get(f"/review?document={receipt['snapshot_id']}&object={target['object_id']}").text
-    assert "onafhankelijke tweede beoordeling nodig" in page
+    assert "Metis adviseert een tweede beoordeling voor deze passage." in page
     assert "envelope" not in page.lower()
 
 

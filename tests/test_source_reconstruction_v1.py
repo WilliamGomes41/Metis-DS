@@ -195,3 +195,16 @@ def test_candidates_form_only_after_reconstruction_and_keep_provenance() -> None
     assert matching["source_fragment_ids"] == ["f1", "f2"]
     assert preceding["clean_text"].endswith("ernst van de eenzaamheid.")
     assert preceding["source_fragment_ids"] == ["f1"]
+
+
+def test_complete_sentences_skip_join_classification(monkeypatch):
+    from src.vorming import source_reconstruction_v1 as reconstruction
+    fragments = [_fragment("a", "Een volledige zin."), _fragment("b", "Nog een zin!")]
+
+    def unexpected_classification(fragment):
+        pytest.fail("A terminal sentence cannot be joined or marked unresolved")
+
+    monkeypatch.setattr(reconstruction, "_is_boundary", unexpected_classification)
+    blocks = reconstruction.reconstruct_source_fragments(fragments)
+    assert [b["clean_text"] for b in blocks] == [f["raw_text"] for f in fragments]
+    assert all(b["source_reconstruction"]["status"] == "unchanged" for b in blocks)

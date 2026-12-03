@@ -356,16 +356,19 @@ def test_review_post_progresses_while_ingest_extract_is_heavy(tmp_path: Path, *,
     extract_started = threading.Event()
     extract_release = threading.Event()
     extract_still_running = threading.Event()
-    original_fragments = console._fragments_and_spec
+    # A received tree's extraction runs while its source is prepared for annotation.
+    from src.vorming import human_annotation_v1 as annotations
+    original_record = annotations.source_record
 
-    def slow_extract(self, *args, **kwargs):
+    def slow_extract(*args, **kwargs):
         extract_started.set()
         extract_still_running.set()
         assert extract_release.wait(timeout=8), "review POST never released ingest extract"
         extract_still_running.clear()
-        return original_fragments(*args, **kwargs)
+        return original_record(*args, **kwargs)
 
-    console._fragments_and_spec = slow_extract.__get__(console, OperationsConsole)  # type: ignore[method-assign]
+    patcher = pytest.MonkeyPatch()
+    patcher.setattr(annotations, "source_record", slow_extract)
     app = production_app(console)
 
     async def _run() -> None:
@@ -375,12 +378,13 @@ def test_review_post_progresses_while_ingest_extract_is_heavy(tmp_path: Path, *,
                 await _login(researcher, "researcher.dirk", "dirk-secret")
                 await _login(reviewer, "reviewer.bert", "bert-secret")
                 async def receive_and_select():
-                    received = await researcher.post("/ingest", data=_ingest_form(accounts),
-                        files={"file": ("continentie.html", HTML_FIXTURE.read_bytes(), "text/html")})
+                    from tests.test_v225_beslisboom_path import _boom_freeze_bytes
+                    received = await researcher.post("/ingest", data={**_ingest_form(accounts), "class_":"beslisboom"},
+                        files={"file": ("boom.json", _boom_freeze_bytes(), "application/json")})
                     assert received.status_code == 303
                     from urllib.parse import parse_qs, urlparse
                     sid = parse_qs(urlparse(received.headers["location"]).query)["document"][0]
-                    started = await researcher.post("/source-selection/start", data={"document": sid,
+                    started = await researcher.post("/annotations/source", data={"document": sid,
                         "command_id": "independent-selection", "expected_revision": console.objects_revision(sid)})
                     assert started.status_code == 303
                     await asyncio.gather(*tuple(app.state.source_selection_workers))
@@ -411,9 +415,13 @@ def test_review_post_progresses_while_ingest_extract_is_heavy(tmp_path: Path, *,
         assert posted.status_code in {303, 200}
         assert elapsed < 0.6, f"review POST waited {elapsed:.3f}s during ingest extract"
         assert ingest_response.status_code == 303
-        assert ingest_response.headers["location"].startswith("/source-selection?document=")
+        # #1191: a received decision tree opens annotation, whose source preparation is the heavy work.
+        assert ingest_response.headers["location"].startswith("/annotations?document=")
 
-    asyncio.run(_run())
+    try:
+        asyncio.run(_run())
+    finally:
+        patcher.undo()
     live = next(
         row
         for row in _restart(tmp_path, production_console=production_console).snapshot_objects(snapshot_id)

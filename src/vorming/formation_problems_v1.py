@@ -12,6 +12,7 @@ from src.vorming.source_accountability_v1 import is_source_record
 from src.vorming.source_containers_v1 import source_accountability
 from src.vorming.admission_gate_v1 import is_admission_blocked
 from src.vorming.blockage_diagnostics_v1 import explain
+from src.vorming.prepared_source_views_v1 import freeze_extraction
 from src.review.knowledge_path_v1 import spans_are_exact
 
 
@@ -46,9 +47,12 @@ def collect(console, *, actor_id, snapshot_id):
     from src.review.beslisboom_path_v1 import review_path_for_klasse
     envelope = console._envelope(snapshot_id)
     authorize(console, actor_id, envelope)
+    envelope = console._processing_history_envelope(snapshot_id)
     objects = console._read_current_objects(snapshot_id)
     bindings = console.object_review_bindings(snapshot_id, objects=objects)
-    fragments = stored_extraction(envelope)
+    # One immutable source for every consumer below: the reconstruction scope
+    # then compares it once instead of once per validated object.
+    fragments = freeze_extraction(stored_extraction(envelope))
     from src.vorming.semantic_passage_v1 import semantic_source_blocks
     source_blocks = {block['block_id']: (index, block)
                      for index, block in enumerate(semantic_source_blocks(fragments or []))}
@@ -112,10 +116,12 @@ def collect(console, *, actor_id, snapshot_id):
                     'reason': reason, 'spans': spans, 'object_id': oid, 'page': page}
         pid = stable_json_hash(identity)
         actions = []
-        if obj:
-            actions.append({'label': 'Brongebruik bepalen of herstellen' if is_source_record(obj) else 'Kandidaat herstellen',
-                'url': _url('/source-selection', snapshot_id, object=oid,
-                            task='disposition' if is_source_record(obj) else 'repair')})
+        if obj and is_source_record(obj):
+            actions.append({'label': 'Brongebruik verantwoorden',
+                            'url': _url('/source-selection', snapshot_id, task='disposition')})
+        elif obj:
+            actions.append({'label': 'Bekijk deze passage in Review',
+                            'url': _url('/review', snapshot_id, object=oid, task='inventory')})
         else:
             # Source dispositions use the current materialised source register,
             # not a human-review task manufactured from a provider rejection.
@@ -125,7 +131,7 @@ def collect(console, *, actor_id, snapshot_id):
                     and max(a.get('start', 0), b.get('start', 0)) < min(a.get('end', 0), b.get('end', 0))
                     for a in spans for b in source_spans):
                     actions.append({'label': 'Bronbereik bekijken en behandelen',
-                        'url': _url('/source-selection', snapshot_id, object=source['object_id'], task='disposition')})
+                        'url': _url('/source-selection', snapshot_id, task='disposition')})
         if page is not None:
             actions.append({'label': 'Pagina-afhandeling in Vorming',
                             'url': _url('/source-selection', snapshot_id) + '#paginas'})

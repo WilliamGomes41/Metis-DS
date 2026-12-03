@@ -661,16 +661,17 @@ def test_ingest_fixture_gates_named_regressions_and_keeps_adviseert(tmp_path: Pa
     client = TestClient(production_app(console))
     client.post("/login", data={"username": "reviewer.bert", "password": "bert-secret"})
     review = client.get(
-        f"/review?document={receipt['snapshot_id']}&task=individual"
+        f"/review?document={receipt['snapshot_id']}&task=contextual"
     ).text
+    import re
     control = client.get(
-        f"/review?document={receipt['snapshot_id']}&task=control"
+        f"/review?document={receipt['snapshot_id']}&task=inventory"
     ).text
     slow = review.split('class="review-lane-slow"', 1)[-1].split("review-blocked-audit", 1)[0]
     assert DJG not in slow
     assert "adviseert de verpleegkundige" in review
-    assert "review-blocked-audit" in control
-    assert DJG not in control.split("review-blocked-audit", 1)[-1]
+    assert "review-passage-inventory" in control
+    assert DJG not in ' '.join(re.findall(r'<li[^>]+data-passage-category="repair".*?</li>', control, re.S))
 
 def test_boom_ingest_does_not_apply_richtlijn_contracts(tmp_path: Path, *, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
@@ -811,14 +812,6 @@ def test_correct_object_reruns_admission_gate(tmp_path: Path, *, production_cons
         "adviseert de verpleegkundige",
     )
     assert _admission(adviseert)["gate_result"] == GATE_ALLOWED
-    console.review_object(
-        actor_id=accounts["reviewer"]["account_id"],
-        snapshot_id=receipt["snapshot_id"],
-        object_id=adviseert["object_id"],
-        decision="revise",
-        comment="Corrigeer de zin.",
-        proposed_correction=ONE_WORD,
-    )
     before = console._load_objects(receipt["snapshot_id"], remember=False)
     with pytest.raises(ConsoleError, match="correction_not_source_bound"):
         revised = console.correct_object(

@@ -1,0 +1,22 @@
+@media screen and (not (prefers-reduced-transparency: reduce)) {
+  html:has(body > .shell > .canvas > .topbar .metis-brand),
+  html:has(body > .shell > .canvas > .topbar .metis-brand) body,
+  .shell > .canvas:has(> .topbar .metis-brand) {
+    background: transparent !important;
+    box-shadow: none;
+  }
+
+  .canvas > .topbar:has(.metis-brand),
+  .canvas:has(> .topbar .metis-brand) > :is(main, section):not(.home-room),
+  .canvas:has(> .topbar .metis-brand) > .console-release,
+  .home-room > :is(h1, .lead) {
+    background: var(--wit);
+    border-radius: 12px;
+    padding: 12px 16px;
+  }
+
+  .canvas .home-room > h1 { color: var(--brand-ink); }
+  .home-room > :is(h1, .lead) { width: fit-content; }
+  .home-room .home-tile { background: var(--wit); }
+  .canvas:has(> .topbar .metis-brand) > .console-release { width: fit-content; }
+}

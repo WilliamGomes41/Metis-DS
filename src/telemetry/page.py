@@ -1,4 +1,4 @@
-"""HTML body of the /telemetry page: one filter row, insights, charts, drill-down.
+"""HTML body of the Inzicht system tab: one filter row, insights, charts, drill-down.
 
 Self-contained (no external scripts). Every dynamic value is inserted with
 ``textContent``; charts are inline SVG with a hover layer and a table view.
@@ -20,6 +20,7 @@ html[data-theme="dark"] .tm { --surface-1:#172232; --plane:#101a27; --ink:#f0f4f
 .tm * { box-sizing:border-box; }
 .tm .tm-head { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
 .tm .tm-filters label { display:inline-flex; gap:6px; align-items:center; font-size:14px; color:var(--ink-2); }
+.tm .tm-filters label[hidden] { display:none; }
 .tm .tm-filters input[type=date] { font:inherit; font-size:14px; padding:6px 8px; border-radius:9px; border:1px solid var(--ring); background:var(--surface-1); color:var(--ink); }
 .tm .q-cov { font-size:12px; color:var(--ink-2); }
 .tm .hatch { background:repeating-linear-gradient(45deg, var(--grid) 0 4px, transparent 4px 8px); border:1px dashed var(--axis); }
@@ -44,6 +45,29 @@ html[data-theme="dark"] .tm { --surface-1:#172232; --plane:#101a27; --ink:#f0f4f
 .tm .tm-card.half { grid-column:span 6; } .tm .tm-card.third { grid-column:span 4; }
 @media (max-width: 1000px) { .tm .tm-card.half, .tm .tm-card.third { grid-column:span 12; } }
 .tm .tm-card h2 { font-size:16px; margin:0 0 2px; } .tm .tm-sub { color:var(--ink-2); font-size:13px; margin:0 0 12px; }
+.tm .tm-system-overview { margin-bottom:14px; }
+.tm .tm-reading { display:block; font-size:clamp(32px,4vw,48px); line-height:1.15; margin:10px 0 4px; font-variant-numeric:tabular-nums; }
+.tm .tm-latency-card { --surface-1:#10273a; --ink:#fff; --ink-2:#c5dce1; --muted:#c5dce1; --grid:#365364; --axis:#8299a7; --ring:#8299a7; --series-1:#7ee1e6; --series-2:#ffc580; color:var(--ink); }
+.tm .tm-latency-card h2 { color:inherit; }
+.tm #tm-kpis { grid-template-columns:repeat(3,minmax(0,1fr)); }
+@media (max-width:600px) {
+  .tm #tm-kpis { grid-template-columns:1fr; }
+  .tm [data-panel="systeem"] .tm-filters { position:static; }
+  .tm #tm-q { min-width:0; width:100%; }
+  .tm #tm-window { max-width:100%; flex-wrap:wrap; }
+}
+.tm .q-flow { display:flex; flex-wrap:wrap; gap:0 2rem; margin:.75rem 0 1.25rem; padding:0; list-style:none; }
+.tm .q-flow a { display:inline-block; padding:.45rem 0; font-size:1.15rem; }
+.tm .q-flow strong { font-variant-numeric:tabular-nums; }
+.tm #q-body .tree-row { grid-template-columns:minmax(150px,36%) 1fr 150px; }
+.tm #q-kpis { grid-template-columns:repeat(4,minmax(0,1fr)); }
+@media (max-width:1000px) { .tm #q-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:600px) {
+  .tm #q-form { position:static; }
+  .tm #q-body .tree-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  .tm #q-body .tree-row .tree-track { grid-row:2; grid-column:1 / -1; }
+  .tm #q-repairs { overflow:auto; }
+}
 .tm .tm-cardhead { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
 .tm .tm-kpis { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:14px; margin-bottom:14px; }
 @media (max-width: 1000px) { .tm .tm-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
@@ -146,22 +170,24 @@ _BODY = r"""
 
   <div id="tm-body">
     <div id="tm-quality" role="status" aria-live="polite"></div>
-    <div id="tm-historical" style="margin-bottom:14px"></div>
-    <div class="tm-insights" id="tm-insights" aria-label="Inzichten"></div>
-    <div class="tm-kpis" id="tm-kpis"></div>
-    <div class="tm-grid">
-      <div class="tm-card half">
-        <div class="tm-cardhead"><div><h2>Responstijd</h2><p class="tm-sub">p50 en p95 per tijdvak, in milliseconden</p></div>
+    <div class="tm-grid tm-system-overview">
+      <div class="tm-card half tm-latency-card">
+        <div class="tm-cardhead"><div><h2>Responstijd</h2><strong class="tm-reading" id="tm-p95">—</strong><p class="tm-sub" id="tm-latency-summary"></p><p class="tm-sub">p50 en p95 per tijdvak, in milliseconden</p></div>
           <button class="tm-btn" type="button" data-table="latency">Tabel</button></div>
         <div class="tm-legend"><span><i style="background:var(--series-1)"></i>p50</span><span><i style="background:var(--series-2)"></i>p95</span></div>
         <div class="tm-chart" id="chart-latency"></div>
       </div>
       <div class="tm-card half">
-        <div class="tm-cardhead"><div><h2>Verzoeken en fouten</h2><p class="tm-sub">Aantal verzoeken per tijdvak; fouten en ontbrekende afrondingen apart</p></div>
+        <div class="tm-cardhead"><div><h2>Verzoeken en fouten</h2><strong class="tm-reading" id="tm-volume">—</strong><p class="tm-sub" id="tm-volume-summary"></p><p class="tm-sub">Aantal verzoeken per tijdvak; fouten en ontbrekende afrondingen apart</p></div>
           <button class="tm-btn" type="button" data-table="volume">Tabel</button></div>
         <div class="tm-legend"><span><i class="box" style="background:var(--series-1)"></i>Gelukt</span><span><i class="box" style="background:var(--critical)"></i>⚠ Fout of afronding ontbreekt</span></div>
         <div class="tm-chart" id="chart-volume"></div>
       </div>
+    </div>
+    <div class="tm-kpis" id="tm-kpis"></div>
+    <div id="tm-historical" style="margin-bottom:14px"></div>
+    <div class="tm-insights" id="tm-insights" aria-label="Inzichten"></div>
+    <div class="tm-grid">
       <div class="tm-card">
         <div class="tm-cardhead"><div><h2>Foutgroepen</h2><p class="tm-sub">Gegroepeerd per oorzaak (vingerafdruk van type en code-locatie), met uitleg en volgende stap</p></div></div>
         <div id="tm-errors"></div>
@@ -205,25 +231,33 @@ _BODY = r"""
       <label>Tot en met <input type="date" name="to"></label>
       <label>Inhoudstype <input type="search" name="kind" style="min-width:120px"></label>
       <label>Ingesttype <input type="search" name="ingest" style="min-width:120px"></label>
-      <label>Route <select name="route"><option value="">Alle routes</option><option value="deterministic">Deterministisch</option>
+      <label id="q-route" hidden>Route <select name="route"><option value="">Alle routes</option><option value="deterministic">Deterministisch</option>
         <option value="semantic">Semantisch</option><option value="mixed">Gemengd</option><option value="remainder">Resterende bronpassages</option><option value="unknown">Onbekend</option></select></label>
-      <button class="tm-btn" type="submit">Toon meting</button>
+      <button class="tm-btn" type="submit">Verversen</button>
       <a class="tm-btn" id="q-table" href="/inzicht?tab=kwaliteit&amp;view=table">Tabelweergave en rapporthistorie</a>
     </form>
-    <p class="tm-sub" id="q-status">Nog niet geladen.</p>
+    <p class="tm-sub" id="q-status" role="status">Nog niet geladen.</p>
     <div id="q-body">
+      <section id="q-work">
+        <h2>Van uitspraak tot publicatie</h2>
+        <ul class="q-flow" id="q-flow"></ul>
+        <h3 id="q-sources">Per bronversie</h3><div class="tm-scroll" id="q-documents"></div>
+        <p><a id="q-download" download>Download deze meting als JSON</a></p>
+        <p><a id="q-analysis" href="/inzicht?tab=kwaliteit&amp;analysis=review">Kwaliteitsmetingen over Review openen</a></p>
+      </section>
+      <section id="q-review" hidden>
+      <p><a href="/inzicht?tab=kwaliteit">Terug naar uitspraken en kennisobjecten</a></p>
       <div class="tm-kpis" id="q-kpis"></div>
       <div class="tm-grid">
         <div class="tm-card half"><h2>Hoe vaak is een voorstel direct bruikbaar?</h2><p class="tm-sub">Eerste inhoudelijke besluiten per route; onvolledig meetbaar is gemarkeerd, nooit als succes geteld</p><div id="q-direct"></div></div>
         <div class="tm-card half"><h2>Herstel, correcties en afwijzingen</h2><p class="tm-sub">Aantallen per route van het voorstel</p>
           <div class="tm-legend"><span><i class="box" style="background:var(--series-1)"></i>Herstelverzoeken</span><span><i class="box" style="background:var(--series-2)"></i>Correcties</span><span><i class="box" style="background:var(--series-3)"></i>Afwijzingen</span></div>
           <div id="q-repairs"></div></div>
-        <div class="tm-card"><h2>Waar blijft werk liggen?</h2><p class="tm-sub">Open passages per bron, met leeftijd van de onafgeronde bron. Klik voor de documentdiagnose of de verzoeken op dit document.</p><div class="tm-scroll" id="q-open"></div></div>
-        <div class="tm-card half"><h2>Open werk over tijd</h2><p class="tm-sub">Open passages per bewaarde meting (rapporthistorie)</p><div class="tm-chart" id="q-trend"></div></div>
+
         <div class="tm-card half"><h2>Wat wordt er aangepast?</h2><p class="tm-sub">Gewijzigde inhoud bij besluiten en correcties</p><div id="q-fields"></div></div>
         <div class="tm-card half"><h2>Verwerkingsruns</h2><p class="tm-sub">Uitkomst van de verwerkingsruns in het cohort</p><div id="q-runs"></div></div>
         <div class="tm-card half"><h2>Meetdefinities en beperkingen</h2><div id="q-defs" class="help"></div></div>
-      </div>
+      </div></section>
     </div>
   </div>
 
@@ -237,10 +271,7 @@ _BODY = r"""
   </div>
 
   <div class="tm-panel" data-panel="controles" role="tabpanel" hidden>
-    <p class="tm-sub">Controles die je bewust start. Hun uitkomst is geen inhoudelijke beoordeling van documenten.</p>
     <div class="doc-list">
-      <a class="doc-card" style="text-decoration:none;" href="/inzicht/veiligheidstests"><p class="doc-title">Semantische veiligheidstests</p><p>Vaste testgevallen voor weglatingen, voorwaarden, uitzonderingen en ontkenningen. De uitkomst zie je direct.</p></a>
-      <a class="doc-card" style="text-decoration:none;" href="/inzicht/routevergelijking"><p class="doc-title">Routevergelijking</p><p>Vergelijk verwerkingsroutes op dezelfde bron.</p></a>
       <a class="doc-card" style="text-decoration:none;" href="/inzicht/reviewsignalen"><p class="doc-title">Reviewsignalen</p><p>Signalen uit review die op structurele problemen wijzen.</p></a>
     </div>
   </div>
@@ -261,7 +292,7 @@ const state = { window: params.get('window') || '24h', filters: {}, mode: 'recen
 // The URL carries the filters of the open tab only: quality filters on Kwaliteit, telemetry filters elsewhere.
 if (state.tab === 'kwaliteit') {
   const quality = new URLSearchParams();
-  for (const key of ['from', 'to', 'kind', 'ingest', 'route', 'report']) if (params.get(key)) quality.set(key, params.get(key));
+  for (const key of ['from', 'to', 'kind', 'ingest', 'route', 'report', 'measurement', 'analysis']) if (params.get(key)) quality.set(key, params.get(key));
   state.qparams = quality.toString();
 } else {
   for (const key of ['route', 'state', 'status', 'commit', 'q', 'error']) if (params.get(key)) state.filters[key] = params.get(key);
@@ -437,10 +468,12 @@ function sparkline(values, color) {
 }
 function renderKpis(data) {
   const k = data.kpis, s = data.series;
+  $('#tm-p95').textContent = ms(k.p95_ms);
+  $('#tm-latency-summary').textContent = `p95 in dit venster · p50 ${ms(k.p50_ms)} · p99 ${ms(k.p99_ms)}`;
+  $('#tm-volume').textContent = nf.format(k.requests);
+  $('#tm-volume-summary').textContent = `Waargenomen verzoeken · ${nf.format(k.running)} lopend`;
   const tiles = [
-    ['Verzoeken', compact(k.requests), `${k.running} lopend`, s.map((b) => b.count)],
     ['Foutpercentage', pct(k.error_rate), k.requests ? `${nf.format(k.errors)} fout of zonder afronding in waargenomen verzoeken` : 'onvoldoende gegevens', s.map((b) => b.count ? b.errors / b.count : 0)],
-    ['Responstijd p95', ms(k.p95_ms), `p50 ${ms(k.p50_ms)} · p99 ${ms(k.p99_ms)}`, s.map((b) => b.p95 || 0)],
     ['Afronding ontbreekt', nf.format(k.aborted), k.aborted ? '⚠ oorzaak niet bewezen' : k.requests ? 'geen waargenomen' : 'onvoldoende gegevens', null],
     ['Wachten op store-lock (p95)', ms(k.lock_wait_p95_ms), 'tijd tot de Storeopdracht mag starten', null],
   ];
@@ -690,7 +723,7 @@ function activate(tab, push) {
   for (const panel of root.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== tab;
   syncUrl();
   if (tab === 'systeem') { load(); schedule(); }
-  if (tab === 'kwaliteit' && !state.loaded.kwaliteit) loadQuality();
+  if (tab === 'kwaliteit') loadQuality();
   if (tab === 'documenten' && !state.loaded.documenten) loadDocuments();
 }
 document.addEventListener('click', (event) => {
@@ -706,39 +739,73 @@ const ROUTE_NL = { deterministic: 'Deterministisch', semantic: 'Semantisch', rem
 const FIELD_NL = { text: 'tekst', type: 'type', relations: 'relaties', semantics: 'aanbevelingsbetekenis' };
 const PROC_NL = { succeeded: 'Geslaagd', failed: 'Mislukt', running: 'Bezig', reserved: 'Gereserveerd', pending: 'In wachtrij', stopped: 'Gestopt', blocked: 'Geblokkeerd', none: 'Nog niet gestart', cancelled: 'Geannuleerd' };
 const RUN_NL = { succeeded: 'Geslaagd', failed: 'Mislukt', running: 'Lopend', unknown: 'Onbekend', stopped: 'Gestopt' };
+let qualityRequest = 0;
 async function loadQuality(qs) {
+  const request = ++qualityRequest;
   if (qs !== undefined) state.qparams = qs;
-  const body = $('#q-body'); body.classList.add('tm-loading');
+  const body = $('#q-body'); body.hidden = true;
   $('#q-status').textContent = 'Meting berekenen…';
   try {
-    const response = await fetch('/inzicht/api/quality' + (state.qparams ? '?' + state.qparams : ''), { credentials: 'same-origin' });
+    const query = new URLSearchParams(state.qparams);
+    const review = query.has('report') || query.get('analysis') === 'review' || query.has('route');
+    if (review && !query.has('report')) query.set('analysis','review');
+    $('#q-route').hidden = !review;
+    const response = await fetch('/inzicht/api/quality?' + query, { credentials: 'same-origin' });
     const data = await response.json();
+    if (request !== qualityRequest) return;
     if (!response.ok) { $('#q-status').textContent = data.error || ('Niet beschikbaar (HTTP ' + response.status + ')'); return; }
-    state.loaded.kwaliteit = true; renderQuality(data); syncUrl();
-  } catch (error) { $('#q-status').textContent = 'De meting is niet beschikbaar (' + error.message + ').'; }
-  finally { body.classList.remove('tm-loading'); }
+    $('#q-review').hidden = !review;
+    $('#q-work').hidden = review;
+    if (review) renderQuality(data); else renderWorkprocess(data);
+    body.hidden = false; syncUrl();
+  } catch (error) { if (request === qualityRequest) $('#q-status').textContent = 'De meting is niet beschikbaar (' + error.message + ').'; }
 }
+
 function hbars(box, rows, opts = {}) {
   if (!rows.length) { box.replaceChildren(el('p', { class: 'tm-empty', text: opts.empty || 'Geen gegevens.' })); return; }
   const max = Math.max(1, ...rows.map((r) => r.value || 0));
-  box.replaceChildren(...rows.map((r) => el('div', { class: 'tree-row', style: 'grid-template-columns:minmax(150px,36%) 1fr 150px', tabindex: 0,
+  box.replaceChildren(...rows.map((r) => el('div', { class: 'tree-row', tabindex: 0,
     onpointermove: (e) => showTip(e, r.label, r.tip || [[r.text, '', opts.color || 'var(--series-1)']]), onpointerleave: hideTip },
     el('span', { class: 'tree-name', style: 'font-family:inherit', text: r.label }),
     el('div', { class: 'tree-track', style: 'background:transparent' }, r.unmeasured ? el('div', { class: 'tree-exc hatch', style: 'width:100%;background-color:transparent' })
       : el('div', { class: 'tree-exc', style: `width:${((r.value || 0) / max) * 100}%;background:${opts.color || 'var(--series-1)'}` })),
     el('span', { style: 'text-align:right;font-variant-numeric:tabular-nums', text: r.text }))));
 }
+function renderWorkprocess(data) {
+  const labels = {statements: 'Uitspraken', built: 'Gebouwde KO’s', published: 'Waarvan gepubliceerd'};
+  const frozen = new URLSearchParams({tab:'kwaliteit', view:'table', measurement:data.id});
+  const filters = new URLSearchParams(data.filters);
+  $('#q-analysis').href = '/inzicht?tab=kwaliteit&analysis=review&' + filters;
+  $('#q-table').href = '/inzicht?' + frozen;
+  $('#q-download').href = '/inzicht/api/quality?download=1&measurement=' + encodeURIComponent(data.id);
+  for (const input of $('#q-form').elements) if (input.name) input.value = data.filters[input.name] || '';
+  $('#q-status').textContent = 'Berekend op ' + new Date(data.as_of).toLocaleString('nl-NL') + ' · ' + data.documents.length + ' bronversie(s)';
+  const countLink = (count, metric, doc, includeLabel) => {
+    const label = labels[metric];
+    if (count === null) return el('span', {text:(includeLabel ? label + ' ' : '') + 'onbekend'});
+    const target = new URLSearchParams(frozen);
+    target.set('metric', metric);
+    if (doc) target.set('document', doc.snapshot_id);
+    return el('a', {href:'/inzicht?' + target + '#meetlijst', 'aria-label':label + ' ' + nf.format(count) + (doc ? ', ' + doc.title : '')},
+      includeLabel ? label + ' ' : '', el('strong', {text:nf.format(count)}));
+  };
+  $('#q-flow').replaceChildren(...Object.keys(labels).map(key =>
+    el('li', {}, countLink(data.counts[key], key, null, true))));
+  $('#q-documents').replaceChildren(data.documents.length ? el('table', {},
+    el('thead', {}, el('tr', {}, el('th', {scope:'col', text:'Bronversie'}), Object.values(labels).map(text => el('th', {scope:'col', class:'num', text})))),
+    el('tbody', {}, data.documents.map(doc => el('tr', {}, el('th', {scope:'row', text:doc.title + ' · ' + doc.version}),
+      Object.keys(labels).map(key => el('td', {class:'num'}, countLink(doc.counts[key], key, doc, false)))))))
+    : el('p', {text:'Geen bronversies met handmatige annotaties in deze selectie.'}));
+}
 function renderQuality(d) {
   const f = d.filters || {};
   for (const input of $('#q-form').elements) if (input.name) input.value = f[input.name] || '';
   $('#q-table').href = '/inzicht?tab=kwaliteit&view=table' + (state.qparams ? '&' + state.qparams : '');
-  $('#q-status').textContent = `Gegevensgrens ${new Date(d.as_of).toLocaleString('nl-NL')} · definitie ${d.definition_version} · ${d.cohort_size} bronnen in het cohort`;
+  $('#q-status').textContent = `Berekend op ${new Date(d.calculated_at).toLocaleString('nl-NL')} · Gegevensgrens ${new Date(d.as_of).toLocaleString('nl-NL')} · definitie ${d.definition_version} · ${d.cohort_size} bronnen in het cohort`;
   const pub = d.publication || {};
   const days = (s) => s === null || s === undefined ? '—' : (s / 86400).toLocaleString('nl-NL', { maximumFractionDigits: 1 }) + ' dagen';
   const tiles = [
     ['Bronnen in cohort', nf.format(d.cohort_size), 'jouw bronnen als uploader of reviewer'],
-    ['Open passages', nf.format(d.open_passages), 'onafgehandeld, momentopname'],
-    ['Oudste onafgeronde bron', d.oldest_unfinished_source_days === null ? '—' : days(d.oldest_unfinished_source_days * 86400), 'leeftijd van de bron, niet van de taak'],
     ['Ingest tot publicatie (mediaan)', days(pub.median), `${pub.samples || 0} waarnemingen · p90 ${days(pub.p90)}`],
     ['Beslisinteracties', nf.format(d.burden.review_interactions || 0), `${nf.format(d.burden.object_decisions || 0)} objectbesluiten`],
   ];
@@ -754,48 +821,18 @@ function renderQuality(d) {
     el('tbody', {}, routes.map(([route, row]) => el('tr', {}, el('td', { text: ROUTE_NL[route] || route }),
       series.map(([key, label, color]) => el('td', { class: 'num' }, el('div', { class: 'barcell', style: 'justify-content:flex-end' },
         el('span', { class: 'bar', style: `width:${Math.max(2, (row[key] || 0) / maxRepair * 60)}px;background:${color}` }), nf.format(row[key] || 0)))))))));
-  const docs = [...(d.documents || [])].sort((a, b) => (b.open_passages || 0) - (a.open_passages || 0) || (b.source_age_days || 0) - (a.source_age_days || 0));
-  const maxOpen = Math.max(1, ...docs.map((x) => x.open_passages || 0));
-  $('#q-open').replaceChildren(docs.length ? el('table', {}, el('thead', {}, el('tr', {}, ['Bron', 'Route', 'Open passages', 'Leeftijd', 'Blokkade', ''].map((h, i) => el('th', { class: i === 2 || i === 3 ? 'num' : '', text: h })))),
-    el('tbody', {}, docs.map((x) => el('tr', {}, el('td', { text: x.title }), el('td', { text: ROUTE_NL[x.route] || x.route || '—' }),
-      el('td', { class: 'num' }, el('div', { class: 'barcell', style: 'justify-content:flex-end' }, el('span', { class: 'bar', style: `width:${Math.max(2, (x.open_passages || 0) / maxOpen * 90)}px` }), nf.format(x.open_passages || 0))),
-      el('td', { class: 'num', text: x.source_age_days === null || x.source_age_days === undefined ? '—' : x.source_age_days.toLocaleString('nl-NL', { maximumFractionDigits: 1 }) + ' d' }),
-      el('td', { class: 'mono', text: x.processing_blocker || '—' }),
-      el('td', {}, el('a', { href: '/inzicht/document?document=' + encodeURIComponent(x.snapshot_id) }, 'Diagnose'), ' · ',
-        el('button', { type: 'button', class: 'linkbtn', onclick: () => openSystem(x.doc_ref) }, 'Verzoeken'))))))
-    : el('p', { class: 'tm-empty', text: 'Geen bronnen in dit cohort.' }));
-  qualityTrend($('#q-trend'), d.trend || []);
   const fields = Object.entries(d.changed_fields || {}).sort((a, b) => b[1] - a[1]);
   hbars($('#q-fields'), fields.map(([k, v]) => ({ label: FIELD_NL[k] || k, value: v, text: nf.format(v) })), { empty: 'Geen vastgelegde inhoudswijzigingen.' });
   const runs = Object.entries(d.processing_runs || {}).sort((a, b) => b[1] - a[1]);
   hbars($('#q-runs'), runs.map(([k, v]) => ({ label: RUN_NL[k] || k, value: v, text: nf.format(v) })), { empty: 'Geen verwerkingsruns in dit cohort.' });
   $('#q-defs').replaceChildren(el('ul', {}, [...Object.values(d.definitions || {}), ...(d.limitations || []), d.readiness_reason, d.clinical_reason].filter(Boolean).map((t) => el('li', { text: t }))));
 }
-function qualityTrend(box, trend) {
-  box.replaceChildren();
-  if (trend.length < 2) { box.append(el('p', { class: 'tm-empty', text: 'Nog te weinig bewaarde metingen voor een trend. Elke nieuwe meting wordt bewaard.' })); return; }
-  const W = 640, H = 170, L = 44, R = 30;
-  const max = niceMax(Math.max(...trend.map((t) => t.open_passages || 0)));
-  const x = (i) => L + (i / (trend.length - 1)) * (W - L - R), y = (v) => H - (v / max) * H;
-  const svg = svgEl('svg', { viewBox: `0 -14 ${W} ${H + 38}`, class: 'chart', role: 'img', 'aria-label': 'Open passages per meting' });
-  gridY(svg, max, W - R, H, L, (v) => compact(Math.round(v)));
-  trend.forEach((t, i) => { if (i % Math.max(1, Math.ceil(trend.length / 6)) === 0) { const label = svgEl('text', { x: x(i), y: H + 16, 'text-anchor': 'middle' }); label.textContent = new Date(t.as_of).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }); svg.append(label); } });
-  svg.append(svgEl('path', { d: trend.map((t, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(t.open_passages || 0).toFixed(1)).join(''), fill: 'none', stroke: 'var(--series-1)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-  const last = trend[trend.length - 1];
-  svg.append(svgEl('circle', { cx: x(trend.length - 1), cy: y(last.open_passages || 0), r: 4, fill: 'var(--series-1)', stroke: 'var(--surface-1)', 'stroke-width': 2 }));
-  const cross = svgEl('line', { y1: 0, y2: H, stroke: 'var(--axis)', 'stroke-width': 1, visibility: 'hidden' }); svg.append(cross);
-  const hit = svgEl('rect', { x: L, y: 0, width: W - L - R, height: H, fill: 'transparent' });
-  hit.addEventListener('pointermove', (event) => { const b = svg.getBoundingClientRect(); const px = (event.clientX - b.left) / b.width * W;
-    const i = Math.max(0, Math.min(trend.length - 1, Math.round(((px - L) / (W - L - R)) * (trend.length - 1))));
-    cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
-    showTip(event, new Date(trend[i].as_of).toLocaleString('nl-NL'), [['open passages', nf.format(trend[i].open_passages || 0), 'var(--series-1)'], ['bronnen', nf.format(trend[i].cohort_size || 0)]]); });
-  hit.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); hideTip(); });
-  svg.append(hit); box.append(svg);
-}
 for (const [key, value] of new URLSearchParams(state.qparams)) { const field = $('#q-form').elements[key]; if (field) field.value = value; }
 $('#q-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const data = new URLSearchParams(); for (const [k, v] of new FormData(event.target)) if (String(v).trim()) data.set(k, String(v).trim());
+  if (!$('#q-review').hidden || new URLSearchParams(state.qparams).get('analysis') === 'review')
+    data.set('analysis','review');
   loadQuality(data.toString());
 });
 

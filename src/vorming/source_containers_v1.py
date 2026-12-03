@@ -116,10 +116,10 @@ _ACCOUNTING_RULES = (
 )
 
 
-def accounting_reason(text):
+def accounting_reason(text, *, require_known_navigation=False):
     """Machine reason for source accountability; whole range only, never location."""
     reason = metadata_reason(text)
-    if reason:
+    if reason and not (reason == 'navigation' and require_known_navigation):
         return reason
     text = text.strip()
     return next((reason for rule, reason in _ACCOUNTING_RULES if rule.fullmatch(text)), None)
@@ -146,6 +146,14 @@ def bound_context_valid(obj, *, fragments=None):
         return True
     if not isinstance(raw, dict):
         return False
+    if raw.get('version')=='human-source-bound-context-v1':
+        try:
+            if fragments is not None:
+                from src.vorming.human_annotation_projection_v1 import validate_context
+                validate_context(obj,fragments,(obj.get('source') or {}).get('source_checksum'))
+            return context_matches_target(obj)
+        except (KeyError,TypeError,ValueError):
+            return False
     try:
         valid = context_matches_target(obj)
         entries = raw.get('entries')

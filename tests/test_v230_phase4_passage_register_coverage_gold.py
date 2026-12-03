@@ -37,7 +37,7 @@ from src.vorming.admission_gate_v1 import (
 )
 from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES
 from src.vorming.extract_coverage_v1 import coverage_by_section
-from src.vorming.extract_metrics_v1 import (
+from src.evaluation.extract_metrics_v1 import (
     EXTRACT_QUALITY_METRICS,
     compute_extract_metrics,
     extract_quality_claim_allowed,
@@ -195,6 +195,14 @@ def _client(console: OperationsConsole, *, production_app) -> TestClient:
 
 
 def _card(html: str, object_id: str) -> str:
+    if 'class="ko-review-layout"' in html and object_id in html:
+        main = re.search(
+            r'<main(?=\s)[^>]*\sclass="(?:[^"]*\s)?ko-page(?:\s[^"]*)?"[^>]*>(.*?)</main>',
+            html,
+            re.S,
+        )
+        assert main is not None, "focused review main not found"
+        return main.group(1)
     match = re.search(
         rf'<article class="[^"]*review-card[^"]*"[^>]*>.*?</article>',
         html,
@@ -550,8 +558,8 @@ def test_primary_review_card_has_no_register_or_metrics_jargon(tmp_path: Path, *
     for token in PROTOCOL_REGISTER_JARGON:
         assert token not in card
     assert "Ja" in card
-    assert "Nee, ik mis uitleg eromheen" in card
-    assert "Review opslaan en volgende" in card
+    assert "Aanpassen" in card
+    assert "Goedkeuren en opslaan" in card
 
 
 def test_researcher_ops_surface_may_show_coverage_without_touching_the_card(tmp_path: Path, *, production_app, production_console) -> None:
@@ -561,7 +569,7 @@ def test_researcher_ops_surface_may_show_coverage_without_touching_the_card(tmp_
     adviseert = _find_by_text(console.snapshot_objects(receipt["snapshot_id"]), ADVISEERT)
     client = _client(console, production_app=production_app)
     index = client.get(
-        f"/settings/technical?document={receipt['snapshot_id']}"
+        f"/inzicht/document?document={receipt['snapshot_id']}"
     ).text
     card_html = client.get(
         f"/review?document={receipt['snapshot_id']}&object={adviseert['object_id']}"
@@ -599,7 +607,10 @@ def test_boom_path_stays_v225_and_is_not_a_richtlijn_admission_gate(tmp_path: Pa
     types = {obj.get("proposed_object_type") or obj.get("object_type") for obj in objects}
     assert types <= set(CLOSED_BOOM_TYPES) | {"unclassified", "document"}
     for obj in objects:
-        assert admission_of(obj).get("gate_result") in {None, "", GATE_ALLOWED} or not admission_of(obj)
+        # Until review binds the annotated routes, only the tree's own route gate holds a unit back.
+        admission = admission_of(obj)
+        assert (admission.get("gate_result") in {None, "", GATE_ALLOWED} or not admission
+                or admission.get("admission_version") == "decision-tree-construction-v1")
         register = passage_register_of(obj)
         if register:
             assert register.get("status") in PASSAGE_REGISTER_STATUSES
@@ -615,12 +626,11 @@ def test_phase3_cockpit_and_sterkte_still_present(tmp_path: Path, *, production_
         f"/review?document={receipt['snapshot_id']}&object={adviseert['object_id']}"
     ).text
     card = _card(html, adviseert["object_id"])
-    assert "Gevonden onder" in card
-    assert "Dit klopt" in card
-    assert "Andere kop kiezen" not in card
-    assert "Passage herstellen in Vorming" in card
-    assert "Open volledige richtlijn" in card or "broncontext" in card.lower()
-    assert "Geen zelfstandig stukje kennis" in card
+    assert "Staat dit op de juiste plek?" in card
+    assert "Andere plek kiezen" not in card and "task=repair" not in card
+    assert "Open volledige bron" in card
+    assert "Is dit toepasbaar?" in card and "Is dit compleet?" in card
+    assert re.search(r'<button[^>]+value="approve"[^>]+disabled', card)
     assert is_slow_review_duty(adviseert, fragments=console.review_source_fragments(receipt["snapshot_id"]), bindings=console.object_review_bindings(receipt["snapshot_id"])) is True
 
 

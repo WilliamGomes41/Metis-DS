@@ -123,12 +123,14 @@ def seed(root, backend, route, patch):
         date="2026-10-12", live_url="", class_="beslisboom" if route.startswith("decision") else "richtlijn", family="fixture",
         named_reviewers=[reviewer["account_id"]],
         review_policy=({"contract": REVIEW_POLICY_CONTRACT, "revision": 1,
-                        "primary": reviewer["account_id"], "assignments": []} if route == "decision-pdf" else None))
+                        "primary": reviewer["account_id"], "assignments": []} if route.startswith("decision") else None))
     sid = receipt["snapshot_id"]
     rows = console._load_objects(sid, remember=False)
     target = next(row for row in console.snapshot_objects(sid)
                   if ((row.get("metadata") or {}).get("semantic_passage", {}).get("selection_origin") == "proposal_selected"
-                      if not route.startswith("decision") else row["object_type"] not in {"document", "heading"}))
+                      if not route.startswith("decision") else row["object_type"] not in {"document", "heading"}
+                      # A tree passage whose own fragment is among its offered source units.
+                      and selected(console.source_units(snapshot_id=sid, object_id=row["object_id"]), row)))
     if not route.startswith("decision"):
         assert KEY in console._envelope(sid)
     if route.startswith("legacy"):
@@ -212,8 +214,9 @@ def test_cache_move_real_routes_and_new_revision(backend, tmp_path, monkeypatch,
                 "snapshot_revision": before["revision"], "suitability": "mist_context",
                 "eindoordeel": "goedkeuren_na_correctie", "comment": "Bronselectie aanpassen.",
                 "documentpositie_action": "dit_klopt", "type_action": "dit_klopt"})
-            assert response.status_code == 200, response.text
-            assert 'action="/review/resolve"' in response.text
+            assert response.status_code == 400, response.text
+            assert 'data-error-code="structured_repair_required"' in response.text
+            assert 'action="/review/resolve"' not in response.text
         assert console.source_units(snapshot_id=sid, object_id=target["object_id"]) == units
         assert console.source_fragment_catalog(snapshot_id=sid, object_id=target["object_id"]) == catalog
         assert console.open_source_passage(snapshot_id=sid, object_id=target["object_id"], include_document=True)["freeze_bytes"] == data
@@ -221,6 +224,13 @@ def test_cache_move_real_routes_and_new_revision(backend, tmp_path, monkeypatch,
         assert not old.exists()
     ids = selected(units, target)
     assert ids
+    if route.startswith("decision"):
+        # A tree's source selection is corrected in its annotation, not by source units.
+        refused = resolve(client, console, sid, target, ids)
+        assert refused.status_code == 400
+        assert 'data-error-code="annotation_source_owned"' in refused.text
+        assert state(console, sid) == before
+        return
     if not route.startswith("decision"):
         assert len(ids) >= 2
         ids = ids[:1]
@@ -332,16 +342,19 @@ with pytest.MonkeyPatch.context() as patch:
 
 
 def test_mapping_change_during_preparation_preserves_winner(backend, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from src.review.review_command_state_v1 import active_review_command
     _, initial, _, sid, target, _ = seed(tmp_path, backend, "selected-html", monkeypatch)
     units = initial.source_units(snapshot_id=sid, object_id=target["object_id"])
     shutil.rmtree(tmp_path / "cache-old")
     app, console = installed(tmp_path, tmp_path / "cache-new", backend, monkeypatch)
-    original = console.source_units
-    reads, winner = [], []
-    def change_after_read(**kwargs):
-        result = original(**kwargs)
-        reads.append(1)
-        if len(reads) == 2:  # closure evidence first, command preparation second
+    original = console._store_write_lock
+    winner = []
+    @contextmanager
+    def change_before_commit():
+        # Native mutation after preparation, before the real outer commit lock.
+        # The preparation kernel itself deliberately refuses workflow SQL.
+        if active_review_command(console) is None and not winner:
             envelope = deepcopy(console._envelope(sid))
             record = envelope[KEY]
             ref_id = target["provenance"]["source_fragments"][0]["raw_object_id"]
@@ -351,8 +364,9 @@ def test_mapping_change_during_preparation_preserves_winner(backend, tmp_path, m
             record["record_hash"] = stable_hash({key: value for key, value in record.items() if key != "record_hash"})
             replace_envelope(console, sid, envelope)
             winner.append(state(console, sid))
-        return result
-    monkeypatch.setattr(console, "source_units", change_after_read)
+        with original():
+            yield
+    monkeypatch.setattr(console, "_store_write_lock", change_before_commit)
     assert resolve(client_for(app), console, sid, target, selected(units, target)).status_code >= 400
     assert winner
     _, fresh = installed(tmp_path, tmp_path / "cache-new", backend, monkeypatch)

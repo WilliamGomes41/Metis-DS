@@ -91,10 +91,10 @@ def _same_section(left: dict[str, Any], right: dict[str, Any]) -> bool:
 
 def _may_join(left: dict[str, Any], right: dict[str, Any]) -> bool:
     left_text = _fragment_text(left)
-    right_text = _fragment_text(right)
-    if not left_text or not right_text or _is_boundary(left) or _is_boundary(right):
+    if not left_text or has_terminal_sentence_boundary(left_text):
         return False
-    if has_terminal_sentence_boundary(left_text):
+    right_text = _fragment_text(right)
+    if not right_text or _is_boundary(left) or _is_boundary(right):
         return False
     if not _same_section(left, right):
         return False
@@ -200,7 +200,7 @@ def _with_status(fragment: dict[str, Any], status: str) -> dict[str, Any]:
 
 def _mark_unresolved_if_open(fragment: dict[str, Any]) -> dict[str, Any]:
     text = _fragment_text(fragment)
-    if text and not _is_boundary(fragment) and not has_terminal_sentence_boundary(text):
+    if text and not has_terminal_sentence_boundary(text) and not _is_boundary(fragment):
         fragment["source_reconstruction"]["status"] = STATUS_UNRESOLVED
     return fragment
 

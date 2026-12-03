@@ -7,6 +7,8 @@
 # release-control-evidence: concurrent stale
 """
 from __future__ import annotations
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from tests.semantic_fixture_support import bind_fixture_selections
 
 from pathlib import Path
@@ -108,11 +110,14 @@ def _complete_review(
         for obj in console.snapshot_objects(snapshot_id)
         if obj.get("object_type") == "unclassified"
     )
+    from src.vorming.human_annotation_projection_v1 import has_literal_support
+    literal_support = has_literal_support(target, console.review_source_fragments(snapshot_id))
     console.review_object(
         actor_id=accounts["reviewer"]["account_id"],
         snapshot_id=snapshot_id,
         object_id=target["object_id"],
         decision="approve",
+        assessment=affirmative_assessment(), evidence_not_applicable=not literal_support,
         confirmed_object_type="explanation",
     )
 
@@ -218,18 +223,19 @@ def test_view_model_preserves_codes_order_categories_and_recovery() -> None:
 
 def test_publish_page_separates_curation_and_technical_blockers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, production_app, production_console) -> None:
     console, _accounts, receipt, _source = _console_with_document(tmp_path, production_console=production_console)
+    curation_blockers = ["source_passage_review_incomplete", "review_repair_incomplete", "review_disposition_inconsistent"]
     considered = {
         "state": "captured_not_published",
         "publication_ready": False,
         "publish_allowed": False,
         "publishable_object_count": 1,
         "curation_ready": False,
-        "curation_blockers": ["source_passage_review_incomplete"],
+        "curation_blockers": curation_blockers,
         "unresolved_review_object_count": 0,
         "unresolved_source_passage_count": 4,
         "technical_ready": False,
         "technical_blockers": ["four_eyes_required"],
-        "blockers": ["four_eyes_required", "source_passage_review_incomplete"],
+        "blockers": ["four_eyes_required", *curation_blockers],
     }
     monkeypatch.setattr(
         console,
@@ -248,6 +254,9 @@ def test_publish_page_separates_curation_and_technical_blockers(tmp_path: Path, 
     assert 'data-blocker-code="source_passage_review_incomplete"' in page.text
     assert 'data-blocker-code="four_eyes_required"' in page.text
     assert "Nog 4 inhoudelijke bronpassage(s)" in page.text
+    assert "Er staat nog een inhoudelijke correctie open." in page.text
+    assert "De reviewuitkomst en de vastgelegde passage-afhandeling zijn niet consistent." in page.text
+    assert "task=repair" not in page.text
     assert "Open Review" in page.text
     assert 'data-publish-form' not in page.text
     assert str(receipt["snapshot_id"]) in page.text
@@ -277,7 +286,7 @@ def test_publish_form_is_only_rendered_for_publication_ready(tmp_path: Path, mon
 
     assert page.status_code == 200
     assert 'data-publication-state="ready"' in page.text
-    assert "Klaar voor publicatie: 2 gereviewde kennisobjecten" in page.text
+    assert "Klaar om te publiceren: 2 gereviewde kennisobjecten" in page.text
     assert 'data-publish-form' in page.text
     assert 'name="publish_confirmed"' in page.text
 
@@ -387,3 +396,101 @@ def test_superseded_review_passage_is_terminal_for_source_closure() -> None:
     assert disposition["outcome"] == "superseded"
     assert closure["source_passage_review_complete"] is True
     assert closure["unresolved_source_passage_ids"] == []
+
+
+def test_dashboard_publication_follows_active_releases_and_current_readiness(
+    tmp_path, monkeypatch, production_app, production_console,
+):
+    from urllib.parse import urlencode
+
+    from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError
+    from tests.test_live_v1_working_v2_v1 import _complete_review as complete_successor
+
+    console, accounts, receipt, _ = _console_with_document(tmp_path, production_console=production_console)
+    snapshot = receipt["snapshot_id"]
+    publisher_id = accounts["publisher"]["account_id"]
+    store = console.canonical_publication_store
+    watcher = _client(console, production_app=production_app)
+    publisher = _client(console, production_app=production_app)
+    assert watcher.get("/publicaties").status_code == 401
+    _login(watcher, "reviewer.bert")
+    _login(publisher, "publisher.carla")
+
+    def get(client):
+        return client.get("/mijn-werk/status").json()
+
+    def task(snapshot_id):
+        return "/publish?" + urlencode({"document": snapshot_id})
+
+    def publish(snapshot_id):
+        return publisher.post("/publish", data={"snapshot_id": snapshot_id, "publish_confirmed": "yes"},
+                              follow_redirects=False)
+
+    assert get(watcher)["published"] == 0
+    assert "Er zijn geen actieve publicaties." in watcher.get("/publicaties").text
+    assert task(snapshot) not in get(publisher)["actions_html"]
+    assert publish(snapshot).status_code == 400
+    assert get(watcher)["published"] == 0
+
+    _complete_review(console, accounts, receipt)
+    assert task(snapshot) in get(publisher)["actions_html"]
+    assert task(snapshot) not in get(watcher)["actions_html"]
+    assert 'data-publish-form' in publisher.get(task(snapshot)).text
+    assert watcher.get(task(snapshot)).status_code == 403
+    assert publisher.post("/publish", data={"snapshot_id": snapshot}).status_code == 400
+
+    def refuse_write(**_payload):
+        raise CanonicalPublicationStoreError("test_registry_write_failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "persist_published_release", refuse_write)
+        assert publish(snapshot).status_code >= 400
+        assert get(watcher)["published"] == 0
+        assert task(snapshot) in get(publisher)["actions_html"]
+
+    assert publish(snapshot).status_code == 303
+    v1 = store.release_for_snapshot(snapshot)
+    assert get(watcher)["published"] == len(v1["objects"]) > 0
+    assert task(snapshot) not in get(publisher)["actions_html"]
+    assert 'data-my-work-metric="published"' in watcher.get("/").text
+    active = watcher.get("/publicaties")
+    assert active.status_code == 200 and "Continentie fixture" in active.text
+    assert task(snapshot) not in active.text
+    assert task(snapshot) in publisher.get("/publicaties").text
+
+    successor = console.create_review_successor(
+        actor_id=accounts["researcher"]["account_id"], snapshot_id=snapshot,
+        command_id="dashboard-successor", reason="Nieuwe beoordeling",
+        expected_revision=console.objects_revision(snapshot),
+        policy={"contract": "explicit-review-v1", "revision": 1,
+                "primary": accounts["reviewer"]["account_id"], "assignments": []},
+    )["snapshot_id"]
+    assert get(watcher)["published"] == len(v1["objects"])
+    assert task(successor) not in get(publisher)["actions_html"]
+    complete_successor(console, reviewer_id=accounts["reviewer"]["account_id"], snapshot_id=successor)
+    assert task(successor) in get(publisher)["actions_html"]
+
+    def refuse_read(*_args, **_kwargs):
+        raise CanonicalPublicationStoreError("test_registry_unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "active_publication_catalog", refuse_read)
+        assert get(watcher)["published"] is None
+        assert watcher.get("/publicaties").status_code == 503
+    with monkeypatch.context() as patch:
+        patch.setattr(console, "_canonical_list_release_rows", refuse_read)
+        assert task(successor) not in get(publisher)["actions_html"]
+        assert "tijdelijk niet beschikbaar" in get(publisher)["actions_html"]
+
+    assert publish(successor).status_code == 303
+    v2 = store.release_for_snapshot(successor)
+    assert get(watcher)["published"] == len(v2["objects"])
+    assert [row["release_id"] for row in store.active_publication_catalog()] == [v2["release_id"]]
+    active = publisher.get("/publicaties").text
+    assert task(successor) in active and task(snapshot) not in active
+    assert task(successor) not in get(publisher)["actions_html"]
+
+    console.withdraw_document(actor_id=publisher_id, snapshot_id=successor, expected_release_id=v2["release_id"],
+                              reason="Testintrekking")
+    assert get(watcher)["published"] == 0
+    assert "Er zijn geen actieve publicaties." in watcher.get("/publicaties").text

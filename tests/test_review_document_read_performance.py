@@ -11,7 +11,7 @@ import pytest
 from tests.test_review_render_source_reuse import review_client  # noqa: F401
 
 
-@pytest.mark.parametrize('task', ['individual', 'batch', 'inventory'])
+@pytest.mark.parametrize('task', ['contextual', 'second_review', 'batch', 'inventory'])
 def test_document_tasks_use_compact_inputs_and_prepared_source(review_client, monkeypatch, task):
     import src.vorming.knowledge_materialisation_v1 as materialisation
 
@@ -50,13 +50,13 @@ def test_document_tasks_use_compact_inputs_and_prepared_source(review_client, mo
     assert not counts['source_comparisons'], counts
     assert not counts['deep_status'], counts
     assert not counts['full_envelope'], counts
-    assert counts['objectset'] == 1, counts
+    assert counts['objectset'] == (1 if task == 'inventory' else 0), counts
     assert console.snapshot_objects(sid) == before
     assert console._envelope(sid) == envelope_before
 
 
 @pytest.mark.parametrize('review_client', ['large'], indirect=True)
-@pytest.mark.parametrize('task', ['individual', 'inventory'])
+@pytest.mark.parametrize('task', ['contextual', 'inventory'])
 def test_document_queue_pages_preserve_every_candidate(review_client, task):
     console, client, sid = review_client
     before = deepcopy(console.snapshot_objects(sid))
@@ -81,7 +81,7 @@ def test_complete_document_does_not_transfer_processing_archives(review_client, 
     console, client, sid = review_client
     sizes = []
     monkeypatch.setattr(performance._LOGGER, 'info', lambda _format, *args: sizes.append(args[-1]))
-    params = {'document': sid, 'task': 'individual'}
+    params = {'document': sid, 'task': 'contextual'}
     assert client.get('/review', params=params).status_code == 200
     baseline = sizes[-1]
     store = console.workflow_document_store
@@ -111,8 +111,16 @@ def test_batch_pages_keep_every_candidate_and_the_existing_form_pin(review_clien
         assert not seen & ids
         seen.update(ids)
         assert f'pagina {page} van 3' in response.text
-        assert f'name="snapshot_revision" value="{before}"' in response.text
+        from src.review.review_passage_read_v1 import resolve_review_revision
+        pin = re.search(r'name="snapshot_revision" value="([^"]+)"', response.text)[1]
+        assert pin.startswith('review-generation-v1:')
+        assert resolve_review_revision(console, sid, pin) == before
     assert seen == candidates
+    for task in ('contextual', 'second_review'):
+        response = client.get('/review', params={'document': sid, 'task': task, 'queue_page': 3})
+        assert response.status_code == 200
+        assert set(re.findall(r'name="object_ids" value="([^"]+)"', response.text)) == ids
+        assert re.search(r'name="snapshot_revision" value="([^"]+)"', response.text)[1] == pin
 
 
 @pytest.mark.parametrize('review_client', ['batch-large'], indirect=True)
@@ -142,7 +150,7 @@ def test_queue_navigation_keeps_document_return_filters(review_client):
     from html import unescape
     from urllib.parse import parse_qs, urlsplit
     _console, client, sid = review_client
-    page = client.get('/review', params={'document': sid, 'task': 'individual',
+    page = client.get('/review', params={'document': sid, 'task': 'contextual',
         'q': 'zorg & huid', 'page': 2, 'theme': 'huid'})
     assert page.status_code == 200
     next_link = re.search(r'href="([^"]+)">Volgende</a>', page.text)[1]
@@ -155,7 +163,7 @@ def test_queue_navigation_keeps_document_return_filters(review_client):
     assert query['q'] == ['zorg & huid'] and query['page'] == ['2'] and query['theme'] == ['huid']
 
 
-@pytest.mark.parametrize('task', ['individual', 'inventory', 'batch'])
+@pytest.mark.parametrize('task', ['contextual', 'inventory', 'batch'])
 def test_open_document_keeps_full_formation_warning(tmp_path, production_console, monkeypatch, task):
     import src.vorming.knowledge_materialisation_v1 as materialisation
     from fastapi.testclient import TestClient
@@ -187,7 +195,7 @@ def test_open_document_keeps_full_formation_warning(tmp_path, production_console
         login(client, 'reviewer')
         page = client.get('/review', params={'document': sid, 'task': task})
     assert page.status_code == 200
-    assert 'data-formation-incomplete' in page.text and 'Vormingsproblemen behandelen' in page.text
+    assert 'data-formation-incomplete' in page.text and f'href="/inzicht/document?document={sid}">Bekijk documentdiagnose' in page.text
     assert calls == [1] and not comparisons
     assert (console.snapshot_objects(sid), console._envelope(sid)) == before
 
@@ -224,3 +232,27 @@ def test_document_capture_keeps_objectset_pin_when_a_writer_commits(review_clien
     with console.document_read_operation():
         fresh = read_review_document(console, actor, sid)
     assert any(o.get('read_race_marker') == 'new-committed-state' for o in fresh.objects)
+
+
+def test_complete_source_validates_shared_block_maps_once(review_client, monkeypatch):
+    from src.vorming import semantic_passage_v1 as semantic
+
+    console, _client, sid = review_client
+    original = semantic._block_id
+    verified = []
+
+    def observe(source, text):
+        result = original(source, text)
+        verified.append(result)
+        return result
+
+    monkeypatch.setattr(semantic, '_block_id', observe)
+    fragments = console.review_source_fragments(sid)
+    assert fragments.root.complete
+    views = fragments.root.payload['views']
+    unique = {id(view['blocks']): view['blocks'] for view in views.values()}
+    assert len(unique) < len(views)
+    assert Counter(verified) == Counter(block['block_id'] for blocks in unique.values() for block, _ in blocks)
+    for name in views:
+        carrier = fragments.root.carriers[name]
+        assert list(carrier.block_index) == [block['block_id'] for block, _ in carrier.blocks]

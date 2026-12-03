@@ -8,7 +8,10 @@
 # release-control-evidence: releasebewijs
 """
 from __future__ import annotations
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from tests.semantic_fixture_support import bind_fixture_selections
+from tests.test_v215_ingest_date_version_review_lanes import _compact_review_form
 
 from pathlib import Path
 
@@ -62,10 +65,10 @@ def _console(tmp_path: Path, *, production_console) -> tuple[OperationsConsole, 
         live_url="https://example.test/d53b",
         class_="richtlijn",
         family="test",
-        named_reviewers=[
-            reviewer_a["account_id"],
-            reviewer_b["account_id"],
-        ],
+        named_reviewers=[],
+        review_choice={"contract": "review-configuration-v2", "option": "two_others",
+                       "reviewers": [reviewer_a["account_id"], reviewer_b["account_id"]],
+                       "readers": [], "four_eyes_required": True},
     )
     snapshot_id = result["snapshot_id"]
 
@@ -132,21 +135,14 @@ def _console(tmp_path: Path, *, production_console) -> tuple[OperationsConsole, 
     )
 
 
-def test_legacy_task_names_only_normalize_to_canonical_tasks() -> None:
-    assert normalize_review_task("headings") == "structure"
-    assert normalize_review_task("individual") == "contextual"
-    assert normalize_review_task("together") == "batch"
-    assert normalize_review_task("control") == "repair"
-    assert normalize_review_task("decisions") == "history"
-    assert normalize_review_task("closure") == "disposition"
-    assert normalize_review_task("second_review") == "second_review"
+def test_review_task_normalization_accepts_canonical_tasks() -> None:
+    for retired in ("headings", "individual", "together", "control", "decisions", "history", "closure", "repair"):
+        assert normalize_review_task(retired) == ""
     for canonical in (
         "structure",
         "contextual",
         "batch",
         "second_review",
-        "repair",
-        "history",
         "disposition",
     ):
         assert normalize_review_task(canonical) == canonical
@@ -216,13 +212,13 @@ def test_second_review_approval_preserves_canonical_tuple_and_is_idempotent(tmp_
         snapshot_id=snapshot_id,
         object_id=object_id,
         expected_revision=console.objects_revision(snapshot_id),
+        assessment=affirmative_assessment(), evidence_not_applicable=True,
     )
 
     after = next(row for row in console.snapshot_objects(snapshot_id) if row["object_id"] == object_id)
     assert after["object_version"] == before_version
     assert compute_canonical_object_hash(after) == before_hash
-    assert after["governance"]["second_review"]["status"] == "approved"
-    assert after["governance"]["second_review"]["reviewer"] == accounts["reviewer_b"]["username"]
+    assert after["governance"]["second_review"] == before["governance"]["second_review"]
 
     bindings = console.object_review_bindings(snapshot_id)
     assert set(exact_current_approver_ids(after, bindings)) == {
@@ -236,6 +232,7 @@ def test_second_review_approval_preserves_canonical_tuple_and_is_idempotent(tmp_
         actor_id=accounts["reviewer_b"]["account_id"],
         snapshot_id=snapshot_id,
         object_id=object_id,
+        assessment=affirmative_assessment(), evidence_not_applicable=True,
     )
     assert len([
         row for row in read_events(console._ledger_path)
@@ -246,13 +243,11 @@ def test_second_review_approval_preserves_canonical_tuple_and_is_idempotent(tmp_
 def test_first_reviewer_cannot_self_approve_second_review(tmp_path: Path, *, production_console) -> None:
     console, accounts, snapshot_id, object_id = _console(tmp_path, production_console=production_console)
 
-    with pytest.raises(ConsoleError, match="independent_second_reviewer_required"):
-        console.approve_second_review(
-            actor_id=accounts["reviewer_a"]["account_id"],
-            snapshot_id=snapshot_id,
-            object_id=object_id,
-            expected_revision=console.objects_revision(snapshot_id),
-        )
+    before = console.object_review_bindings(snapshot_id)
+    console.approve_second_review(actor_id=accounts["reviewer_a"]["account_id"],
+        snapshot_id=snapshot_id, object_id=object_id, expected_revision=console.objects_revision(snapshot_id))
+    assert console.object_review_bindings(snapshot_id) == before
+
 
 
 def test_stale_second_review_write_does_not_add_binding(tmp_path: Path, *, production_console) -> None:
@@ -295,19 +290,25 @@ def test_second_review_http_surface_is_read_only_for_canonical_semantics(tmp_pat
     assert f"object={object_id}" in lane.text
     assert "task=second_review" in lane.text
 
+    before = console._current_object(snapshot_id, object_id)
+    before_identity = (before['object_version'], compute_canonical_object_hash(before))
     card = client.get(
         f"/review?document={snapshot_id}&object={object_id}&task=second_review"
     )
     assert card.status_code == 200
-    assert "Onafhankelijke tweede beoordeling" in card.text
-    assert "Tweede beoordeling goedkeuren" in card.text
-    assert 'action="/review/second-review"' in card.text
-    assert '<input type="radio" name="type_action"' not in card.text
-    assert '<input type="checkbox" name="relation_choice"' not in card.text
-    assert "Wat voor informatie is dit?" not in card.text
+    assert 'Onafhankelijke tweede review' in card.text
+    form = _compact_review_form(card.text)
+    assert form['attrs']['action'] == '/review/second-review'
+    fields = {item.get('name') for item in form['inputs']}
+    assert {'applicable', 'complete', 'placed_correctly'} <= fields
+    assert not fields & {'type_action', 'relation_choice', 'confirmed_object_type', 'recommendation_direction', 'recommendation_strength_level'}
+    assert not any('checked' in item for item in form['inputs'] if item.get('type') == 'radio')
+    assert 'Wat voor informatie is dit?' not in card.text
+    after = console._current_object(snapshot_id, object_id)
+    assert (after['object_version'], compute_canonical_object_hash(after)) == before_identity
 
 
-def test_legacy_individual_url_redirects_into_contextual_surface(tmp_path: Path, *, production_app, production_console) -> None:
+def test_canonical_contextual_surface(tmp_path: Path, *, production_app, production_console) -> None:
     console, accounts, snapshot_id, _object_id = _console(tmp_path, production_console=production_console)
     app = production_app(console)
     client = TestClient(app)
@@ -316,7 +317,7 @@ def test_legacy_individual_url_redirects_into_contextual_surface(tmp_path: Path,
         data={"username": accounts["reviewer_b"]["username"], "password": PASSWORD},
     )
 
-    response = client.get(f"/review?document={snapshot_id}&task=individual")
+    response = client.get(f"/review?document={snapshot_id}&task=contextual")
     assert response.status_code == 200
     assert "Kennisvoorstellen beoordelen" in response.text
     assert "task=individual" not in response.text

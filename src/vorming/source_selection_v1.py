@@ -13,6 +13,11 @@ from src.vorming.processing_document_budget_v1 import projection as document_bud
 UNCHECKED = "volledigheid nog niet gecontroleerd"
 
 
+def progress_attempt_key(attempt):
+    # Older compact summaries record the start time but omit the attempt id.
+    return attempt.get("attempt_id") or attempt.get("started_at") or ""
+
+
 def authorize(console, actor_id, envelope):
     return authorize_account(console._account(actor_id, current=True), envelope)
 
@@ -31,7 +36,7 @@ def authorize_account(account, envelope):
 
 def resume_contract_current(envelope):
     """A resume MAG NIET continue a checkpoint formed under another full contract identifier."""
-    from src.vorming.pre_review_semantic_v1 import semantic_contract_version
+    from src.vorming.semantic_proposal_contract_v1 import semantic_contract_version
     components = _resume_components(envelope)
     return components.get("semantic_contract_version") == semantic_contract_version(field_contract_v3=True)
 
@@ -71,8 +76,13 @@ def assert_resume_configuration(console, envelope):
 
 def reserve_selection(console, *, actor_id, snapshot_id, command_id, expected_revision):
     with console._reprocessing_transaction(snapshot_id):
-        envelope = deepcopy(console._envelope(snapshot_id))
+        envelope = deepcopy(console._processing_command_envelope(snapshot_id,command_id=command_id))
         authorize(console, actor_id, envelope)
+        from src.vorming.human_annotation_v1 import owns_source
+        if owns_source(console, snapshot_id):
+            raise ConsoleError('annotation_source_owned')
+        from src.vorming.human_annotation_decision_tree_v1 import require_annotation_command
+        require_annotation_command(envelope)
         if console.snapshot_is_published(snapshot_id):
             raise ConsoleError("published_objects_must_not_be_rewritten")
         previous = next((a for a in envelope.get("processing_attempts", []) if a["command_id"] == command_id), None)
@@ -88,7 +98,7 @@ def reserve_selection(console, *, actor_id, snapshot_id, command_id, expected_re
         if console._can_resume_formation(snapshot_id):
             kind = "resume"
         else:
-            if (objects or console._bindings.get(snapshot_id) or envelope.get("review_passes")
+            if (objects or console._bindings.get(snapshot_id)
                     or envelope.get("publication_eligibility") != PRE_REVIEW_BLOCKED):
                 raise ConsoleError("pre_review_retry_existing_work")
             # A received-but-unformed document may legitimately produce only
@@ -194,14 +204,12 @@ def projection(console, *, actor_id, snapshot_id, documents, observations=None, 
     from pathlib import Path
     from src.vorming.source_accountability_v1 import is_source_record
     from src.vorming.admission_gate_v1 import is_admission_blocked
-    envelope = console._envelope(snapshot_id)
+    envelope = console._processing_envelope(snapshot_id)
     authorize(console, actor_id, envelope)
     # The combined workspace may already own this exact document's problem read.
     # Reuse its disposable status instead of repeating the completeness checks.
     if processing is None:
         processing = console.processing_status(snapshot_id, actor_id=actor_id)
-    # Exact selected-document inputs; overviews use summary_projection.
-    objects = console._read_current_objects(snapshot_id)
     attempt = next(reversed(envelope.get("processing_attempts") or []), {})
     budget_stopped = attempt.get("state") == "incomplete_budget"
     succeeded = bool(attempt.get("state") == "succeeded" or (not attempt and envelope.get("quality_processing_runs")))
@@ -215,7 +223,15 @@ def projection(console, *, actor_id, snapshot_id, documents, observations=None, 
              else "onderbroken" if (succeeded and not complete) else "mislukt" if current == "failed"
              else "voltooid" if complete else "nog niet gestart")
     if (attempt.get("dispatch") or {}).get("state") == "blocked":
-        state = "geblokkeerd"
+        state = "vastgelopen"
+    # Only an actual start form needs the legacy processing precondition.
+    # Capture its rows and token together, retaining the original CAS contract.
+    needs_revision = ((processing["retry_allowed"] or processing["resume_allowed"])
+                      and state not in {"bezig", "wacht op uitvoering", "voltooid", UNCHECKED})
+    if needs_revision:
+        objects, revision = console.snapshot_objects_and_revision(snapshot_id, include_blocked=True)
+    else:
+        objects, revision = console._read_current_objects(snapshot_id), ""
     elapsed = _duration(attempt.get("started_at"), attempt.get("finished_at") or now().isoformat())
     timing = estimate({**envelope, "processing_configuration": configuration(console)}, documents,
                       observations=observations)
@@ -232,6 +248,7 @@ def projection(console, *, actor_id, snapshot_id, documents, observations=None, 
     if state == "mislukt":
         formation_blockers += 1
     return {**document_budget_projection(attempt,now()), "snapshot_id": snapshot_id, "title": envelope["title"],
+            "attempt_key": progress_attempt_key(attempt), "attempt_started_at": attempt.get("started_at"),
             "filename": (envelope.get("received_source") or {}).get("filename") or Path(envelope["binary_path"]).name,
             "version": envelope["version"], "bytes": (envelope.get("received_source") or {}).get("bytes"),
             "state": state, "blocked_reason": (attempt.get("dispatch") or {}).get("blocked_reason"),
@@ -245,7 +262,67 @@ def projection(console, *, actor_id, snapshot_id, documents, observations=None, 
             "review_available": len(candidates) > blocked,
             "can_start": processing["retry_allowed"] or processing["resume_allowed"],
             "budget_stopped": budget_stopped,
-            "revision": console.objects_revision(snapshot_id), "progress": processing.get("formation_progress", {})}
+            "revision": revision,
+            "progress": processing.get("formation_progress", {})}
+
+
+def uses_annotation_card(envelope):
+    return (envelope['class'] != 'beslisboom' or envelope.get('annotation_source_prepared')
+            or (envelope.get('received_source') and not envelope.get('annotation_has_formed_work')
+                and not envelope.get('processing_attempts')))
+
+
+def dashboard_formation_actions(console, account):
+    """Continue confirmed work through its existing authorization and command routes."""
+    from urllib.parse import urlencode
+
+    from src.vorming.human_annotation_source_v1 import progress
+    from src.vorming.processing_retry_v1 import admission_closed
+
+    actor_id = account['account_id']
+    actions = []
+    for envelope in console.source_selection_documents(actor_id=actor_id):
+        sid = envelope['snapshot_id']
+        latest = next(reversed(envelope.get('processing_attempts') or []), {})
+        query = urlencode({'document': sid})
+        state = latest.get('state')
+        # A dead worker can leave an attempt running past its deadline; like
+        # processing_status, treat it as expired so recovery stays visible.
+        if state == 'running' and latest.get('expires_at') and datetime.fromisoformat(latest['expires_at']) <= now():
+            state = 'expired'
+        if state == 'running':
+            continue
+        if uses_annotation_card(envelope) or envelope.get('annotation_source_started'):
+            if envelope.get('annotation_has_formed_work'):
+                if not envelope.get('annotation_unsealed'):
+                    continue
+                label, href = 'Aanpassing afronden', '/annotations?' + query + '&overview=true'
+            elif envelope.get('annotation_source_prepared'):
+                label, href = 'Annoteren', '/annotations?' + query
+            elif not envelope.get('received_source') or admission_closed():
+                continue
+            elif envelope.get('annotation_source_started'):
+                try:
+                    current = progress(console, actor_id=actor_id, snapshot_id=sid)
+                except ConsoleError as exc:
+                    if exc.code in {'reviewer_not_named_on_snapshot', 'researcher_role_required', 'unknown_snapshot'}:
+                        continue
+                    raise
+                if not current or not current.get('retry_allowed'):
+                    continue
+                label, href = 'Bronvoorbereiding opnieuw proberen', '/annotations?' + query
+            else:
+                label, href = 'Bron openen voor annotatie', '/annotations?' + query
+        elif state in {'failed', 'expired', 'interrupted', 'incomplete_budget', 'succeeded'}:
+            current = console.processing_status(sid, actor_id=actor_id)
+            if (not (current['retry_allowed'] or current['resume_allowed'])
+                    or state == 'succeeded' and not current.get('formation_checked')):
+                continue
+            label, href = 'Vorming hervatten', '/source-selection?' + query
+        else:
+            continue
+        actions.append({'title': envelope['title'], 'version': envelope['version'], 'href': href, 'label': label})
+    return actions
 
 
 def summary_projection(console, *, envelope, observations):
@@ -261,7 +338,7 @@ def summary_projection(console, *, envelope, observations):
              else "onderbroken" if current in {"expired", "interrupted", "incomplete_budget"}
              else "mislukt" if current == "failed" else UNCHECKED if succeeded else "nog niet gestart")
     if (attempt.get("dispatch") or {}).get("state") == "blocked":
-        state = "geblokkeerd"
+        state = "vastgelopen"
     elapsed = _duration(attempt.get("started_at"), attempt.get("finished_at") or now().isoformat())
     timing = estimate({**envelope, "processing_configuration": configuration(console)}, [], observations=observations)
     remaining = None
@@ -270,6 +347,7 @@ def summary_projection(console, *, envelope, observations):
         remaining = [max(0, lo-elapsed), hi-elapsed]
     evidence = (envelope.get("semantic_replay") or {}).get("provider_evidence") or {}
     return {**document_budget_projection(attempt,now()), "snapshot_id": envelope["snapshot_id"], "title": envelope["title"], "version": envelope["version"],
+            "attempt_key": progress_attempt_key(attempt),
             "filename": (envelope.get("received_source") or {}).get("filename") or Path(envelope["binary_path"]).name,
             "bytes": (envelope.get("received_source") or {}).get("bytes"), "state": state, "blocked_reason": (attempt.get("dispatch") or {}).get("blocked_reason"),
             "required_action": (attempt.get("dispatch") or {}).get("required_action"),

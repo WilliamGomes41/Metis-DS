@@ -162,15 +162,13 @@ def test_pdf_review_index_uses_human_labels_and_working_object_links(upload):
     sid = envelope["snapshot_id"]
     selected = client.post("/source-selection/start", data={"document": sid, "command_id": "filename-selection",
                           "expected_revision": console.objects_revision(sid)}, follow_redirects=False)
-    assert selected.status_code == 303
-    async def wait():
-        import asyncio
-        await asyncio.gather(*tuple(client.app.state.source_selection_workers))
-    client.portal.call(wait)
+    assert selected.status_code == 404
+    from tests.test_review_formation_problems import execute
+    execute(console, sid, envelope['uploader_account_id'], 'legacy-labels')
     # Production routes require the assigned reviewer, not the uploader.
     client.cookies.clear()
     assert client.post("/login", data={"username": "reviewer", "password": REVIEWER_PASSWORD}).status_code == 200
-    response = client.get("/review", params={"document": envelope["snapshot_id"], "task": "individual"})
+    response = client.get("/review", params={"document": envelope["snapshot_id"], "task": "contextual"})
     assert response.status_code == 200
     visible = VisibleRows()
     visible.feed(response.text)
@@ -190,10 +188,10 @@ def test_other_blocked_candidates_are_readable_and_remain_accessible():
         {"object_id": f"console-eenzaamheid-p001-f{index:03d}-u01", "object_type": "unclassified", "proposed_object_type": "unclassified", "content": {"clean_text": text}, "metadata": {"admission": {"gate_result": GATE_BLOCKED}}}
         for index, text in enumerate(["Een passage over sociale contacten.", "Een passage over het netwerk van de oudere."], 1)
     ]
-    rendered = _render_review_index("snap-test", objects, "richtlijn", task="control")
+    rendered = _render_review_index("snap-test", objects, "richtlijn", task="inventory")
     visible = VisibleRows()
     visible.feed(rendered)
-    assert "Passages corrigeren (2)" in rendered
+    assert rendered.count('data-passage-category="repair"') == 2
     assert len(visible.rows) == 2
     for obj, (_, label) in zip(objects, visible.rows):
         assert label == obj["content"]["clean_text"]

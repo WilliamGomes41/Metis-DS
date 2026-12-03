@@ -97,8 +97,14 @@ def install_document_status_ui(app: FastAPI, console: Any) -> None:
             return await document_status_calculation(request, call_next)
 
     async def document_status_calculation(request: Request, call_next):
-        if (getattr(console, 'review_card_read_mode', 'legacy') == 'compact'
-                and request.url.path == '/review' and not request.query_params.get('document')
+        if (request.url.path == '/review' and request.query_params.get('document')
+                and request.query_params.get('receipt_interaction') and request.query_params.get('receipt_object')):
+            return await call_next(request)
+        if request.url.path == '/review' and request.query_params.get('document') and not any(
+                request.query_params.get(key) for key in ('object', 'task', 'after')):
+            # The selected card reads its own lifecycle, after authorization.
+            return await call_next(request)
+        if (request.url.path == '/review' and not request.query_params.get('document')
                 and request.query_params.get('work', 'mine') == 'mine'):
             account = getattr(request.state, 'view_check_account', None)
             if account is None:

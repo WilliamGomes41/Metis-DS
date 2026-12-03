@@ -74,10 +74,15 @@ def review_client(tmp_path, request, monkeypatch, *, production_app, production_
             con.execute('TRUNCATE workflow.source_read_roots CASCADE')
     # PostgreSQL supplies this light list projection. Keep its storage I/O out
     # of this source-rendering regression; retain the actual middleware/routes.
-    console.list_document_lifecycle_statuses = lambda: {sid: {
-        "workflow_status": "in_review", "release_status": "none", "serving_status": "inactive",
-        "presentation_status": "in_review",
-    }}
+    def document_statuses(snapshot_ids=None, *, card_inputs=None):
+        if snapshot_ids is not None and sid not in snapshot_ids:
+            return {}
+        return {sid: {
+            "workflow_status": "in_review", "release_status": "none", "serving_status": "inactive",
+            "presentation_status": "in_review",
+        }}
+
+    console.list_document_lifecycle_statuses = document_statuses
     app = production_app(console)
     with TestClient(app, base_url="https://testserver") as client:
         response = client.post("/login", data={"username": "reviewer", "password": "fixture-only"},
@@ -87,14 +92,13 @@ def review_client(tmp_path, request, monkeypatch, *, production_app, production_
 
 
 @pytest.mark.parametrize("task", ["structure", "contextual", "batch", "inventory", "disposition",
-                                  "waiting", "history", "second_review", "repair", "object"])
+                                  "waiting", "second_review", "object"])
 @pytest.mark.parametrize('review_client', [None, 'raw'], indirect=True)
 def test_http_review_render_reuses_source_and_matches_uncached_read(review_client, monkeypatch, task, request):
     import src.vorming.knowledge_materialisation_v1 as materialisation
     import src.vorming.semantic_passage_v1 as semantic
     import src.operations_console_app as ui
     import src.review.review_workboard_v1 as workboard
-    import src.vorming.source_selection_ui_v1 as selection
 
     console, client, sid = review_client
     before = deepcopy(console.snapshot_objects(sid))
@@ -106,7 +110,11 @@ def test_http_review_render_reuses_source_and_matches_uncached_read(review_clien
     # Only generated form identifiers differ between identical read requests.
     monkeypatch.setattr(ui, "new_review_interaction_id", lambda: "fixture-interaction")
     monkeypatch.setattr(ui.uuid, "uuid4", lambda: UUID(int=1))
-    owner, name = (selection, 'render_structure') if task == 'structure' else (workboard, '_render_review_room')
+    if task == 'structure':
+        assert client.get('/review', params=params, follow_redirects=False).status_code == 404
+        assert console.snapshot_objects(sid) == before
+        return
+    owner, name = workboard, '_render_review_room'
     renderer = getattr(owner, name)
     with monkeypatch.context() as baseline:
         baseline.setattr(owner, name, getattr(renderer, "__wrapped__", renderer))
@@ -125,12 +133,10 @@ def test_http_review_render_reuses_source_and_matches_uncached_read(review_clien
 
     monkeypatch.setattr(semantic, "_reconstructed_blocks", counted)
     monkeypatch.setattr(materialisation, "_reconstructed_blocks", counted)
-    # Structural navigation and historical outcomes need no current source
+    # Structural navigation needs no current source
     # reconstruction. Content tasks retain their exact per-request reuse bound.
-    if task == 'structure':
-        assert 'action="/review/headings/batch-confirm"' in expected.text
     prepared = request.node.callspec.params['review_client'] is None
-    for expected_calls in ((0, 0) if prepared or task in {'structure', 'history'} else (1, 2)):
+    for expected_calls in ((0, 0) if prepared else (1, 2)):
         response = client.get("/review", params=params)
         assert response.status_code == 200
         assert response.text == expected.text
@@ -139,7 +145,7 @@ def test_http_review_render_reuses_source_and_matches_uncached_read(review_clien
 
 
 @pytest.mark.parametrize("review_client", [None, "retained"], indirect=True)
-@pytest.mark.parametrize("path", ["/review", "/source-selection", "/settings/technical/processing"])
+@pytest.mark.parametrize("path", ["/review", "/source-selection", "/inzicht/document"])
 def test_http_overview_does_not_serialize_full_source_per_candidate(review_client, monkeypatch, path):
     import src.integrity_kernel as kernel
 

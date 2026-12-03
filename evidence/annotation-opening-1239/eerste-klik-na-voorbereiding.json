@@ -1,0 +1,49 @@
+{
+  "commit": "1c4d2ddc9fd93b91ccf23b5230c2a85455608ea4",
+  "gevormde_buurdocumenten": 27,
+  "bronblokken": 528,
+  "index_controle_vooraf": {
+    "checked": 1,
+    "indexed": 0,
+    "remaining": 1,
+    "status": "pending"
+  },
+  "index_aanleggen": {
+    "checked": 1,
+    "indexed": 1,
+    "remaining": 0,
+    "status": "ready"
+  },
+  "index_aanleggen_ms": 1767.929,
+  "index_controle_na": {
+    "checked": 1,
+    "indexed": 0,
+    "remaining": 0,
+    "status": "ready"
+  },
+  "herhaalde_aanleg": {
+    "checked": 1,
+    "indexed": 0,
+    "remaining": 0,
+    "status": "ready"
+  },
+  "eerste_klik_na_voorbereiding_ms": 462,
+  "server_ms": 73.071,
+  "ttfb_ms": 73,
+  "html_bytes": 60717,
+  "db_json_bytes": 106278,
+  "sql": 17,
+  "zichtbare_blokken": 24,
+  "anker_geverifieerd": true,
+  "volledige_bronfuncties_en_vensters_tijdens_opening": {
+    "upgrade_legacy": 0,
+    "prepare_index": 0,
+    "prepare_annotation_source": 0,
+    "source_record": 0,
+    "read_blocks": 4
+  },
+  "extra_extracties": 0,
+  "extra_bouwopdrachten": 0,
+  "extra_pogingen": 0,
+  "extra_originele_bronlezingen": 0
+}

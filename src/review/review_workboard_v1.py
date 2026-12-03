@@ -6,7 +6,7 @@ is added; explicit task links continue to use the existing review room.
 """
 from __future__ import annotations
 
-from src.request_diagnostics_v1 import diagnostic_phase
+from src.request_diagnostics_v1 import diagnostic_count, diagnostic_phase
 
 import html
 import re
@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from fastapi import FastAPI, Form, Request
+from fastapi import FastAPI, HTTPException, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 import src.operations_console_app as console_ui
@@ -23,7 +23,7 @@ from src.review.four_eyes_v1 import is_forbidden_reviewer
 from src.documents.document_status_ui_v1 import current_document_lifecycle_status
 from src.operations_console_app import (
     COOKIE,
-    normalize_review_task,
+    requested_review_task,
     _esc,
     _nav,
     _page,
@@ -42,7 +42,7 @@ from src.vorming.knowledge_materialisation_v1 import source_reconstruction_scope
 
 
 _TASK_COPY = {
-    "structure": ("Structuur beoordelen", "Controleer koppen en documentstructuur"),
+    "structure": ("Paden controleren", "Controleer de paden van de beslisboom"),
     "contextual": (
         "In samenhang beoordelen",
         "Beoordeel passages die inhoudelijke of relationele context nodig hebben",
@@ -54,10 +54,6 @@ _TASK_COPY = {
     "second_review": (
         "Tweede beoordeling",
         "Beoordeel onafhankelijk exact dezelfde goedgekeurde objectversie",
-    ),
-    "repair": (
-        "Passages corrigeren",
-        "Controleer passages die Metis nog niet veilig als inhoudelijke review kan aanbieden",
     ),
     "disposition": (
         "Bronpassages afhandelen",
@@ -138,7 +134,8 @@ def _work_item_from_counts(
         else actionable_review_duties
     )
     task_counts = (
-        ("structure", structure_review_duties if actionable_structure_duties is None else actionable_structure_duties),
+        ("structure", (structure_review_duties if actionable_structure_duties is None else actionable_structure_duties)
+         if _review_path_of(envelope) == "boom" else 0),
         ("contextual", contextual_review_duties if actionable_contextual_duties is None else actionable_contextual_duties),
         ("batch", batch_review_duties if actionable_batch_duties is None else actionable_batch_duties),
         ("second_review", actionable_second_review_duties),
@@ -146,8 +143,6 @@ def _work_item_from_counts(
     next_task = next((task for task, pending in task_counts if pending), "")
     if not next_task and closure_gap_count:
         next_task = "disposition"
-    if not next_task and blocked_count:
-        next_task = "repair"
 
     meaningful_status = str(lifecycle_status["presentation_status"])
     if lifecycle_status["workflow_status"] == "closed":
@@ -170,9 +165,8 @@ def _work_item_from_counts(
         work_state = "complete"
 
     next_title, next_description = _TASK_COPY.get(next_task, ("", ""))
-    workplace = '/source-selection' if next_task == 'repair' or (next_task == 'structure' and _review_path_of(envelope) != 'boom') else '/review'
     next_href = (
-        f"{workplace}?document={quote(snapshot_id, safe='')}&task={quote(next_task, safe='')}"
+        f"/review?document={quote(snapshot_id, safe='')}&task={quote(next_task, safe='')}"
         if next_task
         else ""
     )
@@ -281,7 +275,7 @@ def review_work_item(
         fragments = prepare(fragments).fragments
 
     review_path = review_path_for_klasse(str(envelope.get("class") or ""))
-    headings, _ = review_stacks(objects, review_path=review_path)
+    headings = review_stacks(objects, review_path=review_path)[0] if review_path == "boom" else []
     open_headings = [row for row in headings if not _review_is_final(row)]
     heading_pending = len(open_headings)
 
@@ -332,9 +326,6 @@ def review_work_item(
             "actionable_batch_duties": duty_counts["batch_review_duties"],
             "actionable_second_review_duties": duty_counts["second_review_duties"],
         }
-    if review_path != "boom":
-        # Koppen stay a structure check. They are not content-review duties.
-        route_counts["actionable_structure_duties"] = heading_pending
 
     item = _work_item_from_counts(
         envelope=envelope,
@@ -411,6 +402,8 @@ def review_workboard_items(
                 if item is not None:
                     items.append(item)
                 continue
+            tree = _review_path_of(envelope) == "boom"
+            heading_pending = int(summary.get("heading_pending") or 0) if tree else 0
             closure_gap_count = int(summary.get("closure_gap_count") or 0)
             closure_gap_first = str(summary.get("closure_gap_first") or "")
             closure_gap_ids = [closure_gap_first] if closure_gap_count and closure_gap_first else []
@@ -420,7 +413,7 @@ def review_workboard_items(
                     snapshot_id=snapshot_id,
                     lifecycle_status=(lifecycle_statuses[snapshot_id] if lifecycle_statuses is not None
                                       else _lifecycle_for_work_item(console, snapshot_id)),
-                    heading_pending=int(summary.get("heading_pending") or 0),
+                    heading_pending=heading_pending,
                     individual_pending=int(summary.get("individual_pending") or 0),
                     normal_passages=int(summary.get("normal_passages") or 0),
                     normal_batches=int(summary.get("normal_batches") or 0),
@@ -433,22 +426,22 @@ def review_workboard_items(
                     review_duties=(
                         int(summary.get("review_duties") or 0)
                         if "review_duties" in summary
-                        else int(summary.get("heading_pending") or 0)
+                        else heading_pending
                         + int(summary.get("individual_pending") or 0)
                         + int(summary.get("normal_passages") or 0)
                     ),
                     first_review_duties=(
                         int(summary.get("first_review_duties") or 0)
                         if "first_review_duties" in summary
-                        else int(summary.get("heading_pending") or 0)
+                        else heading_pending
                         + int(summary.get("individual_pending") or 0)
                         + int(summary.get("normal_passages") or 0)
                     ),
                     second_review_duties=int(summary.get("second_review_duties") or 0),
                     structure_review_duties=(
                         int(summary.get("structure_review_duties") or 0)
-                        if "structure_review_duties" in summary
-                        else int(summary.get("heading_pending") or 0)
+                        if tree and "structure_review_duties" in summary
+                        else heading_pending
                     ),
                     contextual_review_duties=(
                         int(summary.get("contextual_review_duties") or 0)
@@ -470,7 +463,7 @@ def review_workboard_items(
                     ),
                     actionable_structure_duties=(
                         int(summary.get("actionable_structure_duties") or 0)
-                        if "actionable_structure_duties" in summary
+                        if tree and "actionable_structure_duties" in summary
                         else None
                     ),
                     actionable_contextual_duties=(
@@ -532,6 +525,29 @@ def _personal_review_view(item: dict[str, Any]) -> dict[str, Any]:
     return dict(state=state, opened=opened, first=opened - second, second=second, href=href, graph=graph)
 
 
+def dashboard_review(console: OperationsConsole, account: dict[str, Any]) -> tuple[int | None, list[dict[str, str]]]:
+    """The open object count and personal actions within the Review workboard scope."""
+    items = review_workboard_items(console, account=account)
+    total = 0
+    complete = True
+    actions = []
+    for item in items:
+        if 'unavailable' in item:
+            complete = False
+            continue
+        if item['lifecycle_status']['workflow_status'] == 'closed':
+            continue
+        total += item['review_duties']
+        view = _personal_review_view(item)
+        if view['href']:
+            envelope = item['envelope']
+            actions.append({
+                'title': envelope['title'], 'version': envelope['version'], 'href': view['href'],
+                'label': item['next_title'] or 'Naar beoordeling',
+            })
+    return total if complete else None, actions
+
+
 def _workboard_card(item: dict[str, Any], *, started: bool = False,
                     observed_at: str = '', q: str = '', page: int = 1) -> str:
     """One visible personal action over one existing actor-specific work item."""
@@ -540,17 +556,21 @@ def _workboard_card(item: dict[str, Any], *, started: bool = False,
         return ('<article class="doc-card" data-workboard-document="' + _esc(item['snapshot_id']) +
                 '" data-personal-state="unavailable"><h2>' + _esc(envelope.get('title') or 'Document') +
                 '</h2><p>De actuele kaartgegevens zijn niet beschikbaar. Het aantal open beoordelingen is onbekend.</p>'
-                '<p><a href="/review?' + _esc(urlencode({'document':item['snapshot_id'],'task':'history'})) +
-                '">Beoordelingen inzien</a></p></article>')
+                '<p><a href="/review?' + _esc(urlencode({'document':item['snapshot_id'],'task':'inventory'})) +
+                '">Alle passages bekijken</a></p></article>')
     envelope, lifecycle = item['envelope'], item['lifecycle_status']
     view = _personal_review_view(item)
     sid = str(item['snapshot_id'])
+    inventory = ('<a data-review-inventory href="/review?' +
+                 _esc(urlencode({'document': sid, 'task': 'inventory'})) +
+                 '">Alle passages en beoordelingen bekijken</a>')
     if view['href']:
         href = view['href'] + '&' + urlencode({'q': q, 'page': page})
         title = 'Verder beoordelen' if started else 'Beginnen'
-        action = f'<a class="btn-primary" data-personal-review-action href="{_esc(href)}">{title}</a>'
+        action = (f'<a class="btn-primary" data-personal-review-action href="{_esc(href)}">{title}</a>'
+                  + '<p>' + inventory + '</p>')
     else:
-        action = '<a href="/review?' + _esc(urlencode({'document': sid, 'task': 'history'})) + '">Beoordelingen inzien</a>'
+        action = inventory
     if view['state'] == 'waiting':
         summary = '<p class="lead">Wachten op een andere reviewer.</p>'
     elif view['state'] == 'complete':
@@ -573,40 +593,75 @@ def _workboard_card(item: dict[str, Any], *, started: bool = False,
             '<p class="muted" data-count-scope>' + _esc(scope) + '</p>' + summary + action + source_notice + evidence + '</article>')
 
 
+_WORKBOARD_FILTER_LAYOUT = """<script>
+(() => {
+  const form = document.getElementById('review-filters');
+  const summary = document.getElementById('review-filters-link').parentElement;
+  const mobilePosition = document.currentScript;
+  const wide = matchMedia('(min-width: 861px)');
+  const layout = () => {
+    const focused = document.activeElement;
+    if (wide.matches) summary.before(form);
+    else if (form.nextElementSibling !== mobilePosition) mobilePosition.before(form);
+    summary.hidden = wide.matches;
+    if (form.contains(focused) && focused !== document.activeElement) focused.focus();
+    else if (wide.matches && summary.contains(focused)) form.focus();
+  };
+  wide.addEventListener('change', layout);
+  layout();
+})();
+</script>"""
+
+
 @diagnostic_phase("review_render")
 def _workboard_page(console: OperationsConsole, *, account: dict[str, Any],
-                    snapshot_id: str = '', q: str = '', page: int = 1, theme: str = '') -> str:
+                    snapshot_id: str = '', q: str = '', page: int = 1, theme: str = '') -> str | RedirectResponse:
     """Personal visible-page inventory over the existing authorized read path."""
     if 'reviewer' not in set(account.get('roles') or []):
+        if snapshot_id and account['account_id'] not in console._envelope(snapshot_id)['named_reviewers']:
+            return RedirectResponse('/review/trajectory?' + urlencode({'document': snapshot_id}), status_code=303)
         raise ConsoleError('reviewer_role_required')
     summary_reader = getattr(console, 'review_workboard_summaries', None)
     enrich = getattr(console, '_enrich_review_workboard_summaries', None)
     summaries = None
     if callable(summary_reader) and callable(enrich):
-        summaries = summary_reader(account['account_id'], metadata_only=True)
+        summaries = summary_reader(account['account_id'], snapshot_id=snapshot_id or None, metadata_only=True)
         envelopes = [summary['envelope'] for summary in summaries.values()]
         items = []
+    elif snapshot_id and callable(summary_reader):
+        items = review_workboard_items(console, account=account,
+                                       summaries=summary_reader(account['account_id'], snapshot_id))
+        envelopes = [item['envelope'] for item in items]
+    elif snapshot_id:
+        item = review_work_item(console, account=account, envelope=console._envelope(snapshot_id))
+        items = [item] if item else []
+        envelopes = [item['envelope'] for item in items]
     else:
         items = review_workboard_items(console, account=account)
         envelopes = [item['envelope'] for item in items]
-    if theme:
-        envelopes = [row for row in envelopes if row.get('family') == theme]
-    by_envelope = {row['snapshot_id']: row for row in envelopes}
-    if snapshot_id and snapshot_id not in by_envelope:
-        raise ConsoleError('reviewer_not_named_on_snapshot')
-    visible, controls = console_ui._document_list_page(envelopes, q=q, page=page, path='/review')
-    from src.review.review_participation_ui_v1 import filters
-    controls = controls[controls.index('<nav '):]
-    controls = controls.replace('/review?', '/review?' + _esc(urlencode({'work': 'mine', 'theme': theme})) + '&amp;')
-    controls = filters(console, work='mine', theme=theme, q=q, rows=envelopes) + controls
-    if snapshot_id and not any(row['snapshot_id'] == snapshot_id for row in visible):
-        visible = [by_envelope[snapshot_id], *visible]
+
+    if snapshot_id:
+        if not envelopes:
+            # Distinguish an unknown document, a trajectory reader and a blocked assignment.
+            envelope = console._envelope(snapshot_id)
+            if account['account_id'] not in envelope['named_reviewers']:
+                return RedirectResponse('/review/trajectory?' + urlencode({'document': snapshot_id}), status_code=303)
+            raise ConsoleError('reviewer_not_named_on_snapshot')
+        visible = envelopes
+    else:
+        if theme:
+            envelopes = [row for row in envelopes if row.get('family') == theme]
+        visible, pagination = console_ui._document_list_page(envelopes, q=q, page=page, path='/review')
+        pagination = pagination[pagination.index('<nav '):]
+        pagination = pagination.replace('/review?', '/review?' + _esc(urlencode({'work': 'mine', 'theme': theme})) + '&amp;')
     if summaries is not None:
         selected = {row['snapshot_id']: summaries[row['snapshot_id']] for row in visible}
         enrich(account['account_id'], selected)
         items = review_workboard_items(console, account=account, summaries=selected)
     by_id = {item['snapshot_id']: item for item in items}
     visible = [row for row in visible if row['snapshot_id'] in by_id]
+    if snapshot_id and not visible:
+        raise ConsoleError('reviewer_not_named_on_snapshot')
     ledger_path = getattr(console, '_ledger_path', None)
     store = getattr(console, 'workflow_review_store', None)
     reader = getattr(store, 'read_review_participation_events', None)
@@ -633,17 +688,36 @@ def _workboard_page(console: OperationsConsole, *, account: dict[str, Any],
         state = _personal_review_view(item)['state']
         groups[state].append(_workboard_card(item, started=sid in started, observed_at=observed, q=q, page=page))
     body = ''
-    if not groups['review'] and not groups['unavailable']:
+    if visible and not groups['review'] and not groups['unavailable']:
         body += '<p class="review-empty" data-personal-empty>Op deze pagina heb je geen uitvoerbare beoordelingen.</p>'
     for state, title in [('review', 'Jouw open beoordelingen'), ('waiting', 'Wachten op anderen'),
                          ('complete', 'Geen open werk voor jou'), ('unavailable', 'Kaartgegevens niet beschikbaar')]:
         if groups[state]:
             body += '<section data-personal-group="' + state + '"><h2>' + title + '</h2><div class="doc-list">' + ''.join(groups[state]) + '</div></section>'
     if not visible:
-        body += ('<p class="review-empty">Geen documenten gevonden.</p>' if q else
-                 '<p class="review-empty">Geen aan jou toegewezen reviewdocumenten. Nieuw werk verschijnt hier zodra iemand je als reviewer kiest.</p>')
-    return _page(_nav(account, 'review') + '<section class="room review-room"><h1>Review</h1>' +
-                 console_ui._task_links('review') + controls + body + '</section>', title='Review — Metis')
+        body += ('<p class="review-empty" data-personal-empty>Geen documenten gevonden.</p>' if q else
+                 '<p class="review-empty" data-personal-empty>Geen aan jou toegewezen reviewdocumenten. Nieuw werk verschijnt hier zodra iemand je als reviewer kiest.</p>')
+    if snapshot_id:
+        back_params = {key: value for key, value in (('q', q), ('page', page if page > 1 else 0), ('theme', theme)) if value}
+        back = '/review' + ('?' + urlencode(back_params) if back_params else '')
+        return _page(_nav(account, 'review') + '<section class="room review-room"><h1>Review</h1>'
+            + console_ui._task_links('review')
+            + f'<p><a href="{_esc(back)}">Terug naar Mijn reviewwerk</a></p>' + body + '</section>',
+            title='Review — Metis', stylesheets=('review-workboard.css',))
+
+    from src.review.review_participation_ui_v1 import filters
+    active_filters = ' · '.join(f'{label}: {_esc(value)}'
+                                for label, value in (('Thema', theme), ('Zoekterm', q.strip())) if value)
+    filter_summary = ('<div class="review-workboard-filter-summary">'
+                      + (f'<p class="muted">{active_filters}</p>' if active_filters else '')
+                      + '<a id="review-filters-link" href="#review-filters">Filters wijzigen</a></div>')
+    filter_form = filters(console, work='mine', theme=theme, q=q, rows=envelopes, form_id='review-filters')
+    return _page(
+        _nav(account, 'review') + '<section class="room review-room"><h1>Review</h1>'
+        + console_ui._task_links('review') + filter_summary + pagination + body + filter_form
+        + _WORKBOARD_FILTER_LAYOUT + '</section>',
+        title='Review — Metis', stylesheets=('review-workboard.css',),
+    )
 
 
 def _review_path_of(envelope: dict[str, Any]) -> str:
@@ -693,38 +767,36 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
         theme: str = "",
         context_target: str = "",
         context_mode: str = "",
-        context_saved: str = "",
-        context_page: int = 0,
-        context_q: str = "",
         queue_page: int = 1,
         review_revision: str = "",
         after: str = "",
+        after_batch: bool = False,
+        receipt_interaction: str = "",
+        receipt_object: str = "",
     ) -> str:
+        chosen_task = requested_review_task(task)
+        if context_target or context_mode == 'source':
+            raise HTTPException(status_code=404)
         account = _current_account(console, request)
         from src.review.review_participation_ui_v1 import overview, require_overview
         require_overview(account)
+        if chosen_task == 'structure' and (not document or _review_path_of(console._envelope(document)) != 'boom'):
+            raise HTTPException(status_code=404)
+        if document and receipt_interaction and receipt_object:
+            from src.review.ko_receipt_ui_v1 import read_saved_review, render_receipt_page
+            receipt = read_saved_review(console, account, document, receipt_object, receipt_interaction)
+            continuation = '/review?' + urlencode({'document': document, 'after': receipt_object,
+                'task': chosen_task})
+            return render_receipt_page(account, receipt, document, continuation)
         if work not in {"mine", "all"}:
             raise ConsoleError("invalid_review_filter")
         if not document and (work == "all" or "reviewer" not in account["roles"]):
             return overview(console, account, theme=theme, q=q, page=page)
-        if document and object.strip() and (context_target or context_mode == 'source'):
-            # Historical editor bookmarks only navigate; context commands live
-            # on Vorming and still enforce their original kernel permissions.
-            if account['account_id'] not in console._envelope(document)['named_reviewers']:
-                return RedirectResponse('/review/trajectory?' + urlencode({'document': document}), status_code=303)
-            params = {'document': document, 'object': object.strip(),
-                      'context_target': context_target, 'context_mode': context_mode,
-                      'context_page': context_page, 'context_q': context_q}
-            if review_revision:
-                params['review_revision'] = review_revision
-            return RedirectResponse('/source-selection?' + urlencode(params) + '#passage-context',
-                                    status_code=303)
-        chosen_task = normalize_review_task(task)
         if document and after:
-            # POST commits one passage only. Navigation uses a fresh authorized
-            # GET capture, sharing its prepared source across the queue scan.
-            from src.review.review_passage_read_v1 import read_review_document
-            navigation = read_review_document(console, account, document)
+            # Select candidates from current verified card inputs, then open
+            # the actual passage with its own authorized raw/source capture.
+            from src.review.review_passage_read_v1 import read_review_navigation
+            navigation = read_review_navigation(console, account, document)
             if not chosen_task:
                 from src.review.review_cockpit_v1 import ordinary_review_queue
                 queue = ordinary_review_queue(navigation.objects,
@@ -744,29 +816,28 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
                         reviewer_id=account['account_id'], bindings=navigation.bindings,
                         fragments=navigation.fragments)) and route.get('actionable')
                     and route.get('canonical_task') == chosen_task), '')
-        if document and chosen_task == 'repair':
-            if 'reviewer' not in account.get('roles', []) or account['account_id'] not in console._envelope(document)['named_reviewers']:
-                raise ConsoleError('reviewer_not_named_on_snapshot')
-            params = dict(document=document, object=object, task='repair')
-            for field in ('repair_kind', 'review_revision'):
-                if value := request.query_params.get(field):
-                    params[field] = value
-            return RedirectResponse('/source-selection?' + urlencode(params), status_code=303)
+        if not chosen_task and not object.strip():
+            return _workboard_page(console, account=account, snapshot_id=document, q=q, page=page, theme=theme)
         read_inputs = None
-        if document and object.strip() and chosen_task != 'history':
+        if document and object.strip():
             from src.review.review_passage_read_v1 import read_review_passage
             try:
                 read_inputs = read_review_passage(console, account, document, object.strip(),
-                    context_target=context_target, choice_page=max(context_page, 0), choice_query=context_q)
+                    include_document_context=True)
             except ConsoleError as exc:
                 if exc.code == 'reviewer_not_named_on_snapshot':
                     return RedirectResponse('/review/trajectory?' + urlencode({'document': document}), status_code=303)
                 raise
             selected = read_inputs.envelope
-        elif document and chosen_task and chosen_task not in {'history', 'structure'}:
+        elif document and chosen_task and chosen_task != 'structure':
             from src.review.review_passage_read_v1 import read_review_document
             try:
-                read_inputs = read_review_document(console, account, document)
+                # All three content links render the same lanes and the same
+                # generation-pinned batch form. Inventory also carries source
+                # commands which use the original full objectset revision.
+                content_queue = chosen_task in {'contextual', 'second_review', 'batch'}
+                diagnostic_count('review_content_queue' if content_queue else 'review_source_queue')
+                read_inputs = read_review_document(console, account, document, current_only=content_queue)
             except ConsoleError as exc:
                 if exc.code == 'reviewer_not_named_on_snapshot':
                     return RedirectResponse('/review/trajectory?' + urlencode({'document': document}), status_code=303)
@@ -778,33 +849,33 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
             raise ConsoleError("unknown_snapshot")
         if selected and account["account_id"] not in selected["named_reviewers"]:
             return RedirectResponse('/review/trajectory?' + urlencode({'document': document}), status_code=303)
-        if (selected and not object.strip() and chosen_task == 'structure'
-                and review_path_for_klasse(selected['class']) != 'boom'):
-            params = {'document': document, 'task': 'structure'}
-            if q or page != 1:
-                params.update(q=q, page=page)
-            return RedirectResponse('/source-selection?' + urlencode(params), status_code=303)
         chosen = document.strip()
-        chosen_task = normalize_review_task(task)
-        if not chosen or (not object.strip() and not chosen_task):
-            return _workboard_page(console, account=account, snapshot_id=chosen, q=q, page=page, theme=theme)
+        if after_batch and chosen_task == 'batch' and read_inputs is not None:
+            from src.review.proportionate_review_v1 import normal_risk_batch_queue
+            remaining = normal_risk_batch_queue(read_inputs.objects,
+                review_path=review_path_for_klasse(read_inputs.envelope['class']),
+                bindings=read_inputs.bindings, fragments=read_inputs.fragments)
+            if not remaining:
+                return RedirectResponse('/review?' + urlencode({'document':document}), status_code=303)
+        if not chosen:
+            return _workboard_page(console, account=account, q=q, page=page, theme=theme)
+        back = "/review?" + urlencode({"document": chosen, "q": q, "page": page})
+        if theme:
+            back += '&' + urlencode({'theme': theme})
         rendered = _render_review_room(
             console,
             account,
             html.escape(document, quote=True),
             html.escape(object, quote=True),
             task=html.escape(chosen_task, quote=True),
-            context_target=context_target,
             context_mode=context_mode,
-            context_saved=context_saved == "yes",
+            expected_source_list=request.query_params.get("worklist", ""),
             read_inputs=read_inputs,
             queue_page=queue_page,
             review_revision=review_revision,
+            overview_url=back if q or page != 1 or theme else '',
         )
 
-        back = "/review?" + urlencode({"document": chosen, "q": q, "page": page})
-        if theme:
-            back += '&' + urlencode({'theme': theme})
         if q or page != 1 or theme:
             suffix = _esc(urlencode({'q': q, 'page': page, 'theme': theme}))
             # Match each complete attribute once; overlapping wildcards around
@@ -833,8 +904,6 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
             interaction_id=interaction_id,
         )
         if isinstance(response, RedirectResponse) and response.status_code == 303:
-            if response.headers['location'].startswith('/source-selection?'):
-                return response
             envelope = console._envelope(snapshot_id)
             item = review_work_item(
                 console,

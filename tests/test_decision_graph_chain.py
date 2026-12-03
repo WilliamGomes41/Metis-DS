@@ -1,3 +1,5 @@
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from tests.semantic_fixture_support import bind_fixture_selections
 from copy import deepcopy
 import os
@@ -10,6 +12,7 @@ from src.vorming.decision_graph_v1 import CONTRACT
 from src.operations_console_v1 import ConsoleError
 from tests.test_explicit_review_policy import policy
 from tests.test_v225_beslisboom_path import _accounts, _console, _ingest_boom
+from tests.decision_tree_test_support import confirmed_type
 
 # release-control-evidence: scope/belofte
 # release-control-evidence: opslag durable recovery concurrent stale
@@ -26,7 +29,12 @@ def source_pdf():
         page = doc.new_page()
         page.insert_text((80, 80), "Bespreek de situatie.")
         page.insert_text((80, 200), "Maak een vervolgafspraak.")
-        page.draw_line((120, 90), (120, 180))
+        # An arrowhead states the direction a reviewer annotates.
+        shape = page.new_shape()
+        for start in ((120, 90), (114, 172), (126, 172)):
+            shape.draw_line(start, (120, 180))
+        shape.finish(closePath=False)
+        shape.commit()
         return doc.tobytes()
 
 
@@ -37,17 +45,10 @@ def ingest(console, accounts, participation=None):
 
 
 def complete_graph(console, sid):
-    env = console._envelope(sid)
-    objects = [o for o in console.snapshot_objects(sid) if o["object_type"] != "document"]
-    graphic = next(k for k, v in env["decision_graph_evidence"]["items"].items() if v["kind"] == "graphic")
-    return {"contract": CONTRACT, "source_sha256": env["sha256"], "unresolved": [],
-            "entrypoints": [objects[0]["object_id"]],
-            "nodes": [{"object_id": o["object_id"], "object_version": o["object_version"],
-                       "mode": "continue" if i == 0 else "terminal",
-                       "evidence_ids": [o["provenance"]["source_fragments"][0]["raw_object_id"]]}
-                      for i, o in enumerate(objects)],
-            "edges": [{"id": "route-1", "from": objects[0]["object_id"], "to": objects[1]["object_id"],
-                       "kind": "continue", "label": "", "evidence_ids": [graphic]}]}
+    """The annotated graph, bound to the current passage versions for review."""
+    from src.review.decision_review_commands_v1 import annotated_graph_for_review
+    return annotated_graph_for_review(console._tree_envelope(sid, envelope=console._envelope(sid)),
+                                      console.snapshot_objects(sid))
 
 
 def command(console, accounts, sid, command_id, **extra):
@@ -77,7 +78,7 @@ def test_pdf_requires_passage_and_graph_review_after_restart(tmp_path, participa
     for o in console.snapshot_objects(sid):
         if o["object_type"] != "document":
             console.review_object(actor_id=accounts["researcher"]["account_id"], snapshot_id=sid,
-                                  object_id=o["object_id"], decision="approve", confirmed_object_type="node")
+                                  object_id=o["object_id"], decision="approve", **confirmed_type(o), assessment=affirmative_assessment(), evidence_not_applicable=True)
     graph = complete_graph(console, sid)
     cmd = command(console, accounts, sid, "graph-1", graph=graph)
     console.update_decision_graph(**cmd)
@@ -98,7 +99,7 @@ def test_pdf_requires_passage_and_graph_review_after_restart(tmp_path, participa
             console.confirm_decision_graph(**cmd)
         for o in console.snapshot_objects(sid):
             if o["object_type"] != "document":
-                console.approve_second_review(actor_id=secondary, snapshot_id=sid, object_id=o["object_id"])
+                console.approve_second_review(actor_id=secondary, snapshot_id=sid, object_id=o["object_id"], assessment=affirmative_assessment(), evidence_not_applicable=True)
         cmd["expected_revision"] = console.objects_revision(sid)
         console.confirm_decision_graph(**cmd)
         result = console.consider_publish(actor_id=accounts["publisher"]["account_id"], snapshot_id=sid)
@@ -126,13 +127,25 @@ def test_policy_change_is_versioned_and_replay_safe(tmp_path, *, production_cons
 
 
 def test_text_cannot_replace_graphic_evidence(tmp_path, *, production_console):
+    from tests.decision_tree_test_support import correct_by_annotation
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     sid = ingest(console, accounts)["snapshot_id"]
-    graph = complete_graph(console, sid)
+    before = complete_graph(console, sid)
+    graph = deepcopy(before)
     graph["edges"][0]["evidence_ids"] = graph["nodes"][0]["evidence_ids"]
-    with pytest.raises(ConsoleError, match="decision_graph_graphic_evidence_missing"):
+    with pytest.raises(ConsoleError, match="decision_graph_annotation_correction_required"):
         console.update_decision_graph(**command(console, accounts, sid, "bad-graph", graph=graph))
+    text = graph["nodes"][0]["evidence_ids"]
+
+    def cite_text(entries):
+        entries["connections"][0]["evidence_ids"] = text
+    correct_by_annotation(console, accounts["researcher"]["account_id"], sid, cite_text)
+    corrected = console._tree_envelope(sid, envelope=console._envelope(sid))["decision_graph"]
+    assert corrected["edges"] == [] and before["edges"]
+    assert any(code.startswith("relation_evidence_missing:") for code in corrected["unresolved"])
+    assert "decision_graph_unresolved" in console.consider_publish(
+        actor_id=accounts["publisher"]["account_id"], snapshot_id=sid)["blockers"]
 
 
 def test_graph_review_form_and_class_conversion_cannot_drop_routes(tmp_path, *, production_app, production_console):
@@ -147,7 +160,9 @@ def test_graph_review_form_and_class_conversion_cannot_drop_routes(tmp_path, *, 
         assert "Beslisroutes beoordelen" in response.text
         assert 'name="node_mode"' not in response.text
         response = client.get("/source-selection", params={"document": sid, "task": "graph"})
-        assert "Lijnbewijs" in response.text
+        # Routes of an annotated tree change through the annotation, not a route editor.
+        assert "Annotatie bekijken of aanpassen" in response.text
+        assert "Lijnbewijs" not in response.text
         response = client.get("/review/policy", params={"document": sid})
         assert response.status_code == 200, response.text
         assert "Primaire reviewer" in response.text
@@ -163,7 +178,7 @@ def finish(console, accounts, sid):
     for o in console.snapshot_objects(sid):
         if o["object_type"] != "document":
             console.review_object(actor_id=accounts["researcher"]["account_id"], snapshot_id=sid,
-                                  object_id=o["object_id"], decision="approve", confirmed_object_type="node")
+                                  object_id=o["object_id"], decision="approve", **confirmed_type(o), assessment=affirmative_assessment(), evidence_not_applicable=True)
     console.update_decision_graph(**command(console, accounts, sid, "endpoints", graph=complete_graph(console, sid)))
     console.confirm_decision_graph(**command(console, accounts, sid, "confirmed"))
 
@@ -207,9 +222,13 @@ def test_durable_release_keeps_graph_out_of_prose_and_restarts(tmp_path, *, prod
     assert response.json()["applicability"] == "not_evaluated"
     assert response.json()["generation_enabled"] is False
     assert "reviews" not in response.json()
+    review_evidence = store.release_for_snapshot(sid)["decision_graph_release"]["reviews"]
+    assert review_evidence
     restarted = state()
     restarted.reconcile_durable_publications()
-    assert read_active_graph(store, source, sid) == graph
+    reopened_store = restarted.canonical_publication_store
+    assert reopened_store.release_for_snapshot(sid)["decision_graph_release"]["reviews"] == review_evidence
+    assert read_active_graph(reopened_store, source, sid) == graph
     assert restarted.publish(actor_id=accounts["publisher"]["account_id"], snapshot_id=sid)["release_id"] == result["release_id"]
     with pytest.raises(ConsoleError, match="published_working_revision_immutable"):
         restarted.change_review_policy(**command(restarted, accounts, sid, "new-policy", policy=policy(accounts, "required")))
@@ -222,28 +241,36 @@ def test_durable_release_keeps_graph_out_of_prose_and_restarts(tmp_path, *, prod
 
 
 def test_route_change_invalidates_passages_and_reextract_preserves_policy(tmp_path, *, production_console):
+    from tests.decision_tree_test_support import correct_by_annotation
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     sid = ingest(console, accounts)["snapshot_id"]
     finish(console, accounts, sid)
     graph = complete_graph(console, sid)
     graph["edges"] = []
-    graph["nodes"][0]["mode"] = "terminal"
-    graph["entrypoints"].append(graph["nodes"][1]["object_id"])
-    console.update_decision_graph(**command(console, accounts, sid, "correct-route", graph=graph))
+    with pytest.raises(ConsoleError, match="decision_graph_annotation_correction_required"):
+        console.update_decision_graph(**command(console, accounts, sid, "bypass-route", graph=graph))
+
+    def separate_routes(entries):
+        entries["connections"] = []
+        entries["units"][1]["entry"] = True
+        entries["units"][0]["role"] = "outcome"
+    correct_by_annotation(console, accounts["researcher"]["account_id"], sid, separate_routes)
     assert not any(r["valid"] for r in console.object_review_bindings(sid))
+    console.update_decision_graph(**command(console, accounts, sid, "corrected-route", graph=complete_graph(console, sid)))
     with pytest.raises(ConsoleError, match="decision_graph_passage_review_required"):
         console.confirm_decision_graph(**command(console, accounts, sid, "cannot-skip"))
     before = deepcopy(console.snapshot_objects(sid))
-    retained_graph = deepcopy(console._envelope(sid)["decision_graph"])
+    retained_graph = deepcopy(console._tree_envelope(sid, envelope=console._envelope(sid))["decision_graph"])
+    assert retained_graph["edges"] == [] and len(retained_graph["entrypoints"]) == 2
     history = deepcopy(console._load_objects(sid, remember=False))
-    with pytest.raises(ConsoleError, match="pre_review_retry_existing_work"):
+    with pytest.raises(ConsoleError, match="decision_tree_annotation_required|pre_review_retry_existing_work"):
         console.reextract_unpublished(actor_id=accounts["researcher"]["account_id"], snapshot_id=sid)
     assert console.snapshot_objects(sid) == before
     assert console._load_objects(sid, remember=False) == history
     assert console._envelope(sid)["review_policy"] == policy(accounts)
     assert all(o["metadata"]["review_policy"] == policy(accounts) for o in console.snapshot_objects(sid))
-    assert console._envelope(sid)["decision_graph"] == retained_graph
+    assert console._tree_envelope(sid, envelope=console._envelope(sid))["decision_graph"] == retained_graph
 
 
 def test_ingest_command_deduplicates_and_rejects_changed_payload(tmp_path, *, production_console):

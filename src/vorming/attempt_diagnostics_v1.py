@@ -112,6 +112,13 @@ def finish_diagnostic(attempt, error=None):
 
 def comparable_envelope(envelope):
     result = deepcopy(envelope)
+    if '_document_inputs' in result:
+        # Artifact identity is carried by the fixed owner refs; attempt claims
+        # have their own existing fences. No raw execution input under doc CAS.
+        for key in ('semantic_replay','quality_processing_runs','prepared_source_extraction',
+                    'processing_attempts','_processing_counts','_prepared_document_write'):
+            result.pop(key,None)
+        return result
     for attempt in result.get("processing_attempts", []):
         attempt.pop("diagnostic", None)
         attempt.pop("_record_version",None)
@@ -186,7 +193,7 @@ def replay_diagnostic(attempt, *, input_resolver=None):
     expected = diagnostic.get("validator_input_hash")
     if expected != hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest():
         return {"status": "unavailable", "reason_code": "diagnostic_input_integrity_failed"}
-    from src.vorming.pre_review_semantic_v1 import validate_provider_proposal
+    from src.vorming.semantic_proposal_contract_v1 import validate_provider_proposal
     from src.operations_console_v1 import ConsoleError
     try:
         validate_provider_proposal(diagnostic["proposal"], field_contract_v2=data.get("field_contract_v2", False),

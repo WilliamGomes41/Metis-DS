@@ -28,9 +28,7 @@ from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
 from src.review.proportionate_review_v1 import install_proportionate_review_routes
 from src.publication.publish_readiness_ui_v1 import install_publish_readiness_ui
-from src.review.review_closure_v1 import install_review_recovery_page
 from src.review.review_workboard_v1 import install_review_workboard
-from src.settings.semantic_safety_app_v1 import install_semantic_safety_routes
 from src.structured_logging_v1 import install_startup_reinstall, install_structured_logging
 from src.topology_bound_v1 import assert_supported_topology
 from src.workflows.workflow_badge_counts_postgres_v1 import (
@@ -166,6 +164,29 @@ def build_app() -> object:
     install_structured_logging()
     validate_workflow_store_configuration()
     topology = assert_supported_topology()
+    console, running_in_azure = compose_console()
+
+    # Gunicorn workers initialize independently. Keep migration and local-copy
+    # reconciliation inside the same process-shared store lock used by runtime
+    # commits, and refresh after acquiring it so worker two cannot replay a
+    # stale startup snapshot over worker one's completed work.
+    with console._store_write_lock():
+        console._reload_store_locked()
+        bootstrap_accounts(console)
+        console.reconcile_durable_publications()
+
+    return build_console_app(
+        console, trusted_origin=_console_public_origin(running_in_azure=running_in_azure),
+        topology=topology,
+    )
+
+
+def compose_console() -> tuple[OperationsConsole, bool]:
+    """Construct the production console without any startup write.
+
+    ``build_app`` and read-only tools such as ``scripts/ko_state_inventory.py``
+    share this one composition.
+    """
     data_root = _env_path("CONSOLE_DATA_ROOT", _default_data_root())
     immutable_store = _immutable_source_store()
     postgres_credential = _postgres_credential()
@@ -209,21 +230,7 @@ def build_app() -> object:
                 raise ValueError('review_card_schema_unprepared')
 
     bind_pre_review_semantic_processing(console)
-
-    # Gunicorn workers initialize independently. Keep migration and local-copy
-    # reconciliation inside the same process-shared store lock used by runtime
-    # commits, and refresh after acquiring it so worker two cannot replay a
-    # stale startup snapshot over worker one's completed work.
-    with console._store_write_lock():
-        console._reload_store_locked()
-        bootstrap_accounts(console)
-        console.migrate_legacy_revise_to_review()
-        console.reconcile_durable_publications()
-
-    return build_console_app(
-        console, trusted_origin=_console_public_origin(running_in_azure=running_in_azure),
-        topology=topology,
-    )
+    return console, running_in_azure
 
 
 def build_console_app(console: OperationsConsole, *, trusted_origin=None, topology=None):
@@ -235,8 +242,6 @@ def build_console_app(console: OperationsConsole, *, trusted_origin=None, topolo
     install_proportionate_review_routes(app, console)
     install_deterministic_review_repair_routes(app, console)
     install_closed_review_routes(app, console)
-    install_review_recovery_page(app, console)
-    install_semantic_safety_routes(app, console)
     install_navigation_simplification(app)
     app.state.operations_kernel = console
     app.state.console_topology = topology

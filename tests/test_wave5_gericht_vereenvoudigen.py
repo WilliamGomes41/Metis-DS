@@ -32,7 +32,6 @@ from src.vorming.admission_gate_v1 import (
     ordinary_review_queue,
 )
 from src.operations_console_app import (
-    _heading_chooser,
     _unpublished_delete_control,
     create_console_app,
 )
@@ -254,16 +253,16 @@ def test_complete_adviseert_stays_allowed_and_boom_is_not_gated() -> None:
     assert is_admission_blocked(boom, review_path="boom") is False
 
 
-def test_heading_chooser_omits_radio_for_self_and_structurally_invalid_parent() -> None:
+def test_heading_parent_must_be_a_structural_ancestor() -> None:
+    from src.vorming.heading_parent_list_v1 import parent_proposal_may_bind
+
     child = _heading("h-541", "5.4.1 Anamnese")
     nearby_two = _heading("h-2", "2 Doel")
     structural = _heading("h-54", "5.4 Diagnostiek")
     objects = [nearby_two, structural, child]
-    html = _heading_chooser(child, objects, "snap-wave5")
-    assert 'data-heading-role="body"' in html
-    assert 'name="parent_choice" value="h-54"' in html
-    assert 'name="parent_choice" value="h-2"' not in html
-    assert 'name="parent_choice" value="h-541"' not in html
+    assert parent_proposal_may_bind(child, structural, objects)
+    assert not parent_proposal_may_bind(child, nearby_two, objects)
+    assert not parent_proposal_may_bind(child, child, objects)
 
 
 def test_unpublished_delete_control_stays_tree_only(tmp_path: Path, *, production_console) -> None:
@@ -356,16 +355,17 @@ def test_blocked_candidates_stay_out_of_ordinary_review_lane(tmp_path: Path, *, 
     client = TestClient(production_app(console))
     client.post("/login", data={"username": "reviewer.bert", "password": "bert-secret"})
     review = client.get(
-        f"/review?document={receipt['snapshot_id']}&task=individual"
+        f"/review?document={receipt['snapshot_id']}&task=contextual"
     ).text
+    import re
     control = client.get(
-        f"/review?document={receipt['snapshot_id']}&task=control"
+        f"/review?document={receipt['snapshot_id']}&task=inventory"
     ).text
     slow = review.split('class="review-lane-slow"', 1)[-1]
     assert DJG not in slow
     assert "recente fractuur" not in slow
-    assert "review-blocked-audit" in control
-    blocked = control.split("review-blocked-audit", 1)[-1]
+    assert "review-passage-inventory" in control
+    blocked = ' '.join(re.findall(r'<li[^>]+data-passage-category="repair".*?</li>', control, re.S))
     assert DJG not in blocked
     assert "recente fractuur" in blocked
 
@@ -376,7 +376,7 @@ def test_blocked_candidates_stay_out_of_ordinary_review_lane(tmp_path: Path, *, 
 
 
 def test_roadmap_live_norm_is_readable_and_historical_stacks_are_demoted() -> None:
-    roadmap = _read(ROOT / "ROADMAP.md")
+    roadmap = _read(ROOT / "docs/history/protocol-v2/ROADMAP_PRE_V3_2026-09-10.md")
     changelog = _read(ROOT / "CHANGELOG.md")
     assert "## Geldende norm (live)" in roadmap
     assert "Historische supersessie-index" in roadmap
@@ -403,7 +403,6 @@ def test_named_console_and_admission_hotspots_are_locally_simpler() -> None:
     assert _complexity(gate, "admit_candidate") < 70
     assert _complexity(gate, "_enrich_from_text") < 50
     assert _complexity(app, "_render_review_room") < 45
-    assert _complexity(app, "_heading_chooser") < 14
     assert app.count('data-heading-role="body"') <= 2
     assert gate.count('"exception_target_missing"') <= 2
     assert "PROTOCOL.md" not in APP_SOURCE.read_text(encoding="utf-8")[:80]

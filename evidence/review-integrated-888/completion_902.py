@@ -41,6 +41,7 @@ def page_form(client, sid, focal):
         'suitability': 'ja', 'documentpositie_action': 'dit_klopt', 'type_action': 'dit_klopt',
         'confirmed_object_type': focal.get('confirmed_object_type') or focal.get('proposed_object_type') or 'definition',
         'eindoordeel': 'goedkeuren', 'decision': 'approve', 'recommendation_direction': 'against',
+        'applicable': 'yes', 'complete': 'yes', 'placed_correctly': 'yes', 'evidence_not_applicable': 'yes',
         'recommendation_strength_level': 'not_stated', 'relation_review_ack': '1',
         'comment': 'Synthetic completion probe.'}
 
@@ -107,14 +108,15 @@ def decision_retry(tmp_path, production_console, production_app, monkeypatch, de
         before = durable(console, [sid])
         before_generation = console.workflow_document_store.review_document_input(sid)[1]
         first = client.post('/review', data=data, follow_redirects=False)
-        expected = 200 if decision == 'revise' else 303
+        # The retired correction editor no longer accepts a free 'revise' (#1180).
+        expected = 400 if decision == 'revise' else 303
         assert first.status_code == expected
         winner = durable(console, [sid])
         after_generation = console.workflow_document_store.review_document_input(sid)[1]
         if decision in {'later', 'revise'}:
             assert winner == before
             if decision == 'revise':
-                assert 'Correctie specificeren' in first.text
+                assert 'Voor deze correctie is een nieuwe versie van het kennisobject nodig.' in first.text
         else:
             current = next(o for o in console.snapshot_objects(sid) if o['object_id'] == focal['object_id'])
             assert current['governance']['validation_status'] == 'rejected'
@@ -196,6 +198,8 @@ def lock_worker(folder, kind):
             console.workflow_review_store._lock_authorizations = hold_auth
             console.review_object(actor_id=inputs['reviewer'], snapshot_id=inputs['sid'],
                 object_id=inputs['focal'], decision='approve', confirmed_object_type='recommendation',
+                assessment={'version': 'review-assessment-v1', 'applicable': 'yes', 'complete': 'yes', 'placed_correctly': 'yes'},
+                evidence_not_applicable=True,
                 recommendation_direction='against', recommendation_strength_level='not_stated',
                 relation_review_ack=True, expected_revision=inputs['revision'])
         else:
@@ -250,6 +254,8 @@ def context_lock_cycle(tmp_path, production_console, monkeypatch, with_binding):
     if with_binding:
         console.review_object(actor_id=reviewer, snapshot_id=sid, object_id=focal['object_id'],
             decision='approve', confirmed_object_type='recommendation', recommendation_direction='against',
+            assessment={'version': 'review-assessment-v1', 'applicable': 'yes', 'complete': 'yes', 'placed_correctly': 'yes'},
+            evidence_not_applicable=True,
             recommendation_strength_level='not_stated', relation_review_ack=True)
         BASE['append_post_fixture_revision'](console, sid, focal['object_id'], reviewer)
         focal = next(o for o in console.snapshot_objects(sid) if o['object_id'] == focal['object_id'])

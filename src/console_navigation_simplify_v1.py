@@ -1,9 +1,4 @@
-"""Presentation-only removal of duplicate console navigation doors.
-
-Audit is intentionally excluded from simplification: its top-nav entry and
-home meta-tile remain both available. This module does not change routes,
-permissions, review state, publication logic, or persistence.
-"""
+"""Remove duplicate links on the Review and Inleveren pages."""
 from __future__ import annotations
 
 import re
@@ -12,21 +7,11 @@ from typing import Callable
 from fastapi import FastAPI, Request, Response
 
 
-_HOME_WORKFLOW_NAV = re.compile(
-    r'<a href="/(?:ingest|source-selection|review|publish|tree)"[^>]*>.*?</a>', re.S
-)
-_HOME_NAV = re.compile(r'<a href="/"[^>]*>Mijn werk</a>', re.S)
 _BATCH_SOURCE_LINK = re.compile(
     r'\s*<a href="/review/bronpassage\?document=[^"]+">Bronpassage</a>', re.S
 )
 _POST_INGEST_DOCUMENTS_LINK = re.compile(
     r'\s*<a class="btn-secondary" href="/tree">Naar Documenten</a>', re.S
-)
-_PARENT_CHOOSER = re.compile(
-    r'(<div data-parent-choice-list>.*?</div>)', re.S
-)
-_PARENT_OBJECT_LINK = re.compile(
-    r'<a href="/review\?document=[^"]+&object=[^"]+">(.*?)</a>', re.S
 )
 
 
@@ -34,26 +19,10 @@ def simplify_console_html(path: str, body: str) -> str:
     """Return the same page with redundant navigation doors removed."""
     html = body
 
-    # The Metis brand already returns to '/'; a second 'Mijn werk' link beside it
-    # is the same door everywhere.
-    html = _HOME_NAV.sub("", html)
-
-    if path == "/":
-        # Home workflow tiles are the primary workflow doors. Keep Audit in the
-        # top navigation by explicit product decision, plus Accounts/logout.
-        html = _HOME_WORKFLOW_NAV.sub("", html)
-
     if path == "/review":
         # In a batch row the object-review link already exposes source context
         # and the full-source action. Do not offer a second direct source door.
         html = _BATCH_SOURCE_LINK.sub("", html)
-
-        # A parent chooser is a chooser, not parallel navigation. Keep the label
-        # and radio selection but make the heading text non-navigational.
-        def _plain_parent_labels(match: re.Match[str]) -> str:
-            return _PARENT_OBJECT_LINK.sub(r"\1", match.group(1))
-
-        html = _PARENT_CHOOSER.sub(_plain_parent_labels, html)
 
     if path == "/ingest":
         # After receipt, Vorming is the workflow continuation. Document

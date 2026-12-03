@@ -96,6 +96,7 @@ def authorize(state, actor, document):
 
 def context(state, actor, document, attempt=''):
     account, envelope = authorize(state, actor, document)
+    envelope = state._processing_history_envelope(document)
     attempts = envelope.get('processing_attempts') or []
     if attempt and not any(row['attempt_id'] == attempt for row in attempts):
         raise ValueError('unknown_attempt')
@@ -118,7 +119,6 @@ def allowed_request(method, path, params, document):
     if path.startswith('/brand/'):
         return '..' not in path and len(path) < 200
     permitted = {'/source-selection': {'document'}, '/review': {'document', 'task'},
-                 '/formation-problems': {'document'},
                  '/inzicht/document/passages': {'document', 'format'}}
     if path not in permitted or set(params) - permitted[path]:
         return False
@@ -183,7 +183,7 @@ class ViewChecks:
                 'objects_checked': [str(oid)[:200] for oid in raw.get('coverage', {}).get('objects_checked', [])[:1000]],
                 'objects_unchecked': [str(oid)[:200] for oid in raw.get('coverage', {}).get('objects_unchecked', [])[:1000]],
                 'clinical': 'not_established', 'source_extraction': 'not_established',
-                'formation_problems': 'first_page_read_only' if raw.get('coverage', {}).get('formation_problems') == 'first_page_read_only' else 'not_established'}
+                'formation_problems': raw['coverage']['formation_problems'] if raw.get('coverage', {}).get('formation_problems') in ('first_page_read_only', 'not_applicable') else 'not_established'}
             if raw.get('incomplete'):
                 raise ValueError('browser_failed')
             if context(self.state, job['owner_account_id'], job['snapshot_id'], pinned['attempt_id']) != pinned:

@@ -55,6 +55,8 @@ def publish_preparation(store, con, sid, preparation):
     task_store._immutable(con, 'prepared_extraction_versions', 'record_hash', preparation.extraction['record_hash'],
                           ['snapshot_id'], [sid], preparation.extraction)
     reference = task_store.publish_review_source(preparation.artifact, con=con)
+    from src.workflows.formation_evidence_v1 import assert_source_reference
+    assert_source_reference(con, sid, reference)
     con.execute('UPDATE workflow.documents SET review_source_ref=%s::jsonb WHERE snapshot_id=%s', (_json_text(reference), sid))
 
 
@@ -64,7 +66,7 @@ def available(con):
 
 def _document(con, sid, *, preparation=False):
     # Full-envelope fallback is confined to explicit/writer preparation, never GET.
-    fallback = """workflow.review_card_envelope_for(d.envelope_payload)
+    fallback = """workflow.review_card_envelope_for(workflow.current_document_envelope(d))
       || jsonb_build_object('snapshot_id',d.snapshot_id,'document_id',d.document_id,
         'source_id',d.source_id,'title',d.title,'class',d.class,'state',d.state,
         'date',to_char(d.source_date,'YYYY-MM-DD'),'version',d.source_version,
@@ -72,8 +74,8 @@ def _document(con, sid, *, preparation=False):
         'publication_eligibility',d.publication_eligibility) || jsonb_build_object(
         '_source_identity',jsonb_build_object('snapshot_id',d.snapshot_id,'source_id',d.source_id,'document_id',d.document_id,
         'sha256',d.source_sha256,'version',d.source_version,'content_kind',d.content_kind,
-        'extraction',d.envelope_payload#>'{prepared_source_extraction,record_hash}',
-        'extraction_header',workflow.review_card_envelope_for(d.envelope_payload)->'prepared_source_extraction',
+        'extraction',workflow.current_document_envelope(d)#>'{prepared_source_extraction,record_hash}',
+        'extraction_header',workflow.review_card_envelope_for(workflow.current_document_envelope(d))->'prepared_source_extraction',
         'source_ref',d.review_source_ref))"""
     header = f'COALESCE(d.review_card_envelope,({fallback}))' if preparation else 'd.review_card_envelope'
     row = con.execute(f'SELECT {header} AS envelope FROM workflow.documents d WHERE snapshot_id=%s', (sid,)).fetchone()
@@ -122,23 +124,27 @@ def _previous(con, sid, source_identity, *, object_ids=None):
     return {row['object_id']: row['record'] for row in rows}
 
 
-def _install(con, sid, records, source_identity, *, complete):
+def _install(con, sid, records, source_identity, *, complete, revision_positions=None):
     ids = list(records)
     physical = con.execute('SELECT object_id,min(position) AS first_position,count(*) AS n,'
         'bool_and(position IS NOT NULL) AS positioned FROM workflow.document_objects '
-        'WHERE snapshot_id=%s AND object_id=ANY(%s) GROUP BY object_id', (sid, ids)).fetchall() if ids else []
-    positions = {row['object_id']: row for row in physical}
-    if any(not row['positioned'] for row in physical) or set(positions) != set(records):
+        'WHERE snapshot_id=%s AND object_id=ANY(%s) GROUP BY object_id', (sid, ids)).fetchall() if ids and revision_positions is None else []
+    positions = revision_positions if revision_positions is not None else {row['object_id']: row for row in physical}
+    if any(not row['positioned'] for row in positions.values()) or set(positions) != set(records):
         raise WorkflowDocumentStoreError('review_card_history_unprepared')
-    for oid, record in records.items():
-        record = {**record, 'source_identity': source_identity}
-        row = positions[oid]
+    values = [{'object_id':oid, 'n':positions[oid]['n'], 'first':positions[oid]['first_position'],
+               'record':{**record, 'source_identity':source_identity}} for oid,record in records.items()]
+    if values:
+        # One intrinsic fact set belongs to this transaction. The logical row
+        # values/hash and ON CONFLICT behavior remain identical per object.
         con.execute("INSERT INTO workflow.review_object_facts(snapshot_id,object_id,history_count,dirty,"
-            "current_version,object_order,record,record_hash) VALUES(%s,%s,%s,false,%s,%s,%s::jsonb,"
-            "encode(sha256(convert_to((%s::jsonb)::text,'UTF8')),'hex')) ON CONFLICT(snapshot_id,object_id) "
+            "current_version,object_order,record,record_hash) "
+            "SELECT %s,v->>'object_id',(v->>'n')::integer,false,v#>>'{record,fields,object_version}',"
+            "(v->>'first')::integer,v->'record',encode(sha256(convert_to((v->'record')::text,'UTF8')),'hex') "
+            "FROM jsonb_array_elements(%s::jsonb) v ON CONFLICT(snapshot_id,object_id) "
             "DO UPDATE SET history_count=EXCLUDED.history_count,dirty=false,current_version=EXCLUDED.current_version,"
             "object_order=EXCLUDED.object_order,record=EXCLUDED.record,record_hash=EXCLUDED.record_hash",
-            (sid, oid, row['n'], record['fields']['object_version'], row['first_position'], _json_text(record), _json_text(record)))
+            (sid, _json_text(values)))
     if complete:
         con.execute('UPDATE workflow.review_object_facts SET dirty=false,history_count=0,current_version=NULL,'
             'record=NULL,record_hash=NULL WHERE snapshot_id=%s AND NOT(object_id=ANY(%s))', (sid, ids))
@@ -152,7 +158,7 @@ def _install(con, sid, records, source_identity, *, complete):
         (sid, _json_text(source_identity)))
 
 
-def maintain(store, con, sid, histories, *, complete=False, preparation=None):
+def maintain(store, con, sid, histories, *, complete=False, preparation=None, revision_positions=None):
     """Seal only intrinsic inputs of already validated changed histories.
 
     Old/unprepared schema or retained-source records remain explicitly unavailable
@@ -175,7 +181,7 @@ def maintain(store, con, sid, histories, *, complete=False, preparation=None):
             con.execute('UPDATE workflow.review_fact_state SET initialized=false WHERE snapshot_id=%s', (sid,))
             return
         raise
-    _install(con, sid, records, identity, complete=complete)
+    _install(con, sid, records, identity, complete=complete, revision_positions=revision_positions)
 
 
 def prepare_review_cards(store, sid):

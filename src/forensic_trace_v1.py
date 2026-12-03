@@ -22,6 +22,7 @@ TRACE_VERSION = "forensic-trace-v1"
 EVIDENCE_KIND = "forensic-evidence-v1"
 GOLD_VERSION = "forensic-gold-v1"
 UNKNOWN = "UNKNOWN"
+HUMAN_FORMATION_REF_FILE = "human_formation_ref.json"
 
 STAGES = (
     "source",
@@ -362,7 +363,7 @@ def _safe_source_fragments(fragments: list[dict[str, Any]]) -> list[dict[str, An
 
 def current_reconstruction_identity(fragments: list[dict[str, Any]]) -> dict[str, str]:
     """Identity of a map derived by the code that is running now. Not historical evidence."""
-    from src.vorming.pre_review_semantic_v1 import _candidate_fragments, _evidence_fragments
+    from src.vorming.prepared_source_views_v1 import candidate_fragments as _candidate_fragments, evidence_fragments as _evidence_fragments
     from src.vorming.semantic_passage_v1 import semantic_source_blocks
     from src.vorming.semantic_replay_v1 import stable_json_hash
     from src.vorming.source_reconstruction_v1 import RECONSTRUCTION_VERSION
@@ -414,8 +415,12 @@ def project_source_blocks(fragments: list[dict[str, Any]], recorded_version: Any
 def recorded_source_block_rows(fragments: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Derive a block map with the current reconstructor. Not historical evidence until verified."""
     from src.vorming.semantic_passage_v1 import _reconstructed_blocks
+    return _source_block_rows(_reconstructed_blocks(_safe_source_fragments(fragments)))
+
+
+def _source_block_rows(blocks) -> list[dict[str, Any]]:
     rows = []
-    for public, source in _reconstructed_blocks(_safe_source_fragments(fragments)):
+    for public, source in blocks:
         version = (source.get("source_reconstruction") or {}).get("version")
         for piece in source.get("_raw_source_mapping") or []:
             kind = piece.get("kind") or "fragment_range"
@@ -521,7 +526,7 @@ def _fragment_text(fragments: Mapping[str, Any], mapping: list[Any]) -> tuple[st
 
 
 USAGE_ROUTES = frozenset({
-    "proposal_selected", "coverage_remainder", "linked_as_support",
+    "proposal_selected", "human_annotation", "coverage_remainder", "linked_as_support",
     "used_as_context", "blocked",
 })
 
@@ -598,6 +603,8 @@ def _usage_route(obj: Mapping[str, Any] | None) -> str | None:
         return None
     semantic = (obj.get("metadata") or {}).get("semantic_passage") or {}
     origin = semantic.get("selection_origin")
+    if _human_selection(origin, semantic.get("formation_mode")):
+        return "human_annotation"
     if origin in USAGE_ROUTES:
         return origin
     register = (obj.get("metadata") or {}).get("passage_register") or {}
@@ -608,6 +615,15 @@ def _usage_route(obj: Mapping[str, Any] | None) -> str | None:
     if admission.get("gate_result") == "blocked":
         return "blocked"
     return None
+
+
+def _human_selection(origin: Any, formation_mode: Any) -> bool:
+    if origin == "human_annotation":
+        return True
+    if origin == "proposal_selected":
+        from src.vorming.human_annotation_decision_tree_v1 import ROUTE
+        return formation_mode == ROUTE
+    return False
 
 
 def _unresolved_source(reason: str, obj: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -625,7 +641,7 @@ def _unresolved_source(reason: str, obj: Mapping[str, Any] | None) -> dict[str, 
 
 def _resolve_recorded_source(*, candidates: list[dict[str, Any]], block_id: Any, start: Any, end: Any,
                             source_block_map: list[Any], fragments: Mapping[str, Any],
-                            fragment_conflicts: set[str]) -> dict[str, Any]:
+                            fragment_conflicts: set[str], require_segment_mapping: bool = False) -> dict[str, Any]:
     """Follow one exact coverage segment. Do not take another segment of the same semblock."""
     matches = []
     for obj in candidates:
@@ -648,6 +664,8 @@ def _resolve_recorded_source(*, candidates: list[dict[str, Any]], block_id: Any,
     elif block_mapping:
         # A verified per-block slice keeps each reconstructed span's own source.
         mapping = block_mapping
+    elif require_segment_mapping and len(object_spans) > 1:
+        return _unresolved_source("segment_mapping_missing", obj)
     else:
         # No verified slice: the recorded object lineage covers every span of
         # that object. Do not invent a per-block split that was not recorded.
@@ -665,7 +683,7 @@ def _resolve_recorded_source(*, candidates: list[dict[str, Any]], block_id: Any,
     # object text may be a reconstructed/normalized view (whitespace, layout,
     # page-line markers removed) and must not invalidate a valid raw mapping.
     text = sliced_text
-    if text is None and recorded and ranges:
+    if text is None and recorded and ranges and not (require_segment_mapping and len(object_spans) > 1):
         text = recorded
         if page is None:
             page = next((item.get("source_page") for item in mapping
@@ -728,6 +746,60 @@ def select_producing_run(runs: list[Any], replay_identity: Any) -> tuple[dict[st
     if len(runs) == 1 and isinstance(runs[0], dict):
         return runs[0], "sole_run"
     return None, "unmatched"
+
+
+def human_source_basis(envelope: Mapping[str, Any], *, allow_unpinned: bool = False) -> tuple[dict, dict] | None:
+    """Select the successful human build with the active seal and retained source view."""
+    from src.vorming.human_annotation_contract_v1 import MODE
+
+    reference = envelope.get("human_formation_ref")
+    if reference is None and not allow_unpinned:
+        return None
+    runs: dict[str, list[dict]] = {}
+    for run in envelope.get("quality_processing_runs") or []:
+        if isinstance(run, dict) and run.get("execution") == MODE and isinstance(run.get("attempt_id"), str):
+            runs.setdefault(run["attempt_id"], []).append(run)
+    attempts = [attempt for attempt in envelope.get("processing_attempts") or [] if isinstance(attempt, dict)]
+    matches = []
+    for attempt in attempts:
+        diagnostic = attempt.get("diagnostic")
+        final = diagnostic.get("final_validation") if isinstance(diagnostic, dict) else None
+        if not isinstance(final, dict):
+            continue
+        proof = final.get("formation_evidence_ref")
+        source = diagnostic.get("review_source_ref")
+        if (attempt.get("kind") != "human_annotation_build" or attempt.get("state") != "succeeded"
+                or final.get("version") != 3 or final.get("stage") != "sealed"
+                or not isinstance(proof, dict) or proof.get("layout") != 2
+                or not isinstance(proof.get("proof_id"), str) or not proof["proof_id"]
+                or proof != diagnostic.get("formation_evidence_ref") or (reference is not None and proof != reference)
+                or not isinstance(source, dict) or source.get("layout") != 1
+                or any(not isinstance(source.get(key), str) or not source[key]
+                       for key in ("views_id", "extraction_hash", "header_hash"))):
+            continue
+        extraction = envelope.get("prepared_source_extraction")
+        if extraction is not None and (
+            not isinstance(extraction, dict) or extraction.get("record_hash") != source["extraction_hash"]
+        ):
+            continue
+        for run in runs.get(str(attempt.get("attempt_id") or ""), []):
+            if (run.get("source_hash") and run["source_hash"] == attempt.get("source_hash")
+                    and run["source_hash"] == (envelope.get("sha256") or run["source_hash"])):
+                matches.append((run, source))
+    return matches[0] if len(matches) == 1 else None
+
+
+def project_human_source_blocks(fragments, source_ref: dict) -> list[dict[str, Any]]:
+    """Accept only the retained complete source view pinned by this build."""
+    from src.vorming.prepared_source_views_v1 import ReadSource, stored_blocks
+
+    root = getattr(fragments, "root", None)
+    if not isinstance(root, ReadSource) or not root.complete or root.reference != source_ref:
+        return []
+    blocks = stored_blocks(root.fragments)
+    return [{**row, "provenance": "recorded", "recorded_source_blocks_hash": source_ref["header_hash"],
+             "recorded_reconstruction_version": root.payload["contract"]["reconstruction"]}
+            for row in _source_block_rows(blocks)]
 
 
 def rejection_key(row: Mapping[str, Any]) -> str:
@@ -845,16 +917,29 @@ def open_call_failures(provider: Mapping[str, Any], proposal: Any) -> list[dict[
 
 
 def evidence_from_stored(*, snapshot_id: str, revision: str, envelope: Mapping[str, Any],
-                         objects: list[dict[str, Any]] | None) -> dict[str, Any]:
+                         objects: list[dict[str, Any]] | None,
+                         object_inventory_available: bool = True) -> dict[str, Any]:
     """Join recorded fragments, mappings, proposals and objects. Do not invent a link."""
-    replay = envelope.get("semantic_replay") if isinstance(envelope.get("semantic_replay"), dict) else {}
+    human = human_source_basis(envelope)
+    human_route = human is not None or bool(envelope.get("human_formation_ref"))
+    replay = envelope.get("semantic_replay") if not human_route and isinstance(envelope.get("semantic_replay"), dict) else {}
     components = (replay.get("identity") or {}).get("components") if isinstance(replay.get("identity"), dict) else {}
     components = components if isinstance(components, dict) else {}
     identity = _identity_from(components)
     identity["snapshot_id"] = identity["snapshot_id"] or snapshot_id
     identity["objects_revision"] = revision
     runs = envelope.get("quality_processing_runs") or []
-    producing, _run_link = select_producing_run(runs, replay.get("identity") if isinstance(replay.get("identity"), dict) else None)
+    if human:
+        from src.vorming.prepared_source_views_v1 import VERSION
+
+        producing, source_ref = human
+        # The sealed header pins the full retained block view, including its contract and payload.
+        identity["source_reconstruction_hash"] = source_ref["header_hash"]
+        identity["source_reconstruction_version"] = VERSION
+    elif human_route:
+        producing = None
+    else:
+        producing, _ = select_producing_run(runs, replay.get("identity"))
     if producing and not identity["source_sha256"]:
         identity["source_sha256"] = producing.get("source_hash")
     provider = replay.get("provider_evidence") if isinstance(replay.get("provider_evidence"), dict) else {}
@@ -1031,6 +1116,7 @@ def evidence_from_stored(*, snapshot_id: str, revision: str, envelope: Mapping[s
             source_block_map=list(envelope.get("source_block_map") or []),
             fragments=fragments,
             fragment_conflicts=fragment_conflicts,
+            require_segment_mapping=human_route,
         )
         text, ranges, page, locator = resolved["text"], resolved["ranges"], resolved["page"], resolved["locator"]
         for item in ranges:
@@ -1084,7 +1170,7 @@ def evidence_from_stored(*, snapshot_id: str, revision: str, envelope: Mapping[s
             else:
                 span["validation"] = _validation_stage(validation)
         no_object = not bucket["objects"]
-        if no_object and span["provider"].get("status") == "recorded":
+        if no_object and objects is not None and object_inventory_available and span["provider"].get("status") == "recorded":
             span["transformation"] = _recorded({
                 "object_id": None,
                 "object_version": None,
@@ -1114,6 +1200,8 @@ def evidence_from_stored(*, snapshot_id: str, revision: str, envelope: Mapping[s
             admission = (obj.get("metadata") or {}).get("admission") or {}
             register = (obj.get("metadata") or {}).get("passage_register") or {}
             proposed = obj.get("proposed_object_type")
+            if human_route and proposed is None:
+                proposed = admission.get("proposed_type")
             if proposed in (None, "") and len(bucket["proposals"]) == 1:
                 proposed = bucket["proposals"][0].get("proposed_object_type")
             span["transformation"] = _recorded({
@@ -1122,6 +1210,14 @@ def evidence_from_stored(*, snapshot_id: str, revision: str, envelope: Mapping[s
                 "canonical_object_hash": obj.get("canonical_hash"),
                 "proposed_object_type": proposed,
             })
+            if human_route:
+                span["provider"] = {"status": "not_applicable"}
+                span["validation"] = {"status": "not_applicable"}
+                if _usage_route(obj) == "human_annotation":
+                    span["formation"] = _recorded({
+                        "selection_origin": "human_annotation",
+                        "proposed_object_type": proposed,
+                    })
             if admission:
                 span["admission"] = _recorded({
                     "gate_result": admission.get("gate_result"),
@@ -1139,7 +1235,8 @@ def evidence_from_stored(*, snapshot_id: str, revision: str, envelope: Mapping[s
                 })
         if len(bucket["objects"]) > 1:
             span["transformation"] = {"status": "conflict", "object_ids": [item.get("object_id") for item in bucket["objects"]]}
-        _attach_formation(span, tasks, identity.get("task_policy"))
+        if not human_route:
+            _attach_formation(span, tasks, identity.get("task_policy"))
         spans.append(span)
 
     for fragment_id, fragment in fragments.items():
@@ -1310,6 +1407,7 @@ def _runs_from_export(run_rows: list[dict[str, Any]], views: list[dict[str, Any]
             "run_id": run_id,
             "source_hash": row.get("source_hash"),
             "attempt_id": row.get("attempt_id"),
+            "execution": row.get("execution"),
             "semantic_identity": identity,
             "source_fragments": fragments,
         })
@@ -1377,11 +1475,13 @@ def _provider_calls_from_export(
 
 def evidence_from_zip(path: Path) -> dict[str, Any]:
     with ZipFile(path) as archive:
+        archive_members = set(archive.namelist())
         revision_rows = _read_csv(archive, "revision.csv")
         proposals = _read_csv(archive, "semantic_proposals.csv")
         tasks = _read_csv(archive, "formation_tasks.csv")
         views = _read_csv(archive, "source_views.csv")
         attempts = _read_csv(archive, "attempt_diagnostics.csv")
+        attempt_states = _read_csv(archive, "processing_attempts.csv")
         runs = _read_csv(archive, "runs.csv")
         manifest = _read_csv(archive, "manifest.csv")
         calls = _read_csv(archive, "model_calls.csv")
@@ -1391,16 +1491,28 @@ def evidence_from_zip(path: Path) -> dict[str, Any]:
         stages = _read_csv(archive, "source_stages.csv")
         formation_findings = _read_csv(archive, "formation_findings.csv")
         source_blocks = _read_csv(archive, "source_blocks.csv")
+        try:
+            human_reference = json.loads(archive.read(HUMAN_FORMATION_REF_FILE))
+        except KeyError:
+            human_reference = None
     revision = revision_rows[0] if revision_rows else {}
     proposal_row = proposals[0] if proposals else {}
     proposal = proposal_row.get("proposal") if isinstance(proposal_row.get("proposal"), dict) else {}
     identity = proposal_row.get("identity") if isinstance(proposal_row.get("identity"), dict) else {}
     omitted: list[str] = []
-    attempt_rows = []
+    diagnostics_by_attempt = {}
     for row in attempts:
         diagnostic = row.get("diagnostic") if isinstance(row.get("diagnostic"), dict) else {}
         omitted.extend(str(item) for item in (diagnostic.get("omitted_evidence") or []))
-        attempt_rows.append({"attempt_id": row.get("attempt_id"), "diagnostic": diagnostic})
+        diagnostics_by_attempt[row.get("attempt_id")] = diagnostic
+    attempt_rows = [
+        {**row, "diagnostic": diagnostics_by_attempt.get(row.get("attempt_id"), {})}
+        for row in attempt_states
+    ]
+    known_attempt_ids = {row.get("attempt_id") for row in attempt_states}
+    attempt_rows.extend({"attempt_id": key, "diagnostic": diagnostic}
+                        for key, diagnostic in diagnostics_by_attempt.items()
+                        if key not in known_attempt_ids)
     commits = [row.get("deployed_commit") for row in calls if row.get("deployed_commit")]
     call_ids = [row.get("call_id") for row in calls if row.get("call_id")]
     deployed = commits[0] if len(set(commits)) == 1 else None
@@ -1424,6 +1536,8 @@ def evidence_from_zip(path: Path) -> dict[str, Any]:
     provider_calls = _provider_calls_from_export(calls, formation_findings)
     root_call = provider_calls[0] if provider_calls else {}
     envelope = {
+        "sha256": revision.get("source_hash"),
+        "human_formation_ref": human_reference,
         "semantic_replay": {
             "identity": identity if isinstance(identity, dict) else {},
             "proposal": proposal if isinstance(proposal, dict) else {},
@@ -1447,11 +1561,26 @@ def evidence_from_zip(path: Path) -> dict[str, Any]:
         "quality_processing_runs": _runs_from_export(runs, views),
         "processing_attempts": attempt_rows,
     }
+    if human_reference is None and not proposal_row:
+        # Older ZIPs did not carry the active proof pin. Use a human basis only
+        # when the archived run and its successful, sealed attempt are unambiguous.
+        human = human_source_basis(envelope, allow_unpinned=True)
+        if human is not None:
+            run, _ = human
+            attempt = next(row for row in attempt_rows if row.get("attempt_id") == run["attempt_id"])
+            envelope["human_formation_ref"] = attempt["diagnostic"]["formation_evidence_ref"]
+    if envelope["human_formation_ref"] is not None:
+        human = human_source_basis(envelope)
+        pinned_hash = human[1]["header_hash"] if human else None
+        envelope["source_block_map"] = [row for row in usable_blocks
+                                        if pinned_hash and row.get("provenance") == "recorded"
+                                        and row.get("recorded_source_blocks_hash") == pinned_hash]
     evidence = evidence_from_stored(
         snapshot_id=str(revision.get("snapshot_id") or ""),
         revision=str(revision.get("objects_revision") or revision.get("revision_id") or ""),
         envelope=envelope,
         objects=_objects_from_export(lineage, coverage, findings, stages),
+        object_inventory_available={"coverage.csv", "lineage.csv"} <= archive_members,
     )
     if omitted or any(row.get("availability") in {"partial", "not_recorded", "not_exported"} for row in manifest):
         evidence["evidence_completeness"] = "partial" if evidence["spans"] or omitted else "unavailable"
@@ -1520,6 +1649,8 @@ def _case_span_id(case: Mapping[str, Any]) -> str | None:
 
 
 def _provider_judgement(case: Mapping[str, Any], provider: Mapping[str, Any]) -> str:
+    if provider.get("status") == "not_applicable":
+        return "skip"
     if provider.get("status") == "conflict":
         return "conflict"
     if provider.get("status") != "recorded":
@@ -1564,14 +1695,21 @@ def _stage_judgement(stage: str, case: Mapping[str, Any], span: Mapping[str, Any
             return "conflict"
         if formation.get("status") != "recorded":
             return "unknown"
+        if formation.get("selection_origin") == "human_annotation":
+            proposed = formation.get("proposed_object_type")
+            if proposed in (None, ""):
+                return "unknown"
+            return "pass" if proposed == case.get("expected_object_type") else "fail"
         return "fail" if formation.get("selectable") is False else "pass"
     if stage == "provider_decision":
         return _provider_judgement(case, span.get("provider") or {})
     if stage == "semantic_validation":
         validation = span.get("validation") or {}
+        expected = case.get("expected_validator_result")
+        if validation.get("status") == "not_applicable" and expected is None:
+            return "skip"
         if validation.get("status") != "recorded":
             return "unknown"
-        expected = case.get("expected_validator_result")
         if expected is not None and validation.get("validator_result") != expected:
             return "fail"
         return "pass"
@@ -1838,6 +1976,7 @@ def trace(evidence: Mapping[str, Any], gold: Mapping[str, Any] | None = None) ->
             continue
         graded = _grade_span(case, public)
         provider = public.get("provider") or {}
+        formation = public.get("formation") or {}
         public["expectation"] = {
             "case_id": case.get("case_id"),
             "expected_source_function": case.get("expected_source_function"),
@@ -1861,7 +2000,10 @@ def trace(evidence: Mapping[str, Any], gold: Mapping[str, Any] | None = None) ->
             "expected_function": case.get("expected_source_function"),
             "expected_object_type": case.get("expected_object_type"),
             "actual_provider_decision": actual_decision,
-            "actual_proposed_object_type": provider.get("proposed_object_type") if provider.get("status") == "recorded" else None,
+            "actual_proposed_object_type": (
+                formation.get("proposed_object_type") if formation.get("selection_origin") == "human_annotation"
+                else provider.get("proposed_object_type") if provider.get("status") == "recorded" else None
+            ),
         })
     counts: dict[str, int] = {}
     stages: dict[str, int] = {}
@@ -1893,14 +2035,22 @@ def _csv_row(record: Mapping[str, Any], evidence_status: str) -> dict[str, Any]:
     expectation = record.get("expectation") or {}
     divergence = record.get("first_divergence") or {}
     section = source.get("section_path") if source.get("status") == "recorded" else None
+    provider_decision = UNKNOWN
+    if provider.get("status") == "recorded":
+        provider_decision = "selected" if provider.get("selected") else "not_selected"
+    elif provider.get("status") == "not_applicable":
+        provider_decision = "NOT_APPLICABLE"
     return {
         "source_span_id": record.get("source_span_id") or UNKNOWN,
         "page": source.get("source_page") if source.get("status") == "recorded" else UNKNOWN,
         "section_path": " > ".join(section) if isinstance(section, list) else UNKNOWN,
         "source_text": source.get("raw_text") if source.get("status") == "recorded" else UNKNOWN,
         "task_id": formation.get("task_id") if formation.get("status") == "recorded" else UNKNOWN,
-        "provider_decision": ("selected" if provider.get("selected") else "not_selected") if provider.get("status") == "recorded" else UNKNOWN,
-        "proposed_object_type": provider.get("proposed_object_type") if provider.get("status") == "recorded" else UNKNOWN,
+        "provider_decision": provider_decision,
+        "proposed_object_type": (
+            formation.get("proposed_object_type") if formation.get("selection_origin") == "human_annotation"
+            else provider.get("proposed_object_type") if provider.get("status") == "recorded" else UNKNOWN
+        ),
         "source_assessment_role": provider.get("source_assessment_role") if provider.get("status") == "recorded" else UNKNOWN,
         "validator_result": validation.get("validator_result") if validation.get("status") == "recorded" else UNKNOWN,
         "validator_reason": validation.get("reason_code") if validation.get("status") == "recorded" else UNKNOWN,
@@ -1947,7 +2097,7 @@ def compare_traces(base: Mapping[str, Any], candidate: Mapping[str, Any]) -> dic
                 "proposed_object_type": provider.get("proposed_object_type") if provider.get("status") == "recorded" else UNKNOWN,
                 "selected": provider.get("selected") if provider.get("status") == "recorded" else UNKNOWN,
                 "source_assessment_role": provider.get("source_assessment_role") if provider.get("status") == "recorded" else UNKNOWN,
-                "object_id": formed.get("object_id") if formed.get("status") == "recorded" else UNKNOWN,
+                "object_id": formed.get("object_id", UNKNOWN) if formed.get("status") == "recorded" else UNKNOWN,
                 "object_type": formed.get("proposed_object_type") if formed.get("status") == "recorded" else UNKNOWN,
                 "first_divergence_stage": divergence.get("stage"),
                 "verdict": divergence.get("verdict"),
@@ -1955,13 +2105,16 @@ def compare_traces(base: Mapping[str, Any], candidate: Mapping[str, Any]) -> dic
         return rows
     before, after = actuals(base), actuals(candidate)
     shared = sorted(set(before) & set(after))
+    known_presence = [span_id for span_id in shared
+                      if UNKNOWN not in (before[span_id]["object_id"], after[span_id]["object_id"])]
     return {
         "comparison": "differential",
         "same_frozen_source": True,
         "spans_unchanged": sum(1 for span_id in shared if before[span_id] == after[span_id]),
-        "objects_added": [span_id for span_id in shared if before[span_id]["object_id"] in (None, "", UNKNOWN) and after[span_id]["object_id"] not in (None, "", UNKNOWN)],
-        "objects_removed": [span_id for span_id in shared if before[span_id]["object_id"] not in (None, "", UNKNOWN) and after[span_id]["object_id"] in (None, "", UNKNOWN)],
-        "object_type_changed": [span_id for span_id in shared if before[span_id]["object_type"] != after[span_id]["object_type"]],
+        "objects_added": [span_id for span_id in known_presence if before[span_id]["object_id"] in (None, "") and after[span_id]["object_id"] not in (None, "")],
+        "objects_removed": [span_id for span_id in known_presence if before[span_id]["object_id"] not in (None, "") and after[span_id]["object_id"] in (None, "")],
+        "object_presence_unknown": sorted(set(shared) - set(known_presence)),
+        "object_type_changed": [span_id for span_id in known_presence if before[span_id]["object_type"] != after[span_id]["object_type"]],
         "source_role_changed": [span_id for span_id in shared if before[span_id]["source_assessment_role"] != after[span_id]["source_assessment_role"]],
         "first_divergence_changed": [span_id for span_id in shared if before[span_id]["first_divergence_stage"] != after[span_id]["first_divergence_stage"] or before[span_id]["verdict"] != after[span_id]["verdict"]],
         "spans_only_in_base": sorted(set(before) - set(after)),
@@ -1992,6 +2145,7 @@ def independent_source_lineage_acceptance(
     lineage_rows: list[Mapping[str, Any]],
     stage_rows: list[Mapping[str, Any]],
     view_rows: list[Mapping[str, Any]] | None = None,
+    block_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Judge the trace from independently exported coverage, lineage and source evidence."""
     absent = {None, "", UNKNOWN}
@@ -2003,18 +2157,22 @@ def independent_source_lineage_acceptance(
         return value if type(value) is int else None
 
     coverage_by_object: dict[str, list[Mapping[str, Any]]] = {}
-    selected_segments: list[tuple[str, str, int, int]] = []
+    selected_segments: list[tuple[str, str, int, int, bool]] = []
+    segment_counts: dict[str, int] = {}
     for row in coverage_rows:
         object_id = row.get("object_id")
         if not present(object_id):
             continue
         object_id = str(object_id)
         coverage_by_object.setdefault(object_id, []).append(row)
-        if row.get("selection_origin") != "proposal_selected":
+        origin = row.get("selection_origin")
+        human = _human_selection(origin, row.get("formation_mode"))
+        if origin != "proposal_selected" and not human:
             continue
         block_id, start, end = row.get("block_id"), as_int(row.get("start")), as_int(row.get("end"))
         if isinstance(block_id, str) and block_id and start is not None and end is not None and start < end:
-            selected_segments.append((object_id, block_id, start, end))
+            selected_segments.append((object_id, block_id, start, end, human))
+            segment_counts[object_id] = segment_counts.get(object_id, 0) + 1
 
     lineage_by_object: dict[str, list[Mapping[str, Any]]] = {}
     for row in lineage_rows:
@@ -2104,11 +2262,14 @@ def independent_source_lineage_acceptance(
             expected.add("".join(parts))
         return expected, False
 
-    def trace_for_segment(object_id: str, block_id: str, start: int, end: int) -> list[Mapping[str, Any]]:
+    def selected_in_trace(row: Mapping[str, Any], *, human: bool) -> bool:
+        return row.get("usage_route") == "human_annotation" if human else row.get("provider_decision") == "selected"
+
+    def trace_for_segment(object_id: str, block_id: str, start: int, end: int, human: bool) -> list[Mapping[str, Any]]:
         candidates = [
             row for row in trace_rows
             if str(row.get("coverage_object_id") or row.get("object_id") or "") == object_id
-            and row.get("provider_decision") == "selected"
+            and selected_in_trace(row, human=human)
         ]
         exact = [
             row for row in candidates
@@ -2120,14 +2281,13 @@ def independent_source_lineage_acceptance(
             return exact
         # Backward-compatible matching is safe only for a one-segment object
         # and only when the legacy trace has no reconstructed bounds.
-        object_segments = [item for item in selected_segments if item[0] == object_id]
         legacy = [
             row for row in candidates
             if row.get("semantic_block_id") in (None, "", UNKNOWN, block_id)
             and row.get("semantic_block_start") in (None, "", UNKNOWN)
             and row.get("semantic_block_end") in (None, "", UNKNOWN)
         ]
-        return legacy if len(object_segments) == 1 else []
+        return legacy if segment_counts[object_id] == 1 else []
 
     independently_resolvable = 0
     unknown_span = 0
@@ -2139,9 +2299,24 @@ def independent_source_lineage_acceptance(
     projected_text_mismatch = 0
     projected_range_mismatch = 0
 
-    for object_id, block_id, block_start, block_end in selected_segments:
+    retained_blocks = [row for row in block_rows or [] if row.get("provenance") == "recorded"]
+    for object_id, block_id, block_start, block_end, human in selected_segments:
         own_ranges = ranges(object_id)
         expected_texts, evidence_conflict = independently_expected_texts(object_id)
+        if human and segment_counts[object_id] > 1 and not evidence_conflict:
+            mapping = slice_block_mapping(retained_blocks, block_id, block_start, block_end) or []
+            expected_ranges = [(row["fragment_id"], row["start"], row["end"])
+                               for row in _mapping_ranges(mapping) or []]
+            if any(not any(fid == owner and lo <= start < end <= hi for owner, lo, hi in own_ranges)
+                   for fid, start, end in expected_ranges):
+                conflicts += 1
+                unresolvable += 1
+                continue
+            fragments = {fid: {"raw_text": next(iter(fragment_texts[fid]))}
+                         for fid, _, _ in expected_ranges if len(fragment_texts.get(fid, ())) == 1}
+            segment_text, _, _, _ = _fragment_text(fragments, mapping)
+            own_ranges = expected_ranges
+            expected_texts = {segment_text} if segment_text else set()
         if evidence_conflict:
             conflicts += 1
             unresolvable += 1
@@ -2151,7 +2326,7 @@ def independent_source_lineage_acceptance(
             continue
 
         independently_resolvable += 1
-        matches = trace_for_segment(object_id, block_id, block_start, block_end)
+        matches = trace_for_segment(object_id, block_id, block_start, block_end, human)
         if not matches:
             missing_trace += 1
             continue
@@ -2192,7 +2367,7 @@ def independent_source_lineage_acceptance(
     selected_object_ids = {item[0] for item in selected_segments}
     trace_only_selected = [
         row for row in trace_rows
-        if row.get("provider_decision") == "selected"
+        if (selected_in_trace(row, human=False) or selected_in_trace(row, human=True))
         and str(row.get("coverage_object_id") or row.get("object_id") or "") not in selected_object_ids
     ]
     unresolvable += len(trace_only_selected)

@@ -90,23 +90,24 @@ def test_review_action_is_visible_and_only_own_human_decisions_start_review(tmp_
         "snapshot_id": snapshot, "snapshot_revision": revision,
         "object_ids": [heading["object_id"]],
     }, follow_redirects=False)
-    assert response.status_code == 303
-    # A heading confirmation in Vorming does not prove a personal content decision.
+    assert response.status_code == 404
+    assert console.objects_revision(snapshot) == revision
+    # A retired heading command cannot start a personal review.
     assert ">Beginnen</a>" in client.get("/review").text
 
 
 def test_exports_and_technical_repair_preserve_document_authorization(tmp_path, *, production_app, production_console):
     console, _, first, second = _system(tmp_path, production_console=production_console)
     client = _client(console, production_app=production_app)
-    assert client.get("/settings/technical/exports").status_code == 401
+    assert client.get("/inzicht?tab=documenten").status_code == 401
     _login(client, "reviewer.a")
     snapshot = first["snapshot_id"]
-    landing = client.get("/settings/technical/exports")
+    landing = client.get("/inzicht?tab=documenten")
     assert landing.status_code == 200
     assert landing.url.path == "/inzicht"
     documents = client.get("/inzicht/api/documents").json()["documents"]
     assert [row["title"] for row in documents] == ["Document A"]
-    opened = client.get("/settings/technical/exports", params={"document": snapshot})
+    opened = client.get("/inzicht/document", params={"document": snapshot})
     downloads = [attrs["href"] for tag, attrs in Tags(opened.text).tags
                  if tag == "a" and attrs.get("href", "").startswith((
                      "/inzicht/document/passages?", "/inzicht/document/diagnostiek", "/inzicht/document/detaildiagnostiek"))]
@@ -117,20 +118,16 @@ def test_exports_and_technical_repair_preserve_document_authorization(tmp_path, 
         denied = client.get(link.replace(snapshot, second["snapshot_id"]))
         assert denied.status_code == 400
         assert "reviewer_not_named_on_snapshot" in denied.text
-    assert client.get("/settings/technical/exports", params={"document": second["snapshot_id"]}).status_code == 400
-    technical = client.get("/settings/technical", params={"document": snapshot})
+    assert client.get("/inzicht/document", params={"document": second["snapshot_id"]}).status_code == 400
+    technical = client.get("/inzicht/document", params={"document": snapshot})
     assert technical.status_code == 200
     assert "Documentdiagnose" in technical.text
     assert "Reviewinteracties" in technical.text
     redirect = client.get("/review", params={"document": snapshot, "task": "repair"}, follow_redirects=False)
-    assert redirect.status_code == 303
-    assert redirect.headers['location'].startswith('/source-selection?')
-    owner = client.get(redirect.headers['location'])
-    assert owner.status_code == 200 and "Vorming" in owner.text
-    assert "Passages corrigeren" in owner.text
-    assert "Diagnostiek en brondekking" not in owner.text
+    assert redirect.status_code == 404
+    assert "location" not in redirect.headers
     _login(client, "publisher.carla")
-    assert client.get("/settings/technical/exports").status_code == 200
+    assert client.get("/inzicht?tab=documenten").status_code == 200
     publisher_diagnosis = client.get("/inzicht/document", params={"document": snapshot})
     assert "/inzicht/document/publicatiebewijs?" in publisher_diagnosis.text
     assert "/inzicht/document/passages?" not in publisher_diagnosis.text
@@ -141,7 +138,7 @@ def test_task_back_link_keeps_selected_document_and_search(tmp_path, *, producti
     client = _client(console, production_app=production_app)
     _login(client, "reviewer.a")
     response = client.get("/review", params={"document": first["snapshot_id"],
-                          "task": "structure", "q": "Document A", "page": 2})
+                          "task": "contextual", "q": "Document A", "page": 2})
     assert response.status_code == 200
     back = [attrs["href"] for tag, attrs in Tags(response.text).tags
             if tag == "a" and "q=Document+A" in attrs.get("href", "")]

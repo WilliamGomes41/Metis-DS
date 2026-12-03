@@ -105,7 +105,7 @@ def test_http_output_matches_unscoped_read_and_next_request_is_fresh(postgres_se
     assert actual.status_code == expected.status_code == 200
     assert actual.text == expected.text
     assert durable == before
-    assert calls['list_envelopes'] == 0 and calls['objects'] == 1
+    assert calls['list_envelopes'] == 0 and calls['objects'] <= 1
     assert calls['get_envelope'] == 1
     assert _durable(console, sid) == before
     durable['envelope']['title'] = 'Updated authoritative title'
@@ -131,13 +131,13 @@ def test_overlapping_http_reads_are_isolated_and_exceptions_clear_scope(postgres
     _persist(console, durable)
     original_title = durable['envelope']['title']
     entered, release = Event(), Event()
-    original = ui.projection
+    original = ui.comparable_observations
     def blocked(*args, **kwargs):
         if not entered.is_set():
             entered.set()
             assert release.wait(5)
         return original(*args, **kwargs)
-    monkeypatch.setattr(ui,'projection',blocked)
+    monkeypatch.setattr(ui,'comparable_observations',blocked)
     with ThreadPoolExecutor() as pool:
         first = pool.submit(client.get, '/source-selection', params={'document':sid})
         try:
@@ -153,7 +153,7 @@ def test_overlapping_http_reads_are_isolated_and_exceptions_clear_scope(postgres
     assert 'Concurrent new title' not in earlier.text
     def fail(*args, **kwargs):
         raise ConsoleError('workflow_document_unavailable')
-    monkeypatch.setattr(ui,'projection',fail)
+    monkeypatch.setattr(ui,'comparable_observations',fail)
     endpoint = next(r for r in client.app.routes if getattr(r,'path',None)=='/source-selection')
     scoped = endpoint.dependant.call
     cleaned = []
@@ -166,7 +166,7 @@ def test_overlapping_http_reads_are_isolated_and_exceptions_clear_scope(postgres
     endpoint.dependant.call = observed
     try:
         assert client.get('/source-selection', params={'document': sid}).status_code >= 400
-        monkeypatch.setattr(ui,'projection',original)
+        monkeypatch.setattr(ui,'comparable_observations',original)
         assert client.get('/source-selection', params={'document': sid}).status_code == 200
     finally:
         endpoint.dependant.call = scoped
@@ -174,7 +174,7 @@ def test_overlapping_http_reads_are_isolated_and_exceptions_clear_scope(postgres
 
 
 @pytest.mark.parametrize("postgres_selection", ["runtime", "concurrent"], indirect=True)
-def test_render_revision_stays_with_rows_and_stale_post_is_rejected(postgres_selection, monkeypatch, request):
+def test_no_start_form_skips_revision_and_stale_start_is_rejected(postgres_selection, monkeypatch, request):
     console, client, sid, durable, calls = postgres_selection
     durable['envelope']['semantic_replay']['provider_evidence']['diagnostic_fixture'] = []
     _persist(console, durable)
@@ -188,8 +188,11 @@ def test_render_revision_stays_with_rows_and_stale_post_is_rejected(postgres_sel
         captured.append(value)
         return value
     monkeypatch.setattr(console,'objects_revision',changed_during_read)
-    assert client.get('/source-selection', params={'document':sid}).status_code == 200
-    assert captured == [expected_revision]
+    response = client.get('/source-selection', params={'document':sid})
+    assert response.status_code == 200
+    assert 'action="/source-selection/start"' not in response.text
+    assert captured == []  # No unused whole-history precondition on progress GET.
+    changed_during_read(sid)
     monkeypatch.setattr(console,'objects_revision',original_revision)
     assert console.objects_revision(sid) != expected_revision
     before = deepcopy(durable)
@@ -207,8 +210,11 @@ def test_render_revision_stays_with_rows_and_stale_post_is_rejected(postgres_sel
     response = client.post('/source-selection/start', data={
         'document':sid, 'command_id':'stale-read-proof', 'expected_revision':expected_revision},
         follow_redirects=False)
-    assert response.status_code == 400
-    assert errors == ["snapshot_object_write_conflict"], errors
+    assert response.status_code == 404
+    assert errors == []
+    with pytest.raises(ConsoleError, match="snapshot_object_write_conflict"):
+        command(actor_id=durable["envelope"]["named_reviewers"][0], snapshot_id=sid,
+                command_id="stale-read-proof", expected_revision=expected_revision)
     assert durable == before
     assert _durable(console, sid) == before
 

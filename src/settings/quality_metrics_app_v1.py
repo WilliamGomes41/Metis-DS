@@ -1,6 +1,6 @@
 """Authorized quality table and report history in Inzicht; no workflow authority."""
 from copy import deepcopy
-from datetime import date
+from datetime import date, datetime, timezone
 from html import escape
 import logging
 from urllib.parse import urlencode
@@ -9,9 +9,12 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse
 
 from src.settings.quality_evidence_v1 import instant
-from src.settings.quality_metrics_v1 import build_report
+from src.settings.quality_metrics_v1 import REVIEW_DEFINITION, build_report
 from src.settings.quality_metrics_store_v1 import QualityReportStore
+from src.publication.publish_authorization_v1 import current_review_bindings
+from src.request_diagnostics_v1 import diagnostic_phase
 from src.review.review_ledger import read_events
+from src.review.revision_workflow import current_revisions
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 
 LOG = logging.getLogger(__name__)
@@ -22,39 +25,51 @@ def _quality_documents(cards, account_id):
             or account_id in (row.get("named_reviewers") or [])]
 
 
-def current_quality_scope(state, account):
-    """Fresh post-calculation access check; no repeated source/object capture."""
-    with state.document_read_operation(), workflow_read_transaction(state.workflow_document_store):
-        cards = state.list_document_cards()
-    return {row["snapshot_id"] for row in _quality_documents(cards, account["account_id"])}
+# Current assignments are owned by workflow.documents + document_reviewers. Check the
+# assigned rows against the transactionally maintained compact reviewer field in both layouts.
+ASSIGNED_DOCUMENT = """(d.uploader_account_id = %(actor)s OR EXISTS (
+    SELECT 1 FROM workflow.document_reviewers rr WHERE rr.snapshot_id=d.snapshot_id AND rr.account_id=%(actor)s))"""
+REVIEWERS_CONSISTENT = """(d.document_storage_version<>1 OR di.snapshot_id IS NOT NULL) AND
+    ARRAY(SELECT r.account_id FROM workflow.document_reviewers r WHERE r.snapshot_id=d.snapshot_id ORDER BY r.account_id)
+    = ARRAY(SELECT a FROM jsonb_array_elements_text(CASE WHEN d.document_storage_version=1
+          THEN COALESCE(di.metadata->'named_reviewers','[]') ELSE
+          COALESCE(d.review_card_envelope->'named_reviewers',d.review_read_envelope->'named_reviewers',
+                   d.envelope_payload->'named_reviewers','[]') END) a ORDER BY a)"""
 
 
-def capture(state, account):
+def current_quality_scope(state, account, snapshot_ids=None):
+    """Only IDs and current assignment validity are needed for reauthorization."""
+    if snapshot_ids is not None and not snapshot_ids:
+        return set()
+    where = ' AND d.snapshot_id=ANY(%(ids)s)' if snapshot_ids is not None else ''
+    with workflow_read_transaction(state.workflow_document_store) as con:
+        rows = con.execute(f"""SELECT d.snapshot_id, {REVIEWERS_CONSISTENT} AS valid
+            FROM workflow.documents d LEFT JOIN workflow.document_inputs di
+              ON d.document_storage_version=1 AND di.snapshot_id=d.snapshot_id
+            WHERE {ASSIGNED_DOCUMENT}{where}""", {'actor': account['account_id'], 'ids': list(snapshot_ids or ())}).fetchall()
+    return {row['snapshot_id'] for row in rows if row['valid']}
+
+
+def capture(state, account, *, include_fragments=True):
     """Own metadata, then freeze assigned SQL inputs before external work.
 
-    Metadata and detail capture are independent SQL snapshots. No consumer or
+    Metadata and detail capture share one SQL snapshot. No consumer or
     source computation runs with an open read transaction.
     """
     owner = state.workflow_document_store
     with state.document_read_operation():
         with workflow_read_transaction(owner):
             cards = state.list_document_cards()
-        owned = _quality_documents(cards, account["account_id"])
-        with workflow_read_transaction(owner):
-            envelopes = [state._envelope(e["snapshot_id"]) for e in owned]
-            # Capture native rows only. Revision validation and detached copies may
-            # be CPU-heavy and belong after the transaction, just like source I/O.
-            reads = state._document_reads()
-            for envelope in envelopes:
-                state._load_objects(envelope["snapshot_id"], remember=False)
-            ids = [e["snapshot_id"] for e in envelopes]
+            ids = [row["snapshot_id"] for row in _quality_documents(cards, account["account_id"])]
+            envelopes = owner.get_envelopes(ids)
+            with diagnostic_phase("objects_read"):
+                histories = owner.list_object_histories_batch(ids)
             from src.operations_console_v1 import ConsoleError
             from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
             try:
                 bindings = state.workflow_review_store.read_bindings(ids)
             except WorkflowReviewStoreError as exc:
                 raise ConsoleError("workflow_review_unavailable", str(exc)) from exc
-            reads.bindings.update({sid: bindings.get(sid, []) for sid in ids})
             # Attribution needs IDs only; never fetch another source's object payloads.
             with owner._connect() as con:
                 object_ids = con.execute("SELECT DISTINCT snapshot_id,object_id FROM workflow.document_objects").fetchall()
@@ -63,11 +78,14 @@ def capture(state, account):
             ownership.setdefault(obj["object_id"], set()).add(obj["snapshot_id"])
         # Source verification/reconstruction may touch disk/Blob or extract data.
         # Ledger dispatch may also be file-backed. Neither belongs in a SQL read.
-        docs = [{"envelope": state._receipt(e), "objects": state.snapshot_objects(e["snapshot_id"]),
-                 "events": [], "bindings": state.object_review_bindings(e["snapshot_id"]),
-                 "fragments": None} for e in envelopes]
+        docs = []
+        for envelope in envelopes:
+            sid = envelope["snapshot_id"]
+            objects = current_revisions(histories[sid], snapshot_id=sid)
+            docs.append({"envelope": state._receipt(envelope), "objects": objects, "events": [],
+                         "bindings": current_review_bindings(objects, bindings.get(sid, [])), "fragments": None})
         by_id = {d["envelope"]["snapshot_id"]: d for d in docs}
-        for doc in docs:
+        for doc in docs if include_fragments else ():
             doc["fragments"] = state.review_source_fragments(doc["envelope"]["snapshot_id"], envelope=doc["envelope"])
         for event in read_events(state._ledger_path):
             payload = event.get("details") or {}
@@ -108,22 +126,21 @@ def quality_view(state, store, account, filters, requested_id=None):
     Same capture, authorization scope and immutable report store as before.
     """
     try:
-        inputs = capture(state, account)
-        inputs["filters"] = filters
-        inputs["observation_day"] = inputs["observed_at"][:10]
         if requested_id:
-            scope = {d["envelope"]["snapshot_id"] for d in inputs["documents"]}
-            available = store.history(owner=account["account_id"], allowed_scope=scope)
-            record = next((r for r in available if r["calculation_id"] == requested_id), None)
-            if record is None:
+            record = store.get_measurement(requested_id, owner=account['account_id'])
+            if record is None or not record['definition_version'].startswith('quality-workprocess-'):
                 raise QualityViewError(404, "Dit rapport is niet beschikbaar voor jou.")
         else:
-            record = store.calculate(owner=account["account_id"], inputs=inputs,
-                build=lambda i: build_report(i["documents"], as_of=i["observed_at"], filters=i["filters"]))
+            inputs = capture(state, account, include_fragments=False)
+            inputs["filters"] = filters
+            inputs["observation_day"] = inputs["observed_at"][:10]
+            record = store.calculate(owner=account["account_id"], inputs=inputs, definition=REVIEW_DEFINITION,
+                build=lambda i: build_report(i["documents"], as_of=i["observed_at"], filters=i["filters"],
+                                             definition=REVIEW_DEFINITION))
         allowed = current_quality_scope(state, account)
-        if not set(record["report"]["scope"]) <= allowed:
-            raise QualityViewError(409, "Toegang is gewijzigd. Vernieuw de pagina.")
-        history = store.history(owner=account["account_id"], allowed_scope=allowed)
+        if not {d["envelope"]["snapshot_id"] for d in record["inputs"]["documents"]} <= allowed:
+            raise QualityViewError(404 if requested_id else 409, "Dit rapport is niet beschikbaar voor jou.")
+        history = store.history_headers(owner=account["account_id"], allowed_scope=allowed, legacy_only=True)
     except QualityViewError:
         raise
     except Exception as exc:
@@ -160,15 +177,17 @@ def install_quality_routes(app, state, require, page, *, tabs=lambda current: ""
         report, history = view["report"], view["history"]
         filters = report["filters"]
         esc = lambda value: escape(str(value))
-        body += '<form method="get" action="/inzicht"><input type="hidden" name="tab" value="kwaliteit"><input type="hidden" name="view" value="table"><p>Ingestcohort (UTC; activiteit tot gegevensgrens)</p>'
+        body += '<form method="get" action="/inzicht"><input type="hidden" name="tab" value="kwaliteit"><input type="hidden" name="view" value="table"><input type="hidden" name="analysis" value="review"><p>Ingestcohort (UTC; activiteit tot gegevensgrens)</p>'
         for key, label, typ in (("from", "Vanaf", "date"), ("to", "Tot en met", "date"), ("kind", "Inhoudstype", "text"), ("ingest", "Ingesttype", "text")):
             body += f'<label>{label} <input type="{typ}" name="{key}" value="{esc(filters.get(key, ""))}"></label> '
         body += '<label>Verwerkingsroute <select name="route">'
         for value, label in (("", "Alle routes"), ("deterministic", "Deterministisch"), ("semantic", "Semantisch"), ("mixed", "Gemengd"), ("remainder", "Resterende bronpassages"), ("unknown", "Onbekend")):
             selected = " selected" if filters.get("route", "") == value else ""
             body += f'<option value="{value}"{selected}>{label}</option>'
-        body += '</select></label> <button>Toon meting</button></form>'
-        body += f'<p>Beschikbaar · gegevensgrens {esc(report["as_of"])} · definitie {esc(report["definition_version"])} · {report["cohort_size"]} bronnen</p>'
+        body += '</select></label> <button class="btn-primary" type="submit">Verversen</button></form>'
+        completed = view["record"]["completed_at"]
+        display_time = datetime.fromisoformat(completed).astimezone(timezone.utc).strftime("%d-%m-%Y %H:%M UTC")
+        body += f'<p>Berekend op <time datetime="{esc(completed)}">{display_time}</time> · gegevensgrens {esc(report["as_of"])} · definitie {esc(report["definition_version"])} · {report["cohort_size"]} bronnen</p>'
         body += '<h2>Hoe vaak zijn voorstellen direct bruikbaar?</h2><table><thead><tr><th>Route van het voorstel</th><th>Direct / eerste besluiten</th><th>Vergelijkbaar</th><th>Percentage</th><th>Herstelverzoeken</th><th>Correcties</th></tr></thead><tbody>'
         labels = {"deterministic": "Deterministisch", "semantic": "Semantisch", "remainder": "Resterende bronpassages", "unknown": "Onbekend"}
         for route, row in report["routes"].items():
@@ -176,11 +195,13 @@ def install_quality_routes(app, state, require, page, *, tabs=lambda current: ""
             body += f'<tr><td>{labels[route]}</td><td>{row["direct"]} / {row["first_decisions"]}</td><td>{row["known_comparisons"]} / {row["first_decisions"]}</td><td>{rate}</td><td>{row["repair_requests"]}</td><td>{row["corrections"]}</td></tr>'
         burden = report["burden"]
         body += f'</tbody></table><h2>Menselijke handelingen</h2><p>{burden["review_interactions"]} vastgelegde beslisinteracties; {burden["object_decisions"]} objectbesluiten. Legacy-besluiten zonder interactiebewijs: {burden["legacy_unmeasured_decisions"]}. Een batch telt als één interactie.</p>'
-        body += '<h2>Waar blijft werk liggen?</h2><table><thead><tr><th>Bron</th><th>Route</th><th>Open passages</th><th>Leeftijd onafgehandelde bron</th><th>Verwerkingsblokkade</th></tr></thead><tbody>'
-        for doc in report["documents"]:
-            age = f'{doc["source_age_days"]:.1f} dagen' if doc["source_age_days"] is not None else 'Niet van toepassing / onbekend'
-            body += f'<tr><td>{esc(doc["title"])}</td><td>{esc(doc["route"])}</td><td>{doc["open_passages"]}</td><td>{age}</td><td>{esc(doc["processing_blocker"] or "—")}</td></tr>'
-        body += '</tbody></table><h2>Doorlooptijd en inhoudelijke problemen</h2>'
+        if 'open_passages' in report:
+            body += '<h2>Oorspronkelijke passagetelling</h2><table><thead><tr><th>Bron</th><th>Route</th><th>Open passages</th><th>Leeftijd onafgehandelde bron</th><th>Verwerkingsblokkade</th></tr></thead><tbody>'
+            for doc in report["documents"]:
+                age = f'{doc["source_age_days"]:.1f} dagen' if doc["source_age_days"] is not None else 'Niet van toepassing / onbekend'
+                body += f'<tr><td>{esc(doc["title"])}</td><td>{esc(doc["route"])}</td><td>{doc["open_passages"]}</td><td>{age}</td><td>{esc(doc["processing_blocker"] or "—")}</td></tr>'
+            body += '</tbody></table>'
+        body += '<h2>Doorlooptijd en inhoudelijke problemen</h2>'
         duration = report["publication_duration_seconds"]
         body += f'<p>Ingest tot eerste publicatie: {duration["samples"]} waarnemingen. Mediaan: {round(duration["median"] / 86400, 1) if duration["median"] is not None else "onbekend"} dagen.</p>'
         body += '<table><thead><tr><th>Route</th><th>Afwijzingen</th><th>Correcties na goedkeuring</th><th>Gewijzigde inhoud</th></tr></thead><tbody>'
@@ -207,8 +228,13 @@ def install_quality_routes(app, state, require, page, *, tabs=lambda current: ""
         body += '<h2>Rapporthistorie</h2><p>Eerdere beschikbare metingen blijven ongewijzigd bewaard.</p><ul>'
         for old in history[:20]:
             r = old["report"]
-            body += f'<li><a href="/inzicht?tab=kwaliteit&amp;view=table&amp;report={esc(old["calculation_id"])}">{esc(r["as_of"])}</a> · {esc(r["definition_version"])} · {r["cohort_size"]} bronnen · {r["open_passages"]} open passages · {len(old["attempts"])} poging(en)</li>'
+            body += f'<li><a href="/inzicht?tab=kwaliteit&amp;view=table&amp;report={esc(old["calculation_id"])}">{esc(r["as_of"])}</a> · {esc(r["definition_version"])} · {r["cohort_size"]} bronnen · {old["attempt_count"]} poging(en)</li>'
         body += '</ul>'
         return HTMLResponse(page(body + '</section>', title='Kwaliteit & werkproces — Inzicht — Metis'), headers={"Cache-Control": "no-store"})
 
-    app.state.insight_quality_table = quality
+    from src.operations_console_app import _nav as _quality_nav
+    from src.settings.quality_workprocess_ui_v1 import install_workprocess_routes
+    fresh_table = install_workprocess_routes(app, state, require, page, _quality_nav, tabs)
+    app.state.insight_quality_table = lambda request: (
+        quality(request) if request.query_params.get('report') or request.query_params.get('analysis') == 'review'
+        else fresh_table(request))

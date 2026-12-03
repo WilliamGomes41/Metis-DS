@@ -73,17 +73,14 @@ def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(workflow_p
         envelope = console.list_envelopes()[0]
         sid = envelope["snapshot_id"]
         assert "Document veilig ontvangen" in response.text
-        assert "Status: nog niet gestart" in response.text
+        assert "Bron openen voor annotatie" in response.text
         assert not console._envelope(sid).get("processing_attempts")
-        started = client.post("/source-selection/start", data={"document": sid,
-            "command_id": "selection-diagnostics", "expected_revision": console.objects_revision(sid)}, follow_redirects=False)
-        assert started.status_code == 303
-        import asyncio
-        async def wait():
-            await asyncio.gather(*tuple(app.state.source_selection_workers))
-        client.portal.call(wait)
+        from tests.test_review_formation_problems import execute
+        with pytest.raises(ConsoleError) as failure_error:
+            execute(console, sid, actor["account_id"], 'selection-diagnostics')
+        assert failure_error.value.code == code
         response = client.get("/source-selection", params={"document": sid})
-        assert "Status: mislukt" in response.text
+        assert "Vormingsproblemen" not in response.text
         envelope = console._envelope(sid)
         # The combined workspace now includes the former problem room's
         # collapsed technical evidence. Keep codes out of the primary copy.
@@ -103,12 +100,12 @@ def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(workflow_p
         reader = _ListStatusReader({sid: {**envelope, "has_open_review": False}})
         console.list_document_lifecycle_statuses = reader.list_document_lifecycle_statuses
         tree = client.get("/tree")
-        assert 'data-tone="warn"><span class="visually-hidden">Status: </span>geblokkeerd</span>' in tree.text
+        assert 'data-tone="warn"><span class="visually-hidden">Status: </span>vastgelopen</span>' in tree.text
         assert "Technische diagnose bekijken" not in tree.text
-        management = client.get(f"/settings/technical/processing?document={sid}")
+        management = client.get(f"/inzicht/document?document={sid}")
         assert management.status_code == 200
         assert code in management.text
-        payload = client.get(f"/review/processing-diagnostics?document={sid}").json()
+        payload = client.get(f"/inzicht/document/diagnostiek?document={sid}").json()
         assert payload["diagnostics"]["blocked_candidate_count"] == 0
         assert payload["pre_review"]["blocked"] is True
         assert payload["pre_review"]["reason_code"] == code
@@ -116,20 +113,18 @@ def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(workflow_p
         assert "Nul kandidaten betekent niet" in payload["pre_review"]["note"]
 
         response = client.post("/tree/reprocess", data={"snapshot_id": sid}, follow_redirects=False)
-        assert response.status_code == 303
-        assert response.headers["location"] == f"/source-selection?document={sid}"
+        assert response.status_code == 404
         assert console._envelope(sid) == before
-        started = client.post("/source-selection/start", data={"document": sid,
-            "command_id": "retry-diagnostics", "expected_revision": console.objects_revision(sid)}, follow_redirects=False)
-        assert started.status_code == 303
-        client.portal.call(wait)
+        with pytest.raises(ConsoleError) as failure_error:
+            execute(console, sid, actor["account_id"], 'retry-diagnostics')
+        assert failure_error.value.code == code
         response = client.get("/source-selection", params={"document": sid})
-        assert response.status_code == 200 and "Status: mislukt" in response.text
+        assert response.status_code == 200 and "Vormingsproblemen" not in response.text
         reference = console._envelope(sid)["processing_attempts"][-1]["processing_reference"]
         assert re.fullmatch(r"[a-f0-9]{32}", reference)
         assert "Verwerkingsreferentie:" not in response.text
         assert "Validatiereden:" not in response.text
-        management = client.get(f"/settings/technical/processing?document={sid}")
+        management = client.get(f"/inzicht/document?document={sid}")
         assert management.status_code == 200
         if reason:
             assert reason in management.text
@@ -156,9 +151,9 @@ def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(workflow_p
 
         client.post("/login", data={"username": "other", "password": "other-secret"})
         assert "Technische diagnose bekijken" not in client.get("/tree").text
-        assert client.get(f"/review/processing-diagnostics?document={sid}").status_code == 400
+        assert client.get(f"/inzicht/document/diagnostiek?document={sid}").status_code == 400
         client.post("/logout")
-        assert client.get(f"/review/processing-diagnostics?document={sid}").status_code == 401
+        assert client.get(f"/inzicht/document/diagnostiek?document={sid}").status_code == 401
 
         restarted = fixture_console(tmp_path, failure, workflow_postgres)
         assert restarted._envelope(sid)["processing_attempts"][-1]["processing_reference"] == reference
@@ -173,7 +168,7 @@ def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(workflow_p
         assert _PROCESSING_REFERENCE.get() == "-"
         with TestClient(create_console_app(restarted), base_url="https://testserver") as recovered_client:
             recovered_client.post("/login", data={"username": "researcher", "password": "researcher-secret"})
-            diagnostic = recovered_client.get(f"/review/processing-diagnostics?document={sid}").json()["pre_review"]
+            diagnostic = recovered_client.get(f"/inzicht/document/diagnostiek?document={sid}").json()["pre_review"]
             assert diagnostic["blocked"] is False and diagnostic["reason_code"] is None
             assert diagnostic["object_count"] > 0
 

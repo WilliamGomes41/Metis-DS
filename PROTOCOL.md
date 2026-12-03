@@ -1,9 +1,17 @@
-# V&VN Data Services — Protocol v4.3
+# V&VN Data Services — Protocol v4.5.0
 
 **Status:** Vigerend — enige actuele protocolnorm
 
-**Versie:** 4.3.0  
-**Datum:** 2026-10-22 (v4.2.0: 2026-10-18; v4.1.0: 2026-10-18; v4.0.0: 2026-09-27)  
+**Versie:** 4.5.0
+
+**Datum:** 2026-11-28 (v4.4.0: 2026-11-28; v4.3.0: 2026-10-22; v4.2.0: 2026-10-18; v4.1.0: 2026-10-18; v4.0.0: 2026-09-27)
+
+**Wijziging 4.5.0.** De uploader beslist of vier ogen geldt, ook bij risicovolle inhoud. Metis signaleert hoog risico, risicovelden en bevestigde uitzonderingen en geeft dan een advies dat niet bindend is (§6.3, besluit William 2026-11-28). Zie [#1197](https://github.com/WilliamGomes41/Metis-DS/issues/1197).
+
+**Wijziging 4.4.0.** De menselijke annotator wijst voor beslisbomen bronmateriaal aan en labelt het. Bij de omschakeling worden openstaande modelpogingen afgesloten met de zichtbare reden `decision_tree_model_route_retired`. De gebruiker kan via een nieuwe werkrevisie verder. Zie [besluit #1191](docs/change-contracts/1191-decision-tree-annotation-route.md#10-besluiten-over-review-en-omschakeling).
+
+**Wijziging 4.3.1:** afstemming met bestaande code en het vier-ogenbesluit van 2026-10-23 (§6.3), idempotente herhaling van publicatie (§7.3), de huidige consolebenaming (§11.1), verplichte PostgreSQL-workflowautoriteit (§13) en expliciete bewijsgrenzen (§§1, 5.4, 14, 15). Codeverwijzingen, bewijsgrenzen en resterende afwijkingen staan in [de afstemmingsnotitie](docs/audit/protocol-code-alignment-2026-11-01.md).
+
 **Wijziging 4.3.0:** semantische vorming is de enige vormingsroute voor alle nieuwe bronverwerking; `deterministic-v1` en de deterministische exportvoorstellen zijn vervallen (§5.2, §5.4)  
 **Wijziging 4.2.0:** één brongebonden vormingsroute voor beslisbomen (§5.2, §5.4 strategie C)  
 **Wijziging 4.1.0:** vormingskader en bronsoortstrategieën (§5.4)
@@ -13,13 +21,15 @@
 
 Metis wordt gestuurd in deze volgorde:
 
-`PROTOCOL.md → ROADMAP.md → acceptatietests → code`
+`PROTOCOL.md → acceptatietests → code`
 
-`PROTOCOL.md` bevat blijvende product-, veiligheids- en governance-invarianten. `ROADMAP.md` bevat alleen actieve veranderopgaven, beslispoorten en stopvoorwaarden. Tests bewijzen de norm; code, configuratie en infrastructuur implementeren haar.
+`PROTOCOL.md` bevat blijvende product-, veiligheids- en governance-invarianten. Tests leveren bewijs voor de getoetste delen van de norm; code, configuratie en infrastructuur implementeren haar.
 
 Bij strijdigheid wint de hogere laag. Een tijdelijke workaround, deploymentvolgorde, incidentroute, experiment of implementatiegolf wordt niet automatisch protocol.
 
 Historische protocollen, delta's, roadmaps, approvals en auditrapporten zijn niet sturend voor nieuwe implementatie.
+
+Een geldende norm is geen verklaring dat alle implementatie- en acceptatiebewijzen al geleverd zijn. Een vastgestelde afwijking blijft expliciet open in [GitHub Issues](https://github.com/WilliamGomes41/Metis-DS/issues), met verwijzing naar code en ontbrekend bewijs; bestaand gedrag verlaagt de norm niet. Aanwezigheid van code of geslaagde lokale tests bewijst geen activatie of inhoudelijke acceptatie in productie.
 
 ## 2. Productgrens
 
@@ -65,9 +75,15 @@ Iedere inhoudelijke bronpassage krijgt een expliciete disposition uit de geslote
 
 Een passage die de toelatingspoort niet haalt is niet automatisch `excluded_with_reason`. Een geblokkeerde kandidaat en een inhoudelijk uitgesloten passage zijn verschillende beslissingen.
 
+**Aanvulling voor de menselijke annotatieroute met Documentcontrole (25 november 2026).** Geselecteerde kennis, gekoppelde context, onderbouwing en expliciete bronbesluiten volgen de toepasselijke passage-disposition. Overige, ongeannoteerde tekst blijft in de vastgelegde bron zonder individuele afhandelplicht. Een expliciet afgeronde annotatieronde vereist actuele documentcontrole vóór de bestaande bouw. Volledige dekking vereist daarnaast per sectie bevestigd onderzoek naar gemiste uitspraken. De bouw bewaart deze basis bij dezelfde werkrevisie. Bronbinding, inhoudelijke review en publicatievereisten voor gevormde kennis blijven volledig gelden.
+
 ### 4.2 Kennisobject
 
-Een bruikbaar kennisobject is één complete, zelfstandig begrijpelijke betekeniseenheid die volledig uit de bron kan worden verantwoord.
+Een kennisobject is een identificeerbare, versiegebonden representatie van één afgebakende betekeniseenheid die volledig uit de vastgelegde bron kan worden verantwoord.
+
+Een kennisobject is **zelfstandig begrijpelijk** wanneer de volledige brongebonden betekenis kan worden gereconstrueerd. Noodzakelijke context, waaronder doelgroep, voorwaarden, uitzonderingen en modaliteit, staat in de exacte objectversie zelf of is via expliciete, bevestigde, geldige en versiegebonden relaties verbonden. De aanwezigheid van alleen een relatieverwijzing zonder controleerbaar contextbewijs volstaat niet. Kan de noodzakelijke betekeniscontext niet worden gereconstrueerd of veilig worden meegeleverd, dan mag het object niet als zelfstandig toepasbare kennis worden uitgeleverd.
+
+**Zelfstandige identiteit en beoordeling** betekenen dat de exacte objectversie afzonderlijk herkenbaar en reviewbaar is. Dit is niet hetzelfde als onafhankelijke betekenis, zelfstandig beheer na publicatie of het zelfstandig beantwoorden van een praktijkvraag. De geldende publicatie-, vervangings- en intrekkingshandelingen volgen uitsluitend uit §7 en het lifecyclecontract; de definitie zelf verleent geen publicatie- of intrekkingsrecht. Bij retrieval kan een object onderdeel zijn van een samenhangende verzameling; de afnemende toepassing formuleert eventuele antwoorden binnen de grenzen van de beschikbare, gepubliceerde kennis en de geldende retrieve-and-abstain-grens (§11.2).
 
 Een object mag niet uitsluitend bestaan uit een nummer, label, kopwoord, navigatiechrome, losse stempel, grammaticaal of inhoudelijk onaf fragment, of een duplicaat dat alleen door herhaalde bronmarkup ontstaat.
 
@@ -93,7 +109,7 @@ Een nieuw taalgeval leidt niet automatisch tot een nieuwe lexicale uitzonderings
 
 ### 5.2 Verwerkingsroutes
 
-Iedere nieuwe bronverwerking wordt semantisch gevormd; er bestaat geen deterministische vormingsroute meer. Voor nieuwe prozaverwerking is `semantic-source-bound-v2` (source-bound-fields v2) de standaardroute; `semantic-source-bound-v1` en `semantic-source-bound-v3` blijven expliciet te kiezen contractversies van dezelfde semantische route, volgens het vormingskader in §5.4. V3 is geen automatische opvolger van de standaardroute en geen nieuwe protocolversie. `deterministic-v1` is vervallen: die configuratiewaarde is een configuratiefout en wordt nooit naar een andere route vertaald. Operationele rollback is uitsluitend een gecontroleerde softwareterugzetting. Beslisbomen hebben één eigen route, `decision-tree-source-bound-v1` (§5.4, strategie C). Een gestructureerde export buiten de klasse beslisboom wordt als brontekst semantisch gevormd. Een klassewijziging van of naar een beslisboom vormt de bron opnieuw en verloopt daarom altijd via een expliciete opvolger met een nieuwe werkrevisie; een bestaande werkrevisie wordt nooit in-place hervormd. Koppen zijn bronstructuur uit de extractie: zij worden zonder inhoudelijke vormingsbeslissing als structuurrij geprojecteerd en zijn geen inhoudelijke kenniskandidaat.
+De semantische vormingsroute geldt voor proza. Voor beslisbomen vormt menselijke annotatie de invoer voor de deterministische constructie. Voor nieuwe prozaverwerking is `semantic-source-bound-v2` (source-bound-fields v2) de standaardroute; `semantic-source-bound-v1` en `semantic-source-bound-v3` blijven expliciet te kiezen contractversies van dezelfde semantische route, volgens het vormingskader in §5.4. V3 is geen automatische opvolger van de standaardroute en geen nieuwe protocolversie. `deterministic-v1` is vervallen: die configuratiewaarde is een configuratiefout en wordt nooit naar een andere route vertaald. Operationele rollback is uitsluitend een gecontroleerde softwareterugzetting. Beslisbomen hebben één eigen route, `decision-tree-annotation-v1` (§5.4, strategie C). Een gestructureerde export buiten de klasse beslisboom wordt als brontekst semantisch gevormd. Een klassewijziging van of naar een beslisboom vormt de bron opnieuw en verloopt daarom altijd via een expliciete opvolger met een nieuwe werkrevisie; een bestaande werkrevisie wordt nooit in-place hervormd. Koppen zijn bronstructuur uit de extractie: zij worden zonder inhoudelijke vormingsbeslissing als structuurrij geprojecteerd en zijn geen inhoudelijke kenniskandidaat.
 
 De brongebonden semantische route mag vóór Review kandidaatobjecten voorstellen. Bij ontbrekende providerconfiguratie, fout, weigering, timeout, ongeldig schema of ongeldige bronspan faalt die route gesloten; er is geen stille terugval naar een andere verwerkingsroute. Metis reconstrueert kandidaattekst uit exacte bronspans. Een model schrijft niet rechtstreeks canonieke kennis. Activering via Audit of experimentbesluiten is uitgesloten volgens §10.
 
@@ -106,6 +122,8 @@ De expliciet geconfigureerde V3-route gebruikt versiegebonden isolatie van produ
 ### 5.4 Vormingskader en bronsoortstrategieën
 
 Metis vormt kennis via één vast vormingskader, aangevuld met een inhoudelijke strategie per bronsoort. Het kader is voor iedere bronsoort gelijk. Een strategie bepaalt alleen de inhoudelijke vorming en mag het kader niet wijzigen of versoepelen.
+
+Het onderstaande kader is de norm voor routevastlegging. Het [routeontwerp](https://github.com/WilliamGomes41/Metis-DS/issues/879) en het [projectissue voor kennisvorming en bewijs](https://github.com/WilliamGomes41/Metis-DS/issues/877) leggen het ontwerp en de vervolgstappen vast. Opgeslagen pogingconfiguratie en afwijzing van incompatibel hervatten zijn op zichzelf geen bewijs dat routekeuze al volledig per bron wordt beheerd.
 
 **Het vormingskader (geldt altijd):**
 
@@ -132,7 +150,7 @@ Een strategie mag eisen toevoegen, maar geen voorwaarde uit het kader of uit §�
 | Strategie | Inhoudelijke eenheid | Aanvullend | Reviewobject | Ontsluiting | Standaardroute |
 | --- | --- | --- | --- | --- | --- |
 | B. Richtlijn | Zelfstandig begrijpelijk kennisobject met de context die de betekenis begrenst | Objecttype, modaliteit en aanbevelingssterkte alleen op expliciete bronformulering; kopstructuur als bronstructuur uit de extractie, zonder inhoudelijke vormingsbeslissing | Ieder exact kennisobject | Afzonderlijk via retrieval | `semantic-source-bound-v2` |
-| C. Beslisboom | Besliseenheid met een functie in een pad: startpunt, vraag, actie, uitkomst of context | Voorstel met exacte bronselecties, rollen, verbindingen, letterlijke antwoordlabels, contextbindingen en onzekerheden (PDF en JSON-export: semantische verwerking; bij een export blijven de expliciete exportitems, verbindingen, antwoordlabels en resultaatbundels gezaghebbend bronbewijs: een voorstel dat er één weglaat, wijzigt of een verbinding toevoegt, faalt gesloten); deterministische constructie van eenheden en beslisgraaf; per verbinding bewijs dat aan déze relatie gekoppeld is; antwoordlabels zijn routebewijs, geen knooppunten; onopgeloste routes, onbekende doelen en onverklaarde cycli blokkeren publicatie | Exacte eenheden én de graaf | Uitsluitend met het volledige pad en de benodigde voorwaarden; niet als losse prozaobjecten | `decision-tree-source-bound-v1` (enige toegelaten route) |
+| C. Beslisboom | Besliseenheid met een functie in een pad: startpunt, vraag, actie, uitkomst of context | Voorstel met exacte bronselecties, rollen, verbindingen, letterlijke antwoordlabels, contextbindingen en onzekerheden (bij PDF wijst de annotator bronmateriaal aan en labelt het. Bij JSON-export wordt de structuur vooraf ingevuld uit de bron en kiest de annotator de keuzesoort en het startpunt. Bij een export blijven de expliciete exportitems, verbindingen, antwoordlabels en resultaatbundels gezaghebbend bronbewijs: een voorstel dat er één weglaat, wijzigt of een verbinding toevoegt, faalt gesloten); deterministische constructie van eenheden en beslisgraaf; per verbinding bewijs dat aan déze relatie gekoppeld is; antwoordlabels zijn routebewijs, geen knooppunten; onopgeloste routes, onbekende doelen en onverklaarde cycli blokkeren publicatie | Exacte eenheden én de graaf | Uitsluitend met het volledige pad en de benodigde voorwaarden; niet als losse prozaobjecten | `decision-tree-annotation-v1` (enige toegelaten route) |
 
 Voor strategie C geldt: bronselectie en relatiebewijs maken een voorgestelde verbinding controleerbaar; alleen menselijke graafreview bevestigt de interpretatie. Een niet-uitvoerbaar voorstel faalt gesloten. Bronversies die vóór deze route zijn gevormd, blijven leesbaar en verifieerbaar volgens hun vastgelegde contract; hun eenheden worden niet opnieuw gevormd of met vervallen vormingslogica gecorrigeerd. Nieuw vormingswerk daarvoor vereist een expliciete opvolger.
 
@@ -152,7 +170,15 @@ Review is proportioneel aan risico en disposition. Structurele/contextuele passa
 
 ### 6.3 Four-eyes
 
-Historische reviewpolicies behouden de onafhankelijke tweede beoordeling voor high-risk inhoud. Onder de expliciet gekozen, versiegebonden `explicit-review-v1`-policy bepaalt uitsluitend de primaire reviewer plus optional/required assignments de vereiste deelname. Iedere required deelnemer beoordeelt onafhankelijk de exacte actuele objectversies en, bij beslisbomen, de graaf. Risicosignalen blijven zichtbaar en auditeerbaar maar voegen onder deze policy geen verborgen reviewplicht toe. Een extra reviewer vervangt nooit ontbrekend bronbewijs. Vaststellingsstatus is een bronverklaring met herkomst, geen universele aanname en geen vervanging van transformatie-review.
+De uploader bepaalt bij het inleveren wie beoordeelt en of vier ogen geldt. Kiest de uploader vier ogen, dan zijn twee onafhankelijke menselijke goedkeuringen op de exacte actuele objectversie nodig. Ook een optionele deelnemer kan de tweede goedkeuring leveren wanneer die persoon daartoe bevoegd is. Dezelfde persoon telt niet tweemaal, en een AI of lezer telt niet mee.
+
+Metis signaleert inhoud met hoog risico, een aanwezig risicoveld (zoals een dosering) of een bevestigd exception-type. Bij zulke inhoud adviseert Metis vier ogen. Het advies is zichtbaar in Review en bij Publicatie, maar niet bindend: het verhoogt het vereiste aantal goedkeuringen niet. Publicatie toont een niet-blokkerende melding wanneer het advies niet is gevolgd.
+
+`explicit-review-v1` en `managed-review-v2` leggen de primaire reviewer en optional/required assignments vast. Iedere vereiste deelnemer moet onafhankelijk de exacte actuele objectversies en, bij beslisbomen, de graaf beoordelen; een optionele deelnemer vervangt geen ontbrekende required deelnemer. Bij een expliciet gekozen `review-configuration-v1` of `review-configuration-v2` bepaalt de versiegebonden configuratie wie mag beoordelen en hoeveel goedkeuringen nodig zijn. Onvoldoende bevoegde onafhankelijke reviewers blokkeert publicatie.
+
+Voor open documenten geldt de gekozen goedkeuringsregel bij het lezen, ook voor passages die eerder uitsluitend vanwege de inhoud op een tweede beoordeling wachtten.
+
+Historische releases worden uitsluitend hergeverifieerd volgens hun vastgelegde reviewcontract en de vier-ogenregel waaronder ze zijn gepubliceerd. Een extra reviewer vervangt nooit ontbrekend bronbewijs. Vaststellingsstatus is een bronverklaring met herkomst, geen universele aanname en geen vervanging van transformatie-review.
 
 ### 6.4 Correcties
 
@@ -192,7 +218,7 @@ Een succesvolle publicatie:
 
 Bij een fout vóór de gezaghebbende commit blijft de vorige actieve serving-set behouden. Een fout bij een afgeleide lokale kopie na de commit mag de gezaghebbende release niet terugdraaien of een andere serving-authority creëren; herstel reconcilieert die kopie vanuit PostgreSQL. Een incompleet release-manifest of onterechte lokale `release_published`-gebeurtenis mag niet als gezaghebbend bewijs dienen.
 
-Herpublicatie van een reeds gepubliceerde snapshot faalt gesloten. Canonieke objecten en bronbytes worden niet stilzwijgend herschreven.
+Een bevoegde herhaling voor dezelfde nog actieve gepubliceerde snapshot mag idempotent de bestaande release teruggeven en afgeleide toestand reconciliëren; zij maakt geen nieuwe release en herschrijft geen canonieke objecten of bronbytes. Een ingetrokken of opgevolgde release mag hierdoor niet opnieuw actief worden; die poging faalt gesloten.
 
 Reviewgoedkeuring alleen publiceert niets. Het Publiceren-oppervlak mag onderscheid maken tussen blocked, ready en published.
 
@@ -233,7 +259,7 @@ Voor onverifieerbare toevoegingen die als brongebonden kennis zouden kunnen door
 
 ### 11.1 Console
 
-De operations console is het menselijke werkoppervlak voor ingest, bronselectie, review, documentbeheer, audit en gecontroleerde publicatiehandelingen. De primaire werkvolgorde is **Inleveren → Bronselectie → Review → Publicatie → Documenten**. Inleveren legt de bron vast; Bronselectie is de plek om verwerking te starten of te hervatten. Deze stappen verlenen geen review- of publicatierechten.
+De operations console is het menselijke werkoppervlak voor ingest, bronselectie, review, documentbeheer, audit en gecontroleerde publicatiehandelingen. De primaire werkvolgorde is **Inleveren → Vorming → Review → Publicatie → Documenten**. Inleveren legt de bron vast; Vorming (de bronselectie- en verwerkingsruimte op `/source-selection`) is de plek om verwerking te starten of te hervatten en bronstructuur, bronafhandeling en brongebonden correcties voor te bereiden. Deze stappen verlenen geen review- of publicatierechten.
 
 Bij `METIS_CONSOLE_AUTH=entra` bepaalt Microsoft Entra de identiteit en app-rollen; PostgreSQL bewaart de stabiele Metis-accountbinding, sessies en lokale blokkering. Een e-mailadres of weergavenaam is geen bewijs voor koppeling aan een bestaand account. Bestaande revieweridentiteit mag bij een gecontroleerde omschakeling niet verloren gaan. De lokale authenticatieroute is alleen toegestaan wanneer zij expliciet als configuratiemodus is gekozen. De code voor Entra is geen bewijs dat de omgeving al is geconfigureerd of uitgerold.
 
@@ -261,6 +287,8 @@ Een ondersteund resultaat blijft herleidbaar tot het gepubliceerde kennisobject 
 
 Ranking of retrieval mag publicatiestatus, menselijke review of bronbinding niet omzeilen.
 
+Een toepassing met het expliciete tenant- én toepassingsrecht `publication-references:check` mag de status van een aangeleverde, exact releasegebonden objectreferentie controleren. Metis toetst ook het actuele leesrecht voor de opgegeven herkomst en de betrokken bron- en contextdocumenten. Alleen de status van een aantoonbaar geactiveerde historische binding mag als `superseded` of `withdrawn` worden verstrekt. Bij onvoldoende bewijs of objectrecht is het antwoord `unconfirmed`. De controle levert uitsluitend status per invoerpositie en een gemeenschappelijk peilmoment. Historische inhoud, opvolger en reden blijven buiten de respons. Productafhankelijkheden blijven bij de afnemer.
+
 ### 12.1 Compiled knowledge
 
 Post-publication compiled knowledge is een afgeleide, rebuildable projectie en nooit canonieke kennis of serving authority. Een compiled-knowledge/wiki-route mag uitsluitend actieve gepubliceerde kennis verwerken en moet iedere materiële afgeleide claim herleidbaar houden tot de onderliggende gepubliceerde kennisobjecten en bronprovenance.
@@ -273,19 +301,19 @@ Alle Metis-LLM-capabilities delen één deployment-owned providercredential en m
 
 Productie- en testomgevingen, credentials en opslagrechten zijn zodanig gescheiden dat een fout in een niet-productieroute geen impliciete productierechten oplevert.
 
-De standaardtopologie is één Gunicorn-worker op één instance met sequentiële writes. Twee workers op diezelfde instance zijn uitsluitend ondersteund wanneer alle door de topologiepoort vereiste mutable authorities in PostgreSQL en de immutable source store in Azure zijn geconfigureerd; een process-shared commit lock en PostgreSQL-concurrency bewaken de writes. Meer dan twee workers, meer dan één instance of een andere write mode vallen buiten de ondersteunde grens en falen gesloten. Een schaalwijziging mag niet stilzwijgend de consistentie- of reviewgaranties veranderen.
+PostgreSQL is voor iedere ondersteunde console de enige workflowautoriteit, ook bij één worker; een console zonder de complete PostgreSQL-workflowautoriteit wordt geweigerd. De standaardtopologie is één Gunicorn-worker op één instance met sequentiële writes. Twee workers op diezelfde instance zijn uitsluitend ondersteund wanneer daarnaast de immutable source store in Azure is geconfigureerd; een process-shared commit lock en PostgreSQL-concurrency bewaken de writes. Meer dan twee workers, meer dan één instance of een andere write mode vallen buiten de ondersteunde grens en falen gesloten. Een schaalwijziging mag niet stilzwijgend de consistentie- of reviewgaranties veranderen.
 
 Deployment gebeurt vanaf een identificeerbare gecontroleerde commit en met een reproduceerbaar pakket. Deployment mag runtime-data niet wissen en mag geen publicatierechten openen doordat applicatiecode of configuratie aanwezig is.
 
-De normale deploymentroute en noodprocedure staan buiten het protocol in de actuele operationele documentatie/roadmap. Een tijdelijke incidentworkaround wordt geen blijvende architectuurregel.
+De normale deploymentroute en noodprocedure staan buiten het protocol in de actuele [operationele documentatie](docs/agents/deployment-protocol.md). Volg de open uitrolvoorwaarden in [#695](https://github.com/WilliamGomes41/Metis-DS/issues/695). Een tijdelijke incidentworkaround wordt geen blijvende architectuurregel.
 
 ## 14. Test- en bewijsdiscipline
 
 Een technisch afdwingbare protocolinvariant wordt waar mogelijk met een gedrags-, integratie- of invarianttest bewezen.
 
-Tests bewijzen primair gedrag en veiligheidsgrenzen. Tests die uitsluitend historische formuleringen, deltatekst of supersessiezinnen in actuele stuurdocumenten afdwingen zijn geen geldige blijvende governancevorm.
+Tests bewijzen primair gedrag en veiligheidsgrenzen. Documentcontroles mogen actuele versie-identiteit, verwijzingen en de integriteit van historische artefacten bewaken; zij vervangen geen gedragsbewijs voor bronbinding, bevoegdheden, review, publicatie of herstel. Een afstemmingsnotitie benoemt per getoetste regel de code, relevante tests, werkelijk uitgevoerde verificatie en resterende bewijsgrens. Tests die uitsluitend historische formuleringen, deltatekst of supersessiezinnen in actuele stuurdocumenten afdwingen zijn geen geldige blijvende governancevorm.
 
-Historische protocoltests mogen historische artefacten en approval-manifests blijven verifiëren, maar mogen niet vereisen dat V2-tekst in `PROTOCOL.md` of `ROADMAP.md` blijft staan.
+Historische protocoltests mogen historische artefacten en approval-manifests blijven verifiëren, maar mogen niet vereisen dat V2-tekst in `PROTOCOL.md` blijft staan.
 
 ## 15. Wijzigingsgovernance vanaf V4
 
@@ -297,7 +325,9 @@ Een blijvende wijziging in product- of veiligheidsinvarianten volgt deze route:
 2. directe wijziging van de actuele `PROTOCOL.md`;
 3. passende tests aanpassen of toevoegen;
 4. de vorige protocolstand als onveranderde historische snapshot bewaren;
-5. actieve vervolgstappen in `ROADMAP.md` bijwerken.
+5. actieve vervolgstappen in het bijbehorende GitHub-issue bijwerken.
+
+Een implementatie die afwijkt van deze wijzigingsroute wordt als afwijking verantwoord met het oorspronkelijke besluit, beschikbaar bewijs en open acceptatie. Achteraf documenteren levert geen ontbrekend experimentbewijs en verleent geen publicatie- of uitroltoestemming.
 
 Implementatiegeschiedenis, incidentdetails, tijdelijke volgordes en uitgevoerde golven horen in changelog, auditrapport of `docs/history/`, niet in het actuele protocol.
 
@@ -310,3 +340,5 @@ De volledige pre-V3 rootstanden en de afzonderlijke V2-protocollen zijn bewaard 
 Om te bepalen wat Metis nu moet doen, hoeft de V2-deltaketen niet meer te worden gelezen.
 
 De ongewijzigde V3-stand vóór deze wijziging is bewaard onder `docs/history/protocol-v3/`. De stand van Protocol v4.0.0 vóór de wijziging naar 4.1.0 is bewaard onder `docs/history/protocol-v4.0/`. De stand van Protocol v4.1.0 vóór de wijziging naar 4.2.0 is bewaard onder `docs/history/protocol-v4.1/`. De stand van Protocol v4.2.0 vóór de wijziging naar 4.3.0 is bewaard onder `docs/history/protocol-v4.2/`. Versienummers in bestaande releases en historische fixtures worden nooit achteraf herschreven; nieuwe releases registreren de geldende publicatieprotocolversie.
+
+De tekst van Protocol v4.3.0 vóór de afstemming naar v4.3.1 op 2026-11-01 is bytegelijk bewaard in [de v4.3-snapshot](docs/history/protocol-v4.3/PROTOCOL_BEFORE_ALIGNMENT_2026-11-01.md). De tekst van Protocol v4.3.1 vóór de wijziging naar v4.4.0 op 2026-11-28 is bytegelijk bewaard in [de v4.3.1-snapshot](docs/history/protocol-v4.3/PROTOCOL_v4.3.1.md). De tekst van Protocol v4.4.0 vóór de wijziging naar v4.5.0 op 2026-11-28 is bytegelijk bewaard in [de v4.4.0-snapshot](docs/history/protocol-v4.4/PROTOCOL_v4.4.0.md).

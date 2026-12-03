@@ -61,6 +61,7 @@ def test_every_serial_sequence_of_a_registered_table_is_expected():
 def test_runtime_sql_writes_are_covered_by_the_expectation():
     """Every write the console code issues on a registered table is an expected privilege."""
     code = "\n".join(p.read_text() for p in (ROOT / "src").rglob("*.py"))
+    from src.documents.test_document_deletion_v1 import DELETE_TABLES
     for table, privileges in {**RUNTIME_TABLE_PRIVILEGES, **OPTIONAL_TABLE_PRIVILEGES}.items():
         name = rf"(?:workflow\.)?{table}\b"
         used = {"SELECT"}
@@ -68,11 +69,13 @@ def test_runtime_sql_writes_are_covered_by_the_expectation():
         if re.search(rf"INSERT INTO {name}", code) or re.search(rf"_immutable\(con, ['\"]{table}['\"]", code):
             used.add("INSERT")
         if re.search(rf"UPDATE {name}", code) or re.search(
-                rf"INSERT INTO {name}[^;]{{0,800}}?DO UPDATE", code, re.DOTALL):
+                rf"INSERT INTO {name}(?:(?!\bcon\.execute\().){{0,800}}?DO UPDATE", code, re.DOTALL):
             used.add("UPDATE")
         if re.search(rf"DELETE FROM {name}", code):
             used.add("DELETE")
-        assert used <= set(privileges), (table, used - set(privileges))
+        # The test-only reset has a separate, opt-in DELETE grant profile.
+        allowed = set(privileges) | ({'DELETE'} if 'workflow.'+table in DELETE_TABLES else set())
+        assert used <= allowed, (table, used - allowed)
 
 
 @pytest.fixture()
@@ -123,11 +126,47 @@ def _grant_expected(con, role, *, skip=(), optional=True, sequences=True):
         con.execute(f'GRANT USAGE ON SEQUENCE workflow.{sequence} TO "{role}"')
 
 
+def test_test_document_delete_grants_are_only_requested_when_explicitly_enabled(runtime_role):
+    con, role = runtime_role
+    _grant_expected(con,role)
+    assert _observe(con,role)['status'] == 'PASS'
+    required = _observe(con,role,test_document_deletion=True)
+    assert required['status'] == 'BLOCKED'
+    assert 'public.canonical_object_versions:DELETE' in required['missing_privileges']
+    assert 'workflow.view_checks:DELETE' in required['missing_privileges']
+    for sql in required['grants']: con.execute(sql)
+    assert _observe(con,role,test_document_deletion=True)['status'] == 'PASS'
+
+
+def test_delete_profile_works_with_view_checks_disabled_and_no_prior_view_grants(runtime_role):
+    con, role = runtime_role
+    _grant_expected(con,role,skip={'view_checks'})
+    assert _observe(con,role)['status'] == 'PASS'
+    for sql in _observe(con,role,test_document_deletion=True)['grants']:
+        con.execute(sql)
+    assert _observe(con,role,test_document_deletion=True)['status'] == 'PASS'
+    # DELETE ... WHERE reads snapshot_id even when there is nothing to delete.
+    # Execute as the real narrow runtime role, not as the test administrator.
+    with con.transaction():
+        con.execute(f'SET LOCAL ROLE "{role}"')
+        con.execute("DELETE FROM workflow.view_checks WHERE snapshot_id='nonexistent-test-document'")
+
+
 def test_deliberately_narrow_grants_do_not_fail(runtime_role):
     con, role = runtime_role
     _grant_expected(con, role)
     # publication_refusals has no UPDATE, and that is correct.
     assert _observe(con, role, view_check=True)["status"] == "PASS"
+
+
+def test_archived_comparisons_require_only_select(runtime_role):
+    con, role = runtime_role
+    _grant_expected(con, role, skip={"route_comparisons"})
+    observed = _observe(con, role)
+    assert observed["missing_privileges"] == ["route_comparisons:SELECT"]
+    assert observed["grants"] == [f'GRANT SELECT ON workflow.route_comparisons TO "{role}";']
+    con.execute(observed["grants"][0])
+    assert _observe(con, role)["status"] == "PASS"
 
 
 def test_view_check_table_is_only_required_when_enabled_and_sequences_are_checked(runtime_role):
@@ -229,3 +268,101 @@ def test_unknown_role_blocks_without_guessing(runtime_role):
     con, _ = runtime_role
     result = _observe(con, "no-such-runtime-role")
     assert result["status"] == "BLOCKED" and result["error"] == "workflow_runtime_role_missing"
+
+
+def test_strict_check_is_bounded_and_does_not_treat_minima_as_maxima(runtime_role):
+    con, role = runtime_role
+    _grant_expected(con, role)
+    # This table has no independently reviewed maximum; do not invent one.
+    con.execute(f'GRANT DELETE ON workflow.accounts TO "{role}"')
+    result = _observe(con, role, strict=True)
+    assert result['status'] == 'PASS'
+    assert result['inspection_scope'] == ['workflow.publication_refusals:UPDATE', 'workflow:role_authority']
+    assert result['least_privilege_complete'] is False
+    assert 'workflow.accounts' in result['unassessed_relations']
+
+
+@pytest.mark.parametrize('source', ['direct', 'column', 'public', 'inherited', 'set-role'])
+def test_strict_check_rejects_forbidden_update_from_every_reachable_role(runtime_role, source):
+    con, role = runtime_role
+    _grant_expected(con, role)
+    group = f'metis_privilege_group_{uuid.uuid4().hex[:8]}'
+    try:
+        if source in {'inherited', 'set-role'}:
+            con.execute(f'CREATE ROLE "{group}" NOLOGIN')
+            con.execute(f'GRANT UPDATE ON workflow.publication_refusals TO "{group}"')
+            if source == 'set-role':
+                con.execute(f'GRANT "{group}" TO "{role}" WITH INHERIT FALSE, SET TRUE')
+            else:
+                con.execute(f'GRANT "{group}" TO "{role}"')
+        else:
+            target = 'PUBLIC' if source == 'public' else f'"{role}"'
+            privilege = 'UPDATE(actor)' if source == 'column' else 'UPDATE'
+            con.execute(f'GRANT {privilege} ON workflow.publication_refusals TO {target}')
+        assert _observe(con, role)['status'] == 'PASS'
+        result = _observe(con, role, strict=True)
+        assert result['status'] == 'BLOCKED'
+        assert any(f['relation'] == 'workflow.publication_refusals' and f['privilege'] == 'UPDATE'
+                   for f in result['excess_privileges'])
+        # Inspection must not remediate a grant, even when it is excessive.
+        target_role = group if source == 'set-role' else role
+        assert con.execute("SELECT has_table_privilege(%s,'workflow.publication_refusals','UPDATE') OR "
+                           "has_any_column_privilege(%s,'workflow.publication_refusals','UPDATE')",
+                           (target_role, target_role)).fetchone()[0]
+    finally:
+        con.execute('REVOKE UPDATE ON workflow.publication_refusals FROM PUBLIC')
+        if source in {'inherited', 'set-role'}:
+            con.execute(f'DROP OWNED BY "{group}"')
+            con.execute(f'DROP ROLE "{group}"')
+
+
+@pytest.mark.parametrize('attribute', ['SUPERUSER', 'BYPASSRLS', 'CREATEROLE', 'CREATEDB', 'REPLICATION'])
+def test_strict_check_rejects_unsafe_runtime_attributes(runtime_role, attribute):
+    con, role = runtime_role
+    _grant_expected(con, role)
+    con.execute(f'ALTER ROLE "{role}" {attribute}')
+    result = _observe(con, role, strict=True)
+    assert result['status'] == 'BLOCKED'
+    assert any(f['attribute'] == attribute for f in result['unsafe_role_attributes'])
+
+
+def test_strict_check_rejects_workflow_schema_create(runtime_role):
+    con, role = runtime_role
+    _grant_expected(con, role)
+    con.execute(f'GRANT CREATE ON SCHEMA workflow TO "{role}"')
+    result = _observe(con, role, strict=True)
+    assert result['status'] == 'BLOCKED'
+    assert any(f['attribute'] == 'SCHEMA_CREATE' for f in result['unsafe_role_attributes'])
+
+
+def test_strict_check_reports_reachable_table_ownership(runtime_role):
+    con, role = runtime_role
+    _grant_expected(con, role)
+    group = f'metis_owner_group_{uuid.uuid4().hex[:8]}'
+    con.execute(f'CREATE ROLE "{group}" NOLOGIN')
+    try:
+        con.execute(f'GRANT "{group}" TO "{role}" WITH INHERIT FALSE, SET TRUE')
+        con.execute(f'ALTER TABLE workflow.accounts OWNER TO "{group}"')
+        result = _observe(con, role, strict=True)
+        assert result['status'] == 'BLOCKED'
+        assert any(f['attribute'] == 'RELATION_OWNER' and f['relation'] == 'workflow.accounts'
+                   for f in result['unsafe_role_attributes'])
+    finally:
+        con.execute(f'ALTER TABLE workflow.accounts OWNER TO CURRENT_USER')
+        con.execute(f'DROP OWNED BY "{group}"')
+        con.execute(f'DROP ROLE "{group}"')
+
+
+def test_strict_check_rejects_membership_admin_even_without_inherit_or_set(runtime_role):
+    con, role = runtime_role
+    _grant_expected(con, role)
+    group = f'metis_admin_group_{uuid.uuid4().hex[:8]}'
+    con.execute(f'CREATE ROLE "{group}" NOLOGIN')
+    try:
+        con.execute(f'GRANT "{group}" TO "{role}" WITH ADMIN TRUE, INHERIT FALSE, SET FALSE')
+        result = _observe(con, role, strict=True)
+        assert result['status'] == 'BLOCKED'
+        assert any(f['attribute'] == 'ROLE_ADMIN' and f['target_role'] == group
+                   for f in result['unsafe_role_attributes'])
+    finally:
+        con.execute(f'DROP ROLE "{group}"')

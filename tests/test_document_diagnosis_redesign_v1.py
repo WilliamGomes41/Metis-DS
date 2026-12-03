@@ -126,7 +126,7 @@ def test_reviewer_sees_verdict_first_then_steps_actions_findings_and_evidence(sy
     links = [parse_qs(urlsplit(url).query) for url in Links(actions).hrefs]
     expected = {row['object_id'] for row in processing_diagnostic_rows(console.snapshot_objects(sid))}
     assert {link['object'][0] for link in links} == expected
-    assert all(link['document'] == [sid] and link['task'] == ['repair'] for link in links)
+    assert all(link['document'] == [sid] and link['task'] == ['inventory'] for link in links)
     assert 'geen aantallen handmatige taken' in actions
     assert "Wie" not in actions and "Redacteur" not in actions
     assert "De passage is niet los te lezen" in html  # plain-language family text
@@ -138,8 +138,11 @@ def test_codes_only_inside_technical_details_and_unclassified_code_once(system, 
     diagnostics = processing_diagnostics(console.snapshot_objects(sid))
     html = _page(_client(console, production_app, "reviewer.854"), sid)
     visible = _without_details(html)
-    for code in diagnostics["by_reason_code"]:
-        assert code in html
+    for code, counts in diagnostics["by_reason_code"].items():
+        row = re.search(rf"<tr><td><code>{re.escape(code)}</code></td>.*?</tr>", html, re.S)
+        assert row, code
+        assert re.findall(r'<td class="num">([0-9]+)</td>', row.group()) == [
+            str(counts["candidate_count"]), str(counts["issue_occurrence_count"])]
         assert code not in visible, code
     assert "source_formation_incomplete" not in visible
     assert html.count(UNKNOWN) == 1
@@ -258,10 +261,9 @@ def test_failed_limit_and_running_keep_current_copy_and_controls(system, monkeyp
     code = status["error_code"] if status.get("error_code") else status["reason_code"]
     assert ERROR_COPY.get(code, "Controleer de actuele verwerking.") in html
     assert (status["retry_not_before"] or "niet van toepassing") in html
-    limit = status["reason_code"] == "processing_attempt_limit_reached"
-    assert ('href="/source-selection?' in html) is (bool(status["retry_allowed"]) or limit)
+    assert 'Naar Vorming voor Starten of Hervatten' not in html
     assert 'action="/tree/processing-recovery"' not in html
-    assert ('#processing-recovery' in html) is limit
+    assert '#processing-recovery' not in html
 
 
 def test_recovery_link_keeps_insight_read_only_for_processing_roles(system, monkeypatch, *, production_app):
@@ -271,8 +273,8 @@ def test_recovery_link_keeps_insight_read_only_for_processing_roles(system, monk
     for username in ("uploader.854", "reviewer.854", "researcher.854"):
         html = _page(_client(console, production_app, username), sid)
         assert 'action="/tree/processing-recovery"' not in html
-        assert 'Herstelvoorwaarden bekijken in Vorming' in html
-        assert '#processing-recovery' in html
+        assert 'Herstelvoorwaarden bekijken in Vorming' not in html
+        assert '#processing-recovery' not in html
 
 
 def test_preserved_panels_source_pages_view_check_blockage_and_publication_evidence(system, monkeypatch, *, production_app):
@@ -290,14 +292,6 @@ def test_preserved_panels_source_pages_view_check_blockage_and_publication_evide
     assert "/inzicht/document/publicatiebewijs?" in uploader and 'id="pages-854"' in uploader
     publisher = _page(_client(console, production_app, "publisher.854"), sid)
     assert 'id="pages-854"' not in publisher and 'id="vc-854"' in publisher
-
-
-def test_shared_review_helpers_are_unchanged_for_other_callers(system):
-    console, sid = system
-    from src.operations_console_app import _coverage_panel, _processing_diagnostics_html
-    objects = console.snapshot_objects(sid)
-    assert 'class="processing-diagnostics"' in _processing_diagnostics_html(objects)
-    assert 'class="review-coverage"' in _coverage_panel(objects)
 
 
 def _with_last_attempt(console, monkeypatch, diagnostic):
@@ -429,7 +423,7 @@ def test_successful_attempt_at_retry_limit_keeps_open_formation_and_recovery_vis
     assert _blocked_step(html) == step
     assert ERROR_COPY["source_formation_incomplete"] in html
     assert 'action="/tree/processing-recovery"' not in html
-    assert '#processing-recovery' in html
+    assert '#processing-recovery' not in html
 
 
 @pytest.mark.parametrize(("diagnostic", "active_step", "earlier_steps"), [

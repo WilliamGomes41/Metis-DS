@@ -113,6 +113,10 @@ class _PostgresWorkflowReviewMixin:
         self._bindings_baseline = deepcopy(current)
 
     def _reload_store_locked(self) -> None:
+        from src.review.review_command_state_v1 import active_review_command
+        prepared = active_review_command(self)
+        if prepared is not None and prepared.preparing:
+            return
         command = owned_store_command(self)
         if command is not None and command.fresh:
             # #678 U1: the owner reloaded under the store lock; the command keeps
@@ -272,6 +276,12 @@ class _PostgresWorkflowReviewMixin:
     @contextmanager
     def _reprocessing_transaction(self, snapshot_id: str) -> Iterator[None]:
         """Own or join the command with the document row lock, without an event buffer."""
+        from src.review.review_command_state_v1 import active_review_command
+        command = active_review_command(self, snapshot_id)
+        if command is not None and command.preparing:
+            with command.savepoint():
+                yield
+            return
         self._require_review_store_configured()
         if not self._store_command_applies():
             # A raw transaction has no command owner to recover reprocessing safely.
@@ -296,11 +306,13 @@ class _PostgresWorkflowReviewMixin:
         ledger_fn: Any | None = None,
         snapshot_id: str | None = None,
         review_card_preparation=None,
+        formation_activation_ref=None,
+        document_storage_admission=False,
     ) -> None:
         from src.review.review_command_state_v1 import active_review_command
         command = active_review_command(self, snapshot_id or (objects[0] if objects is not None else None))
         if command is not None:
-            if review_card_preparation is not None:
+            if review_card_preparation is not None or formation_activation_ref is not None or document_storage_admission:
                 raise ConsoleError("review_card_preparation_not_a_review_command")
             command.stage(envelopes=envelopes, bindings=bindings, objects=objects,
                           expected_revision=expected_revision, ledger_fn=ledger_fn,
@@ -314,6 +326,8 @@ class _PostgresWorkflowReviewMixin:
                 envelopes=envelopes, bindings=bindings, objects=objects,
                 expected_revision=expected_revision, ledger_fn=ledger_fn,
                 snapshot_id=snapshot_id, review_card_preparation=review_card_preparation,
+                formation_activation_ref=formation_activation_ref,
+                    document_storage_admission=document_storage_admission,
             )
         if self._store_command_applies():
             try:
@@ -322,6 +336,8 @@ class _PostgresWorkflowReviewMixin:
                         envelopes=envelopes, bindings=bindings, objects=objects,
                         expected_revision=expected_revision, ledger_fn=ledger_fn,
                         snapshot_id=snapshot_id, review_card_preparation=review_card_preparation,
+                        formation_activation_ref=formation_activation_ref,
+                    document_storage_admission=document_storage_admission,
                     )
                     if bindings is not None:
                         current = self.workflow_review_store.read_bindings()
@@ -343,6 +359,8 @@ class _PostgresWorkflowReviewMixin:
                             expected_revision=expected_revision,
                             ledger_fn=ledger_fn,
                             snapshot_id=snapshot_id, review_card_preparation=review_card_preparation,
+                            formation_activation_ref=formation_activation_ref,
+                    document_storage_admission=document_storage_admission,
                         )
                         if bindings is not None:
                             current = self.workflow_review_store.read_bindings()
@@ -361,6 +379,12 @@ class _PostgresWorkflowReviewMixin:
 
     @contextmanager
     def _heading_batch_mutation(self, snapshot_id: str) -> Iterator[None]:
+        from src.review.review_command_state_v1 import active_review_command
+        command = active_review_command(self, snapshot_id)
+        if command is not None:
+            with command.savepoint(), (nullcontext() if command.preparing else workflow_transaction(self.workflow_review_store)), buffer_events(self._ledger_path):
+                yield
+            return
         with self._store_write_lock():
             try:
                 with super()._heading_batch_mutation(snapshot_id):
@@ -378,7 +402,7 @@ class _PostgresWorkflowReviewMixin:
         from src.review.review_command_state_v1 import active_review_command
         command = active_review_command(self, snapshot_id)
         if command is not None:
-            with command.savepoint(), workflow_transaction(self.workflow_review_store), buffer_events(self._ledger_path):
+            with command.savepoint(), (nullcontext() if command.preparing else workflow_transaction(self.workflow_review_store)), buffer_events(self._ledger_path):
                 yield
             return
         if getattr(self._objects_tls, "heading_batch_snapshot", None) == snapshot_id:

@@ -8,6 +8,7 @@
 """
 from copy import deepcopy
 from contextlib import contextmanager
+import pytest
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -125,18 +126,18 @@ def test_multiple_documents_group_personal_work_without_leaking_assignments():
     assert waiting.status_code == 200
     assert 'Wachten op anderen' in waiting.text
     assert 'data-personal-state="waiting"' in waiting.text
-    assert 'task=history' in waiting.text
+    assert 'task=inventory' in waiting.text and 'task=history' not in waiting.text
     readonly = browser.get('/review?document=private', follow_redirects=False)
     assert readonly.status_code == 303
     assert readonly.headers['location'] == '/review/trajectory?document=private'
 
 
-def test_closed_document_with_stale_duties_has_history_not_continuation():
+def test_closed_document_with_stale_duties_has_inventory_not_continuation():
     response = client(Console(documents=[('old', document('Old', closed=True))])).get('/review')
     assert response.status_code == 200
     assert 'data-workflow-status="closed"' in response.text
     assert 'Geen open beoordeling voor jou.' in response.text
-    assert 'task=history' in response.text
+    assert 'task=inventory' in response.text and 'task=history' not in response.text
     assert 'Ga verder' not in response.text
     assert 'task=structure' not in response.text
 
@@ -158,27 +159,38 @@ def test_waiting_duties_are_not_counted_as_completed_work():
     assert 'afgerond' not in response.text
 
 
-def test_task_page_returns_to_selected_document(monkeypatch):
+@pytest.mark.parametrize(('task', 'current_heads', 'worklist'), [
+    ('contextual', True, ''), ('second_review', True, ''), ('batch', True, ''),
+    ('inventory', False, ''), ('disposition', False, 'selected-source-list'),
+])
+def test_task_page_returns_to_selected_document(monkeypatch, task, current_heads, worklist):
     from src.review.review_passage_read_v1 import ReviewDocumentInputs
     captured = []
 
-    def read(console, account, snapshot_id):
+    def read(console, account, snapshot_id, *, current_only=False):
         assert snapshot_id == 'two' and account['account_id'] == 'reviewer'
+        assert current_only is current_heads
         inputs = ReviewDocumentInputs(console._envelope(snapshot_id), [], [], 'captured-revision', None)
         captured.append(inputs)
         return inputs
 
     monkeypatch.setattr('src.review.review_passage_read_v1.read_review_document', read)
+    selected_task = task
     def render(console, account, document, object='', *, task='', counts=None,
-               context_target='', context_mode='', context_saved=False, read_inputs=None, queue_page=1, review_revision=''):
-        assert document == 'two' and task == 'contextual'
+               context_target='', context_mode='', context_saved=False, read_inputs=None, queue_page=1,
+               review_revision='', overview_url='', expected_source_list=''):
+        assert document == 'two' and task == selected_task
         assert (context_target, context_mode, context_saved) == ('', '', False)
         assert captured == [read_inputs] and read_inputs.revision == 'captured-revision'
         assert queue_page == 1 and review_revision == ''
+        assert overview_url == '' and expected_source_list == worklist
         return '<h1>Passages beoordelen</h1><a class="btn-secondary" href="/review">Ander document kiezen</a>'
     monkeypatch.setattr('src.review.review_workboard_v1._render_review_room', render)
     console = Console(documents=[('one', document('One')), ('two', document('Two'))])
-    response = client(console).get('/review?document=two&task=contextual')
+    params = {'document': 'two', 'task': task}
+    if worklist:
+        params['worklist'] = worklist
+    response = client(console).get('/review', params=params)
     assert response.status_code == 200
     assert 'Passages beoordelen' in response.text
     assert 'href="/review?document=two&amp;q=&amp;page=1"' in response.text
@@ -196,10 +208,12 @@ def test_queue_navigation_does_not_backtrack_over_incomplete_hrefs():
         from tests.test_review_direct_workspace_v1 import Console, client, document
 
         rendered = 'href="/review?' + 'queue_page=' * 50000
-        console = Console(documents=[('one', document('One'))])
+        item = document('One')
+        item['envelope']['class'] = 'beslisboom'
+        console = Console(documents=[('one', item)])
         with patch('src.review.review_workboard_v1._render_review_room', return_value=rendered):
             response = client(console).get('/review', params={
-                'document': 'one', 'task': 'history', 'q': 'keep', 'page': 2})
+                'document': 'one', 'task': 'structure', 'q': 'keep', 'page': 2})
         assert response.status_code == 200
         assert response.text == rendered
     ''')
@@ -216,9 +230,11 @@ def test_queue_navigation_only_updates_complete_queue_links(monkeypatch):
     queue = '<a href="/review?document=one&amp;queue_page=2">Volgende</a>'
     monkeypatch.setattr('src.review.review_workboard_v1._render_review_room',
                         lambda *args, **kwargs: ordinary + queue)
-    console = Console(documents=[('one', document('One'))])
+    item = document('One')
+    item['envelope']['class'] = 'beslisboom'
+    console = Console(documents=[('one', item)])
     response = client(console).get('/review', params={
-        'document': 'one', 'task': 'history', 'q': 'zorg & huid',
+        'document': 'one', 'task': 'structure', 'q': 'zorg & huid',
         'page': 3, 'theme': 'huid'})
     assert response.status_code == 200
     assert response.text.startswith(ordinary)
@@ -228,14 +244,13 @@ def test_queue_navigation_only_updates_complete_queue_links(monkeypatch):
         'q': ['zorg & huid'], 'page': ['3'], 'theme': ['huid']}
 
 
-def test_historical_heading_task_navigates_without_rendering_or_writing(monkeypatch):
+def test_prose_structure_task_is_absent_without_rendering_or_writing(monkeypatch):
     console = Console(documents=[('two', document('Two'))])
     before = deepcopy(console.documents)
     monkeypatch.setattr('src.review.review_workboard_v1._render_review_room',
                         lambda *a, **kw: (_ for _ in ()).throw(AssertionError('old editor rendered')))
-    response = client(console).get('/review?document=two&task=headings', follow_redirects=False)
-    assert response.status_code == 303
-    assert response.headers['location'] == '/source-selection?document=two&task=structure'
+    response = client(console).get('/review?document=two&task=structure', follow_redirects=False)
+    assert response.status_code == 404
     assert console.documents == before
 
 

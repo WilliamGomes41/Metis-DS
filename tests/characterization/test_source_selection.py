@@ -10,10 +10,13 @@ from .support import console_at, command, ACTOR
 def test_source_overview_running_golden(tmp_path, production_console, golden, dispatch_state):
     from src.vorming.source_selection_ui_v1 import install
     console = console_at(tmp_path, production_console=production_console)
-    receipt = console.receive_source(**command())
+    from tests.test_v225_beslisboom_path import _boom_freeze_bytes
+    receipt = console.receive_source(**command(class_='beslisboom', filename='boom.json',
+                                               data=_boom_freeze_bytes(), content_type='application/json'))
     sid = receipt['snapshot_id']
-    console.reserve_source_selection(actor_id=ACTOR, snapshot_id=sid, command_id='golden-running',
-                                     expected_revision=console.objects_revision(sid))
+    # A received tree runs one background step: preparing its source for annotation.
+    from tests.decision_graph_native_support import reserve_tree_source
+    reserve_tree_source(console, ACTOR, sid, 'golden-running')
     env = console.workflow_document_store.get_envelope(sid)
     env['processing_attempts'][-1]['dispatch']['state'] = dispatch_state
     console.workflow_document_store.write_bundle(envelope=env)
@@ -21,6 +24,7 @@ def test_source_overview_running_golden(tmp_path, production_console, golden, di
     install(app, console, lambda request: console._account(ACTOR), lambda body: body, lambda *_: '', html.escape)
     response = TestClient(app).get('/source-selection')
     assert response.status_code == 200
-    assert 'window.location.reload()' in response.text
+    assert '/source-selection/progress' in response.text
+    assert 'window.location.reload()' not in response.text
     assert 'action="/source-selection/start"' not in response.text
     golden('source_selection', dispatch_state, {'html': response.text})

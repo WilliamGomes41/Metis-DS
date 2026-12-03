@@ -11,9 +11,11 @@ import asyncio
 import json
 from copy import deepcopy
 from datetime import timedelta
+from hashlib import sha256
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from fastapi.testclient import TestClient
 
 from src.operations_console_v1 import ConsoleError
 from src.vorming.processing_retry_v1 import now
@@ -25,7 +27,7 @@ from tests.test_d5_4_review_interaction_evidence import _system
 from tests.test_recommendation_context_v3 import response_for
 
 
-def setup_command(tmp_path, production_console, monkeypatch, request_hook=None):
+def setup_command(tmp_path, production_console, monkeypatch, request_hook=None, *, reserve=True):
     console, users, _, _ = _system(tmp_path, production_console=production_console)
     actor = users['researcher']['account_id']
     sid = console.receive_source(actor_id=actor, filename='handover.html', content_type='text/html',
@@ -46,13 +48,30 @@ def setup_command(tmp_path, production_console, monkeypatch, request_hook=None):
         bind_pre_review_semantic_processing(target, environ={'METIS_PASSAGE_FORMATION_MODE':MODE,
             'METIS_LLM_API_KEY':'fixture','METIS_LLM_MODEL':'test'}, post_json=provider)
     bind(console)
-    attempt, _ = console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id='one-start',
-        expected_revision=console.objects_revision(sid))
+    attempt = None
+    if reserve:
+        attempt, _ = console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id='one-start',
+            expected_revision=console.objects_revision(sid))
     return console, actor, sid, attempt, calls, bind
 
 
-def test_dispatcher_finishes_same_command_after_handover_and_kernel_restart(tmp_path, production_console, monkeypatch):
-    console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
+def test_dispatcher_finishes_same_command_after_handover_and_kernel_restart(
+        tmp_path, production_console, monkeypatch, *, production_app):
+    from src.telemetry.hub import HUB
+    from src.vorming.pre_review_semantic_v1 import semantic_contract_version
+    from src.vorming.processing_trace_v1 import select_processing_attempt
+    from tests.test_d5_4_review_interaction_evidence import PASSWORD
+
+    console, actor, sid, _, calls, bind = setup_command(tmp_path, production_console, monkeypatch, reserve=False)
+    monkeypatch.setattr(HUB, 'record', lambda payload: None)
+    client = TestClient(production_app(console), base_url='https://testserver')
+    assert client.post('/login', data={'username': 'researcher.d54', 'password': PASSWORD},
+                       follow_redirects=False).status_code == 303
+    origin_request = 'b' * 32
+    with monkeypatch.context() as reservation:
+        reservation.setattr('src.request_diagnostics_v1.current_request_id', lambda: origin_request)
+        attempt, _ = console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id='one-start',
+                                                       expected_revision=console.objects_revision(sid))
     monkeypatch.setattr('src.vorming.source_processing_dispatch_v1.WORKER_SECONDS', 0, raising=False)
     console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
     handed = console._envelope(sid)['processing_attempts'][-1]
@@ -85,6 +104,19 @@ def test_dispatcher_finishes_same_command_after_handover_and_kernel_restart(tmp_
         assert con.execute('SELECT result_hash,payload FROM workflow.formation_task_results WHERE result_hash=%s',
             (first['result_hash'],)).fetchone() == first
     assert len(final['quality_processing_runs']) == 1
+    assert final['processing_storage'] == 'task-v1'
+    selection = select_processing_attempt(final, attempt=done['attempt_id'])
+    assert selection['status'] == 'selected'
+    evidence = selection['attempt']
+    contract = semantic_contract_version(field_contract_v3=True)
+    assert evidence['executed_contract_sha256'] == sha256(contract.encode()).hexdigest()
+    assert evidence['expected_revision_sha256'] == sha256(attempt['expected_revision'].encode()).hexdigest()
+    assert evidence['origin_request_id'] == origin_request
+    assert select_processing_attempt(final, origin_request=origin_request) == selection
+    for selector in ({'attempt': done['attempt_id']}, {'origin_request': origin_request}):
+        trace = client.get('/inzicht/document/verwerkingsspoor', params={'document': sid, **selector})
+        assert trace.status_code == 200
+        assert trace.json()['selection'] == {'status': 'selected', 'attempt_id': done['attempt_id']}
 
 
 def test_lease_reclaim_fences_previous_checkpoint_failure_and_execution(tmp_path, production_console, monkeypatch):
@@ -146,7 +178,7 @@ def test_discovery_blocks_real_limits_without_new_start_or_provider(tmp_path, pr
     assert final['dispatch']['required_action']
     assert calls == [] and console.snapshot_objects(sid) == []
     projected = summary_projection(console, envelope=stored, observations={})
-    assert projected['state'] == 'geblokkeerd'
+    assert projected['state'] == 'vastgelopen'
     assert projected['blocked_reason'] == code and projected['required_action']
 
 
@@ -278,7 +310,7 @@ def test_source_selection_reads_show_waiting_and_blocked_without_mutation(tmp_pa
     before = deepcopy(console._envelope(sid))
     response = client.get('/source-selection', params={'document':sid})
     assert response.status_code == 200
-    assert 'wacht op uitvoering' in response.text
+    assert 'wacht op uitvoering' not in response.text and 'lopende verwerking' in response.text
     assert '<button class="btn-primary">Hervatten</button>' not in response.text
     assert console._envelope(sid) == before and calls == []
     with console.workflow_document_store._connect() as con:
@@ -289,7 +321,7 @@ def test_source_selection_reads_show_waiting_and_blocked_without_mutation(tmp_pa
     for params in ({}, {'document':sid}):
         response = client.get('/source-selection', params=params)
         assert response.status_code == 200
-        assert 'geblokkeerd' in response.text and 'totale tijdslimiet' in response.text
+        assert 'Vormingsproblemen' not in response.text and 'Bekijk status bouwopdrachten' in response.text
     assert console._envelope(sid) == before and calls == []
 
 
@@ -348,18 +380,32 @@ def test_worker_task_allowance_cannot_outlive_lease(tmp_path, production_console
 
 
 def test_live_worker_renews_lease_during_long_preparation_without_extending_deadline(tmp_path, production_console, monkeypatch):
-    import time
     from datetime import datetime
+    from threading import Event
+    from src.vorming import worker_handover_v1 as handover
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
     monkeypatch.setattr('src.vorming.worker_handover_v1.HEARTBEAT_SECONDS', .05)
+    renewed = Event()
+    original_renew = handover.renew
+    def observed_renew(*args, **kwargs):
+        result = original_renew(*args, **kwargs)
+        if result:
+            renewed.set()
+        return result
+    monkeypatch.setattr(handover,'renew',observed_renew)
     original = console._fragments_and_spec
     def long_preparation(*args, **kwargs):
-        with console.workflow_document_store._connect() as con:
-            con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch,lease_expires_at}',%s::jsonb) WHERE attempt_id=%s",
-                (json.dumps((now()+timedelta(seconds=.5)).isoformat()), attempt['attempt_id']))
-        time.sleep(.8)
+        initial_lease = now()+timedelta(seconds=30)
+        # The live heartbeat uses document -> attempt locks. The fixture must
+        # use the same owner; direct attempt UPDATE locks in reverse via its trigger.
+        with handover.locked(console, sid, attempt['attempt_id']) as (_, _, _, active):
+            active['dispatch']['lease_expires_at'] = initial_lease.isoformat()
+        # Await a real committed heartbeat, rather than assuming CI can renew
+        # and read PostgreSQL inside an artificial half-second lease.
+        renewed.clear()
+        assert renewed.wait(10), 'worker did not commit a lease heartbeat during preparation'
         stored = console._envelope(sid)['processing_attempts'][0]
-        assert datetime.fromisoformat(stored['dispatch']['lease_expires_at']) > now()
+        assert datetime.fromisoformat(stored['dispatch']['lease_expires_at']) > initial_lease
         assert stored['dispatch']['heartbeat_at']
         assert stored['expires_at'] == attempt['expires_at']
         return original(*args, **kwargs)

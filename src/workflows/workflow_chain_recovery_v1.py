@@ -43,7 +43,7 @@ from src.publication.publication_chain_recovery_v1 import (
     check_chain_integrity,
 )
 
-WORKFLOW_RECOVERY_VERSION = 7  # 7: workflow.publication_refusals (#636)
+WORKFLOW_RECOVERY_VERSION = 14  # Deleted test-snapshot fences must survive recovery.
 API_ACCESS_TABLES = tuple(API_ACCESS_COLUMNS)
 _API_ACCESS_ORDER_BY = {
     table: ",".join(columns)
@@ -53,6 +53,8 @@ _API_ACCESS_ORDER_BY = {
 LEGACY_WORKFLOW_RECOVERY_VERSION = 5
 WORKFLOW_TABLES = (
     "accounts",
+    "test_document_deletions",
+    "deleted_test_snapshots",
     "sessions",
     "topics",
     "documents",
@@ -67,6 +69,8 @@ WORKFLOW_TABLES = (
 REFUSALS_ADDED_RECOVERY_VERSION = 6  # last version without workflow.publication_refusals
 
 _WORKFLOW_COLUMNS: dict[str, tuple[str, ...]] = {
+    "test_document_deletions": ("command_id","actor_id","logical_document_id","request_hash","reason","result","recorded_at"),
+    "deleted_test_snapshots": ("snapshot_id","command_id","logical_document_id"),
     "accounts": (
         "account_id", "username", "display_name", "roles", "password_salt",
         "password_hash", "created_at", "retirement",
@@ -99,6 +103,7 @@ _WORKFLOW_COLUMNS: dict[str, tuple[str, ...]] = {
         "authorization_id", "snapshot_id", "object_id", "object_version",
         "canonical_object_hash", "confirmed_object_type", "reviewer_account_id",
         "reviewer_display_name", "decision", "valid", "created_at", "position",
+        "authorization_payload",
     ),
     "audit_records": (
         "audit_id", "audit_type", "title", "created_by", "created_at", "updated_at",
@@ -112,6 +117,8 @@ _WORKFLOW_COLUMNS: dict[str, tuple[str, ...]] = {
 }
 
 _WORKFLOW_ORDER_BY: dict[str, str] = {
+    "test_document_deletions": "command_id",
+    "deleted_test_snapshots": "snapshot_id",
     "accounts": "account_id",
     "sessions": "token_hash",
     "topics": "identity_key",
@@ -126,9 +133,11 @@ _WORKFLOW_ORDER_BY: dict[str, str] = {
 }
 
 _WORKFLOW_JSON_COLUMNS = {
+    "test_document_deletions": {"result"},
     "documents": {"object_diff", "envelope_payload"},
     "document_objects": {"payload"},
     "review_events": {"details", "event_payload"},
+    "publish_authorizations": {"authorization_payload"},
     "audit_records": {"payload"},
     "audit_secrets": {"secret_payload"},
     "publication_refusals": {"reason_codes"},
@@ -140,11 +149,74 @@ _CANONICAL_JSON_COLUMNS = {
 }
 
 
+def _contains_prose_transition(value: Any) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    workflow = value.get('workflow_tables') or {}
+    formation = value.get('formation_recovery') or {}
+    tables = formation.get('tables', {}) if isinstance(formation, Mapping) else {}
+    locations = (
+        (workflow.get('documents') if isinstance(workflow, Mapping) else None, 'envelope_payload'),
+        (tables.get('document_inputs') if isinstance(tables, Mapping) else None, 'metadata'),
+    )
+    for rows, field in locations:
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            payload = row.get(field) if isinstance(row, Mapping) else None
+            if isinstance(payload, Mapping) and payload.get('prose_transitions'):
+                return True
+    return False
+
+
 def _upgrade_workflow_state(state: Mapping[str, Any]) -> dict[str, Any]:
     """Upgrade legacy workflow recovery state without inventing domain decisions."""
     version = int(state.get("workflow_recovery_version") or 0)
+    deletion_tables = ('test_document_deletions','deleted_test_snapshots')
+    if version != WORKFLOW_RECOVERY_VERSION:
+        tables = state.get('workflow_tables') or {}
+        events = tables.get('review_events') if isinstance(tables, Mapping) else None
+        deletion_event = isinstance(events, list) and any(
+            isinstance(row, Mapping) and (row.get('event_type') == 'test_document_deleted'
+                or isinstance(row.get('event_payload'), Mapping) and row['event_payload'].get('event_type') == 'test_document_deleted')
+            for row in events)
+        if isinstance(tables, Mapping) and (any(tables.get(name) for name in deletion_tables) or deletion_event):
+            raise PublicationChainRecoveryError('workflow_test_deletion_reexport_required')
+        state = deepcopy(dict(state))
+        if isinstance(state.get('workflow_tables'), dict):
+            for name in deletion_tables:
+                state['workflow_tables'].setdefault(name, [])
+        if version == 13:
+            state['workflow_recovery_version'] = WORKFLOW_RECOVERY_VERSION
+            return _upgrade_workflow_state(state)
     if version == WORKFLOW_RECOVERY_VERSION:
+        # Current exports always include the complete formation capability.
+        # A missing section must not silently discard annotation ownership.
+        from src.workflows.formation_recovery_v1 import upgrade_legacy, validate
+        if state.get('formation_recovery') is None:
+            raise PublicationChainRecoveryError('workflow_formation_backup_missing_reexport_required')
+        if isinstance(state['formation_recovery'], Mapping) and state['formation_recovery'].get('version') in {5, 6, 7}:
+            state = upgrade_legacy(dict(state))
+        validate(state)
         return deepcopy(dict(state))
+    if _contains_prose_transition(state):
+        raise PublicationChainRecoveryError('workflow_prose_transition_reexport_required')
+    if version == 12:
+        # Version 12 predates the prose retirement capability. Do not let a
+        # relabelled archive hide new policy from an older restore reader.
+        upgraded = deepcopy(dict(state))
+        upgraded['workflow_recovery_version'] = WORKFLOW_RECOVERY_VERSION
+        return _upgrade_workflow_state(upgraded)
+    if version in {10, 11} and state.get('formation_recovery') is None:
+        raise PublicationChainRecoveryError('workflow_formation_backup_missing_reexport_required')
+    if version in {7,8,9,10,11}:
+        from src.workflows.formation_recovery_v1 import upgrade_legacy
+        upgraded = upgrade_legacy(dict(state))
+        upgraded['workflow_recovery_version'] = WORKFLOW_RECOVERY_VERSION
+        _retain_legacy_review_capability(upgraded)
+        from src.workflows.formation_recovery_v1 import validate
+        validate(upgraded)
+        return upgraded
     if version == REFUSALS_ADDED_RECOVERY_VERSION:
         return _add_empty_refusals(deepcopy(dict(state)))
     if version != LEGACY_WORKFLOW_RECOVERY_VERSION:
@@ -197,8 +269,17 @@ def _add_empty_refusals(upgraded: dict[str, Any]) -> dict[str, Any]:
     if "publication_refusals" in tables:
         raise PublicationChainRecoveryError("workflow_backup_refusal_version_conflict")
     tables["publication_refusals"] = []
+    upgraded.setdefault('formation_recovery', None)  # Explicit absent legacy capability.
     upgraded["workflow_recovery_version"] = WORKFLOW_RECOVERY_VERSION
+    _retain_legacy_review_capability(upgraded)
     return upgraded
+
+
+def _retain_legacy_review_capability(state):
+    # Old archives lost this optional exact decision payload. Keep that absence
+    # explicit; never manufacture assessment answers or an evidence decision.
+    for row in state.get('workflow_tables', {}).get('publish_authorizations', []):
+        row.setdefault('authorization_payload', None)
 
 
 def _rows(state: Mapping[str, Any], table: str, *, group: str = "workflow") -> list[dict[str, Any]]:
@@ -230,6 +311,21 @@ def _validate_workflow_shape(state: Mapping[str, Any]) -> None:
         raise PublicationChainRecoveryError("workflow_backup_tables_missing:" + ",".join(missing))
     for table in WORKFLOW_TABLES:
         _rows(state, table)
+    for table in ('test_document_deletions','deleted_test_snapshots'):
+        if any(set(row) != set(_WORKFLOW_COLUMNS[table]) for row in _rows(state,table)):
+            raise PublicationChainRecoveryError('workflow_test_deletion_columns_invalid:'+table)
+        text_columns = set(_WORKFLOW_COLUMNS[table]) - {'result'}
+        for row in _rows(state,table):
+            if any(not isinstance(row[key],str) or not row[key] for key in text_columns):
+                raise PublicationChainRecoveryError('workflow_test_deletion_value_invalid:'+table)
+            if table == 'test_document_deletions':
+                result = row['result']
+                ids = result.get('snapshot_ids') if isinstance(result,dict) else None
+                if (not isinstance(ids,list) or not ids or any(not isinstance(sid,str) or not sid for sid in ids)
+                        or len(ids) != len(set(ids))):
+                    raise PublicationChainRecoveryError('workflow_test_deletion_receipt_invalid')
+    from src.workflows.formation_recovery_v1 import validate
+    validate(state)
     _audit_entries_from_state(state)
 
 
@@ -320,6 +416,25 @@ def check_workflow_integrity(state: Mapping[str, Any]) -> dict[str, Any]:
         return {"ok": False, "errors": [str(exc)]}
 
     accounts = {str(row.get("account_id") or "") for row in _rows(state, "accounts")}
+    deletions = {r['command_id']:r for r in _rows(state,'test_document_deletions')}
+    deleted = _rows(state,'deleted_test_snapshots')
+    present = {r['snapshot_id'] for r in _rows(state,'documents')}
+    source_ids = {r['snapshot_id'] for r in state.get('tables', {}).get('source_snapshots', [])}
+    if len(deletions) != len(_rows(state,'test_document_deletions')) or len({r['snapshot_id'] for r in deleted}) != len(deleted):
+        errors.append('workflow_test_deletion_duplicate')
+    for row in deleted:
+        owner = deletions.get(row['command_id'])
+        if owner is None or row['logical_document_id'] != owner['logical_document_id']:
+            errors.append('workflow_test_deletion_reference_invalid')
+        if row['snapshot_id'] in present or row['snapshot_id'] in source_ids:
+            errors.append('workflow_test_deleted_snapshot_present')
+    for key, row in deletions.items():
+        result = row['result']
+        if (row['actor_id'] not in accounts or not row['logical_document_id'] or not str(row['reason']).strip()
+                or not isinstance(result,dict) or result.get('deleted') is not True
+                or result.get('command_id') != key or result.get('logical_document_id') != row['logical_document_id']
+                or set(result.get('snapshot_ids') or []) != {r['snapshot_id'] for r in deleted if r['command_id']==key}):
+            errors.append('workflow_test_deletion_receipt_invalid')
     if "" in accounts:
         errors.append("workflow_account_id_missing")
     retired = set()
@@ -438,6 +553,10 @@ def check_workflow_integrity(state: Mapping[str, Any]) -> dict[str, Any]:
             errors.append(f"workflow_review_hash_invalid:{row.get('event_id')}")
         if payload.get("previous_event_hash") != previous or row.get("previous_event_hash") != previous:
             errors.append(f"workflow_review_chain_invalid:{row.get('event_id')}")
+        if payload.get('event_type') == 'test_document_deleted':
+            owner = deletions.get((payload.get('details') or {}).get('command_id'))
+            if owner is None or owner['logical_document_id'] != (payload.get('details') or {}).get('logical_document_id'):
+                errors.append('workflow_test_deletion_ledger_reference_missing')
         previous = event_hash
         actor_id = str(row.get("actor_account_id") or "")
         if actor_id and actor_id not in accounts:
@@ -449,6 +568,17 @@ def check_workflow_integrity(state: Mapping[str, Any]) -> dict[str, Any]:
     authorization_positions: set[tuple[str, int]] = set()
     for row in _rows(state, "publish_authorizations"):
         sid = str(row.get("snapshot_id") or "")
+        if 'authorization_payload' not in row:
+            errors.append(f'workflow_authorization_payload_missing:{sid}')
+        elif row['authorization_payload'] is not None:
+            from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
+            try:
+                if (not isinstance(row['authorization_payload'], dict)
+                        or PostgresWorkflowReviewStore._binding_projection(row) !=
+                           PostgresWorkflowReviewStore._binding_projection(row['authorization_payload'])):
+                    errors.append(f'workflow_authorization_payload_invalid:{sid}')
+            except (KeyError, TypeError, ValueError):
+                errors.append(f'workflow_authorization_payload_invalid:{sid}')
         if sid not in snapshots:
             errors.append(f"workflow_authorization_snapshot_missing:{sid}")
         if str(row.get("reviewer_account_id") or "") not in accounts:
@@ -540,6 +670,8 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                     con.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                     snapshot_at = _json_safe(con.execute("SELECT clock_timestamp() AS moment").fetchone()["moment"])
                     self._verify_workflow_schema(con)
+                    from src.workflows.formation_recovery_v1 import export as export_formation
+                    formation = export_formation(con)
                     tables: dict[str, list[dict[str, Any]]] = {}
                     for table in DB_TABLES:
                         rows = con.execute(
@@ -582,12 +714,16 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
             "api_access_tables": access_tables,
             "entra_identities": entra_rows,
         }
+        if formation is not None:
+            state['formation_recovery'] = formation
         report = check_workflow_integrity(state)
         if not report["ok"]:
             raise PublicationChainRecoveryError("workflow_backup_integrity_failed:" + ";".join(report["errors"]))
         return state
 
     def _assert_empty(self, con: Any) -> None:
+        from src.workflows.formation_recovery_v1 import assert_empty
+        assert_empty(con)
         nonempty: list[str] = []
         for table in (
             *DB_TABLES, *(f"workflow.{table}" for table in WORKFLOW_TABLES),
@@ -613,10 +749,14 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
     def restore_state(self, state: Mapping[str, Any]) -> None:
         from src.publication.publication_chain_recovery_v1 import _validate_database_backup_shape, _table_rows
 
+        original_state = state
         state = _upgrade_workflow_state(state)
         _validate_database_backup_shape(state)
         _validate_workflow_shape(state)
-        workflow_report = check_workflow_integrity(state)
+        # The legacy capability check must inspect the original format. An
+        # internal v9->v10 upgrade with no producer records is not a new v10
+        # archive whose entire formation section may be silently discarded.
+        workflow_report = check_workflow_integrity(original_state)
         if not workflow_report["ok"]:
             raise PublicationChainRecoveryError("workflow_restore_integrity_failed:" + ";".join(workflow_report["errors"]))
         self.assert_empty()
@@ -628,6 +768,9 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                 with con.transaction():
                     self._verify_workflow_schema(con)
                     has_entra = bool(con.execute("SELECT to_regclass('workflow.entra_identities') AS name").fetchone()["name"])
+                    if _contains_prose_transition(state):
+                        from src.vorming.prose_transition_v1 import require_storage
+                        require_storage(con)
                     if state.get("entra_identities") and not has_entra:
                         raise PublicationChainRecoveryError("entra_restore_schema_required")
                     if has_entra:
@@ -642,6 +785,9 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                         *DB_TABLES, *(f"workflow.{table}" for table in WORKFLOW_TABLES),
                         *(f"api_access.{table}" for table in API_ACCESS_TABLES),
                     )
+                    from src.workflows.formation_recovery_v1 import available, TABLES, FACT_TABLES
+                    if available(con):
+                        targets += tuple(f'workflow.{table}' for table in TABLES + FACT_TABLES)
                     con.execute("LOCK TABLE " + ",".join(targets) + " IN ACCESS EXCLUSIVE MODE")
                     self._assert_empty(con)
                     trigger = con.execute(
@@ -662,6 +808,9 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                             con, schema="workflow", table="entra_identities", rows=state["entra_identities"],
                             columns=("tenant_id", "object_id", "account_id", "blocked", "evidence"), json_columns={"evidence"},
                         )
+                    for table in ('test_document_deletions','deleted_test_snapshots'):
+                        _insert_rows(con,schema='workflow',table=table,rows=workflow_rows[table],
+                            columns=_WORKFLOW_COLUMNS[table],json_columns=_WORKFLOW_JSON_COLUMNS.get(table,set()))
                     # No Entra handshake/session markers restored: fresh sign-in required.
                     _insert_rows(
                         con, schema="workflow", table="sessions", rows=workflow_rows["sessions"],
@@ -675,9 +824,6 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                     _insert_rows(
                         con, schema="workflow", table="documents", rows=_ordered_documents(state),
                         columns=_WORKFLOW_COLUMNS["documents"], json_columns=_WORKFLOW_JSON_COLUMNS["documents"],
-                    )
-                    con.execute(
-                        "ALTER TABLE workflow.documents ENABLE TRIGGER trg_workflow_documents_lifecycle_identity"
                     )
 
                     for table in (
@@ -714,6 +860,14 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                                 "SELECT setval(pg_get_serial_sequence(%s,%s), %s, true)",
                                 (table, column, int(row["n"])),
                             )
+                    from src.workflows.formation_recovery_v1 import restore
+                    restore(con, state, self.store)
+                    # Validate deferred proof/FK bindings before trigger DDL;
+                    # PostgreSQL refuses ALTER with pending constraint events.
+                    con.execute('SET CONSTRAINTS ALL IMMEDIATE')
+                    con.execute(
+                        "ALTER TABLE workflow.documents ENABLE TRIGGER trg_workflow_documents_lifecycle_identity"
+                    )
         except PublicationChainRecoveryError:
             raise
         except Exception as exc:
@@ -772,6 +926,9 @@ def restore_workflow_chain(archive: Any, *, database: PostgresWorkflowRecoveryAd
     for group in ("workflow_tables", "api_access_tables"):
         if stable_hash(restored[group]) != stable_hash(expected[group]):
             raise PublicationChainRecoveryError(f"{group}_restore_roundtrip_mismatch")
+    if expected.get('formation_recovery') is not None:
+        if stable_hash(restored.get('formation_recovery')) != stable_hash(expected['formation_recovery']):
+            raise PublicationChainRecoveryError('formation_restore_roundtrip_mismatch')
     workflow = check_workflow_integrity(restored)
     canonical = check_chain_integrity(restored, source_store=source_store)
     if not workflow["ok"] or not canonical["ok"]:

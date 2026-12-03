@@ -6,7 +6,7 @@ Chat is not a room.
 """
 from __future__ import annotations
 
-from src.request_diagnostics_v1 import diagnostic_phase
+from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error
 
 import asyncio
 import hashlib
@@ -18,25 +18,18 @@ import uuid
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
-from src.review.four_eyes_v1 import requires_four_eyes
-from src.settings.api_access_v1 import ApiAccessConflict, ApiAccessError, ApiAccessStoreError, PostgresApiAccessStore, VALID_SCOPES
+from src.review.four_eyes_v1 import requires_four_eyes, content_requires_four_eyes
+from src.settings.api_access_v1 import ApiAccessConflict, ApiAccessError, ApiAccessStoreError, PostgresApiAccessStore, DEFAULT_SCOPES, VALID_SCOPES
 from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES, review_path_for_klasse
-from src.vorming.heading_parent_list_v1 import (
-    heading_visible_text,
-    is_heading_object,
-    parent_choice_list,
-    parent_proposal_may_bind,
-    parse_outline_number,
-)
+from src.vorming.heading_parent_list_v1 import heading_visible_text
 from src.object_taxonomy_v1 import (
     CLOSED_OBJECT_TYPES,
-    CLOSED_RECOMMENDATION_STRENGTHS,
-    STRENGTH_STAMP_LABELS,
     recommendation_strength_sentence,
     recommendation_strength_ui_applies,
     review_priority_rank,
@@ -79,7 +72,13 @@ from src.vorming.processing_diagnostics_v1 import (
 from src.vorming.processing_evidence_export_v1 import processing_evidence_zip
 from src.vorming.source_label_hint_v1 import source_label_hint
 from src.review.source_context_review_v1 import projections as source_context_projections, role_of, links_of
-from src.vorming.extract_coverage_v1 import coverage_panel_rows
+from src.review.review_disposition_choices_ui_v1 import (
+    conflict_message as disposition_conflict_message,
+    decision_choices_html,
+    closed_steps_note,
+    follow_up_steps,
+    suitability_choices_html,
+)
 from src.review.review_cockpit_v1 import (
     SUITABILITY_VALUES,
     broncontext_parts,
@@ -102,6 +101,7 @@ from src.operations_console_v1 import (
     ALLOWED_DELETE_NEXT,
     CONSOLE_VERSION,
     PRE_REVIEW_BLOCKED,
+    PROCESSING_NOT_STARTED,
     ConsoleError,
     OperationsConsole,
     REPO_ROOT,
@@ -134,34 +134,27 @@ FILENAME_HINT = (
     "De titel hieronder mag wél spaties bevatten."
 )
 BRAND_DIR = REPO_ROOT / "assets" / "brand"
-CANONICAL_REVIEW_TASKS = frozenset({
+REVIEW_TASKS = frozenset({
     "structure",
     "contextual",
     "batch",
     "second_review",
-    "repair",
-    "history",
     "disposition",
     "inventory",
     "waiting",
-})
-LEGACY_REVIEW_TASK_ALIASES = {
-    "headings": "structure",
-    "individual": "contextual",
-    "together": "batch",
-    "control": "repair",
-    "decisions": "history",
-    "closure": "disposition",
-}
-REVIEW_TASKS = frozenset({
-    *CANONICAL_REVIEW_TASKS,
-    *LEGACY_REVIEW_TASK_ALIASES,
 })
 
 
 def normalize_review_task(value: str) -> str:
     task = str(value or "").strip()
-    return LEGACY_REVIEW_TASK_ALIASES.get(task, task if task in CANONICAL_REVIEW_TASKS else "")
+    return task if task in REVIEW_TASKS else ""
+
+
+def requested_review_task(value: str) -> str:
+    task = value.strip()
+    if task and task not in REVIEW_TASKS:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return task
 
 
 def _passage_formation_status_html(state: OperationsConsole) -> str:
@@ -170,8 +163,8 @@ def _passage_formation_status_html(state: OperationsConsole) -> str:
     if mode in {SEMANTIC_MODE, SEMANTIC_V2_MODE, SEMANTIC_V3_MODE}:
         label = "Semantisch met bronbewijs" if mode in {SEMANTIC_V2_MODE, SEMANTIC_V3_MODE} else "Semantisch"
         detail = (
-            "Nieuwe en opnieuw verwerkte passages worden momenteel brongebonden "
-            "semantisch gevormd. Review blijft verplicht."
+            "Deze modus geldt voor de modelverwerking van bronpassages. "
+            "Richtlijnen worden handmatig geannoteerd. Review blijft verplicht."
         )
     else:
         label = "Configuratiefout"
@@ -231,13 +224,12 @@ BLOCKER_LABELS = {
     "second_named_reviewer_required": "Nog een andere benoemde reviewer moet goedkeuren.",
     "blocked_pending_immutable_locator": "Duurzame opslag ontbreekt; publicatie blijft geblokkeerd.",
     "object_tuple_required": "Nog niet alle vereiste passagebeoordelingen zijn afgerond. Ga naar Review en rond de open beoordelingen af.",
-    "pre_review_processing_incomplete": "Pre-review is nog niet afgerond; verwerk het document eerst opnieuw vanuit Documenten.",
-    "four_eyes_required": "High-risk objecten vereisen four-eyes: een tweede benoemde reviewer op hetzelfde objecttupel. Ontbreekt die, wijs dan bij Reviewdeelname een tweede verplichte beoordelaar toe.",
+    "pre_review_processing_incomplete": "De verwerking is nog niet afgerond. Open de documentkaart in Vorming om de status en de volgende stap te bekijken.",
+    "four_eyes_required": "De gekozen reviewinstellingen vereisen een tweede goedkeuring op dezelfde passageversie.",
     "review_four_eyes_choice_required": "Kies bij twee personen of het vierogenprincipe verplicht is.",
     "review_configuration_four_eyes_needs_two_reviewers": "Het vierogenprincipe kan alleen bij twee aangewezen personen.",
     "decision_tree_needs_all_reviewers_required": "Een beslisboom met twee personen vraagt nu nog het vierogenprincipe. Kies Ja of één beoordelaar.",
     "review_configuration_source_text_unavailable": "De opgeslagen brontekst is niet te laden; daardoor is niet te controleren of alle passages volgens de reviewkeuze zijn beoordeeld. Publiceren is geblokkeerd. Meld dit bij de beheerder.",
-    "review_configuration_uploader_sole_high_risk": "Dit hoog-risico-object vereist een tweede benoemde reviewer. Met de reviewkeuze 'alleen de uploader' is publiceren daarom geblokkeerd.",
     "already_published": "Dit document is al gepubliceerd.",
     "g2_source_store_unavailable": "De bronopslag is niet bereikbaar. Publiceren is daarom geblokkeerd. Probeer later opnieuw; meld het bij de beheerder als dit blijft gebeuren.",
     "g2_source_checksum_mismatch": "Het opgeslagen bronbestand wijkt af van de gecontroleerde versie. Publiceren is geblokkeerd. Laat de beheerder dit onderzoeken.",
@@ -283,10 +275,10 @@ ERROR_COPY = {
     "pre_review_retry_requires_postgres": "Veilige herverwerking vereist de duurzame workflowopslag. Laat de beheerder de configuratie controleren.",
     "pre_review_retry_existing_work": "Dit document bevat al passages of beoordelingen. Deze herstelactie vervangt die niet.",
     "processing_attempt_in_progress": "Er loopt al een verwerkingspoging voor dit document. Bekijk de technische diagnose voor de voortgang.",
-    "processing_attempt_expired": "De vorige verwerkingspoging is onderbroken of verlopen. Start een nieuwe poging vanuit Documenten.",
+    "processing_attempt_expired": "De vorige verwerkingspoging is onderbroken of verlopen. Open de documentkaart in Vorming voor de beschikbare vervolgstap.",
     "processing_attempt_not_active": "Deze verwerkingspoging is niet meer actief. Het resultaat is niet toegepast.",
-    "processing_command_id_invalid": "De verwerkingsopdracht is ongeldig. Open Documenten opnieuw en probeer het nogmaals.",
-    "processing_command_conflict": "Deze opdracht hoort bij een andere verwerkingspoging. Open Documenten opnieuw.",
+    "processing_command_id_invalid": "De verwerkingsopdracht is ongeldig. Open het document opnieuw in Vorming en probeer het nogmaals.",
+    "processing_command_conflict": "Deze opdracht hoort bij een andere verwerkingspoging. Open het document opnieuw in Vorming.",
     "processing_dependency_failed": "De verwerking kon niet worden afgerond door een technische fout. Het bestaande werk is behouden.",
     "pre_review_llm_connection_timeout": "De verbinding met de modeldienst kwam niet binnen de ingestelde tijd tot stand. Het document is bewaard.",
     "pre_review_llm_connection_failed": "De verbinding met de modeldienst is mislukt. Het document is bewaard.",
@@ -298,6 +290,7 @@ ERROR_COPY = {
     "processing_retry_cooldown": "Een nieuwe poging is nog niet mogelijk vóór de vermelde herprobeertijd. Externe annulering van het eerdere verzoek is onbekend.",
     "processing_attempt_limit_reached": "Het ingestelde maximumaantal pogingen is bereikt. Laat de beheerder de oorzaak onderzoeken.",
     "processing_structural_limit": "Deze opdracht overschrijdt een invoer- of uitvoergrens. Herhalen zonder de oorzaak te wijzigen is geen herstel.",
+    "processing_prose_transition_required": "Deze AI-verwerking is expliciet gestopt. Bronwerk en bewijs zijn bewaard. Open de richtlijn in Vorming om de bron te annoteren.",
     "processing_timeout": "De verwerking is niet op tijd afgerond. Het bestaande werk is behouden; start zo nodig een nieuwe poging.",
     "pre_review_no_reviewable_candidates": "De voorcontrole heeft geen passages vrijgegeven die de toelatingscontroles doorstaan. Bekijk de technische diagnose.",
     "source_formation_incomplete": "Geldige voorstellen zijn bewaard. Er staat nog onopgelost vormingswerk open; publicatie is geblokkeerd.",
@@ -338,6 +331,7 @@ ERROR_COPY = {
     "outcome_relation_unconfirmed": "Koppel deze uitkomst eerst aan de bijbehorende voorwaarde met de relatie ‘geldt indien’.",
     "outcome_strength_required": "Kies DOEN, OVERWEEG of NIET DOEN voor een handelingsuitkomst.",
     "empty_boom_freeze": "De beslisboomexport bevat geen stappen en uitkomsten. Controleer de export of vraag een nieuwe aan.",
+    "structured_repair_required": "Voor deze correctie is een nieuwe versie van het kennisobject nodig.",
     "invalid_boom_freeze": "Metis herkent dit bestand niet als beslisboomexport. Controleer of je het juiste bestand hebt gekozen.",
     "condition_fused_into_outcome": "Leg de voorwaarde ook vast met de relatie ‘geldt indien’, zodat duidelijk is wanneer deze uitkomst geldt.",
     "official_file_or_url_required": "Kies een HTML-, PDF- of boom-freezebestand, of een URL.",
@@ -350,7 +344,7 @@ ERROR_COPY = {
     "researcher_role_required": "Je account heeft geen rechten om documenten in te leveren. Vraag de beheerder om de juiste rol.",
     "live_url_html_not_allowed": "Een live HTML-URL kan niet worden ingeleverd. Lever een HTML-bestand of een PDF-URL in.",
     "unknown_object_type": "Het gekozen passagetype is niet beschikbaar. Kies een type uit de keuzelijst.",
-    "blocked_candidate_not_reviewable": "Deze passage voldoet nog niet aan de voorwaarden voor beoordeling. Bekijk de reden bij de passage en kies revisie of afwijzen.",
+    "blocked_candidate_not_reviewable": "Deze passage voldoet nog niet aan de voorwaarden voor beoordeling. Bekijk de reden bij de passage en controleer de bron.",
     "object_type_not_confirmed": "Bevestig eerst het passagetype met een keuze uit de keuzelijst.",
     "unknown_role": "Alleen researcher, reviewer of publisher zijn toegestaan.",
     "forbidden_reviewer_identity": "Deze identiteit kan niet als beoordelaar worden gebruikt. Kies een persoonlijk account van de beoordelaar.",
@@ -361,11 +355,11 @@ ERROR_COPY = {
     "knowledge_relation_choice_not_available": "De gekozen koppeling is niet meer beschikbaar. Open de beoordeling opnieuw en controleer de huidige koppelingen.",
     "knowledge_relation_source_version_stale": "Het bronobject is gewijzigd. Open de review opnieuw.",
     "knowledge_relation_endpoint_type_invalid": "De koppeling past niet bij de typen van de twee passages. Controleer de passagetypen en kies daarna een passende relatie.",
-    "second_review_not_required": "Voor deze passage is geen tweede beoordeling nodig. Ga terug naar Mijn werk voor je open beoordelingen.",
-    "second_review_not_available": "Deze tweede beoordeling is niet meer actueel. Open Mijn werk opnieuw voor de huidige taken.",
+    "second_review_not_required": "Voor deze passage is geen tweede beoordeling nodig. Bekijk je open beoordelingen op het Review-werkbord.",
+    "second_review_not_available": "Deze tweede beoordeling is niet meer actueel. Open het Review-werkbord voor je huidige taken.",
     "first_review_required": "De eerste beoordeling is nog niet afgerond. Laat die afronden voordat je de tweede beoordeling uitvoert.",
     "independent_second_reviewer_required": "De tweede beoordeling moet door iemand anders dan de eerste beoordelaar worden uitgevoerd. Vraag een andere beoordelaar deze taak op te pakken.",
-    "second_review_command_required": "Open deze passage via de taak voor tweede beoordeling in Mijn werk.",
+    "second_review_command_required": "Open deze passage via de taak voor tweede beoordeling op het Review-werkbord.",
     "open_original_required": "Open eerst de bronpassage. Type bevestigen zonder het origineel is niet toegestaan.",
     "source_locator_missing": "De verwijzing naar de oorspronkelijke passage ontbreekt. Laat de beoordeling open en vraag de beheerder om de bronverwijzing te controleren.",
     "freeze_bytes_missing": "Het oorspronkelijke bronbestand is niet beschikbaar. Laat de beoordeling open en meld dit bij de beheerder.",
@@ -373,6 +367,7 @@ ERROR_COPY = {
     "unsupported_locator": "Metis kan deze bronverwijzing niet openen. Laat de beoordeling open en meld dit bij de beheerder.",
     "invalid_review_decision": "Kies een eindoordeel: goedkeuren, goedkeuren na correctie, afwijzen of later beoordelen.",
     "suitability_required": "Kies of de passage geschikt is.",
+    "review_disposition_conflict": "Je keuze bij ‘Is deze passage op zichzelf bruikbaar?’ past niet bij je besluit. Je beoordeling is niet opgeslagen. Ga terug naar de passage en kies een besluit dat past.",
     "review_comment_required": "Geef een toelichting bij goedkeuren na correctie of afwijzen.",
     "source_date_required": "Vul de publicatiedatum uit het colofon in.",
     "invalid_source_date": "Gebruik een geldige kalenderdatum.",
@@ -399,7 +394,9 @@ ERROR_COPY = {
     "unknown_recommendation_strength": "Kies DOEN, OVERWEEG of NIET DOEN.",
     "recommendation_direction_required": "Kies of de aanbeveling iets aanraadt of afraadt.",
     "recommendation_strength_confirmation_required": "Kies sterk, zwak of niet vermeld in de bron.",
+    "recommendation_direction_source_conflict": "De gekozen richting spreekt het expliciete bronlabel tegen.",
     "recommendation_direction_evidence_missing": "Metis vindt geen bronbewijs voor de gekozen richting. Controleer de oorspronkelijke passage. Laat de beoordeling open als de bron onvoldoende duidelijk is.",
+    "recommendation_strength_label_binding_mismatch": "Het sterktelabel past niet bij deze versie. Controleer de bron in Vorming.",
     "recommendation_strength_evidence_required": "Metis herkent in de bron geen expliciete aanduiding die je keuze Sterk of Zwak ondersteunt. Controleer de oorspronkelijke passage en de context. Vermeldt de bron geen sterkte? Kies Niet vermeld in de bron. Staat de sterkte er wel expliciet? Laat de beoordeling open en meld dit bij de beheerder.",
     "recommendation_strength_not_stated_conflict": "De bron bevat wel een expliciete sterkteaanduiding; kies sterk of zwak, of laat de beoordeling open als de herkende bronverwijzing niet klopt.",
     "recommendation_semantics_confirmation_invalid": "De richting en sterkte konden niet samen worden bevestigd. Controleer beide keuzes aan de hand van de oorspronkelijke passage.",
@@ -426,7 +423,7 @@ ERROR_COPY = {
     "knowledge_class_change_requires_successor": "Omzetten tussen een beslisboom en een ander documenttype maakt nieuwe kennisobjecten. Maak daarvoor via Review → Nieuwe werkrevisie een opvolgende werkrevisie met het nieuwe documenttype; dit document blijft ongewijzigd.",
     "decision_graph_class_change_requires_successor": "Omzetten tussen een beslisboom en een ander documenttype maakt nieuwe kennisobjecten. Maak daarvoor via Review → Nieuwe werkrevisie een opvolgende werkrevisie met het nieuwe documenttype; dit document blijft ongewijzigd.",
     "class_change_confirmation_required": "Bevestig eerst de consequentie van Klasse wijzigen.",
-    "source_discrepancy_requires_correction_or_rejection": "Je hebt een discrepantie met de originele tekst gemeld. Kies daarom correctie specificeren of afwijzen; ongewijzigd goedkeuren of later beoordelen kan niet.",
+    "source_discrepancy_requires_correction_or_rejection": "Je hebt een afwijking van de oorspronkelijke bron gemeld. Daardoor kun je deze versie niet goedkeuren of uitstellen.",
     "source_discrepancy_invalid": "Kies een discrepantie uit de lijst.",
     "source_discrepancy_not_applicable": "Een discrepantie meld je bij een kennisobject, niet bij een kop of brontekst zonder kennisobject.",
     "published_class_change_blocked": "Van een gepubliceerd document kun je het documenttype niet wijzigen. Lever een nieuwe versie in.",
@@ -513,9 +510,20 @@ def _brand_stylesheet_url(name: str) -> str:
     return url
 
 
+_CONSOLE_NAV_END = "<!-- end of Metis console navigation -->"
+
+
 def _page(body: str, *, title: str | None = None, light: bool = False,
-          stylesheets: tuple[str, ...] = ()) -> str:
+          stylesheets: tuple[str, ...] = (), main_id: str | None = None) -> str:
     from src.console_release_v1 import console_release
+    # Existing route renderers compose the shared navigation before their body.
+    # Its explicit boundary keeps navigation and persistent controls out of main.
+    navigation, boundary, content = body.partition(_CONSOLE_NAV_END)
+    if not boundary:
+        navigation, content = "", body
+    if main_id is None:
+        main_id = "hoofdinhoud"
+        content = f'<main id="{main_id}" tabindex="-1">{content}</main>'
     release = console_release()
     page_title = title or "V&amp;VN Data Services — Interne operations console"
     stylesheet_url = _brand_stylesheet_url("console.css")
@@ -532,7 +540,7 @@ def _page(body: str, *, title: str | None = None, light: bool = False,
 <script>
 try {{
   const saved = location.pathname === '/login' || {'true' if light else 'false'} ? 'light' : localStorage.getItem('metis-theme');
-  document.documentElement.dataset.theme = saved === 'light' || saved === 'dark'
+  document.documentElement.dataset.theme = ['light', 'dark', 'glass'].includes(saved)
     ? saved : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 }} catch (_) {{ document.documentElement.dataset.theme = 'light'; }}
 </script>
@@ -541,7 +549,8 @@ try {{
 <body>
 <div class="shell">
 <div class="canvas">
-{body}
+<a class="console-skip-link" href="#{_esc(main_id)}">Naar hoofdinhoud</a>
+{navigation}{content}
 <footer class="console-release" aria-label="Metis-versie">
   <span data-product-version>{_esc(release['label'])}</span>
   <a class="quiet release-notes-link" href="/wat-is-nieuw">Wat is nieuw?</a>
@@ -648,19 +657,27 @@ if (sessionWarning) {{
   }}, 1000);
 }}
 
-document.querySelectorAll('[data-theme-toggle]').forEach((button) => {{
-  const sync = () => {{
-    const dark = document.documentElement.dataset.theme === 'dark';
-    button.title = dark ? 'Lichte modus' : 'Donkere modus';
-    button.setAttribute('aria-pressed', String(dark));
-  }};
-  button.addEventListener('click', () => {{
-    const dark = document.documentElement.dataset.theme === 'dark';
-    document.documentElement.dataset.theme = dark ? 'light' : 'dark';
-    try {{ localStorage.setItem('metis-theme', document.documentElement.dataset.theme); }} catch (_) {{}}
-    sync();
+const consoleMenu = document.querySelector('[data-console-menu]');
+if (consoleMenu) {{
+  consoleMenu.hidden = false;
+  consoleMenu.addEventListener('click', () => {{
+    consoleMenu.setAttribute('aria-expanded', String(consoleMenu.getAttribute('aria-expanded') !== 'true'));
   }});
-  sync();
+  consoleMenu.closest('header').addEventListener('keydown', (event) => {{
+    if (event.key !== 'Escape' || event.defaultPrevented ||
+        consoleMenu.getAttribute('aria-expanded') !== 'true' || !consoleMenu.getClientRects().length) return;
+    event.preventDefault();
+    consoleMenu.setAttribute('aria-expanded', 'false');
+    consoleMenu.focus();
+  }});
+}}
+document.querySelectorAll('[data-theme-picker]').forEach((picker) => {{
+  picker.value = document.documentElement.dataset.theme;
+  picker.hidden = false;
+  picker.addEventListener('change', () => {{
+    document.documentElement.dataset.theme = picker.value;
+    try {{ localStorage.setItem('metis-theme', picker.value); }} catch (_) {{}}
+  }});
 }});
 document.querySelectorAll('[data-select-review-batch]').forEach((button) => {{
   button.addEventListener('click', () => {{
@@ -697,6 +714,42 @@ document.querySelectorAll('[data-review-form]').forEach((form) => {{
     const hit = Array.from(nodes || []).find((node) => node.checked);
     return hit ? hit.value : '';
   }};
+  const fitting = Array.from(form.querySelectorAll('[data-allowed-for] [name="eindoordeel"]'));
+  const lockedByServer = new Set(fitting.filter((node) => node.disabled));
+  // data-allowed-for is written from the kernel's disposition rule.
+  const fitDecisions = () => {{
+    const chosen = selected(suitability);
+    let cleared = false;
+    fitting.forEach((node) => {{
+      const fits = !chosen || node.closest('[data-allowed-for]').dataset.allowedFor.split(' ').includes(chosen);
+      node.disabled = lockedByServer.has(node) || !fits;
+      if (!fits && node.checked) {{
+        node.checked = false;
+        cleared = true;
+      }}
+    }});
+    if (cleared && decision) decision.value = '';
+    return cleared;
+  }};
+  // data-steps-for comes from the same rule: steps a suitability closes are hidden and not sent.
+  const stepGroups = Array.from(form.querySelectorAll('[data-steps-for]'));
+  const closedNote = form.querySelector('[data-steps-closed]');
+  const stepFields = (group) => Array.from(group.querySelectorAll('input, select, textarea'));
+  const lockedSteps = new Set(stepGroups.flatMap((group) => stepFields(group).filter((node) => node.disabled)));
+  const fitSteps = (restore) => {{
+    const chosen = selected(suitability);
+    let approvalClosed = false;
+    stepGroups.forEach((group) => {{
+      const open = !chosen || group.dataset.stepsFor.split(' ').includes(chosen);
+      group.hidden = !open;
+      if (!open && group.dataset.steps === 'approval') approvalClosed = true;
+      stepFields(group).forEach((node) => {{
+        if (!open) node.disabled = true;
+        else if (restore) node.disabled = lockedSteps.has(node);
+      }});
+    }});
+    if (closedNote) closedNote.hidden = !approvalClosed;
+  }};
   const liveType = () => {{
     const action = selected(typeAction);
     if (action === 'dit_klopt' && proposed && proposed.value) return proposed.value;
@@ -728,6 +781,8 @@ document.querySelectorAll('[data-review-form]').forEach((form) => {{
     }});
   }};
   const update = () => {{
+    fitSteps(true);
+    const cleared = fitDecisions();
     const value = selected(eindoordeel) || (decision ? decision.value : '');
     if (decision && selected(eindoordeel)) {{
       if (value === 'goedkeuren') decision.value = 'approve';
@@ -752,10 +807,11 @@ document.querySelectorAll('[data-review-form]').forEach((form) => {{
     const hasRelationReview = !needsRelationReview || Boolean(relationAck && relationAck.checked);
     if (submit) {{
       submit.disabled = !value || !hasType || !hasComment || !hasSuitability || !hasRecommendationSemantics || !hasRelationReview;
-      submit.textContent = mapped === 'revise' ? 'Correctie specificeren' : 'Review opslaan en volgende';
+      submit.textContent = 'Review opslaan en volgende';
     }}
     if (hint) {{
-      if (!value) hint.textContent = 'Kies een eindoordeel.';
+      if (cleared) hint.textContent = 'Je besluit past niet bij deze keuze en is leeggemaakt. Kies een besluit dat past.';
+      else if (!value) hint.textContent = 'Kies een eindoordeel.';
       else if (!hasSuitability) hint.textContent = 'Kies of de passage geschikt is.';
       else if (needsType && !liveType()) hint.textContent = 'Bevestig eerst het type.';
       else if (needsRecommendationSemantics && !hasRecommendationSemantics) hint.textContent = 'Bevestig richting en sterkte van de aanbeveling.';
@@ -763,6 +819,7 @@ document.querySelectorAll('[data-review-form]').forEach((form) => {{
       else hint.textContent = '';
     }}
     updateStamp();
+    fitSteps(false);
   }};
   eindoordeel.forEach((node) => node.addEventListener('change', update));
   typeAction.forEach((node) => node.addEventListener('change', update));
@@ -795,16 +852,137 @@ def _session_warning() -> str:
 </div>'''
 
 
-def _nav(account: dict[str, Any] | None, current: str = "") -> str:
+_MY_WORK_UNAVAILABLE = "Tijdelijk niet beschikbaar"
+
+
+def _home_metric(label, href, key, value, *, hidden=False):
+    visibility = ' hidden' if hidden else ''
+    return f"""
+    <a class="my-work-document-card" href="{href}" data-my-work-metric="{key}"{visibility}>
+      <span>{label}</span>
+      <span data-my-work-count role="status">{_MY_WORK_UNAVAILABLE if value is None else value}</span>
+    </a>
+    """
+
+
+def _home_actions(formation, review, publication, *, incomplete):
+    rows = []
+    for workplace, actions in (("Vorming", formation), ("Review", review), ("Publicatie", publication)):
+        for action in actions:
+            rows.append(
+                '<li class="my-work-action">'
+                f'<span class="my-work-workplace">{workplace}</span>'
+                f'<span>{_esc(action["title"])} <span class="muted">· {_esc(action["version"])}</span></span>'
+                f'<a href="{_esc(action["href"])}">{_esc(action["label"])}'
+                f'<span class="sr-only"> — {_esc(action["title"])}</span></a></li>'
+            )
+    if not rows and not incomplete:
+        return ""
+    notice = '<p class="muted">Een deel van je acties is tijdelijk niet beschikbaar.</p>' if incomplete else ""
+    tasks = '<ul class="my-work-action-list">' + "".join(rows) + '</ul>' if rows else ""
+    return '<section class="my-work-attention" aria-labelledby="my-work-attention">' + (
+        '<h2 id="my-work-attention">Vraagt jouw aandacht</h2>' + notice + tasks + '</section>'
+    )
+
+
+_MY_WORK_REFRESH = """
+<script>
+(() => {
+  const panel = document.querySelector('.my-work');
+  const documents = panel.querySelector('[data-my-work-metric="documents"] [data-my-work-count]');
+  const published = panel.querySelector('[data-my-work-metric="published"] [data-my-work-count]');
+  const review = panel.querySelector('[data-my-work-metric="review"]');
+  const reviewCount = review.querySelector('[data-my-work-count]');
+  const actions = panel.querySelector('[data-my-work-actions]');
+  const signedOut = panel.querySelector('[data-my-work-signed-out]');
+  let inFlight = false;
+  let expired = false;
+
+  const show = (node, value) => {
+    if (node.textContent !== value) node.textContent = value;
+  };
+  const display = (value) => Number.isSafeInteger(value) ? String(value) : 'Tijdelijk niet beschikbaar';
+  const updateActions = (html) => {
+    if (actions.innerHTML === html) return;
+    const link = actions.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+    actions.innerHTML = html;
+    if (link) {
+      const replacement = Array.from(actions.querySelectorAll('a')).find(node => node.getAttribute('href') === link);
+      (replacement || panel.querySelector('[data-my-work-metric="documents"]')).focus();
+    }
+  };
+  const clear = () => {
+    show(documents, '');
+    show(published, '');
+    show(reviewCount, '');
+    updateActions('');
+  };
+  const unavailable = () => {
+    show(documents, display(null));
+    show(published, display(null));
+    show(reviewCount, display(null));
+    updateActions('<p class="muted">Je acties zijn tijdelijk niet beschikbaar.</p>');
+  };
+
+  const refresh = async () => {
+    if (expired || inFlight || document.visibilityState !== 'visible') return;
+    inFlight = true;
+    try {
+      const response = await fetch('/mijn-werk/status', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(10000),
+      });
+      if (response.status === 401 || response.status === 403) {
+        expired = true;
+        clear();
+        review.hidden = true;
+        signedOut.hidden = false;
+        return;
+      }
+      if (!response.ok && response.status !== 503) {
+        unavailable();
+        return;
+      }
+      const payload = await response.json();
+      if (typeof payload.actions_html !== 'string') {
+        unavailable();
+        return;
+      }
+      show(documents, display(payload.documents));
+      show(published, display(payload.published));
+      show(reviewCount, display(payload.review));
+      review.hidden = !payload.review_visible;
+      updateActions(payload.actions_html);
+    } catch (_) {
+      unavailable();
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  window.setInterval(refresh, 15000);
+  document.addEventListener('visibilitychange', refresh);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+      clear();
+      refresh();
+    }
+  });
+})();
+</script>
+"""
+
+
+def _nav(account: dict[str, Any] | None, current: str = "", *, include_care: bool = True) -> str:
     who = (
-        f'<span class="who-name">{_esc(account.get("display_name"))}</span>'
+        f'<span class="who-name">{_esc(account.get("display_name") or account.get("username"))}</span>'
         f'<span class="who-roles"><span class="sr-only">rollen: </span>'
         f'{" · ".join(_esc(r) for r in account.get("roles") or [])}</span>'
         if account
         else "niet aangemeld"
     )
     rooms = [
-        ("home", "/", "Mijn werk"),
         ("ingest", "/ingest", "Inleveren"),
         ("selection", "/source-selection", "Vorming"),
         ("review", "/review", "Review"),
@@ -813,29 +991,41 @@ def _nav(account: dict[str, Any] | None, current: str = "") -> str:
         ("settings", "/settings", "Instellingen"),
     ]
     links = []
+    active_room = ""
+    current_key = "settings" if current in {"settings", "accounts", "llm-settings", "about", "audit"} else current
     for key, href, label in rooms:
-        current_key = "settings" if current in {"settings", "accounts", "llm-settings", "about", "audit"} else current
         current_attr = ' aria-current="page"' if current_key == key else ""
+        if current_attr:
+            active_room = f'<span class="console-menu-room">{label}</span>'
         links.append(f'<a href="{href}"{current_attr}>{label}</a>')
     links.append('<form method="post" action="/logout"><button class="quiet" type="submit">Uitloggen</button></form>')
+    home_current = ' aria-current="page"' if current_key == "home" else ""
+    if home_current:
+        active_room = '<span class="console-menu-room">Mijn werk</span>'
     return f"""
     <header class="topbar">
-      <a class="brand metis-brand" href="/" aria-label="Metis — V&amp;VN Data Services">
+      <a class="brand metis-brand" href="/"{home_current} aria-label="Metis — V&amp;VN Data Services">
         <span class="metis-mark-frame">{_metis_mark()}</span>
         <span class="brand-copy">
           <strong>Metis</strong>
           <span>V&amp;VN Data Services</span>
         </span>
       </a>
-      <nav class="rooms">{"".join(links)}</nav>
-      <button class="theme-toggle" type="button" data-theme-toggle aria-label="Wissel tussen lichte en donkere modus" title="Donkere modus">
-        <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
-        <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-      </button>
-      <div class="who">{who}</div>
+      <button class="console-menu-toggle" type="button" data-console-menu hidden
+              aria-expanded="false" aria-controls="console-menu-panel">Menu{active_room}</button>
+      <div class="console-menu-panel" id="console-menu-panel">
+        <nav class="rooms">{"".join(links)}</nav>
+        <select class="theme-picker" data-theme-picker aria-label="Weergave" hidden>
+          <option value="light">Licht</option>
+          <option value="dark">Donker</option>
+          <option value="glass">Matglas</option>
+        </select>
+        <div class="who">{who}</div>
+      </div>
     </header>
     {_session_warning() if account else ""}
-    {_care_companion(current) if account else ""}
+    {_care_companion(current) if account and include_care else ""}
+    {_CONSOLE_NAV_END}
     """
 
 
@@ -941,7 +1131,6 @@ def _review_validation_script() -> str:
         const enable = () => { button.disabled = false; };
         form.addEventListener('input', enable); form.addEventListener('change', enable);
         form.addEventListener('submit', (event) => {
-          // Source continuation is a separate existing command, not a review decision.
           if (event.submitter && event.submitter.hasAttribute('formaction')) return;
           const missing = errors();
           if (missing.length) { event.preventDefault(); showErrors(missing); }
@@ -950,22 +1139,6 @@ def _review_validation_script() -> str:
       });
     });
     </script>"""
-
-
-def _home_tile(
-    *,
-    href: str,
-    title: str,
-    description: str,
-    action: str,
-) -> str:
-    return f"""
-    <a class="home-tile" href="{href}">
-      <span class="home-tile-title">{title}</span>
-      <span class="home-tile-description">{description}</span>
-      <span class="home-action" aria-hidden="true">{action}</span>
-    </a>
-    """
 
 
 def _class_options(selected: str = "richtlijn") -> str:
@@ -983,19 +1156,6 @@ def _document_options(rows: list[dict[str, Any]], selected: str = "") -> str:
         options.append(
             f'<option value="{_esc(snap)}"{" selected" if snap == selected else ""}>{_esc(label)}</option>'
         )
-    return "".join(options)
-
-
-def _type_options(confirmed: str, *, review_path: str = "richtlijn", proposed: str = "") -> str:
-    shown = confirmed or proposed
-    placeholder_selected = " selected" if not shown else ""
-    options = [
-        f'<option value="" disabled{placeholder_selected}>nog niet bevestigd</option>'
-    ]
-    names = CLOSED_BOOM_TYPES if review_path == "boom" else CLOSED_OBJECT_TYPES
-    for name in names:
-        selected = " selected" if name == shown else ""
-        options.append(f'<option value="{name}"{selected}>{_esc(_object_type_label(name))}</option>')
     return "".join(options)
 
 
@@ -1235,30 +1395,6 @@ def _review_location(
     return f"/review?document={snap}&object={quote(str(known), safe='')}{task_query}"
 
 
-def _coverage_panel(objects: list[dict[str, Any]]) -> str:
-    rows = coverage_panel_rows(objects)
-    if not rows:
-        return ""
-    items = []
-    for row in rows:
-        parts = [
-            f"{_esc(label)} {count}"
-            for label, count in (row.get("labels") or {}).items()
-            if count
-        ]
-        detail = ", ".join(parts) if parts else "geen passages"
-        items.append(
-            f"<li><b>{_esc(row['section'])}</b> — {detail}</li>"
-        )
-    return f"""
-      <details class="review-coverage" aria-label="Controleoverzicht per kop">
-        <summary>Controleoverzicht per kop <span class="info-tip" tabindex="0" aria-label="Dit overzicht laat zien wat al is afgehandeld en wat nog aandacht vraagt.">ⓘ<span class="info-tip-text">Dit overzicht laat zien wat al is afgehandeld en wat nog aandacht vraagt.</span></span></summary>
-        <p class="lead">Dit overzicht is bedoeld om de voortgang te controleren. Je hoeft hier geen extra stap uit te voeren.</p>
-        <ul>{"".join(items)}</ul>
-      </details>
-    """
-
-
 def _document_list_page(rows: list[dict[str, Any]], *, q: str, page: int, path: str,
                         quiet_single_page: bool = False) -> tuple[list[dict[str, Any]], str]:
     """Bound rendered document lists; search the complete authorized collection."""
@@ -1278,7 +1414,7 @@ def _document_list_page(rows: list[dict[str, Any]], *, q: str, page: int, path: 
       <label>Zoek documenten<input type="search" name="q" value="{_esc(query)}" placeholder="Titel of onderwerp"></label>
       <button class="btn-secondary" type="submit">Zoeken</button>
     </form><nav class="document-pagination" aria-label="Documentpagina’s">
-      <span>{len(matches)} documenten{"" if quiet_single_page and pages == 1 else f" · pagina {page} van {pages}"}</span> {" · ".join(links)}</nav>'''
+      <span>{len(matches)} {"document" if len(matches) == 1 else "documenten"}{"" if quiet_single_page and pages == 1 else f" · pagina {page} van {pages}"}</span> {" · ".join(links)}</nav>'''
     return matches[(page - 1) * size:page * size], controls
 
 
@@ -1295,16 +1431,20 @@ def _document_summary(row: dict[str, Any]) -> str:
             f'{_esc(row.get("class"))} · status <b>{_esc(_status_label(status))}</b></span>')
 
 
-def _document_row_summary(row: dict[str, Any], *, blocked: bool) -> str:
+def _document_row_summary(row: dict[str, Any], *, blocked: bool, not_started: bool = False) -> str:
     """Documenten row: title and version on the left, the status as a label on the right."""
-    tone = "warn" if blocked else "neutral"
+    tone = "warn" if blocked and not not_started else "neutral"
+    label = "nog niet gestart" if not_started else _status_label(_document_status(row))
     return (f'<span class="document-row-text"><span class="doc-title">{_esc(row["title"])}</span>'
             f'<span class="meta">Versie {_esc(row["version"])} · {_esc(row.get("class"))}</span></span>'
             f'<span class="document-status" data-tone="{tone}">'
-            f'<span class="visually-hidden">Status: </span>{_esc(_status_label(_document_status(row)))}</span>')
+            f'<span class="visually-hidden">Status: </span>{_esc(label)}</span>')
 
 
 def _document_card_heading(row: dict[str, Any]) -> str:
+    # A caller that prints the state on its own line directly below omits it here.
+    status = "" if row.get("status_shown_below") else (
+        f'<span>status <b>{_esc(_status_label(row.get("status") or row.get("state") or ""))}</b></span>')
     return f"""
       <header>
         <p class="doc-title">{_esc(row["title"])}</p>
@@ -1313,7 +1453,7 @@ def _document_card_heading(row: dict[str, Any]) -> str:
         <span>versie <b>{_esc(row["version"])}</b></span>
         <span>onderwerp <b>{_esc(row["family"])}</b></span>
         <span>klasse <b>{_esc(row["class"])}</b></span>
-        <span>status <b>{_esc(_status_label(row.get("status") or row.get("state") or ""))}</b></span>
+        {status}
       </p>
     """
 
@@ -1343,6 +1483,10 @@ def _unpublished_delete_control(
     snap = str(row.get("snapshot_id") or "")
     if not snap:
         return ""
+    from src.documents.test_document_deletion_ui_v1 import control as test_delete_control
+    test_control = test_delete_control(account, snap, _esc)
+    if test_control:
+        return test_control
     if "uploader_account_id" not in row:
         try:
             row = {**row, "uploader_account_id": console._envelope(snap).get("uploader_account_id")}
@@ -1381,16 +1525,6 @@ def _unpublished_delete_control(
       </form>
       </details>
     """
-
-
-def _strength_options(selected: str | None) -> str:
-    options = ['<option value="">Nog niet vastgelegd</option>']
-    for name in CLOSED_RECOMMENDATION_STRENGTHS:
-        mark = " selected" if name == selected else ""
-        options.append(
-            f'<option value="{name}"{mark}>{_esc(STRENGTH_STAMP_LABELS[name])}</option>'
-        )
-    return "".join(options)
 
 
 def _stamp_block(obj: dict[str, Any], *, hidden: bool = False) -> str:
@@ -1482,52 +1616,6 @@ def _recommendation_semantics_block(
     """
 
 
-def _heading_chooser(
-    obj: dict[str, Any],
-    objects: list[dict[str, Any]],
-    snapshot_id: str,
-    selected_parent: str = "",
-) -> str:
-    choice = parent_choice_list(objects)
-    choice_items = []
-    for row in choice:
-        text = heading_visible_text(row)
-        outline = parse_outline_number(text)
-        loc = (row.get("provenance") or {}).get("source_locator") or row.get("source_locator") or {}
-        page = loc.get("page") or loc.get("locator_value")
-        object_id = str(row.get("object_id") or "")
-        attrs = f' data-object-id="{_esc(object_id)}"' * bool(object_id)
-        if outline:
-            attrs = f' data-outline="{".".join(str(part) for part in outline)}"' + attrs
-        locator = f' <span class="muted">({_esc(page)})</span>' * bool(page)
-        blocked = (
-            is_heading_object(obj)
-            and is_heading_object(row)
-            and not parent_proposal_may_bind(obj, row, objects)
-        )
-        may_select = bool(object_id) and object_id != obj.get("object_id") and not blocked
-        radio = (
-            f'<label class="heading-select"><input type="radio" name="parent_choice" '
-            f'value="{_esc(object_id)}"{_checked(selected_parent, object_id)}> Kies</label>'
-        ) * may_select
-        choice_items.append(
-            f'<li data-heading-role="body"{attrs}>'
-            f'<span>{_esc(text)}</span>'
-            f"{locator}{radio}</li>"
-        )
-    return f"""
-                    <div data-heading-chooser hidden>
-                      <p>Koppen in de hoofdtekst</p>
-                      <label>Zoek een kop
-                        <input type="search" data-heading-search autocomplete="off">
-                      </label>
-                      <div data-parent-choice-list>
-                        <ol class="parent-choice-rows">{"".join(choice_items)}</ol>
-                      </div>
-                    </div>
-    """
-
-
 def _semantic_selection_markup(source_text: str, selection_text: str) -> tuple[str, bool]:
     tokens = (selection_text or "").split()
     if not source_text or not tokens:
@@ -1552,7 +1640,8 @@ def _source_bound_fields_html(obj: dict[str, Any]) -> str:
     record = (obj.get("metadata") or {}).get(KEY)
     if record is None:
         return ""
-    if record.get("version") == "source-bound-fields-v3":
+    from src.vorming.human_annotation_contract_v1 import FIELDS_VERSION
+    if record.get("version") in {"source-bound-fields-v3", FIELDS_VERSION}:
         from src.vorming.source_bound_fields_v3 import FIELDS
     labels = {
         "actor_span": "Uitvoerder", "target_group_span": "Doelgroep", "scope_span": "Toepassingsbereik",
@@ -1666,7 +1755,7 @@ def _source_discrepancy_block(obj: dict[str, Any], draft: dict[str, Any], *, rev
     )
     return (
         '<section class="review-step source-discrepancy" data-review-step="discrepancy">'
-        "<h4>Rapporteer een discrepantie (optioneel)</h4>"
+        "<h4>Als iets ontbreekt of afwijkt</h4>"
         '<p class="field-help">Wijkt het kennisobject af van de originele tekst? Kies wat afwijkt. '
         "Met een gemelde discrepantie kies je daarna correctie of afwijzen; ongewijzigd goedkeuren "
         "kan dan niet.</p>"
@@ -1777,13 +1866,13 @@ def _review_index_item(
     checkbox: bool = False,
     reason: str = "",
     task: str = "",
+    ko_state: str = "",
 ) -> str:
     title = review_row_title(obj)
-    status = review_row_status(obj)
+    status = ko_state or review_row_status(obj)
     task_query = f"&amp;task={_esc(task)}" if task in REVIEW_TASKS else ""
-    workplace = "/source-selection" if task == "repair" else "/review"
     link = (
-        f'<a class="review-row-title" href="{workplace}?document={_esc(snapshot_id)}&amp;object={_esc(obj["object_id"])}{task_query}">'
+        f'<a class="review-row-title" href="/review?document={_esc(snapshot_id)}&amp;object={_esc(obj["object_id"])}{task_query}">'
         f"{_esc(title)}</a>"
     )
     status_html = f'<span class="review-row-status">{_esc(status)}</span>'
@@ -1811,18 +1900,26 @@ def _review_section_groups(
 ) -> str:
     """Presentation only: preserve exact source paths and existing object links."""
     priority_ids = priority_ids or set()
-    groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+    from src.vorming.confirmed_document_structure_v1 import confirmed_section
+    groups: dict[tuple[bool, tuple[str, ...]], tuple[tuple[str, ...], list[dict[str, Any]]]] = {}
     for obj in objects:
-        raw_path = admission_of(obj).get("section_path") or (obj.get("structure") or {}).get("section_path") or []
-        key = tuple(str(part).strip() for part in raw_path if str(part).strip())
-        groups.setdefault(key, []).append(obj)
+        section = confirmed_section(obj)
+        if section is not None:
+            key, titles = (True, tuple(section['anchors'])), tuple(section['titles'])
+        else:
+            raw_path = admission_of(obj).get("section_path") or (obj.get("structure") or {}).get("section_path") or []
+            titles = tuple(str(part).strip() for part in raw_path if str(part).strip())
+            key = (False, titles)
+        groups.setdefault(key, (titles, []))[1].append(obj)
     context_objects = objects if context_objects is None else context_objects
 
     def passage_row(obj: dict[str, Any]) -> str:
+        from src.review.knowledge_object_state_v1 import derive_ko_state
+        derived = derive_ko_state(obj, review_path=review_path, bindings=bindings or (), fragments=fragments)
         item = _review_index_item(
             obj, snapshot_id,
             reason=_individual_review_reason(obj, priority=str(obj.get("object_id")) in priority_ids),
-            task=task,
+            task=task, ko_state=derived['state'] or "",
         )
         context = _review_context_block(
             obj, context_objects, snapshot_id=snapshot_id, review_path=review_path, task=task, bindings=bindings, fragments=fragments
@@ -1835,7 +1932,7 @@ def _review_section_groups(
         return item
 
     panels = []
-    for index, (key, rows) in enumerate(groups.items()):
+    for index, (key, rows) in enumerate(groups.values()):
         path = " › ".join(key)
         title = key[-1] if key else "Brononderdeel nog te controleren"
         panels.append(
@@ -1861,22 +1958,9 @@ def _individual_review_reason(obj: dict[str, Any], *, priority: bool = False) ->
     return "Deze passage kan niet veilig samen met andere passages worden bevestigd. Beoordeel haar daarom afzonderlijk."
 
 
-def _review_lane_copy(review_path: str, koppen: list[dict[str, Any]]) -> dict[str, str]:
-    if review_path == "boom":
-        return {
-            "fast_title": f"Paden controleren ({len(koppen)})",
-            "fast_lead": "Paden helpen bij het plaatsen van onderdelen. Zij veranderen de inhoud niet.",
-            "fast_button": "Bevestig geselecteerde paden als structuur",
-        }
-    return {
-        "fast_title": f"Koppen controleren ({len(koppen)})",
-        "fast_lead": "Koppen helpen passages op de juiste plek te plaatsen. Zij veranderen de inhoud niet.",
-        "fast_button": "Bevestig geselecteerde koppen als structuur",
-    }
-
-
 def _review_is_final(obj: dict[str, Any]) -> bool:
-    return (obj.get("governance") or {}).get("validation_status") in {"approved", "rejected", "superseded"}
+    from src.review.knowledge_object_state_v1 import FINAL_VALIDATION_STATUSES
+    return (obj.get("governance") or {}).get("validation_status") in FINAL_VALIDATION_STATUSES
 
 
 def _review_was_revised(obj: dict[str, Any]) -> bool:
@@ -1925,353 +2009,6 @@ def _review_progress_summary(objects: list[dict[str, Any]]) -> dict[str, int]:
     counts["open"] = counts["total"] - counts["done"]
     return counts
 
-
-def _review_decision_label(obj: dict[str, Any]) -> str:
-    if _review_was_revised(obj):
-        return "Herzien na correctie"
-    disposition = definitive_review_disposition(obj)
-    review_status = str(disposition.get("review_status") or "")
-    outcome = str(disposition.get("outcome") or "")
-    if review_status == "rejected":
-        return "Afgewezen"
-    labels = {
-        "approved": "Goedgekeurd",
-        "linked_as_support": "Alleen onderbouwing",
-        "used_as_context": "Context",
-        "excluded_with_reason": "Niet opgenomen",
-        "superseded": "Vervangen",
-    }
-    return labels.get(outcome, review_row_status(obj))
-
-
-def _review_signals_for_object(
-    audit_signals: list[dict[str, Any]],
-    *,
-    snapshot_id: str,
-    object_id: str,
-) -> list[dict[str, Any]]:
-    return [
-        event
-        for event in audit_signals
-        if str(event.get("object_id") or "") == object_id
-        and str(
-            (event.get("details") if isinstance(event.get("details"), dict) else {}).get(
-                "snapshot_id"
-            )
-            or ""
-        )
-        == snapshot_id
-    ]
-
-
-def _review_signal_for_object(
-    audit_signals: list[dict[str, Any]],
-    *,
-    snapshot_id: str,
-    object_id: str,
-) -> dict[str, Any] | None:
-    signals = _review_signals_for_object(
-        audit_signals,
-        snapshot_id=snapshot_id,
-        object_id=object_id,
-    )
-    return signals[0] if signals else None
-
-
-def _current_review_objects(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    current: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        object_id = str(row.get("object_id") or "")
-        if object_id:
-            current[object_id] = row
-    return list(current.values())
-
-
-def _review_object_versions(
-    rows: list[dict[str, Any]],
-    object_id: str,
-) -> list[dict[str, Any]]:
-    return [row for row in rows if str(row.get("object_id") or "") == object_id]
-
-
-def _review_history_status(obj: dict[str, Any]) -> str:
-    status = str((obj.get("governance") or {}).get("validation_status") or "")
-    return {
-        "needs_review": "Te beoordelen",
-        "approved": "Goedgekeurd",
-        "rejected": "Afgewezen",
-        "revise": "Correctie gevraagd",
-        "superseded": "Vervangen",
-        "draft": "Concept",
-    }.get(status, status.replace("_", " ") or "Onbekend")
-
-
-def _review_version_changes(
-    previous: dict[str, Any],
-    current: dict[str, Any],
-) -> list[tuple[str, str, str]]:
-    def text(obj: dict[str, Any]) -> str:
-        content = obj.get("content") if isinstance(obj.get("content"), dict) else {}
-        return str(content.get("clean_text") or content.get("raw_text") or "").strip()
-
-    def object_type(obj: dict[str, Any]) -> str:
-        return str(obj.get("confirmed_object_type") or obj.get("object_type") or "").strip()
-
-    def status(obj: dict[str, Any]) -> str:
-        return _review_history_status(obj)
-
-    def section(obj: dict[str, Any]) -> str:
-        structure = obj.get("structure") if isinstance(obj.get("structure"), dict) else {}
-        return " › ".join(str(part) for part in structure.get("section_path") or [])
-
-    fields = (
-        ("Passagetekst", text),
-        ("Type", object_type),
-        ("Reviewstatus", status),
-        ("Bronpositie", section),
-    )
-    return [
-        (label, before, after)
-        for label, getter in fields
-        if (before := getter(previous)) != (after := getter(current))
-    ]
-
-
-def _review_object_history(
-    snapshot_id: str,
-    obj: dict[str, Any],
-    all_rows: list[dict[str, Any]],
-    audit_signals: list[dict[str, Any]],
-) -> str:
-    object_id = str(obj.get("object_id") or "")
-    versions = _review_object_versions(all_rows, object_id)
-    by_version = {
-        str(row.get("object_version") or ""): row
-        for row in versions
-        if str(row.get("object_version") or "")
-    }
-    provenance = obj.get("provenance") if isinstance(obj.get("provenance"), dict) else {}
-    previous_version = str(provenance.get("previous_object_version") or "")
-    previous = by_version.get(previous_version)
-    if previous is None and len(versions) > 1:
-        previous = versions[-2]
-
-    changes = _review_version_changes(previous, obj) if previous is not None else []
-    if changes:
-        change_html = "".join(
-            f'<div class="review-version-change"><dt>{_esc(label)}</dt>'
-            f'<dd><span class="review-version-before">{_esc(before or "—")}</span>'
-            f'<span aria-hidden="true">→</span>'
-            f'<span class="review-version-after">{_esc(after or "—")}</span></dd></div>'
-            for label, before, after in changes
-        )
-        diff_html = f"""
-          <section class="review-version-diff" aria-labelledby="review-version-diff-title">
-            <h3 id="review-version-diff-title">Verschil met vorige versie</h3>
-            <p class="muted">Alleen velden die aantoonbaar tussen de opgeslagen versies verschillen worden getoond.</p>
-            <dl>{change_html}</dl>
-          </section>
-        """
-    else:
-        diff_html = """
-          <section class="review-version-diff">
-            <h3>Verschil met vorige versie</h3>
-            <p class="muted">Voor deze versie is geen eerdere opgeslagen objectversie met aantoonbare verschillen beschikbaar.</p>
-          </section>
-        """
-
-    signals = _review_signals_for_object(
-        audit_signals,
-        snapshot_id=snapshot_id,
-        object_id=object_id,
-    )
-    signals_by_version: dict[str, list[dict[str, Any]]] = {}
-    for signal in signals:
-        signals_by_version.setdefault(str(signal.get("object_version") or ""), []).append(signal)
-
-    timeline = []
-    current_version = str(obj.get("object_version") or "")
-    for version in versions:
-        version_id = str(version.get("object_version") or "")
-        governance = version.get("governance") if isinstance(version.get("governance"), dict) else {}
-        version_provenance = (
-            version.get("provenance") if isinstance(version.get("provenance"), dict) else {}
-        )
-        version_signals = signals_by_version.get(version_id) or []
-        signal = version_signals[0] if version_signals else None
-        details = (
-            (signal or {}).get("details")
-            if isinstance((signal or {}).get("details"), dict)
-            else {}
-        )
-        actor = str(
-            (signal or {}).get("actor") or governance.get("validated_by") or ""
-        ).strip()
-        occurred_at = str(
-            (signal or {}).get("occurred_at") or governance.get("validation_date") or ""
-        ).strip()
-        reason = str(
-            details.get("comment") or version_provenance.get("revision_reason") or ""
-        ).strip()
-        metadata = []
-        if actor:
-            metadata.append(actor)
-        if occurred_at:
-            metadata.append(occurred_at)
-        meta_html = (
-            f'<p class="muted">{" · ".join(_esc(item) for item in metadata)}</p>'
-            if metadata
-            else ""
-        )
-        reason_html = f'<p>{_esc(reason)}</p>' if reason else ""
-        current_badge = (
-            '<span class="review-history-current">huidige versie</span>'
-            if version_id == current_version
-            else ""
-        )
-        timeline.append(
-            f"""
-            <li class="review-history-event">
-              <div class="review-history-event-heading">
-                <strong>Versie {_esc(version_id)}</strong>
-                <span class="review-row-status">{_esc(_review_history_status(version))}</span>
-                {current_badge}
-              </div>
-              {reason_html}
-              {meta_html}
-            </li>
-            """
-        )
-
-    return f"""
-      {_review_task_header(snapshot_id, "Objecthistorie", "Bekijk opgeslagen versies en reviewbesluiten zonder de reviewstatus te wijzigen")}
-      <section class="review-object-history" data-review-object-history="{_esc(object_id)}">
-        <h3>{_esc(review_row_title(obj))}</h3>
-        <p class="muted">Object {_esc(object_id)} · huidige versie {_esc(current_version)}</p>
-        {diff_html}
-        <section aria-labelledby="review-history-timeline-title">
-          <h3 id="review-history-timeline-title">Versiehistorie</h3>
-          <ol class="review-history-timeline">{"".join(timeline)}</ol>
-        </section>
-      </section>
-    """
-
-
-def _review_decision_row(
-    obj: dict[str, Any],
-    snapshot_id: str,
-    audit_signals: list[dict[str, Any]],
-) -> str:
-    signal = _review_signal_for_object(
-        audit_signals,
-        snapshot_id=snapshot_id,
-        object_id=str(obj.get("object_id") or ""),
-    )
-    details = (signal or {}).get("details") if isinstance((signal or {}).get("details"), dict) else {}
-    provenance = obj.get("provenance") if isinstance(obj.get("provenance"), dict) else {}
-    governance = obj.get("governance") if isinstance(obj.get("governance"), dict) else {}
-    comment = str(
-        details.get("comment")
-        or provenance.get("revision_reason")
-        or ""
-    ).strip()
-    actor = str((signal or {}).get("actor") or governance.get("validated_by") or "").strip()
-    occurred_at = str((signal or {}).get("occurred_at") or governance.get("validation_date") or "").strip()
-    previous = str(provenance.get("previous_object_version") or "").strip()
-    current_version = str(obj.get("object_version") or "").strip()
-    meta = []
-    if actor:
-        meta.append(actor)
-    if occurred_at:
-        meta.append(occurred_at)
-    if previous:
-        meta.append(f"vorige versie {previous}")
-    if current_version:
-        meta.append(f"versie {current_version}")
-    meta_html = f'<span class="muted">{" · ".join(_esc(item) for item in meta)}</span>' if meta else ""
-    comment_html = f'<p class="muted">{_esc(comment)}</p>' if comment else ""
-    object_id = str(obj.get("object_id") or "")
-    source_href = (
-        f"/review/bronpassage?document={quote(snapshot_id, safe='')}"
-        f"&amp;object={quote(object_id, safe='')}"
-        "&amp;task=history"
-    )
-    history_href = (
-        f"/review?document={quote(snapshot_id, safe='')}"
-        f"&amp;object={quote(object_id, safe='')}"
-        "&amp;task=history"
-    )
-    return f"""
-      <li class="review-row review-decision-row">
-        <div>
-          <span class="review-row-title">{_esc(review_row_title(obj))}</span>
-          {comment_html}
-          {meta_html}
-        </div>
-        <div>
-          <span class="review-row-status">{_esc(_review_decision_label(obj))}</span>
-          <a class="btn-secondary" href="{history_href}">Bekijk historie</a>
-          <a class="btn-secondary" href="{source_href}">Bekijk bron</a>
-        </div>
-      </li>
-    """
-
-
-def _review_progress_overview(
-    snapshot_id: str,
-    progress: dict[str, int],
-) -> str:
-    total = int(progress["total"])
-    done = int(progress["done"])
-    percent = round((done / total) * 100) if total else 100
-    extras = []
-    if progress["context"]:
-        extras.append(f'<strong>{progress["context"]}</strong> context')
-    if progress["support"]:
-        extras.append(f'<strong>{progress["support"]}</strong> onderbouwing')
-    if progress["superseded"]:
-        extras.append(f'<strong>{progress["superseded"]}</strong> vervangen')
-    if progress["revised"]:
-        extras.append(f'<strong>{progress["revised"]}</strong> herzien na correctie')
-    extras_html = '<p class="review-progress-extra">' + " · ".join(extras) + '</p>' if extras else ""
-    return f"""
-      <section class="review-progress-overview" aria-labelledby="review-progress-title">
-        <div class="review-task-heading">
-          <h2 id="review-progress-title">Reviewvoortgang</h2>
-          <p class="review-progress-number">{percent}<span>%</span></p>
-          <p>{done} van {total} bronpassages afgehandeld</p>
-        </div>
-        <progress aria-label="Afgehandelde bronpassages" value="{done}" max="{max(total, 1)}">{percent}%</progress>
-        <dl class="review-progress-counts">
-          <div><dt>Nog te beoordelen</dt><dd>{progress["open"]}</dd></div>
-          <div><dt>Goedgekeurd</dt><dd>{progress["approved"]}</dd></div>
-          <div><dt>Afgewezen</dt><dd>{progress["rejected"]}</dd></div>
-          <div><dt>Niet opgenomen</dt><dd>{progress["not_included"]}</dd></div>
-        </dl>
-        {extras_html}
-        <a class="review-history-link" href="/review?document={_esc(snapshot_id)}&amp;task=history">Besluiten en historie <span aria-hidden="true">→</span></a>
-      </section>
-    """
-
-
-def knowledge_open_count(
-    objects: list[dict[str, Any]],
-    *,
-    review_path: str,
-    bindings: list[dict[str, Any]] | None,
-    reviewer_id: str,
-    fragments=None,
-) -> int | None:
-    """Open ReviewDuties in the contextual and batch lanes; never partition()['knowledge']."""
-    if review_path == "boom":
-        return None
-    from src.review.review_duty_v1 import review_duty_counts, reviewer_route_counts
-    if bindings is None:
-        counts = review_duty_counts(objects, review_path=review_path, bindings=None, fragments=fragments)
-        return int(counts["contextual_review_duties"]) + int(counts["batch_review_duties"])
-    counts = reviewer_route_counts(objects, review_path=review_path, reviewer_id=reviewer_id,
-                                   bindings=bindings, fragments=fragments)
-    return int(counts["actionable_contextual_duties"]) + int(counts["actionable_batch_duties"])
 
 
 def knowledge_progress(objects: list[dict[str, Any]], *, review_path: str) -> dict[str, int] | None:
@@ -2329,102 +2066,6 @@ _PROCESSING_FAMILY_LABELS = {
 }
 
 
-def _diagnostic_count_list(rows: dict[str, int]) -> str:
-    if not rows:
-        return '<p class="muted">Geen gegevens.</p>'
-    return (
-        '<ul class="processing-diagnostic-list">'
-        + "".join(
-            f'<li><code>{_esc(name)}</code>: <b>{int(count)}</b></li>'
-            for name, count in rows.items()
-        )
-        + "</ul>"
-    )
-
-
-def _processing_diagnostics_html(
-    snapshot_objects: list[dict[str, Any]],
-) -> str:
-    diagnostics = processing_diagnostics(snapshot_objects)
-    blocked_count = int(diagnostics["blocked_candidate_count"])
-    if not blocked_count:
-        return ""
-
-    issue_count = int(diagnostics["issue_occurrence_count"])
-    without_reason = int(diagnostics["blocked_without_reason_count"])
-    families = diagnostics["by_family"]
-    family_rows = "".join(
-        (
-            "<tr>"
-            f"<td>{_esc(_PROCESSING_FAMILY_LABELS.get(family, family))}</td>"
-            f"<td>{int(values['candidate_count'])}</td>"
-            f"<td>{int(values['issue_occurrence_count'])}</td>"
-            "</tr>"
-        )
-        for family, values in families.items()
-    )
-    reason_rows = "".join(
-        (
-            "<tr>"
-            f"<td><code>{_esc(code)}</code></td>"
-            f"<td>{int(values['candidate_count'])}</td>"
-            f"<td>{int(values['issue_occurrence_count'])}</td>"
-            "</tr>"
-        )
-        for code, values in diagnostics["by_reason_code"].items()
-    )
-    anomaly = (
-        f'<p class="banner-error"><b>{without_reason}</b> geblokkeerde '
-        "passage(s) hebben geen reason code. Dit is een diagnostische anomalie.</p>"
-        if without_reason
-        else ""
-    )
-    unknown = diagnostics["unknown_reason_codes"]
-    unknown_html = (
-        '<p class="field-help">Niet ingedeelde reason codes: '
-        + ", ".join(f"<code>{_esc(code)}</code>" for code in unknown)
-        + ".</p>"
-        if unknown
-        else ""
-    )
-    return f"""
-      <section class="processing-diagnostics" aria-labelledby="processing-diagnostics-title">
-        <h3 id="processing-diagnostics-title">Waarom passages technisch geblokkeerd zijn</h3>
-        <p class="lead">
-          <b>{blocked_count}</b> passages hebben samen <b>{issue_count}</b> technische signalen.
-          Een passage kan meerdere signalen hebben. Deze signalen tonen welk admission-contract niet is gehaald; ze bewijzen niet automatisch de onderliggende root cause en zijn geen inhoudelijke afwijzing door een reviewer.
-        </p>
-        {anomaly}
-        <h4>Signalen per diagnostische familie</h4>
-        <table>
-          <thead><tr><th>Familie</th><th>Passages</th><th>Signalen</th></tr></thead>
-          <tbody>{family_rows}</tbody>
-        </table>
-        {unknown_html}
-        <details>
-          <summary>Bekijk exacte reason codes</summary>
-          <table>
-            <thead><tr><th>Reason code</th><th>Passages</th><th>Voorkomens</th></tr></thead>
-            <tbody>{reason_rows}</tbody>
-          </table>
-        </details>
-        <details>
-          <summary>Bekijk diagnostische uitsplitsing</summary>
-          <div class="review-diagnostic-breakdowns">
-            <h4>Voorgesteld type</h4>
-            {_diagnostic_count_list(diagnostics["by_proposed_type"])}
-            <h4>Brononderdeel</h4>
-            {_diagnostic_count_list(diagnostics["by_section_role"])}
-            <h4>Passagevorming</h4>
-            {_diagnostic_count_list(diagnostics["by_formation_strategy"])}
-            <h4>Selectie-oorsprong</h4>
-            {_diagnostic_count_list(diagnostics["by_selection_origin"])}
-          </div>
-        </details>
-      </section>
-    """
-
-
 def _review_route_objects(
     objects: list[dict[str, Any]],
     *,
@@ -2480,7 +2121,7 @@ def _review_route_objects(
 
 def _decision_paths_html(console: OperationsConsole, snapshot_id: str, obj: dict[str, Any], objects: list[dict[str, Any]]) -> str:
     from src.vorming.decision_graph_v1 import ordered_paths, publication_issues
-    envelope = console._envelope(snapshot_id)
+    envelope = console._tree_envelope(snapshot_id)
     if "decision_graph" not in envelope:
         return ""
     result = ordered_paths(envelope["decision_graph"], objects, envelope["decision_graph_evidence"], str(obj["object_id"]))
@@ -2499,7 +2140,29 @@ def _decision_paths_html(console: OperationsConsole, snapshot_id: str, obj: dict
     return '<section data-decision-paths><h4>Afzonderlijke paden naar deze uitkomst</h4>' + notice + ''.join(paths) + '</section>'
 
 
-def _knowledge_review_html(obj: dict[str, Any], objects: list[dict[str, Any]]) -> str:
+def _ko_state_reasons_html(derived):
+    copy = {
+        'validation_superseded': 'Een opvolgende versie vervangt dit voorstel.',
+        'validation_rejected': 'Dit voorstel is afgewezen.',
+        'legacy_revise': 'Dit oudere correctieverzoek vraagt opnieuw beoordeling.',
+        'review_stage_first': 'De inhoudelijke beoordeling staat nog open.',
+        'review_stage_second': 'De onafhankelijke tweede beoordeling staat nog open.',
+        'approved': 'De vereiste goedkeuringen zijn vastgelegd; dit is geen publicatie.',
+        'materialisation_failed': 'De vorming van dit voorstel vraagt herstel.',
+        'context_necessary_unresolved': 'Noodzakelijke betekeniscontext is nog niet geldig verbonden.',
+        'admission_blocked': 'Bronbewijs of verplichte inhoud vraagt eerst herstel.',
+        'no_supporting_evidence': 'Er is nog geen onderbouwing gekoppeld.',
+        'provenance_unresolved': 'De herkomst kan nog niet worden bevestigd.',
+        'package_complete_no_open_review': 'De onderdelen hangen samen; er staat geen reviewtaak open.',
+        'release_published': 'Deze versie is gepubliceerd.',
+        'release_superseded': 'Een gepubliceerde opvolger vervangt deze versie.',
+        'release_withdrawn': 'Deze gepubliceerde versie is ingetrokken.',
+    }
+    reasons = [copy[code] for code in derived['reasons'] if code in copy]
+    return '<ul class="ko-state-reasons">' + ''.join('<li>' + _esc(text) + '</li>' for text in reasons) + '</ul>' if reasons else ''
+
+
+def _knowledge_review_html(obj: dict[str, Any], objects: list[dict[str, Any]], *, state_label='', include_context=True, reason_html='') -> str:
     from src.review.review_cockpit_v1 import knowledge_review_projection
     projected = knowledge_review_projection(obj, objects)
     essential = "".join(
@@ -2515,10 +2178,11 @@ def _knowledge_review_html(obj: dict[str, Any], objects: list[dict[str, Any]]) -
     return f'''<section class="review-card-object review-step" data-review-step="a" aria-label="Geselecteerde passage"
         data-reviewed-version="{_esc(projected['object_version'])}">
       <p class="meta">type <b>{_esc(_object_type_label(str(projected['object_type'] or '')))}</b> ·
-        status <b>{_esc(review_row_status(obj))}</b> · versie <b>{_esc(projected['object_version'])}</b></p>
-      <p class="eyebrow">Te beoordelen passage</p><h3 data-full-knowledge-passage>{_esc(projected['text'])}</h3>
-      <section data-essential-context><h4>Voorwaarden, uitzonderingen en scope</h4>
-        {f'<ul>{essential}</ul>' if essential else '<p>Geen afzonderlijke betekeniscontext vastgelegd.</p>'}</section>
+        status <b data-ko-state>{_esc(state_label or review_row_status(obj))}</b> · versie <b>{_esc(projected['object_version'])}</b></p>
+      {reason_html}<h3 data-full-knowledge-passage>{_esc(projected['text'])}</h3>
+      {('<section data-essential-context><h4>Voorwaarden, uitzonderingen en scope</h4>'
+        + (f'<ul>{essential}</ul>' if essential else '<p>Geen afzonderlijke betekeniscontext vastgelegd.</p>')
+        + '</section>') if include_context else ''}
       {issues}{proposal}
     </section>'''
 
@@ -2584,17 +2248,26 @@ def _render_second_review_card(
         and row.get("confirmed_object_type") == obj.get("confirmed_object_type")
     ]
     first_copy = ", ".join(dict.fromkeys(first_reviewers)) or "eerste reviewer"
-    text = str((obj.get("content") or {}).get("clean_text") or "")
+    from src.review.ko_document_context_ui_v1 import read_document_context, render_document_context
+    from src.review.ko_receipt_ui_v1 import knowledge_connections_html
+    from src.review.knowledge_object_state_v1 import derive_ko_state
+    derived = derive_ko_state(obj, review_path=review_path, bindings=bindings, fragments=fragments)
     return f"""
       <p><a class="btn-secondary" href="/review?document={_esc(snapshot_id)}&amp;task=second_review">← Terug naar kennisvoorstellen</a></p>
       <article class="object review-card-two-column second-review-card" data-object-id="{_esc(obj.get("object_id"))}">
-        {_knowledge_review_html(obj, snapshot_objects)}
+        <div class="review-decision-layout"><div class="review-source-column">
+        {render_document_context(snapshot_id, obj, snapshot_objects, task='second_review',
+            source=read_document_context(console, read_inputs, obj))}
+        <details><summary>Bronbewijs bij het voorstel</summary>{_source_bound_fields_html(obj)}</details>
+        </div><div class="review-choices-column">
+        {_knowledge_review_html(obj, snapshot_objects, state_label=derived['state'], include_context=False,
+            reason_html=_ko_state_reasons_html(derived))}
+        {knowledge_connections_html(obj, snapshot_objects, include_proposals=True)}
         <div class="review-cockpit-copy">
-          <p class="eyebrow">Onafhankelijke tweede beoordeling</p>
+          <h3>Onafhankelijke tweede beoordeling</h3>
           <p>Versie {_esc(obj.get("object_version"))}</p>
         </div>
         {_decision_paths_html(console, snapshot_id, obj, snapshot_objects)}
-        {_broncontext_html(obj, snapshot_id, str(obj.get("object_id") or ""), True, task="second_review")}
         {_review_context_block(
             obj,
             snapshot_objects,
@@ -2617,6 +2290,7 @@ def _render_second_review_card(
             <button class="btn-secondary" type="submit" name="action" value="revise">Correctie nodig</button>
           </section>
         </form>
+        </div></div>
       </article>
     """
 
@@ -2683,8 +2357,6 @@ def _source_category_tiles(source_usage: dict[str, dict[str, Any]]) -> str:
             + '</ul>')
 
 
-
-
 def _review_inventory(
     snapshot_id: str,
     objects: list[dict[str, Any]],
@@ -2698,24 +2370,22 @@ def _review_inventory(
     source_only: bool = False,
     edit_exclusions: bool = False,
     page: int = 1,
+    expected_source_list: str = "",
 ) -> str:
     """Every current passage remains reachable; no admission or finality writes."""
     from src.vorming.source_containers_v1 import source_accountability, partition
-    from src.review.review_duty_v1 import review_repair_duties
+    from src.review.knowledge_object_state_v1 import is_knowledge_object
     projection = source_accountability(objects, review_path=review_path, bindings=bindings, fragments=fragments)
     followups = review_followup_queues(objects, review_path=review_path, projection=projection)
     followup_tasks = {
         str(obj["object_id"]): name
         for name, rows in followups.items() for obj in rows
     }
-    # Publication uses these same T9 obligations for requested content revisions.
-    # They extend only the repair presentation, never ordinary review eligibility.
-    repair_ids = {row["object_id"] for row in review_repair_duties(objects, review_path=review_path)} if task == "repair" else set()
     labels = {
         "structure": "Documentindeling controleren", "contextual": "Passage afzonderlijk beoordelen",
         "batch": "Passages selecteren en bevestigen", "second_review": "Tweede beoordeling",
         "waiting": "Wacht op andere reviewer", "repair": "Passages corrigeren",
-        "disposition": "Gebruik van bronpassage bepalen", "history": "Status en historie",
+        "disposition": "Gebruik van bronpassage bepalen", "handled": "Afgehandeld",
     }
     outcomes = {
         "not_yet_assessed": "Nog niet afgehandeld", "candidate_review_open": "Kandidaat nog te beoordelen",
@@ -2736,6 +2406,7 @@ def _review_inventory(
     source_usage = {row["record"]["object_id"]: row["usage"] for row in containers["source"]}
     from src.vorming.source_accountability_v1 import is_source_record, evidence_of
     selected = []
+    disposition_ids = []
     for obj in objects:
         if obj.get("object_type") == "document":
             continue
@@ -2753,15 +2424,30 @@ def _review_inventory(
                 route_task = str(route["canonical_task"]) if route["actionable"] else "waiting"
         object_id = str(obj.get("object_id") or "")
         disposition = definitive_review_disposition(obj)
-        category = ("repair" if object_id in repair_ids or followup_tasks.get(object_id) == "repair" else
-                    route_task or followup_tasks.get(object_id) or "history")
+        category = ("repair" if followup_tasks.get(object_id) == "repair" else
+                    route_task or followup_tasks.get(object_id) or "handled")
+        if followup_tasks.get(object_id) == "disposition":
+            disposition_ids.append(object_id)
+            if task == "disposition":
+                category = "disposition"
         if task != "inventory" and category != task:
             continue
         selected.append((obj, category, disposition))
     # Source-selection owns its existing complete exclusion form. Review pages
     # render only visible rows after exact source/actor classification.
+    source_list = ''
+    source_count = ''
+    if task in {'inventory', 'disposition'} and not source_only:
+        from src.integrity_kernel import stable_hash
+        source_list = stable_hash([snapshot_id, reviewer_id, snapshot_revision, disposition_ids])
+        source_count = f' ({len(disposition_ids)})'
+        if task == 'disposition' and expected_source_list and expected_source_list != source_list:
+            href = _esc(urlencode({'document':snapshot_id,'worklist':source_list,'task':'disposition'}))
+            return ('<section><h2>Bronpassages afhandelen</h2><p>De werklijst is sinds de getoonde telling gewijzigd.</p>'
+                    f'<a href="/review?{href}">Open de actuele werklijst{source_count}</a></section>')
     visible, navigation = ((selected, '') if source_only else
-                           _review_queue_page(selected, snapshot_id, task, page))
+                           _review_queue_page(selected, snapshot_id, task, page,
+                                              worklist=source_list if task == 'disposition' else ''))
     for obj, category, disposition in visible:
         object_id = str(obj.get('object_id') or '')
         if is_source_record(obj) and (evidence_of(obj).get("version") == "source-accountability-v2" or role_of(obj) or projection[object_id]["human_action"] == "technical_repair"):
@@ -2786,10 +2472,6 @@ def _review_inventory(
                             "unformed_meaning": "Niet geselecteerde broninhoud"}.get(usage["reason"], "Bronbesluit controleren")
             targets = "".join(f'<a href="/review?document={_esc(snapshot_id)}&amp;object={_esc(oid)}">Kennisvoorstel</a> '
                               for oid in usage["target_ids"])
-            source_task = "repair" if usage["human_action"] == "technical_repair" else "disposition"
-            source_link = "Bronbewijs herstellen" if source_task == "repair" else "Bronbesluit bekijken of wijzigen"
-            source_path = '/source-selection'
-            source_task = 'disposition'
             # V3 records use the same exact exclusion command as the v1 form below:
             # only open, unrouted model proposals for metadata or structure.
             selectable = (source_only and edit_exclusions and usage["human_action"] == "source_disposition"
@@ -2811,7 +2493,8 @@ def _review_inventory(
                 + ('<span class="source-state-badge">Afgehandeld</span>' if state == "handled" else '') +
                 f'<p>{_esc((obj.get("content") or {}).get("clean_text"))}</p>'
                 f'<p>{_esc(status)} · {_esc(usage_reason)}</p>{targets}'
-                f'<a href="{source_path}?document={_esc(snapshot_id)}&amp;object={_esc(object_id)}&amp;task={source_task}">{source_link}</a></li>'))
+                + f'<a href="/review/bronpassage?document={_esc(snapshot_id)}&amp;object={_esc(object_id)}&amp;task=disposition">Bekijk bronpassage</a>'
+                + ('</li>' if source_only or review_path != 'boom' else f' · <a href="/source-selection?document={_esc(snapshot_id)}&amp;task=disposition">Brongebruik verantwoorden</a></li>')))
             continue
         if is_source_record(obj):
             evidence = evidence_of(obj)
@@ -2826,8 +2509,7 @@ def _review_inventory(
             }.get(evidence.get("reason"), "Bronverantwoording ongeldig; herstel de verwerking")
             link = f'/review/bronpassage?document={_esc(snapshot_id)}&amp;object={_esc(object_id)}&amp;task=disposition'
             content = (f'<p>{_esc(text)}</p><p>{_esc(reason)}</p>'
-                       f'<a href="{link}">Bekijk bronpassage</a> · '
-                       f'<a href="/source-selection?document={_esc(snapshot_id)}&amp;object={_esc(object_id)}">Brongebruik bepalen of herstellen</a>')
+                       f'<a href="{link}">Bekijk bronpassage</a>')
             if evidence.get("proposed_role") in {"metadata", "structure"} and not role_of(obj):
                 selection = (f'<label>'
                     f'<input type="checkbox" name="source_object_ids" value="{_esc(object_id)}" checked>'
@@ -2846,8 +2528,9 @@ def _review_inventory(
             next_action = "Een andere bevoegde reviewer moet deze versie onafhankelijk beoordelen."
         elif category == "repair":
             next_action = "Controleer de bron en herstel het verwerkingsprobleem voordat je goedkeurt."
-        elif category == "history":
-            next_action = "Bekijk het vastgelegde besluit; dit is geen nieuwe beoordelingsopdracht."
+        elif category == "handled":
+            target_task = "inventory"
+            next_action = "Bekijk de bronpassage bij de huidige afhandeling."
         elif category == "disposition":
             if not disposition.get("valid"):
                 next_action = "De opgeslagen afhandeling is ongeldig. Open de passage om het conflict te onderzoeken; keur niet automatisch goed."
@@ -2861,7 +2544,12 @@ def _review_inventory(
         if source_role:
             role_label = {"label": "Bevestigd bronlabel", "context": "Bevestigd contextfragment", "excluded": "Niet opgenomen met reden"}.get(source_role.get("role"), "Bronrol controleren")
             hint_html += f'<p data-confirmed-source-role>{_esc(role_label)} · {_esc(source_role.get("reason"))}</p>'
-        workplace = "/source-selection" if target_task == "repair" else "/review"
+        if task == "inventory" and category == "waiting" and is_knowledge_object(obj, review_path):
+            target_task = "inventory"
+        if target_task == "repair" or (target_task == "structure" and review_path != "boom"):
+            target_task = "inventory"
+        workplace = ("/review/bronpassage" if category == "handled" and not is_knowledge_object(obj, review_path) else
+                     "/review")
         items.append(
             f'<li data-passage-id="{_esc(object_id)}" data-passage-category="{_esc(category)}">'
             f'<a class="review-row-title" href="{workplace}?document={_esc(snapshot_id)}&amp;object={_esc(object_id)}&amp;task={_esc(target_task)}">{_esc(review_card_sentence(obj))}</a>'
@@ -2949,7 +2637,7 @@ def _review_inventory(
         elif metadata_items:
             source_html += (f'<h4>Voorgestelde metadata en structuur ({len(metadata_items)})</h4><ol>'
                             + ''.join(metadata_items) + '</ol>')
-            if not source_only:
+            if not source_only and review_path == 'boom':
                 source_html += (f'<p><a class="btn-secondary" href="/source-selection?document={_esc(snapshot_id)}&amp;task=disposition">'
                                 'Bronregels gemotiveerd uitsluiten in Vorming</a></p>')
         if source_items:
@@ -2959,17 +2647,16 @@ def _review_inventory(
     if source_only:
         return source_html or '<p class="review-task-empty">Er zijn geen bronregels om af te handelen.</p>'
     title = ("Kennisvoorstellen en bronverantwoording" if source_groups else "Alle passages en hun afhandeling") if task == "inventory" else labels[task]
-    if task == "repair":
-        title += f" ({len(selected)})"
-    panel_class = "review-blocked-audit" if task == "repair" else "review-passage-inventory"
+    source_filter = _esc(urlencode({'document': snapshot_id, **({'worklist':source_list} if source_list else {}),
+                                    'task':'disposition'}))
     return (
-        f'<section class="{panel_class}">'
+        '<section class="review-passage-inventory">'
         + _review_task_header(snapshot_id, title, "Beoordelingswerk en bronafhandeling zijn afzonderlijke controles; de aantallen mogen overlappen")
-        + f'<p>{"Op deze pagina: " if navigation else ""}{len(items)} beoordelings- of historieregels; {len(metadata_items) + len(source_items) + sum(len(g) for g in source_groups.values())} bronregels.</p>'
+        + f'<p>{"Op deze pagina: " if navigation else ""}{len(items)} overige passages; {len(metadata_items) + len(source_items) + sum(len(g) for g in source_groups.values())} bronregels.</p>'
         + f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Alle passages bekijken</a></p>'
         + (f'<nav class="review-filter" data-review-filter aria-label="Filter bronafhandeling">'
            f'<a{" aria-current=\"page\"" if task == "disposition" else ""} '
-           f'href="/review?document={_esc(snapshot_id)}&amp;task=disposition">Onbeslist</a> · '
+           f'href="/review?{source_filter}">Onbeslist{source_count}</a> · '
            f'<a{" aria-current=\"page\"" if task == "inventory" else ""} '
            f'href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Alles</a></nav>'
            if task in {"inventory", "disposition"} else '')
@@ -2980,18 +2667,10 @@ def _review_inventory(
     )
 
 
-def _source_context_panel(obj: dict[str, Any], objects: list[dict[str, Any]], snapshot_id: str,
-                          snapshot_revision: str, *, context_target: str = "",
-                          source_mode: bool = False, draft: dict[str, Any] | None = None,
-                          error: str = "", projection=None, choices_html: str = "",
-                          editable: bool = True) -> str:
-    """Present existing context decisions; navigation never confirms a relation."""
+def _source_context_panel(obj, objects, snapshot_id, *, projection):
+    """Show the stored source role, evidence and issues alongside the review."""
     if obj.get("object_type") in {"document", "heading", "path"}:
         return ""
-    from src.vorming.source_accountability_v1 import is_source_record
-    from src.vorming.source_containers_v1 import source_accountability
-    if projection is None:
-        projection = source_accountability(objects)
     state = projection.get(str(obj.get("object_id") or ""), {})
     if state.get("role") == "invalid_evidence":
         return ('<section data-source-repair><h3>Bronbewijs herstellen</h3>'
@@ -3002,35 +2681,15 @@ def _source_context_panel(obj: dict[str, Any], objects: list[dict[str, Any]], sn
     oid = str(obj["object_id"])
     current = evidence[oid]
     by_id = {str(row["object_id"]): row for row in objects}
-    target = by_id.get(context_target) if context_target else None
-    if context_target and (not target or context_target == oid
-            or target.get("object_type") in {"document", "heading", "path"} or role_of(target)):
-        raise ConsoleError("source_context_target_invalid")
-
-    def review_url(row_id: str, *, pair_target: str = "", edit_source: bool = False) -> str:
-        url = f"/source-selection?document={quote(snapshot_id, safe='')}&object={quote(row_id, safe='')}"
-        if pair_target:
-            url += f"&context_target={quote(pair_target, safe='')}"
-        if edit_source:
-            url += "&context_mode=source"
-        return _esc(url + "#passage-context")
-
     def source_link(row: dict[str, Any]) -> str:
         return (f'<a href="/review/bronpassage?document={_esc(snapshot_id)}&amp;object={_esc(row["object_id"])}" '
                 'target="_blank" rel="noopener">Open oorspronkelijke bron (nieuw tabblad)</a>')
 
-    def full_text(row: dict[str, Any]) -> str:
-        return f'<p class="context-literal">{_esc((row.get("content") or {}).get("clean_text") or "")}</p>'
-
     role = current["role"]
-    is_source = bool(is_source_record(obj) or role or source_label_hint(obj) or target or source_mode)
     parts = ['<section class="review-step passage-context" id="passage-context" data-passage-context>',
              '<h3>Controleer de passage en de bijbehorende context</h3>',
              '<p>Staat in de bron een doelgroep, voorwaarde, uitzondering of label die nodig is om deze passage '
              'juist te begrijpen? Controleer de bijbehorende brontekst voordat je de passage goedkeurt.</p>']
-    if error:
-        parts.append(f'<p class="banner err" role="alert">{_esc(error)} Je keuzes zijn niet opgeslagen. '
-                     'Controleer de actuele teksten en je selectie voordat je opnieuw opslaat.</p>')
     if current["issues"]:
         parts.append('<p class="banner warn">Een koppeling verwijst naar gewijzigde of ontbrekende tekst. '
                      'Controleer de koppeling opnieuw; deze telt nu niet als geldig contextbewijs.</p>')
@@ -3042,154 +2701,38 @@ def _source_context_panel(obj: dict[str, Any], objects: list[dict[str, Any]], sn
             parts.append(f'<div class="context-choice"><p><strong>{label}</strong></p>'
                          f'<p class="context-literal">{_esc(link.get("text"))}</p><p>{_esc(link.get("reason"))}</p>')
             if source:
-                parts.append(source_link(source) + ' · ' +
-                             f'<a href="{review_url(str(source["object_id"]), pair_target=oid, edit_source=True)}">Koppeling aanpassen of verwijderen</a>')
+                parts.append(source_link(source))
             else:
                 parts.append('<p>De contextbron ontbreekt. Laat de beheerder de bronverwijzing controleren.</p>')
             parts.append('</div>')
         parts.append('</section>')
-    if not editable:
-        if role:
-            role_label = {'label': 'bronlabel', 'context': 'contextfragment', 'excluded': 'niet opnemen'}.get(role.get('role'), 'bronfragment')
-            parts.append(f'<p data-confirmed-source-role>Vastgelegd als {_esc(role_label)}: {_esc(role.get("reason"))}</p>')
-        parts.append(f'<p><a class="btn-secondary" href="{review_url(oid)}">Broncontext vastleggen of aanpassen in Vorming</a></p>')
-        return ''.join(parts) + '</section>'
-    if not is_source:
-        if choices_html:
-            parts.append(choices_html)
-        candidates = [row for row in objects if row["object_id"] != oid
-                      and row.get("object_type") not in {"document", "heading", "path"}
-                      and not links_of(row) and (row.get("content") or {}).get("clean_text")]
-        path = (obj.get("structure") or {}).get("section_path") or []
-        nearby = [row for row in candidates if path and (row.get("structure") or {}).get("section_path") == path]
-        other = [row for row in candidates if row not in nearby]
-        parts.append('<details data-context-picker><summary>Context toevoegen uit de bron</summary>'
-                     '<p>Kies eerst de volledige brontekst. Op het volgende scherm controleer je waarvoor die tekst geldt. '
-                     'Er wordt pas een koppeling vastgelegd als je die opslaat. De gekozen tekst wordt daarna als context gebruikt '
-                     'en niet als zelfstandig kennisobject gepubliceerd.</p>')
-        for title, rows, opened in [("Uit hetzelfde brononderdeel", nearby, True), ("Andere teksten uit dit document", other, not nearby)]:
-            if not rows:
-                continue
-            parts.append(f'<details{" open" if opened else ""}><summary>{title} ({len(rows)})</summary>'
-                         '<p>De plaats in het document helpt bij zoeken; controleer zelf of de tekst inhoudelijk bij de passage hoort.</p>')
-            for row in rows:
-                parts.append('<div class="context-choice">' + full_text(row) + source_link(row) +
-                             f'<p><a class="btn-secondary" href="{review_url(str(row["object_id"]), pair_target=oid, edit_source=True)}">Kies deze tekst als context</a></p></div>')
-            parts.append('</details>')
-        if not candidates:
-            parts.append('<p>Er zijn geen andere bruikbare bronfragmenten beschikbaar. Open de oorspronkelijke bron '
-                         'en gebruik passageherstel wanneer de benodigde tekst ontbreekt.</p>')
-        parts.append('</details>')
-        if not current["links"]:
-            parts.append(f'<details><summary>Dit fragment hoort bij een andere passage</summary><p>Gebruik dit alleen als '
-                         'de geopende tekst een label of contextfragment is, in plaats van zelfstandig te publiceren kennis.</p>'
-                         f'<a href="{review_url(oid, edit_source=True)}">Koppel dit fragment aan een passage</a></details>')
-        return ''.join(parts) + '</section>'
-    if current["links"]:
-        return ''.join(parts) + '<p>Dit fragment heeft zelf gekoppelde context. Beoordeel de passage met die context.</p></section>'
-    if choices_html:
-        parts.append(choices_html)
-    if target:
-        parts.append('<h4>Passage waarvoor je context kiest</h4>' + full_text(target) + source_link(target) +
-                     f'<p><a href="{review_url(context_target)}">Terug naar deze passage zonder op te slaan</a></p>')
-    title = 'Bij welke passage hoort dit label?' if source_label_hint(obj) or role.get('role') == 'label' else 'Bij welke passage hoort deze brontekst?'
-    parts.append(f'<h4>{title}</h4><p><strong>Te koppelen brontekst</strong></p>' + full_text(obj) + source_link(obj))
     if role:
-        role_label = {"label": "bronlabel", "context": "contextfragment", "excluded": "niet opnemen"}.get(role.get("role"), "bronfragment")
+        role_label = {'label': 'bronlabel', 'context': 'contextfragment', 'excluded': 'niet opnemen'}.get(role.get('role'), 'bronfragment')
         parts.append(f'<p data-confirmed-source-role>Vastgelegd als {_esc(role_label)}: {_esc(role.get("reason"))}</p>')
-    choices = [row for row in objects if row["object_id"] != oid
-               and row.get("object_type") not in {"document", "heading", "path"} and not role_of(row)]
-    selected = set(current["target_object_ids"])
-    if target:
-        selected.add(context_target)
-    if draft is not None:
-        selected = set(draft.get("target_object_ids") or [])
-    selected_role = str((draft or {}).get("role", role.get("role", "")))
-    reason = str((draft or {}).get("reason", role.get("reason", "")))
-    choices.sort(key=lambda row: str(row["object_id"]) not in selected)
-
-    def command_fields(command_role: str = "") -> str:
-        return (f'<input type="hidden" name="snapshot_id" value="{_esc(snapshot_id)}">'
-                f'<input type="hidden" name="source_object_id" value="{_esc(oid)}">'
-                f'<input type="hidden" name="snapshot_revision" value="{_esc(snapshot_revision)}">'
-                f'<input type="hidden" name="command_id" value="{uuid.uuid4().hex}">'
-                f'<input type="hidden" name="return_object_id" value="{_esc(context_target or oid)}">'
-                + (f'<input type="hidden" name="role" value="{command_role}">' if command_role else ''))
-
-    parts.append('<form method="post" action="/review/source-context" data-source-context-form>' + command_fields() +
-                 '<fieldset><legend>Welke functie heeft deze brontekst?</legend>')
-    for value, label in [('label', 'Een label bij de passage, bijvoorbeeld DOEN of NIET DOEN'),
-                         ('context', 'Aanvullende context, bijvoorbeeld een doelgroep, voorwaarde of uitzondering')]:
-        checked = ' checked' if selected_role == value else ''
-        parts.append(f'<label class="check"><input type="radio" name="role" value="{value}" required{checked}> {label}</label>')
-    parts.append('</fieldset><fieldset><legend>Selecteer de passages waarvoor deze tekst geldt</legend>'
-                 '<p>De aangevinkte passages krijgen deze brontekst als context. Bestaande koppelingen zijn aangevinkt; '
-                 'vink een passage uit om die koppeling te verwijderen.</p><div class="source-context-targets">')
-    selected_choices = [row for row in choices if str(row["object_id"]) in selected]
-    source_path = (obj.get("structure") or {}).get("section_path") or []
-    nearby_choices = [row for row in choices if row not in selected_choices and source_path
-                      and (row.get("structure") or {}).get("section_path") == source_path]
-    other_choices = [row for row in choices if row not in selected_choices and row not in nearby_choices]
-    for title, rows, opened in [("Geselecteerde passages", selected_choices, True),
-                                ("Andere passages uit hetzelfde brononderdeel", nearby_choices, not selected_choices),
-                                ("Andere passages uit dit document", other_choices, not selected_choices and not nearby_choices)]:
-        if not rows:
-            continue
-        parts.append(f'<details{" open" if opened else ""}><summary>{title} ({len(rows)})</summary>')
-        for row in rows:
-            checked = ' checked' if str(row['object_id']) in selected else ''
-            parts.append(f'<div class="context-choice"><label class="check"><input type="checkbox" name="target_object_ids" '
-                         f'value="{_esc(row["object_id"])}"{checked}><span class="context-literal">{_esc((row.get("content") or {}).get("clean_text"))}</span></label>'
-                         + source_link(row) + '</div>')
-        parts.append('</details>')
-    parts.append('</div></fieldset>'
-                 f'<label>Waarom hoort deze brontekst bij de geselecteerde passages?<textarea name="reason" required maxlength="4000">{_esc(reason)}</textarea></label>'
-                 '<label class="check"><input type="checkbox" name="source_checked" value="1" required> '
-                 'Ik heb de oorspronkelijke bron en de geselecteerde passages gecontroleerd.</label>'
-                 '<aside class="banner warn"><strong>Na opslaan opnieuw beoordelen</strong><p>Deze brontekst wordt als context '
-                 'bewaard en niet zelfstandig als kennis gepubliceerd. Alle passages die deze context krijgen of verliezen, '
-                 'of waarvoor je de context wijzigt, moeten opnieuw beoordeeld worden. Eerdere goedkeuringen vervallen. '
-                 'Je bevestigt hier geen type, richting of sterkte van een aanbeveling.</p></aside>'
-                 '<button type="submit" class="btn-primary">Contextkoppeling opslaan</button></form>')
-    actions = [('excluded', 'Dit bronfragment niet gebruiken', 'Fragment niet opnemen')]
-    if role:
-        actions.append(('reset', 'Eerder contextbesluit terugdraaien', 'Besluit terugdraaien en opnieuw beoordelen'))
-    for value, title, button in actions:
-        action_reason = reason if draft is not None and selected_role == value else ''
-        parts.append(f'<details data-context-action="{value}"{" open" if draft is not None and selected_role == value else ""}><summary>{title}</summary>'
-                     '<p>Alle koppelingen vanuit dit fragment worden verwijderd. De eerder gekoppelde passages moeten '
-                     'opnieuw worden beoordeeld; hun eerdere goedkeuringen vervallen. De historie blijft bewaard.</p>'
-                     + ('<p>Het fragment wordt uitgesloten van kennis en context.</p>' if value == 'excluded' else
-                        '<p>Het fragment moet zelf opnieuw worden beoordeeld. Een eerdere goedkeuring wordt niet hersteld.</p>') +
-                     '<form method="post" action="/review/source-context">' + command_fields(value) +
-                     f'<label>Waarom neem je dit besluit?<textarea name="reason" required maxlength="4000">{_esc(action_reason)}</textarea></label>'
-                     '<label class="check"><input type="checkbox" name="source_checked" value="1" required> '
-                     'Ik heb de bron en de gevolgen voor de gekoppelde passages gecontroleerd.</label>'
-                     f'<button type="submit" class="btn-secondary">{button}</button></form></details>')
     return ''.join(parts) + '</section>'
 
 
-@diagnostic_phase("review_index")
 def _render_review_index(
     snapshot_id: str,
     snapshot_objects: list[dict[str, Any]],
     review_path: str,
     snapshot_revision: str = "",
     task: str = "",
-    audit_signals: list[dict[str, Any]] | None = None,
     bindings: list[dict[str, Any]] | None = None,
     reviewer_id: str = "",
     fragments=None,
     page: int = 1,
     console: OperationsConsole | None = None,
     batch_selection=None,
+    expected_source_list: str = "",
 ) -> str:
     task = normalize_review_task(task)
     bindings = list(bindings) if bindings is not None else None
     if task in {"inventory", "disposition", "waiting", "repair"}:
         return _review_inventory(snapshot_id, snapshot_objects, review_path=review_path,
                                  bindings=bindings, reviewer_id=reviewer_id, task=task,
-                                 snapshot_revision=snapshot_revision, fragments=fragments, page=page)
+                                 snapshot_revision=snapshot_revision, fragments=fragments, page=page,
+                                 expected_source_list=expected_source_list)
     if task in {"", "contextual", "batch", "second_review"}:
         # This existing renderer owns all presentations of the one content task.
         routes = None
@@ -3222,54 +2765,26 @@ def _render_review_index(
         content = ''.join(panels) or '<p class="review-task-empty">Geen inhoudelijke beoordeling voor jou beschikbaar. Je eigen werk is klaar of wacht op een andere reviewer.</p>'
         return (_review_task_header(snapshot_id, "Kennisvoorstellen beoordelen", "") +
             '<section data-content-review-workplace>' + content +
-            f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Alle passages bekijken</a> · '
-            f'<a href="/review?document={_esc(snapshot_id)}&amp;task=history">Besluiten en historie</a></p></section>')
-    if task == "history":
-        progress = _review_progress_summary(snapshot_objects)
-        decision_rows = [
-            obj
-            for obj in snapshot_objects
-            if obj.get("object_type") != "document"
-            and (_review_is_final(obj) or _review_was_revised(obj))
-        ]
-        decision_rows, navigation = _review_queue_page(decision_rows, snapshot_id, task, page)
-        return navigation + f'''
-          {_review_task_header(snapshot_id, "Besluiten en historie", "Bekijk read-only welke passages zijn afgehandeld en welke na correctie opnieuw ter beoordeling staan")}
-          {_review_progress_overview(snapshot_id, progress)}
-          <section class="review-decision-history">
-            <ol class="object-index">
-              {"".join(_review_decision_row(obj, snapshot_id, audit_signals or []) for obj in decision_rows) if decision_rows else '<li class="review-task-empty">Nog geen besluiten of correcties vastgelegd.</li>'}
-            </ol>
-          </section>
-        '''
-
-    koppen = _review_route_objects(snapshot_objects, review_path=review_path,
-        bindings=bindings, reviewer_id=reviewer_id, canonical_task="structure", fragments=fragments)
-    copy = _review_lane_copy(review_path, koppen)
-    if task == "structure":
-        if review_path != "boom":
-            return f'''
-              {_review_task_header(snapshot_id, "Koppen controleren", "Bevestig koppen op Vorming")}
-              <section class="review-section review-lane-fast">
-                <p>Koppen controleren en bevestigen gebeurt op Vorming.</p>
-                <p><a class="btn-primary" href="/source-selection?document={_esc(snapshot_id)}&amp;task=structure">Koppen controleren op Vorming</a></p>
-                <ol class="object-index review-heading-list">{"".join(_review_index_item(obj, snapshot_id, task="structure") for obj in koppen)}</ol>
-              </section>
-            '''
+            f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Alle passages bekijken</a></p></section>')
+    if task == "structure" and review_path == "boom":
+        paths = _review_route_objects(snapshot_objects, review_path=review_path, bindings=bindings,
+            reviewer_id=reviewer_id, canonical_task="structure", fragments=fragments)
+        header = _review_task_header(snapshot_id, f"Paden controleren ({len(paths)})",
+            "Paden helpen bij het plaatsen van onderdelen. Zij veranderen de inhoud niet.")
         return f'''
-          {_review_task_header(snapshot_id, copy["fast_title"], copy["fast_lead"])}
+          {header}
           <section class="review-lane-fast">
             <form method="post" action="/review/headings/batch-confirm">
               <input type="hidden" name="snapshot_id" value="{_esc(snapshot_id)}">
               <input type="hidden" name="interaction_id" value="{_esc(new_review_interaction_id())}">
               {_snapshot_revision_input(snapshot_revision)}
               <div class="review-batch-tools">
-                <span>Selecteer alleen koppen die je hebt gecontroleerd.</span>
+                <span>Selecteer alleen paden die je hebt gecontroleerd.</span>
                 <button class="btn-secondary" type="button" data-select-review-batch>Selecteer alles</button>
                 <button class="btn-secondary" type="button" data-clear-review-batch>Selectie wissen</button>
               </div>
-              <ol class="object-index review-heading-list">{"".join(_review_index_item(obj, snapshot_id, checkbox=True, task="structure") for obj in koppen)}</ol>
-              <button class="btn-primary" type="submit">{copy["fast_button"]}</button>
+              <ol class="object-index review-heading-list">{"".join(_review_index_item(obj, snapshot_id, checkbox=True, task="structure") for obj in paths)}</ol>
+              <button class="btn-primary" type="submit">Bevestig geselecteerde paden als structuur</button>
             </form>
           </section>
         '''
@@ -3290,33 +2805,6 @@ def _render_review_card(
     read_inputs=None,
 ) -> str:
     heading = review_card_sentence(obj)
-    obj_text = (obj.get("content") or {}).get("clean_text") or ""
-    heading_norm = " ".join(heading.split())
-    body_norm = " ".join(str(obj_text).split())
-    object_text_html = ""
-    expand_merge = admission_of(obj).get("expand_merge") or {}
-    merged_text = str(expand_merge.get("merged_text") or "").strip()
-    merged_norm = " ".join(merged_text.split())
-    merge_adds_text = bool(
-        merged_norm
-        and merged_norm != heading_norm
-        and merged_norm != body_norm
-    )
-    if (
-        expand_merge.get("kind") == "sentence_continuation"
-        and merge_adds_text
-    ):
-        parts = list(expand_merge.get("parts") or [])
-        missing = str(parts[1] if len(parts) > 1 else "").strip()
-        object_text_html += f'''
-          <aside class="source-continuation-proposal" aria-label="Voorstel om afgebroken zin te herstellen">
-            <h4>Voorstel: afgebroken zin aanvullen</h4>
-            <p><b>Ontbrekende brontekst:</b> {_esc(missing)}</p>
-            <p><b>Herstelde passage:</b> {_esc(merged_text)}</p>
-            <p class="field-help">Na aanvullen ontstaat een nieuwe versie. Die versie is nog niet goedgekeurd en moet opnieuw worden beoordeeld.</p>
-            <a class="btn-secondary" href="{_esc('/source-selection?' + urlencode({'document': snapshot_id, 'object': obj['object_id'], 'task': 'continuation', 'return_task': normalize_review_task(task)}))}">Bronaanvulling herstellen in Vorming</a>
-          </aside>
-        '''
     proposed = proposed_type_of(obj)
     confirmable = str(obj.get("confirmed_object_type") or confirmable_proposed_type(obj))
     confirmed = obj.get("confirmed_object_type") or ""
@@ -3347,19 +2835,9 @@ def _render_review_card(
     approval_disabled = disabled or (" disabled" if current_duty is None else "")
     from src.review.knowledge_path_v1 import is_structural_projection
     structural_heading = review_path != "boom" and is_structural_projection(obj)
-    heading_owner = (
-        f'<p data-heading-owner>Koppen bevestig je op <a href="/source-selection?document={_esc(snapshot_id)}&amp;task=structure">Vorming</a>. '
-        'Correcties voer je uit op Vorming; afwijzen blijft hieronder beschikbaar.</p>'
-        if structural_heading else ""
-    )
-    approval_choice = (
-        f'<label class="check"><input type="radio" name="eindoordeel" value="goedkeuren"{approval_disabled}{_checked(draft.get("eindoordeel", ""), "goedkeuren")}> Goedkeuren — inhoud en indeling kloppen</label>'
-        if not structural_heading else ""
-    )
-    owner = '/source-selection?' + urlencode(dict(document=snapshot_id, object=obj['object_id'], task='repair'))
-    repair_guidance = ('<aside class="banner warn" data-repair-owner>'
-        '<a href="' + _esc(owner) + '">Passage herstellen in Vorming</a>. '
-        'Bronpassage, type en plaats corrigeren maakt een voorstel dat opnieuw beoordeeld moet worden.</aside>')
+    heading_owner = ('<p data-heading-owner>De koppen van een richtlijn worden in de inhoudsopgave bevestigd.</p>'
+                     if structural_heading else '')
+    repair_guidance = ''
     if review_path == 'boom' and 'decision_unit_graph_unresolved' in admission_of(obj).get('reason_codes', []):
         repair_guidance += '<p><a href="/source-selection?' + _esc(urlencode(dict(document=snapshot_id, task='graph'))) + '">Beslisstructuur herstellen in Vorming</a></p>'
     four_eyes_html = ""
@@ -3368,6 +2846,8 @@ def _render_review_card(
             '<div class="banner warn">Voor deze passage is een '
             "<b>onafhankelijke tweede beoordeling nodig</b>.</div>"
         )
+    if content_requires_four_eyes(obj):
+        four_eyes_html += '<p data-four-eyes-advice>Metis adviseert een tweede beoordeling voor deze passage.</p>'
     path_text = found_under_path(obj)
     parent_id = str(obj.get('parent_object_id') or '')
     parent = next((row for row in snapshot_objects if row['object_id'] == parent_id), None)
@@ -3401,25 +2881,31 @@ def _render_review_card(
         _esc(draft['proposed_correction']) + '</textarea></label>'
         if draft.get('proposed_correction') else ''
     )
+    from src.review.ko_document_context_ui_v1 import read_document_context, render_document_context
+    from src.review.ko_receipt_ui_v1 import knowledge_connections_html
+    from src.review.knowledge_object_state_v1 import derive_ko_state
+    derived = derive_ko_state(obj, review_path=review_path, bindings=bindings, fragments=fragments)
     return f"""
                 <p><a class="btn-secondary" href="{_esc(_review_location(console, snapshot_id, task=task or "contextual"))}">← Terug naar kennisvoorstellen</a></p>
                 <article class="object review-card-two-column" data-object-id="{_esc(obj["object_id"])}" data-object-type="{_esc(proposed or confirmable)}" data-confirmed-type="{_esc(str(confirmed or ""))}">
                     <div class="review-decision-layout">
                     <div class="review-source-column">
-                    {_knowledge_review_html(obj, snapshot_objects)}
+                    {render_document_context(snapshot_id, obj, snapshot_objects, task=task,
+                        source=read_document_context(console, read_inputs, obj))}
+                    <details class="ko-source-proof"><summary>Bronbewijs bij het voorstel</summary>{_source_bound_fields_html(obj)}</details>
+                    </div>
+                    <div class="review-choices-column">
+                    {_knowledge_review_html(obj, snapshot_objects, state_label=derived['state'], include_context=False,
+                        reason_html=_ko_state_reasons_html(derived))}
+                    {knowledge_connections_html(obj, snapshot_objects, include_proposals=True)}
                     {_decision_paths_html(console, snapshot_id, obj, snapshot_objects)}
-                    {object_text_html}
-                    {_broncontext_html(obj, snapshot_id, obj["object_id"], passage_ok, task=task)}
-                    {_review_context_block(
+                    <details><summary>Verbonden passages en hun bron</summary>{_review_context_block(
                         obj,
                         snapshot_objects,
                         snapshot_id=snapshot_id,
                         review_path=review_path,
                         task=task, bindings=bindings, fragments=fragments
-                    )}
-                    {context_html}
-                    </div>
-                    <div class="review-choices-column">
+                    )}{context_html}</details>
                   <form id="review-form-{_esc(obj["object_id"])}" class="review-decision-form" method="post" action="/review" data-review-form>
                     <input type="hidden" name="snapshot_id" value="{_esc(snapshot_id)}">
                     <input type="hidden" name="object_id" value="{_esc(obj["object_id"])}">
@@ -3434,20 +2920,23 @@ def _render_review_card(
 
                     {f'<p>{_esc(admission_notice)}</p>' if admission_notice else ''}{repair_guidance}
                     <section class="review-step" data-review-step="c">
-                      <h4>Is deze passage op zichzelf bruikbaar?</h4>
-                      <label class="check"><input type="radio" name="suitability" value="ja"{_checked(draft.get("suitability", ""), "ja")}> Ja, als zelfstandig stukje kennis</label>
-                      <label class="check"><input type="radio" name="suitability" value="mist_context"{_checked(draft.get("suitability", ""), "mist_context")}> Nee, ik mis uitleg eromheen</label>
-                      <label class="check"><input type="radio" name="suitability" value="samenvoegen"{_checked(draft.get("suitability", ""), "samenvoegen")}> Nee, deze hoort samen met een andere passage</label>
-                      <label class="check"><input type="radio" name="suitability" value="alleen_onderbouwing"{_checked(draft.get("suitability", ""), "alleen_onderbouwing")}> Alleen als onderbouwing van een andere passage</label>
-                      <label class="check"><input type="radio" name="suitability" value="geen_kenniseenheid"{_checked(draft.get("suitability", ""), "geen_kenniseenheid")}> Geen zelfstandig stukje kennis</label>
+                      {suitability_choices_html(str(draft.get("suitability", ""))).replace('Is deze passage op zichzelf bruikbaar?', 'Is dit toepasbaar?')}
+                      {closed_steps_note()}
                     </section>
+                    <section class="review-step" data-review-question="completeness">
+                      <h4>Is dit compleet?</h4>
+                      <p>Vergelijk de claim, voorwaarden, uitzonderingen en onderbouwing met de broncontext links. Open zo nodig de hele sectie.</p>
+                      {follow_up_steps("correction")}{_source_discrepancy_block(obj, draft, review_path=review_path)}</div>
+                    </section>
+                    {follow_up_steps("approval")}
                     <section class="review-step" data-review-step="d">
-                      <h4>Staat de passage onder de juiste kop?</h4>
+                      <h4>Staat dit op de juiste plek?</h4>
                       <p>Gevonden onder: <b>{_esc(path_text or "het document")}</b></p>
                       {placement}
                       <label class="check"><input type="radio" name="documentpositie_action" value="dit_klopt"{_checked(draft.get("documentpositie_action", ""), "dit_klopt")}> Dit klopt</label>
                       <input type="hidden" name="parent_choice" value="{_esc(draft.get('parent_choice') or obj.get('parent_object_id') or '')}">
                     </section>
+                    <details class="ko-required-confirmations" open><summary>Type, richting, sterkte en relaties bevestigen</summary>
                     <section class="review-step" data-review-step="e" id="classification-{_esc(obj["object_id"])}">
                       <h4>Wat voor informatie is dit?</h4>
                       <p>{classification_note}</p>
@@ -3473,21 +2962,16 @@ def _render_review_card(
                         review_path=review_path,
                         draft=draft, bindings=bindings, fragments=fragments
                     )}
-                    {_source_discrepancy_block(obj, draft, review_path=review_path)}
+                    </details></div>
                     <section class="review-step" data-review-step="f">
-                      <h4>Wat is je besluit?</h4>
-                      <fieldset id="decision-{_esc(obj["object_id"])}">
-                      {approval_choice}
-                      <label class="check"><input type="radio" name="eindoordeel" value="goedkeuren_na_correctie"{_checked(draft.get("eindoordeel", ""), "goedkeuren_na_correctie")}> Correctie specificeren — maak een nieuw voorstel voor beoordeling</label>
-                      <label class="check"><input type="radio" name="eindoordeel" value="afwijzen"{_checked(draft.get("eindoordeel", ""), "afwijzen")}> Afwijzen — niet gebruiken als kennisobject</label>
-                      <label class="check"><input type="radio" name="eindoordeel" value="later_beoordelen"{_checked(draft.get("eindoordeel", ""), "later_beoordelen")}> Later beoordelen — nog geen besluit</label>
-                      </fieldset>
-                      <p class="field-help" data-decision-hint>Kies een eindoordeel.</p>
+                      {decision_choices_html(str(obj["object_id"]), str(draft.get("eindoordeel", "")),
+                                             approval=None if structural_heading else approval_disabled)}
+                      <p class="field-help" data-decision-hint aria-live="polite">Kies een eindoordeel.</p>
                       <div class="decision-comment" data-comment-field hidden>
                         <label for="comment-{_esc(obj["object_id"])}">Toelichting (verplicht)</label>
                         <textarea id="comment-{_esc(obj["object_id"])}" name="comment">{html.escape(draft.get("comment", ""), quote=True)}</textarea>
                       </div>
-                      {correction_draft}<button class="btn-primary" type="submit" data-submit-review>Review opslaan en volgende</button>
+                      {correction_draft}<button class="btn-primary" type="submit" data-submit-review>Beoordeling opslaan en volgende</button>
                     </section>
                   </form>
                     </div></div>
@@ -3522,7 +3006,7 @@ def _source_context_card(console: OperationsConsole, snapshot_id: str, obj: dict
     return ''.join(parts) + panel + '</section>'
 
 
-def _formation_incomplete_banner(console, snapshot_id: str, *, formation_fragments=None) -> str:
+def _formation_incomplete_banner(console, snapshot_id: str, *, review_path, formation_fragments=None) -> str:
     """Keep unresolved formation visible alongside independent review work."""
     try:
         status = (console.processing_status(snapshot_id) if formation_fragments is None else
@@ -3531,35 +3015,13 @@ def _formation_incomplete_banner(console, snapshot_id: str, *, formation_fragmen
         return ""
     if not status.get("formation_incomplete"):
         return ""
-    link = f'/source-selection?{urlencode({"document": snapshot_id})}'
+    path, label = (('/source-selection', 'Vormingsproblemen behandelen') if review_path == 'boom'
+                   else ('/inzicht/document', 'Bekijk documentdiagnose'))
+    link = f'{path}?{urlencode({"document": snapshot_id})}'
     return ('<div class="banner warn" role="alert" data-formation-incomplete>'
             '<p><strong>Kennisvorming onvolledig.</strong> Zelfstandig geldige voorstellen kunnen worden beoordeeld. '
-            'Resterende bronproblemen en hun herstelacties blijven beschikbaar; publicatie is geblokkeerd.</p>'
-            f'<p><a class="btn-secondary" href="{_esc(link)}">Vormingsproblemen behandelen</a></p></div>')
-
-
-def _passage_choices_html(snapshot_id, obj, inputs, *, context_mode='', context_target=''):
-    """Keep every context choice reachable without rendering the corpus on click."""
-    if inputs is None:
-        return ''
-    params = {'document': snapshot_id, 'object': obj['object_id'], 'context_page': 1}
-    if context_mode:
-        params['context_mode'] = context_mode
-    if context_target:
-        params['context_target'] = context_target
-    hidden = ''.join(f'<input type="hidden" name="{_esc(k)}" value="{_esc(v)}">'
-                     for k, v in params.items())
-    links = []
-    for page, label in ((inputs.choice_page-1, 'Vorige'), (inputs.choice_page+1, 'Volgende')):
-        if page >= 1 and (page <= inputs.choice_page or inputs.choice_page*25 < inputs.choice_total):
-            url = urlencode({**params, 'context_page': page, 'context_q': inputs.choice_query})
-            links.append(f'<a href="/source-selection?{_esc(url)}#passage-context">{label}</a>')
-    return ('<h4>Context toevoegen uit de bron</h4>'
-            f'<form method="get" action="/source-selection">{hidden}'
-            f'<label>Zoek brontekst<input name="context_q" value="{_esc(inputs.choice_query)}"></label>'
-            '<button class="btn-secondary">Zoeken</button></form>'
-            f'<nav aria-label="Bronpassages">{inputs.choice_total} teksten · '
-            f'pagina {inputs.choice_page} · {" · ".join(links)}</nav>')
+            'Publicatie is geblokkeerd.</p>'
+            f'<p><a class="btn-secondary" href="{_esc(link)}">{label}</a></p></div>')
 
 
 def _review_document_source_inputs(console, snapshot_id, objects, read_inputs):
@@ -3573,65 +3035,20 @@ def _review_document_source_inputs(console, snapshot_id, objects, read_inputs):
     return _review_bindings(console, snapshot_id, objects=objects), fragments
 
 
-def _review_formation_notice(console, snapshot_id, read_inputs, *, document_source=None):
-    """Use the complete formation authority when the passage cannot rule it out."""
+def _review_formation_notice(console, snapshot_id, read_inputs, *, review_path, document_source=None):
+    """A passage observation never evaluates or implies document closure."""
+    from src.review.review_passage_read_v1 import ReviewPassageInputs
     if read_inputs is None:
-        return _formation_incomplete_banner(console, snapshot_id)
+        return _formation_incomplete_banner(console, snapshot_id, review_path=review_path)
     if not read_inputs.envelope['_review_check_formation']:
         return ''
-    from src.review.review_passage_read_v1 import ReviewPassageInputs
-    if not isinstance(read_inputs, ReviewPassageInputs):
-        return _formation_incomplete_banner(console, snapshot_id, formation_fragments=document_source)
-    reads = console._document_reads()
-    if reads is not None:
-        reads.envelopes.pop(snapshot_id, None)
-    try:
-        # A passage carrier is only a window. The formation check must use the
-        # complete, identity-verified extraction from the same full envelope
-        # that processing_status will read, never the passage's smaller view.
-        fragments = None
-        # The new immutable read layout can supply a complete prepared view
-        # without reconstructing blocks. A selected window is never closure.
-        envelope = console._envelope(snapshot_id)
-        full_prepared = console._prepared_review_source(envelope)
-        if full_prepared is not None:
-            return _formation_incomplete_banner(console, snapshot_id, formation_fragments=full_prepared)
-        if reads is not None and read_inputs.fragments is not None:
-            from src.vorming.recoverable_formation_v1 import incomplete
-            from src.vorming.source_preparation_context_v1 import KEY, stored_extraction
-            try:
-                envelope = console._envelope(snapshot_id)
-                raw = stored_extraction(envelope) if incomplete(envelope) else None
-            except ConsoleError:
-                raw = None
-            if raw is not None:
-                from src.vorming.prepared_source_views_v1 import SourceFragments, prepare
-                try:
-                    passage = read_inputs.fragments
-                    identity_fields = ('snapshot_id', 'source_id', 'document_id', 'sha256', 'version', 'content_kind')
-                    same_identity = all(read_inputs.envelope.get(key) == envelope.get(key) for key in identity_fields)
-                    if (isinstance(passage, SourceFragments) and passage.name == 'full'
-                            and getattr(passage.root, 'complete', True)
-                            and same_identity
-                            and passage.root.payload['fragments_hash'] == envelope[KEY]['fragments_hash']
-                            and passage.root.docling_record == getattr(raw, 'extraction_record', None)):
-                        # The existing passage carrier proves the entire exact
-                        # extraction, not merely a selected source window.
-                        fragments = passage
-                    else:
-                        fragments = prepare(raw).fragments
-                except (ConsoleError, KeyError, TypeError, ValueError):
-                    # Keep the original full-source validation path for legacy
-                    # inputs that cannot form a prepared carrier.
-                    fragments = None
-        return _formation_incomplete_banner(console, snapshot_id, formation_fragments=fragments)
-    except ConsoleError:
-        # Corrupt prepared evidence stays unavailable; the existing status owner
-        # still renders its fail-closed repair notice without rebuilding views.
-        return _formation_incomplete_banner(console, snapshot_id)
-    finally:
-        if reads is not None:
-            reads.envelopes[snapshot_id] = read_inputs.envelope
+    if isinstance(read_inputs, ReviewPassageInputs):
+        path = '/source-selection' if review_path == 'boom' else '/inzicht/document'
+        link = path + '?' + urlencode({'document': snapshot_id})
+        return ('<div class="banner" role="status" data-document-assessment="not_evaluated">'
+                '<p>De vorming van dit document wordt apart beoordeeld. Je kunt hier deze passage beoordelen.</p>'
+                f'<p><a class="btn-secondary" href="{_esc(link)}">Bekijk documentbeoordeling</a></p></div>')
+    return _formation_incomplete_banner(console, snapshot_id, review_path=review_path, formation_fragments=document_source)
 
 
 def _review_detail_projection(console, account, snapshot_id, obj, objects, review_path, read_inputs):
@@ -3672,6 +3089,8 @@ def _render_review_room(
     read_inputs=None,
     queue_page: int = 1,
     review_revision: str = "",
+    overview_url: str = "",
+    expected_source_list: str = "",
 ) -> str:
     reviewer_id = str(account.get("account_id") or "")
     chosen = document.strip()
@@ -3711,30 +3130,15 @@ def _render_review_room(
             f'{_document_card_heading({**chosen_row, "status": chosen_row["state"]})}'
             "</div>"
         )
-        history_enabled = chosen_task == "history"
-        if history_enabled:
-            loaded_objects, snapshot_revision = console.snapshot_objects_and_revision(
-                chosen,
-                include_blocked=True,
-            )
-            all_object_versions = loaded_objects
-            snapshot_objects = _current_review_objects(loaded_objects)
-        else:
-            snapshot_objects, snapshot_revision = (
-                (read_inputs.objects, read_inputs.revision) if read_inputs is not None else
-                snapshot if snapshot is not None else console.snapshot_objects_and_revision(chosen))
-            all_object_versions = []
+        snapshot_objects, snapshot_revision = (
+            (read_inputs.objects, read_inputs.revision) if read_inputs is not None else
+            snapshot if snapshot is not None else console.snapshot_objects_and_revision(chosen))
         review_path = review_path_for_klasse(chosen_row["class"])
         fragments = None
         bindings = None
-        if not chosen_object_id and not history_enabled:
+        if not chosen_object_id:
             bindings, fragments = _review_document_source_inputs(console, chosen, snapshot_objects, read_inputs)
-        objects_html += _review_formation_notice(console, chosen, read_inputs, document_source=fragments)
-        audit_signals: list[dict[str, Any]] = []
-        if history_enabled:
-            audit_reader = getattr(console, "audit_review_signals", None)
-            if callable(audit_reader):
-                audit_signals = list(audit_reader())
+        objects_html += _review_formation_notice(console, chosen, read_inputs, review_path=review_path, document_source=fragments)
         if not chosen_object_id:
             objects_html += _render_review_index(
                 chosen,
@@ -3742,7 +3146,7 @@ def _render_review_room(
                 review_path,
                 snapshot_revision,
                 task=chosen_task,
-                audit_signals=audit_signals,
+                expected_source_list=expected_source_list,
                 bindings=bindings,
                 reviewer_id=reviewer_id, fragments=fragments,
                 page=queue_page, console=console, batch_selection=batch_selection,
@@ -3751,59 +3155,48 @@ def _render_review_room(
             obj = next((row for row in snapshot_objects if row["object_id"] == chosen_object_id), None)
             if obj is None:
                 raise ConsoleError("unknown_object")
-            if history_enabled:
-                objects_html += _review_object_history(
-                    chosen,
-                    obj,
-                    all_object_versions,
-                    audit_signals,
-                )
-            else:
-                objects_html += '<h2>Kennisvoorstellen beoordelen</h2>'
-                if review_revision and review_revision != snapshot_revision:
-                    objects_html += '<p class="banner warn" data-review-return-changed>De revisie is gewijzigd sinds je naar Vorming ging. Controleer het huidige voorstel en beoordeel deze versie opnieuw.</p>'
-                detail_projection, route = _review_detail_projection(
-                    console, account, chosen, obj, snapshot_objects, review_path, read_inputs)
-                context_html = ""
-                if ('reviewer' in (account.get('roles') or [])
-                        and reviewer_id in chosen_row.get('named_reviewers', [])
-                        and not console.snapshot_is_published(chosen)):
-                    context_html = _source_context_panel(obj, snapshot_objects, chosen, snapshot_revision,
-                        context_target=context_target, source_mode=context_mode == "source",
-                        draft=context_draft, error=context_error, projection=detail_projection,
-                        editable=False)
-                if context_saved:
-                    objects_html += '<p class="banner ok" role="status">Het contextbesluit is opgeslagen. Beoordeel de betrokken passages opnieuw.</p>'
-                conflict_html = _review_conflict_html(conflict, current=obj, draft=draft)
-                source_card = _source_context_card(console, chosen, obj, context_html,
-                    context_target=context_target, context_mode=context_mode, task=chosen_task,
-                    read_inputs=read_inputs)
-                if source_card:
-                    objects_html += conflict_html + source_card
-                    if conflict:
-                        for field, label in (("comment", "Niet opgeslagen toelichting"),
-                                             ("proposed_correction", "Niet opgeslagen correctie")):
-                            if draft.get(field):
-                                objects_html += (f'<aside data-unsaved-review-draft><h3>{label}</h3>'
-                                                 f'<p>{_esc(draft[field])}</p></aside>')
-                elif route and route.get("canonical_task") == "second_review":
-                    if route.get("actionable"):
-                        objects_html += _render_second_review_card(
-                            console,
-                            chosen,
-                            obj,
-                            snapshot_objects,
-                            review_path,
-                            reviewer_id=reviewer_id,
-                            snapshot_revision=snapshot_revision,
-                            read_inputs=read_inputs,
-                        )
-                    else:
-                        objects_html += f"""
-                          <p><a class="btn-secondary" href="/review?document={_esc(chosen)}">← Terug naar kennisvoorstellen</a></p>
-                          <div class="banner warn">Deze tweede beoordeling moet door een andere onafhankelijke reviewer worden uitgevoerd.</div>
-                        """
-                elif chosen_task == "second_review":
+            from src.review.knowledge_object_state_v1 import is_knowledge_object
+            if is_knowledge_object(obj, review_path):
+                from src.review.ko_review_page_v1 import render_review_page
+                from src.review.review_passage_read_v1 import ReviewPassageInputs
+                focused_inputs = read_inputs
+                if focused_inputs is None:
+                    local_bindings = _review_bindings(console, chosen, objects=snapshot_objects) or []
+                    local_fragments = console.review_source_fragments(chosen)
+                    try:
+                        console.open_source_passage(snapshot_id=chosen, object_id=chosen_object_id)
+                        source_available = True
+                    except ConsoleError:
+                        source_available = False
+                    focused_inputs = ReviewPassageInputs(chosen_row, snapshot_objects, local_bindings,
+                        snapshot_revision, local_fragments, source_available)
+                return render_review_page(console, account, focused_inputs, obj,
+                    task=chosen_task, draft=draft, conflict=conflict,
+                    origin_revision=review_revision, overview_url=overview_url, queue_page=queue_page)
+            objects_html += '<h2>Kennisvoorstellen beoordelen</h2>'
+            if review_revision and review_revision != snapshot_revision:
+                objects_html += '<p class="banner warn" data-review-return-changed>De revisie is gewijzigd sinds je naar Vorming ging. Controleer het huidige voorstel en beoordeel deze versie opnieuw.</p>'
+            detail_projection, route = _review_detail_projection(
+                console, account, chosen, obj, snapshot_objects, review_path, read_inputs)
+            context_html = ""
+            if ('reviewer' in (account.get('roles') or [])
+                    and reviewer_id in chosen_row.get('named_reviewers', [])
+                    and not console.snapshot_is_published(chosen)):
+                context_html = _source_context_panel(obj, snapshot_objects, chosen, projection=detail_projection)
+            conflict_html = _review_conflict_html(conflict, current=obj, draft=draft)
+            source_card = _source_context_card(console, chosen, obj, context_html,
+                context_target=context_target, context_mode=context_mode, task=chosen_task,
+                read_inputs=read_inputs)
+            if source_card:
+                objects_html += conflict_html + source_card
+                if conflict:
+                    for field, label in (("comment", "Niet opgeslagen toelichting"),
+                                         ("proposed_correction", "Niet opgeslagen correctie")):
+                        if draft.get(field):
+                            objects_html += (f'<aside data-unsaved-review-draft><h3>{label}</h3>'
+                                             f'<p>{_esc(draft[field])}</p></aside>')
+            elif route and route.get("canonical_task") == "second_review":
+                if route.get("actionable"):
                     objects_html += _render_second_review_card(
                         console,
                         chosen,
@@ -3815,25 +3208,36 @@ def _render_review_room(
                         read_inputs=read_inputs,
                     )
                 else:
-                    objects_html += _render_review_card(
-                        console,
-                        chosen,
-                        obj,
-                        snapshot_objects,
-                        review_path,
-                        draft,
-                        conflict_html,
-                        snapshot_revision,
-                        chosen_task,
-                        context_html=context_html,
-                        read_inputs=read_inputs,
-                    )
+                    objects_html += f"""
+                      <p><a class="btn-secondary" href="/review?document={_esc(chosen)}">← Terug naar kennisvoorstellen</a></p>
+                      <div class="banner warn">Deze tweede beoordeling moet door een andere onafhankelijke reviewer worden uitgevoerd.</div>
+                    """
+            elif chosen_task == "second_review":
+                objects_html += _render_second_review_card(
+                    console,
+                    chosen,
+                    obj,
+                    snapshot_objects,
+                    review_path,
+                    reviewer_id=reviewer_id,
+                    snapshot_revision=snapshot_revision,
+                    read_inputs=read_inputs,
+                )
+            else:
+                objects_html += _render_review_card(
+                    console,
+                    chosen,
+                    obj,
+                    snapshot_objects,
+                    review_path,
+                    draft,
+                    conflict_html,
+                    snapshot_revision,
+                    chosen_task,
+                    context_html=context_html,
+                    read_inputs=read_inputs,
+                )
 
-    if chosen_object_id and snapshot_revision:
-        # Lossy navigation evidence only. Never use an incoming origin token as CAS.
-        origin = _esc(urlencode({'review_revision': snapshot_revision}))
-        objects_html = re.sub(r'href="(/source-selection\?[^"#]*)(#[^"]*)?"',
-            lambda m: 'href="' + m[1] + '&amp;' + origin + (m[2] or '') + '"', objects_html)
     empty = '<p class="muted">Nog geen documenten om te reviewen.</p>' if not envelopes else ""
     return _page(
         f"""
@@ -3962,8 +3366,15 @@ def create_console_app(
                 return await call_next(request)
         return await call_next(request)
 
-    from src.vorming.source_selection_ui_v1 import install as install_source_selection
-    install_source_selection(app, state, _require, _page, _nav, _esc)
+    from src.vorming.source_selection_ui_v1 import install as install_source_selection, require_decision_tree
+    source_dispatcher = install_source_selection(app, state, _require, _page, _nav, _esc)
+    # The controlled stop stays until the old AI start and worker paths are retired (#1017).
+    from src.vorming.prose_transition_api_v1 import install as install_prose_transition
+    install_prose_transition(app, state, _require)
+    from src.vorming.human_annotation_ui_v1 import install as install_annotations
+    install_annotations(app, state, _require, _page, _nav, _esc, dispatcher=source_dispatcher)
+    from src.documents.test_document_deletion_ui_v1 import install as install_test_document_deletion
+    install_test_document_deletion(app, state, _require, _page, _nav, _esc)
 
     from src.settings.metis_mcp_v1 import install_mcp
     install_mcp(app, state, entra, expected_origin, require_account=_require, render_page=_page, nav=_nav)
@@ -3978,8 +3389,18 @@ def create_console_app(
 
     @app.exception_handler(ConsoleError)
     async def console_errors(_request: Request, exc: ConsoleError) -> HTMLResponse:
+        # Only the body read is async; the session lookup and page rendering
+        # are synchronous and must not hold the single worker's event loop.
+        submitted_revision = None
+        if (exc.code == SNAPSHOT_OBJECT_WRITE_CONFLICT and _request.url.path in {
+                '/review/source-exclusions', '/review/source-group', '/review/source-group/reset'}):
+            form = await _request.form()
+            submitted_revision = str(form.get('snapshot_revision') or '')
+        return await run_in_threadpool(_console_error_page, _request, exc, submitted_revision)
+
+    def _console_error_page(_request: Request, exc: ConsoleError, submitted_revision: str | None) -> HTMLResponse:
         from src.console_entra_routes_v1 import identity_unavailable_response
-        from src.request_diagnostics_v1 import current_request_id, note_handled_error
+        from src.request_diagnostics_v1 import current_request_id
         if exc.code == "workflow_document_unavailable":
             from src.request_diagnostics_v1 import note_handled_exception
             note_handled_exception(exc)
@@ -3992,7 +3413,11 @@ def create_console_app(
         except ConsoleError:
             return identity_unavailable_response(_page)
         status = 401 if exc.code in {"not_authenticated", "invalid_credentials"} else 403 if "role_required" in exc.code or exc.code in {"entra_access_denied", "entra_local_auth_disabled"} else 400
-        message = ERROR_COPY.get(exc.code, "Metis kon deze actie niet afronden. Controleer de huidige status voordat je opnieuw probeert. Blijft dit gebeuren? Meld het bij de beheerder.")
+        if submitted_revision is not None:
+            from src.review.review_passage_read_v1 import PREFIX
+            if submitted_revision.startswith(PREFIX):
+                status = 409
+        message = disposition_conflict_message(exc) or ERROR_COPY.get(exc.code, "Metis kon deze actie niet afronden. Controleer de huidige status voordat je opnieuw probeert. Blijft dit gebeuren? Meld het bij de beheerder.")
         filename_error = exc.code == "invalid_store_path" and _request.url.path == "/ingest"
         hint = f'<p class="field-help">{_esc(FILENAME_HINT)}</p>' if filename_error else ""
         processing_details = ""
@@ -4007,7 +3432,7 @@ def create_console_app(
         back = (
             '<p><a href="/ingest">Terug naar Inleveren</a></p>'
             if _request.url.path == "/ingest" and account
-            else '<p><a href="/">Naar Mijn werk</a></p>' if account
+            else '<p><a href="/">Naar mijn startpagina</a></p>' if account
             else '<p><a href="/login">Naar aanmelden</a></p>'
         )
         if account and _request.url.path == "/review/participants":
@@ -4035,59 +3460,124 @@ def create_console_app(
         )
         return HTMLResponse(body, status_code=status)
 
+    def _home_dashboard(account):
+        from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError
+        from src.publication.publish_readiness_ui_v1 import dashboard_publication_actions
+        from src.review.review_workboard_v1 import dashboard_review
+        from src.vorming.source_selection_v1 import dashboard_formation_actions
+
+        roles = set(account["roles"])
+        review_visible = "reviewer" in roles
+        review_count = None
+        review_actions = []
+        formation_actions = []
+        publication_actions = []
+        published_count = None
+        incomplete = False
+        # A failing read (also a PostgreSQL store failure) only marks that part
+        # unknown; the rest of Mijn werk stays visible.
+        from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+        if review_visible:
+            try:
+                review_count, review_actions = dashboard_review(state, account)
+                incomplete = review_count is None
+            except (ConsoleError, WorkflowDocumentStoreError) as exc:
+                note_handled_error(getattr(exc, "code", None) or str(exc))
+                incomplete = True
+        if roles & {"researcher", "reviewer"}:
+            try:
+                formation_actions = dashboard_formation_actions(state, account)
+            except (ConsoleError, WorkflowDocumentStoreError) as exc:
+                note_handled_error(getattr(exc, "code", None) or str(exc))
+                incomplete = True
+        try:
+            documents = state.list_document_cards()
+        except ConsoleError as exc:
+            if exc.code != "workflow_document_unavailable":
+                raise
+            note_handled_error(exc.code)
+            documents = None
+        try:
+            published_count = sum(row["object_count"] for row in state.canonical_publication_store.active_publication_catalog())
+        except CanonicalPublicationStoreError as exc:
+            note_handled_error(str(exc))
+        if "publisher" in roles:
+            if documents is None:
+                incomplete = True
+            else:
+                try:
+                    publication_actions, unavailable = dashboard_publication_actions(state, account, documents)
+                    incomplete = incomplete or unavailable
+                except (ConsoleError, WorkflowDocumentStoreError) as exc:
+                    note_handled_error(getattr(exc, "code", None) or str(exc))
+                    incomplete = True
+        return {
+            "documents": None if documents is None else len({row["logical_document_id"] for row in documents}),
+            "review": review_count,
+            "review_visible": review_visible,
+            "published": published_count,
+            "actions_html": _home_actions(formation_actions, review_actions, publication_actions, incomplete=incomplete),
+        }
+
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-    def home(request: Request) -> str:
+    def home(request: Request):
         account = _current(request)
         if not account:
             return login_form()
-        workflow = "".join(
-            (
-                _home_tile(
-                    href="/ingest",
-                    title="Inleveren",
-                    description="Nieuwe bron toevoegen",
-                    action="Bron inleveren",
-                ),
-                _home_tile(
-                    href="/source-selection",
-                    title="Vorming",
-                    description="Start of hervat verwerking per document",
-                    action="Vorming openen",
-                ),
-                _home_tile(
-                    href="/review",
-                    title="Review",
-                    description="Beoordeel aangeleverde bronnen",
-                    action="Review openen",
-                ),
-                _home_tile(
-                    href="/publish",
-                    title="Publicatie",
-                    description="Goedgekeurde stukken publiceren",
-                    action="Publicatieoverzicht openen",
-                ),
-            )
-        )
-        documents = _home_tile(
-            href="/tree",
-            title="Documenten",
-            description="Zoeken, openen of beheren",
-            action="Documenten openen",
-        )
-        return _page(
-            f"""
-            {_nav(account, "home")}
-            <main class="room home-room" aria-labelledby="home-title">
-              <header class="home-intro">
-                <h1 id="home-title">Mijn werk</h1>
-                <p class="lead">Kies de volgende stap in het proces.</p>
+        if entra is not None and getattr(request.state, "view_check_account", None) is None:
+            try:
+                entra.renew_session(request.cookies.get(COOKIE))
+            except ConsoleError as exc:
+                if exc.code != "not_authenticated":
+                    raise
+                return login_form()
+        dashboard = _home_dashboard(account)
+        body = _page(
+            _nav(account, "home") + f"""
+            <section class="room my-work" aria-labelledby="my-work-title">
+              <header class="my-work-intro">
+                <h1 id="my-work-title">Mijn werk</h1>
               </header>
-              <nav class="home-tiles" aria-label="Werkproces">{workflow}</nav>
-              <nav class="home-library" aria-label="Documentbeheer">{documents}</nav>
-            </main>
-            """,
-            stylesheets=("home.css",),
+              <div class="my-work-tasks">
+                <div data-my-work-actions>{dashboard["actions_html"]}</div>
+                <p class="my-work-empty">Er zijn geen taken die jouw aandacht vragen.</p>
+                <p data-my-work-signed-out hidden>Je sessie is verlopen.
+                  <a href="/login">Meld opnieuw aan</a>.
+                </p>
+              </div>
+              <nav class="my-work-metrics" aria-label="Overzichten">
+                {_home_metric("Documenten", "/tree", "documents", dashboard["documents"])}
+                {_home_metric("Kennisobjecten in review", "/review", "review", dashboard["review"],
+                              hidden=not dashboard["review_visible"])}
+                {_home_metric("Gepubliceerde kennisobjecten", "/publicaties", "published", dashboard["published"])}
+              </nav>
+            </section>
+            """ + _MY_WORK_REFRESH,
+            title="Mijn werk — V&amp;VN Data Services",
+            stylesheets=("my-work.css",),
         )
+        return HTMLResponse(body, headers={"Cache-Control": "no-store"})
+
+    @app.get("/mijn-werk/status", include_in_schema=False)
+    def home_status(request: Request) -> JSONResponse:
+        headers = {"Cache-Control": "no-store"}
+        try:
+            account = _current(request)
+        except ConsoleError as exc:
+            if exc.code != "workflow_identity_unavailable":
+                raise
+            note_handled_error(exc.code)
+            return JSONResponse({"documents": None}, status_code=503, headers=headers)
+        if not account:
+            return JSONResponse({"error": "not_authenticated"}, status_code=401, headers=headers)
+        dashboard = _home_dashboard(account)
+        return JSONResponse(dashboard, status_code=503 if dashboard["documents"] is None else 200, headers=headers)
+
+    @app.get("/publicaties", response_class=HTMLResponse, include_in_schema=False)
+    def active_publications(request: Request) -> HTMLResponse:
+        from src.publication.publish_readiness_ui_v1 import active_publications_page
+
+        return active_publications_page(state, _require(request))
 
     @app.get("/help/{topic}", response_class=HTMLResponse)
     def task_instructions(request: Request, topic: str) -> str:
@@ -4100,14 +3590,14 @@ def create_console_app(
               <h2>Beoordelaars</h2><p>De verantwoordelijke beoordelaar kan de uploader zijn als die bevoegd is.
               De gekozen reviewvorm bepaalt de aanvullende deelname; bestaande onafhankelijke
               controles blijven gelden. Bij bestaande reviewregels mag de uploader niet de enige reviewer zijn.</p>
-              <h2>Verwerking</h2><p>Metis maakt voorstellen; een voorstel is geen inhoudelijk besluit.
-              De verwerking kan worden geblokkeerd. Diagnose staat in Inzicht; starten en hervatten doe je in Vorming.</p>"""),
+              <h2>Verwerking</h2><p>Bij een richtlijn bevestig je de inhoudsopgave en annoteer je de bron. Rond Documentcontrole af en kies ‘Afronden en bouwen’.
+              Bij een beslisboom start of hervat je de verwerking op de documentkaart in Vorming. De diagnose staat in Inzicht.</p>"""),
             "review": ("Beoordelen", "/review", """
               <h2>Bron en betekenis</h2><p>Controleer de passage met de oorspronkelijke bron en de relevante context.
               Metis doet een voorstel; jij bepaalt wat met de passage gebeurt.
               Een zelfstandige passage is begrijpelijk zonder de rest van het document.
               Een definitie legt een begrip uit; een toelichting beschrijft of verklaart iets;
-              een advies zegt wat iemand zou moeten doen. Kop en type zijn voorstellen totdat ze zijn bevestigd.</p>
+              een advies zegt wat iemand zou moeten doen. De kop van een richtlijn is al bevestigd in de inhoudsopgave. Controleer het type van het kennisobject.</p>
               <h2>Richting en sterkte</h2><p>Neem de sterkte over uit de oorspronkelijke richtlijn.
               Kies Sterk of Zwak alleen als de bron dit expliciet vermeldt.
               ‘De werkgroep adviseert’ is geen sterkteaanduiding. Een klinische voorwaarde maakt een advies
@@ -4122,7 +3612,7 @@ def create_console_app(
               <h2>Broncontrole</h2><p>Bronbinding bewijst niet dat alle noodzakelijke context is herkend. Controleer ook de oorspronkelijke bron.</p>
               <h2>Reviewdeelname</h2><p>Archiveren bewaart historie. Een verplichte plek blijft open tot vervanging. De vervanger beoordeelt zelf; geldig werk van anderen blijft behouden. Vervang de primaire reviewer in één handeling.</p>
               <h2>Correctie en bronrol</h2><p>Een correctie maakt een nieuw voorstel voor beoordeling.
-              Kies aaneengesloten bronzinnen; samengevoegde passages worden vervangen door het nieuwe voorstel.
+              Open voor een correctie ‘Aanpassen in de kaart’, wijzig de annotatie en bouw de gewijzigde versie via Documentcontrole.
               Alleen de geselecteerde passage wordt met het beoordelingsformulier beoordeeld. Metis doet relationele voorstellen; bevestig alleen relaties die volgens de bron bij deze passage horen. Een voorwaarde verandert de sterkte van een aanbeveling niet.
               Koppel een bronlabel of context alleen aan passages waarvoor het aantoonbaar geldt.
               Controleer daarbij ook tabellen en kolommen. Nabijheid alleen is onvoldoende.</p>"""),
@@ -4135,7 +3625,7 @@ def create_console_app(
             "documents": ("Documenten", "/tree", """
               <h2>Documentbeheer</h2><p>Zoek een document en open de beschikbare taak.
               Gepubliceerde versies blijven ongewijzigd. Een wijziging van documenttype kan een nieuwe
-              beoordeling of verwerking vereisen. Documentdiagnostiek staat in Inzicht; starten en hervatten doe je in Vorming.</p>"""),
+              beoordeling of verwerking vereisen. Open de annotatiewerkplek voor een richtlijn. Een beslisboom start of hervat je in Vorming. Documentdiagnose staat in Inzicht.</p>"""),
         }
         if topic not in topics:
             raise ConsoleError("unknown_document")
@@ -4151,28 +3641,26 @@ def create_console_app(
         cards = """
           <h2>Inzicht</h2>
           <p class="field-help">Eén plek met vier tabbladen: wat er gebeurt, waar werk blijft liggen en wat de volgende stap is.</p>
-          <div class="doc-list">
+          <div class="doc-list settings-links">
             <a class="doc-card" href="/inzicht?tab=systeem" style="text-decoration:none;"><p class="doc-title">Systeem</p><p>Verzoeken, fouten, fasen en deploys, tot op de milliseconde.</p></a>
             <a class="doc-card" href="/inzicht?tab=kwaliteit" style="text-decoration:none;"><p class="doc-title">Kwaliteit &amp; werkproces</p><p>Bruikbaarheid van voorstellen, herstelwerk en open werk.</p></a>
             <a class="doc-card" href="/inzicht?tab=documenten" style="text-decoration:none;"><p class="doc-title">Documenten</p><p>Verwerking, blokkades en systeemfouten per document.</p></a>
-            <a class="doc-card" href="/inzicht?tab=controles" style="text-decoration:none;"><p class="doc-title">Controles</p><p>Veiligheidstests, routevergelijking en reviewsignalen.</p></a>
+            <a class="doc-card" href="/inzicht?tab=controles" style="text-decoration:none;"><p class="doc-title">Controles</p><p>Bekijk signalen uit de review.</p></a>
           </div>
           <div style="height:18px" aria-hidden="true"></div>
           <h2>Beheer</h2>
-          <div class="doc-list">
+          <div class="doc-list settings-links">
             <a class="doc-card" href="/accounts" style="text-decoration:none;">
               <p class="doc-title">Accounts</p>
               <p>Beheer interne gebruikers en rollen.</p>
             </a>
-            <a class="doc-card" href="/settings/technical" style="text-decoration:none;">
-              <p class="doc-title">Technisch beheer</p>
-              <p>Modelconfiguratie en API-toegang.</p>
-            </a>
+            <a class="doc-card" href="/settings/llm" style="text-decoration:none;"><p class="doc-title">Modelconfiguratie</p><p>Bekijk de ingestelde provider en het model.</p></a>
+            <a class="doc-card" href="/settings/api-access" style="text-decoration:none;"><p class="doc-title">API-toegang</p><p>Beheer koppelingen en toegangsgegevens.</p></a>
             <a class="doc-card" href="/settings/chatgpt" style="text-decoration:none;"><p class="doc-title">ChatGPT-koppeling</p><p>Verbindingsstatus en toegang tot alleen-lezen onderzoek vanuit ChatGPT.</p></a>
           </div>
           <div style="height:18px" aria-hidden="true"></div>
           <h2>Uitleg</h2>
-          <div class="doc-list">
+          <div class="doc-list settings-links">
             <a class="doc-card" href="/over-console" style="text-decoration:none;">
               <p class="doc-title">Over Metis</p>
               <p>Lees hoe Metis werkt, welke begrippen het gebruikt en waar de grenzen liggen.</p>
@@ -4183,7 +3671,6 @@ def create_console_app(
             f"""
             {_nav(account, "settings")}
             <section class="room">
-              <p class="eyebrow">Beheer</p>
               <h1>Instellingen</h1>
               <p class="lead">Inzicht in systeem en werk, beheer van accounts en techniek, en uitleg over Metis.</p>
               {cards}
@@ -4191,19 +3678,6 @@ def create_console_app(
             """,
             title="Instellingen — Metis",
         )
-
-    @app.get("/settings/technical", response_class=HTMLResponse)
-    def technical_management(request: Request, document: str = "", q: str = "", page: int = 1):
-        account = _require(request)
-        if document:
-            return RedirectResponse("/inzicht/document?" + request.url.query, status_code=303, headers={"Cache-Control": "no-store"})
-        return _page(f'''{_nav(account, "settings")}<section class="room">
-          <h1>Technisch beheer</h1>{_passage_formation_status_html(state)}
-          <p class="lead">Configuratie en toegangsbeheer.</p>
-          <div class="doc-list">
-            <a class="doc-card" href="/settings/llm"><p class="doc-title">Modelconfiguratie</p><p>Bekijk de ingestelde provider en het model.</p></a>
-            <a class="doc-card" href="/settings/api-access"><p class="doc-title">API-toegang</p><p>Beheer koppelingen en toegangsgegevens.</p></a>
-          </div></section>''', title="Technisch beheer — Metis")
 
     @app.get("/settings/api-access", response_class=HTMLResponse)
     def settings_api_access(request: Request) -> str:
@@ -4214,7 +3688,7 @@ def create_console_app(
                 f"""
                 {_nav(account, "settings")}
                 <section class="room">
-                  <p><a href="/settings/technical">← Terug naar Technisch beheer</a></p>
+                  <p><a href="/settings">← Terug naar Instellingen</a></p>
                   <p class="eyebrow">Instellingen · API Access</p>
                   <h1>API Access</h1>
                   <div class="banner warn">{_esc(reason)}</div>
@@ -4231,7 +3705,7 @@ def create_console_app(
                     f"""
                     {_nav(account, "settings")}
                     <section class="room">
-                      <p><a href="/settings/technical">← Terug naar Technisch beheer</a></p>
+                      <p><a href="/settings">← Terug naar Instellingen</a></p>
                       <h1>API Access</h1>
                       <div class="banner err">De API Access-opslag is niet bereikbaar. Er is niets gewijzigd.</div>
                     </section>
@@ -4368,14 +3842,8 @@ def create_console_app(
 
         form = ""
         if "publisher" in account["roles"]:
-            scope_boxes = "".join(
-                f'<label class="check"><input type="checkbox" name="application_scopes" value="{_esc(scope)}" checked> {_esc(scope)}</label>'
-                for scope in sorted(VALID_SCOPES)
-            )
-            tenant_scope_boxes = "".join(
-                f'<label class="check"><input type="checkbox" name="tenant_scopes" value="{_esc(scope)}" checked> {_esc(scope)}</label>'
-                for scope in sorted(VALID_SCOPES)
-            )
+            scope_boxes = _scope_boxes("application_scopes", sorted(DEFAULT_SCOPES))
+            tenant_scope_boxes = _scope_boxes("tenant_scopes", sorted(DEFAULT_SCOPES))
             form = f"""
               <form method="post" action="/settings/api-access/provision" class="stack">
                 <div class="sections">
@@ -4424,7 +3892,7 @@ def create_console_app(
             f"""
             {_nav(account, "settings")}
             <section class="room">
-              <p><a href="/settings/technical">← Terug naar Technisch beheer</a></p>
+              <p><a href="/settings">← Terug naar Instellingen</a></p>
               <p class="eyebrow">Instellingen · API Access</p>
               <h1>API Access</h1>
               <p class="lead">Een credential identificeert een consumer-applicatie; tenant- en applicatiebeleid bepalen de effectieve toegang.</p>
@@ -4798,9 +4266,10 @@ def create_console_app(
             f"""
             {_nav(account, "llm-settings")}
             <section class="room">
-              <p><a href="/settings/technical">← Terug naar Technisch beheer</a></p>
+              <p><a href="/settings">← Terug naar Instellingen</a></p>
               <p class="eyebrow">Instellingen · LLM</p>
               <h1>LLM-instellingen</h1>
+              {_passage_formation_status_html(state)}
               <p class="lead">Metis gebruikt één gedeelde deploymentconfiguratie voor alle toegestane LLM-capabilities.</p>
               <div class="doc-list">
                 <article class="doc-card">
@@ -4834,6 +4303,7 @@ def create_console_app(
             """,
             title="Metis uitgelegd — V&amp;VN Data Services",
             stylesheets=("metis-explained.css",),
+            main_id="uitleg-inhoud",
         )
 
     @app.get("/wat-is-nieuw", response_class=HTMLResponse)
@@ -5094,11 +4564,17 @@ def create_console_app(
               var colleagues = document.getElementById("review-colleagues");
               var list = document.getElementById("review_reviewers");
               var options = document.querySelectorAll('input[name="review_option"]');
+              var label = colleagues.querySelector("label");
+              var help = document.getElementById("review-reviewers-help");
               function syncColleagues() {{
                 var chosen = document.querySelector('input[name="review_option"]:checked');
                 var alone = !!chosen && chosen.value === "uploader_sole";
-                colleagues.hidden = alone;
+                var two = !!chosen && chosen.value === "two_others";
+                // Ask for colleagues only once the chosen form of review needs them.
+                colleagues.hidden = !chosen || alone;
                 list.disabled = alone;
+                if (label) label.textContent = two ? "Kies twee collega's" : "Kies een collega";
+                if (help) help.hidden = !two;
               }}
               options.forEach(function (radio) {{ radio.addEventListener("change", syncColleagues); }});
               syncColleagues();
@@ -5190,7 +4666,8 @@ def create_console_app(
             command_id=command_id or None,
             replaces_snapshot_id=replaces_document.strip() or None,
         )
-        return RedirectResponse("/source-selection?" + urlencode({"document": receipt["snapshot_id"], "received": "yes"}), status_code=303)
+        target = "/annotations"
+        return RedirectResponse(target + "?" + urlencode({"document": receipt["snapshot_id"], "received": "yes"}), status_code=303)
 
     @app.get("/tree", response_class=HTMLResponse)
     def tree(request: Request, q: str = "", page: int = 1) -> str:
@@ -5200,7 +4677,7 @@ def create_console_app(
         payload = state.family_tree()
         named_on = ({row["snapshot_id"] for row in state.list_document_cards()
                      if account["account_id"] in (row.get("named_reviewers") or [])}
-                    if can_promote and not can_move else set())
+                    if can_promote and "researcher" not in account["roles"] else set())
         move_family_options = "".join(
             f'<option value="{_esc(family)}"></option>'
             for family in sorted(payload["families"], key=str.casefold)
@@ -5223,17 +4700,25 @@ def create_console_app(
                 except ConsoleError:
                     mutable = False
                 blocked = mutable and child.get("publication_eligibility") == PRE_REVIEW_BLOCKED
+                # Receipt records "not started" as a normal reason; nothing is stuck yet.
+                not_started = blocked and child.get("processing_blocker") == PROCESSING_NOT_STARTED
                 if not mutable:
                     locked = ['<p class="muted">Voor deze versie zijn wijzigacties niet beschikbaar. Gepubliceerde versies blijven ongewijzigd.</p>']
                     if "researcher" in account["roles"]:
                         locked.append('<a class="btn-secondary" href="/ingest">Nieuwe bronversie inleveren</a>')
                     rows.append(_document_action_row("Wijzigen", "".join(locked)))
                 if blocked:
-                    next_step = (
-                        f' <a href="/source-selection?{_esc(urlencode({"document": child["snapshot_id"]}))}">Naar Vorming</a> om de verwerking te starten of te hervatten.'
-                        if can_move else ""
-                    )
-                    pre_review_notice = f'<p class="banner warn">Verwerking niet afgerond. Beoordelen is nog niet beschikbaar.{next_step}</p>'
+                    query = _esc(urlencode({"document": child["snapshot_id"]}))
+                    if child["class"] == "beslisboom":
+                        notice = ("Verwerking nog niet gestart." if not_started else "Verwerking niet afgerond.")
+                        link = f'<a href="/source-selection?{query}">Open de beslisboom in Vorming</a>'
+                    else:
+                        notice = "Na het annoteren en bouwen van kennisobjecten kan de beoordeling beginnen."
+                        link = f'<a href="/annotations?{query}">Open de bron om te annoteren</a>'
+                    if "researcher" in account["roles"] or child["snapshot_id"] in named_on:
+                        notice += " " + link
+                    banner = "banner" if not_started else "banner warn"
+                    pre_review_notice = f'<p class="{banner}">{notice}</p>'
                 if can_move and mutable:
                     rows.append(_document_action_row("Onderwerp", f"""
                         <p class="document-current">Nu: <b>{_esc(child["family"])}</b></p>
@@ -5278,7 +4763,7 @@ def create_console_app(
                 cards.append(
                     f"""
                     <details class="doc-card document-disclosure document-row">
-                      <summary>{_document_row_summary(child, blocked=blocked)}</summary>
+                      <summary>{_document_row_summary(child, blocked=blocked, not_started=not_started)}</summary>
                       {pre_review_notice}
                       <div class="doc-actions document-actions">{"".join(rows)}</div>
                       {_unpublished_delete_control(child, account=account, console=state, next_path="/tree", mutable=mutable)}
@@ -5290,7 +4775,7 @@ def create_console_app(
             blocks.append(
                 f'<h2>Onderwerp {_esc(family)}</h2><div class="doc-list">{"".join(cards)}</div>'
             )
-        empty = '<p class="muted document-empty">Nog geen documenten. Lever eerst een document in.</p>'
+        empty = '<p class="muted document-empty">Nog geen documenten. <a href="/ingest">Lever een document in</a> om te beginnen.</p>'
         return _page(
             f"""
             {_nav(account, "tree")}
@@ -5324,6 +4809,7 @@ def create_console_app(
     @app.post("/tree/processing-recovery")
     def tree_processing_recovery(request: Request, snapshot_id: str = Form(...), reason: str = Form(...)):
         account = _require(request)
+        require_decision_tree(state._envelope(snapshot_id))
         try:
             state.authorize_processing_recovery(actor_id=account["account_id"], snapshot_id=snapshot_id, reason=reason)
         except ConsoleError as exc:
@@ -5346,6 +4832,7 @@ def create_console_app(
     def account_source_page(request: Request, snapshot_id: str = Form(...), page: int = Form(...),
                             category: str = Form(...), note: str = Form(...)):
         account = _require(request)
+        require_decision_tree(state._envelope(snapshot_id))
         try:
             state.account_source_page(actor_id=account["account_id"], snapshot_id=snapshot_id,
                                       page=page, category=category, note=note)
@@ -5359,36 +4846,6 @@ def create_console_app(
                     return response
             raise
         return RedirectResponse('/source-selection?' + urlencode({'document': snapshot_id}) + '#paginas', status_code=303)
-
-    @app.get("/inzicht/document/poging", response_class=JSONResponse)
-    def review_processing_diagnostic_replay(request: Request, document: str, attempt_id: str):
-        account = _require(request)
-        if "reviewer" not in set(account.get("roles") or []):
-            raise ConsoleError("reviewer_role_required")
-        envelope = state._envelope(document)
-        if account["account_id"] not in (envelope.get("named_reviewers") or []):
-            raise ConsoleError("reviewer_not_named_on_snapshot")
-        attempt = next((a for a in envelope.get("processing_attempts", []) if a["attempt_id"] == attempt_id), None)
-        if attempt is None:
-            raise ConsoleError("processing_attempt_not_active")
-        from src.vorming.attempt_diagnostics_v1 import replay_diagnostic
-        if envelope.get("processing_storage") == "task-v1":
-            from src.workflows.formation_task_store_v1 import FormationTaskStore
-            store = FormationTaskStore(state.workflow_document_store)
-            attempt = {**attempt, "diagnostic":store.diagnostic(attempt)}
-            return JSONResponse(replay_diagnostic(attempt,input_resolver=lambda ref:store.resolve_input(ref,expected_snapshot_id=document)),headers={"Cache-Control":"no-store"})
-        return JSONResponse(replay_diagnostic(attempt), headers={"Cache-Control": "no-store"})
-
-    @app.post("/tree/reprocess")
-    @app.post("/tree/resume-formation")
-    def tree_source_selection(request: Request, snapshot_id: str = Form(...)) -> RedirectResponse:
-        account = _require(request)
-        if state.snapshot_is_published(snapshot_id):
-            raise ConsoleError("published_objects_must_not_be_rewritten")
-        state.processing_status(snapshot_id, actor_id=account["account_id"])
-        # Compatibility URLs navigate only. The current revision and operation
-        # are authorized by the existing explicit Starten/Hervatten command.
-        return RedirectResponse("/source-selection?" + urlencode({"document": snapshot_id}), status_code=303)
 
     @app.post("/tree/move")
     def tree_move(
@@ -5513,6 +4970,7 @@ def create_console_app(
         envelope = state._envelope(snapshot_id)
         if account["account_id"] not in (envelope.get("named_reviewers") or []):
             raise ConsoleError("reviewer_not_named_on_snapshot")
+        envelope=state._processing_history_envelope(snapshot_id)
         objects, revision = state.snapshot_objects_and_revision(snapshot_id)
         refusal_issues: list[str] = []
         task_evidence = {}
@@ -5520,6 +4978,8 @@ def create_console_app(
             from src.workflows.formation_task_store_v1 import FormationTaskStore
             task_store = FormationTaskStore(state.workflow_document_store)
             task_evidence = {"input_resolver":lambda ref:task_store.resolve_input(ref,expected_snapshot_id=snapshot_id),"diagnostic_reader":task_store.diagnostic}
+        if envelope.get("human_formation_ref"):
+            task_evidence["source_reader"] = state._prepared_review_source
         payload = processing_evidence_zip(snapshot_id=snapshot_id, revision=revision,
                                           envelope=envelope, objects=objects,
                                           bindings=state.object_review_bindings(snapshot_id, objects=objects),
@@ -5542,6 +5002,7 @@ def create_console_app(
         envelope = state._envelope(snapshot_id)
         if account["account_id"] not in (envelope.get("named_reviewers") or []):
             raise ConsoleError("reviewer_not_named_on_snapshot")
+        envelope=state._processing_history_envelope(snapshot_id)
         objects = state.snapshot_objects(snapshot_id)
         pre_review_blocked = envelope.get("publication_eligibility") == PRE_REVIEW_BLOCKED
         processing = state.processing_status(snapshot_id, actor_id=account["account_id"])
@@ -5593,12 +5054,19 @@ def create_console_app(
         return JSONResponse(payload)
 
 
+    @app.get("/review/context-section", response_class=HTMLResponse)
+    def review_context_section(request: Request, document: str, object: str, task: str = ""):
+        from src.review.ko_document_context_ui_v1 import render_source_section
+        safe_task = requested_review_task(task)
+        return HTMLResponse(render_source_section(state, _require(request), document, object,
+            task=safe_task), headers={'Cache-Control': 'no-store'})
+
     @app.get("/review/bronpassage", response_class=HTMLResponse)
     def review_bronpassage(request: Request, document: str = "", object: str = "", task: str = "") -> str:
+        safe_task = requested_review_task(task)
         account = _require(request)
         chosen = document.strip()
         object_id = object.strip()
-        safe_task = normalize_review_task(task)
         if not chosen or not object_id:
             raise ConsoleError("unknown_object")
         opened = state.open_source_passage(
@@ -5700,6 +5168,13 @@ def create_console_app(
             },
         )
 
+    async def submitted_review_assessment(request: Request) -> dict[str, Any] | None:
+        form = await request.form()
+        fields = ('applicable', 'complete', 'placed_correctly')
+        if not any(field in form for field in fields):
+            return None
+        return {'version': 'review-assessment-v1', **{field: form.get(field) or None for field in fields}}
+
     @app.post("/review")
     def review_post(
         request: Request,
@@ -5712,6 +5187,8 @@ def create_console_app(
         recommendation_strength: str = Form(""),
         recommendation_direction: str = Form(""),
         recommendation_strength_level: str = Form(""),
+        recommendation_review_action: str = Form(""),
+        recommendation_proposal_token: str = Form(""),
         relation_choice: list[str] = Form(default=[]),
         relation_review_ack: str = Form(""),
         suitability: str = Form(""),
@@ -5725,8 +5202,23 @@ def create_console_app(
         return_task: str = Form(""),
         interaction_id: str = Form(""),
         source_discrepancy: list[str] = Form(default=[]),
+        review_ui: str = Form(""),
+        review_action: str = Form(""),
+        applicable: str = Form(""),
+        complete: str = Form(""),
+        placed_correctly: str = Form(""),
+        evidence_not_applicable: str = Form(""),
+        submitted_assessment: dict[str, Any] | None = Depends(submitted_review_assessment),
     ) -> RedirectResponse:
         account = _require(request)
+        if review_ui == "compact-v1":
+            from src.review.ko_review_page_v1 import handle_compact_review
+            return handle_compact_review(state, account, snapshot_id, object_id,
+                snapshot_revision, interaction_id, normalize_review_task(return_task), review_action,
+                dict(applicable=applicable, complete=complete, placed_correctly=placed_correctly), comment,
+                evidence_not_applicable=evidence_not_applicable == 'yes',
+                recommendation_action=recommendation_review_action, proposal_token=recommendation_proposal_token,
+                semantics_choice=(recommendation_direction, recommendation_strength_level))
         mapped = map_eindoordeel(eindoordeel, decision)
         if eindoordeel == "later_beoordelen" or mapped == "later":
             mapped = "later"
@@ -5779,6 +5271,8 @@ def create_console_app(
                 actor_id=account["account_id"],
                 snapshot_id=snapshot_id,
                 object_id=object_id,
+                assessment=submitted_assessment,
+                evidence_not_applicable=evidence_not_applicable == 'yes',
                 decision=mapped,
                 comment=comment,
                 proposed_correction=proposed_correction,
@@ -5878,11 +5372,14 @@ def create_console_app(
                 ),
                 status_code=400 if input_error else 409,
             )
+        from src.review.ko_receipt_ui_v1 import receipt_location
+        def saved_location(location):
+            return receipt_location(location, interaction_id if mapped != 'later' else '', object_id)
         if bounded:
             params = {'document': snapshot_id, 'after': object_id}
             if safe_task := normalize_review_task(return_task):
                 params['task'] = safe_task
-            return RedirectResponse('/review?' + urlencode(params), status_code=303)
+            return RedirectResponse(saved_location('/review?' + urlencode(params)), status_code=303)
         if mapped == "revise" and proposed_correction.strip():
             state.correct_object(
                 actor_id=account["account_id"],
@@ -5918,27 +5415,27 @@ def create_console_app(
             )
             if nxt:
                 return RedirectResponse(
-                    _review_location(
+                    saved_location(_review_location(
                         state,
                         snapshot_id,
                         nxt,
                         task=safe_task,
-                    ),
+                    )),
                     status_code=303,
                 )
             return RedirectResponse(
-                _review_location(state, snapshot_id),
+                saved_location(_review_location(state, snapshot_id)),
                 status_code=303,
             )
         if not safe_task:
             nxt = state.next_review_object_id(snapshot_id, object_id)
             if nxt:
                 return RedirectResponse(
-                    _review_location(state, snapshot_id, nxt),
+                    saved_location(_review_location(state, snapshot_id, nxt)),
                     status_code=303,
                 )
         return RedirectResponse(
-            _review_location(state, snapshot_id, task=safe_task),
+            saved_location(_review_location(state, snapshot_id, task=safe_task)),
             status_code=303,
         )
 
@@ -5948,6 +5445,7 @@ def create_console_app(
             command_id: str = Form(""), snapshot_revision: str = Form(""),
             source_checked: str = Form("")) -> Response:
         account = _require(request)
+        require_decision_tree(state._envelope(snapshot_id))
         if source_checked != "1":
             raise ConsoleError("source_context_check_required")
         from src.review.source_context_review_v1 import confirm_source_exclusions
@@ -5964,6 +5462,7 @@ def create_console_app(
             reason: str = Form(""), command_id: str = Form(""), snapshot_revision: str = Form(""),
             source_checked: str = Form("")) -> Response:
         account = _require(request)
+        require_decision_tree(state._envelope(snapshot_id))
         if source_checked != "1":
             raise ConsoleError("source_context_check_required")
         from src.review.source_context_review_v1 import confirm_source_group
@@ -5978,70 +5477,12 @@ def create_console_app(
             group_command_id: str = Form(""), reason: str = Form(""), command_id: str = Form(""),
             snapshot_revision: str = Form("")) -> Response:
         account = _require(request)
+        require_decision_tree(state._envelope(snapshot_id))
         from src.review.source_context_review_v1 import reset_source_group
         reset_source_group(state, actor_id=account["account_id"], snapshot_id=snapshot_id,
             group_command_id=group_command_id, reason=reason, command_id=command_id,
             expected_revision=snapshot_revision)
         return RedirectResponse('/source-selection?' + urlencode({'document': snapshot_id, 'task': 'disposition'}), status_code=303)
-
-    @app.post("/review/source-context")
-    def review_source_context(request: Request, snapshot_id: str = Form(...), source_object_id: str = Form(...),
-                              role: str = Form(""), target_object_ids: list[str] = Form(default=[]),
-                              reason: str = Form(""), command_id: str = Form(""), snapshot_revision: str = Form(""),
-                              source_checked: str = Form(""), return_object_id: str = Form(""),
-                              review_revision: str = Form("")) -> Response:
-        account = _require(request)
-        objects = state.snapshot_objects(snapshot_id)
-        return_id = return_object_id if any(row["object_id"] == return_object_id for row in objects) else source_object_id
-        pair_target = return_id if return_id != source_object_id else ""
-        try:
-            if source_checked != "1":
-                raise ConsoleError("source_context_check_required")
-            from src.review.review_passage_read_v1 import resolve_review_revision
-            snapshot_revision = resolve_review_revision(state, snapshot_id, snapshot_revision)
-            state.confirm_source_context(actor_id=account['account_id'], snapshot_id=snapshot_id,
-                source_object_id=source_object_id, role=role, target_object_ids=target_object_ids,
-                reason=reason, command_id=command_id, expected_revision=snapshot_revision)
-        except ConsoleError as exc:
-            if exc.code not in {"source_context_role_invalid", "source_context_reason_required",
-                    "source_context_target_required", "source_context_check_required", "open_original_required",
-                    "source_context_command_required", SNAPSHOT_OBJECT_WRITE_CONFLICT}:
-                raise
-            if pair_target and any(row["object_id"] == pair_target and role_of(row) for row in state.snapshot_objects(snapshot_id)):
-                pair_target = ""
-            from src.vorming.source_selection_ui_v1 import render_context
-            return HTMLResponse(render_context(state, account, snapshot_id, source_object_id,
-                context_target=pair_target, context_mode="source", review_revision=review_revision,
-                context_draft={"role": role, "reason": reason, "target_object_ids": target_object_ids},
-                context_error=ERROR_COPY.get(exc.code, "Het document is gewijzigd. Controleer je keuzes opnieuw."),
-                ), status_code=409 if exc.code == SNAPSHOT_OBJECT_WRITE_CONFLICT else 400)
-        location = '/source-selection?' + urlencode({'document': snapshot_id, 'object': return_id, **({'review_revision': review_revision} if review_revision else {})})
-        return RedirectResponse(location + "&context_saved=yes#passage-context", status_code=303)
-
-    @app.post("/review/context/accept")
-    def review_context_accept(
-        request: Request,
-        snapshot_id: str = Form(...),
-        object_id: str = Form(...),
-        snapshot_revision: str = Form(""),
-        return_task: str = Form(""),
-        review_revision: str = Form(""),
-    ) -> RedirectResponse:
-        account = _require(request)
-        from src.review.review_passage_read_v1 import resolve_review_revision
-        snapshot_revision = resolve_review_revision(state, snapshot_id, snapshot_revision.strip())
-        state.accept_source_continuation(
-            actor_id=account["account_id"],
-            snapshot_id=snapshot_id,
-            object_id=object_id,
-            expected_revision=snapshot_revision.strip() or None,
-        )
-        safe_task = normalize_review_task(return_task)
-        return RedirectResponse(
-            '/source-selection?' + urlencode({'document': snapshot_id, 'object': object_id,
-                'task': 'continuation', 'return_task': safe_task, 'continuation_saved': 'yes', **({'review_revision': review_revision} if review_revision else {})}),
-            status_code=303,
-        )
 
     @app.post("/review/headings/batch-confirm")
     def review_headings_batch_confirm(
@@ -6052,9 +5493,13 @@ def create_console_app(
         interaction_id: str = Form(""),
     ) -> RedirectResponse:
         account = _require(request)
+        if review_path_for_klasse(state._envelope(snapshot_id)["class"]) != "boom":
+            raise HTTPException(status_code=404)
         raw = [object_ids] if isinstance(object_ids, str) else list(object_ids or [])
         try:
-            current_rows = state.snapshot_objects(snapshot_id)
+            documents = getattr(state, 'workflow_document_store', None)
+            current_rows = (documents.review_command_current_heads(snapshot_id, raw)
+                            if documents is not None else state.snapshot_objects(snapshot_id))
             by_id = {
                 str(row.get("object_id") or ""): row
                 for row in current_rows
@@ -6082,9 +5527,6 @@ def create_console_app(
         except ConsoleError as exc:
             if exc.code != SNAPSHOT_OBJECT_WRITE_CONFLICT:
                 raise
-            if review_path_for_klasse(state._envelope(snapshot_id)["class"]) != "boom":
-                from src.vorming.source_selection_ui_v1 import render_structure
-                return HTMLResponse(render_structure(state, account, snapshot_id, conflict=True), status_code=409)
             return HTMLResponse(
                 _render_review_room(
                     state,
@@ -6095,8 +5537,6 @@ def create_console_app(
                 ),
                 status_code=409,
             )
-        if review_path_for_klasse(state._envelope(snapshot_id)["class"]) != "boom":
-            return RedirectResponse('/source-selection?' + urlencode({'document': snapshot_id, 'task': 'structure'}), status_code=303)
         return RedirectResponse(_review_location(state, snapshot_id, task="structure"), status_code=303)
 
     @app.post("/review/relations")
@@ -6139,11 +5579,24 @@ def create_console_app(
         snapshot_id: str = Form(...),
         object_id: str = Form(...),
         snapshot_revision: str = Form(""),
-        action: str = Form(...),
+        action: str = Form(""),
         comment: str = Form(""),
         interaction_id: str = Form(""),
+        review_ui: str = Form(""),
+        review_action: str = Form(""),
+        applicable: str = Form(""),
+        complete: str = Form(""),
+        placed_correctly: str = Form(""),
+        evidence_not_applicable: str = Form(""),
+        submitted_assessment: dict[str, Any] | None = Depends(submitted_review_assessment),
     ) -> RedirectResponse:
         account = _require(request)
+        if review_ui == "compact-v1":
+            from src.review.ko_review_page_v1 import handle_compact_review
+            return handle_compact_review(state, account, snapshot_id, object_id,
+                snapshot_revision, interaction_id, 'second_review', review_action,
+                dict(applicable=applicable, complete=complete, placed_correctly=placed_correctly), comment, second=True,
+                evidence_not_applicable=evidence_not_applicable == 'yes')
         if not snapshot_revision.strip():
             raise ConsoleError("snapshot_revision_required")
         from src.review.review_passage_read_v1 import resolve_review_revision
@@ -6177,6 +5630,8 @@ def create_console_app(
                 object_id=object_id,
                 expected_revision=snapshot_revision.strip() or None,
                 interaction_evidence=evidence,
+                assessment=submitted_assessment,
+                evidence_not_applicable=evidence_not_applicable == 'yes',
             )
         elif action == "revise":
             if not comment.strip():
@@ -6214,13 +5669,14 @@ def create_console_app(
             ),
             "",
         )
+        from src.review.ko_receipt_ui_v1 import receipt_location
         if nxt:
             return RedirectResponse(
-                _review_location(state, snapshot_id, nxt, task="second_review"),
+                receipt_location(_review_location(state, snapshot_id, nxt, task="second_review"), interaction_id, object_id),
                 status_code=303,
             )
         return RedirectResponse(
-            _review_location(state, snapshot_id),
+            receipt_location(_review_location(state, snapshot_id), interaction_id, object_id),
             status_code=303,
         )
 
@@ -6234,7 +5690,8 @@ def create_console_app(
         account = _require(request)
         if publish_confirmed != "yes":
             raise ConsoleError("publish_confirmation_required")
-        result = state.publish(actor_id=account["account_id"], snapshot_id=snapshot_id)
+        with diagnostic_phase("publish_commit"):
+            result = state.publish(actor_id=account["account_id"], snapshot_id=snapshot_id)
         if result.get("status") != "PASS":
             blockers = result.get("blockers") or ["object_tuple_required"]
             raise ConsoleError(str(blockers[0]))
@@ -6247,8 +5704,8 @@ def create_console_app(
         access_rows = entra.access_rows() if entra is not None else {}
         for public in sorted(state.list_accounts(), key=lambda item: item["username"]):
             role_boxes = "".join(
-                f'<label class="check"><input type="checkbox" name="roles" value="{name}"'
-                f'{" checked" if name in public["roles"] else ""}>{name}</label>'
+                f'<label class="choice"><input type="checkbox" name="roles" value="{name}"'
+                f'{" checked" if name in public["roles"] else ""}> {name}</label>'
                 for name in ("researcher", "reviewer", "publisher")
             )
             role_form = ""
@@ -6256,8 +5713,10 @@ def create_console_app(
                 role_form = f"""
                   <form method="post" action="/accounts/roles">
                     <input type="hidden" name="account_id" value="{_esc(public["account_id"])}">
-                    <p>Rollen wijzigen</p>
-                    {role_boxes}
+                    <fieldset class="account-roles">
+                      <legend>Rollen</legend>
+                      <div class="choice-row">{role_boxes}</div>
+                    </fieldset>
                     <button class="btn-secondary" type="submit">Rollen wijzigen</button>
                   </form>
                 """
@@ -6286,7 +5745,7 @@ def create_console_app(
         form = ""
         if "publisher" in account["roles"] and entra is None:
             form = """
-              <form method="post" action="/accounts">
+              <form method="post" action="/accounts" class="account-new">
                 <div class="sections">
                   <div class="section">
                     <h3>Nieuwe gebruiker</h3>
@@ -6383,12 +5842,8 @@ def create_console_app(
     from src.settings.quality_metrics_app_v1 import install_quality_routes
     from src.settings.insight_v1 import insight_tabs
     install_quality_routes(app, state, _require, _page, tabs=insight_tabs)
-    from src.settings.route_comparison_app_v1 import install_route_comparison_routes
-    install_route_comparison_routes(app, state, _require, _page)
     from src.review.decision_review_ui_v1 import install_decision_review_routes
     install_decision_review_routes(app, state, _require, _page)
     from src.review.review_participation_ui_v1 import install_routes as install_participation_routes
     install_participation_routes(app, state, _require, _page)
-    from src.settings.insight_v1 import install_insight_legacy_routes
-    install_insight_legacy_routes(app, _require)
     return app

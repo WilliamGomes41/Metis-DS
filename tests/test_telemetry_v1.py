@@ -291,6 +291,29 @@ def test_unmatched_paths_get_a_fixed_label_and_inbound_trace_reaches_the_span(ev
         assert format(span.get_span_context().trace_id, '032x') == trace
 
 
+@pytest.mark.parametrize('header_length', [55, 512, 513, 10_000])
+def test_azure_request_bounds_inbound_traceparent(header_length):
+    from opentelemetry.sdk.trace import TracerProvider
+    from src.request_diagnostics_v1 import AzureTelemetry
+
+    provider = TracerProvider()
+    telemetry = AzureTelemetry.__new__(AzureTelemetry)
+    telemetry.tracer = provider.get_tracer('test')
+    trace_id = '0af7651916cd43dd8448eb211c80319c'
+    header = f'00-{trace_id}-b7ad6b7169203331-01'.ljust(header_length)
+    try:
+        with telemetry.request('/review', traceparent=header) as span:
+            context = span.get_span_context()
+            assert context.is_valid
+            if header_length <= 512:
+                assert context.trace_id == int(trace_id, 16)
+            else:
+                assert context.trace_id != int(trace_id, 16)
+                assert span.parent is None
+    finally:
+        provider.shutdown()
+
+
 def test_standalone_errors_follow_the_window_and_request_filters():
     now = time.time()
     rows = _history(now)
@@ -338,7 +361,7 @@ def test_quality_trend_uses_only_comparable_reports():
                {'calculation_id': 'b', 'report': report('2026-10-02', {'route': 'deterministic'})},
                {'calculation_id': 'c', 'report': report('2026-10-02', {'route': 'semantic'}, 'v2')},
                {'calculation_id': 'd', 'report': current}]
-    view = {'record': {'calculation_id': 'd'}, 'report': current, 'history': history}
+    view = {'record': {'calculation_id': 'd', 'completed_at': '2026-10-03T08:00:00Z'}, 'report': current, 'history': history}
     assert [row['calculation_id'] for row in quality_projection(view)['trend']] == ['a', 'd']
 
 
@@ -521,10 +544,10 @@ def test_page_and_api_require_login_and_render(hub, *, production_app, productio
     app = production_app(console)
     with TestClient(app, base_url='https://testserver') as client:
         assert client.get('/telemetry/api/summary').status_code == 401
-        assert client.get('/telemetry', follow_redirects=False).status_code == 401
+        assert client.get('/telemetry', follow_redirects=False).status_code == 404
         client.post('/login', data={'username': 'beheer', 'password': 'fixture-only'}, follow_redirects=False)
         alias = client.get('/telemetry', follow_redirects=False)
-        assert alias.status_code == 303 and alias.headers['location'] == '/inzicht?tab=systeem'
+        assert alias.status_code == 404
         page = client.get('/inzicht?tab=systeem')
         assert page.status_code == 200 and 'id="tm-insights"' in page.text and 'data-initial-tab="systeem"' in page.text
         summary = client.get('/telemetry/api/summary', params={'window': '1h', 'q': 'snap-8e5d062cf95bfe2f-6a00cd1d'})

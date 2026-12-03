@@ -1,3 +1,5 @@
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from test_t4_single_knowledge_path_invariants import _allowed_source
 """Passive measurement contract and lifecycle regression evidence.
 # release-control-evidence: scope/belofte
@@ -112,16 +114,17 @@ def test_settings_and_capture_do_not_expand_document_access(tmp_path, *, product
     outsider = console.create_account(username='outsider', password=PASSWORD, roles=('researcher',))
     assert capture(console, outsider)['documents'] == []
     client = TestClient(production_app(console))
-    assert client.get('/settings/quality').status_code == 401
+    assert client.get('/inzicht?tab=kwaliteit&view=table').status_code == 401
     response = client.post('/login', data={'username': users['researcher']['username'], 'password': PASSWORD})
     assert response.status_code == 200
-    response = client.get('/settings/quality')
+    response = client.get('/inzicht?tab=kwaliteit&view=table')
     assert 'href="/inzicht?tab=kwaliteit"' in response.text
     assert 'href="/settings/quality/compare"' not in response.text
     assert response.status_code == 200, response.text
     assert 'Kwaliteit &amp; werkproces' in response.text
-    assert 'Niet volledig meetbaar' in response.text
-    assert client.get('/settings/quality?from=invalid').status_code == 400
+    assert 'Gebouwde KO’s' in response.text
+    assert 'Niet volledig meetbaar' in client.get('/inzicht?tab=kwaliteit&view=table&analysis=review').text
+    assert client.get('/inzicht?tab=kwaliteit&view=table&from=invalid').status_code == 400
 
 
 def test_real_review_carries_evidence_atomically_and_reading_does_not_change_authority(tmp_path, *, production_console):
@@ -136,7 +139,7 @@ def test_real_review_carries_evidence_atomically_and_reading_does_not_change_aut
         review_stage='first_review', focal=focal, objects=objects, review_path='richtlijn')
     console.review_object(actor_id=users['reviewer_a']['account_id'], snapshot_id=sid,
         object_id=oid, decision='approve', confirmed_object_type='definition',
-        expected_revision=console.objects_revision(sid), interaction_evidence=interaction)
+        expected_revision=console.objects_revision(sid), interaction_evidence=interaction, assessment=affirmative_assessment(), evidence_not_applicable=True)
     event = next(e for e in reversed(read_events(console._ledger_path)) if e['event_type'] == 'clinical_review_approve')
     assert event['details']['quality_evidence']['run_id']
     before = stable_hash(console.snapshot_objects(sid))
@@ -188,6 +191,10 @@ def test_final_context_stays_closed_but_second_review_remains_open():
     obj["governance"] = {"validation_status": "approved", "second_review": {"required": True, "status": "pending"}}
     obj["confirmed_object_type"] = "definition"
     obj["risk"] = {"risk_level": "high", "requires_second_review": True}
+    doc["bindings"] = approved_bindings([obj], "reviewer-a")
+    assert build_report([doc], as_of=NOW)["open_passages"] == 0
+    obj["metadata"]["review_policy"] = {"contract": "explicit-review-v1", "revision": 1,
+        "primary": "reviewer-a", "assignments": [{"reviewer_id": "reviewer-b", "participation": "required"}]}
     doc["bindings"] = approved_bindings([obj], "reviewer-a")
     assert build_report([doc], as_of=NOW)["open_passages"] == 1
     obj["governance"]["second_review"]["status"] = "approved"

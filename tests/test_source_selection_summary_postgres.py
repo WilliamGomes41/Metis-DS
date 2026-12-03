@@ -89,7 +89,8 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
     from src.request_diagnostics_v1 import current_request_id
 
     console, users, _, _ = _system(tmp_path, production_console=production_console)
-    sid = _received(console, users, title='Concurrent checkpoint availability')
+    # Large formation checkpoints belong to a running prose attempt; a tree has no model formation.
+    sid = _received(console, users, 'Concurrent checkpoint availability')
     attempt, _ = console.reserve_source_selection(
         actor_id=users['researcher']['account_id'], snapshot_id=sid,
         command_id='checkpoint-read-proof', expected_revision=console.objects_revision(sid))
@@ -149,7 +150,7 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
                     elapsed = time.perf_counter() - started
                     durations.append({'detail': bool(params), 'seconds': round(elapsed, 3)})
                     assert response.status_code == 200
-                    assert 'Status: bezig' in response.text
+                    assert 'Concurrent checkpoint availability' in response.text
                     assert elapsed < budget
             finally:
                 pause['release'].set()
@@ -342,6 +343,7 @@ def test_missing_projection_requires_explicit_resumable_backfill(
     with store._connect() as con:
         con.execute('ALTER TABLE workflow.documents DISABLE TRIGGER refresh_source_selection_summary')
         con.execute('UPDATE workflow.documents SET source_selection_summary=NULL WHERE snapshot_id=%s', (sid,))
+        con.execute('SET CONSTRAINTS ALL IMMEDIATE')
         con.execute('ALTER TABLE workflow.documents ENABLE TRIGGER refresh_source_selection_summary')
     with pytest.raises(WorkflowDocumentStoreError):
         store.list_source_selection_summaries()

@@ -33,10 +33,10 @@ def test_diagnosis_opens_each_actual_passage_and_no_get_changes_native_work(tmp_
     assert {parse_qs(urlsplit(url).query)['object'][0] for url in links} == set(expected)
     for url in links:
         query = parse_qs(urlsplit(url).query)
-        assert urlsplit(url).path == '/source-selection' and query['document'] == [sid]
+        assert urlsplit(url).path == '/review' and query['document'] == [sid] and query['task'] == ['inventory']
         owner = browser.get(url)
         assert owner.status_code == 200, owner.text
-        assert '<h1>Vorming</h1>' in owner.text
+        assert 'action="/review/resolve"' not in owner.text
         from html import escape
         assert escape(expected[query['object'][0]]) in owner.text
     assert state() == before
@@ -72,15 +72,13 @@ def test_unknown_reason_and_missing_identity_are_evidence_not_invented_editor_id
     html = _diagnosis_actions_html(processing_diagnostics(objects), 'source & snapshot', objects)
     links = Links(html).hrefs
     assert len(links) == 1
-    assert parse_qs(urlsplit(links[0]).query) == {'document': ['source & snapshot'], 'object': ['actual'], 'task': ['repair']}
+    assert parse_qs(urlsplit(links[0]).query) == {'document': ['source & snapshot'], 'object': ['actual'], 'task': ['inventory']}
     assert 'blocked-1' not in html
 
 
 @pytest.mark.parametrize(('code', 'path', 'task'), [
-    ('source_passage_review_incomplete', '/source-selection', None),
-    ('review_disposition_inconsistent', '/source-selection', 'repair'),
-    ('review_repair_incomplete', '/source-selection', 'repair'),
-    ('source_formation_incomplete', '/source-selection', None),
+    ('source_passage_review_incomplete', '/inzicht/document', None),
+    ('source_formation_incomplete', '/inzicht/document', None),
     ('pre_review_processing_incomplete', '/source-selection', None),
     ('review_work_incomplete', '/review', None),
     ('four_eyes_required', '/review', None),
@@ -92,10 +90,20 @@ def test_publication_explains_blocker_and_opens_its_existing_owner(code, path, t
     assert url.path == path
     assert parse_qs(url.query) == {'document': ['snapshot & exact'], **({'task': [task]} if task else {})}
     assert view['code'] == code
+    if code in {'source_passage_review_incomplete', 'source_formation_incomplete'}:
+        tree = _blocker_view(code, 'snapshot & exact', decision_tree=True)
+        assert urlsplit(tree['recovery_href']).path == '/source-selection'
 
 
 def test_unknown_publication_gate_does_not_invent_a_human_task():
     assert _blocker_view('unknown_integrity_gate', 'snapshot')['recovery_href'] is None
+
+
+@pytest.mark.parametrize('code', ['review_disposition_inconsistent', 'review_repair_incomplete'])
+def test_publication_repair_blocker_has_no_retired_repair_link(code):
+    view = _blocker_view(code, 'snapshot & exact')
+    assert view['recovery_href'] is None and view['recovery_label'] is None
+    assert view['code'] == code
 
 
 def _publication_owner(client, sid, code):
@@ -119,40 +127,41 @@ def test_publication_source_blocker_opens_its_blocked_candidates(tmp_path, *, pr
                        console.object_review_bindings(sid), read_events(console._ledger_path)))
     owner = reviewer.get(href)
     assert owner.status_code == 200
-    owner_links = [parse_qs(urlsplit(url).query) for url in Links(owner.text).hrefs]
-    assert blocked <= {q['object'][0] for q in owner_links if q.get('document') == [sid] and q.get('object')}
+    passages = {}
+    for link in Links(owner.text).hrefs:
+        url = urlsplit(link)
+        params = parse_qs(url.query)
+        if url.path == '/review' and params.get('document') == [sid] and params.get('task') == ['inventory'] and params.get('object'):
+            passages[params['object'][0]] = link
+    assert blocked <= passages.keys()
+    for oid in blocked:
+        passage = reviewer.get(passages[oid], follow_redirects=False)
+        assert passage.status_code == 200 and oid in passage.text
     assert (console.snapshot_objects(sid), console.objects_revision(sid),
             console.object_review_bindings(sid), read_events(console._ledger_path)) == before
 
 
-def test_publication_repair_blocker_opens_requested_revision(tmp_path, *, production_console, production_app):
+def test_publication_repair_blocker_shows_the_reason_without_a_repair_link(tmp_path, *, production_console, production_app):
     from fastapi.testclient import TestClient
-    from tests.test_closed_review_loop_v1 import _system as setup, _review
+    from tests.test_closed_review_loop_v1 import _system as setup
     console, _, reviewer, sid, ids = setup(tmp_path, production_console=production_console)
     console.create_account(username='publisher.862', password='publisher-862-secret', roles=('publisher',))
     oid = ids[0]
-    _review(console, reviewer, sid, oid, decision='revise', suitability='mist_context',
-            eindoordeel='goedkeuren_na_correctie', comment='Context ontbreekt.')
+    from tests.semantic_fixture_support import install_fixture_history
+    rows = console._load_objects(sid)
+    current = console._current_object(sid, oid)
+    legacy = next(row for row in rows if (row['object_id'], row['object_version']) ==
+                  (oid, current['object_version']))
+    legacy['governance']['validation_status'] = 'revise'
+    install_fixture_history(console, sid, rows)
     readiness = console.publication_readiness(sid)
     assert oid in readiness['review_repair_object_ids']
     publisher = TestClient(production_app(console), base_url='https://testserver')
     assert publisher.post('/login', data={'username': 'publisher.862', 'password': 'publisher-862-secret'},
                           follow_redirects=False).status_code == 303
-    href = _publication_owner(publisher, sid, 'review_repair_incomplete')
-    browser = TestClient(production_app(console), base_url='https://testserver')
-    assert browser.post('/login', data={'username': 'bert', 'password': 'bert-secret'},
-                        follow_redirects=False).status_code == 303
-    before = deepcopy((console.snapshot_objects(sid), console.objects_revision(sid),
-                       console.object_review_bindings(sid), read_events(console._ledger_path)))
-    owner = browser.get(href)
-    assert owner.status_code == 200
-    repair_links = [url for url in Links(owner.text).hrefs if parse_qs(urlsplit(url).query).get('object') == [oid]]
-    assert repair_links, 'The publication repair link must expose the requested revision'
-    assert all(parse_qs(urlsplit(url).query).get('object') != [ids[1]] for url in Links(owner.text).hrefs)
-    editor = browser.get(next(url for url in repair_links if urlsplit(url).path == '/source-selection'))
-    assert editor.status_code == 200 and 'data-formation-repair' in editor.text
-    assert oid in editor.text
-    assert browser.get(href).status_code == 200
-    assert publisher.get(href).status_code == 403
-    assert (console.snapshot_objects(sid), console.objects_revision(sid),
-            console.object_review_bindings(sid), read_events(console._ledger_path)) == before
+    publication = publisher.get('/publish', params={'document': sid})
+    assert publication.status_code == 200
+    blocker = publication.text.split('data-blocker-code="review_repair_incomplete">', 1)[1].split('</li>', 1)[0]
+    assert Links(blocker).hrefs == [], 'The retired repair task must not be linked from Publicatie'
+    assert 'task=repair' not in publication.text
+    assert 'review_repair_incomplete' in console.publication_readiness(sid)['blockers']

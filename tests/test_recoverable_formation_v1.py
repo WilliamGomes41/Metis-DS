@@ -6,6 +6,8 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 import json
 
@@ -105,7 +107,7 @@ def partial_story(tmp_path, make_console=None, *, production_console):
     # Existing review authority remains exact; recovery cannot replace it.
     final.review_object(actor_id=reviewer, snapshot_id=sid, object_id=first['object_id'],
                         decision='approve', confirmed_object_type='recommendation',
-                        recommendation_direction='for', recommendation_strength_level='not_stated')
+                        recommendation_direction='for', recommendation_strength_level='not_stated', assessment=affirmative_assessment(), evidence_not_applicable=True)
     with pytest.raises(ConsoleError, match='pre_review_retry_existing_work'):
         final.resume_formation(**{**command, 'command_id': 'resume-reviewed',
                                 'expected_revision': final.objects_revision(sid)})
@@ -123,14 +125,14 @@ def test_review_points_to_problems_with_or_without_candidate(tmp_path, *, produc
     assert incomplete(state._envelope(sid))
     client = TestClient(production_app(state))
     client.cookies.set(COOKIE, state.authenticate('reviewer', 'strong-test-password')['token'])
-    page = client.get('/review', params={'document': sid, 'task': 'individual'}).text
+    page = client.get('/review', params={'document': sid, 'task': 'contextual'}).text
     assert 'data-formation-incomplete' in page and 'Kennisvorming onvolledig' in page
-    assert f'/source-selection?document={sid}' in page
+    assert f'/inzicht/document?document={sid}' in page
     # The current-state projection decides, not the stored flag alone.
     real_status = state.processing_status
     for change in ({'formation_incomplete': False},):
         state.processing_status = lambda snapshot_id, change=change, **kwargs: {**real_status(snapshot_id, **kwargs), **change}
-        assert 'data-formation-incomplete' not in client.get('/review', params={'document': sid, 'task': 'individual'}).text
+        assert 'data-formation-incomplete' not in client.get('/review', params={'document': sid, 'task': 'contextual'}).text
     state.processing_status = real_status
 
     # Independent candidates and problems are both reachable, even after
@@ -138,7 +140,7 @@ def test_review_points_to_problems_with_or_without_candidate(tmp_path, *, produc
     partial, partial_sid, *_ = system(tmp_path / 'partial', production_console=production_console)
     partial_client = TestClient(production_app(partial))
     partial_client.cookies.set(COOKIE, partial.authenticate('reviewer', 'strong-test-password')['token'])
-    assert 'data-formation-incomplete' in partial_client.get('/review', params={'document': partial_sid, 'task': 'individual'}).text
+    assert 'data-formation-incomplete' in partial_client.get('/review', params={'document': partial_sid, 'task': 'contextual'}).text
 
 
 def test_processing_status_projects_progress_for_pre_v10_bounded_evidence(tmp_path, *, production_console):
@@ -171,21 +173,18 @@ def test_http_recovery_and_export_are_authorized_and_explicit(tmp_path, *, produ
     assert tables['formation_progress'][0]['pending_task_count'] > 0
     client = TestClient(production_app(state))
     command = {'snapshot_id': sid, 'command_id': 'http-resume', 'expected_revision': state.objects_revision(sid)}
-    assert client.post('/tree/resume-formation', data=command, follow_redirects=False).status_code in {302, 303, 401, 403}
+    assert client.post('/tree/resume-formation', data=command, follow_redirects=False).status_code == 404
     assert len(calls) == 2
     client.cookies.set(COOKIE, state.authenticate('author', 'strong-test-password')['token'])
-    page = client.get('/settings/technical/processing', params={'document': sid})
-    assert 'Naar Vorming voor Starten of Hervatten' in page.text and 'publicatie is geblokkeerd' in page.text
+    page = client.get('/inzicht/document', params={'document': sid})
+    assert 'Naar Vorming voor Starten of Hervatten' not in page.text and 'publicatie is geblokkeerd' in page.text
     assert 'Vormingstaken:' in page.text and 'nog open' in page.text
     mode['broken'] = False
     response = client.post('/tree/resume-formation', data=command, follow_redirects=False)
-    assert response.status_code == 303 and response.headers['location'] == f'/source-selection?document={sid}'
+    assert response.status_code == 404
     assert len(calls) == 2
-    with client:
-        from tests.test_availability_repair import drain
-        assert client.post('/source-selection/start', data={'document': sid, 'command_id': command['command_id'],
-            'expected_revision': command['expected_revision']}, follow_redirects=False).status_code == 303
-        drain(client, client.app)
+    from tests.test_review_formation_problems import execute
+    execute(state, sid, actor, command['command_id'])
     assert len(calls) == 3
 
 
@@ -219,7 +218,7 @@ def test_recover_review_publish_restart_and_published_projection(tmp_path, compl
         if obj.get('proposed_object_type') == 'recommendation':
             state.review_object(actor_id=reviewer, snapshot_id=sid, object_id=obj['object_id'],
                 decision='approve', confirmed_object_type='recommendation', recommendation_direction='for',
-                recommendation_strength_level='not_stated')
+                recommendation_strength_level='not_stated', assessment=affirmative_assessment(), evidence_not_applicable=True)
     assert state.publication_readiness(sid)['publication_ready']
     assert state.publish(actor_id=reviewer, snapshot_id=sid)['status'] == 'PASS'
     projection = state._projection_from_authority()

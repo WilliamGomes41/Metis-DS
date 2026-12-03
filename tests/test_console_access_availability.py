@@ -49,7 +49,7 @@ def test_authenticated_home_does_not_load_document_inventory(tmp_path, monkeypat
         pytest.fail("home requested the complete document inventory")
 
     monkeypatch.setattr(console, "list_envelopes", forbidden)
-    response = client.get("/")
+    response = client.get("/", follow_redirects=False)
     assert response.status_code == 200
     assert "Mijn werk" in response.text
     assert "Geen open taken" not in response.text
@@ -69,10 +69,12 @@ def test_production_composition_navigation_never_requests_badges(tmp_path, monke
 
     monkeypatch.setattr(console, "waiting_task_counts", forbidden)
     for path in ("/", "/ingest", "/tree", "/review", "/publish", "/settings", "/over-console",
-                 "/inzicht", "/audit/review-signals", "/review/repair"):
+                 "/inzicht", "/inzicht/reviewsignalen"):
         response = client.get(path)
         assert response.status_code == 200, path
         assert '<nav class="rooms">' in response.text
+    assert '/review/repair' not in client.get('/inzicht/reviewsignalen').text
+    assert client.get('/review/repair', follow_redirects=False).status_code == 404
 
 
 @pytest.mark.parametrize("path", ["/", "/settings"])
@@ -90,7 +92,7 @@ def test_identity_outage_is_503_and_keeps_cookie(tmp_path, monkeypatch, path, *,
     assert "Je sessie is verlopen" not in _visible_text(response.text)
     assert client.cookies.get("console_session") == cookie
     assert client.get("/").status_code == 200
-    assert "Mijn werk" in client.get("/").text
+    assert client.get("/").url.path == "/"
 
 
 def test_navigation_renewal_outage_preserves_cookie_and_denies_access(tmp_path, monkeypatch, *, production_app, production_console):

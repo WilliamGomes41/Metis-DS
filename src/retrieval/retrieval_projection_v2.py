@@ -4,7 +4,7 @@
 This module is deliberately downstream of the canonical publication registry.
 It does not approve, publish, embed, or mutate canonical knowledge objects.
 
-Input format is the JSONL envelope produced by canonical_store.export_published():
+Input format is the JSONL envelope produced by the canonical PostgreSQL publication export:
     {"knowledge_object": {...}, "publication": {...}}
 
 Safety properties:
@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Iterable
@@ -35,11 +36,16 @@ from src.knowledge_relations_v1 import (
 )
 from src.vorming.recommendation_semantics_v1 import (
     CONFIRMED_FIELD as CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD,
+    SOURCE_DIRECTIONAL_LABEL_RE,
     confirmed_recommendation_semantics_of,
     recommendation_semantics_errors,
 )
 from src.serving_relations_v1 import HISTORICAL_NON_SERVING_TYPES
 from src.review.source_context_review_v1 import links_of, literal_identity, role_of, CONTRACT
+
+_TRAILING_DIRECTIONAL_STAMP = re.compile(
+    SOURCE_DIRECTIONAL_LABEL_RE.pattern + r"[\s.!?;,:]*$", SOURCE_DIRECTIONAL_LABEL_RE.flags,
+)
 
 SEARCHABLE_TYPES = {
     "definition",
@@ -103,8 +109,8 @@ def publication_errors(envelope: dict[str, Any]) -> list[str]:
     for field in ("release_id", "release_version", "published_at"):
         if not pub.get(field):
             errors.append(f"publication_{field}_missing")
-    gov = obj.get("governance") or {}
-    if gov.get("validation_status") != "approved":
+    from src.review.knowledge_object_state_v1 import has_recorded_approval
+    if not has_recorded_approval(obj):
         errors.append("object_not_clinically_approved")
     if (obj.get("uncertainty") or {}).get("has_uncertainty"):
         errors.append("unresolved_uncertainty")
@@ -302,12 +308,12 @@ def build_projection(envelopes: list[dict[str, Any]]) -> tuple[list[dict[str, An
         # Source-bound context is part of the exact reviewed canonical object,
         # just like reviewer-linked context. It must travel with its anchor to
         # the Product API; a source record is never published separately.
-        from src.vorming.source_bound_fields_v2 import CONTEXT_KEY, CONTEXT_ROLES, context_matches_target
+        from src.vorming.source_bound_fields_v2 import CONTEXT_KEY, context_roles_for, context_matches_target
         bound_record = (obj.get("metadata") or {}).get(CONTEXT_KEY)
         bound_context = bound_record.get("entries", []) if isinstance(bound_record, dict) else []
         if CONTEXT_KEY in (obj.get("metadata") or {}) and (
             not context_matches_target(obj)
-            or any(not isinstance(entry, dict) or entry.get("role") not in CONTEXT_ROLES
+            or any(not isinstance(entry, dict) or entry.get("role") not in context_roles_for(bound_record)
                    or entry.get("unresolved_reason") is not None
                    or not isinstance(entry.get("text"), str) or not entry["text"].strip()
                    or not isinstance(entry.get("span"), dict)
@@ -360,10 +366,18 @@ def build_projection(envelopes: list[dict[str, Any]]) -> tuple[list[dict[str, An
             label = "Bronlabel" if link["role"] == "label" else "Broncontext"
             text_parts.append(f"{label}: {link['text']}")
         for entry in bound_context:
-            text_parts.append(f"Broncontext ({entry['role']}): {entry['text']}")
+            label = ("Onderbouwt de uitspraak" if entry.get('evidence_function') == 'supported_by' else
+                     "Verklaart de uitspraak" if entry.get('evidence_function') == 'explains' else
+                     f"Broncontext ({entry['role']})")
+            text_parts.append(f"{label}: {entry['text']}")
         if content.get("clean_text"):
             text_parts.append(content["clean_text"].strip())
         text_parts.extend(_logic_text(obj.get("logic")))
+        if (served_type == "recommendation" and not confirmed_recommendation_semantics
+                and (obj.get("metadata") or {}).get("human_annotation")):
+            # Older annotations sometimes included the directional strength stamp
+            # in their core selection. Keep the canonical source and quote intact.
+            text_parts = [_TRAILING_DIRECTIONAL_STAMP.sub("", part).rstrip() for part in text_parts]
         retrieval_text = "\n".join(p for p in text_parts if p).strip()
 
         chunk_readiness = {
@@ -386,6 +400,9 @@ def build_projection(envelopes: list[dict[str, Any]]) -> tuple[list[dict[str, An
             "source_url": source.get("source_url"),
             "source_page": source.get("source_page"),
             "source_version": source.get("version"),
+            # The source's own colophon/publication date as recorded at ingest.
+            # Never substituted by the release or ingest time (#1111).
+            "source_publication_date": source.get("publication_date"),
             "topic": content.get("topic", []),
             "target_group": content.get("target_group", []),
             "care_setting": content.get("care_setting", []),
@@ -431,7 +448,7 @@ def build_projection(envelopes: list[dict[str, Any]]) -> tuple[list[dict[str, An
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--input", type=Path, required=True, help="Published JSONL export from canonical_store.py")
+    ap.add_argument("--input", type=Path, required=True, help="Published JSONL export from canonical PostgreSQL")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--report", type=Path, required=True)
     args = ap.parse_args()

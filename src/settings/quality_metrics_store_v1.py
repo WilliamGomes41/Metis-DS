@@ -25,6 +25,11 @@ class QualityStoreError(RuntimeError):
     pass
 
 
+def calculation_key(owner, definition, inputs):
+    return stable_hash({'owner': owner, 'definition': definition,
+                        'inputs': {k:v for k,v in inputs.items() if k != 'observed_at'}})
+
+
 class QualityReportStore:
     def __init__(self, directory: Path, *, connect: Callable | None = None):
         self.directory = directory
@@ -87,16 +92,17 @@ class QualityReportStore:
                 if name and os.path.exists(name):
                     os.unlink(name)
 
-    def calculate(self, *, owner: str, inputs: dict[str, Any], build: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+    def calculate(self, *, owner: str, inputs: dict[str, Any], build: Callable[[dict[str, Any]], dict[str, Any]],
+                  definition: str = DEFINITION_VERSION) -> dict[str, Any]:
         frozen = deepcopy(inputs)
-        key = stable_hash({"owner": owner, "definition": DEFINITION_VERSION, "inputs": {k: v for k, v in frozen.items() if k != "observed_at"}})
+        key = calculation_key(owner, definition, frozen)
         with self._locked(key) as con:
             record = self._read(key, con)
             if record and record["status"] == "available":
                 return record
             if record is None:
                 record = {"calculation_id": key, "owner_account_id": owner,
-                          "definition_version": DEFINITION_VERSION, "status": "requested",
+                          "definition_version": definition, "status": "requested",
                           "created_at": instant(), "inputs": frozen, "attempts": []}
                 self._write(record, con)
             elif record["status"] == "running":
@@ -121,15 +127,114 @@ class QualityReportStore:
             self._write(record, con)
             return deepcopy(record)
 
+    def get_measurement(self, key: str, *, owner: str) -> dict[str, Any] | None:
+        if not re.fullmatch(r"[0-9a-f]{64}", key):
+            return None
+        if self.connect is not None:
+            with self.connect() as con:
+                row = con.execute("SELECT payload FROM workflow.quality_measurements "
+                                  "WHERE calculation_id=%s AND owner_account_id=%s", (key, owner)).fetchone()
+                record = row["payload"] if row else None
+        else:
+            record = self._read(key)
+        if record and record.get("owner_account_id") == owner and record.get("status") == "available":
+            return record
+        return None
+
+    def workprocess_view(self, key, *, owner, definition, metric=None, snapshot_id=None, cached_stamp=None):
+        """Read summary or one drill-down. A matching stamp reads only the ordinary row columns.
+
+        Return (storage_stamp, projected report). A null projection with the same non-null
+        stamp confirms the caller's immutable summary, including on a compressed PG row.
+        """
+        if not re.fullmatch(r'[0-9a-f]{64}', key):
+            return None
+        if self.connect is not None:
+            projection = "((payload->'report') - 'members')"
+            if metric:
+                projection += """ || jsonb_build_object('members',jsonb_build_object(%(metric)s::text,
+                    COALESCE((SELECT jsonb_agg(m.value ORDER BY m.n) FROM jsonb_array_elements(
+                        payload #> ARRAY['report','members',%(metric)s::text]) WITH ORDINALITY m(value,n)
+                      WHERE %(sid)s::text IS NULL OR m.value->>'snapshot_id'=%(sid)s), '[]'::jsonb)))"""
+            with self.connect() as con:
+                row = con.execute(f"""SELECT updated_at, xmin::text AS row_version,
+                    CASE WHEN (updated_at,xmin::text)=(%(stamp)s::timestamptz,%(version)s::text) THEN NULL
+                    WHEN payload->>'status'='available' AND payload->>'definition_version'=%(definition)s
+                    THEN {projection} END AS report FROM workflow.quality_measurements
+                    WHERE calculation_id=%(key)s AND owner_account_id=%(owner)s""",
+                    {'key':key,'owner':owner,'definition':definition,'metric':metric,'sid':snapshot_id,
+                     'stamp':cached_stamp[0] if cached_stamp else None,
+                     'version':cached_stamp[1] if cached_stamp else None}).fetchone()
+            return ((row['updated_at'],row['row_version']),row['report']) if row else None
+        path = self.directory / (key + '.json')
+        try:
+            with path.open() as handle:
+                stat = os.fstat(handle.fileno())
+                stamp = (stat.st_mtime_ns, stat.st_ino)
+                if stamp == cached_stamp:
+                    return stamp,None
+                record = json.load(handle)
+        except FileNotFoundError:
+            return None
+        if (record.get('owner_account_id') != owner or record.get('definition_version') != definition
+                or record.get('status') != 'available'):
+            return None
+        report = record['report']
+        projected = {k:v for k,v in report.items() if k != 'members'}
+        if metric:
+            projected['members'] = {metric:[m for m in report['members'][metric]
+                                            if snapshot_id is None or m['snapshot_id'] == snapshot_id]}
+        return stamp,projected
+
+    def history_headers(self, *, owner: str, allowed_scope: set[str], limit: int = 40,
+                        legacy_only: bool = False) -> list[dict[str, Any]]:
+        """Only report headers and trend scalars cross the SQL boundary for a history list."""
+        if self.connect is not None:
+            with self.connect() as con:
+                rows = con.execute("""
+                    SELECT calculation_id, payload->>'completed_at' AS completed_at,
+                           jsonb_array_length(payload->'attempts') AS attempt_count,
+                           jsonb_build_object('definition_version',payload->>'definition_version',
+                             'as_of',payload#>'{report,as_of}', 'filters',payload#>'{report,filters}',
+                             'cohort_size',jsonb_array_length(payload#>'{report,documents}'),
+                             'open_passages',payload#>'{report,open_passages}',
+                             'routes',payload#>'{report,routes}') AS report
+                      FROM workflow.quality_measurements
+                     WHERE owner_account_id=%s AND payload->>'status'='available'
+                       AND (NOT %s OR payload->>'definition_version' LIKE 'quality-workprocess-%%')
+                       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(payload#>'{inputs,documents}') d
+                                      WHERE (d#>>'{envelope,snapshot_id}'=ANY(%s::text[])) IS NOT TRUE)
+                     ORDER BY payload->>'completed_at' DESC,calculation_id DESC LIMIT %s
+                    """, (owner, legacy_only, list(allowed_scope), limit)).fetchall()
+            return [dict(row) for row in rows]
+        files = self.directory.glob('*.json') if self.directory.exists() else ()
+        headers = []
+        for path in files:
+            r = json.loads(path.read_text())
+            if r.get('owner_account_id') != owner or r.get('status') != 'available':
+                continue
+            if legacy_only and not r['definition_version'].startswith('quality-workprocess-'):
+                continue
+            if not {d['envelope']['snapshot_id'] for d in r['inputs']['documents']} <= allowed_scope:
+                continue
+            report = r['report']
+            headers.append({'calculation_id': r['calculation_id'], 'completed_at': r['completed_at'],
+                            'attempt_count': len(r['attempts']), 'report': {
+                                **{k: report.get(k) for k in ('definition_version','as_of','filters','open_passages','routes')},
+                                'cohort_size': len(report['documents'])}})
+        return sorted(headers, key=lambda r: (r['completed_at'],r['calculation_id']), reverse=True)[:limit]
+
     def history(self, *, owner: str, allowed_scope: set[str]) -> list[dict[str, Any]]:
         if self.connect is not None:
             with self.connect() as con:
                 rows = [r["payload"] for r in con.execute(
-                    "SELECT payload FROM workflow.quality_measurements WHERE owner_account_id=%s ORDER BY updated_at DESC",
+                    "SELECT payload FROM workflow.quality_measurements WHERE owner_account_id=%s "
+                    "AND payload->>'definition_version' LIKE 'quality-workprocess-%%' ORDER BY updated_at DESC",
                     (owner,)).fetchall()]
         else:
             rows = [json.loads(p.read_text()) for p in self.directory.glob("*.json")] if self.directory.exists() else []
         return sorted([r for r in rows if r.get("owner_account_id") == owner
+                       and str(r.get("definition_version", "")).startswith("quality-workprocess-")
                        and r.get("status") == "available"
                        and {d["envelope"]["snapshot_id"] for d in r.get("inputs", {}).get("documents", [])} <= allowed_scope],
                       key=lambda r: r["completed_at"], reverse=True)

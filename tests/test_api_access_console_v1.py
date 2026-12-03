@@ -60,15 +60,13 @@ def _grant_path(item):
     return f'/settings/api-access/tenants/{item.tenant_id}/applications/{item.application_id}/grant'
 
 
-def test_settings_exposes_api_access_through_technical_management(access):
+def test_settings_exposes_api_access_directly(access):
     client = access.client()
     response = client.get('/settings')
     assert response.status_code==200
-    assert 'href="/settings/technical"' in response.text
-    assert 'href="/settings/api-access"' not in response.text
-    technical = client.get('/settings/technical')
-    assert technical.status_code==200
-    assert 'href="/settings/api-access"' in technical.text and 'API-toegang' in technical.text
+    assert 'href="/settings/api-access"' in response.text
+    assert 'href="/settings/technical"' not in response.text
+    assert client.get('/settings/technical', follow_redirects=False).status_code == 404
 
 
 def test_publisher_can_provision_consumer_and_secret_is_only_in_issue_response(access):
@@ -83,6 +81,28 @@ def test_publisher_can_provision_consumer_and_secret_is_only_in_issue_response(a
     listing = client.get('/settings/api-access')
     assert listing.status_code==200 and 'Hospital A EPD' in listing.text and secret not in listing.text
     assert len(access.store.list_consumers())==1
+
+
+def test_new_status_scope_requires_explicit_selection_on_both_grants(access):
+    from html.parser import HTMLParser
+
+    class Defaults(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.boxes = {}
+
+        def handle_starttag(self, tag, attributes):
+            attrs = dict(attributes)
+            if tag == "input" and attrs.get("type") == "checkbox":
+                self.boxes[(attrs.get("name"), attrs.get("value"))] = "checked" in attrs
+
+    response = access.client().get("/settings/api-access")
+    assert response.status_code == 200
+    defaults = Defaults()
+    defaults.feed(response.text)
+    for name in ("tenant_scopes", "application_scopes"):
+        assert defaults.boxes[(name, "retrieve")] is True
+        assert defaults.boxes[(name, "publication-references:check")] is False
 
 
 def test_non_publisher_cannot_provision_api_access(access):

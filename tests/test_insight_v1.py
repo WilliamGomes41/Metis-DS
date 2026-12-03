@@ -33,18 +33,38 @@ def test_inzicht_requires_login_and_has_four_tabs(tmp_path, *, production_app, p
     assert 'aria-selected="true" aria-current="page">Kwaliteit &amp; werkproces' in page.text
     assert 'data-initial-tab="systeem"' in client.get('/inzicht?tab=onbekend').text
 
+    system_panel, rest = page.text.split('data-panel="systeem"', 1)[1].split('data-panel="kwaliteit"', 1)
+    quality_panel = rest.split('data-panel="documenten"', 1)[0]
+    for panel, card_ids in (
+        (system_panel, ('tm-p95', 'chart-latency', 'tm-volume', 'chart-volume')),
+        (quality_panel, ('q-flow', 'q-documents', 'q-download', 'q-analysis', 'q-sources')),
+    ):
+        for card_id in card_ids:
+            assert f'id="{card_id}"' in panel
+            assert page.text.count(f'id="{card_id}"') == 1
+    assert 'Hoeveel passages staan open?' not in quality_panel
+    assert 'Van uitspraak tot publicatie' in quality_panel
+
 
 def test_quality_api_is_the_same_measurement_as_the_table_page(tmp_path, *, production_app, production_console):
     console, users, sid, _oid = _system(tmp_path, production_console=production_console)
     client = _login(console, users['researcher']['username'], production_app=production_app)
-    data = client.get('/inzicht/api/quality').json()
+    data = client.get('/inzicht/api/quality?analysis=review').json()
     expected = build_report(capture(console, users['researcher'])['documents'], as_of=data['as_of'])
     assert data['cohort_size'] == expected['cohort_size'] == 1
-    assert data['open_passages'] == expected['open_passages']
+    assert 'open_passages' not in data
+    frozen_new = client.get('/inzicht/api/quality',params={'report':data['calculation_id']}).json()
+    assert 'open_passages' not in frozen_new and 'open' not in frozen_new['definitions']
+    assert 'Open passages' not in client.get('/inzicht',params={'tab':'kwaliteit','view':'table','report':data['calculation_id']}).text
+    old_input = capture(console, users['researcher'])
+    old_report = production_app(console).state.quality_store.calculate(owner=users['researcher']['account_id'],
+        inputs=old_input, build=lambda i: build_report(i['documents'], as_of=i['observed_at']))
+    archived = client.get('/inzicht/api/quality', params={'report':old_report['calculation_id']}).json()
+    assert archived['definition_version'] != data['definition_version'] and archived['open_passages'] == expected['open_passages']
     assert data['routes'] == expected['routes']
     assert data['documents'][0]['snapshot_id'] == sid and data['documents'][0]['doc_ref'] == doc_ref(sid)
     assert data['trend'] and data['trend'][-1]['calculation_id'] == data['calculation_id']
-    table = client.get('/settings/quality')
+    table = client.get('/inzicht?tab=kwaliteit&view=table')
     assert 'href="/inzicht?tab=kwaliteit"' in table.text and 'aria-current="page">Kwaliteit' in table.text
     assert client.get('/inzicht/api/quality?from=invalid').status_code == 400
 
@@ -69,9 +89,9 @@ def test_settings_hub_channels_inzicht_beheer_and_uitleg(tmp_path, *, production
     for key in ('systeem', 'kwaliteit', 'documenten', 'controles'):
         assert f'href="/inzicht?tab={key}"' in settings
     assert 'href="/settings/quality"' not in settings and 'href="/telemetry"' not in settings
-    technical = client.get('/settings/technical').text
-    assert 'href="/settings/llm"' in technical
-    for removed in ('href="/inzicht', 'href="/settings/quality', 'href="/settings/technical/exports', 'Verwerkingsproblemen herstellen'):
+    technical = client.get('/settings/llm').text
+    assert 'href="/settings/llm"' in settings
+    for removed in ('href="/inzicht', 'href="/inzicht?tab=kwaliteit&view=table', 'href="/inzicht/document', 'Verwerkingsproblemen herstellen'):
         assert removed not in technical
 
 
@@ -90,7 +110,7 @@ def test_quality_projection_keeps_teller_noemer_and_shows_a_score_drop():
                 "documents": [], "processing_runs": {}, "definitions": {}, "limitations": [],
                 "readiness_duration": {"reason": "r"}, "clinical_errors": {"reason": "c"}}
     earlier = {"calculation_id": "a", "report": report("2026-10-16T08:00:00Z", 4, 5)}
-    later = {"calculation_id": "b", "report": report("2026-10-17T08:00:00Z", 4, 8)}
+    later = {"calculation_id": "b", "completed_at": "2026-10-17T08:01:00Z", "report": report("2026-10-17T08:00:00Z", 4, 8)}
     data = quality_projection({"record": later, "report": later["report"], "history": [later, earlier]})
     semantic = data["routes"]["semantic"]
     assert (semantic["direct"], semantic["first_decisions"]) == (4, 8)
@@ -134,3 +154,53 @@ def test_documents_are_paged_and_searched_over_the_whole_authorized_list():
     retry = documents_page(Inputs(), account, state_filter='retry', limit=2)
     assert [d['title'] for d in retry['documents']] == ['Richtlijn 4']
     assert retry['total'] is None and retry['next_offset'] is None
+
+
+def test_quality_batches_assigned_documents_with_identical_inputs(tmp_path, production_console, monkeypatch):
+    import psycopg
+    from tests.test_console_read_architecture import _received
+
+    console, users, sid, _ = _system(tmp_path, production_console=production_console)
+    second = _received(console, users, 'Tweede bron')
+    expected = {}
+    for key in (sid, second):
+        expected[key] = (console._receipt(console._envelope(key)), console.snapshot_objects(key),
+                         console.object_review_bindings(key))
+    queries = []
+    execute = psycopg.Cursor.execute
+
+    def counted(cursor, statement, *args, **kwargs):
+        queries.append(' '.join(str(statement).lower().split()))
+        return execute(cursor, statement, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Cursor, 'execute', counted)
+    documents = capture(console, users['reviewer_a'])['documents']
+    assert {doc['envelope']['snapshot_id']: (doc['envelope'], doc['objects'], doc['bindings'])
+            for doc in documents} == expected
+    assert sum('from workflow.document_objects' in sql and 'payload' in sql for sql in queries) == 1
+
+
+def test_quality_refresh_and_history_follow_assignment(tmp_path, production_app, production_console):
+    console, users, sid, _ = _system(tmp_path, production_console=production_console)
+    client = _login(console, users['reviewer_a']['username'], production_app=production_app)
+    url = '/inzicht/api/quality?analysis=review'
+    first = client.get(url).json()
+    historical = '/inzicht/api/quality?report=' + first['calculation_id']
+    assert client.get(url).json()['calculated_at'] == first['calculated_at']
+    table = client.get('/inzicht?tab=kwaliteit&view=table&analysis=review').text
+    assert 'Verversen' in table and first['calculated_at'] in table
+
+    store = console.workflow_document_store
+    env = store.get_envelope(sid)
+    env['title'] = 'Gewijzigde titel'
+    store.write_bundle(envelope=env)
+    fresh = client.get(url).json()
+    assert fresh['documents'][0]['title'] == 'Gewijzigde titel'
+    assert first['calculation_id'] != fresh['calculation_id']
+    old = client.get(historical).json()['documents']
+    assert [row['title'] for row in old] == [row['title'] for row in first['documents']]
+
+    env['named_reviewers'] = [users['reviewer_b']['account_id']]
+    store.write_bundle(envelope=env)
+    assert client.get(url).json()['documents'] == []
+    assert client.get(historical).status_code == 404

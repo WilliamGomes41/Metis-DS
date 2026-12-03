@@ -118,7 +118,7 @@ def regular_individual_review_queue(objects: Iterable[dict[str, Any]], *, review
     key=review_priority_rank)
 
 
-def review_queue_page(rows, snapshot_id, task, page, *, page_size=25, label='passages'):
+def review_queue_page(rows, snapshot_id, task, page, *, page_size=25, label='passages', worklist=''):
     """Page a fully validated queue; required context remains outside the slice."""
     total = len(rows)
     pages = max(1, (total + page_size - 1) // page_size)
@@ -129,7 +129,8 @@ def review_queue_page(rows, snapshot_id, task, page, *, page_size=25, label='pas
     links = []
     for number, text in ((page - 1, 'Vorige'), (page + 1, 'Volgende')):
         if 1 <= number <= pages:
-            query = urlencode({'document': snapshot_id, 'task': task, 'queue_page': number})
+            query = urlencode({'document': snapshot_id, 'task': task, 'queue_page': number,
+                               **({'worklist': worklist} if worklist else {})})
             links.append(f'<a href="/review?{escape(query, quote=True)}">{text}</a>')
     navigation = (f'<nav aria-label="Reviewpassages">{total} {label} · pagina {page} van {pages}'
                   f' · {" · ".join(links)}</nav>')
@@ -235,7 +236,15 @@ def render_normal_risk_batch_panel(
                 '</div>'
             )
         panels.append(
-            '</fieldset><button class="btn-primary" type="submit">Bevestig geselecteerde passages</button>'
+            '</fieldset>'
+            + ''.join('<fieldset><legend>' + question + '</legend>'
+                '<label><input type="radio" name="' + field + '" value="yes" required> Ja</label>'
+                '<label><input type="radio" name="' + field + '" value="adjust"> Aanpassen</label></fieldset>'
+                for field, question in (('applicable', 'Zijn deze passages toepasbaar?'),
+                    ('complete', 'Zijn deze passages compleet?'), ('placed_correctly', 'Staan deze passages op de juiste plek?')))
+            + '<label><input type="checkbox" name="evidence_not_applicable" value="yes"> '
+              'Onderbouwing is voor alle geselecteerde passages niet van toepassing.</label>'
+            '<button class="btn-primary" type="submit">Bevestig geselecteerde passages</button>'
             f'<span class="sr-only">Batch {batch_index}</span></form>'
         )
     if include_individual:
@@ -283,6 +292,8 @@ class ProportionateReviewConsole(OperationsConsole):
         object_ids: Iterable[str],
         expected_revision: str | None = None,
         interaction_evidence: dict[str, Any] | None = None,
+        assessment: dict[str, Any] | None = None,
+        evidence_not_applicable: bool = False,
     ) -> list[dict[str, Any]]:
         """Approve one bounded coherent normal-risk batch per object.
 
@@ -352,11 +363,14 @@ class ProportionateReviewConsole(OperationsConsole):
                 eindoordeel="goedkeuren",
                 type_action="dit_klopt",
                 expected_revision=pin,
-                interaction_evidence=interaction_evidence,
+                interaction_evidence=interaction_evidence, assessment=assessment,
+                evidence_not_applicable=evidence_not_applicable,
             )
             # _save_objects records this call's committed revision in thread-local
             # state. Never adopt a later writer's revision between batch members.
-            pin = self._objects_expected_revs()[snapshot_id]
+            from src.review.review_command_state_v1 import active_review_command
+            scoped = active_review_command(self, snapshot_id)
+            pin = scoped.revision if scoped is not None else self._objects_expected_revs()[snapshot_id]
             refreshed = next(row for row in rows if row["object_id"] == object_id)
             updated.append(refreshed)
         return updated
@@ -371,6 +385,8 @@ def install_proportionate_review_routes(app: FastAPI, console: ProportionateRevi
         object_ids: list[str] = Form(default=[]),
         snapshot_revision: str = Form(""),
         interaction_id: str = Form(""),
+        applicable: str = Form(""), complete: str = Form(""), placed_correctly: str = Form(""),
+        evidence_not_applicable: str = Form(""),
     ) -> Response:
         token = request.cookies.get("console_session")
         account = console.session_account(token)
@@ -378,7 +394,9 @@ def install_proportionate_review_routes(app: FastAPI, console: ProportionateRevi
         if not snapshot_revision.strip():
             raise ConsoleError("snapshot_revision_required")
         try:
-            current_rows = console.snapshot_objects(snapshot_id)
+            documents = getattr(console, 'workflow_document_store', None)
+            current_rows = (documents.review_command_current_heads(snapshot_id, raw)
+                            if documents is not None else console.snapshot_objects(snapshot_id))
             by_id = {
                 str(row.get("object_id") or ""): row
                 for row in current_rows
@@ -402,6 +420,9 @@ def install_proportionate_review_routes(app: FastAPI, console: ProportionateRevi
                 object_ids=raw,
                 expected_revision=snapshot_revision.strip(),
                 interaction_evidence=evidence,
+                assessment={'version': 'review-assessment-v1', 'applicable': applicable or None,
+                    'complete': complete or None, 'placed_correctly': placed_correctly or None},
+                evidence_not_applicable=evidence_not_applicable == 'yes',
             )
         except ConsoleError as exc:
             if exc.code != SNAPSHOT_OBJECT_WRITE_CONFLICT:
@@ -447,6 +468,11 @@ def install_proportionate_review_routes(app: FastAPI, console: ProportionateRevi
                 ),
                 status_code=409,
             )
+        if getattr(console, '_metis_workflow_review_authority', False):
+            # Navigation reads belong to the following GET. A committed batch
+            # must not appear to fail because a global post-commit read failed.
+            return RedirectResponse('/review?' + urlencode({
+                'document':snapshot_id, 'task':'batch', 'after_batch':'1'}), status_code=303)
         envelope = console._envelope(snapshot_id)
         review_path = review_path_for_klasse(envelope["class"])
         remaining = normal_risk_batch_queue(

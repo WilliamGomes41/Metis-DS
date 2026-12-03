@@ -34,6 +34,15 @@ def _retry_budget_attempts(attempts):
     return [attempt for attempt in attempts if not free(attempt)]
 
 
+def attempt_counts(envelope):
+    selected = envelope.get(KEY) or []
+    previous = envelope.get('_processing_counts')
+    if previous is None:
+        return len(selected), len(_retry_budget_attempts(selected))
+    return (previous['total']-previous['selected_total']+len(selected),
+            previous['used']-previous['selected_used']+len(_retry_budget_attempts(selected)))
+
+
 ADMISSION_ENV = "METIS_PROCESSING_ADMISSION"
 
 
@@ -44,7 +53,7 @@ def admission_closed(environ=None) -> bool:
     return value not in {"", "open"}
 
 
-def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, clock: datetime, limits=None, kind="retry") -> tuple[dict, bool]:
+def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, clock: datetime, limits=None, kind="retry", annotation_seal_id=None) -> tuple[dict, bool]:
     if not command_id or len(command_id) > 128 or not re.fullmatch(r"[A-Za-z0-9_-]+", command_id):
         raise ConsoleError("processing_command_id_invalid")
     from src.vorming.bounded_model_call_v1 import ModelCallLimits
@@ -55,11 +64,16 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
     if not envelope.get(KEY) and os.environ.get("METIS_FORMATION_TASK_STORAGE") == "v1":
         envelope["processing_storage"] = "task-v1"
     attempts = envelope.setdefault(KEY, [])
+    from src.vorming.prose_transition_v1 import assert_execution
+    assert_execution(envelope, kind=kind)
     expire_running(envelope, clock)
     for attempt in attempts:
         if attempt["command_id"] == command_id:
             if attempt["actor_id"] != actor_id or attempt["source_hash"] != envelope["sha256"] or attempt.get("source_version", envelope["version"]) != envelope["version"]:
                 raise ConsoleError("processing_command_conflict")
+            if kind in {'human_annotation_build', 'human_annotation_source'} and (
+                    attempt.get('kind') != kind or attempt.get('annotation_seal_id') != annotation_seal_id):
+                raise ConsoleError('processing_command_conflict')
             return attempt, False
     # C3 (#639): METIS_PROCESSING_ADMISSION other than unset/empty/'open' MOET refuse new work (fail-closed).
     if admission_closed():
@@ -67,7 +81,7 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
     if any(attempt["state"] == "running" for attempt in attempts):
         raise ConsoleError("processing_attempt_in_progress")
     grant = envelope.get("processing_recovery") or {}
-    recovery = len(_retry_budget_attempts(attempts)) >= limits.max_attempts
+    recovery = attempt_counts(envelope)[1] >= limits.max_attempts
     if recovery and (grant.get("consumed_by") or grant.get("source_hash") != envelope["sha256"]
                      or grant.get("source_version") != envelope["version"] or grant.get("revision") != revision):
         raise ConsoleError("processing_attempt_limit_reached")
@@ -85,10 +99,23 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
                "phase": "source_and_validation"}
     # Read-only: the configuration in force for this reservation. Every attempt keeps
     # this value, including failed and interrupted ones; legacy attempts have none.
-    from src.vorming.pre_review_semantic_v1 import semantic_contract_version_for_mode
-    configuration = envelope.get("processing_configuration")
-    attempt["reserved_semantic_contract_version"] = semantic_contract_version_for_mode(
-        configuration.get("mode") if isinstance(configuration, dict) else None)
+    if kind == 'human_annotation_build':
+        if not isinstance(annotation_seal_id, str) or not re.fullmatch(r'[a-f0-9]{64}', annotation_seal_id):
+            raise ConsoleError('annotation_seal_invalid')
+        from src.vorming.human_annotation_contract_v1 import MODE
+        attempt.update(annotation_seal_id=annotation_seal_id, producer_contract=MODE)
+    elif kind == 'human_annotation_source':
+        if annotation_seal_id is not None:
+            raise ConsoleError('annotation_seal_invalid')
+        from src.vorming.human_annotation_source_v1 import MODE
+        attempt['producer_contract'] = MODE
+    else:
+        if annotation_seal_id is not None:
+            raise ConsoleError('annotation_seal_invalid')
+        from src.vorming.semantic_proposal_contract_v1 import semantic_contract_version_for_mode
+        configuration = envelope.get("processing_configuration")
+        attempt["reserved_semantic_contract_version"] = semantic_contract_version_for_mode(
+            configuration.get("mode") if isinstance(configuration, dict) else None)
     if recovery:
         grant["consumed_by"] = attempt["attempt_id"]
         grant["consumed_at"] = clock.isoformat()
@@ -99,12 +126,12 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
                "processing_reference": attempt["processing_reference"]})
     if envelope.get("processing_storage") == "task-v1" and kind == "resume" and attempts:
         previous_context = attempts[-1].get("diagnostic") or {}
-        for key in ("validator_input_ref", "validator_input_hash", "validator_identity", "semantic_identity", "task_plan_ref", "source_views_ref", "review_source_ref"):
+        for key in ("validator_input_ref", "validator_input_hash", "validator_identity", "semantic_identity", "task_plan_ref", "source_views_ref", "review_source_ref", "staged_extraction_hash"):
             if key in previous_context:
                 attempt["diagnostic"][key] = deepcopy(previous_context[key])
     if envelope.get("processing_storage")=="task-v1" and kind=="retry" and attempts:
         # Raw source views are independent of the semantic retry contract.
-        for key in ("source_views_ref", "review_source_ref"):
+        for key in ("source_views_ref", "review_source_ref", "staged_extraction_hash"):
             previous_views=(attempts[-1].get("diagnostic") or {}).get(key)
             if previous_views is not None:
                 attempt["diagnostic"][key]=deepcopy(previous_views)
@@ -182,11 +209,13 @@ def formation_budget_exhausted(envelope: dict) -> bool:
 
 
 def finish(envelope: dict, attempt_id: str, *, state: str, error: Exception | None = None,
-           budget_aware: bool = False) -> dict:
+           budget_aware: bool = False, formation_input=None) -> dict:
     attempt = next(a for a in envelope[KEY] if a["attempt_id"] == attempt_id)
-    evidence = stop_evidence(envelope, state)
+    evidence = ({'stop_reason': 'done' if state == 'succeeded' else 'error'}
+                if attempt.get('kind') in {'human_annotation_build', 'human_annotation_source'}
+                else stop_evidence(envelope if formation_input is None else formation_input, state))
     # A3: a budget-exhausted attempt MOET NOOIT 'succeeded' zijn (budget-aware callers).
-    if budget_aware and state == "succeeded" and formation_budget_exhausted(envelope):
+    if budget_aware and state == "succeeded" and formation_budget_exhausted(envelope if formation_input is None else formation_input):
         state = "incomplete_budget"
     attempt.update(state=state, finished_at=now().isoformat(),
                    phase="activated" if state == "succeeded" else "budget_stopped" if state == "incomplete_budget" else "stopped",
@@ -240,15 +269,20 @@ def status(envelope: dict, *, clock: datetime | None = None, retry_supported=Tru
     recovery_available = bool(grant and not grant.get("consumed_by")
                               and grant.get("source_hash") == envelope.get("sha256")
                               and grant.get("source_version") == envelope.get("version"))
-    retry_attempts_used = len(_retry_budget_attempts(attempts))
+    attempts_used, retry_attempts_used = attempt_counts(envelope)
     if state != "running" and retry_attempts_used >= max_attempts and not recovery_available:
         allowed, reason = False, "processing_attempt_limit_reached"
     elif state != "running" and retry_at and datetime.fromisoformat(retry_at) > clock:
         allowed, reason = False, "processing_retry_cooldown"
     elif latest.get("error_code") in {"pre_review_llm_input_limit_exceeded", "pre_review_llm_output_limit_exceeded"}:
         allowed, reason = False, "processing_structural_limit"
+    from src.vorming.prose_transition_v1 import current, STOPPED
+    if latest.get('kind') not in {'human_annotation_build', 'human_annotation_source'} and current(envelope) is not None:
+        allowed, reason, recovery_available = False, STOPPED, False
+    if latest.get("error_code") == "decision_tree_model_route_retired":
+        allowed, reason, recovery_available = False, latest["error_code"], False
     return {"state":state, "stored_state":latest.get("state"), "attempt_id":latest.get("attempt_id"),
             "reason_code":reason, "error_code":latest.get("error_code"), "retry_allowed":allowed, "retry_not_before":retry_at,
-            "recovery_available": recovery_available, "attempts_used":len(attempts),
+            "recovery_available": recovery_available, "attempts_used":attempts_used,
             "retry_attempts_used": retry_attempts_used, "max_attempts":max_attempts,
             "external_cancellation":(latest.get("transport") or {}).get("external_cancellation", "not_requested" if "replayed_call_id" in latest else "not_recorded")}

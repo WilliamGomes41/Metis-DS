@@ -1,6 +1,9 @@
 """Actual Chromium checks for full prose, exact second review and path alternatives.
 
-# release-control-evidence: scope/belofte kwaliteit slop releasebewijs
+# release-control-evidence: scope/belofte
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 
 Set METIS_BROWSER_EXECUTABLE to Chrome headless shell and
 METIS_PLAYWRIGHT_MODULE to the installed Node Playwright module to run this test.
@@ -30,6 +33,27 @@ import pytest
     ('tests.browser_personal_review_fixture', 'browser_personal_review_check.cjs'),
     ('tests.browser_content_review_fixture', 'browser_content_review_check.cjs'),
     ('tests.browser_insight_owner_fixture', 'browser_insight_owner_check.cjs'),
+    ('tests.browser_insight_owner_fixture', 'browser_quality_refresh_check.cjs'),
+    ('tests.browser_review_disposition_fixture', 'browser_review_disposition_check.cjs'),
+    ('tests.browser_human_annotation_fixture', 'browser_guided_annotation_check.cjs'),
+    ('tests.browser_annotation_suggestions_fixture', 'browser_annotation_suggestions_check.cjs'),
+    ('tests.browser_annotation_suggestions_fixture', 'browser_card_actions_check.cjs'),
+    ('tests.browser_annotation_suggestions_fixture', 'browser_card_discard_check.cjs'),
+    ('tests.browser_old_format_annotation_fixture', 'browser_card_old_format_check.cjs'),
+    ('tests.browser_annotation_suggestions_fixture', 'browser_card_application_check.cjs'),
+    ('tests.browser_annotation_suggestions_fixture', 'browser_source_first_card_check.cjs'),
+    ('tests.browser_saved_annotations_fixture', 'browser_saved_annotations_check.cjs'),
+    ('tests.browser_human_annotation_fixture', 'browser_annotation_source_selection_check.cjs'),
+    ('tests.browser_annotation_reading_fixture', 'browser_annotation_reading_check.cjs'),
+    ('tests.browser_human_annotation_fixture', 'browser_annotation_binding_check.cjs'),
+    ('tests.browser_human_annotation_fixture', 'browser_annotation_script_cache.cjs'),
+    ('tests.browser_annotation_document_check_fixture', 'browser_annotation_document_check.cjs'),
+    ('tests.browser_annotation_strength_label_fixture', 'browser_annotation_strength_label_check.cjs'),
+    ('tests.browser_annotation_source_progress_fixture', 'browser_annotation_source_progress_check.cjs'),
+    ('tests.browser_test_document_deletion_fixture', 'browser_test_document_deletion_check.cjs'),
+    ('tests.browser_human_build_fixture', 'browser_human_build_check.cjs'),
+    ('tests.browser_human_review_fixture', 'browser_human_review_check.cjs'),
+    ('tests.browser_my_work_publication_fixture', 'browser_my_work_publication_check.cjs'),
 ])
 def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_path, fixture, script):
     root = Path(__file__).resolve().parents[1]
@@ -56,7 +80,33 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                 pytest.fail((tmp_path/'server.log').read_text())
             subprocess.run([env.get('METIS_BROWSER_NODE', 'node'), str(root/'tests'/script)],
                            env=env, cwd=root, check=True, timeout=90)
-            assert len(list(tmp_path.glob('*.png'))) == 6
+            expected_screenshots = {'browser_quality_refresh_check.cjs':4,'browser_annotation_suggestions_check.cjs':7,
+                                    'browser_personal_review_check.cjs':14,
+                                    'browser_saved_annotations_check.cjs':4,
+                                    'browser_heading_workplace_check.cjs':2,
+                                    'browser_continuation_workplace_check.cjs':2,
+                                    'browser_source_context_check.cjs':2,
+                                    'browser_source_exclusions_check.cjs':2,
+                                    'browser_formation_repair_check.cjs':2,
+                                    'browser_review_disposition_check.cjs':4,
+                                    'browser_graph_workplace_check.cjs':8,
+                                    'browser_source_first_card_check.cjs':9,
+                                    'browser_card_actions_check.cjs':4,
+                                    'browser_card_discard_check.cjs':4,
+                                    'browser_card_old_format_check.cjs':2,
+                                    'browser_card_application_check.cjs':2,
+                                    'browser_annotation_source_selection_check.cjs':7,
+                                    'browser_annotation_reading_check.cjs':3,
+                                    'browser_annotation_binding_check.cjs':2,
+                                    'browser_annotation_script_cache.cjs':2,
+                                    'browser_annotation_document_check.cjs':2,
+                                    'browser_annotation_strength_label_check.cjs':2,
+                                    'browser_annotation_source_progress_check.cjs':4,
+                                    'browser_test_document_deletion_check.cjs':5,
+                                    'browser_human_build_check.cjs':10,
+                                    'browser_human_review_check.cjs':10,
+                                    'browser_my_work_publication_check.cjs':2}.get(script,6)
+            assert len(list(tmp_path.glob('*.png'))) == expected_screenshots
         finally:
             server.terminate()
             server.wait(timeout=15)

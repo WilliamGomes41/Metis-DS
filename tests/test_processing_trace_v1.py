@@ -3,8 +3,10 @@
 # release-control-evidence: scope/belofte opslag concurrent stale interrupt retry version-compat recovery
 # release-control-evidence: toegang beschikbaarheid kwaliteit metrics slop releasebewijs
 """
+from tests.decision_graph_native_support import receive_tree
 from tests.semantic_fixture_support import bind_fixture_selections
 from copy import deepcopy
+from hashlib import sha256
 import json
 
 import pytest
@@ -19,19 +21,21 @@ from tests.complete_workflow_support import complete_postgres as workflow_postgr
 def test_http_origin_survives_restart_duplicate_and_read_only_export(console, tmp_path, monkeypatch, *, production_app):
     actor, reviewer = accounts(console)
     bind(console, provider)
-    sid = receive(console, actor, reviewer, 'trace')
+    # The HTTP command that starts background work is preparing the source for annotation.
+    sid = receive_tree(console, actor, reviewer, 'trace')
+    other_sid = receive(console, actor, reviewer, 'trace-other')
     monkeypatch.setattr(SourceProcessingDispatcher, 'notify', lambda *args: False)
     app = production_app(console)
     with TestClient(app, base_url='https://testserver') as client:
         login(client)
         data = {'document': sid, 'command_id': 'private-command',
                 'expected_revision': console.objects_revision(sid)}
-        response = client.post('/source-selection/start', data=data, follow_redirects=False)
+        response = client.post('/annotations/source', data=data, follow_redirects=False)
         assert response.status_code == 303
         request_id = response.headers['x-metis-request-id']
         attempt = deepcopy(console._envelope(sid)['processing_attempts'][-1])
         assert attempt['diagnostic']['origin_request_id'] == request_id
-        duplicate = client.post('/source-selection/start', data=data, follow_redirects=False)
+        duplicate = client.post('/annotations/source', data=data, follow_redirects=False)
         assert duplicate.headers['x-metis-request-id'] != request_id
         assert console._envelope(sid)['processing_attempts'] == [attempt]
         before = deepcopy(console._envelope(sid))
@@ -40,7 +44,7 @@ def test_http_origin_survives_restart_duplicate_and_read_only_export(console, tm
         monkeypatch.setattr(console, '_read_source_fragments', forbidden)
         monkeypatch.setattr(console, '_fragments_and_spec', forbidden)
         monkeypatch.setattr(console, 'snapshot_objects', forbidden)
-        exported = client.get('/source-selection/processing-trace', params={'document':sid})
+        exported = client.get('/inzicht/document/verwerkingsspoor', params={'document':sid})
         assert exported.status_code == 200
         assert exported.headers['cache-control'] == 'no-store'
         trace = exported.json()
@@ -48,6 +52,11 @@ def test_http_origin_survives_restart_duplicate_and_read_only_export(console, tm
         assert trace['attempts'][0]['dispatch_state'] == 'pending'
         assert trace['domain_completion'] == 'not_assessed'
         assert 'private-command' not in json.dumps(trace)
+        for selector in ({'attempt': attempt['attempt_id']}, {'origin_request': request_id}):
+            response = client.get('/inzicht/document/verwerkingsspoor', params={'document': other_sid, **selector})
+            assert response.status_code == 200
+            assert response.json()['selection'] == {'status': 'not_found', 'attempt_id': None}
+            assert response.json()['attempts'] == []
         assert console._envelope(sid) == before
     restarted = restart(console)
     assert restarted._envelope(sid)['processing_attempts'] == [attempt]
@@ -179,17 +188,17 @@ def test_export_authorization_and_observer_failure_do_not_change_command(console
     bind(console, provider)
     app = production_app(console)
     with TestClient(app, base_url='https://testserver') as client:
-        denied = client.get('/source-selection/processing-trace', params={'document':sid}, follow_redirects=False)
+        denied = client.get('/inzicht/document/verwerkingsspoor', params={'document':sid}, follow_redirects=False)
         assert denied.status_code in (303, 401)
         login(client, 'outsider')
-        denied = client.get('/source-selection/processing-trace', params={'document':sid})
+        denied = client.get('/inzicht/document/verwerkingsspoor', params={'document':sid})
         assert denied.status_code == 400  # existing ConsoleError mapping for unassigned reviewers
         assert 'processing-trace-v1' not in denied.text
         login(client)
         attempt, _ = console.reserve_source_selection(actor_id=actor, snapshot_id=sid,
             command_id='works-without-logs', expected_revision=console.objects_revision(sid))
         console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
-        assert client.get('/source-selection/processing-trace', params={'document':sid}).json()['attempts'][-1]['stored_state'] == 'succeeded'
+        assert client.get('/inzicht/document/verwerkingsspoor', params={'document':sid}).json()['attempts'][-1]['stored_state'] == 'succeeded'
 
 
 def _crash_worker(root, config, actor, sid, attempt, reached):
@@ -217,10 +226,11 @@ def test_process_death_preserves_origin_and_checkpoint_then_authorized_retry(con
     app = production_app(console)
     with TestClient(app, base_url='https://testserver') as client:
         login(client)
-        response = client.post('/source-selection/start', data={'document':sid, 'command_id':'crash-command',
-            'expected_revision':console.objects_revision(sid)}, follow_redirects=False)
-        assert response.status_code == 303
-        origin = response.headers['x-metis-request-id']
+        origin = 'a' * 32
+        with monkeypatch.context() as historical_request:
+            historical_request.setattr('src.request_diagnostics_v1.current_request_id', lambda: origin)
+            console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id='crash-command',
+                                             expected_revision=console.objects_revision(sid))
     attempt = deepcopy(console._envelope(sid)['processing_attempts'][-1])
     ctx = multiprocessing.get_context('spawn'); reached = ctx.Event()
     config = console.workflow_document_store.config if hasattr(console, 'workflow_document_store') else None
@@ -364,6 +374,8 @@ def test_semantic_resume_trace_keeps_completed_candidate_and_targets_only_open_w
         console.root, make_console=lambda: restart(console), production_console=production_console)
     before = state.snapshot_objects(sid)
     complete = next(o for o in before if o['content']['clean_text'] == FIRST)
+    from src.telemetry.hub import HUB
+    monkeypatch.setattr(HUB, 'record', lambda payload: None)
     initial = processing_trace(state._envelope(sid))
     assert initial['artifacts']['formation_incomplete'] is True
     current = make(); bind_semantics(current); mode['broken'] = False
@@ -374,15 +386,42 @@ def test_semantic_resume_trace_keeps_completed_candidate_and_targets_only_open_w
     app = production_app(current)
     with TestClient(app, base_url='https://testserver') as client:
         assert client.post('/login', data={'username':'author', 'password':'strong-test-password'}, follow_redirects=False).status_code == 303
-        response = client.post('/source-selection/start', data={'document':sid,
-            'command_id':'targeted-resume', 'expected_revision':current.objects_revision(sid)}, follow_redirects=False)
-        assert response.status_code == 303
-        attempt = deepcopy(current._envelope(sid)['processing_attempts'][-1])
+        origin = 'b' * 32
+        with monkeypatch.context() as historical_request:
+            historical_request.setattr('src.request_diagnostics_v1.current_request_id', lambda: origin)
+            attempt, fresh = current.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id='targeted-resume',
+                                                               expected_revision=current.objects_revision(sid))
+        assert fresh
         assert attempt['kind'] == 'resume'
         current.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
-        trace = client.get('/source-selection/processing-trace', params={'document':sid}).json()
-        assert trace['attempts'][-1]['origin_request_id'] == response.headers['x-metis-request-id']
-        assert trace['attempts'][-1]['stored_state'] == 'succeeded'
+        from src.review.review_ledger import read_events
+        params = {'document': sid, 'origin_request': origin}
+        def stored():
+            return deepcopy(current._envelope(sid)), current.objects_revision(sid), read_events(current._ledger_path)
+        before_reads = stored()
+        trace = client.get('/inzicht/document/verwerkingsspoor', params=params).json()
+        assert trace['selection'] == {'status': 'selected', 'attempt_id': attempt['attempt_id']}
+        recorded = trace['attempts'][-1]
+        from src.vorming.pre_review_semantic_v1 import semantic_contract_version
+        contract = semantic_contract_version(field_contract_v3=True)
+        contract_digest = sha256(contract.encode()).hexdigest()
+        assert recorded['executed_contract_version'] == contract
+        assert recorded['semantic_contract_version'] == (contract if len(contract) <= 512 else None)
+        assert recorded['executed_contract_sha256'] == contract_digest
+        assert recorded['origin_request_id'] == params['origin_request']
+        assert recorded['stored_state'] == 'succeeded'
+        diagnosis = client.get('/inzicht/document', params=params)
+        assert diagnosis.status_code == 200
+        assert contract_digest in diagnosis.text and recorded['expected_revision_sha256'] in diagnosis.text
+        assert f'value="{attempt["attempt_id"]}" selected' in diagnosis.text
+        # A caller's header must not override the exact query or supply a selector.
+        spoofed = {'X-Metis-Attempt-Id': 'pa_' + 'f' * 32}
+        exact = client.get('/inzicht/document/verwerkingsspoor',
+                           params={'document': sid, 'attempt': attempt['attempt_id']}, headers=spoofed).json()
+        assert exact['selection'] == trace['selection']
+        header_only = client.get('/inzicht/document/verwerkingsspoor', params={'document': sid}, headers=spoofed)
+        assert 'selection' not in header_only.json()
+        assert stored() == before_reads
         assert trace['artifacts']['semantic_identity_hash']
         # The last task's write time reaches the trace through the formation_accounted checkpoint.
         timings = trace['attempts'][-1]['formation_timings']
@@ -397,22 +436,24 @@ def test_background_phases_do_not_reopen_finished_http_evidence(console, monkeyp
     from threading import Event
     from src.request_diagnostics_v1 import _LOGGER
     from tests.test_availability_repair import drain
+    from src.vorming import human_annotation_v1 as annotations
     actor, reviewer = accounts(console)
-    sid = receive(console, actor, reviewer, 'background')
+    sid = receive_tree(console, actor, reviewer, 'background')
     entered, release = Event(), Event()
     inherited_metrics = []
-    def blocked(*args):
+    original = annotations.source_record
+    def blocked(*args, **kwargs):
         from src.console_performance_v1 import _CURRENT as performance_current
         inherited_metrics.append(performance_current.get())
         entered.set(); assert release.wait(10)
-        return provider(*args)
-    bind(console, blocked)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(annotations, "source_record", blocked)
     events = []
     monkeypatch.setattr(_LOGGER, 'info', lambda fmt, msg: events.append(json.loads(msg)))
     app = production_app(console)
     with TestClient(app, base_url='https://testserver') as client:
         login(client)
-        response = client.post('/source-selection/start', data={'document':sid,
+        response = client.post('/annotations/source', data={'document':sid,
             'command_id':'separate-http-work', 'expected_revision':console.objects_revision(sid)}, follow_redirects=False)
         rid = response.headers['x-metis-request-id']
         try:
@@ -467,3 +508,55 @@ def test_cleaned_trace_keeps_planned_tasks_and_timings():
     cleaned = clean_trace(processing_trace(envelope))
     assert cleaned['artifacts']['formation_progress']['planned_task_count'] == 130
     assert cleaned['attempts'][0]['formation_timings'][0]['provider_seconds'] == 61.5
+
+
+@pytest.mark.pure_function
+def test_attempt_selection_uses_only_retained_document_evidence():
+    from src.settings.insight_v1 import _attempt_evidence_html
+    from src.vorming.pre_review_semantic_v1 import semantic_contract_version
+    from src.vorming.processing_trace_v1 import clean_trace, processing_trace, select_processing_attempt
+
+    contract = semantic_contract_version(field_contract_v3=True)
+    executed = dict(recorded_attempt(), semantic_contract_version=contract,
+                    reserved_semantic_contract_version='older.reservation')
+    legacy = dict(recorded_attempt(), attempt_id='pa_' + 'd' * 32,
+                  reserved_semantic_contract_version=contract, diagnostic={'origin_request_id': 'e' * 32})
+    envelope = {'processing_attempts': [executed, legacy]}
+    trace = processing_trace(envelope)
+    selected = select_processing_attempt(envelope, origin_request='c' * 32)
+    assert selected['attempt'] == trace['attempts'][0]
+    assert len(contract) > 512
+    assert selected['attempt']['semantic_contract_version'] is None
+    assert selected['attempt']['executed_contract_version'] == contract
+    assert selected['attempt']['reserved_contract_sha256'] == sha256(b'older.reservation').hexdigest()
+    assert selected['attempt']['executed_contract_sha256'] == sha256(contract.encode()).hexdigest()
+    offline = clean_trace(trace)['attempts'][0]
+    assert offline['executed_contract_sha256'] == selected['attempt']['executed_contract_sha256']
+    assert offline['executed_contract_version'] == contract
+    assert offline['semantic_contract_version'] is None
+    legacy_row = select_processing_attempt(envelope, attempt=legacy['attempt_id'])['attempt']
+    assert legacy_row['executed_contract_status'] == 'unknown'
+    assert legacy_row['executed_contract_sha256'] is None
+    assert legacy_row['reserved_contract_sha256'] == selected['attempt']['executed_contract_sha256']
+    assert trace['attempts'][1]['executed_contract_version'] is None
+    html, _ = _attempt_evidence_html(envelope, 'document', attempt=legacy['attempt_id'], origin_request=None)
+    assert '<dt>Gebruikt contract (SHA-256)</dt><dd>Niet vastgelegd</dd>' in html
+    assert 'Volledige versie van het gebruikte contract' not in html
+    failed = dict(legacy, state='failed')
+    failed_row = processing_trace({'processing_attempts': [executed, failed]})['attempts'][1]
+    assert failed_row['executed_contract_status'] == 'unknown'
+    assert failed_row['executed_contract_version'] is None
+    assert failed_row['executed_contract_sha256'] is None
+    assert failed_row['reserved_contract_sha256'] == legacy_row['reserved_contract_sha256']
+    assert select_processing_attempt(envelope, attempt='pa_' + 'f' * 32) == {'status': 'not_found'}
+    assert select_processing_attempt(envelope, attempt=legacy['attempt_id'], origin_request='e' * 32) == {
+        'status': 'invalid_selector'}
+    legacy['diagnostic']['origin_request_id'] = 'c' * 32
+    assert select_processing_attempt(envelope, origin_request='c' * 32) == {'status': 'ambiguous'}
+    html, _ = _attempt_evidence_html(envelope, 'document', attempt=None, origin_request='c' * 32)
+    assert 'Meer dan één poging komt overeen' in html
+    envelope['processing_attempts'] = [executed] * 64 + [legacy]
+    assert select_processing_attempt(envelope, origin_request='e' * 32) == {'status': 'history_truncated'}
+    html, _ = _attempt_evidence_html(envelope, 'document', attempt=None, origin_request='e' * 32)
+    assert 'De beschikbare poginghistorie is begrensd' in html
+    assert select_processing_attempt(envelope, attempt=legacy['attempt_id'])['attempt']['attempt_id'] == legacy['attempt_id']

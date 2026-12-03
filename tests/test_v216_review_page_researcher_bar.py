@@ -6,7 +6,10 @@ new extract of unpublished Continentie. Tests are the specification.
 PROTOCOL.md and docs/PROTOCOL_V2_* are not edited here.
 """
 from __future__ import annotations
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from tests.semantic_fixture_support import bind_fixture_selections
+from tests.test_v215_ingest_date_version_review_lanes import _compact_review_form
 
 import re
 from html.parser import HTMLParser
@@ -326,18 +329,18 @@ def test_koppen_and_inhoud_stacks_show_counts(tmp_path: Path, *, production_app,
     assert all(review_lane(obj) == "slow" for obj in inhoud)
     client = _client(console, production_app=production_app)
     dashboard = client.get(f"/review?document={receipt['snapshot_id']}").text
-    headings = client.get(f"/review?document={receipt['snapshot_id']}&task=headings").text
-    individual = client.get(f"/review?document={receipt['snapshot_id']}&task=individual").text
+    headings = client.get(f"/review?document={receipt['snapshot_id']}&task=inventory").text
+    individual = client.get(f"/review?document={receipt['snapshot_id']}&task=contextual").text
     assert f"{len(koppen)} te controleren" not in dashboard
     assert 'data-workboard-document=' in dashboard
     assert not duty
     assert "0 te beoordelen" not in dashboard
     assert "Documentindeling controleren" not in dashboard
     assert "Passages afzonderlijk beoordelen" not in dashboard
-    assert "review-lane-fast" in headings
+    assert "review-passage-inventory" in headings
     assert "data-content-review-workplace" in individual
     assert 'class="review-normal-risk"' in individual  # Batch is a presentation within this same task.
-    assert "/review/headings/batch-confirm" in headings
+    assert "/review/headings/batch-confirm" not in headings
     assert "review-task-dashboard" not in dashboard
     assert "unclassified" not in (dashboard + headings + individual).casefold()
     lower = (dashboard + headings + individual).lower()
@@ -360,7 +363,7 @@ def test_compact_rows_are_source_text_plus_status_not_three_column(tmp_path: Pat
     client = _client(console, production_app=production_app)
     html = "".join(
         client.get(f"/review?document={receipt['snapshot_id']}&task={task}").text
-        for task in ("headings", "individual", "together", "control")
+        for task in ("inventory", "contextual", "batch", "repair")
     )
     css = CSS.read_text(encoding="utf-8")
     titles = _index_link_titles(html)
@@ -374,7 +377,12 @@ def test_compact_rows_are_source_text_plus_status_not_three_column(tmp_path: Pat
     presented = [obj for obj in objects if review_lane(obj) == "fast" or obj in slow_review_duty(objects)]
     for obj in presented:
         snippet = _text_of(obj)
-        assert any(snippet[:40] in title or title[:40] in snippet for title in titles)
+        if obj["object_type"] == "heading":
+            detail = client.get("/review", params={"document": receipt["snapshot_id"], "object": obj["object_id"]})
+            assert detail.status_code == 200 and snippet[:40] in detail.text
+            assert 'task=structure' not in detail.text
+        else:
+            assert any(snippet[:40] in title or title[:40] in snippet for title in titles)
         assert review_row_title(obj) == snippet or review_row_title(obj).startswith(snippet[:40])
         assert review_row_title(obj) != obj["object_id"]
         assert review_row_status(obj) in {"wacht", "geclassificeerd", "bevestigd"}
@@ -440,7 +448,7 @@ def test_stamps_bind_to_recommendation_not_objects_or_koppen(tmp_path: Path, *, 
     assert advice_heading["object_type"] == "heading"
     assert advice_heading.get("proposed_recommendation_strength") in {None, ""}
     html = _client(console, production_app=production_app).get(
-        f"/review?document={receipt['snapshot_id']}&task=individual"
+        f"/review?document={receipt['snapshot_id']}&task=contextual"
     ).text
     assert "DOEN" not in _index_link_titles(html) or all(
         title not in {"DOEN", "OVERWEEG", "NIET DOEN"} for title in _index_link_titles(html)
@@ -451,15 +459,12 @@ def test_stamps_bind_to_recommendation_not_objects_or_koppen(tmp_path: Path, *, 
     card = _client(console, production_app=production_app).get(
         f"/review?document={receipt['snapshot_id']}&object={bespreek['object_id']}"
     ).text
-    # D3.3 supersedes the legacy guideline stamp picker: the source stamp
-    # remains extraction/provenance evidence, while human review confirms
-    # direction and strength as separate recommendation semantics.
-    assert "Sterkte van de aanbeveling: DOEN — dit moet de zorgverlener doen." not in card
-    assert "data-recommendation-semantics-block" in card
-    assert 'name="recommendation_direction"' in card
-    assert 'name="recommendation_strength_level"' in card
-    assert "Aanraden" in card and "Afraden" in card
-    assert "Sterk" in card and "Zwak" in card and "Niet vermeld in de bron" in card
+    form = _compact_review_form(card)
+    assert not any(item.get('name') in {'recommendation_strength', 'recommendation_direction', 'recommendation_strength_level'} for item in form['inputs'])
+    assert '<p class="ko-interpretation">' not in card
+    assert form['attrs']['data-can-approve'] == 'false'
+    assert 'De passage kan nu niet worden goedgekeurd.' in card
+    assert card.count('class="ko-question"') == 3
     assert "GRADE" not in card
     visible = _visible_text(card)
     assert not re.search(r"\b(weak|conditional)\b", visible, flags=re.I)
@@ -486,6 +491,7 @@ def test_human_confirms_strength_on_recommendation_not_heading(tmp_path: Path, *
         decision="approve",
         confirmed_object_type="recommendation",
         recommendation_strength="doen",
+        assessment=affirmative_assessment(), evidence_not_applicable=True,
     )
     row = next(obj for obj in confirmed if obj["object_id"] == rec["object_id"])
     assert row["confirmed_object_type"] == "recommendation"
@@ -498,6 +504,7 @@ def test_human_confirms_strength_on_recommendation_not_heading(tmp_path: Path, *
             decision="approve",
             confirmed_object_type="heading",
             recommendation_strength="doen",
+            assessment=affirmative_assessment(), evidence_not_applicable=True,
         )
 
 
@@ -592,7 +599,7 @@ def test_unpublished_continentie_new_extract_keeps_source_hash(tmp_path: Path, *
     client = _client(console, production_app=production_app)
     html = "".join(
         client.get(f"/review?document={receipt['snapshot_id']}&task={task}").text
-        for task in ("headings", "individual", "together", "control")
+        for task in ("inventory", "contextual", "batch", "repair")
     )
     for obj in objects:
         assert _text_of(obj)[:40] in html or obj["object_id"] in html

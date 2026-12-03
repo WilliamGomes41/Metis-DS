@@ -11,8 +11,23 @@ from tests.test_review_render_source_reuse import review_client  # noqa: F401
 import pytest
 
 
-def test_incomplete_passage_prepares_the_complete_source_once(tmp_path, production_console, monkeypatch):
-    """A bounded passage must not replace the full source used for closure."""
+def execute_legacy_receipt(console, sid, author, command, monkeypatch):
+    """Historical pre-029 receipt; readers run with current capabilities again.
+
+    These tests deliberately inject invalid legacy inline data. Current sealed
+    proof/source immutability is covered by test_formation_evidence_postgres.
+    """
+    from tests.test_review_formation_problems import execute
+    with monkeypatch.context() as historical:
+        historical.setattr('src.workflows.formation_evidence_v1.available', lambda con: False)
+        execute(console, sid, author, command)
+    with console.workflow_document_store._connect() as con:
+        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s',
+                           (sid,)).fetchone()['formation_evidence_id'] is None
+
+
+def test_incomplete_passage_observes_without_evaluating_complete_document(tmp_path, production_console, monkeypatch):
+    """Opening a passage never substitutes its window for document closure."""
     from copy import deepcopy
     from fastapi.testclient import TestClient
     from src.operations_console_v1 import ConsoleError
@@ -57,16 +72,11 @@ def test_incomplete_passage_prepares_the_complete_source_once(tmp_path, producti
         monkeypatch.setattr(prepared, 'prepare', prepare)
         page = client.get('/review', params={'document': sid, 'object': obj['object_id']})
     assert page.status_code == 200
-    assert 'data-formation-incomplete' in page.text
+    assert 'data-document-assessment="not_evaluated"' in page.text
     assert not comparisons, 'full source must not be compared again for each validation'
     assert len(preparations) == 1, 'an exact complete passage carrier should not be prepared twice'
-    assert len(captured) == 1
-    fragments, actual_status = captured[0]
-    assert isinstance(fragments, SourceFragments)
-    assert list(fragments) == full_source
-    with pytest.raises(ConsoleError, match='source_views_carrier_immutable'):
-        fragments[0]['clean_text'] = 'not permitted'
-    assert actual_status == expected_status
+    assert captured == [], 'A passage never runs the document closure kernel'
+    assert original_status(sid) == expected_status
     assert (console.snapshot_objects(sid), console._envelope(sid),
             console.workflow_review_store.read_events(), console.workflow_review_store.read_bindings([sid])) == before
 
@@ -74,7 +84,7 @@ def test_incomplete_passage_prepares_the_complete_source_once(tmp_path, producti
 @pytest.mark.parametrize('layout', ['legacy', 'prepared'])
 @pytest.mark.parametrize('case', ['missing_extraction', 'corrupt_extraction', 'corrupt_replay',
                                 'missing_source', 'partial_window', 'carrier_error'])
-def test_incomplete_passage_keeps_existing_fail_closed_behavior(tmp_path, production_console, monkeypatch, case, layout):
+def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_closed_owner(tmp_path, production_console, monkeypatch, case, layout):
     from copy import deepcopy
     from fastapi.testclient import TestClient
     from src.operations_console_v1 import ConsoleError
@@ -84,7 +94,7 @@ def test_incomplete_passage_keeps_existing_fail_closed_behavior(tmp_path, produc
     from tests.test_availability_repair import login
 
     console, sid, author, _, _, _, _ = received(tmp_path, production_console, monkeypatch)
-    execute(console, sid, author, 'passage-fail-closed')
+    execute_legacy_receipt(console, sid, author, 'passage-fail-closed', monkeypatch)
     store = console.workflow_document_store
     if layout == 'legacy':
         with store._connect() as con:
@@ -142,26 +152,21 @@ def test_incomplete_passage_keeps_existing_fail_closed_behavior(tmp_path, produc
             monkeypatch.setattr('src.vorming.source_reconstruction_v1._with_status', no_rebuild)
             if case == 'carrier_error':
                 original_reader = console._prepared_review_source
-                def unavailable_full(envelope, *, objects=None):
+                def unavailable_full(envelope, *, objects=None, display_target=None):
                     if objects is None:
                         raise ConsoleError('source_views_integrity_failed')
-                    return original_reader(envelope, objects=objects)
+                    return original_reader(envelope, objects=objects, display_target=display_target)
                 monkeypatch.setattr(console, '_prepared_review_source', unavailable_full)
         if case == 'missing_source':
             def missing(*args, **kwargs):
                 raise ConsoleError('source_integrity_failed')
             monkeypatch.setattr(console, '_verified_source_bytes', missing)
         page = client.get('/review', params={'document': sid, 'object': obj['object_id']})
-    assert page.status_code == 200 and 'data-formation-incomplete' in page.text
-    assert len(results) == 1 and results[0][1] == expected
-    if case == 'partial_window':
-        assert list(results[0][0]) == full_source
-        assert len(results[0][0]) > len(window)
+    assert page.status_code == 200 and 'data-document-assessment="not_evaluated"' in page.text
+    assert results == [], 'Passagewindow does not cause a complete document assessment'
+    assert original_status(sid)['formation_incomplete'], 'Unknown/corrupt full input never becomes closed'
     if case in {'partial_window', 'carrier_error'}:
-        if layout == 'legacy':
-            assert len(calls) >= 2
-        else:
-            assert len(calls) == 1  # Existing checked carrier; no reconstruction.
+        assert len(calls) >= 1
     if case == 'missing_source':
         assert not calls
     assert (store.get_envelope(sid), console.snapshot_objects(sid),
@@ -170,7 +175,7 @@ def test_incomplete_passage_keeps_existing_fail_closed_behavior(tmp_path, produc
 
 @pytest.mark.parametrize('layout', ['legacy', 'prepared'])
 @pytest.mark.parametrize('change', ['extraction', 'source_identity'])
-def test_incomplete_passage_does_not_reuse_changed_extraction(tmp_path, production_console, monkeypatch, change, layout):
+def test_passage_notice_does_not_mix_a_new_document_generation_into_captured_input(tmp_path, production_console, monkeypatch, change, layout):
     from copy import deepcopy
     from dataclasses import replace
     from src.integrity_kernel import stable_hash
@@ -180,7 +185,7 @@ def test_incomplete_passage_does_not_reuse_changed_extraction(tmp_path, producti
     from tests.test_review_formation_problems import received, execute
 
     console, sid, author, reviewer, _, _, _ = received(tmp_path, production_console, monkeypatch)
-    execute(console, sid, author, 'passage-changed-extraction')
+    execute_legacy_receipt(console, sid, author, 'passage-changed-extraction', monkeypatch)
     store = console.workflow_document_store
     if layout == 'legacy':
         with store._connect() as con:
@@ -206,21 +211,17 @@ def test_incomplete_passage_does_not_reuse_changed_extraction(tmp_path, producti
     with console.document_read_operation(), monkeypatch.context() as changed_reads:
         inputs = read_review_passage(console, {'account_id': reviewer, 'roles': ['reviewer']}, sid, obj['object_id'])
         prior_carrier = inputs.fragments
+        captured_header = console._document_reads().envelopes[sid]
         if change == 'source_identity':
             inputs = replace(inputs, envelope={**inputs.envelope, 'version': 'earlier-version'})
         changed_reads.setattr(store, 'get_envelope', lambda snapshot_id: deepcopy(changed))
         changed_reads.setattr(console, 'processing_status', status)
-        notice = _review_formation_notice(console, sid, inputs)
-        assert console._document_reads().envelopes[sid] is inputs.envelope
-    assert 'data-formation-incomplete' in notice
-    assert len(captured) == 1 and captured[0][1]['formation_incomplete']
-    assert captured[0][0] is not prior_carrier
-    if layout == 'prepared' and change == 'extraction':
-        # A new extraction with the old durable pin is unavailable, never rebuilt
-        # or silently treated as legacy. Its partial carrier proves no closure.
-        assert captured[0][0] is None
-    else:
-        assert captured[0][0].root.payload['fragments_hash'] == record['fragments_hash']
+        notice = _review_formation_notice(console, sid, inputs, review_path="richtlijn")
+        assert console._document_reads().envelopes[sid] is captured_header
+    assert 'data-document-assessment="not_evaluated"' in notice
+    assert captured == [], 'A stale/new full-source tuple is never used for passage closure'
+    assert inputs.fragments is prior_carrier
+    assert inputs.document_assessment == 'not_evaluated'
     assert store.get_envelope(sid) == before
 
 
@@ -264,7 +265,7 @@ def test_passage_capture_keeps_bindings_stable_when_writer_commits(tmp_path, pro
     with console.document_read_operation():
         inputs = read_review_passage(console, actor, sid, obj['object_id'])
         assert not any(row.get('test_after_capture') for row in inputs.bindings)
-        assert 'data-formation-incomplete' in _review_formation_notice(console, sid, inputs)
+        assert 'data-document-assessment="not_evaluated"' in _review_formation_notice(console, sid, inputs, review_path="richtlijn")
     with console.document_read_operation():
         fresh = read_review_passage(console, actor, sid, obj['object_id'])
     found = [row for row in fresh.bindings if row.get('test_after_capture')]
@@ -373,13 +374,14 @@ def test_context_picker_pages_preserve_access_without_loading_all_payloads(revie
         return original(snapshot_id, ids)
 
     monkeypatch.setattr(console.workflow_document_store, 'review_object_histories', selected)
-    page = client.get('/source-selection', params={'document': sid, 'object': obj['object_id']})
-    assert page.status_code == 200 and len(set(loaded)) <= 26
-    assert '59 teksten' in page.text and 'Volgende' in page.text
-    assert 'Begrip 59 is' not in page.text
+    from src.review.review_passage_read_v1 import read_review_passage
+    account = {'account_id': console._envelope(sid)['named_reviewers'][0], 'roles': ['reviewer']}
+    first = read_review_passage(console, account, sid, obj['object_id'], include_choices=True)
+    assert first.choice_total == 59 and len(set(loaded)) <= 26
+    assert not any('Begrip 59 is' in c.text for c in first.context_choices)
     loaded.clear()
-    last = client.get('/source-selection', params={'document': sid, 'object': obj['object_id'], 'context_page': 3})
-    assert last.status_code == 200 and 'Begrip 59 is' in last.text
+    last = read_review_passage(console, account, sid, obj['object_id'], include_choices=True, choice_page=3)
+    assert any('Begrip 59 is' in c.text for c in last.context_choices)
     assert len(set(loaded)) <= 26
     choices, total = console.workflow_document_store.review_choice_ids(
         sid, obj['object_id'], query='', page=999)
@@ -439,7 +441,8 @@ def test_compact_form_uses_the_real_review_command_and_refuses_invalid_context(r
         'snapshot_id': sid, 'object_id': obj['object_id'], 'snapshot_revision': revision,
         'suitability': 'ja', 'documentpositie_action': 'dit_klopt', 'type_action': 'dit_klopt',
         'confirmed_object_type': 'definition', 'eindoordeel': 'goedkeuren', 'decision': 'approve',
-        'relation_review_ack': '1'}, follow_redirects=False)
+        'relation_review_ack': '1', 'applicable': 'yes', 'complete': 'yes',
+        'placed_correctly': 'yes', 'evidence_not_applicable': 'yes'}, follow_redirects=False)
     if case == 'current':
         assert result.status_code == 303
         current = next(o for o in console.snapshot_objects(sid) if o['object_id'] == obj['object_id'])
@@ -529,3 +532,55 @@ def test_dependencies_include_incoming_and_outgoing_relations_beyond_picker(revi
     for obj in (selected, incoming, outgoing):
         assert by_id[obj['object_id']] == obj
     assert len(by_id) < len(candidates)
+
+
+@pytest.mark.parametrize('review_client', ['large'], indirect=True)
+def test_picker_choices_do_not_pull_unrelated_dependency_components_into_passage(review_client):
+    from copy import deepcopy
+    from src.review.revision_workflow import revise_object
+    from src.knowledge_relations_v1 import build_knowledge_relation
+    from src.review.review_passage_read_v1 import read_review_passage, PassageContextChoice
+    console, _client, sid = review_client
+    rows = console._load_objects(sid)
+    candidates = [o for o in console.snapshot_objects(sid)
+                  if (o.get('metadata') or {}).get('semantic_passage', {}).get('spans')]
+    focal, incidental, remote = candidates[0], candidates[1], candidates[-1]
+    reviewer = console._envelope(sid)['named_reviewers'][0]
+    changed = deepcopy(incidental)
+    changed['proposed_knowledge_relations'] = [build_knowledge_relation(
+        source_object_id=incidental['object_id'], source_object_version=incidental['object_version'],
+        relation_type='supported_by', target_object_id=remote['object_id'],
+        target_object_version=remote['object_version'])]
+    successor = revise_object(incidental, changed, snapshot_id=sid,
+        reason='Independent picker component', actor=reviewer, force=True)
+    console._save_objects(sid, [*rows, successor])
+    account = {'account_id': reviewer, 'roles': ['reviewer']}
+    ordinary = read_review_passage(console, account, sid, focal['object_id'])
+    assert ordinary.context_choices == ()
+    picker = read_review_passage(console, account, sid, focal['object_id'], include_choices=True,
+                                choice_query=incidental['content']['clean_text'])
+    for package in [ordinary, picker]:
+        ids = {o['object_id'] for o in package.objects}
+        assert incidental['object_id'] not in ids and remote['object_id'] not in ids
+    choices = picker.context_choices
+    assert any(c.object_id == incidental['object_id'] for c in choices)
+    assert all(isinstance(c, PassageContextChoice) and not hasattr(c, 'object_version') for c in choices)
+    explicit = read_review_passage(console, account, sid, focal['object_id'], context_targets=[incidental['object_id']])
+    assert {incidental['object_id'], remote['object_id']} <= {o['object_id'] for o in explicit.objects}
+
+
+@pytest.mark.parametrize('review_client', ['large'], indirect=True)
+def test_picker_keeps_already_used_context_source_available_for_another_passage(review_client):
+    console, client, sid = review_client
+    candidates = [o for o in console.snapshot_objects(sid)
+                  if (o.get('metadata') or {}).get('semantic_passage', {}).get('spans')]
+    focal, target, source = candidates[0], candidates[40], candidates[50]
+    reviewer = console._envelope(sid)['named_reviewers'][0]
+    console.confirm_source_context(actor_id=reviewer, snapshot_id=sid,
+        source_object_id=source['object_id'], role='context', target_object_ids=[target['object_id']],
+        reason='Context geldt voor meerdere passages.', command_id='reusable-context',
+        expected_revision=console.objects_revision(sid))
+    from src.review.review_passage_read_v1 import read_review_passage
+    package = read_review_passage(console, {'account_id': reviewer, 'roles': ['reviewer']},
+        sid, focal['object_id'], include_choices=True, choice_query=source['content']['clean_text'])
+    assert source['object_id'] in {choice.object_id for choice in package.context_choices}

@@ -231,6 +231,10 @@ def unresolved_rejections(envelope, *, objects=None, bindings=None, fragments=No
     """The same exact closure decision for readiness and the problem projection."""
     replay = envelope.get("semantic_replay") or {}
     evidence = replay.get("provider_evidence") or {}
+    pins=envelope.get('_document_inputs')
+    if pins is not None and (bool(pins.get('replay')) != (pins.get('formation_variant')=='semantic')
+            or (pins.get('formation_variant')=='semantic' and not replay)):
+        return [{"kind":"formation","reason_code":"formation_evidence_unverified","spans":[]}]
     if not evidence.get("formation_incomplete"):
         return []
     pending = evidence.get("pending_rejections") or [{
@@ -248,7 +252,7 @@ def unresolved_rejections(envelope, *, objects=None, bindings=None, fragments=No
             or identity.get("hash") != stable_json_hash(components)
             or exact_replay_lookup(replay, expected_identity=identity).status != LOOKUP_HIT):
         return deepcopy(unverified)
-    from src.vorming.pre_review_semantic_v1 import _candidate_fragments, _evidence_fragments
+    from src.vorming.prepared_source_views_v1 import candidate_fragments as _candidate_fragments, evidence_fragments as _evidence_fragments
     from src.vorming.semantic_passage_v1 import semantic_source_blocks
     # Source-only remainders have no proposal stamp. Pin their literal inputs
     # with the same producer fingerprint; this computes blocks, never passages.

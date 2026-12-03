@@ -6,6 +6,9 @@
 # release-control-evidence: beschikbaarheid
 # release-control-evidence: releasebewijs
 """
+
+from tests.decision_graph_native_support import receive_tree
+from tests.ko_review_fixture_support import affirmative_assessment
 from collections import Counter
 from copy import deepcopy
 import time
@@ -99,7 +102,7 @@ def test_all_main_pages_and_detail_apis_keep_workflow_state(tmp_path, production
     before = (store.get_envelope(sid), store.list_document_objects(sid), console.workflow_review_store.read_bindings())
     paths = ['/', '/ingest', '/source-selection', '/review', '/publish', '/tree', '/settings', '/inzicht',
              '/inzicht/api/documents', '/inzicht/api/quality', '/telemetry/api/summary', '/raad/meldingen',
-             '/inzicht/document?document=' + sid, '/review?document=' + sid + '&task=individual',
+             '/inzicht/document?document=' + sid, '/review?document=' + sid + '&task=contextual',
              '/publish?document=' + sid, '/source-selection?document=' + sid,
              '/inzicht/document/diagnostiek?document=' + sid,
              '/inzicht/document/passages?document=' + sid]
@@ -122,7 +125,7 @@ def test_compact_page_routes_do_not_fetch_full_envelopes(tmp_path, production_co
         raise AssertionError('Compact page fetched a full envelope')
     monkeypatch.setattr(console.workflow_document_store, 'list_envelopes', forbidden)
     monkeypatch.setattr(console.workflow_document_store, 'get_envelope', forbidden)
-    for path in ['/ingest', '/tree', '/publish', '/review', '/review/repair', '/inzicht/routevergelijking', '/inzicht/api/documents', '/raad/meldingen']:
+    for path in ['/ingest', '/tree', '/publish', '/review', '/inzicht?tab=controles', '/inzicht/api/documents', '/raad/meldingen']:
         assert client.get(path).status_code == 200, path
 
 
@@ -261,7 +264,7 @@ def test_overlapping_ingest_formation_review_and_document_reads(tmp_path, produc
         barrier.wait(timeout=5)
         return reviewer.review_object(actor_id=users['reviewer_a']['account_id'], snapshot_id=sid,
             object_id=oid, decision='approve', confirmed_object_type='definition',
-            expected_revision=reviewer.objects_revision(sid))
+            expected_revision=reviewer.objects_revision(sid), assessment=affirmative_assessment(), evidence_not_applicable=True)
     def ingest():
         barrier.wait(timeout=5)
         return producer.ingest(actor_id=users['researcher']['account_id'], filename='concurrent.html',
@@ -287,9 +290,9 @@ def test_source_overview_never_loads_full_payloads_or_offers_unchecked_commands(
         monkeypatch.setattr(console.workflow_document_store, name, forbidden)
     response = client.get('/source-selection')
     assert response.status_code == 200
-    assert 'Aantallen kandidaten en bronpassages zijn nog niet gecontroleerd' in response.text
+    assert 'Bekijk status bouwopdrachten' in response.text
     assert 'action="/source-selection/start"' not in response.text
-    assert 'Document openen' in response.text
+    assert 'Nieuwe bronversie inleveren' in response.text
 
 
 def test_bounded_notices_do_not_claim_complete_when_later_documents_are_unchecked(tmp_path, production_console, production_app, monkeypatch):
@@ -457,13 +460,14 @@ def test_notices_second_diagnostic_batch_failure_is_explicit_partial(tmp_path, p
 
 def test_source_overview_refreshes_running_document(tmp_path, production_console, production_app):
     console, users, _, _ = _system(tmp_path, production_console=production_console)
-    sid = _received(console, users)
-    console.reserve_source_selection(actor_id=users['researcher']['account_id'], snapshot_id=sid,
-        command_id='overview-running', expected_revision=console.objects_revision(sid))
+    sid = receive_tree(console, users['researcher']['account_id'], users['reviewer_a']['account_id'], 'Running tree')
+    from tests.decision_graph_native_support import reserve_tree_source
+    reserve_tree_source(console, users['researcher']['account_id'], sid, 'overview-running')
     response = _login(console, users['researcher']['username'], production_app=production_app).get('/source-selection')
     assert response.status_code == 200
-    assert 'window.location.reload()' in response.text
-    assert 'Deze pagina ververst elke 5 seconden zolang de verwerking loopt.' in response.text
+    assert '/source-selection/progress' in response.text
+    assert 'Updates pauzeren' in response.text and 'Ververs status' in response.text
+    assert 'window.location.reload()' not in response.text
     assert 'action="/source-selection/start"' not in response.text
 
 
@@ -495,11 +499,11 @@ def test_quality_source_and_ledger_io_outside_read_transaction(tmp_path, product
         observed.append(workflow_transaction_active())
         return original(*args, **kwargs)
     monkeypatch.setattr(console, 'review_source_fragments', source)
-    objects = console.snapshot_objects
+    objects = quality.current_revisions
     def captured_objects(*args, **kwargs):
         observed.append(workflow_transaction_active())
         return objects(*args, **kwargs)
-    monkeypatch.setattr(console, 'snapshot_objects', captured_objects)
+    monkeypatch.setattr(quality, 'current_revisions', captured_objects)
     ledger = quality.read_events
     def events(*args):
         observed.append(workflow_transaction_active())
@@ -582,7 +586,7 @@ def test_failed_or_expired_latest_attempt_is_a_stored_block(tmp_path, production
     assert next(r for r in client.get('/raad/meldingen').json()['documents'] if r['snapshot_id'] == sid)['processing_blocked']
 
 
-@pytest.mark.parametrize('path', ['/review', '/review/repair', '/inzicht/routevergelijking'])
+@pytest.mark.parametrize('path', ['/review', '/inzicht?tab=controles'])
 def test_cleanup_compact_gets_do_not_read_full_envelopes(tmp_path, production_console, production_app, monkeypatch, path):
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     client = _login(console, users['researcher']['username'], production_app=production_app)
@@ -592,7 +596,6 @@ def test_cleanup_compact_gets_do_not_read_full_envelopes(tmp_path, production_co
     monkeypatch.setattr(console.workflow_document_store, 'list_envelopes', forbidden)
     response = client.get(path)
     assert response.status_code == 200
-    assert 'comparison_unavailable' not in response.text
 
 
 def test_console_gets_never_take_command_write_lock(tmp_path, production_console, production_app, monkeypatch):
@@ -604,8 +607,8 @@ def test_console_gets_never_take_command_write_lock(tmp_path, production_console
         lock_calls.append(True)
         raise AssertionError('GET took the command write lock')
     monkeypatch.setattr(console, '_store_write_lock', forbidden)
-    for path in ['/', '/ingest', '/source-selection', '/publish', '/review', '/review/repair', '/tree', '/settings',
-                 '/inzicht', '/inzicht/routevergelijking', '/inzicht/api/documents', '/raad/meldingen',
+    for path in ['/', '/ingest', '/source-selection', '/publish', '/review', '/tree', '/settings',
+                 '/inzicht', '/inzicht?tab=controles', '/inzicht/api/documents', '/raad/meldingen',
                  '/inzicht/api/quality', '/inzicht/document?document='+sid, '/review?document='+sid,
                  '/source-selection?document='+sid, '/publish?document='+sid]:
         assert client.get(path).status_code == 200, path

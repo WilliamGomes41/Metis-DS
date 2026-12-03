@@ -16,6 +16,7 @@ from src.review.review_duty_v1 import (
 )
 from src.vorming.source_containers_v1 import source_accountability, source_closure
 from src.vorming.knowledge_materialisation_v1 import source_reconstruction_scope
+from src.review.knowledge_object_state_v1 import derive_ko_state
 
 REVIEW_WORK_INCOMPLETE = "review_work_incomplete"
 REVIEW_REPAIR_INCOMPLETE = "review_repair_incomplete"
@@ -140,11 +141,55 @@ def _failed_readiness(snapshot_id: str, error: Exception) -> dict[str, Any]:
     }
 
 
+def _publication_object_rows(
+    inputs: dict[str, Any], *, duties: list[dict[str, Any]],
+    source_projection: dict[str, dict[str, Any]], repair_duties: list[dict[str, Any]],
+    conflict_ids: Iterable[str],
+) -> list[dict[str, Any]]:
+    bindings: dict[str, list[dict[str, Any]]] = {}
+    for binding in inputs["bindings"]:
+        bindings.setdefault(str(binding.get("object_id") or ""), []).append(binding)
+    review = {str(row["object_id"]): row for row in duties}
+    repairs = {str(row["object_id"]) for row in repair_duties}
+    conflicts = set(conflict_ids)
+    rows = []
+    for obj in inputs["objects"]:
+        object_id = str(obj.get("object_id") or "")
+        state = derive_ko_state(obj, review_path=inputs["review_path"],
+            bindings=bindings.get(object_id, ()), fragments=inputs["fragments"])
+        source = source_projection.get(object_id, {})
+        blockers = []
+        if object_id in conflicts:
+            blockers.append(REVIEW_DISPOSITION_INCONSISTENT)
+        if object_id in review:
+            blockers.append(REVIEW_WORK_INCOMPLETE)
+        if source.get("required") and source.get("closure") != "accounted":
+            blockers.append(SOURCE_PASSAGE_REVIEW_INCOMPLETE)
+        if object_id in repairs:
+            blockers.append(REVIEW_REPAIR_INCOMPLETE)
+        if state["state"] is None and not blockers:
+            continue
+        content = obj.get("content") or {}
+        rows.append({
+            "object_id": object_id,
+            "object_version": str(obj.get("object_version") or ""),
+            "object_type": str(obj.get("confirmed_object_type") or obj.get("object_type") or ""),
+            "text": str(content.get("clean_text") or content.get("text") or ""),
+            **state,
+            "review_stage": review.get(object_id, {}).get("stage"),
+            "source_closure": source.get("closure"),
+            "blockers": blockers,
+        })
+    return rows
+
+
 class PublicationReadinessMixin:
     """Combine current authorities into the one total readiness projection."""
 
-    def _publication_readiness_inputs(self, snapshot_id: str) -> dict[str, Any]:
+    def _publication_readiness_inputs(self, snapshot_id: str, *, tree_input=None) -> dict[str, Any]:
         envelope = self._envelope(snapshot_id) if hasattr(self, "_envelope") else {}
+        if envelope.get("decision_graph") and hasattr(self,"_tree_envelope"):
+            envelope=self._tree_envelope(snapshot_id,envelope=envelope,prepared=tree_input)
         try:
             objects = self.snapshot_objects(  # type: ignore[attr-defined]
                 snapshot_id, envelope=envelope
@@ -185,21 +230,21 @@ class PublicationReadinessMixin:
             "review_path": review_path,
         }
 
-    def publication_readiness(self, snapshot_id: str) -> dict[str, Any]:
+    def publication_readiness(self, snapshot_id: str, *, tree_input=None) -> dict[str, Any]:
         """The outcome owns its read inputs, also when invoked without HTTP."""
         from contextlib import nullcontext
         from src.workflows.workflow_transaction_v1 import workflow_transaction_active
         scope = getattr(self, "document_read_operation", None)
         active = getattr(self, "_document_reads", lambda: None)()
         with scope() if scope is not None and active is None and not workflow_transaction_active() else nullcontext():
-            return PublicationReadinessMixin._read_publication_readiness(self, snapshot_id)
+            return PublicationReadinessMixin._read_publication_readiness(self, snapshot_id, tree_input=tree_input)
 
     @source_reconstruction_scope(reuse_existing=True)
-    def _read_publication_readiness(self, snapshot_id: str) -> dict[str, Any]:
+    def _read_publication_readiness(self, snapshot_id: str, *, tree_input=None) -> dict[str, Any]:
         """Derive readiness without actor identity, writes, or cached authority."""
         try:
             inputs = PublicationReadinessMixin._publication_readiness_inputs(
-                self, snapshot_id
+                self, snapshot_id, tree_input=tree_input
             )
             technical_projection = self.technical_publication_readiness(  # type: ignore[attr-defined]
                 snapshot_id=snapshot_id,
@@ -292,14 +337,22 @@ class PublicationReadinessMixin:
         considered["curation_blockers"] = curation_blockers
         considered["publication_ready"] = publication_ready
         considered["publish_allowed"] = publication_ready
+        try:
+            considered["object_readiness"] = _publication_object_rows(
+                inputs, duties=duties, source_projection=source_projection,
+                repair_duties=repair_duties,
+                conflict_ids=technical_projection.get("disposition_conflict_object_ids") or (),
+            )
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            return _failed_readiness(snapshot_id, exc)
         return considered
 
-    def consider_publish(self, *, actor_id: str, snapshot_id: str) -> dict[str, Any]:
+    def consider_publish(self, *, actor_id: str, snapshot_id: str, tree_input=None) -> dict[str, Any]:
         """Authorize the action boundary, then reuse the same current projection."""
         self._require_role(actor_id, "publisher")
-        return self.publication_readiness(snapshot_id)
+        return self.publication_readiness(snapshot_id,**({'tree_input':tree_input} if tree_input is not None else {}))
 
 
-def derive_publication_readiness(authority: Any, snapshot_id: str) -> dict[str, Any]:
+def derive_publication_readiness(authority: Any, snapshot_id: str, *, tree_input=None) -> dict[str, Any]:
     """Run the one total authority for lower-level compatibility callers."""
-    return PublicationReadinessMixin.publication_readiness(authority, snapshot_id)
+    return PublicationReadinessMixin.publication_readiness(authority, snapshot_id, tree_input=tree_input)

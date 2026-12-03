@@ -21,7 +21,6 @@ from src.vorming.decision_tree_construction_v1 import FORMATION_MODE, HUMAN_CONF
 from src.vorming.decision_tree_experiment_v1 import (
     THRESHOLD_KEYS, compare_to_reference, decide, frozen_input, route_output as candidate_arm,
 )
-from src.vorming.decision_tree_route_v1 import request_proposal
 from src.vorming.decision_tree_proposal_v1 import DecisionTreeProposalError
 from src.vorming.knowledge_materialisation_v1 import MaterialisationError, materialise_knowledge_candidates
 
@@ -247,25 +246,6 @@ def test_result_bundles_and_page_transitions_are_source_checked(tmp_path):
     assert construction["relation_findings"][0]["codes"] == ["page_transition_unverified"]
 
 
-def test_provider_failure_raises_without_any_other_route(tmp_path):
-    from src.vorming.bounded_model_call_v1 import ModelCallLimits
-    from src.operations_console_v1 import ConsoleError
-    frozen = _tree_pdf(tmp_path)
-
-    def timeout(*_args, **_kwargs):
-        raise ConsoleError("pre_review_llm_processing_timeout")
-    with pytest.raises(ConsoleError) as error:
-        request_proposal(frozen, api_key="k", model="m", limits=ModelCallLimits(total=5), post_json=timeout)
-    assert error.value.code == "pre_review_llm_processing_timeout"
-    with pytest.raises(ConsoleError) as error:
-        request_proposal(frozen, api_key="", model="m", limits=ModelCallLimits(total=5), post_json=timeout)
-    assert error.value.code == "pre_review_llm_api_key_required"
-    refused = {"status": "completed", "output": [{"content": [{"type": "refusal", "refusal": "no"}]}]}
-    with pytest.raises(ConsoleError):
-        request_proposal(frozen, api_key="k", model="m", limits=ModelCallLimits(total=5),
-                         post_json=lambda *a: refused)
-
-
 def test_acceptance_comparison_and_preregistered_decision(tmp_path):
     frozen = _tree_pdf(tmp_path)
     reference = {"units": [{"text": "Is er sprake van een mantelzorger?"}, {"text": "Bespreek de situatie."},
@@ -316,3 +296,25 @@ def test_legacy_inventory_lists_retired_route_work_read_only():
     assert report["legacy_snapshots"][0]["recorded_processing_mode"] == "semantic-source-bound-v2"
     assert report["legacy_snapshots"][0]["recorded_route"] == "decision-unit-construction-v1"
     assert report["attempts_reserved_before_cutover"] == ["snap-a"]
+
+
+def test_projection_is_a_valid_proposal_without_free_text(tmp_path):
+    from src.vorming.human_annotation_decision_tree_v1 import INPUT_CONTRACT, proposal_from_entries
+
+    frozen = _tree_pdf(tmp_path)
+    expected = _proposal(_Source(frozen))
+    entries = deepcopy(expected)
+    entries["contract"] = INPUT_CONTRACT
+    for unit in entries["units"]:
+        del unit["quoted_text"]
+    inputs = {"fragments": frozen["fragments"], "inventory": frozen["inventory"]}
+    assert proposal_from_entries(entries, **inputs) == expected
+    assert all("quoted_text" not in unit for unit in entries["units"])
+
+    entries["units"][0]["quoted_text"] = "Ingevoerde tekst"
+    with pytest.raises(DecisionTreeProposalError, match="decision_annotation_unit_invalid"):
+        proposal_from_entries(entries, **inputs)
+    del entries["units"][0]["quoted_text"]
+    entries["units"][0]["spans"][0]["block_id"] = "ontbrekend"
+    with pytest.raises(MaterialisationError, match="materialisation_unknown_block"):
+        proposal_from_entries(entries, **inputs)

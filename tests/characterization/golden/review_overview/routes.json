@@ -37,31 +37,163 @@
       ]
     ],
     [
-      "/audit",
+      "/annotations",
       [
         "GET"
       ]
     ],
     [
-      "/audit/archive",
+      "/annotations/api",
       [
         "GET"
       ]
     ],
     [
-      "/audit/new",
+      "/annotations/api",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/application-proposal",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/application-proposal/answer",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/assets/{digest}/{name}",
       [
         "GET"
       ]
     ],
     [
-      "/audit/review-signals",
+      "/annotations/binding.mjs",
       [
         "GET"
       ]
     ],
     [
-      "/audit/semantic-safety",
+      "/annotations/build",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/build.js",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/build/api",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/card-basis",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/check",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/coverage",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/editor.js",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/finalize",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/original",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/round",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/saved-cards",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/section-coverage",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/source",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/source-role",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/source-search",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/source-status",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/source-window",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/structure",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/suggest",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/tree.js",
       [
         "GET"
       ]
@@ -91,7 +223,19 @@
       ]
     ],
     [
-      "/formation-problems",
+      "/documents/test-delete",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/documents/test-delete",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/documents/test-delete/receipt",
       [
         "GET"
       ]
@@ -175,12 +319,6 @@
       ]
     ],
     [
-      "/inzicht/document/poging",
-      [
-        "GET"
-      ]
-    ],
-    [
       "/inzicht/document/publicatiebewijs",
       [
         "GET"
@@ -208,66 +346,6 @@
       "/inzicht/reviewsignalen",
       [
         "GET"
-      ]
-    ],
-    [
-      "/inzicht/routevergelijking",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/inzicht/routevergelijking",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/inzicht/routevergelijking/{comparison_id}",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/inzicht/routevergelijking/{comparison_id}/analyze",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/inzicht/routevergelijking/{comparison_id}/assess/{label}",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/inzicht/routevergelijking/{comparison_id}/cancel",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/inzicht/routevergelijking/{comparison_id}/close",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/inzicht/routevergelijking/{comparison_id}/run/{route}",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/inzicht/veiligheidstests",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/inzicht/veiligheidstests/run",
-      [
-        "POST"
       ]
     ],
     [
@@ -315,6 +393,12 @@
       ]
     ],
     [
+      "/mijn-werk/status",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/openapi.json",
       [
         "GET",
@@ -323,6 +407,12 @@
     ],
     [
       "/over-console",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/publicaties",
       [
         "GET"
       ]
@@ -389,9 +479,9 @@
       ]
     ],
     [
-      "/review/context/accept",
+      "/review/context-section",
       [
-        "POST"
+        "GET"
       ]
     ],
     [
@@ -437,12 +527,6 @@
       ]
     ],
     [
-      "/review/passages-export",
-      [
-        "GET"
-      ]
-    ],
-    [
       "/review/policy",
       [
         "GET"
@@ -452,42 +536,12 @@
       "/review/policy",
       [
         "POST"
-      ]
-    ],
-    [
-      "/review/processing-diagnostic-replay",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/review/processing-diagnostics",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/review/processing-diagnostics-detail",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/review/processing-evidence-export",
-      [
-        "GET"
       ]
     ],
     [
       "/review/relations",
       [
         "POST"
-      ]
-    ],
-    [
-      "/review/repair",
-      [
-        "GET"
       ]
     ],
     [
@@ -498,12 +552,6 @@
     ],
     [
       "/review/second-review",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/review/source-context",
       [
         "POST"
       ]
@@ -605,97 +653,19 @@
       ]
     ],
     [
-      "/settings/quality",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/settings/quality/compare",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/settings/quality/compare",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/settings/quality/compare/{comparison_id}",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/settings/quality/compare/{comparison_id}/analyze",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/settings/quality/compare/{comparison_id}/assess/{label}",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/settings/quality/compare/{comparison_id}/cancel",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/settings/quality/compare/{comparison_id}/close",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/settings/quality/compare/{comparison_id}/run/{route}",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/settings/technical",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/settings/technical/exports",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/settings/technical/processing",
-      [
-        "GET"
-      ]
-    ],
-    [
       "/source-selection",
       [
         "GET"
       ]
     ],
     [
-      "/source-selection/blockage",
+      "/source-selection/annotation-successor",
       [
-        "GET"
+        "POST"
       ]
     ],
     [
-      "/source-selection/processing-trace",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/source-selection/publication-evidence",
+      "/source-selection/progress",
       [
         "GET"
       ]
@@ -707,9 +677,15 @@
       ]
     ],
     [
-      "/telemetry",
+      "/source-selection/transition",
       [
         "GET"
+      ]
+    ],
+    [
+      "/source-selection/transition",
+      [
+        "POST"
       ]
     ],
     [
@@ -750,18 +726,6 @@
     ],
     [
       "/tree/promote",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/tree/reprocess",
-      [
-        "POST"
-      ]
-    ],
-    [
-      "/tree/resume-formation",
       [
         "POST"
       ]

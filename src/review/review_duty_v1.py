@@ -2,7 +2,7 @@
 
 A ReviewDuty is not persisted. It is derived from the current KnowledgeObject
 state and existing review governance. Durable review authority remains the
-exact object version/hash review binding and second-review state.
+exact object version/hash review binding.
 
 This module deliberately performs no writes and creates no task store.
 """
@@ -13,7 +13,7 @@ from typing import Any, Iterable
 from src.review.review_card_facts_v1 import preserve_review_sources as preserve_fragments
 
 from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED, admission_of
-from src.review.four_eyes_v1 import requires_four_eyes, reviewer_is_agent
+from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes, reviewer_is_agent
 from src.knowledge_relations_v1 import (
     confirmed_knowledge_relations_of,
     proposed_knowledge_relations_of,
@@ -147,24 +147,6 @@ def review_stage(
     ):
         return None
 
-    if review_path == "boom" and bindings is None:
-        governance = obj.get("governance")
-        status = (
-            str(governance.get("validation_status") or "")
-            if isinstance(governance, dict)
-            else ""
-        )
-        if status not in {"approved"}:
-            return FIRST_REVIEW
-        second = governance.get("second_review") if isinstance(governance, dict) else {}
-        if (
-            isinstance(second, dict)
-            and bool(second.get("required"))
-            and str(second.get("status") or "") == "pending"
-        ):
-            return SECOND_REVIEW
-        return None
-
     # Governance is a compatibility mirror, never exact-current approval authority.
     bindings = tuple(bindings or ())
     approvers = exact_current_approver_ids(obj, bindings)
@@ -175,10 +157,7 @@ def review_stage(
             return FIRST_REVIEW
         if required_reviewers(policy) - set(approvers):
             return SECOND_REVIEW
-        from src.review.four_eyes_v1 import content_requires_four_eyes
-        # Content-bound four eyes holds under every policy.
-        content = content_requires_four_eyes(obj, confirmed_type=str(obj.get("confirmed_object_type") or "") or None)
-        return SECOND_REVIEW if content and len(set(approvers)) < 2 else None
+        return None
     four_eyes = requires_four_eyes(
         obj,
         confirmed_type=str(obj.get("confirmed_object_type") or "") or None,
@@ -213,23 +192,21 @@ def review_duty_lane(
     *,
     review_path: str,
     stage: str,
-) -> str:
+) -> str | None:
     obj_type = authoritative_review_type(obj)
+    if review_path != "boom" and obj_type == "heading":
+        return None
 
     if stage == SECOND_REVIEW:
         return LANE_CONTEXTUAL
 
-    if (review_path == "boom" and obj_type == "path") or (
-        review_path != "boom" and obj_type == "heading"
-    ):
+    if review_path == "boom" and obj_type == "path":
         return LANE_STRUCTURE
 
     if (
         obj_type in _CONTEXTUAL_TYPES
-        or requires_four_eyes(
-            obj,
-            confirmed_type=str(obj.get("confirmed_object_type") or "") or None,
-        )
+        or content_requires_four_eyes(obj)
+        or requires_four_eyes(obj)
         or _relation_review_required(obj)
     ):
         return LANE_CONTEXTUAL
@@ -396,17 +373,14 @@ def _route_for_duty(obj, duty, *, reviewer_id, bindings):
     already_approved = reviewer_id in set(approvers)
     stage = str(duty["stage"])
     actionable = not already_approved and not reviewer_is_agent({"reviewer_id": reviewer_id})
-    from src.review.review_policy_v1 import object_policy, participants, required_reviewers
+    from src.review.review_policy_v1 import object_policy, required_reviewers
     policy = object_policy(obj)
     if policy is not None:
         required = required_reviewers(policy)
         if stage == FIRST_REVIEW:
             allowed = reviewer_id == policy["primary"]
-        elif required - set(approvers):
-            allowed = reviewer_id in required
         else:
-            # Content-bound four eyes: any active participant may give the independent second review.
-            allowed = reviewer_id in participants(policy)
+            allowed = reviewer_id in required
         actionable = actionable and allowed
     canonical_task = (
         "second_review"

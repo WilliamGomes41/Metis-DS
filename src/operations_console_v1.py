@@ -68,6 +68,7 @@ from src.review.four_eyes_v1 import (
     mark_four_eyes_on_object,
     publish_authorization_contract,
     requires_four_eyes,
+    content_requires_four_eyes,
 )
 from src.review.review_duty_v1 import SECOND_REVIEW, exact_current_approver_ids, review_duty_for, reviewer_route_for
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, is_g2_locator
@@ -99,10 +100,10 @@ from src.vorming.recommendation_semantics_v1 import (
     LEGACY_CONFIRMED_FIELD as LEGACY_CONFIRMED_RECOMMENDATION_STRENGTH_FIELD,
     confirmed_recommendation_semantics_from_review,
     confirmed_recommendation_semantics_of,
-    proposed_recommendation_semantics_of,
+    proposed_recommendation_semantics_of, resolve_annotation_recommendation_review,
 )
 from src.review.open_original_v1 import OpenOriginalError, open_source_passage, researcher_visible_prose
-from src.publication.publish_authorization_v1 import record_authorization, invalidate_for_object, still_matches, tuple_record
+from src.publication.publish_authorization_v1 import current_review_bindings, record_authorization, invalidate_for_object, still_matches, tuple_record
 from src.review.review_ledger import append_event, read_events
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
 from src.review.review_interaction_v1 import validate_review_interaction_identity
@@ -156,7 +157,7 @@ def stored_processing_blocked(envelope):
 PRE_REVIEW_BLOCKED = "blocked_pending_pre_review"
 PUBLISHED_ENVELOPE_STATES = frozenset({"published", "superseded", "withdrawn"})
 UNPUBLISHED_DELETE_EVENT = "unpublished_snapshot_deleted"
-PUBLICATION_PROTOCOL_VERSION = "4.3.0"
+PUBLICATION_PROTOCOL_VERSION = "4.5.0"
 ALLOWED_DELETE_NEXT = frozenset({"/ingest", "/review", "/tree"})
 ALLOWED_ROLES = frozenset({"researcher", "reviewer", "publisher"})
 ALLOWED_CLASSES = CLOSED_KLASSEN
@@ -239,6 +240,27 @@ def docling_console_error(exc):
     error.unverified_pages = getattr(exc, "pages", None)
     error.page_findings = getattr(exc, "page_findings", None)
     return error
+
+
+def canonical_source_manifest(envelope):
+    """Project the frozen source metadata for every deterministic transform."""
+    manifest = {
+        "canonical_source": {
+            "source_id": envelope["source_id"],
+            "title": envelope["title"],
+            "publisher": "V&VN",
+            "source_url": envelope.get("live_url") or f"urn:vvn:freeze:{envelope['sha256']}",
+            "source_type": "interactive_tree" if envelope["content_kind"] == "boom" else envelope["content_kind"],
+            "source_level": 1,
+            "canonicality": "canonical",
+            "source_checksum": envelope["sha256"],
+            "checksum_algorithm": "sha256",
+            "integrity_status": "verified",
+            "publication_date": envelope["date"],
+            "version": envelope["version"],
+        }
+    }
+    return manifest
 
 
 def transform_generic(spec, manifest, fragments):
@@ -329,15 +351,6 @@ def _parse_utc(value: str) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
-
-
-def session_is_expired(session: dict[str, Any], *, now: datetime | None = None) -> bool:
-    """Missing or unreadable expires_at is expired. Expiry field alone is not enough — callers MUST reject."""
-    parsed = _parse_utc(str(session.get("expires_at") or ""))
-    if parsed is None:
-        return True
-    current = now or datetime.now(timezone.utc)
-    return current >= parsed
 
 
 def normalize_ingest_source_date(value: str | None) -> str:
@@ -511,7 +524,7 @@ def slow_review_kind(obj: dict[str, Any], *, review_path: str) -> bool:
         return False
     if review_lane(obj, review_path=path) == "fast":
         return False
-    if requires_four_eyes(obj, confirmed_type=obj.get("confirmed_object_type") or None):
+    if content_requires_four_eyes(obj) or requires_four_eyes(obj):
         return True
     duty_types = SLOW_BOOM_DUTY_TYPES if path == "boom" else SLOW_REVIEW_DUTY_TYPES
     confirmed = obj.get("confirmed_object_type")
@@ -765,6 +778,12 @@ class OperationsConsole:
         the durable commit, not for heavy parse/transform. Re-entrant for
         ``_save_envelopes`` / ``_save_bindings`` called from ``_commit_prepared_store``.
         """
+        command = active_review_command(self)
+        if command is not None and command.preparing:
+            # Request-local staging has no durable writes. Its executor owns
+            # the actual outer lock after preparation and current-input guards.
+            yield
+            return
         lock_path = self.runtime / "store.lock"
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         waited = diagnostic_clock()
@@ -828,9 +847,19 @@ class OperationsConsole:
             return
         self._save_objects(snapshot_id, rows, expected_revision=expected_revision)
 
-    def _require_mutable_working_revision(self, snapshot_id: str) -> None:
+    def _require_mutable_working_revision(self, snapshot_id: str, *, current=False) -> None:
         """Published work is historical input, never current review work."""
-        if snapshot_id and self.snapshot_is_published(snapshot_id):
+        command = active_review_command(self, snapshot_id)
+        if command is not None and command.preparing:
+            if command.inputs.unpublished is not True:
+                raise ConsoleError('review_preparation_publication_input_missing')
+            return
+        if current:
+            from src.publication.durable_publication_console_v1 import DurablePublicationConsole
+            published = DurablePublicationConsole.snapshot_is_published(self, snapshot_id)
+        else:
+            published = snapshot_id and self.snapshot_is_published(snapshot_id)
+        if published:
             raise ConsoleError("published_working_revision_immutable")
 
     @staticmethod
@@ -887,8 +916,9 @@ class OperationsConsole:
                     continue
                 raise
 
-    def _require_role(self, account_id: str, role: str, *, current: bool = False) -> dict[str, Any]:
-        account = self._account(account_id, current=current)
+    def _require_role(self, account_id: str, role: str, *, current: bool = False, key_share: bool = False) -> dict[str, Any]:
+        account = (self._account(account_id, current=current, key_share=True) if key_share
+                   else self._account(account_id, current=current))
         if role not in account["roles"]:
             raise ConsoleError(f"{role}_role_required")
         return account
@@ -1006,7 +1036,6 @@ class OperationsConsole:
         ingest = 0
         review = 0
         publish = 0
-        tree = 0
         for envelope in envelopes:
             objects = self._load_objects(envelope["snapshot_id"], remember=False)
             statuses = {(row.get("governance") or {}).get("validation_status") for row in objects}
@@ -1023,8 +1052,6 @@ class OperationsConsole:
                     review += 1
                 elif "needs_review" in statuses:
                     review += 1
-            if envelope.get("clinical_rereview_required") and roles & {"researcher", "reviewer", "publisher"}:
-                tree += 1
             if (
                 "publisher" in roles
                 and envelope.get("state") == CAPTURED
@@ -1062,7 +1089,7 @@ class OperationsConsole:
             ingest = 0
         return {
             "ingest": ingest,
-            "tree": tree,
+            "tree": 0,  # Compatibility slot; review work belongs to the Review queue.
             "review": review,
             "publish": publish,
             "accounts": 0,
@@ -1071,25 +1098,20 @@ class OperationsConsole:
     @diagnostic_phase("review_bindings")
     def object_review_bindings(self, snapshot_id: str, *, objects=None, bindings=None) -> list[dict[str, Any]]:
         self._envelope(snapshot_id)
-        current = {row["object_id"]: row for row in (self._read_current_objects(snapshot_id) if objects is None else objects)}
-        out = []
-        for row in (review_bindings_view(self).get(snapshot_id, []) if bindings is None else bindings):
-            item = dict(row)
-            obj = current.get(item.get("object_id"))
-            item["valid"] = bool(obj) and still_matches(item, obj)
-            out.append(item)
-        return out
+        if objects is None:
+            objects = self._read_current_objects(snapshot_id)
+        if bindings is None:
+            bindings = review_bindings_view(self).get(snapshot_id, [])
+        return current_review_bindings(objects, bindings)
 
     def _prepare_knowledge_revision(self, snapshot_id, previous, proposed, *, reason, actor):
         return revise_object(previous, proposed, snapshot_id=snapshot_id,
                              reason=reason, actor=actor)
 
-    def _commit_knowledge_change(self, snapshot_id, previous, proposed, *, reason, actor, retain_revise=False):
+    def _commit_knowledge_change(self, snapshot_id, previous, proposed, *, reason, actor):
         """Existing store transaction for repair metadata/provenance mutations."""
         revision = self.objects_revision(snapshot_id)
         updated = self._prepare_knowledge_revision(snapshot_id, previous, proposed, reason=reason, actor=actor)
-        if retain_revise and proposed.get("governance", {}).get("validation_status") == "revise":
-            updated["governance"]["validation_status"] = "revise"
         rows = self._load_objects(snapshot_id, remember=False)
         rows = with_current_revision(rows, updated)
         bindings = deepcopy(review_bindings_view(self))
@@ -1108,6 +1130,7 @@ class OperationsConsole:
         expected_revision: str | None = None,
     ) -> dict[str, Any]:
         reviewer = self._require_role(actor_id, "reviewer")
+        self._require_mutable_working_revision(snapshot_id)
         if actor_id not in self._envelope(snapshot_id)["named_reviewers"]:
             raise ConsoleError("reviewer_not_named_on_snapshot")
         review_path = review_path_for_klasse(self._envelope(snapshot_id)["class"])
@@ -1138,6 +1161,9 @@ class OperationsConsole:
         history = with_current_revision(self._load_objects(snapshot_id), target)
         new_bindings = deepcopy(review_bindings_view(self))
         new_bindings[snapshot_id] = invalidate_for_object(new_bindings.get(snapshot_id, []), object_id)
+        from src.review.ko_transitions_v1 import apply_ko_event
+        apply_ko_event(current=previous, prepared=target, event='confirm_type',
+            review_path=review_path, after_bindings=new_bindings.get(snapshot_id, []))
         self._commit_prepared_store(
             objects=(snapshot_id, history),
             bindings=new_bindings,
@@ -1155,11 +1181,17 @@ class OperationsConsole:
         expected_revision: str | None = None,
     ) -> dict[str, Any]:
         reviewer = self._require_role(actor_id, "reviewer")
+        self._require_mutable_working_revision(snapshot_id)
         if actor_id not in self._envelope(snapshot_id)["named_reviewers"]:
             raise ConsoleError("reviewer_not_named_on_snapshot")
         current = self.snapshot_objects(snapshot_id, for_update=True)
         target, history, new_bindings = self._prepare_relation_confirmation(
             snapshot_id=snapshot_id, object_id=object_id, relations=relations, current=current, actor=reviewer["username"])
+        from src.review.ko_transitions_v1 import apply_ko_event
+        previous = next(row for row in current if row['object_id'] == object_id)
+        apply_ko_event(current=previous, prepared=target, event='confirm_relations',
+            review_path=review_path_for_klasse(self._envelope(snapshot_id)['class']),
+            after_bindings=new_bindings.get(snapshot_id, []))
         self._commit_prepared_store(objects=(snapshot_id, history), bindings=new_bindings,
                                     expected_revision=expected_revision)
         return deepcopy(target)
@@ -1315,9 +1347,12 @@ class OperationsConsole:
         self, *, snapshot_id: str, object_id: str, include_document: bool = False,
     ) -> dict[str, Any]:
         envelope = self._envelope(snapshot_id)
-        target = next((row for row in self.snapshot_objects(snapshot_id) if row["object_id"] == object_id), None)
+        # Borrow the current rows and copy only the one this passage opens.
+        target = next((row for row in self._read_current_objects(snapshot_id, envelope=envelope)
+                       if row["object_id"] == object_id), None)
         if target is None:
             raise ConsoleError("unknown_object")
+        target = deepcopy(target)
         _, freeze_bytes = self._verified_source_bytes(envelope)
         try:
             opened = open_source_passage(
@@ -1335,6 +1370,12 @@ class OperationsConsole:
 
     def _require_open_original(self, snapshot_id: str, object_id: str) -> dict[str, Any]:
         try:
+            command = active_review_command(self, snapshot_id)
+            if command is not None and command.inputs.original_checks is not None:
+                target = command.current_object(object_id)
+                if target is None:
+                    raise ConsoleError('unknown_object')
+                return command.inputs.require_original(target)
             return self.open_source_passage(snapshot_id=snapshot_id, object_id=object_id)
         except ConsoleError as exc:
             if exc.code in OPEN_ORIGINAL_REQUIRED_CODES:
@@ -1367,6 +1408,29 @@ class OperationsConsole:
             if document is not None:
                 document.close()
 
+    def _ingest_operational(self, command):
+        # New full-ingest requests use the same durable receipt/reservation/
+        # worker lifecycle as HTTP; an old idempotent receipt stays untouched.
+        from src.integrity_kernel import stable_hash
+        store=getattr(self,'workflow_document_store',None)
+        if store is None:
+            raise ConsoleError('document_inputs_postgres_required')
+        existed=False
+        if command.get('command_id'):
+            identity=stable_hash({'actor_id':command['actor_id'],'command_id':command['command_id']})
+            sid=f'snap-{identity[:16]}-{identity[16:24]}'
+            with store._connect() as con:
+                existed=con.execute('SELECT 1 FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone() is not None
+        receipt=self.ingest(**command,_receive_only=True)
+        if existed:
+            return receipt
+        sid=receipt['snapshot_id']
+        attempt,fresh=self.reserve_source_selection(actor_id=command['actor_id'],snapshot_id=sid,
+            command_id='ingest-'+sid,expected_revision=store.revision_for_rows([]))
+        if fresh:
+            self.execute_source_selection(actor_id=command['actor_id'],snapshot_id=sid,attempt=attempt)
+        return self._receipt(self._envelope(sid))
+
     def ingest(
         self,
         *,
@@ -1394,6 +1458,19 @@ class OperationsConsole:
         _registration_guard: Any = None,
     ) -> dict[str, Any]:
         self._require_role(actor_id, "researcher")
+        from src.workflows.operational_document_inputs_v1 import admission_requested
+        operational_admission=admission_requested()
+        if class_ == "beslisboom":
+            # Direct API ingestion and the upload form register the same immutable
+            # input. Building a tree begins with an explicit annotation command.
+            _receive_only = True
+        if operational_admission and not _receive_only:
+            return self._ingest_operational(dict(actor_id=actor_id,ingest_kind=ingest_kind,title=title,version=version,
+                date=date,live_url=live_url,class_=class_,family=family,named_reviewers=named_reviewers,
+                filename=filename,data=data,content_type=content_type,url=url,replaces_snapshot_id=replaces_snapshot_id,
+                review_policy=review_policy,review_choice=review_choice,source_status=source_status,
+                command_id=command_id,revision_reason=revision_reason,_registration_boundary=_registration_boundary,
+                _registration_guard=_registration_guard))
         if source_status not in {"unknown", "established", "draft"}:
             raise ConsoleError("invalid_source_status")
         if ingest_kind not in {"new", "new_version"}:
@@ -1416,12 +1493,18 @@ class OperationsConsole:
             code="invalid_source_date",
         )
         review_configuration = self._chosen_review_configuration(review_choice, actor_id)
-        if review_configuration is not None and review_configuration["contract"] != "review-configuration-v1":
-            # v2: de kernel leidt de policy af uit de keuze; een meegestuurde policy MOET gelijk zijn.
+        derived, policy_from_choice = None, False
+        if review_configuration is not None:
             from src.review.review_configuration_v1 import policy_for_configuration
             derived = policy_for_configuration(review_configuration, uploader_id=actor_id)
+        # v2: the kernel derives the policy from the choice; a policy sent along MUST be equal.
+        # v1 (#1072): a policy sent along keeps its H2-1 checks below; without one, a choice that needs two
+        # approvals gets its derived policy, so the review duty asks every required person.
+        if review_configuration is not None and (review_configuration["contract"] != "review-configuration-v1"
+                                                 or derived is not None and review_policy is None):
             if review_policy is not None and review_policy != derived:
                 raise ConsoleError("review_configuration_policy_conflict")
+            policy_from_choice = review_policy is None and derived is not None
             review_policy = derived
             if review_policy is None and review_configuration["option"] == "uploader_and_other" \
                     and not named_reviewers:
@@ -1450,7 +1533,15 @@ class OperationsConsole:
             review_policy = self._validated_review_policy(review_policy)
             from src.review.review_policy_v1 import participants, required_reviewers
             reviewers = participants(review_policy)
-            if named_reviewers and set(named_reviewers) != set(reviewers):
+            # A policy derived from the choice may add the uploader (v1 one_other with four eyes, #1072); the
+            # named reviewers are the choice's reviewers, so they are compared without the uploader.
+            named, members = set(named_reviewers or ()), set(reviewers)
+            if policy_from_choice:
+                # Same input contract as before the derived policy: names and aliases resolve to account IDs.
+                if named_reviewers:
+                    named = set(self._resolve_named_reviewers(named_reviewers, actor_id))
+                named, members = named - {actor_id}, members - {actor_id}
+            if named_reviewers and named != members:
                 raise ConsoleError("review_policy_membership_conflict")
             required = set(required_reviewers(review_policy))
             if review_configuration is not None and required - {actor_id} != set(review_configuration["reviewers"]):
@@ -1459,8 +1550,11 @@ class OperationsConsole:
                 # H2-1 wint: alleen een eenduidige mapping legt vier ogen vast; needs_choice NOOIT.
                 from src.review.review_configuration_v1 import from_review_policy
                 mapped = from_review_policy(review_policy, uploader_id=actor_id)
+                # B10: two_others needs both named reviewers with or without the four-eyes flag, so the flag
+                # carries no duty there and cannot conflict (#1072).
                 if not mapped["needs_choice"] and \
-                        mapped["four_eyes_required"] != review_configuration["four_eyes_required"]:
+                        mapped["four_eyes_required"] != review_configuration["four_eyes_required"] and \
+                        not mapped["option"] == review_configuration["option"] == "two_others":
                     raise ConsoleError("review_configuration_policy_conflict")
             if review_configuration is not None and set(review_configuration["readers"]) & set(reviewers):
                 # Lezers krijgen NOOIT reviewtoegang via een (optionele) policy-deelname.
@@ -1586,12 +1680,10 @@ class OperationsConsole:
             "named_reviewers": reviewers,
             "uploader_account_id": actor_id,
             "source_declaration": {"status": source_status, "declared_by": actor_id, "declared_at": utc_now()},
-            "review_passes": {},
             "is_live_capture": ingest_kind == "new",
             "replaces_snapshot_id": replaces_snapshot_id,
             "revision_reason": revision_reason,
             "object_diff": None,
-            "clinical_rereview_required": False,
             "acquired_at": utc_now(),
             "console_version": CONSOLE_VERSION,
         }
@@ -1606,15 +1698,20 @@ class OperationsConsole:
             # H2 2b-2: gedrag volgt de policy-mapping (H2-1); de herkomst MOET zichtbaar zijn.
             envelope["configuration_source"] = "legacy_policy_mapping"
         if _receive_only:
+            if operational_admission:
+                envelope["processing_storage"]="task-v1"
             # Durable receipt is a separate command. No extractor/provider has
             # run, and no attempt is implicitly authorized by receiving bytes.
             envelope["received_source"] = {"filename": filename, "bytes": len(data)}
+            if class_ == "beslisboom":
+                from src.vorming.human_annotation_decision_tree_v1 import ROUTE
+                envelope["received_source"]["formation_route"] = ROUTE
             envelope["publication_eligibility"] = PRE_REVIEW_BLOCKED
             envelope["processing_blocker"] = PROCESSING_NOT_STARTED
             boundary = _registration_boundary or self._store_write_lock
             with boundary():
                 self._reload_store_locked()
-                prior = self._envelopes.get(snapshot_id)
+                prior = self._envelope(snapshot_id) if snapshot_id in self._envelopes else None
                 if prior is not None:
                     if ingest_command and prior.get("ingest_command") == ingest_command:
                         return self._durable_receipt(prior) if _receive_only else self._receipt(prior)
@@ -1624,10 +1721,10 @@ class OperationsConsole:
                     _registration_guard(envelope)
                 try:
                     self._commit_prepared_store(envelopes={snapshot_id: envelope}, objects=(snapshot_id, []),
-                                                expected_revision="", snapshot_id=snapshot_id)
+                                                expected_revision="", snapshot_id=snapshot_id,document_storage_admission=operational_admission)
                 except ConsoleError:
                     self._reload_store_locked()
-                    prior = self._envelopes.get(snapshot_id)
+                    prior = self._envelope(snapshot_id) if snapshot_id in self._envelopes else None
                     if ingest_command and prior and prior.get("ingest_command") == ingest_command:
                         return self._durable_receipt(prior) if _receive_only else self._receipt(prior)
                     raise
@@ -1642,7 +1739,7 @@ class OperationsConsole:
             attempt_deadline = time.monotonic() + limits.attempt
             with self._store_write_lock():
                 self._reload_store_locked()
-                prior = self._envelopes.get(snapshot_id)
+                prior = self._envelope(snapshot_id) if snapshot_id in self._envelopes else None
                 if prior is not None:
                     if ingest_command and prior.get("ingest_command") == ingest_command:
                         return self._durable_receipt(prior) if _receive_only else self._receipt(prior)
@@ -1664,7 +1761,7 @@ class OperationsConsole:
                                                 expected_revision="", snapshot_id=snapshot_id)
                 except ConsoleError:
                     self._reload_store_locked()
-                    prior = self._envelopes.get(snapshot_id)
+                    prior = self._envelope(snapshot_id) if snapshot_id in self._envelopes else None
                     if ingest_command and prior and prior.get("ingest_command") == ingest_command:
                         return self._durable_receipt(prior) if _receive_only else self._receipt(prior)
                     raise
@@ -1707,8 +1804,6 @@ class OperationsConsole:
             replay_record = spec.pop(SEMANTIC_REPLAY_SPEC_KEY, None)
             if isinstance(replay_record, dict):
                 envelope["semantic_replay"] = deepcopy(replay_record)
-            from src.vorming.decision_tree_route_v1 import SPEC_KEY as DECISION_TREE_SPEC_KEY
-            decision_tree_record = spec.pop(DECISION_TREE_SPEC_KEY, None)
 
             manifest = {
                 "canonical_source": {
@@ -1741,10 +1836,6 @@ class OperationsConsole:
             if review_policy is not None:
                 from src.review.review_policy_v1 import project_policy
                 project_policy(objects, review_policy)
-            if decision_tree_record is not None:
-                from src.vorming.decision_tree_route_v1 import finalize
-                envelope.update(finalize(decision_tree_record, objects, fragments, digest,
-                                         actor=actor_id, with_graph=review_policy is not None))
             if previous:
                 envelope["object_diff"] = self._diff_objects(
                     self.snapshot_objects(previous["snapshot_id"]),
@@ -1757,6 +1848,10 @@ class OperationsConsole:
                 envelope["publication_eligibility"] = initial_eligibility
                 envelope.pop("processing_blocker", None)
             prepared_envelopes = {snapshot_id: envelope}
+            if attempt_id:
+                from src.workflows.formation_task_store_v1 import FormationTaskStore
+                envelope = FormationTaskStore(self.workflow_document_store).activation_envelope(envelope, attempt_id)
+                prepared_envelopes[snapshot_id] = envelope
             from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
             review_card_preparation = prepare_activation(getattr(self, 'workflow_document_store', None), envelope, objects, fragments)
             try:
@@ -1782,6 +1877,7 @@ class OperationsConsole:
                         objects=(snapshot_id, objects), envelopes=prepared_envelopes,
                         expected_revision=expected_revision if attempt_id else "" if ingest_command else None,
                         review_card_preparation=review_card_preparation,
+                        formation_activation_ref=(next(reversed(envelope.get('processing_attempts') or []), {}).get('diagnostic') or {}).get('formation_evidence_ref'),
                     )
             except ConsoleError:
                 if not ingest_command or attempt_id:
@@ -1877,21 +1973,68 @@ class OperationsConsole:
             return False
         return kind in {"html", "pdf", "boom"}  # every supported source gets a model proposal
 
+    def _formation_envelope(self, snapshot_id, *, envelope=None):
+        header = self._envelope(snapshot_id) if envelope is None else envelope
+        if '_document_inputs' not in header:
+            return header
+        return self.workflow_document_store.formation_input(header)
+
+    def _tree_envelope(self,snapshot_id, *, envelope=None, prepared=None):
+        header=self._envelope(snapshot_id) if envelope is None else envelope
+        if prepared is not None and '_document_inputs' in header:
+            from src.workflows.processing_archives_v1 import source_binding
+            if (header['_document_inputs'].get('tree')!=(prepared.get('_document_inputs') or {}).get('tree')
+                    or source_binding(header)!=source_binding(prepared)):
+                raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
+            return {**header,'decision_graph_evidence':prepared['decision_graph_evidence']}
+        if '_document_inputs' not in header or 'decision_graph_evidence' in header:
+            return header
+        from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+        try:
+            if (header['_document_inputs'].get('formation_variant') == 'human'
+                    and header['_document_inputs'].get('tree')):
+                return self.workflow_document_store.tree_input(header, fields=('decision_graph_evidence','decision_tree_formation'))
+            return self.workflow_document_store.tree_input(header)
+        except WorkflowDocumentStoreError as error:
+            raise ConsoleError('workflow_document_unavailable',str(error)) from error
+
+    def _processing_command_envelope(self, snapshot_id, *, command_id=None, attempt_id=None):
+        header=self._envelope(snapshot_id)
+        if '_document_inputs' not in header:
+            return header
+        return self.workflow_document_store.processing_command_input(header,command_id=command_id,attempt_id=attempt_id)
+
+    def _processing_history_envelope(self, snapshot_id):
+        header=self._envelope(snapshot_id)
+        if '_document_inputs' not in header:
+            return header
+        return self.workflow_document_store.processing_history_input(snapshot_id)
+
+    def _processing_envelope(self, snapshot_id, *, command_id=None, attempt_id=None):
+        reads = self._document_reads()
+        if (reads is not None and command_id is None and attempt_id is None
+                and snapshot_id in reads.processing_inputs):
+            return reads.processing_inputs[snapshot_id]
+        header = self._formation_envelope(snapshot_id)
+        if '_document_inputs' not in header:
+            return header
+        return self.workflow_document_store.processing_command_input(header,command_id=command_id,attempt_id=attempt_id)
+
     @diagnostic_phase("processing_status")
     def processing_status(self, snapshot_id: str, *, actor_id: str | None = None,
                           formation_fragments=None) -> dict[str, Any]:
         """Actuele detailcontrole; compacte overzichten gebruiken eigen expliciete invoer."""
         from src.vorming.processing_retry_v1 import status
+        envelope=self._processing_envelope(snapshot_id)
         if actor_id is not None:
             from src.vorming.source_selection_v1 import authorize
-            authorize(self, actor_id, self._envelope(snapshot_id))
-        result = status(self._envelope(snapshot_id), policy=self._processing_limits())
+            authorize(self, actor_id, envelope)
+        result = status(envelope, policy=self._processing_limits())
         if (self.snapshot_is_published(snapshot_id)
                 or self._read_current_objects(snapshot_id)
-                or self.object_review_bindings(snapshot_id, objects=self._read_current_objects(snapshot_id)) or self._envelope(snapshot_id).get("review_passes")):
+                or self.object_review_bindings(snapshot_id, objects=self._read_current_objects(snapshot_id))):
             result["retry_allowed"] = False
         from src.vorming.recoverable_formation_v1 import incomplete
-        envelope = self._envelope(snapshot_id)
         stored_incomplete = incomplete(envelope)
         if not stored_incomplete:
             # Zonder opgeslagen open vorming is de diepe controle identiek
@@ -1912,7 +2055,7 @@ class OperationsConsole:
                 bindings=self.object_review_bindings(snapshot_id, objects=objects),
                 fragments=formation_fragments)
             result["formation_checked"] = True
-        evidence = (self._envelope(snapshot_id).get("semantic_replay") or {}).get("provider_evidence") or {}
+        evidence = (envelope.get("semantic_replay") or {}).get("provider_evidence") or {}
         result["formation_state"] = "pending" if result["formation_incomplete"] else "complete"
         if evidence.get("task_policy"):
             from src.vorming.bounded_formation_v1 import formation_progress as project_formation_progress
@@ -1926,7 +2069,7 @@ class OperationsConsole:
             reference = (latest.get("diagnostic") or {}).get("validator_input_ref")
             if reference:
                 from src.workflows.formation_task_store_v1 import FormationTaskStore
-                result["formation_progress"] = FormationTaskStore(self.workflow_document_store).progress(reference["context_id"])
+                result["formation_progress"] = FormationTaskStore(self.workflow_document_store).progress(reference["context_id"], attempt=latest)
                 # A successful activation can contain independent review work
                 # and unresolved source findings. Attempt success is not closure.
                 activated = bool(envelope.get("semantic_replay")) and latest.get("state") in {"succeeded", "incomplete_budget"}
@@ -1934,7 +2077,7 @@ class OperationsConsole:
                 result["formation_state"] = "pending" if result["formation_incomplete"] else "complete"
                 result["formation_checked"] = bool(envelope.get("semantic_replay")) or not result["formation_incomplete"]
         from src.vorming.source_selection_v1 import resume_contract_current
-        result["resume_allowed"] = bool(self._can_resume_formation(snapshot_id)
+        result["resume_allowed"] = bool(self._can_resume_formation(snapshot_id,envelope=envelope)
             and resume_contract_current(envelope) and result["state"] != "running"
             and (result["retry_attempts_used"] < result["max_attempts"] or result["recovery_available"])
             and result["reason_code"] not in {"processing_retry_cooldown", "processing_structural_limit"})
@@ -1950,24 +2093,37 @@ class OperationsConsole:
         if command is not None:
             if envelope is not None and str(envelope.get('snapshot_id') or '') != snapshot_id:
                 raise ConsoleError('unknown_snapshot')
-            return current_revisions(deepcopy(command.histories), snapshot_id=snapshot_id)
+            return list(command.current_objects)
         if envelope is None:
             self._envelope(snapshot_id)
         elif str(envelope.get("snapshot_id") or "") != snapshot_id:
             raise ConsoleError("unknown_snapshot")
         reads = self._document_reads()
-        if reads is None:
+        def current():
+            documents = getattr(self, 'workflow_document_store', None)
+            if documents is not None and hasattr(documents, 'current_document_objects'):
+                try:
+                    return documents.current_document_objects(snapshot_id)
+                except Exception as exc:
+                    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+                    if isinstance(exc, WorkflowDocumentStoreError):
+                        raise ConsoleError('workflow_document_unavailable') from exc
+                    raise
             return current_revisions(self._load_objects(snapshot_id, remember=False), snapshot_id=snapshot_id)
+        if reads is None:
+            return current()
         if snapshot_id not in reads.current_objects:
-            reads.current_objects[snapshot_id] = current_revisions(
-                self._load_objects(snapshot_id, remember=False), snapshot_id=snapshot_id)
+            reads.current_objects[snapshot_id] = current()
         return reads.current_objects[snapshot_id]
 
-    def _can_resume_formation(self, snapshot_id):
+    def _can_resume_formation(self, snapshot_id, *, envelope=None):
         from src.vorming.recoverable_formation_v1 import incomplete, VERSION
         from src.vorming.bounded_formation_v1 import VERSION as TASK_VERSION
         from src.review.source_context_review_v1 import ROLE_KEY, LINKS_KEY
-        envelope = self._envelope(snapshot_id)
+        envelope = self._processing_envelope(snapshot_id) if envelope is None else envelope
+        from src.vorming.prose_transition_v1 import current
+        if current(envelope) is not None:
+            return False
         if envelope.get("processing_storage") == "task-v1" and any(
                 (a.get("diagnostic") or {}).get("validator_input_ref") for a in envelope.get("processing_attempts") or []):
             latest = next(reversed(envelope.get("processing_attempts") or []), {})
@@ -1982,7 +2138,7 @@ class OperationsConsole:
         # cutover. Preserve the existing human-work guard for both formats.
         return bool(pending
             and not self.snapshot_is_published(snapshot_id)
-            and not self.object_review_bindings(snapshot_id) and not envelope.get("review_passes")
+            and not self.object_review_bindings(snapshot_id)
             and not any(((row.get("governance") or {}).get("validation_status") not in {None, "needs_review"}
                      and not ((row.get("governance") or {}).get("validation_status") == "superseded"
                               and (lineage_evidence(row) or {}).get("reason") == "same-source candidate retirement"))
@@ -1996,9 +2152,11 @@ class OperationsConsole:
         limits = self._processing_limits()
         deadline = time.monotonic() + limits.attempt
         with self._reprocessing_transaction(snapshot_id):
-            envelope = deepcopy(self._envelope(snapshot_id))
+            envelope = deepcopy(self._processing_command_envelope(snapshot_id,command_id=command_id))
             from src.vorming.source_selection_v1 import authorize
             authorize(self, actor_id, envelope)
+            from src.vorming.human_annotation_decision_tree_v1 import require_annotation_command
+            require_annotation_command(envelope)
             duplicate = next((a for a in envelope.get("processing_attempts", []) if a["command_id"] == command_id), None)
             if duplicate is None:
                 if not self._can_resume_formation(snapshot_id):
@@ -2027,7 +2185,7 @@ class OperationsConsole:
         # production PostgreSQL overrides this with its existing row transaction.
         with self._store_write_lock():
             self._reload_store_locked()
-            self._envelope(snapshot_id)
+            self._processing_command_envelope(snapshot_id)
             yield
 
     def _diagnostic_writer(self, snapshot_id, attempt_id):
@@ -2043,7 +2201,7 @@ class OperationsConsole:
             from src.vorming.source_selection_v1 import authorize
             with self._reprocessing_transaction(snapshot_id):
                 # Command reads already own detached decoded JSON.
-                current = self._envelope(snapshot_id)
+                current = self._processing_command_envelope(snapshot_id)
                 active = assert_active(current, attempt_id, now())
                 authorize(self, active["actor_id"], current)
                 checkpoint(active, phase, values)
@@ -2066,7 +2224,7 @@ class OperationsConsole:
                 raise ConsoleError("not_authenticated")
             if "publisher" not in account["roles"]:
                 raise ConsoleError("publisher_role_required")
-            envelope = deepcopy(self._envelope(snapshot_id))
+            envelope = deepcopy(self._processing_command_envelope(snapshot_id))
             if actor_id not in envelope.get("named_reviewers", []) and actor_id != envelope.get("uploader_account_id"):
                 raise ConsoleError("reviewer_not_named_on_snapshot")
             if self.snapshot_is_published(snapshot_id):
@@ -2074,7 +2232,7 @@ class OperationsConsole:
             objects, revision = self.snapshot_objects_and_revision(snapshot_id, include_blocked=True)
             if (not self._can_resume_formation(snapshot_id)
                     and (envelope.get("publication_eligibility") != PRE_REVIEW_BLOCKED or objects
-                         or self._bindings.get(snapshot_id) or envelope.get("review_passes"))):
+                         or self._bindings.get(snapshot_id))):
                 raise ConsoleError("pre_review_retry_existing_work")
             expire_running(envelope, now())
             attempts = envelope.get("processing_attempts") or []
@@ -2110,7 +2268,7 @@ class OperationsConsole:
         if not isinstance(note, str) or not 10 <= len(note.strip()) <= 500:
             raise ConsoleError("source_page_accounting_note_required")
         with self._reprocessing_transaction(snapshot_id):
-            envelope = deepcopy(self._envelope(snapshot_id))
+            envelope = deepcopy(self._processing_command_envelope(snapshot_id))
             authorize(self, actor_id, envelope)
             if self.snapshot_is_published(snapshot_id):
                 raise ConsoleError("published_objects_must_not_be_rewritten")
@@ -2144,7 +2302,7 @@ class OperationsConsole:
         if handled:
             return handled
         with self._reprocessing_transaction(snapshot_id):
-            current = deepcopy(self._envelope(snapshot_id))
+            current = deepcopy(self._processing_command_envelope(snapshot_id))
             active = next(a for a in current[KEY] if a["attempt_id"] == attempt_id)
             if active["state"] == "running":
                 finish(current, attempt_id, state="failed", error=error)
@@ -2177,7 +2335,7 @@ class OperationsConsole:
         # Denial precedes the failure recorder: a forged or revoked caller must
         # not claim/fail another actor's accepted attempt.
         with self._reprocessing_transaction(snapshot_id):
-            current = self._envelope(snapshot_id)
+            current = self._processing_command_envelope(snapshot_id)
             authorize(self, actor_id, current)
             stored = assert_active(current, attempt["attempt_id"], now())
             if (current.get("processing_storage") == "task-v1"
@@ -2186,10 +2344,22 @@ class OperationsConsole:
             if stored["actor_id"] != actor_id or any(
                 attempt.get(key) != stored.get(key) for key in
                 ("actor_id", "source_hash", "source_version", "expected_revision",
-                 "command_id", "kind", "processing_configuration")
+                 "command_id", "kind", "processing_configuration", "annotation_seal_id", "producer_contract")
             ):
                 raise ConsoleError("processing_command_conflict")
         with self._source_attempt_failure(snapshot_id, attempt["attempt_id"],claim_token=(attempt.get("dispatch") or {}).get("token")):
+            if attempt.get('kind') in {'human_annotation_source', 'human_annotation_build'}:
+                if attempt['kind'] == 'human_annotation_source':
+                    from src.vorming.human_annotation_source_v1 import execute
+                else:
+                    from src.vorming.human_annotation_build_v1 import execute
+                result = execute(self, actor_id=actor_id, snapshot_id=snapshot_id, attempt=attempt, deadline=deadline)
+                # Success is observed like a failure; the trace otherwise never sees it end.
+                from src.vorming.processing_trace_v1 import observe
+                finished = next((row for row in self._processing_history_envelope(snapshot_id).get('processing_attempts') or []
+                                 if row['attempt_id'] == attempt['attempt_id']), attempt)
+                observe('processing_finished', snapshot_id, finished)
+                return result
             if attempt.get("processing_configuration"):
                 from src.vorming.source_selection_v1 import configuration
                 if attempt["processing_configuration"] != configuration(self):
@@ -2197,7 +2367,7 @@ class OperationsConsole:
             return self.reextract_unpublished(actor_id=actor_id, snapshot_id=snapshot_id,
                  _attempt_id=attempt["attempt_id"], _attempt_deadline=deadline,
                  _claim_token=(attempt.get("dispatch") or {}).get("token"))
-        return self._receipt(self._envelope(snapshot_id))
+        return self._receipt(self._processing_command_envelope(snapshot_id))
 
     def retry_pre_review(self, *, actor_id: str, snapshot_id: str, command_id: str) -> dict[str, Any]:
         """Retry an empty blocked source without losing evidence or prior work."""
@@ -2205,9 +2375,11 @@ class OperationsConsole:
         limits = self._processing_limits()
         deadline = time.monotonic() + limits.attempt
         with self._reprocessing_transaction(snapshot_id):
-            envelope = deepcopy(self._envelope(snapshot_id))
+            envelope = deepcopy(self._processing_command_envelope(snapshot_id))
             from src.vorming.source_selection_v1 import authorize
             authorize(self, actor_id, envelope)
+            from src.vorming.human_annotation_decision_tree_v1 import require_annotation_command
+            require_annotation_command(envelope)
             if self.snapshot_is_published(snapshot_id):
                 raise ConsoleError("published_objects_must_not_be_rewritten")
             objects, revision = self.snapshot_objects_and_revision(snapshot_id, include_blocked=True)
@@ -2215,7 +2387,7 @@ class OperationsConsole:
             if not duplicate:
                 if envelope.get("publication_eligibility") != PRE_REVIEW_BLOCKED:
                     raise ConsoleError("pre_review_reprocess_not_required")
-                if objects or self._bindings.get(snapshot_id) or envelope.get("review_passes"):
+                if objects or self._bindings.get(snapshot_id):
                     raise ConsoleError("pre_review_retry_existing_work")
                 # Reservation MOET read the configuration in force now; fail closed if unreadable.
                 try:
@@ -2248,11 +2420,16 @@ class OperationsConsole:
         """
         from src.vorming.source_selection_v1 import authorize
         with self._reprocessing_transaction(snapshot_id):
-            envelope = deepcopy(self._envelope(snapshot_id))
+            envelope = deepcopy(self._processing_command_envelope(snapshot_id,attempt_id=_attempt_id))
             account = authorize(self, actor_id, envelope)
+            from src.vorming.human_annotation_decision_tree_v1 import require_annotation_command
+            require_annotation_command(envelope)
+        if '_document_inputs' in envelope:
+            envelope=self.workflow_document_store.processing_execution_input(envelope)
         if _attempt_id is None and envelope.get("publication_eligibility") == PRE_REVIEW_BLOCKED:
             return self.retry_pre_review(actor_id=actor_id, snapshot_id=snapshot_id, command_id=uuid.uuid4().hex)
-        if (envelope["class"] == "beslisboom" and not envelope.get("decision_tree_formation")
+        from src.vorming.decision_tree_route_v1 import has_recorded_route
+        if (envelope["class"] == "beslisboom" and not has_recorded_route(envelope)
                 and (envelope.get("decision_unit_contract") or "decision_graph" in envelope
                      or self.snapshot_objects(snapshot_id))):
             # Formed under the retired route: re-forming needs an explicit successor revision.
@@ -2269,11 +2446,10 @@ class OperationsConsole:
             if attempt["expected_revision"] != expected_revision:
                 raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT, current_revision=expected_revision)
             if (attempt.get("kind", "retry") == "retry" and (envelope.get("publication_eligibility") != PRE_REVIEW_BLOCKED
-                    or self.snapshot_objects(snapshot_id) or self._bindings.get(snapshot_id)
-                    or envelope.get("review_passes"))):
+                    or self.snapshot_objects(snapshot_id) or self._bindings.get(snapshot_id))):
                 raise ConsoleError("pre_review_retry_existing_work")
         from src.review.source_context_review_v1 import ROLE_KEY, LINKS_KEY
-        if (self._bindings.get(snapshot_id) or envelope.get("review_passes") or
+        if (self._bindings.get(snapshot_id) or
                 any(((row.get("governance") or {}).get("validation_status") not in {None, "needs_review"}
                      and not ((row.get("governance") or {}).get("validation_status") == "superseded"
                               and (lineage_evidence(row) or {}).get("reason") == "same-source candidate retirement"))
@@ -2291,7 +2467,7 @@ class OperationsConsole:
             with self._reprocessing_transaction(snapshot_id):
                 authorize(self, actor_id, self._envelope(snapshot_id))
                 self._assert_source_work_unchanged(envelope, expected_revision, "published_objects_must_not_be_rewritten")
-                reserved = deepcopy(envelope)
+                reserved = deepcopy(self._processing_command_envelope(snapshot_id))
                 from src.vorming.source_selection_v1 import active_configuration
                 active = active_configuration(self)
                 # #630 reconcile: reserve() reads the active configuration; the envelope keeps its own.
@@ -2323,24 +2499,7 @@ class OperationsConsole:
                 attempt=attempt if _attempt_id else None, deadline=_attempt_deadline),
         )
         replay_record = spec.pop(SEMANTIC_REPLAY_SPEC_KEY, None)
-        from src.vorming.decision_tree_route_v1 import SPEC_KEY as DECISION_TREE_SPEC_KEY
-        decision_tree_record = spec.pop(DECISION_TREE_SPEC_KEY, None)
-        manifest = {
-            "canonical_source": {
-                "source_id": envelope["source_id"],
-                "title": envelope["title"],
-                "publisher": "V&VN",
-                "source_url": envelope.get("live_url") or f"urn:vvn:freeze:{envelope['sha256']}",
-                "source_type": "interactive_tree" if envelope["content_kind"] == "boom" else envelope["content_kind"],
-                "source_level": 1,
-                "canonicality": "canonical",
-                "source_checksum": envelope["sha256"],
-                "checksum_algorithm": "sha256",
-                "integrity_status": "verified",
-                "publication_date": envelope["date"],
-                "version": envelope["version"],
-            }
-        }
+        manifest = canonical_source_manifest(envelope)
         objects = transform_generic(spec, manifest, fragments)
         if envelope["class"] == "beslisboom":
             stamp_boom_flags(objects, fragments)
@@ -2354,6 +2513,10 @@ class OperationsConsole:
             )
         objects = apply_passage_register(objects)
         prepared_envelope = deepcopy(envelope)
+        if '_document_inputs' in envelope:
+            # Source-only legacy input is a read projection. Committed runs
+            # already belong to the archive; this producer emits only its run.
+            prepared_envelope.pop('quality_processing_runs',None)
         if envelope.get("review_policy"):
             from src.review.review_policy_v1 import project_policy
             project_policy(objects, envelope["review_policy"])
@@ -2363,13 +2526,8 @@ class OperationsConsole:
         if review_path_for_klasse(envelope["class"]) != "boom":
             objects = reprocessed_history(self._load_objects(snapshot_id, remember=False), objects,
                                           snapshot_id=snapshot_id, actor=account["username"])
-        if decision_tree_record is not None:
-            from src.vorming.decision_tree_route_v1 import finalize
-            prepared_envelope.update(finalize(decision_tree_record, objects, fragments, envelope["sha256"],
-                                              actor=actor_id, with_graph=bool(envelope.get("review_policy"))))
         if isinstance(replay_record, dict):
             prepared_envelope["semantic_replay"] = deepcopy(replay_record)
-        prepared_envelope["review_passes"] = {}
         prepared_envelope["state"] = CAPTURED
         prepared_envelope["publication_eligibility"] = (
             "eligible_for_transform_and_review"
@@ -2394,12 +2552,37 @@ class OperationsConsole:
                 objects,
             )
         from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
+        if _attempt_id is not None:
+            from src.workflows.formation_task_store_v1 import FormationTaskStore
+            prepared_envelope = FormationTaskStore(self.workflow_document_store).activation_envelope(prepared_envelope, _attempt_id)
         review_card_preparation = prepare_activation(getattr(self, 'workflow_document_store', None), prepared_envelope, objects, fragments)
+        # Full source/replay/quality preparation is finished before the outer
+        # document transaction. The commit receives only refs and observations.
+        from src.vorming.bounded_formation_v1 import formation_progress, pending_source_extent
+        before_provider=(envelope.get('semantic_replay') or {}).get('provider_evidence') or {}
+        after_provider=(prepared_envelope.get('semantic_replay') or {}).get('provider_evidence') or {}
+        before_progress=before_provider.get('formation_progress') or formation_progress(before_provider)
+        after_progress=after_provider.get('formation_progress') or formation_progress(after_provider)
+        before_extent=pending_source_extent(before_provider)
+        after_extent=pending_source_extent(after_provider)
+        progress_made=bool(after_progress.get('terminal_task_count',0)>before_progress.get('terminal_task_count',0)
+            or after_progress.get('pending_task_count',0)<before_progress.get('pending_task_count',0)
+            or after_extent['unknown_pending_count']<before_extent['unknown_pending_count']
+            or (after_extent['unknown_pending_count']==before_extent['unknown_pending_count']
+                and after_extent['pending_source_char_count']<before_extent['pending_source_char_count']))
+        replay_for_stop=prepared_envelope.get('semantic_replay') or {}
+        stop_input={'semantic_replay':{'identity':{'components':{'semantic_contract_version':
+            ((replay_for_stop.get('identity') or {}).get('components') or {}).get('semantic_contract_version')}},
+            'provider_evidence':{'formation_incomplete':after_provider.get('formation_incomplete'),
+                'supplementary_calls':[{'error_code':c.get('error_code')} for c in
+                    [after_provider,*(after_provider.get('supplementary_calls') or [])] if c.get('error_code')]}}}
+        if '_document_inputs' in prepared_envelope:
+            prepared_envelope=self.workflow_document_store.prepare_producer_inputs(prepared_envelope)
         with self._reprocessing_transaction(snapshot_id):
             self._reload_store_locked()
             if _attempt_id is not None:
                 from src.vorming.processing_retry_v1 import assert_active, now
-                active = assert_active(self._envelope(snapshot_id), _attempt_id, now())
+                active = assert_active(self._processing_command_envelope(snapshot_id,attempt_id=_attempt_id), _attempt_id, now())
                 if (envelope.get("processing_storage") == "task-v1"
                         and (active.get("dispatch") or {}).get("token") != (attempt.get("dispatch") or {}).get("token")):
                     raise ConsoleError("processing_command_conflict")
@@ -2418,30 +2601,15 @@ class OperationsConsole:
                 if attempt.get("processing_configuration") and attempt["processing_configuration"] != configuration(self):
                     raise ConsoleError("processing_configuration_changed")
                 from src.vorming.processing_retry_v1 import finish, attach_transport
-                assert_active(self._envelope(snapshot_id), _attempt_id, now())
+                assert_active(self._processing_command_envelope(snapshot_id,attempt_id=_attempt_id), _attempt_id, now())
                 if _attempt_deadline is not None and time.monotonic() >= _attempt_deadline:
                     raise ConsoleError("processing_attempt_expired")
                 from src.vorming.attempt_diagnostics_v1 import merge_diagnostics
-                merge_diagnostics(prepared_envelope, self._envelope(snapshot_id))
-                finish(prepared_envelope, _attempt_id, state="succeeded", budget_aware=True)
+                merge_diagnostics(prepared_envelope, self._processing_command_envelope(snapshot_id,attempt_id=_attempt_id))
+                finish(prepared_envelope, _attempt_id, state="succeeded", budget_aware=True,formation_input=stop_input)
                 stored = next(a for a in prepared_envelope["processing_attempts"] if a["attempt_id"] == _attempt_id)
                 if stored.get("kind") == "resume":
-                    from src.vorming.bounded_formation_v1 import formation_progress, pending_source_extent
-                    before_provider = (envelope.get("semantic_replay") or {}).get("provider_evidence") or {}
-                    after_provider = (prepared_envelope.get("semantic_replay") or {}).get("provider_evidence") or {}
-                    before_progress = before_provider.get("formation_progress") or formation_progress(before_provider)
-                    after_progress = after_provider.get("formation_progress") or formation_progress(after_provider)
-                    before_extent = pending_source_extent(before_provider)
-                    after_extent = pending_source_extent(after_provider)
-                    stored["formation_progress_made"] = bool(
-                        after_progress.get("terminal_task_count", 0) > before_progress.get("terminal_task_count", 0)
-                        or after_progress.get("pending_task_count", 0) < before_progress.get("pending_task_count", 0)
-                        or after_extent["unknown_pending_count"] < before_extent["unknown_pending_count"]
-                        or (
-                            after_extent["unknown_pending_count"] == before_extent["unknown_pending_count"]
-                            and after_extent["pending_source_char_count"] < before_extent["pending_source_char_count"]
-                        )
-                    )
+                    stored['formation_progress_made']=progress_made
                 transport = (replay_record or {}).get("provider_evidence", {}).get("transport", {})
                 if (replay_record or {}).get("semantic_execution") == "replay":
                     stored["replayed_call_id"] = transport.get("call_id")
@@ -2453,6 +2621,7 @@ class OperationsConsole:
                 bindings={snapshot_id: []},
                 expected_revision=expected_revision,
                 review_card_preparation=review_card_preparation,
+                formation_activation_ref=(next(reversed(prepared_envelope.get('processing_attempts') or []), {}).get('diagnostic') or {}).get('formation_evidence_ref'),
             )
         if _attempt_id is not None:
             from src.vorming.processing_trace_v1 import observe
@@ -2637,7 +2806,8 @@ class OperationsConsole:
         if reads is not None and reads.retained_only:
             raise ConsoleError('retained_source_not_recorded')
         args = {"document_id": envelope["document_id"], "source_id": envelope["source_id"]}
-        if envelope.get("decision_tree_formation"):
+        from src.vorming.decision_tree_route_v1 import has_recorded_route
+        if has_recorded_route(envelope):
             # The recorded route owns its source representation.
             from src.vorming.decision_tree_route_v1 import source_fragments
             return source_fragments(envelope["content_kind"], path, path.read_bytes(), use_docling=False, **args)
@@ -2665,9 +2835,21 @@ class OperationsConsole:
             raise ConsoleError("source_lineage_incomplete")
         if not source_lineage_resolves(target, fragments=fragments):
             raise ConsoleError("source_lineage_incomplete")
+        from src.vorming.semantic_passage_v1 import (
+            STRENGTH_LABEL_EVIDENCE, STRENGTH_LABEL_SELECTION, validate_bound_recommendation_semantics,
+        )
+        metadata = target.get("metadata") or {}
+        if (STRENGTH_LABEL_EVIDENCE in metadata or STRENGTH_LABEL_EVIDENCE in target
+                or STRENGTH_LABEL_SELECTION in (metadata.get("human_annotation") or {})):
+            try:
+                validate_bound_recommendation_semantics(target, fragments=fragments)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise ConsoleError("recommendation_strength_label_binding_mismatch") from exc
         return fragments
 
     def _legacy_review_source_envelope(self, envelope):
+        if '_document_inputs' in envelope and not envelope.get('prepared_source_extraction'):
+            envelope=self.workflow_document_store.source_input(envelope)
         record = envelope.get('prepared_source_extraction')
         if record and 'fragments' not in record:
             # Explicit old-layout reader, bound to the same captured extraction.
@@ -2682,7 +2864,7 @@ class OperationsConsole:
             return {**envelope, 'prepared_source_extraction': extraction}
         return envelope
 
-    def _prepared_review_source(self, envelope, *, objects=None):
+    def _prepared_review_source(self, envelope, *, objects=None, display_target=None):
         from src.integrity_kernel import stable_hash
         store = getattr(self, 'workflow_document_store', None)
         if store is None:
@@ -2708,7 +2890,8 @@ class OperationsConsole:
         if reads is not None and key in reads.sources:
             return reads.sources[key]
         try:
-            result = FormationTaskStore(store).read_review_source(envelope, objects=objects)
+            display_options = {'display_target': display_target} if display_target is not None else {}
+            result = FormationTaskStore(store).read_review_source(envelope, objects=objects, **display_options)
         except WorkflowDocumentStoreError as error:
             raise ConsoleError(str(error)) from error
         if reads is not None:
@@ -2730,6 +2913,8 @@ class OperationsConsole:
         from src.workflows.workflow_documents_postgres_v1 import _json_text
         envelope = deepcopy(self._envelope(snapshot_id))
         authorize(self, actor_id, envelope)
+        if '_document_inputs' in envelope:
+            envelope=self.workflow_document_store.source_input(envelope)
         self._require_mutable_working_revision(snapshot_id)
         if not expected_revision or self.objects_revision(snapshot_id) != expected_revision:
             raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
@@ -2750,20 +2935,36 @@ class OperationsConsole:
             authorize(self, actor_id, self._envelope(snapshot_id))
             self._require_mutable_working_revision(snapshot_id)
             with store.documents._connect() as con:
+                from src.workflows.formation_evidence_v1 import assert_source_reference
+                assert_source_reference(con, snapshot_id, reference)
                 pinned = con.execute("UPDATE workflow.documents SET review_source_ref=%s::jsonb,review_read_envelope=NULL WHERE snapshot_id=%s "
-                    "AND envelope_payload#>>'{prepared_source_extraction,record_hash}'=%s",
+                    "AND CASE WHEN document_storage_version=1 THEN (SELECT refs->>'extraction_hash' FROM workflow.document_inputs i WHERE i.snapshot_id=workflow.documents.snapshot_id) ELSE envelope_payload#>>'{prepared_source_extraction,record_hash}' END=%s",
                     (_json_text(reference),snapshot_id,reference['extraction_hash']))
                 if pinned.rowcount != 1:
                     raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
         return reference
 
-    def review_source_fragments(self, snapshot_id, *, envelope=None, objects=None):
+    def review_source_fragments(self, snapshot_id, *, envelope=None, objects=None, display_target=None):
         """Call-local authoritative extraction for content-duty readers."""
+        command = active_review_command(self, snapshot_id)
+        if command is not None:
+            # The outer command prepared these exact pinned source inputs
+            # before acquiring its write lock. Member readers must use the
+            # same extraction rather than open a new source snapshot.
+            captured = envelope if envelope is not None else command.envelope
+            if review_path_for_klasse(captured['class']) == 'boom':
+                return None
+            try:
+                self._verified_source_bytes(captured)
+                return command.inputs.fragments
+            except (ConsoleError, ValueError, OSError, KeyError):
+                return None
         envelope = envelope if envelope is not None else self._envelope(snapshot_id)
         if review_path_for_klasse(envelope["class"]) == "boom":
             return None
         try:
-            prepared = self._prepared_review_source(envelope, objects=objects)
+            display_options = {'display_target': display_target} if display_target is not None else {}
+            prepared = self._prepared_review_source(envelope, objects=objects, **display_options)
             if prepared is not None:
                 self._verified_source_bytes(envelope, cache_recovery=False)
                 return prepared
@@ -2780,6 +2981,16 @@ class OperationsConsole:
     def _fragments_and_spec(self, kind, path, **command):
         """Explicit mutation-only formation boundary, preserving legacy callers."""
         context = command.get("formation_context") or {}
+        from src.vorming.human_annotation_v1 import owns_source
+        if owns_source(self, context.get('snapshot_id')):
+            raise ConsoleError('annotation_source_owned')
+        if context.get('snapshot_id'):
+            from src.vorming.prose_transition_v1 import assert_execution
+            # Synchronous ingest may prepare a new source before registration.
+            # Existing sources retain their authoritative execution fence.
+            envelope = review_envelopes_view(self).get(context['snapshot_id'])
+            if envelope is not None:
+                assert_execution(envelope)
         reuse = context.get("extraction_reuse_summary")
         diagnostic = context.get("diagnostic_checkpoint")
         if reuse is not None and diagnostic:
@@ -2803,7 +3014,6 @@ class OperationsConsole:
             command["formation_context"] = context
         strategy = getattr(self, "_source_processing_strategy", None)
         if strategy is None:
-            # No implicit formation route: an unconfigured runtime fails closed.
             raise ConsoleError("source_processing_strategy_unconfigured")
         return strategy.prepare(kind, path, **command)
 
@@ -2846,6 +3056,14 @@ class OperationsConsole:
         for_update: bool = False,
         envelope: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
+        command = active_review_command(self, snapshot_id)
+        if command is not None:
+            # Public callers still own mutable detached JSON. Current heads
+            # were validated when this immutable stage version was installed;
+            # avoid thawing all histories and projecting them a second time.
+            if envelope is not None and str(envelope.get('snapshot_id') or '') != snapshot_id:
+                raise ConsoleError('unknown_snapshot')
+            return deepcopy(command.histories if include_blocked else list(command.current_objects))
         if envelope is None:
             envelope = self._envelope(snapshot_id)
         elif str(envelope.get("snapshot_id") or "") != snapshot_id:
@@ -2909,6 +3127,7 @@ class OperationsConsole:
                     "family": family,
                     "status": envelope["state"],
                     "publication_eligibility": envelope.get("publication_eligibility", ""),
+                    "processing_blocker": envelope.get("processing_blocker"),
                     "sha256": envelope["sha256"],
                     "parent": family,
                     "is_live_capture": envelope["is_live_capture"],
@@ -2928,7 +3147,6 @@ class OperationsConsole:
             family = self.resolve_family_label(new_family)
             envelope = deepcopy(self._envelope(snapshot_id))
             envelope["family"] = family
-            envelope["clinical_rereview_required"] = False
             self._commit_prepared_store(
                 envelopes={snapshot_id: envelope},
                 snapshot_id=snapshot_id,
@@ -2942,7 +3160,6 @@ class OperationsConsole:
             governance["validated_by"] = None
             governance["validation_date"] = None
             governance["review_snapshot_hash"] = None
-            governance["publication_status"] = "unpublished"
 
     def _record_class_change_event(
         self,
@@ -3001,8 +3218,6 @@ class OperationsConsole:
         new_bindings = deepcopy(review_bindings_view(self))
         rows = deepcopy(original_rows)
         envelope["class"] = new_class
-        envelope["clinical_rereview_required"] = True
-        envelope["review_passes"] = {}
         self._full_rereview_rows(rows)
         new_envelopes[snapshot_id] = envelope
         new_bindings[snapshot_id] = invalidate_for_object(new_bindings.get(snapshot_id, []), "")
@@ -3072,6 +3287,8 @@ class OperationsConsole:
         recommendation_strength: str | None = None,
         recommendation_direction: str | None = None,
         recommendation_strength_level: str | None = None,
+        recommendation_review_action: str | None = None,
+        recommendation_proposal_token: str | None = None,
         relation_choices: Iterable[str] | None = None,
         relation_review_ack: bool = False,
         suitability: str | None = None,
@@ -3083,6 +3300,8 @@ class OperationsConsole:
         expected_revision: str | None = None,
         interaction_evidence: dict[str, Any] | None = None,
         source_discrepancy: Iterable[str] | None = None,
+        assessment: dict[str, Any] | None = None,
+        evidence_not_applicable: bool = False,
     ) -> list[dict[str, Any]]:
         with self._atomic_snapshot_mutation(snapshot_id):
             reviewer = self._require_role(actor_id, "reviewer")
@@ -3091,6 +3310,12 @@ class OperationsConsole:
             envelope = self._envelope(snapshot_id)
             if actor_id not in envelope["named_reviewers"]:
                 raise ConsoleError("reviewer_not_named_on_snapshot")
+            mapped = map_eindoordeel(eindoordeel or "", decision)
+            if mapped:
+                decision = mapped
+            from src.review.ko_transitions_v1 import command_assessment
+            if decision == 'approve':
+                assessment = command_assessment(assessment, interaction_evidence)
             if interaction_evidence is not None:
                 try:
                     validate_review_interaction_identity(
@@ -3099,9 +3324,6 @@ class OperationsConsole:
                     )
                 except ValueError as exc:
                     raise ConsoleError(str(exc)) from exc
-            mapped = map_eindoordeel(eindoordeel or "", decision)
-            if mapped:
-                decision = mapped
             if decision in {"revise", "reject"} and not str(comment or "").strip():
                 raise ConsoleError("review_comment_required")
             from src.review.source_discrepancy_v1 import assert_allowed, normalize
@@ -3167,9 +3389,16 @@ class OperationsConsole:
                 source_fragments = self._require_resolved_candidate_source(envelope, target)
             from src.integrity_kernel import stable_hash
             relation_choices = tuple(relation_choices or ())
+            if type(evidence_not_applicable) is not bool:
+                raise ConsoleError("supporting_evidence_choice_invalid")
             command_hash = stable_hash({
+                **({'assessment': assessment} if assessment is not None else {}),
+                **({"evidence_not_applicable": True} if evidence_not_applicable else {}),
                 # Present only when reported, so earlier command hashes stay valid.
                 **({"source_discrepancy": discrepancy} if discrepancy else {}),
+                **({"recommendation_review_action": recommendation_review_action,
+                    "recommendation_proposal_token": recommendation_proposal_token}
+                   if recommendation_review_action is not None else {}),
                 "decision": decision, "confirmed_object_type": confirmed_object_type,
                 "recommendation_strength": recommendation_strength,
                 "recommendation_direction": recommendation_direction,
@@ -3184,7 +3413,7 @@ class OperationsConsole:
                                           bindings=binding_authority, fragments=source_fragments)
             route = reviewer_route_for(target, review_path=review_path, reviewer_id=actor_id,
                                        bindings=binding_authority, fragments=source_fragments)
-            if review_path != "boom" and decision == "approve" and not current_duty:
+            if decision == "approve" and (review_path == "boom" or not current_duty):
                 if any(
                     row.get("reviewer_id") == actor_id and row.get("decision") == "approve"
                     and row.get("review_command_hash") == command_hash and still_matches(row, target)
@@ -3223,6 +3452,8 @@ class OperationsConsole:
             if decision == "approve" or apply_type:
                 if review_path != "boom" and content_reviewable(target):
                     self._require_resolved_candidate_source(envelope, target)
+            recommendation_review = None
+            review_confirmation = None
             if decision != "later":
                 from src.vorming.source_accountability_v1 import is_source_record
                 if is_source_record(target) and (decision == "approve" or apply_type):
@@ -3258,7 +3489,25 @@ class OperationsConsole:
                     and stamp_type == "recommendation"
                     and has_new_recommendation_semantics
                 )
-                if decision == "approve" and new_recommendation_semantics_mode:
+                optional_review = (decision == "approve" and review_path != "boom"
+                                   and stamp_type == "recommendation"
+                                   and bool((target.get("metadata") or {}).get("human_annotation")))
+                if recommendation_review_action is not None and not optional_review:
+                    raise ConsoleError("recommendation_review_choice_invalid")
+                if optional_review:
+                    action = recommendation_review_action
+                    if action is None and (direction_preview or strength_level_preview):
+                        # Direct kernel callers may explicitly provide a pair.
+                        action = "decline"
+                    if strength_preview:
+                        raise ConsoleError("legacy_recommendation_strength_not_allowed")
+                    try:
+                        review_confirmation, recommendation_review = resolve_annotation_recommendation_review(
+                            target, action=action, token=recommendation_proposal_token,
+                            direction=direction_preview, strength=strength_level_preview)
+                    except ValueError as exc:
+                        raise ConsoleError(str(exc)) from exc
+                elif decision == "approve" and new_recommendation_semantics_mode:
                     existing_semantics = confirmed_recommendation_semantics_of(target)
                     effective_direction = direction_preview or str(existing_semantics.get("direction") or "")
                     if strength_level_preview:
@@ -3350,6 +3599,10 @@ class OperationsConsole:
                     reason="review context change", actor=reviewer["username"])
                 history = with_current_revision(
                     relation_history if relation_history is not None else self._load_objects(snapshot_id), saved)
+                from src.review.ko_transitions_v1 import apply_ko_event
+                apply_ko_event(current=target, prepared=saved, event='later',
+                    review_path=review_path, bindings=binding_authority, fragments=source_fragments,
+                    after_bindings=relation_bindings.get(snapshot_id, []) if relation_bindings is not None else binding_authority)
                 self._commit_prepared_store(objects=(snapshot_id, history), bindings=relation_bindings,
                     expected_revision=current_revision, snapshot_id=snapshot_id)
                 return deepcopy(self.snapshot_objects(snapshot_id))
@@ -3388,7 +3641,19 @@ class OperationsConsole:
                 and has_new_recommendation_semantics
             )
             confirmed_semantics: dict[str, Any] | None = None
-            if decision == "approve" and new_recommendation_semantics_mode:
+            if recommendation_review is not None:
+                confirmed_semantics = review_confirmation
+                previous = target.get(CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD)
+                legacy = target.pop(LEGACY_CONFIRMED_RECOMMENDATION_STRENGTH_FIELD, None)
+                if confirmed_semantics != previous or legacy:
+                    if str(target.get("object_version") or "1.0") == review_semantics_base_version:
+                        target["object_version"] = bump_patch(review_semantics_base_version)
+                    if confirmed_semantics is None:
+                        target.pop(CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD, None)
+                    else:
+                        target[CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD] = confirmed_semantics
+                    stamp_canonical_hashes(target)
+            elif decision == "approve" and new_recommendation_semantics_mode:
                 existing_semantics = confirmed_recommendation_semantics_of(target)
                 effective_direction = direction_choice or str(existing_semantics.get("direction") or "")
                 if strength_level_choice:
@@ -3553,6 +3818,9 @@ class OperationsConsole:
             if confirmed_relation_set is not None:
                 confirmed_relation_set = deepcopy(target.get(CONFIRMED_KNOWLEDGE_RELATIONS_FIELD) or [])
             current = [target if row["object_id"] == object_id else row for row in current]
+            from src.review.ko_transitions_v1 import active_repair
+            if decision == 'revise' and active_repair(actor_id, snapshot_id, object_id) is None:
+                raise ConsoleError('structured_repair_required')
             track = target["governance"]["review_track"]
             payload = {
                 "object_id": object_id,
@@ -3634,16 +3902,6 @@ class OperationsConsole:
             new_envelopes = None
             new_bindings = deepcopy(relation_bindings if relation_bindings is not None else review_bindings_view(self))
             if decision == "approve":
-                new_envelopes = deepcopy(review_envelopes_view(self))
-                new_envelopes[snapshot_id] = deepcopy(envelope)
-                new_envelopes[snapshot_id]["review_passes"] = dict(
-                    new_envelopes[snapshot_id].get("review_passes") or {}
-                )
-                new_envelopes[snapshot_id]["review_passes"][actor_id] = {
-                    "passed": True,
-                    "at": utc_now(),
-                    "object_id": object_id,
-                }
                 binding = tuple_record(
                     object_id=object_id,
                     object_version=updated_target["object_version"],
@@ -3656,6 +3914,15 @@ class OperationsConsole:
                 binding["review_domain"] = review_domain if review_path != "boom" else "decision_tree"
                 binding["reviewed_at"] = utc_now()
                 binding["review_command_hash"] = command_hash
+                from src.review.ko_transitions_v1 import apply_ko_event
+                transition_evidence = apply_ko_event(current=revision_predecessor,
+                    prepared=updated_target, event='approve', review_path=review_path,
+                    bindings=binding_authority, fragments=source_fragments,
+                    after_bindings=[*binding_authority, binding], objects=updated,
+                    assessment=assessment if assessment is not None else
+                        (interaction_evidence or {}).get('assessment'),
+                    evidence_not_applicable=evidence_not_applicable)
+                binding.update(transition_evidence)
                 if passage_meta:
                     binding["suitability"] = passage_meta.get("suitability")
                     binding["eindoordeel"] = passage_meta.get("eindoordeel")
@@ -3668,14 +3935,22 @@ class OperationsConsole:
                     new_bindings.get(snapshot_id, []),
                     object_id,
                 )
+            if decision != 'approve':
+                from src.review.ko_transitions_v1 import apply_ko_event
+                transition_evidence = apply_ko_event(current=revision_predecessor,
+                    prepared=updated_target, event='correct' if decision == 'revise' else decision,
+                    review_path=review_path, bindings=binding_authority, fragments=source_fragments,
+                    after_bindings=new_bindings.get(snapshot_id, []))
             ledger_fn = None
             if decision != "later":
                 ledger_details = {
                     "review_snapshot_hash": compute_canonical_object_hash(updated_target),
+                    **transition_evidence,
                     "comment": str(comment or ""),
                     "proposed_correction": str(proposed_correction or ""),
                     "snapshot_id": snapshot_id,
                     "review_interaction": deepcopy(interaction_evidence),
+                    **({"recommendation_review": recommendation_review} if recommendation_review is not None else {}),
                     "reviewer_id": actor_id,
                     "confirmed_object_type": updated_target.get("confirmed_object_type"),
                     "review_domain": review_domain,
@@ -3700,6 +3975,52 @@ class OperationsConsole:
             )
             return deepcopy(updated)
 
+    def _second_review_scope(self, actor_id, snapshot_id, object_id, expected_revision, interaction_evidence):
+        """Shared checks of both second-review decisions; callers hold the snapshot mutation lock."""
+        reviewer = self._require_role(actor_id, "reviewer")
+        if _is_forbidden_identity(reviewer["username"]) or _is_forbidden_identity(reviewer["display_name"]):
+            raise ConsoleError("forbidden_reviewer_identity")
+        envelope = self._envelope(snapshot_id)
+        if actor_id not in set(envelope.get("named_reviewers") or []):
+            raise ConsoleError("reviewer_not_named_on_snapshot")
+        if interaction_evidence is not None:
+            try:
+                validate_review_interaction_identity(
+                    interaction_evidence,
+                    read_events(self._ledger_path),
+                )
+            except ValueError as exc:
+                raise ConsoleError(str(exc)) from exc
+
+        objects, revision = self.snapshot_objects_and_revision(snapshot_id)
+        if expected_revision is not None and revision != expected_revision:
+            raise ConsoleError(
+                SNAPSHOT_OBJECT_WRITE_CONFLICT,
+                current_revision=revision,
+            )
+        target = next((row for row in objects if row.get("object_id") == object_id), None)
+        if target is None:
+            raise ConsoleError("unknown_object")
+        review_path = review_path_for_klasse(envelope["class"])
+        source_fragments = None
+        if review_path != "boom":
+            from src.review.knowledge_path_v1 import content_reviewable
+            if not content_reviewable(target):
+                raise ConsoleError("content_duty_required")
+            source_fragments = self._require_resolved_candidate_source(envelope, target)
+        from src.review.review_policy_v1 import object_policy, required_reviewers
+        policy = object_policy(target)
+        if policy != envelope.get("review_policy"):
+            raise ConsoleError("review_policy_projection_mismatch")
+        if policy is None and not requires_four_eyes(
+            target, review_configuration=envelope.get("review_configuration"),
+        ):
+            raise ConsoleError("second_review_not_required")
+
+        bindings = self.object_review_bindings(snapshot_id)
+        return (reviewer, envelope, objects, revision, target, review_path, source_fragments, policy, bindings,
+                exact_current_approver_ids(target, bindings))
+
     def approve_second_review(
         self,
         *,
@@ -3708,59 +4029,33 @@ class OperationsConsole:
         object_id: str,
         expected_revision: str | None = None,
         interaction_evidence: dict[str, Any] | None = None,
+        assessment: dict[str, Any] | None = None,
+        evidence_not_applicable: bool = False,
     ) -> dict[str, Any]:
         """Approve one exact current tuple as the independent second reviewer.
 
         This mutation does not change canonical knowledge content, object
         version or canonical hash. It only adds the second exact review
-        authorization and updates the compatibility second_review mirror plus
+        authorization and records
         audit evidence in the same store transaction.
         """
 
         with self._atomic_snapshot_mutation(snapshot_id):
-            reviewer = self._require_role(actor_id, "reviewer")
-            if _is_forbidden_identity(reviewer["username"]) or _is_forbidden_identity(reviewer["display_name"]):
-                raise ConsoleError("forbidden_reviewer_identity")
-            envelope = self._envelope(snapshot_id)
-            if actor_id not in set(envelope.get("named_reviewers") or []):
-                raise ConsoleError("reviewer_not_named_on_snapshot")
-            if interaction_evidence is not None:
-                try:
-                    validate_review_interaction_identity(
-                        interaction_evidence,
-                        read_events(self._ledger_path),
-                    )
-                except ValueError as exc:
-                    raise ConsoleError(str(exc)) from exc
-
-            objects, revision = self.snapshot_objects_and_revision(snapshot_id)
-            if expected_revision is not None and revision != expected_revision:
-                raise ConsoleError(
-                    SNAPSHOT_OBJECT_WRITE_CONFLICT,
-                    current_revision=revision,
-                )
-            target = next((row for row in objects if row.get("object_id") == object_id), None)
-            if target is None:
-                raise ConsoleError("unknown_object")
-            review_path = review_path_for_klasse(envelope["class"])
-            source_fragments = None
-            if review_path != "boom":
-                from src.review.knowledge_path_v1 import content_reviewable
-                if not content_reviewable(target):
-                    raise ConsoleError("content_duty_required")
-                source_fragments = self._require_resolved_candidate_source(envelope, target)
-            from src.review.review_policy_v1 import object_policy, required_reviewers
-            policy = object_policy(target)
-            if policy != envelope.get("review_policy"):
-                raise ConsoleError("review_policy_projection_mismatch")
-            if policy is None and not requires_four_eyes(
-                target,
-                confirmed_type=str(target.get("confirmed_object_type") or "") or None,
-            ):
-                raise ConsoleError("second_review_not_required")
-
-            bindings = self.object_review_bindings(snapshot_id)
-            approvers = exact_current_approver_ids(target, bindings)
+            (reviewer, envelope, objects, revision, target, review_path, source_fragments, policy, bindings,
+             approvers) = self._second_review_scope(actor_id, snapshot_id, object_id, expected_revision,
+                                                    interaction_evidence)
+            from src.review.ko_transitions_v1 import command_assessment
+            assessment = command_assessment(assessment, interaction_evidence)
+            if type(evidence_not_applicable) is not bool:
+                raise ConsoleError('supporting_evidence_choice_invalid')
+            completed = (policy is not None and actor_id in approvers) or (policy is None and len(approvers) >= 2)
+            if completed and (assessment is not None or evidence_not_applicable):
+                expected_evidence = {'version': 'ko-supporting-evidence-v1',
+                    'applicability': 'not_applicable' if evidence_not_applicable else 'linked'}
+                if not any(row.get('reviewer_id') == actor_id and still_matches(row, target)
+                        and row.get('assessment') == assessment
+                        and row.get('supporting_evidence') == expected_evidence for row in bindings):
+                    raise ConsoleError('review_approval_replay_conflict')
             if policy is not None:
                 if policy["primary"] not in approvers:
                     raise ConsoleError("first_review_required")
@@ -3791,9 +4086,6 @@ class OperationsConsole:
             )
             binding["review_domain"] = "content" if review_path != "boom" else "decision_tree"
             binding["reviewed_at"] = utc_now()
-            new_bindings = deepcopy(review_bindings_view(self))
-            rows = _recorded_authorization(new_bindings.get(snapshot_id, []), binding, reviewer)
-            new_bindings[snapshot_id] = rows
 
             history = self._load_objects(snapshot_id)
             current_target = next(
@@ -3801,17 +4093,18 @@ class OperationsConsole:
                 if row.get("object_id") == object_id
                 and row.get("object_version") == target.get("object_version")
             )
-            governance = current_target.setdefault("governance", {})
-            second = governance.setdefault("second_review", {})
-            second.update(
-                {
-                    "required": True,
-                    "status": "approved",
-                    "reviewer": reviewer["username"],
-                    "review_date": date.today().isoformat(),
-                    "snapshot_hash": canonical_hash,
-                }
-            )
+            from src.review.ko_transitions_v1 import apply_ko_event
+            transition_evidence = apply_ko_event(current=target, prepared=current_target,
+                event='approve_second', review_path=review_path, bindings=bindings,
+                fragments=source_fragments, objects=objects,
+                after_bindings=[*bindings, binding],
+                assessment=assessment if assessment is not None else
+                    (interaction_evidence or {}).get('assessment'),
+                evidence_not_applicable=evidence_not_applicable)
+            binding.update(transition_evidence)
+            new_bindings = deepcopy(review_bindings_view(self))
+            rows = _recorded_authorization(new_bindings.get(snapshot_id, []), binding, reviewer)
+            new_bindings[snapshot_id] = rows
 
             self._commit_prepared_store(
                 objects=(snapshot_id, history),
@@ -3826,6 +4119,7 @@ class OperationsConsole:
                     actor=reviewer["username"],
                     details={
                         "snapshot_id": snapshot_id,
+                        **transition_evidence,
                         "canonical_object_hash": canonical_hash,
                         "confirmed_object_type": target.get("confirmed_object_type"),
                         "first_approver_ids": list(approvers),
@@ -3837,6 +4131,88 @@ class OperationsConsole:
                             if interaction_evidence is not None
                             else {}
                         ),
+                    },
+                ),
+            )
+            return deepcopy(current_target)
+
+    def reject_second_review(
+        self,
+        *,
+        actor_id: str,
+        snapshot_id: str,
+        object_id: str,
+        comment: str,
+        expected_revision: str | None = None,
+        interaction_evidence: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """#1064: the independent second reviewer rejects one exact current tuple.
+
+        A final curatorial decision, like a first-review rejection: the version
+        becomes rejected, the first approval of this version no longer counts
+        (kept as history), and nothing is returned to anyone. Same authority
+        checks as the second approval; one store transaction with the ledger.
+        """
+        if not isinstance(comment, str) or not comment.strip():
+            raise ConsoleError("review_comment_required")
+        with self._atomic_snapshot_mutation(snapshot_id):
+            (reviewer, envelope, objects, revision, target, review_path, source_fragments, policy, bindings,
+             approvers) = self._second_review_scope(actor_id, snapshot_id, object_id, expected_revision,
+                                                    interaction_evidence)
+            if review_path == "boom":
+                raise ConsoleError("second_review_not_available")
+            if policy is not None and policy["primary"] not in approvers or not approvers:
+                raise ConsoleError("first_review_required")
+            if actor_id in set(approvers):
+                raise ConsoleError("independent_second_reviewer_required")
+            route = reviewer_route_for(target, review_path=review_path, reviewer_id=actor_id,
+                                       bindings=bindings, fragments=source_fragments)
+            if not route or route["stage"] != SECOND_REVIEW or not route["actionable"]:
+                raise ConsoleError("second_review_not_available")
+            self._require_open_original(snapshot_id, object_id)
+
+            canonical_hash = compute_canonical_object_hash(target)
+            history = self._load_objects(snapshot_id)
+            current_target = next(
+                row for row in reversed(history)
+                if row.get("object_id") == object_id
+                and row.get("object_version") == target.get("object_version")
+            )
+            reviewed_at = utc_now()
+            governance = current_target.setdefault("governance", {})
+            governance.update(validation_status="rejected", validated_by=reviewer["username"],
+                              validation_date=reviewed_at[:10])
+            governance["second_review"] = {**(governance.get("second_review") or {}), "required": True,
+                "status": "rejected", "reviewer": reviewer["username"], "review_date": reviewed_at}
+            # Governance only: the canonical content and its hash do not change.
+            stamp_canonical_hashes(current_target)
+            from src.publication.publish_authorization_v1 import invalidate_for_object
+            after = invalidate_for_object(bindings, object_id)
+            from src.review.ko_transitions_v1 import apply_ko_event
+            apply_ko_event(current=target, prepared=current_target, event="reject", review_path=review_path,
+                           bindings=bindings, fragments=source_fragments, objects=objects, after_bindings=after)
+            new_bindings = deepcopy(review_bindings_view(self))
+            new_bindings[snapshot_id] = invalidate_for_object(new_bindings.get(snapshot_id, []), object_id)
+
+            self._commit_prepared_store(
+                objects=(snapshot_id, history),
+                bindings=new_bindings,
+                expected_revision=revision,
+                snapshot_id=snapshot_id,
+                ledger_fn=lambda: append_event(
+                    self._ledger_path,
+                    event_type="second_review_reject",
+                    object_id=object_id,
+                    object_version=str(target.get("object_version") or ""),
+                    actor=reviewer["username"],
+                    details={
+                        "snapshot_id": snapshot_id,
+                        "comment": comment.strip(),
+                        "canonical_object_hash": canonical_hash,
+                        "first_approver_ids": list(approvers),
+                        "second_reviewer_id": actor_id,
+                        **({"review_interaction": deepcopy(interaction_evidence)}
+                           if interaction_evidence is not None else {}),
                     },
                 ),
             )
@@ -3861,8 +4237,18 @@ class OperationsConsole:
         reclassified onto a high-risk type. Serving still requires confirmed
         closed types plus the published projection and G2 locator.
         """
+        object_ids = list(dict.fromkeys(str(oid).strip() for oid in object_ids if str(oid).strip()))
+        from src.workflows.store_command_v1 import owned_store_command
+        if (object_ids and getattr(self, '_metis_workflow_review_authority', False)
+                and active_review_command(self) is None and owned_store_command(self) is None):
+            from src.review.review_command_v1 import execute_review_batch
+            return execute_review_batch(self, {
+                'actor_id': actor_id, 'snapshot_id': snapshot_id, 'object_ids': object_ids,
+                'expected_revision': expected_revision, 'interaction_evidence': interaction_evidence},
+                lambda command: self.batch_confirm_headings(**command), headings=True)
         with self._heading_batch_mutation(snapshot_id):
-            self._require_role(actor_id, "reviewer", current=True)
+            self._require_role(actor_id, "reviewer", current=True,
+                               key_share=active_review_command(self, snapshot_id) is not None)
             ids = list(dict.fromkeys(str(object_id).strip() for object_id in object_ids if str(object_id).strip()))
             if not ids:
                 raise ConsoleError("fast_lane_heading_required")
@@ -3949,10 +4335,9 @@ class OperationsConsole:
         if target is None:
             raise ConsoleError("unknown_object")
         correction_input = deepcopy(target)
-        if source_repair_spec is not None or materialisation_decision is not None:
-            # Explicit source correction prepares a successor from the actual
-            # current object without activating a temporary revise state.
-            correction_input["governance"]["validation_status"] = "revise"
+        if (target.get('metadata') or {}).get('human_annotation'):
+            raise ConsoleError('annotation_source_owned')
+        correction_input['governance']['validation_status'] = 'revise'
         revised = create_revision(
             correction_input,
             patch,
@@ -3983,7 +4368,7 @@ class OperationsConsole:
             revised["object_type"] = "unclassified"
         revised.pop("confirmed_object_type", None)
         stamp_canonical_hashes(revised)
-        envelope = self._envelope(snapshot_id)
+        envelope = self._tree_envelope(snapshot_id)
         from src.vorming.decision_unit_construction_v1 import KEY as LEGACY_UNIT_KEY, _formed_by_route
         decision_tree_unit = review_path_for_klasse(envelope["class"]) == "boom" and _formed_by_route(target)
         if (target.get("metadata") or {}).get(LEGACY_UNIT_KEY):
@@ -4068,8 +4453,9 @@ class OperationsConsole:
         if rereview_scope == "document":
             new_envelopes = deepcopy(review_envelopes_view(self))
             new_envelope = deepcopy(envelope)
-            new_envelope["review_passes"] = {}
-            new_envelope["clinical_rereview_required"] = True
+            if '_document_inputs' in new_envelope:
+                from src.workflows.processing_archives_v1 import TREE_FIELDS
+                new_envelope={k:v for k,v in new_envelope.items() if k not in TREE_FIELDS}
             new_envelopes[snapshot_id] = new_envelope
         new_bindings = deepcopy(review_bindings_view(self))
         new_bindings[snapshot_id] = invalidate_for_object(new_bindings.get(snapshot_id, []), object_id)
@@ -4101,6 +4487,10 @@ class OperationsConsole:
                         raise ConsoleError("correction_role_required")
                     if "researcher" not in current_actor["roles"] and actor_id not in self._envelope(snapshot_id)["named_reviewers"]:
                         raise ConsoleError("reviewer_not_named_on_snapshot")
+                    from src.review.ko_transitions_v1 import apply_ko_event
+                    apply_ko_event(current=target, prepared=revised, event='correct',
+                        review_path=review_path_for_klasse(envelope['class']),
+                        after_bindings=new_bindings.get(snapshot_id, []))
                     self._commit_prepared_store(
                         objects=(snapshot_id, history),
                         envelopes=new_envelopes,
@@ -4144,6 +4534,8 @@ class OperationsConsole:
         if index < 0:
             raise ConsoleError("unknown_object")
         target = current[index]
+        if (target.get('metadata') or {}).get('human_annotation'):
+            raise ConsoleError('annotation_source_owned')
         proposal = admission_of(target).get("expand_merge") or {}
         parts = list(proposal.get("parts") or [])
         if (
@@ -4227,7 +4619,9 @@ class OperationsConsole:
     ) -> dict[str, Any]:
         """Read the existing technical gates without action authorization."""
         context_supplied = objects is not None
-        envelope = envelope if envelope is not None else self._envelope(snapshot_id)
+        envelope = self._formation_envelope(snapshot_id,envelope=envelope)
+        if envelope.get('decision_graph'):
+            envelope=self._tree_envelope(snapshot_id,envelope=envelope)
         if self.snapshot_is_published(snapshot_id):
             return {
                 "snapshot_id": snapshot_id,
@@ -4237,6 +4631,7 @@ class OperationsConsole:
                 "g2": "PASS",
                 "publishable_object_ids": [],
                 "publishable_object_count": 0,
+                "four_eyes_advice_count": self._four_eyes_advice_count(snapshot_id, envelope),
             }
         if envelope.get("publication_eligibility") == PRE_REVIEW_BLOCKED:
             return {
@@ -4391,7 +4786,6 @@ class OperationsConsole:
                 bindings=bindings,
                 uploader_id=uploader,
                 immutable_locator=envelope.get("immutable_storage_locator"),
-                envelope_review_passes=envelope.get("review_passes"),
                 review_path=review_path,
                 fragments=fragments,
                 review_configuration=review_configuration,
@@ -4444,18 +4838,43 @@ class OperationsConsole:
             "blockers": unique,
             "g2": "PASS" if g2_pass else "BLOCKED",
             "object_contracts": contracts,
+            "four_eyes_advice_count": self._four_eyes_advice_count(
+                snapshot_id, envelope, objects=objects, bindings=bindings),
             "publishable_object_ids": [obj["object_id"] for obj in publishable],
             "publishable_object_count": len(publishable),
         }
 
 
-    def consider_publish(self, *, actor_id: str, snapshot_id: str) -> dict[str, Any]:
+    def _four_eyes_advice_count(self, snapshot_id, envelope, *, objects=None, bindings=None):
+        """Every current risky passage whose advice is not followed, whatever else blocks publication."""
+        from src.review.four_eyes_v1 import advice_applies, four_eyes_advice_unfollowed
+        from src.review.review_configuration_v1 import effective_configuration
+        objects = self.snapshot_objects(snapshot_id) if objects is None else objects
+        if bindings is None:
+            bindings = [row for row in self.object_review_bindings(snapshot_id)
+                        if row.get("valid") and row.get("decision") == "approve"]
+        uploader = envelope.get("uploader_account_id")
+        uploader = uploader if isinstance(uploader, str) and uploader.strip() else ""
+        try:
+            effective = effective_configuration({**envelope, "uploader_account_id": uploader})
+        except (ValueError, KeyError):
+            effective = {"source": None}
+        configuration = envelope.get("review_configuration") if effective.get("source") == "chosen" else None
+        return sum(four_eyes_advice_unfollowed(obj, bindings, uploader_id=uploader, review_configuration=configuration)
+                   for obj in objects if advice_applies(obj))
+
+    def consider_publish(self, *, actor_id: str, snapshot_id: str, tree_input=None) -> dict[str, Any]:
         """Authorize the publisher action boundary, then run total readiness."""
         self._require_role(actor_id, "publisher")
         from src.publication.publication_readiness_v1 import derive_publication_readiness
-        return derive_publication_readiness(self, snapshot_id)
+        return derive_publication_readiness(self, snapshot_id, tree_input=tree_input)
 
     def publish(self, *, actor_id: str, snapshot_id: str) -> dict[str, Any]:
+        self._require_role(actor_id,'publisher')
+        header=self._envelope(snapshot_id)
+        tree_input=(self._tree_envelope(snapshot_id,envelope=header)
+            if header.get('decision_graph') and '_document_inputs' in header
+            and not self.snapshot_is_published(snapshot_id) else None)
         with self._store_write_lock():
             documents = getattr(self, "workflow_document_store", None)
             reviews = getattr(self, "workflow_review_store", None)
@@ -4467,9 +4886,9 @@ class OperationsConsole:
                     connection.execute("SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
                                        (snapshot_id,))
                     self._reload_store_locked()
-                    return self._publish_locked(actor_id=actor_id, snapshot_id=snapshot_id)
+                    return self._publish_locked(actor_id=actor_id, snapshot_id=snapshot_id, tree_input=tree_input)
             self._reload_store_locked()
-            return self._publish_locked(actor_id=actor_id, snapshot_id=snapshot_id)
+            return self._publish_locked(actor_id=actor_id, snapshot_id=snapshot_id, tree_input=tree_input)
 
     def live_snapshot(self, *, family: str, class_: str) -> dict[str, Any] | None:
         envelopes = self.list_document_cards()

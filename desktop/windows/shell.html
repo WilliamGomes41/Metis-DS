@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Metis voor Windows</title>
+  <link rel="stylesheet" href="shell.css">
+  <script src="shell.js" defer></script>
+</head>
+<body>
+  <header class="toolbar">
+    <strong>Metis</strong>
+    <button id="transparent" type="button" aria-pressed="true">Bureaublad tonen</button>
+    <button id="address" type="button">Metis-adres</button>
+    <button id="minimize" class="window-button" type="button" aria-label="Minimaliseren">−</button>
+    <button id="close" class="window-button" type="button" aria-label="Sluiten">×</button>
+  </header>
+  <main>
+    <form>
+      <h1>Open Metis</h1>
+      <label for="metis-url">Metis-adres</label>
+      <input id="metis-url" type="url" autofocus required autocomplete="off" placeholder="https://">
+      <p id="error" role="alert"></p>
+      <div class="actions">
+        <button type="submit">Openen</button>
+        <button id="cancel" type="button" hidden>Terug naar Metis</button>
+      </div>
+    </form>
+    <p id="loading" role="status" hidden>Metis wordt geopend…</p>
+  </main>
+</body>
+</html>

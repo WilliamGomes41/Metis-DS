@@ -53,7 +53,7 @@ def test_content_task_excludes_source_handling_and_preserves_duty_ground(tmp_pat
     # The deterministic rest row is source handling too, so the label is not "bronpassages".
     assert open_source == 3
     assert "Bronafhandeling open" not in html
-    assert 'data-open-work-ratio' not in html and 'task=history' in html
+    assert 'data-open-work-ratio' not in html and 'task=history' not in html
 
 
 def test_workboard_counters_name_the_existing_version_and_observation_time(tmp_path, *, production_console):
@@ -94,7 +94,7 @@ def test_bulk_exclusion_only_for_v1_metadata_and_category_tiles(tmp_path, *, pro
         html = _room(console, account, sid, task=task)
         assert 'action="/review/source-exclusions"' not in html
         assert 'name="source_object_ids"' not in html
-        assert 'Bronregels gemotiveerd uitsluiten in Vorming' in html
+        assert 'Bronregels gemotiveerd uitsluiten in Vorming' not in html
         assert 'data-review-filter' in html and f'task=disposition">Onbeslist' in html
         tiles = re.findall(r'data-source-category="(\w+)"[^>]*><b>(\d+)</b>', html)
         assert dict(tiles) == {"unresolved": "2", "invalid_evidence": "0", "linked_context": "0",
@@ -117,7 +117,8 @@ def test_tree_document_has_no_knowledge_counter_in_workboard_object_path(tmp_pat
     console, sid, account = tree_document(tmp_path, production_console=production_console)
     html = _workboard_page(console, account=account, snapshot_id=sid)
     assert 'data-personal-open>3<' in html
-    assert 'task=structure' in html
+    # A tree's first review step is its route graph, then its passages.
+    assert 'data-personal-review-action href="/review/decision-graph?document=' in html
     assert 'data-knowledge-progress' not in html
 
 
@@ -130,7 +131,8 @@ def test_tree_document_has_no_knowledge_counter_on_native_summary_path(tmp_path,
     html = board._workboard_page(console, account=account, snapshot_id=sid)
     assert calls == [sid]
     assert 'data-personal-open>3<' in html
-    assert 'task=structure' in html
+    # A tree's first review step is its route graph, then its passages.
+    assert 'data-personal-review-action href="/review/decision-graph?document=' in html
 
 
 def test_guideline_native_summary_shows_knowledge_counter_without_progress(tmp_path, monkeypatch, *, production_console):

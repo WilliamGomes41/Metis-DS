@@ -27,6 +27,7 @@ def _tables(path: Path) -> dict[str, list[dict]]:
             "lineage_rows": _read_csv(archive, "lineage.csv"),
             "stage_rows": _read_csv(archive, "source_stages.csv"),
             "view_rows": _read_csv(archive, "source_views.csv"),
+            "block_rows": _read_csv(archive, "source_blocks.csv"),
         }
 
 
@@ -48,6 +49,7 @@ def main(argv: list[str] | None = None) -> int:
         lineage_rows=stored["lineage_rows"],
         stage_rows=stored["stage_rows"],
         view_rows=stored["view_rows"],
+        block_rows=stored["block_rows"],
     )
     print(json.dumps({"stored_trace": before, "reprojected_trace": after}, ensure_ascii=False, indent=2, sort_keys=True))
     failed = (

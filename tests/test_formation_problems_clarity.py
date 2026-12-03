@@ -59,17 +59,20 @@ def test_real_problem_page_shows_source_without_losing_findings_or_writing(tmp_p
     console, sid, author, reviewer, calls, mode, _ = received(tmp_path, production_console, monkeypatch)
     client = TestClient(console._metis_test_application)
     login(client)
-    initial = client.get('/formation-problems', params={'document': sid})
-    assert 'Nog geen verwerkingsresultaat' in initial.text and not calls
+    initial = client.get('/source-selection', params={'document': sid})
+    # #1168: before any processing the document opens the manual card on Vorming.
+    assert 'Bekijk status bouwopdrachten' in initial.text and not calls
     execute(console, sid, author, 'clarity-initial')
     before = deepcopy(console._envelope(sid)), console.snapshot_objects(sid), console.object_review_bindings(sid)
     report = collect(console, actor_id=author, snapshot_id=sid)
     assert len(report['problems']) == 2
     assert all(row['source_excerpt']['quotes'][0]['text'] == SECOND for row in report['problems'])
-    page = client.get('/formation-problems', params={'document': sid})
-    assert page.status_code == 200 and '1 bronstuk · 2 meldingen' in page.text
-    assert page.text.count('class="formation-item"') == 1
-    assert SECOND in page.text and 'Technische details' in page.text
-    assert set(re.findall(r'id="problem-([0-9a-f]{64})"', page.text)) == {row['problem_id'] for row in report['problems']}
+    page = client.get('/source-selection', params={'document': sid})
+    assert page.status_code == 200 and 'class="formation-item"' not in page.text
+    rendered = _formation_problems_html(report, offset=0, esc=escape)
+    assert '1 bronstuk · 2 meldingen' in rendered
+    assert rendered.count('class="formation-item"') == 1
+    assert SECOND in rendered and 'Technische details' in rendered
+    assert set(re.findall(r'id="problem-([0-9a-f]{64})"', rendered)) == {row['problem_id'] for row in report['problems']}
     assert before == (console._envelope(sid), console.snapshot_objects(sid), console.object_review_bindings(sid))
     assert len(calls) == 3 and 'source_formation_incomplete' in console.publication_readiness(sid)['blockers']

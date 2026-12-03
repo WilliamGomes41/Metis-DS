@@ -11,7 +11,7 @@ from copy import deepcopy
 from typing import Any, Iterator
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse
 
 from src.integrity_kernel import compute_canonical_object_hash, stamp_canonical_hashes
 from src.review.review_command_state_v1 import review_bindings_view
@@ -23,20 +23,45 @@ from src.vorming.passage_register_v1 import (
 )
 from src.review.proportionate_review_v1 import ProportionateReviewConsole
 from src.publication.publish_authorization_v1 import invalidate_for_object
-from src.review.review_cockpit_v1 import broncontext_parts, map_eindoordeel
+from src.review.review_cockpit_v1 import (
+    EINDOORDEEL_TO_DECISION,
+    EINDOORDEEL_VALUES,
+    broncontext_parts,
+    map_eindoordeel,
+)
 from src.review.source_discrepancy_v1 import normalize as normalize_discrepancy
 from src.review.review_ledger import append_event, read_events, read_command_events
 from src.serving_relations_v1 import binding_relations
 
 REVIEW_AUDIT_EVIDENCE_EVENT = "review_audit_evidence"
 REVIEW_DISPOSITION_INCONSISTENT = "review_disposition_inconsistent"
-ALLOWED_FINAL_BY_SUITABILITY = {
-    "ja": {"approve", "revise", "reject"},
-    "mist_context": {"revise", "reject"},
-    "samenvoegen": {"revise", "reject"},
-    "alleen_onderbouwing": {"revise", "approve", "reject"},
-    "geen_kenniseenheid": {"reject"},
-}
+from src.review.ko_transitions_v1 import (
+    ALLOWED_FINAL_BY_SUITABILITY, APPROVAL_ONLY_FIELDS,
+    require_allowed_review_disposition, without_closed_follow_up,
+)
+
+
+class ReviewDispositionConflict(ConsoleError):
+    """``review_disposition_conflict`` that names the refused combination."""
+
+    def __init__(self, suitability: str, decision: str) -> None:
+        super().__init__("review_disposition_conflict")
+        self.suitability = suitability
+        self.decision = decision
+
+
+def allowed_eindoordelen(suitability: str) -> tuple[str, ...]:
+    """Final judgements the rule below accepts for ``suitability``, in form order."""
+    if not suitability:
+        return EINDOORDEEL_VALUES
+    allowed = ALLOWED_FINAL_BY_SUITABILITY.get(suitability, set()) | {"later"}
+    return tuple(value for value in EINDOORDEEL_VALUES if EINDOORDEEL_TO_DECISION[value] in allowed)
+
+
+def suitabilities_allowing(decision: str) -> tuple[str, ...]:
+    """Suitabilities whose follow-up steps for ``decision`` stay open, in form order."""
+    from src.review.review_cockpit_v1 import SUITABILITY_VALUES
+    return tuple(s for s in SUITABILITY_VALUES if decision in ALLOWED_FINAL_BY_SUITABILITY.get(s, ()))
 
 
 def _norm(value: str) -> str:
@@ -70,6 +95,13 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
 
     def batch_review_normal_risk(self, **kwargs: Any) -> list[dict[str, Any]]:
         """Commit the selected decisions and their evidence as one command."""
+        from src.review.review_command_state_v1 import active_review_command
+        from src.workflows.store_command_v1 import owned_store_command
+        if (getattr(self, '_metis_workflow_review_authority', False)
+                and active_review_command(self) is None and owned_store_command(self) is None):
+            from src.review.review_command_v1 import execute_review_batch
+            return execute_review_batch(self, kwargs,
+                lambda command: super(ClosedLoopReviewConsole, self).batch_review_normal_risk(**command))
         with self._atomic_snapshot_mutation(str(kwargs.get("snapshot_id") or "")):
             return super().batch_review_normal_risk(**kwargs)
 
@@ -186,7 +218,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
         if updated is None:
             raise ConsoleError("unknown_object")
         return self._commit_knowledge_change(snapshot_id, live, updated,
-            reason="review repair context", actor="repair-command", retain_revise=True)
+            reason="review repair context", actor="repair-command")
 
     def review_object(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
         if args:
@@ -202,6 +234,8 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
         actor_id = str(kwargs.get("actor_id") or "")
 
         if original_suitability:
+            # Before any branch, deferral included: hidden steps still post their answers.
+            kwargs = without_closed_follow_up(kwargs)
             if decision == "later":
                 deferred = dict(kwargs)
                 for key in (
@@ -217,9 +251,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
                     deferred[key] = None
                 deferred["decision"] = "later"
                 return super().review_object(**deferred)
-            allowed = ALLOWED_FINAL_BY_SUITABILITY.get(original_suitability)
-            if allowed is None or decision not in allowed:
-                raise ConsoleError("review_disposition_conflict")
+            require_allowed_review_disposition(kwargs)
             if (
                 decision == "approve"
                 and original_suitability == "alleen_onderbouwing"
@@ -252,7 +284,8 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
                 raise ConsoleError("unknown_object")
             prior_status = str(passage_register_of(before).get("status") or "")
             super().review_object(**delegated)
-            if decision == "revise":
+            from src.review.ko_transitions_v1 import active_repair
+            if decision == "revise" and active_repair(actor_id, snapshot_id, object_id) is None:
                 self._restore_original_review_input(
                     snapshot_id=snapshot_id,
                     object_id=object_id,
@@ -278,17 +311,18 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             return deepcopy(self.snapshot_objects(snapshot_id))
 
     def _current_object(self, snapshot_id: str, object_id: str) -> dict[str, Any]:
+        # Borrow the current rows and copy only the one the caller owns.
         current = next(
             (
                 row
-                for row in self.snapshot_objects(snapshot_id)
+                for row in self._read_current_objects(snapshot_id)
                 if row.get("object_id") == object_id
             ),
             None,
         )
         if current is None:
             raise ConsoleError("unknown_object")
-        return current
+        return deepcopy(current)
 
     def _validate_source_bound_patch(
         self,
@@ -389,17 +423,6 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             governance["validated_by"] = None
             governance["validation_date"] = None
             governance["review_snapshot_hash"] = None
-            governance["publication_status"] = "unpublished"
-            second = governance.get("second_review")
-            if isinstance(second, dict) and second.get("required"):
-                second.update(
-                    {
-                        "status": "pending",
-                        "reviewer": None,
-                        "review_date": None,
-                        "snapshot_hash": None,
-                    }
-                )
         bindings = deepcopy(review_bindings_view(self))
         for oid in object_ids:
             bindings[snapshot_id] = invalidate_for_object(
@@ -460,15 +483,20 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             claim = current.get(claim_object_id)
             if support is None or claim is None or support_object_id == claim_object_id:
                 raise ConsoleError("unknown_object")
-            if (support.get("governance") or {}).get("validation_status") != "revise":
-                raise ConsoleError("support_object_not_in_revise")
-            pending = self._latest_review_signal(support_object_id, decision="revise")
-            original = str(
-                ((pending or {}).get("details") or {}).get("original_suitability")
-                or ""
-            )
-            if original != "alleen_onderbouwing":
-                raise ConsoleError("support_disposition_required")
+            from src.review.ko_transitions_v1 import active_repair, apply_ko_event
+            context = active_repair(actor_id, snapshot_id, support_object_id)
+            if context is not None:
+                original = context.suitability
+            else:
+                if (support.get('governance') or {}).get('validation_status') != 'revise':
+                    raise ConsoleError('support_object_not_in_revise')
+                pending = self._latest_review_signal(support_object_id, decision='revise')
+                original = str(((pending or {}).get('details') or {}).get('original_suitability') or '')
+            if original != 'alleen_onderbouwing':
+                raise ConsoleError('support_disposition_required')
+            self._require_mutable_working_revision(snapshot_id)
+            from src.review.beslisboom_path_v1 import review_path_for_klasse
+            path = review_path_for_klasse(envelope['class'])
             relations = list(binding_relations(claim))
             if not any(
                 rel.get("relation_type") == "supported_by"
@@ -494,6 +522,27 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
                 snapshot_id=snapshot_id, support_object_id=support_object_id
             )
             current_support = self._current_object(snapshot_id, support_object_id)
+            from src.knowledge_relations_v1 import build_knowledge_relation, CONFIRMED_FIELD
+            from src.review.knowledge_relation_review_v1 import legacy_confirmed_mirror
+            peers = {row['object_id']: row for row in self.snapshot_objects(snapshot_id)}
+            current_claim = peers[claim_object_id]
+            prepared_claim = deepcopy(current_claim)
+            confirmed = []
+            for relation in binding_relations(current_claim):
+                target_id = str(relation.get('target_object_id') or '')
+                if target_id not in peers:
+                    raise ConsoleError('knowledge_relation_target_missing')
+                confirmed.append(build_knowledge_relation(
+                    source_object_id=claim_object_id,
+                    source_object_version=str(current_claim['object_version']),
+                    relation_type=relation['relation_type'], target_object_id=target_id,
+                    target_object_version=str(peers[target_id]['object_version'])))
+            prepared_claim[CONFIRMED_FIELD] = confirmed
+            prepared_claim['confirmed_relations'] = legacy_confirmed_mirror(confirmed)
+            saved_claim = self._commit_knowledge_change(snapshot_id, current_claim, prepared_claim,
+                reason='reviewed support relation', actor=self._account(actor_id)['username'])
+            apply_ko_event(current=claim, prepared=saved_claim, event='link_support', review_path=path)
+            apply_ko_event(current=support, prepared=current_support, event='link_support', review_path=path)
             self._append_audit_evidence(
                 actor_id=actor_id,
                 snapshot_id=snapshot_id,
@@ -582,10 +631,10 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             considered["disposition_conflict_object_ids"] = conflicts
         return considered
 
-    def consider_publish(self, *, actor_id: str, snapshot_id: str) -> dict[str, Any]:
+    def consider_publish(self, *, actor_id: str, snapshot_id: str, tree_input=None) -> dict[str, Any]:
         self._require_role(actor_id, "publisher")
         from src.publication.publication_readiness_v1 import derive_publication_readiness
-        return derive_publication_readiness(self, snapshot_id)
+        return derive_publication_readiness(self, snapshot_id,tree_input=tree_input)
 
     def select_for_question(self, *, family: str, asked_class: str) -> list[dict[str, Any]]:
         """Do not expose pending, revise or rejected objects to question selection."""
@@ -636,12 +685,6 @@ def install_closed_review_routes(app: FastAPI, console: ClosedLoopReviewConsole)
             title=title,
         )
 
-    @app.get("/audit/review-signals", include_in_schema=False)
-    def legacy_review_signals(request: Request) -> RedirectResponse:
-        account_for(request)
-        query = request.url.query
-        return RedirectResponse("/inzicht/reviewsignalen" + ("?" + query if query else ""), status_code=303)
-
     @app.get("/inzicht/reviewsignalen", response_class=HTMLResponse)
     def audit_review_signals(request: Request) -> str:
         from src.settings.insight_v1 import insight_tabs
@@ -668,7 +711,6 @@ def install_closed_review_routes(app: FastAPI, console: ClosedLoopReviewConsole)
             "<h1>Signalen uit Review</h1>"
             "<p class='lead'>Append-only evidence van review en herstel. "
             "Deze pagina wijzigt geen kennisobjecten.</p>"
-            "<p><a class='btn-secondary' href='/review/repair'>Open herstelwerk in Review</a></p>"
             + ("".join(rows) or "<p class='muted'>Nog geen signalen.</p>"),
             "settings", title="Reviewsignalen — Inzicht — Metis",
         )

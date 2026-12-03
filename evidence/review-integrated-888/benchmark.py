@@ -146,6 +146,8 @@ def seed_post_history(console, sid, candidates, reviewer, depth):
         kind = candidate.get('proposed_object_type') or 'definition'
         console.review_object(actor_id=reviewer['account_id'], snapshot_id=sid, object_id=oid,
             decision='approve', confirmed_object_type=kind, suitability='ja',
+            assessment={'version': 'review-assessment-v1', 'applicable': 'yes', 'complete': 'yes', 'placed_correctly': 'yes'},
+            evidence_not_applicable=True,
             recommendation_direction=('against' if 'geen' in candidate['content']['clean_text'] else 'for') if kind == 'recommendation' else None,
             recommendation_strength_level='not_stated' if kind == 'recommendation' else None,
             documentpositie_action='dit_klopt', type_action='dit_klopt',
@@ -309,7 +311,10 @@ def test_native_review_matrix(case, tmp_path, production_console, production_app
                     elapsed = (perf_counter() - start) * 1000
                     assert page.status_code == 200
                     warning = 'data-formation-incomplete' in page.text
-                    if name != 'overview':
+                    if params.get('object'):
+                        assert 'data-document-assessment="not_evaluated"' in page.text
+                        assert not warning
+                    elif name != 'overview':
                         assert warning == incomplete
                     batch_count = len(re.findall(r'name="object_ids" value="([^"]+)"', page.text))
                     if case == 'occupied_batch' and name == 'batch' and not incomplete:
@@ -474,6 +479,7 @@ def test_native_task_v1_review(tmp_path, production_console, production_app, mon
         return {'snapshot_id': sid, 'object_id': focal['object_id'], 'snapshot_revision': match.group(1),
             'suitability': 'ja', 'documentpositie_action': 'dit_klopt', 'type_action': 'dit_klopt',
             'confirmed_object_type': 'recommendation', 'eindoordeel': 'goedkeuren', 'decision': 'approve',
+            'applicable': 'yes', 'complete': 'yes', 'placed_correctly': 'yes', 'evidence_not_applicable': 'yes',
             'recommendation_direction': 'against', 'recommendation_strength_level': 'not_stated',
             'relation_review_ack': '1', 'comment': 'synthetic task-v1 draft'}
 
@@ -493,7 +499,7 @@ def test_native_task_v1_review(tmp_path, production_console, production_app, mon
             assert durable(console, [sid]) == before
         page = request(client, 'passage', 'get', params=params)
         assert page.status_code == 200
-        assert ('data-formation-incomplete' in page.text) == incomplete
+        assert 'data-document-assessment="not_evaluated"' in page.text
         data = form(page)
         assert durable(console, [sid]) == before
         early = request(client, 'pretransaction_refusal', 'post',
@@ -504,7 +510,13 @@ def test_native_task_v1_review(tmp_path, production_console, production_app, mon
         refused = request(client, 'semantic_refusal', 'post',
                           data={**data, 'source_discrepancy': 'context_ontbreekt'})
         assert refused.status_code == 400 and 'synthetic task-v1 draft' in refused.text
-        assert result['samples'][-1]['diagnostics']['phases']['store_transaction']['inclusive_ms'] > 0
+        # Ordinary generation forms now run their original semantic kernel
+        # against a prepared capture. A semantic refusal must not acquire the
+        # protected write merely to render its preserved draft.
+        refusal_phases = result['samples'][-1]['diagnostics']['phases']
+        assert 'store_transaction' not in refusal_phases
+        assert 'store_lock_hold' not in refusal_phases
+        assert refusal_phases['source_prepare']['inclusive_ms'] > 0
         assert durable(console, [sid]) == before
         if size > 2:
             for repeat in range(2):
@@ -756,6 +768,7 @@ def test_native_review_post_baseline(size, tmp_path, production_console, product
         return {'snapshot_id': sid, 'object_id': focal['object_id'], 'snapshot_revision': match.group(1),
             'suitability': 'ja', 'documentpositie_action': 'dit_klopt', 'type_action': 'dit_klopt',
             'confirmed_object_type': 'definition', 'eindoordeel': 'goedkeuren', 'decision': 'approve',
+            'applicable': 'yes', 'complete': 'yes', 'placed_correctly': 'yes', 'evidence_not_applicable': 'yes',
             'relation_review_ack': '1', 'comment': 'synthetic draft retained'}
 
     with TestClient(production_app(console), base_url='https://testserver') as client:
@@ -765,7 +778,7 @@ def test_native_review_post_baseline(size, tmp_path, production_console, product
         before = durable(console, [sid])
         page = request(client, 'passage', 'get', params=params)
         assert page.status_code == 200
-        assert ('data-formation-incomplete' in page.text) == incomplete
+        assert 'data-document-assessment="not_evaluated"' in page.text
         data = form(page)
         assert durable(console, [sid]) == before
         # Real semantic refusal inside review_object, not an injected exception.

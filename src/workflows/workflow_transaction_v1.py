@@ -7,7 +7,7 @@ store keeps its normal independent connection behavior.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from typing import Any, Iterator
 
@@ -17,11 +17,32 @@ _ACTIVE_CONNECTION: ContextVar[Any | None] = ContextVar(
 )
 _BOUND_MARKER = "_metis_workflow_transaction_bound"
 _ORIGINAL_CONNECT = "_metis_workflow_original_connect"
+_FORBID_IO: ContextVar[bool] = ContextVar('workflow_preparation_forbid_io', default=False)
+
+
+@contextmanager
+def without_workflow_io():
+    """Pure captured preparation must never acquire an accidental SQL lock."""
+    token = _FORBID_IO.set(True)
+    try:
+        yield
+    finally:
+        _FORBID_IO.reset(token)
+
+
+def _require_io():
+    if _FORBID_IO.get():
+        raise WorkflowTransactionError('workflow_io_during_review_preparation')
 
 
 def workflow_transaction_active() -> bool:
     """Whether a caller owns an outer transaction that has not committed yet."""
     return _ACTIVE_CONNECTION.get() is not None
+
+
+def workflow_transaction_connection():
+    """Identity of the native transaction owner, for nested audit ownership."""
+    return _ACTIVE_CONNECTION.get()
 
 
 class WorkflowTransactionError(RuntimeError):
@@ -72,6 +93,7 @@ def bind_workflow_stores(*stores: Any) -> None:
         original = store._connect
 
         def connect(_original: Any = original) -> Any:
+            _require_io()
             shared = _ACTIVE_CONNECTION.get()
             if shared is None:
                 return _original()
@@ -83,28 +105,39 @@ def bind_workflow_stores(*stores: Any) -> None:
 
 
 @contextmanager
-def workflow_transaction(owner: Any) -> Iterator[Any]:
-    """Run all bound workflow-store writes in one outer PostgreSQL transaction."""
+def connected_workflow_transaction(owner: Any) -> Iterator[AbstractContextManager[Any]]:
+    """Reserve the connection now. Its transaction starts when the caller enters it."""
+    _require_io()
     if not getattr(owner, _BOUND_MARKER, False):
         bind_workflow_stores(owner)
 
     existing = _ACTIVE_CONNECTION.get()
     if existing is not None:
-        with existing.transaction():
-            yield existing
+        yield _bound_transaction(existing)
         return
-
     original_connect = getattr(owner, _ORIGINAL_CONNECT, None)
     if original_connect is None:
         raise WorkflowTransactionError("workflow_transaction_store_not_bound")
 
     with original_connect() as connection:
-        token = _ACTIVE_CONNECTION.set(connection)
-        try:
-            with connection.transaction():
-                yield connection
-        finally:
-            _ACTIVE_CONNECTION.reset(token)
+        yield _bound_transaction(connection)
+
+
+@contextmanager
+def _bound_transaction(connection: Any) -> Iterator[Any]:
+    token = _ACTIVE_CONNECTION.set(connection)
+    try:
+        with connection.transaction():
+            yield connection
+    finally:
+        _ACTIVE_CONNECTION.reset(token)
+
+
+@contextmanager
+def workflow_transaction(owner: Any) -> Iterator[Any]:
+    """Run all bound workflow-store writes in one outer PostgreSQL transaction."""
+    with connected_workflow_transaction(owner) as transaction, transaction as connection:
+        yield connection
 
 
 @contextmanager

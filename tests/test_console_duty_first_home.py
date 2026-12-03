@@ -1,16 +1,4 @@
-"""Authenticated home navigation and post-login routing.
-
-The home page groups the four process steps in order, followed by a separate
-document-management link. Review remains a neutral destination. Login lands
-on `/`, and the `/tree` document workspace retains its own navigation.
-
-PROTOCOL.md and docs/PROTOCOL_V2_* are not edited here. publish()
-stays G2-BLOCKED. Item A Recent activity, Item B SHA-256 duplicate
-guard, and Item C OIDC/release-identity are out of scope.
-
-Markers in this file are CI metadata pointing at these checks
-(scripts/release_control_preflight.py and this suite). They are not
-live-release evidence.
+"""Dashboard landing and shared navigation.
 
 # release-control-evidence: toegang
 # release-control-evidence: scope/belofte
@@ -24,7 +12,6 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 from secrets import token_urlsafe
-from urllib.parse import urlparse
 
 import pytest
 from fastapi.testclient import TestClient
@@ -47,11 +34,6 @@ FORBIDDEN_LIVE_LABELS = (
     "Documentenhiërarchie",
     "Documentenhierarchie",
     "Familieboom",
-)
-SKETCH_B_PRIMARY_MARKERS = (
-    'class="home-chooser"',
-    'class="room home-chooser"',
-    'class="home-secondary"',
 )
 TEST_PASSWORD = token_urlsafe(24)
 
@@ -78,36 +60,6 @@ def _accounts(console: OperationsConsole) -> dict[str, dict]:
         display_name="Bert Reviewer",
     )
     return {"researcher": researcher, "reviewer": reviewer}
-
-
-def _tiny_html(title: str) -> bytes:
-    return (
-        "<!doctype html><html lang='nl'><head><title>"
-        f"{title}</title></head><body>"
-        f"<h1>{title}</h1>"
-        f"<p>Dit is een aanbeveling voor {title} in de praktijk.</p>"
-        "</body></html>"
-    ).encode("utf-8")
-
-
-def _ingest(console: OperationsConsole, accounts: dict, *, title: str = "Test richtlijn") -> dict:
-    return console.ingest(
-        actor_id=accounts["researcher"]["account_id"],
-        filename="richtlijn.html",
-        data=_tiny_html(title),
-        content_type="text/html",
-        ingest_kind="new",
-        title=title,
-        version="1.0",
-        date="2025-04-01",
-        live_url="https://example.test/richtlijn",
-        class_="richtlijn",
-        family="continentie",
-        named_reviewers=[
-            accounts["researcher"]["account_id"],
-            accounts["reviewer"]["account_id"],
-        ],
-    )
 
 
 def _fresh_client(console: OperationsConsole, *, production_app) -> TestClient:
@@ -184,12 +136,6 @@ def _nav_entry(html: str, href: str) -> tuple[str, str]:
     raise AssertionError(f"nav must include {href}")
 
 
-def _location_path(response) -> str:
-    location = response.headers.get("location") or ""
-    parsed = urlparse(location)
-    return parsed.path or location
-
-
 def _media_560(css: str) -> str:
     match = re.search(r"@media\s*\(max-width:\s*560px\)\s*\{", css)
     assert match, "console.css must keep a 560px mobile breakpoint"
@@ -211,97 +157,79 @@ def _rule(css: str, selector: str) -> str:
     return match.group(1)
 
 
-def test_home_uses_brand_and_tiles_as_workflow_doors(tmp_path: Path, *, production_app, production_console) -> None:
+@pytest.mark.parametrize("roles", [
+    ("researcher",),
+    ("reviewer",),
+    ("publisher",),
+    ("researcher", "reviewer"),
+    ("publisher", "researcher"),
+    ("publisher", "reviewer"),
+    ("reviewer", "publisher", "researcher"),
+])
+def test_authenticated_start_opens_my_work(tmp_path, roles, production_app, production_console):
     console = _console(tmp_path, production_console=production_console)
-    _accounts(console)
-    html = _client(console, production_app=production_app).get("/").text
-    hrefs = _nav_hrefs(html)
-    assert '/settings' in hrefs
-    assert not set(['/', '/ingest', '/source-selection', '/review', '/publish', '/tree']) & set(hrefs)
-    assert re.search(r'<a class="brand metis-brand" href="/"', html)
-    ingest_html = _client(console, production_app=production_app).get("/ingest").text
-    assert _nav_hrefs(ingest_html)[0] == '/ingest'
-    assert '/' not in _nav_hrefs(ingest_html)
-    assert _nav_entry(ingest_html, '/ingest')[1] == 'page'
+    console.create_account(username="start.user", password=TEST_PASSWORD, roles=roles)
+    client = _fresh_client(console, production_app=production_app)
+    login = client.post("/login", data={"username": "start.user", "password": TEST_PASSWORD})
+    assert login.status_code == 200 and login.url.path == "/"
+    assert login.headers["cache-control"] == "no-store"
+    assert _h1s(login.text) == ["Mijn werk"]
+    assert re.search(r'data-my-work-count[^>]*>0<', login.text)
+    assert "Er zijn geen taken die jouw aandacht vragen." in login.text
+    assert login.text.index('data-my-work-actions') < login.text.index('aria-label="Overzichten"')
+    assert 'class="brand metis-brand" href="/" aria-current="page"' in login.text
+    assert 'class="my-work-document-card" href="/tree"' in login.text
+    assert _h1s(client.get("/tree").text) == ["Documenten"]
 
 
-def test_home_does_not_mark_ingest_tile_as_current_navigation(tmp_path: Path, *, production_app, production_console) -> None:
-    console = _console(tmp_path, production_console=production_console)
-    _accounts(console)
-    html = _client(console, production_app=production_app).get("/").text
-    assert '/ingest' not in _nav_hrefs(html)
-    tile = re.search(r'<a class="home-tile[^>]* href="/ingest"[^>]*>', html)
-    assert tile and 'aria-current' not in tile.group(0)
-    assert 'Inleveren' in _visible_text(html)
+def test_catalog_count_groups_versions_and_refreshes_for_both_roles(tmp_path, production_app, production_console):
+    from tests.test_test_document_deletion_postgres import receive
 
-
-def test_home_heading_and_lead(tmp_path: Path, *, production_app, production_console) -> None:
-    console = _console(tmp_path, production_console=production_console)
-    _accounts(console)
-    html = _client(console, production_app=production_app).get("/").text
-    headings = _h1s(html)
-    assert headings, "logged-in home must render an h1"
-    assert headings[0] == "Mijn werk"
-    assert "Kies de volgende stap in het proces." in html
-    visible = _visible_text(html)
-    assert "Mijn werk" in visible
-    assert "Kies de volgende stap in het proces." in visible
-
-
-def test_home_groups_document_management_outside_the_workflow(tmp_path: Path, *, production_app, production_console) -> None:
-    console = _console(tmp_path, production_console=production_console)
-    _accounts(console)
-    html = _client(console, production_app=production_app).get("/").text
-    visible = _visible_text(html)
-    assert "Inleveren" in visible
-    assert "Nieuwe bron toevoegen" in visible
-    assert "Review" in visible
-    assert "Beoordeel aangeleverde bronnen" in visible
-    assert "Publicatie" in visible
-    assert "Goedgekeurde stukken publiceren" in visible
-    assert "Documenten" in visible
-    assert "Zoeken, openen of beheren" in visible
-    groups = dict(re.findall(r'<nav class="home-[^"]+" aria-label="([^"]+)">(.*?)</nav>', html, re.S))
-    assert re.findall(r'href="([^"]+)"', groups["Werkproces"]) == [
-        "/ingest", "/source-selection", "/review", "/publish"
-    ]
-    assert re.findall(r'href="([^"]+)"', groups["Documentbeheer"]) == ["/tree"]
-    assert 'enctype="multipart/form-data"' not in html
-
-
-def test_home_tiles_stay_neutral_when_review_work_exists(tmp_path: Path, *, production_app, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
-    _ingest(console, accounts, title="Wachtende richtlijn")
-    waiting = console.waiting_task_counts(accounts["researcher"]["account_id"])["review"]
-    assert waiting >= 1
-    home = _client(console, production_app=production_app).get("/").text
-    visible = _visible_text(home)
-    assert "Review openen" in visible
-    assert "Publicatieoverzicht openen" in visible
-    assert "Documenten openen" in visible
-    assert "Geen open taken" not in visible
-    assert "wachten op jou" not in visible
-    assert "home-tile-priority" not in home
-    assert console.waiting_task_counts(accounts["researcher"]["account_id"])["review"] == waiting
+    client = _client(console, production_app=production_app)
+    reviewer = _client(console, "reviewer.bert", production_app=production_app)
+    assert client.get("/mijn-werk/status").json()["documents"] == 0
+    assert reviewer.get("/mijn-werk/status").json()["documents"] == 0
+
+    first = receive(console, accounts, version="1.0", title="Eerste bron")
+    receive(console, accounts, prior=first, version="2.0", title="Eerste bron")
+    assert re.search(r'data-my-work-count[^>]*>1<', reviewer.get("/").text)
+    assert client.get("/mijn-werk/status").json()["documents"] == 1
+
+    other_reviewer = console.create_account(username="reviewer.other", password=TEST_PASSWORD, roles=("reviewer",))
+    second = receive(console, {**accounts, "reviewer": other_reviewer}, title="Andere bron")
+    for session in (client, reviewer):
+        assert session.get("/mijn-werk/status").json()["documents"] == 2
+        assert "Andere bron" in session.get("/tree").text
+    denied = reviewer.get("/source-selection", params={"document": second})
+    assert denied.status_code == 400
+    assert 'data-error-code="reviewer_not_named_on_snapshot"' in denied.text
+    assert client.get("/source-selection", params={"document": second}).status_code == 200
 
 
-def test_post_auth_redirect_lands_on_home_not_ingest(tmp_path: Path, *, production_app, production_console) -> None:
+def test_refresh_reports_read_failure_and_denies_an_ended_session(tmp_path, monkeypatch, production_app, production_console):
+    from src.operations_console_v1 import ConsoleError
+
     console = _console(tmp_path, production_console=production_console)
     _accounts(console)
-    client = _fresh_client(console, production_app=production_app)
-    login = client.post(
-        "/login",
-        data={"username": "researcher.anne", "password": TEST_PASSWORD},
-        follow_redirects=False,
-    )
-    assert login.status_code in {302, 303}
-    assert _location_path(login) == "/"
-    assert _location_path(login) != "/ingest"
-    home = client.get("/", follow_redirects=False)
-    assert home.status_code == 200
-    assert _location_path(home) != "/ingest"
-    assert _h1s(home.text)[0] == "Mijn werk"
+    client = _client(console, production_app=production_app)
+    other_browser = _fresh_client(console, production_app=production_app)
+    assert other_browser.get("/mijn-werk/status").status_code == 401
+    assert client.get("/mijn-werk/status").headers["cache-control"] == "no-store"
+
+    def unavailable():
+        raise ConsoleError("workflow_document_unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(console, "list_document_cards", unavailable)
+        assert "Tijdelijk niet beschikbaar" in client.get("/").text
+        failed = client.get("/mijn-werk/status")
+        assert failed.status_code == 503 and failed.json()["documents"] is None
+    assert client.get("/mijn-werk/status").json()["documents"] == 0
+    console.logout(client.cookies.get("console_session"))
+    expired = client.get("/mijn-werk/status", follow_redirects=False)
+    assert expired.status_code == 401 and "documents" not in expired.json()
 
 
 def test_tree_documenten_unchanged_v232(tmp_path: Path, *, production_app, production_console) -> None:
@@ -349,24 +277,136 @@ def test_mobile_nav_does_not_clip_publiceren_to_pub(tmp_path: Path, *, productio
     assert "ellipsis" not in rooms_a
 
 
-def test_home_uses_tiles_instead_of_the_previous_small_duty_cards(tmp_path: Path, *, production_app, production_console) -> None:
+@pytest.mark.parametrize("mode", ["legacy", "compact"])
+def test_dashboard_review_duty_handoff_and_rebuild(tmp_path, monkeypatch, mode, production_app, production_console):
+    from urllib.parse import urlencode
+
+    from src.vorming import human_annotation_v1 as annotation
+    from tests.ko_review_fixture_support import affirmative_assessment
+    from tests.test_human_annotation_build_postgres import saved_source
+    from tests.test_human_annotation_review_postgres import approve, candidate, correction_request, execute_build
+
+    monkeypatch.setenv("CONSOLE_REVIEW_CARD_READS", mode)
+    console, actor, snapshot, original = saved_source(
+        production_console, tmp_path, review_option="two_others", four_eyes=True,
+        context_function="supported_by",
+    )
+    app = production_app(console)
+
+    def signed_in(username):
+        client = TestClient(app, base_url="https://testserver")
+        assert client.post("/login", data={"username": username, "password": "human-build-secret"}).status_code == 200
+        return client
+
+    owner, primary, secondary = map(signed_in, ("builder", "reviewer", "reviewer2"))
+    document_query = urlencode({"document": snapshot})
+    assert f"/annotations?{document_query}" in owner.get("/mijn-werk/status").json()["actions_html"]
+    execute_build(console, actor, snapshot)
+    policy = console._envelope(snapshot)["review_policy"]
+    primary_id, secondary_id = policy["primary"], policy["assignments"][0]["reviewer_id"]
+    obj = candidate(console, snapshot)
+    assert obj["object_id"]
+
+    def dashboard(client, *, count, linked):
+        payload = client.get("/mijn-werk/status").json()
+        assert payload["review"] == count
+        assert (f'/review?{document_query}' in payload["actions_html"]) is linked
+        return payload["actions_html"]
+
+    dashboard(primary, count=1, linked=True)
+    dashboard(secondary, count=1, linked=False)
+    assert dashboard(owner, count=0, linked=False) == ""
+    first = primary.get(f"/review?{document_query}")
+    assert first.status_code == 200 and snapshot in first.text
+
+    approve(console, snapshot, obj["object_id"], primary_id)
+    assert dashboard(primary, count=1, linked=False) == ""
+    assert "Tweede beoordeling" in dashboard(secondary, count=1, linked=True)
+    stale = primary.get(f"/review?{document_query}&task=contextual")
+    assert stale.status_code == 200 and 'data-ko-assessment-form' not in stale.text
+
+    console.approve_second_review(
+        actor_id=secondary_id, snapshot_id=snapshot, object_id=obj["object_id"], assessment=affirmative_assessment(),
+    )
+    assert dashboard(secondary, count=0, linked=False) == ""
+
+    correction = correction_request(console, snapshot, original)
+    next(row for row in correction["selection"]["ranges"] if row["role"] == "evidence")["evidence_function"] = "explains"
+    annotation.save(console, actor_id=actor, **correction)
+    assert f"/annotations?{document_query}&amp;overview=true" in owner.get("/mijn-werk/status").json()["actions_html"]
+    execute_build(console, actor, snapshot)
+    dashboard(primary, count=1, linked=True)
+    console.logout(primary.cookies["console_session"])
+    signed_out = primary.get("/mijn-werk/status")
+    assert signed_out.status_code == 401 and "actions_html" not in signed_out.json()
+
+
+def test_dashboard_formation_links_only_visible_decision_tree(tmp_path, production_app, production_console):
+    from src.vorming import human_annotation_v1 as annotation
+    from tests.test_v225_beslisboom_path import _boom_freeze_bytes
+
+    console = _console(tmp_path, production_console=production_console)
+    accounts = _accounts(console)
+    actor = accounts["researcher"]["account_id"]
+    console.create_account(username="reviewer.outside", password=TEST_PASSWORD, roles=("reviewer",))
+    snapshot = console.receive_source(
+        actor_id=actor, filename="tree.json", data=_boom_freeze_bytes(), content_type="application/json",
+        ingest_kind="new", title="Beslisboom persoonlijke taak", version="1", date="2026-11-10", live_url="",
+        class_="beslisboom", family="test", named_reviewers=[accounts["reviewer"]["account_id"]],
+    )["snapshot_id"]
+    assigned = _client(console, "reviewer.bert", production_app=production_app)
+    outsider = _client(console, "reviewer.outside", production_app=production_app)
+    path = "/annotations?document=" + snapshot
+    assert path in assigned.get("/mijn-werk/status").json()["actions_html"]
+    assert assigned.get(path).status_code == 200
+    assert outsider.get("/mijn-werk/status").json()["actions_html"] == ""
+    assert outsider.get(path).status_code in {400, 403}
+    annotation.prepare(console, actor_id=actor, snapshot_id=snapshot, expected_revision=console.objects_revision(snapshot))
+    projected = assigned.get("/mijn-werk/status").json()["actions_html"]
+    assert path in projected and ">Annoteren" in projected
+
+
+@pytest.mark.parametrize(("expires_at", "expected"), [
+    ("2000-01-01T00:00:00+00:00", ["Vorming hervatten"]),
+    ("2999-01-01T00:00:00+00:00", []),
+])
+def test_dashboard_offers_recovery_for_an_expired_running_attempt(expires_at, expected):
+    # A worker can die with its attempt still stored as running. Once the
+    # attempt has expired, processing_status treats it as retryable, so the
+    # dashboard must offer recovery instead of hiding it as work in progress.
+    from src.vorming.source_selection_v1 import dashboard_formation_actions
+
+    envelope = {"snapshot_id": "snap-1", "title": "Beslisboom", "version": "1", "class": "beslisboom",
+                "received_source": True, "annotation_has_formed_work": False,
+                "processing_attempts": [{"state": "running", "expires_at": expires_at}]}
+
+    class Console:
+        def source_selection_documents(self, *, actor_id):
+            return [envelope]
+
+        def processing_status(self, snapshot_id, *, actor_id):
+            return {"retry_allowed": True, "resume_allowed": False, "formation_checked": True}
+
+    actions = dashboard_formation_actions(Console(), {"account_id": "researcher"})
+    assert [action["label"] for action in actions] == expected
+
+
+def test_review_store_failure_keeps_the_rest_of_my_work(tmp_path, monkeypatch, production_app, production_console):
+    # A transient PostgreSQL failure in the Review summary must not take down
+    # the start page: Review becomes unknown and the other parts stay visible.
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
     console = _console(tmp_path, production_console=production_console)
     _accounts(console)
-    html = _client(console, production_app=production_app).get("/").text
-    for marker in SKETCH_B_PRIMARY_MARKERS:
-        assert marker not in html
-    assert "duty-card" not in html
-    assert "duty-grid" not in html
-    assert len(re.findall(r'<a class="home-tile(?: |")', html)) == 5
-    assert "home-secondary" not in html
-    assert "home-chooser" not in html
-    visible = _visible_text(html)
-    assert "Inleveren" in visible
-    assert "Review" in visible
-    assert "Publicatie" in visible
-    assert "Documenten" in visible
-    quiet_secondaries = re.findall(
-        r'<a[^>]*class="[^"]*quiet[^"]*"[^>]*href="/(tree|review|publish|accounts)"',
-        html.split("</nav>", 1)[-1] if "</nav>" in html else html,
-    )
-    assert quiet_secondaries == []
+    client = _client(console, production_app=production_app)
+
+    def unavailable(*args, **kwargs):
+        raise WorkflowDocumentStoreError("workflow_review_workboard_read_failed")
+
+    monkeypatch.setattr(console, "review_workboard_summaries", unavailable, raising=False)
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "Een deel van je acties is tijdelijk niet beschikbaar." in home.text
+    status = client.get("/mijn-werk/status").json()
+    assert status["review"] is None and status["documents"] == 0
+    assert "tijdelijk niet beschikbaar" in status["actions_html"]

@@ -60,6 +60,15 @@ def still_matches(binding: dict[str, Any], obj: dict[str, Any]) -> bool:
     )
 
 
+def current_review_bindings(objects, bindings):
+    current = {row["object_id"]: row for row in objects}
+    result = []
+    for row in bindings:
+        obj = current.get(row.get("object_id"))
+        result.append({**row, "valid": bool(obj) and still_matches(row, obj)})
+    return result
+
+
 def invalidate_for_object(bindings: list[dict[str, Any]], object_id: str) -> list[dict[str, Any]]:
     out = []
     for row in bindings:
@@ -115,6 +124,9 @@ def record_authorization(
             if row.get("confirmed_object_type") != binding.get("confirmed_object_type"):
                 raise ValueError("review_binding_tuple_conflict")
             row["valid"] = bool(binding.get("valid"))
+            for field in ('assessment', 'supporting_evidence', 'review_command_hash'):
+                if field in binding:
+                    row[field] = binding[field]
             return rows
     rows.append(dict(binding))
     return rows

@@ -8,6 +8,7 @@ from copy import deepcopy
 from datetime import timedelta
 import asyncio
 import json
+from urllib.parse import urlsplit
 from pathlib import Path
 from threading import Event
 
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 from src.operations_console_v1 import ConsoleError
 from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
 from src.vorming.processing_retry_v1 import now
+from tests.decision_graph_native_support import receive_tree
 from tests.test_recommendation_context_v3 import response_for
 from tests.semantic_fixture_support import bind_fixture_selections
 from tests.complete_workflow_support import complete_postgres as workflow_postgres  # noqa: F401
@@ -96,60 +98,69 @@ def test_a26_receipt_without_provider_restart_duplicate_and_later_failure(backen
         receipt=upload(client,reviewer)
         assert receipt.status_code==303,receipt.text
         sid=console.list_envelopes()[0]['snapshot_id']
-        assert receipt.headers['location']==f'/source-selection?document={sid}&received=yes'
+        assert receipt.headers['location']==f'/annotations?document={sid}&received=yes'
         assert calls==[]
         assert console._envelope(sid).get('processing_attempts',[])==[]
         assert console.snapshot_objects(sid)==[]
         assert upload(client,reviewer).headers['location']==receipt.headers['location']
         assert len(console.list_envelopes())==1
         selected=client.get(receipt.headers['location'])
-        assert f'data-source-document="{sid}" data-selected="true"' in selected.text
-        assert 'Status: nog niet gestart' in selected.text and '>Starten</button>' in selected.text
+        assert 'Bron openen voor annotatie' in selected.text
+        assert 'action="/source-selection/start"' not in selected.text
     restarted=state(tmp_path, production_console=production_console);bind(restarted,failure);app=production_app(restarted)
     before=deepcopy(restarted._envelope(sid))
     with TestClient(app,base_url='https://testserver') as client:
         login(client)
-        assert start(client,restarted,sid).status_code==303
+        assert start(client,restarted,sid).status_code==404
         drain(client,app)
         assert client.get('/source-selection',params={'document':sid}).status_code==200
     final=state(tmp_path, production_console=production_console)
     assert final._envelope(sid)['sha256']==before['sha256']
     assert final._verified_source_bytes(final._envelope(sid))[1].startswith(b'<html>')
-    assert final._envelope(sid)['processing_attempts'][-1]['state']=='failed'
-    assert calls==[1]
+    assert final._envelope(sid) == before
+    assert calls == []
 
 
 def test_a26_short_selection_request_health_reads_writer_refresh_duplicate(backend_state, tmp_path, *, production_app, production_console):
     console=state(tmp_path, production_console=production_console);author,reviewer=accounts(console)
     entered=Event();release=Event();calls=[];observations=[]
-    def paused(*args):
+    bind_fixture_selections(console)
+    # A tree's background work is preparing its source for annotation.
+    from src.vorming import human_annotation_v1 as annotations
+    original = annotations.source_record
+    def paused(*args, **kwargs):
         calls.append(1)
         observations.append(_preparation_context(console))
         entered.set(); assert release.wait(5)
-        return provider(*args)
-    bind(console,paused); app=production_app(console)
+        return original(*args, **kwargs)
+    import pytest as _pytest
+    patcher = _pytest.MonkeyPatch(); patcher.setattr(annotations, 'source_record', paused)
+    app=production_app(console)
     with TestClient(app,base_url='https://testserver') as client,ThreadPoolExecutor(3) as pool:
-        login(client);assert upload(client,reviewer).status_code==303
-        sid=console.list_envelopes()[0]['snapshot_id'];rev=console.objects_revision(sid)
+        login(client)
+        sid=receive_tree(console,author,reviewer,'Startcontrole');rev=console.objects_revision(sid)
+        prepare=lambda command='start':client.post('/annotations/source',data={'document':sid,'command_id':command,
+            'expected_revision':rev},follow_redirects=False)
         try:
-            assert start(client,console,sid).status_code==303
+            assert prepare().status_code==303
             assert entered.wait(3)
             progress=client.get('/source-selection',params={'document':sid})
-            assert 'Fase: Bronpassages selecteren' in progress.text
+            assert 'Fase:' in progress.text
             assert 'Verstreken:' in progress.text and 'Geschat resterend:' in progress.text
             # The selected running document is already polled: no self-link that only reloads.
             assert 'Voortgang bekijken' not in progress.text
-            assert 'ververst elke 5 seconden' in progress.text and 'window.location.reload()' in progress.text
+            assert 'Updates pauzeren' in progress.text and '/source-selection/progress' in progress.text
             for path in ('/health','/source-selection','/ingest','/'):
                 assert pool.submit(client.get,path).result(timeout=1).status_code==200
-            assert client.post('/source-selection/start',data={'document':sid,'command_id':'start','expected_revision':rev},follow_redirects=False).status_code==303
+            assert prepare().status_code==303
             assert len(calls)==1 and len(console._envelope(sid)['processing_attempts'])==1
             # Independent writer actually commits while provider is paused.
             assert pool.submit(console.create_account,username='independent',password='fixture-only',roles=('researcher',)).result(timeout=1)
             assert 'Status: bezig' in client.get('/source-selection',params={'document':sid}).text
-        finally:release.set();drain(client,app)
+        finally:release.set();drain(client,app);patcher.undo()
+        # A prepared tree source opens in the annotation workplace.
         result=client.get('/source-selection',params={'document':sid})
-        assert 'Status: voltooid' in result.text and 'Naar Review' in result.text
+        assert urlsplit(str(result.url)).path=='/annotations' and result.status_code==200
         assert console.processing_status(sid)['state']=='succeeded'
         assert observations==[(False,False,False)]
         assert len(calls)==1
@@ -180,7 +191,8 @@ def test_a04_a05_successor_register_then_prepare_without_lock_and_stale_parent(b
         other=client.post('/review/successor',data={**command,'command_id':'duplicate-context'},follow_redirects=False)
         assert other.status_code==400 and 'review_successor_already_exists' in other.text
         try:
-            assert start(client,console,sid2).status_code==303
+            attempt, _ = console.reserve_source_selection(actor_id=author, snapshot_id=sid2, command_id='successor-start', expected_revision=console.objects_revision(sid2))
+            worker = pool.submit(console.execute_source_selection, actor_id=author, snapshot_id=sid2, attempt=attempt)
             assert entered.wait(3)
             assert pool.submit(client.get,'/health').result(timeout=1).status_code==200
             assert pool.submit(client.get,'/ingest').result(timeout=1).status_code==200
@@ -188,7 +200,9 @@ def test_a04_a05_successor_register_then_prepare_without_lock_and_stale_parent(b
             with console._reprocessing_transaction(sid):
                 changed=deepcopy(console._envelope(sid));changed['review_policy']['revision']=3
                 console._commit_prepared_store(envelopes={sid:changed},snapshot_id=sid)
-        finally:release.set();drain(client,app)
+        finally:release.set()
+        with pytest.raises(ConsoleError, match='snapshot_object_write_conflict'):
+            worker.result(10)
     assert console.snapshot_objects(sid)==before
     assert console.snapshot_objects(sid2)==[]
     attempt=console._envelope(sid2)['processing_attempts'][-1]
@@ -214,10 +228,10 @@ def test_restart_expired_reservation_resumes_without_losing_source(backend_state
     with TestClient(app,base_url='https://testserver') as client:
         login(client)
         screen=client.get('/source-selection',params={'document':sid}).text
-        assert 'Status: onderbroken' in screen and '>Hervatten</button>' in screen
-        assert start(client,restarted,sid,'resume').status_code==303
-        drain(client,app)
-        assert 'Status: voltooid' in client.get('/source-selection',params={'document':sid}).text
+        assert '>Hervatten</button>' not in screen
+        assert start(client,restarted,sid,'resume').status_code==404
+        from tests.test_review_formation_problems import execute
+        execute(restarted, sid, author, 'resume')
     final=state(tmp_path, production_console=production_console)
     assert [a['state'] for a in final._envelope(sid)['processing_attempts']]==['interrupted','succeeded']
     with pytest.raises(ConsoleError):
@@ -229,12 +243,14 @@ def test_layout_and_estimate_unknown(tmp_path, *, production_app, production_con
     console=state(tmp_path, production_console=production_console);_,reviewer=accounts(console)
     with TestClient(production_app(console),base_url='https://testserver') as client:
         login(client)
-        home=client.get('/').text
+        home=client.get('/').text.split('<nav class="rooms">',1)[1].split('</nav>',1)[0]
         positions=[home.index(f'title="{name}"') if f'title="{name}"' in home else home.index(f'>{name}<') for name in ('Inleveren','Vorming','Review','Publicatie','Documenten')]
         assert positions==sorted(positions)
         upload(client,reviewer)
         screen=client.get('/source-selection').text
-        assert 'Onvoldoende vergelijkbare metingen' in screen and 'fixture.html' in screen and 'Bronversie 1' in screen
+        # #1168: a fresh received source shows the manual card with two actions.
+        assert '>Annoteren</button>' in screen and 'Bekijk status bouwopdrachten' in screen
+        assert '<h2>Fixture</h2>' in screen and 'Bronversie 1' in screen
 
 
 def test_unauthorized_start_and_storage_failure_never_call_provider(backend_state, tmp_path, monkeypatch, *, production_app, production_console):
@@ -261,7 +277,7 @@ def installed_app(console):
 
 @pytest.mark.parametrize('path,params',[
     ('/publish',{}),('/review',{'work':'all'}),('/review',{}),
-    ('/review',{'task':'disposition'}),('/review',{'task':'individual'}),
+    ('/review',{'task':'disposition'}),('/review',{'task':'contextual'}),
     ('/review',{'task':'detail'}),('/review/bronpassage',{})])
 def test_a02_installed_reads_bounded_equal_and_next_request_sees_changes(backend_state, tmp_path, monkeypatch, path, params, *, production_console):
     import re
@@ -348,19 +364,17 @@ def test_a02_installed_reads_bounded_equal_and_next_request_sees_changes(backend
         if path=='/publish':assert client.get(path,params=query).status_code==403
 
 
-def test_installed_layout_receipt_and_automatic_selection(tmp_path, *, production_console):
+def test_installed_layout_receipt_opens_annotation_for_uploaded_source(tmp_path, *, production_console):
     import re
     console=state(tmp_path, production_console=production_console);_,reviewer=accounts(console)
     with TestClient(installed_app(console),base_url='https://testserver') as client:
         login(client)
-        home=client.get('/').text
-        titles=re.findall(r'<span class="home-tile-title">(.*?)</span>',home)
-        assert titles[:5]==['Inleveren','Vorming','Review','Publicatie','Documenten'],titles
+        assert client.get('/').url.path == '/'
         receipt=upload(client,reviewer)
         selected=client.get(receipt.headers['location'])
         sid=console.list_envelopes()[0]['snapshot_id']
-        assert f'<option value="{sid}" selected>' in selected.text
-        assert f'data-source-document="{sid}" data-selected="true"' in selected.text
+        assert f'name="document" value="{sid}"' in selected.text
+        assert 'Bron openen voor annotatie' in selected.text
         nav=re.search(r'<nav class="rooms">(.*?)</nav>',selected.text,re.S).group(1)
         labels=re.findall(r'<a[^>]*>(.*?)</a>',nav)
         assert labels[:5]==['Inleveren','Vorming','Review','Publicatie','Documenten']
@@ -394,13 +408,11 @@ def test_http_partial_attempt_success_is_not_complete_then_resume_only_open_rang
     with TestClient(app,base_url='https://testserver') as client:
         assert client.post('/login',data={'username':'author','password':'strong-test-password'},follow_redirects=False).status_code==303
         screen=client.get('/source-selection',params={'document':sid}).text
-        assert 'Status: onderbroken' in screen
-        assert 'Poging technisch geslaagd: ja' in screen
-        assert 'Volledige bronverwerking: nog niet bevestigd' in screen
+        assert 'Vormingsproblemen' not in screen
         mode['broken']=False;prior_calls=len(calls)
-        assert start(client,restarted,sid,'resume-http').status_code==303
-        drain(client,app)
-        assert 'Status: voltooid' in client.get('/source-selection',params={'document':sid}).text
+        assert start(client,restarted,sid,'resume-http').status_code==404
+        from tests.test_review_formation_problems import execute
+        execute(restarted, sid, actor, 'resume-kernel')
         assert len(calls)==prior_calls+1
         data=json.loads(calls[-1]['input'][1]['content'])
         assert [b['text'] for b in data['source_blocks']]==[SECOND]
@@ -465,10 +477,12 @@ def test_expired_first_selection_can_complete_with_only_retained_source(tmp_path
     bind(console,abstain)
     app=production_app(console)
     with TestClient(app,base_url='https://testserver') as client:
-        login(client);assert start(client,console,sid,'recover-empty').status_code==303;drain(client,app)
-        text=client.get('/source-selection',params={'document':sid}).text
-        assert 'Status: voltooid' in text
-        assert '0 gevormde kandidaten' in text and '1 overige bronpassages' in text
-        assert 'Naar Review' not in text
+        login(client)
+        assert start(client,console,sid,'recover-empty').status_code==404
+        from tests.test_review_formation_problems import execute
+        execute(console, sid, author, 'recover-empty')
+        from src.vorming.source_accountability_v1 import is_source_record
+        objects = [o for o in console.snapshot_objects(sid) if o['object_type'] != 'document']
+        assert len(objects) == 1 and is_source_record(objects[0])
     assert console._envelope(sid)['processing_attempts'][-1]['state']=='succeeded'
     assert not console.publication_readiness(sid)['publish_allowed']

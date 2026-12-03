@@ -8,14 +8,16 @@ therefore re-checks all publication gates through ``publish()``.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse
 
 from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError, PostgresCanonicalPublicationStore
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
-from src.documents.document_status_v1 import derive_document_status
+from src.publication.publication_readiness_v1 import READINESS_AUTHORITY_UNAVAILABLE
+from src.documents.document_status_v1 import derive_lifecycle_status
+from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error
 
 from src.operations_console_app import (
     BLOCKER_LABELS,
@@ -27,7 +29,8 @@ from src.operations_console_app import (
     _page,
     _task_links,
 )
-from src.operations_console_v1 import ConsoleError, OperationsConsole
+from src.operations_console_v1 import ConsoleError, OperationsConsole, PRE_REVIEW_BLOCKED
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 
 CURATION_BLOCKER_LABELS = {
     "review_work_incomplete": (
@@ -39,6 +42,7 @@ CURATION_BLOCKER_LABELS = {
     "review_disposition_inconsistent": (
         "De reviewuitkomst en de vastgelegde passage-afhandeling zijn niet consistent."
     ),
+    "review_repair_incomplete": "Er staat nog een inhoudelijke correctie open.",
 }
 REVIEW_RECOVERY_BLOCKERS = frozenset(
     {
@@ -60,15 +64,15 @@ def _blocker_message(code: str) -> str:
     )
 
 
-def _blocker_view(code: str, snapshot_id: str) -> dict[str, Any]:
+def _blocker_view(code: str, snapshot_id: str, *, decision_tree: bool = False) -> dict[str, Any]:
     recovery_href = None
     recovery_label = None
-    if code in {'source_passage_review_incomplete', 'review_disposition_inconsistent',
-                'review_repair_incomplete', 'source_formation_incomplete', 'pre_review_processing_incomplete'}:
-        # Source closure covers knowledge candidates as well as source records.
-        # Its aggregate blocker needs the document overview, not the source-only editor.
-        task = '&task=repair' if code in {'review_disposition_inconsistent', 'review_repair_incomplete'} else ''
-        recovery_href = f"/source-selection?document={quote(snapshot_id, safe='')}{task}"
+    source_blocker = code in {'source_passage_review_incomplete', 'source_formation_incomplete'}
+    if source_blocker and not decision_tree:
+        recovery_href = f"/inzicht/document?document={quote(snapshot_id, safe='')}"
+        recovery_label = "Bekijk documentdiagnose"
+    elif source_blocker or code == 'pre_review_processing_incomplete':
+        recovery_href = f"/source-selection?document={quote(snapshot_id, safe='')}"
         recovery_label = "Open Vorming"
     elif code in REVIEW_RECOVERY_BLOCKERS:
         recovery_href = f"/review?document={quote(snapshot_id, safe='')}"
@@ -85,6 +89,7 @@ def publish_readiness_view(
     *,
     snapshot_id: str,
     envelope_state: str,
+    decision_tree: bool = False,
     considered: dict[str, Any],
 ) -> dict[str, Any]:
     """Build one auditable server-side model from the Slice 4 readiness result."""
@@ -120,10 +125,11 @@ def publish_readiness_view(
         "publication_ready": publication_ready and not published,
         "publish_form_allowed": publication_ready and not published,
         "publishable_object_count": int(considered.get("publishable_object_count") or 0),
+        "four_eyes_advice_count": int(considered.get("four_eyes_advice_count") or 0),
         "blocker_codes": blocker_codes,
         "curation_ready": curation_ready,
         "curation_blocker_codes": curation_codes,
-        "curation_blockers": [_blocker_view(code, snapshot_id) for code in curation_codes],
+        "curation_blockers": [_blocker_view(code, snapshot_id, decision_tree=decision_tree) for code in curation_codes],
         "unresolved_review_object_count": int(
             considered.get("unresolved_review_object_count") or 0
         ),
@@ -132,8 +138,45 @@ def publish_readiness_view(
         ),
         "technical_ready": technical_ready,
         "technical_blocker_codes": technical_codes,
-        "technical_blockers": [_blocker_view(code, snapshot_id) for code in technical_codes],
+        "technical_blockers": [_blocker_view(code, snapshot_id, decision_tree=decision_tree) for code in technical_codes],
+        "object_readiness": [
+            _object_readiness_view(row, snapshot_id, decision_tree=decision_tree)
+            for row in considered.get("object_readiness") or [] if row.get("blockers")
+        ],
     }
+
+
+def _object_readiness_view(row: dict[str, Any], snapshot_id: str, *, decision_tree: bool) -> dict[str, Any]:
+    priority = ("review_disposition_inconsistent", "review_repair_incomplete",
+                "review_work_incomplete", "source_passage_review_incomplete")
+    code = next((code for code in priority if code in row["blockers"]), row["blockers"][0])
+    reason = _blocker_view(code, snapshot_id, decision_tree=decision_tree)
+    if code == "review_work_incomplete":
+        reason["message"] = ("Een onafhankelijke tweede beoordeling staat nog open."
+            if row.get("review_stage") == "second_review" else "De eerste beoordeling staat nog open.")
+        reason["recovery_href"] += "&object=" + quote(row["object_id"], safe="")
+    elif code == "source_passage_review_incomplete" and row.get("source_closure") == "waiting_on_target":
+        reason["message"] = "Deze bronpassage wacht op een definitief beoordeeld kennisobject."
+    return {**row, "reason": reason}
+
+
+def _object_readiness_list(view: dict[str, Any]) -> str:
+    rows: list[str] = []
+    for row in view.get("object_readiness") or []:
+        reason = row["reason"]
+        recovery = (f' <a class="btn-secondary" href="{_esc(reason["recovery_href"])}">'
+                    f'{_esc(reason["recovery_label"])}</a>') if reason.get("recovery_href") else ""
+        state = row.get("state") or "Bronpassage"
+        text = row.get("text") or "Passage zonder afzonderlijke tekst"
+        rows.append(f'<li data-readiness-object="{_esc(row["object_id"])}" '
+            f'data-ko-state="{_esc(row.get("state") or "")}" data-blocker-code="{_esc(reason["code"])}">'
+            f'<p class="publication-passage-text"><strong>{_esc(text)}</strong></p>'
+            f'<p class="publication-passage-state">{_esc(state)}</p>'
+            f'<div class="publication-next-step"><p>{_esc(reason["message"])}</p>{recovery}</div></li>')
+    if not rows:
+        return ""
+    return ('<section class="section" data-object-readiness><h3>Wat staat nog open per passage?</h3>'
+            '<ul class="stack">' + "".join(rows) + '</ul></section>')
 
 
 def _blocker_list(items: list[dict[str, Any]]) -> str:
@@ -147,7 +190,7 @@ def _blocker_list(items: list[dict[str, Any]]) -> str:
             )
         rows.append(
             f'<li data-blocker-code="{_esc(item["code"])}">'
-            f'{_esc(item["message"])}{recovery}</li>'
+            f'<span>{_esc(item["message"])}</span>{recovery}</li>'
         )
     return f'<ul class="stack">{"".join(rows)}</ul>' if rows else ""
 
@@ -179,6 +222,14 @@ def unchecked_publish_view(*, snapshot_id: str) -> dict[str, Any]:
         "technical_blocker_codes": [],
         "technical_blockers": [],
     }
+
+
+def _render_four_eyes_advice(view: dict[str, Any]) -> str:
+    count = view.get("four_eyes_advice_count", 0)
+    if not count:
+        return ""
+    noun = "passage" if count == 1 else "passages"
+    return f'<p data-four-eyes-advice>Advies vier ogen niet gevolgd: {count} {noun}</p>'
 
 
 def _render_publish_state(view: dict[str, Any]) -> str:
@@ -223,7 +274,7 @@ def _render_publish_state(view: dict[str, Any]) -> str:
         noun = "kennisobject" if count == 1 else "kennisobjecten"
         reviewed = "gereviewd" if count == 1 else "gereviewde"
         return f'''
-          <div class="banner ok" data-publication-state="ready">Klaar voor publicatie: {count} {reviewed} {noun}. Review en technische controles zijn afgerond.</div>
+          <div class="banner ok" data-publication-state="ready">Klaar om te publiceren: {count} {reviewed} {noun}. Review en technische controles zijn afgerond.</div>
           <form method="post" action="/publish" class="stack" data-publish-form>
             <input type="hidden" name="snapshot_id" value="{_esc(view['snapshot_id'])}">
             <label class="check"><input type="checkbox" name="publish_confirmed" value="yes" required>
@@ -267,7 +318,8 @@ def _render_publish_state(view: dict[str, Any]) -> str:
     return (
         '<div class="banner warn" data-publication-state="blocked">'
         "Publicatie is nog geblokkeerd. Rond onderstaande punten af.</div>"
-        f'<div class="sections" data-publication-readiness>{"".join(sections)}</div>'
+        + _object_readiness_list(view)
+        + f'<div class="sections" data-publication-readiness>{"".join(sections)}</div>'
     )
 
 
@@ -325,8 +377,11 @@ def _apply_release_state(console: OperationsConsole, envelope: dict[str, Any], v
 def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str) -> str:
     return f'''
                 <article class="doc-card" data-publish-document="{_esc(envelope['snapshot_id'])}">
-                  {_document_card_heading({**envelope, "status": display_status, "meaningful_status": display_status})}
+                  {_document_card_heading({**envelope, "status": display_status, "meaningful_status": display_status,
+                                           # The state line below already names it and carries the action.
+                                           "status_shown_below": view["overall_state"] == UNCHECKED_STATE})}
                   {_render_publish_state(view)}
+                  {_render_four_eyes_advice(view)}
                   <p><a href="/inzicht/document?document={quote(str(envelope['snapshot_id']), safe='')}">Bekijk diagnose in Inzicht</a></p>
                 </article>
                 '''
@@ -345,6 +400,76 @@ def _compact_card(console: OperationsConsole, envelope: dict[str, Any]) -> str:
     return _card(envelope, view, _RELEASE_DISPLAY[view["overall_state"]])
 
 
+def dashboard_publication_actions(console, account, documents):
+    """Offer the existing publisher action only for a currently ready open revision."""
+    if "publisher" not in account["roles"]:
+        return [], False
+    candidates = [row for row in documents if row["publication_eligibility"] != PRE_REVIEW_BLOCKED]
+    summaries = console.publication_summaries([row["snapshot_id"] for row in candidates])
+    actions = []
+    incomplete = False
+    for row in candidates:
+        snapshot_id = row["snapshot_id"]
+        if summaries[snapshot_id].get("release_id"):
+            continue
+        try:
+            readiness = console.consider_publish(actor_id=account["account_id"], snapshot_id=snapshot_id)
+        except (ConsoleError, WorkflowDocumentStoreError) as exc:
+            note_handled_error(getattr(exc, "code", None) or str(exc))
+            incomplete = True
+            continue
+        if READINESS_AUTHORITY_UNAVAILABLE in readiness.get("blockers", ()):
+            incomplete = True
+        if readiness.get("publication_ready") is True:
+            actions.append({
+                "title": row["title"], "version": row["version"],
+                "href": "/publish?" + urlencode({"document": snapshot_id}),
+                "label": "Publicatie afronden",
+            })
+    return actions, incomplete
+
+
+def active_publications_page(console, account):
+    """Read-only catalog over the same active registry metadata as Mijn werk."""
+    headers = {"Cache-Control": "no-store"}
+    status = 200
+    try:
+        catalog = console.canonical_publication_store.active_publication_catalog()
+    except CanonicalPublicationStoreError as exc:
+        note_handled_error(str(exc))
+        content = '<p class="banner warn" role="status">Actieve publicaties zijn tijdelijk niet beschikbaar.</p>'
+        status = 503
+    else:
+        try:
+            documents = {row["snapshot_id"]: row for row in console.list_document_cards()} if catalog else {}
+        except ConsoleError as exc:
+            note_handled_error(exc.code)
+            documents = {}
+        rows = []
+        for release in catalog:
+            snapshot_id = release["snapshot_id"]
+            document = documents.get(snapshot_id)
+            title = document["title"] if document else "Publicatie " + release["release_version"]
+            source = f'<p class="muted">Bronversie {_esc(document["version"])}</p>' if document else ""
+            link = ""
+            if document and "publisher" in account["roles"]:
+                href = "/publish?" + urlencode({"document": snapshot_id})
+                link = f'<p><a href="{_esc(href)}">Bekijk publicatie</a></p>'
+            rows.append(
+                '<article class="doc-card">'
+                f'<h2>{_esc(title)}</h2>{source}'
+                f'<p>Actieve kennisobjecten <strong>{release["object_count"]}</strong></p>'
+                f'<p class="muted">Gepubliceerd op {_esc(release["published_at"][:10])}</p>'
+                f'{link}</article>'
+            )
+        content = '<div class="doc-list">' + "".join(rows) + '</div>' if rows else '<p>Er zijn geen actieve publicaties.</p>'
+    return HTMLResponse(_page(
+        _nav(account) + '<section class="room"><h1>Actieve publicaties</h1>'
+        '<p><a href="/">Terug naar Mijn werk</a></p>' + content + '</section>',
+        title="Actieve publicaties — Metis",
+    ), status_code=status, headers=headers)
+
+
 def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> None:
     """Present readiness and explicit withdrawal; keep publication POST unchanged."""
     if getattr(app.state, "publish_readiness_ui_v1", False):
@@ -356,8 +481,13 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
 
     @app.get("/publish", response_class=HTMLResponse)
     def publish_get(request: Request, document: str = "") -> str:
+        with diagnostic_phase("publish_document" if document else "publish_overview"):
+            return publish_page(request, document)
+
+    def publish_page(request: Request, document: str) -> str:
         account = _publisher_account(console, request)
         rows: list[str] = []
+        other_rows: list[str] = []
         documents = console.list_document_cards()
         # One canonical metadata read for the complete overview. Failure remains
         # visible as unknown on each card, never a fictional readiness result.
@@ -367,13 +497,14 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
             pass  # _apply_release_state renders the existing explicit unknown state
         for envelope in documents:
             if str(envelope["snapshot_id"]) != document:
-                rows.append(_compact_card(console, envelope))
+                other_rows.append(_compact_card(console, envelope))
                 continue
             try:
-                considered = console.consider_publish(
-                    actor_id=account["account_id"],
-                    snapshot_id=envelope["snapshot_id"],
-                )
+                with diagnostic_phase("publish_check"):
+                    considered = console.consider_publish(
+                        actor_id=account["account_id"],
+                        snapshot_id=envelope["snapshot_id"],
+                    )
             except ConsoleError as exc:
                 considered = {
                     "state": envelope.get("state"),
@@ -390,27 +521,38 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
                 snapshot_id=str(envelope["snapshot_id"]),
                 envelope_state=str(envelope.get("state") or ""),
                 considered=considered,
+                decision_tree=envelope["class"] == "beslisboom",
             )
             _apply_release_state(console, envelope, view)
-            display_status = _RELEASE_DISPLAY.get(view["overall_state"]) or derive_document_status(
-                envelope_state="captured_not_published",
-                readiness=considered,
-            )
+            display_status = _RELEASE_DISPLAY.get(view["overall_state"]) or derive_lifecycle_status(
+                release_status="none", serving_status="inactive", readiness=considered,
+            )["presentation_status"]
             rows.append(_card(envelope, view, display_status))
 
-        success = ""
-        if request.query_params.get("published") == "yes":
-            success = (
-                '<div class="banner ok">Publicatie voltooid.</div>'
+        notice = ""
+        if document and not rows:
+            notice = (
+                '<div class="banner warn" role="status">Dit document is niet beschikbaar.'
+                '<div><a href="/publish">Terug naar Publicatieoverzicht</a></div></div>'
             )
+        elif request.query_params.get("published") == "yes":
+            notice = '<div class="banner ok">Publicatie voltooid.</div>'
+
+        if rows and other_rows:
+            rows.append('<details class="publication-other-documents"><summary>Andere documenten ('
+                        + str(len(other_rows)) + ')</summary><div class="doc-list">'
+                        + ''.join(other_rows) + '</div></details>')
+        else:
+            rows.extend(other_rows)
+
         return _page(
             f'''
             {_nav(account, "publish")}
-            <section class="room">
+            <section class="room publication-room">
               <h1>Publiceren</h1>
               {_task_links("publish")}
-              {success}
-              <div class="doc-list">{"".join(rows) or '<p class="muted">Nog geen documenten.</p>'}</div>
+              {notice}
+              <div class="doc-list">{"".join(rows) or '<p class="muted">Nog geen documenten. Een ingeleverd document verschijnt hier; publiceren kan zodra de review is afgerond.</p>'}</div>
             </section>
             '''
         )
@@ -429,10 +571,11 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
                 raise ConsoleError("withdrawal_confirmation_required")
             if not isinstance(console, DurablePublicationConsole):
                 raise ConsoleError("durable_publication_store_required")
-            result = console.withdraw_document(
-                actor_id=account["account_id"], snapshot_id=snapshot_id,
-                expected_release_id=expected_release_id, reason=reason,
-            )
+            with diagnostic_phase("publish_withdraw"):
+                result = console.withdraw_document(
+                    actor_id=account["account_id"], snapshot_id=snapshot_id,
+                    expected_release_id=expected_release_id, reason=reason,
+                )
         except ConsoleError as exc:
             messages = {
                 "withdrawal_confirmation_required": "Bevestig expliciet welke publicatie je wilt intrekken.",

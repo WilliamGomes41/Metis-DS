@@ -58,7 +58,7 @@ def test_task_help_and_management_are_separate_readonly_destinations(tmp_path, *
     before = deepcopy(console.snapshot_objects(sid)), deepcopy(console._envelope(sid))
     client = client_for(console, production_app=production_app)
     assert client.get('/help/review').status_code == 401
-    assert client.get('/settings/technical/processing', params={'document': sid}).status_code == 401
+    assert client.get('/inzicht/document', params={'document': sid}).status_code == 401
     login(client, 'researcher.anne')
     for path in ['/ingest', '/review', '/tree']:
         response = client.get(path)
@@ -73,13 +73,13 @@ def test_task_help_and_management_are_separate_readonly_destinations(tmp_path, *
     help_page = client.get('/help/review')
     assert help_page.status_code == 200
     assert 'Een definitie legt een begrip uit' in help_page.text
-    management = client.get('/settings/technical')
+    management = client.get('/settings/llm')
     assert management.status_code == 200
     assert 'Actieve verwerkingsmodus' in management.text
     assert '/settings/technical/processing?document=' not in management.text
     documents = client.get('/inzicht/api/documents').json()['documents']
     assert sid in [row['snapshot_id'] for row in documents]
-    diagnostics = client.get('/settings/technical', params={'document': sid})
+    diagnostics = client.get('/inzicht/document', params={'document': sid})
     assert diagnostics.status_code == 200
     assert diagnostics.url.path == '/inzicht/document'
     assert 'Passages en brondekking' in diagnostics.text
@@ -87,8 +87,8 @@ def test_task_help_and_management_are_separate_readonly_destinations(tmp_path, *
     assert (console.snapshot_objects(sid), console._envelope(sid)) == before
     stranger = console.create_account(username='stranger', password=TEST_PASSWORD, roles=('reviewer',))
     login(client, stranger['username'])
-    assert client.get('/settings/technical/processing', params={'document': sid}).status_code == 400
-    assert client.get('/settings/technical', params={'document': sid}).status_code == 400
+    assert client.get('/inzicht/document', params={'document': sid}).status_code == 400
+    assert client.get('/settings/technical', params={'document': sid}, follow_redirects=False).status_code == 404
 
 
 def test_review_exposes_source_and_explicit_choices_without_embedded_manual(tmp_path, *, production_app, production_console):
@@ -103,20 +103,22 @@ def test_review_exposes_source_and_explicit_choices_without_embedded_manual(tmp_
     page = client.get('/review', params={'document': sid, 'object': obj['object_id']})
     assert page.status_code == 200
     surface = Surface(page.text)
-    assert 'review-decision-layout' in page.text
-    assert 'review-source-column' in page.text and 'review-choices-column' in page.text
-    assert 'Bronpassage en context' in page.text
+    assert 'ko-review-layout' in page.text
+    assert 'ko-document-context' in page.text and 'ko-object-panel' in page.text
+    assert 'Bronpassage en omliggende tekst' in page.text
     assert 'Een definitie legt een begrip uit' not in page.text
     assert 'why-selected' not in page.text
-    radios = [a for tag, a in surface.tags if tag == 'input' and a.get('name') in {'documentpositie_action', 'type_action'}]
-    assert len(radios) == 2
-    assert all(a["value"] == "dit_klopt" for a in radios)
+    radios = [a for tag, a in surface.tags if tag == 'input' and a.get('name') in {'applicable', 'complete', 'placed_correctly'}]
+    assert len(radios) == 6
+    assert {a["value"] for a in radios} == {"yes", "adjust"}
     assert not any(tag == "select" and a.get("name") in {"confirmed_object_type", "parent_choice"}
                    for tag, a in surface.tags)
     assert not any(a.get("name") == "proposed_correction" for _, a in surface.tags)
-    assert any(a.get("href", "").startswith("/source-selection?") for _, a in surface.tags)
+    assert any(a.get("href", "").startswith(f"/review?document={sid}") for _, a in surface.tags)
+    assert not any(a.get("href", "").startswith("/source-selection?") for _, a in surface.tags)
+    assert not any("task=repair" in a.get("href", "") for _, a in surface.tags)
     assert all('checked' not in a for a in radios)
-    assert len([a for tag, a in surface.tags if tag == 'button' and 'data-submit-review' in a]) == 1
+    assert len([a for tag, a in surface.tags if tag == 'button' and a.get('value') == 'approve']) == 1
     assert '<summary>Broncontext' not in page.text
 
 
@@ -128,16 +130,15 @@ def test_blocked_processing_opens_explicit_source_selection_from_management(tmp_
     monkeypatch.setattr(console, 'processing_status', lambda document, actor_id=None: {
         'retry_allowed': True, 'error_code': 'pre_review_llm_provider_unavailable',
         'reason_code': 'pre_review_llm_provider_unavailable', 'retry_not_before': None})
-    page = client.get('/settings/technical/processing', params={'document': sid})
+    page = client.get('/inzicht/document', params={'document': sid})
     assert page.status_code == 200
-    assert f'href="/source-selection?document={sid}"' in page.text
+    assert "Naar Vorming voor Starten of Hervatten" not in page.text
     assert 'action="/tree/reprocess"' not in page.text
     assert 'pre_review_llm_provider_unavailable' in page.text
     commands = []
     monkeypatch.setattr(console, 'retry_pre_review', lambda **kw: commands.append(kw))
     response = client.post('/tree/reprocess', data={'snapshot_id': sid, 'command_id': 'reviewable-retry'}, follow_redirects=False)
-    assert response.status_code == 303
-    assert response.headers['location'] == f'/source-selection?document={sid}'
+    assert response.status_code == 404
     assert commands == []
 
 
@@ -159,20 +160,18 @@ def test_publish_keeps_review_recovery_and_hides_technical_diagnosis(tmp_path, m
 
 
 @pytest.mark.parametrize('username', ['researcher.anne', 'reviewer.bert'])
-def test_mijn_werk_keeps_shared_layout_with_neutral_navigation(tmp_path, username, *, production_app, production_console):
+def test_start_opens_my_work_and_preserves_shared_styles(tmp_path, username, *, production_app, production_console):
     console, _, _, _ = _console_with_document(tmp_path, production_console=production_console)
     client = client_for(console, production_app=production_app)
     login(client, username)
     response = client.get('/')
     assert response.status_code == 200
-    # #546 intentionally removes live badges; the five workflow destinations remain.
-    html = response.text
-    assert 'Review openen' in html
-    assert 'Geen open taken' not in html
-    assert sum(tag == 'a' and 'home-tile' in attrs.get('class', '').split() for tag, attrs in Surface(html).tags) == 5
+    assert response.url.path == '/'
+    assert 'Mijn werk' in response.text
+    assert 'home-tile' not in response.text
     css = (Path(__file__).parents[1] / 'assets/brand/console.css').read_text()
-    # #861 removes only obsolete review selectors; shared home rules were compared unchanged.
     original = css.split('\n/* Task-only execution/evidence layout;')[0]
-    assert hashlib.sha256(original.replace("repeat(5, minmax(0, 1fr))", "repeat(4, minmax(0, 1fr))").encode()).hexdigest() == '764e336627161f4d279c8af575c1018c817478388f324c6e28ce89dbe5c24f99'
-    # Added selectors must not touch the shared home layout.
+    # The shared controls retain their baseline after retiring the tile styles.
+    assert hashlib.sha256(original.encode()).hexdigest() == "60eb437d8d8c27f04b4a7726f80adb06b7ded5af9d4138dcb4cb3868974cf4a1"
+    # Later task styles must not reintroduce the tile layout.
     assert '.home-tiles' not in css[len(original):]

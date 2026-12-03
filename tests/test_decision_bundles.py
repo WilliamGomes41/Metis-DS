@@ -4,13 +4,15 @@
 # release-control-evidence: toegang
 # release-control-evidence: scope/belofte
 """
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 import fitz
 import pytest
 
 from src.vorming.decision_graph_v1 import graph_issues, verify_source_evidence
 from src.operations_console_v1 import ConsoleError
-from tests.test_decision_graph_chain import _console, _accounts, _ingest_boom, policy, command
+from tests.test_decision_graph_chain import _console, _accounts, _ingest_boom, policy, command, complete_graph
 
 
 @pytest.mark.parametrize("backend", ["local", "postgres"])
@@ -26,37 +28,46 @@ def test_pdf_bundle_needs_each_member_review_and_preserves_source(tmp_path, back
     else:
         console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
+
+    def bundle(fragments, tree):
+        # The reviewer marks the plan as one outcome bundle with its two bullets as members.
+        from tests.decision_tree_test_support import annotation_entries
+        entries = annotation_entries(fragments, tree)
+        entries["connections"] = []
+        container, *bullets = entries["units"]
+        container.update(role="outcome", entry=True)
+        for unit in bullets:
+            unit.update(role="context", entry=False)
+        entries["result_bundles"] = [{"ref": "b1", "container": container["ref"],
+                                      "members": [unit["ref"] for unit in bullets]}]
+        return entries
+    console._test_annotation_entries = bundle
     sid = _ingest_boom(console, accounts, data=data, filename="bundle.pdf", content_type="application/pdf",
         named_reviewers=[], review_policy=policy(accounts))["snapshot_id"]
-    env = console._envelope(sid)
+    env = console._tree_envelope(sid, envelope=console._envelope(sid))
     objects = [o for o in console.snapshot_objects(sid) if o["object_type"] != "document"]
     assert len(objects) == 3
     container = next(o for o in objects if o["metadata"]["result_bundle"]["role"] == "container")
     members = [o for o in objects if o["metadata"]["result_bundle"]["role"] == "member"]
     assert {o["content"]["clean_text"] for o in members} == {"- Neem contact op.", "- Maak een afspraak."}
-    graph = deepcopy(env["decision_graph"])
-    for node in graph["nodes"]:
-        node["mode"] = "terminal" if node["object_id"] == container["object_id"] else "context"
-    graph.update(entrypoints=[container["object_id"]], edges=[], unresolved=[])
+    graph = complete_graph(console, sid)
+    assert {node["object_id"]: node["mode"] for node in graph["nodes"]} == {
+        container["object_id"]: "terminal", **{o["object_id"]: "context" for o in members}}
     console.update_decision_graph(**command(console, accounts, sid, "bundle-graph", graph=graph))
     for obj in [container, members[0]]:
         console.review_object(actor_id=accounts["researcher"]["account_id"], snapshot_id=sid,
             object_id=obj["object_id"], decision="approve", confirmed_object_type="path" if obj == container else "outcome",
-            recommendation_strength=None if obj == container else "doen")
+            recommendation_strength=None if obj == container else "doen", assessment=affirmative_assessment(), evidence_not_applicable=True)
     def refresh_graph():
-        updated = deepcopy(console._envelope(sid)["decision_graph"])
-        versions = {o["object_id"]: o["object_version"] for o in console.snapshot_objects(sid)}
-        for node in updated["nodes"]:
-            node["object_version"] = versions[node["object_id"]]
-        return updated
+        return complete_graph(console, sid)
     console.update_decision_graph(**command(console, accounts, sid, "bundle-endpoints", graph=refresh_graph()))
     with pytest.raises(ConsoleError, match="decision_graph_passage_review_required"):
         console.confirm_decision_graph(**command(console, accounts, sid, "missing-member"))
     console.review_object(actor_id=accounts["researcher"]["account_id"], snapshot_id=sid,
-        object_id=members[1]["object_id"], decision="approve", confirmed_object_type="outcome", recommendation_strength="doen")
+        object_id=members[1]["object_id"], decision="approve", confirmed_object_type="outcome", recommendation_strength="doen", assessment=affirmative_assessment(), evidence_not_applicable=True)
     console.update_decision_graph(**command(console, accounts, sid, "bundle-final", graph=refresh_graph()))
     console.confirm_decision_graph(**command(console, accounts, sid, "bundle-confirm"))
-    env = console._envelope(sid)
+    env = console._tree_envelope(sid, envelope=console._envelope(sid))
     verify_source_evidence(console, env)
     assert graph_issues(env["decision_graph"], console.snapshot_objects(sid), env["decision_graph_evidence"]) == []
     detached = deepcopy(env["decision_graph"])

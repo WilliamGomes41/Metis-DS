@@ -12,8 +12,7 @@ OPENVRAAG-B10-1: four-eyes + ``uploader_sole`` wordt geweigerd.
 Deze module schrijft NOOIT. ``effective_configuration`` projecteert:
 1. een opgeslagen ``review_configuration`` (gevalideerd; ongeldig → keuze nodig);
 2. anders een eenmalige mapping van een bestaand ``review_policy`` (H2-1);
-3. anders de legacy-default (H2-7 a): ``one_other`` zonder four-eyes, gelijk aan
-   het gedrag op main; hoog-risico-objecten eisen four-eyes los hiervan.
+3. anders de legacy-default (H2-7 a): ``one_other`` zonder four-eyes.
 Vanaf slice 2b-3 leest de publicatiepoort alleen een ``chosen`` configuratie via
 ``configured_approval``; legacy_default en migrated_policy houden het huidige gedrag.
 
@@ -21,8 +20,7 @@ Vanaf slice 2b-3 leest de publicatiepoort alleen een ``chosen`` configuratie via
 van hoeveel goedkeuringen verplicht zijn. Opties: ``uploader_sole``, ``one_other``,
 ``uploader_and_other`` en ``two_others``. Bij twee aangewezen personen kiest de
 uploader expliciet ``four_eyes_required``: uit betekent één geldige goedkeuring
-van een van beiden, aan betekent beiden. Inhoudsgebonden vier ogen kan die eis
-alleen verhogen. v1-configuraties houden hun oorspronkelijke betekenis.
+van een van beiden, aan betekent beiden. Het inhoudsadvies verandert de keuze niet. v1-configuraties houden hun oorspronkelijke betekenis.
 """
 from __future__ import annotations
 
@@ -169,22 +167,34 @@ def eligible_reviewers(configuration: dict[str, Any], *, uploader_id: str) -> se
     return reviewers
 
 
-def required_approvals(configuration: dict[str, Any], *, content_four_eyes: bool) -> int:
-    """v2: verplichte goedkeuringen uit de expliciete keuze; inhoud kan alleen verhogen."""
-    return 2 if configuration["four_eyes_required"] or content_four_eyes else 1
+def required_approvals(configuration: dict[str, Any]) -> int:
+    """v2: verplichte goedkeuringen uit de expliciete keuze."""
+    return 2 if configuration["four_eyes_required"] else 1
 
 
 def policy_for_configuration(configuration: dict[str, Any], *, uploader_id: str) -> dict[str, Any] | None:
-    """v2: de policy die exact dezelfde plicht uitdrukt, of None als geen policy dat kan.
+    """De policy die exact dezelfde plicht uitdrukt als ``configured_approval``, of None als geen policy dat kan.
 
     Een policy vereist iedere verplichte reviewer. Daarom past ze alleen wanneer alle
     aangewezen personen ook verplicht zijn; twee aangewezen personen zonder vier ogen
     kan een policy niet uitdrukken.
+
+    #1072 (besluit William 2026-11-14, optie A): onder v1 vraagt de publicatiepoort bij
+    ``two_others`` altijd beide benoemde reviewers (B10), en bij ``one_other`` met vier ogen
+    de reviewer en de uploader. Die plicht wordt een policy, zodat de reviewplicht de tweede
+    persoon ook vraagt. Een v1-keuze met één goedkeuring blijft zonder policy, zoals voorheen.
     """
     from src.review.review_policy_v1 import CONTRACT as POLICY_CONTRACT
     option, reviewers = configuration["option"], list(configuration["reviewers"])
     if configuration["contract"] != CONTRACT_V2:
-        return None
+        if option == "two_others":
+            primary, required = reviewers[0], reviewers[1:]
+        elif option == "one_other" and configuration["four_eyes_required"]:
+            primary, required = reviewers[0], [uploader_id]
+        else:
+            return None
+        return {"contract": POLICY_CONTRACT, "revision": 1, "primary": primary,
+                "assignments": [{"reviewer_id": r, "participation": "required"} for r in required]}
     if option == "uploader_sole":
         primary, required = uploader_id, []
     elif option == "one_other":
@@ -210,14 +220,13 @@ def configured_approval(configuration: dict[str, Any], approver_ids: set[str], *
     if configuration["contract"] == CONTRACT_V2:
         approved = eligible_reviewers(configuration, uploader_id=uploader_id) & approver_ids
         four_ok = len(approved) >= 2 and bool(approved - {uploader_id})
-        met = len(approved) >= required_approvals(configuration, content_four_eyes=False)
+        met = len(approved) >= required_approvals(configuration)
         if configuration["option"] == "uploader_sole":
             return met, False
         return met, four_ok
     reviewers = set(configuration["reviewers"])
     option = configuration["option"]
     if option == "uploader_sole":
-        # OPENVRAAG-2b3-1: vier ogen (hoog-risico) onder uploader_sole blijft fail-closed.
         return uploader_id in approver_ids, False
     if option == "one_other":
         met = len(reviewers) == 1 and reviewers <= approver_ids

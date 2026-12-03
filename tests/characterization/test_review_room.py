@@ -21,8 +21,7 @@ from tests.semantic_fixture_support import install_fixture_history
 
 from .support import ACTOR, OTHER, REVIEWER, command, console_at, select_literal
 
-CASES = ["empty", "documents", "unknown_document", "index", "proportionate_index", "history_index", "history_no_reader",
-         "history_detail", "batch", "batch_selected", "provided_snapshot", "unknown_object", "heading",
+CASES = ["empty", "documents", "unknown_document", "index", "proportionate_index", "batch", "batch_selected", "provided_snapshot", "unknown_object", "heading",
          "content", "outsider", "non_reviewer", "published", "context_source", "context_saved",
          "source_conflict", "source_conflict_empty_draft", "partial_one", "partial_many",
          "second_actionable", "second_same_reviewer", "explicit_second_without_duty", "legacy_bindings"]
@@ -37,7 +36,12 @@ def test_review_room_golden(case, tmp_path, monkeypatch, golden, production_cons
     args = {}
     if case != "empty":
         select_literal(console, "recommendation" if case.startswith("second_") else "definition")
-        sid = console.ingest(**command())["snapshot_id"]
+        intake = command()
+        if case in {"second_actionable", "second_same_reviewer"}:
+            intake.update(named_reviewers=[], review_choice={"contract": "review-configuration-v2",
+                "option": "two_others", "reviewers": [REVIEWER, OTHER], "readers": [],
+                "four_eyes_required": True})
+        sid = console.ingest(**intake)["snapshot_id"]
         rows = console.snapshot_objects(sid)
         heading = next(r for r in rows if r["object_type"] == "heading")
         content = next(r for r in rows if r["object_type"] not in {"document", "heading"})
@@ -46,14 +50,6 @@ def test_review_room_golden(case, tmp_path, monkeypatch, golden, production_cons
             args.pop("document")
         if case == "unknown_document":
             args["document"] = "missing-document"
-        if case.startswith("history"):
-            args["task"] = "history"
-            if case == "history_detail":
-                args["object"] = content["object_id"]
-            if case == "history_no_reader":
-                monkeypatch.setattr(console, "audit_review_signals", None, raising=False)
-            else:
-                monkeypatch.setattr(console, "audit_review_signals", lambda: [], raising=False)
         if case.startswith("batch"):
             args["task"] = "batch"
             if case == "batch_selected":

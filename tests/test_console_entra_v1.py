@@ -78,8 +78,8 @@ def app_client(monkeypatch, state, bindings=None, *, production_app):
     return client, provider
 
 
-def begin(client, store):
-    assert client.get('/auth/microsoft', follow_redirects=False).status_code == 303
+def begin(client, store, *, destination='/'):
+    assert client.get('/auth/microsoft', params={'next': destination}, follow_redirects=False).status_code == 303
     with store._connect() as con:
         from src.workflows.workflow_identity_postgres_v1 import _token_hash
         row = con.execute('SELECT payload FROM workflow.entra_flows WHERE browser_hash=%s', (_token_hash(client.cookies[FLOW_COOKIE]),)).fetchone()
@@ -103,11 +103,14 @@ def test_callback_lands_on_home_without_review_or_inventory_reads(recovery_postg
 
     monkeypatch.setattr(state, 'waiting_task_counts', forbidden)
     monkeypatch.setattr(state, 'list_envelopes', forbidden)
-    home = client.get(response.headers['location'])
+    home = client.get(response.headers['location'], follow_redirects=False)
     assert home.status_code == 200
     assert 'Mijn werk' in home.text
-    assert 'Review openen' in home.text
     assert client.get('/session/status').status_code == 200
+    nonce = begin(client, state.workflow_identity_store, destination='/tree?q=richtlijn')
+    targeted = client.get('/auth/microsoft/callback', params={'state': nonce, 'code': 'test-code'}, follow_redirects=False)
+    assert targeted.status_code == 303
+    assert targeted.headers['location'] == '/tree?q=richtlijn'
 
 
 @pytest.mark.parametrize('patch', [
@@ -183,9 +186,14 @@ def test_entra_session_slides_for_thirty_minutes_warns_and_keeps_eight_hour_cap(
     before = status.json()
     assert 0 < before['idle_remaining_seconds'] <= 61
     assert 7 * 60 * 60 < before['absolute_remaining_seconds'] < 8 * 60 * 60
+    progress = client.get('/source-selection/progress', params={'snapshot': 'no-visible-document'})
+    assert progress.status_code == 200 and progress.json() == {'rows': []}
+    assert client.get('/annotations/source-status', params={'document':'no-visible-document'}).status_code == 403
+    assert client.get('/mijn-werk/status').json()['documents'] == 0
+    assert client.get('/session/status').json()['idle_remaining_seconds'] <= 61
 
     # A real protected navigation renews idle time and the page carries the warning UI.
-    page = client.get('/accounts', follow_redirects=False)
+    page = client.get('/', follow_redirects=False)
     assert page.status_code == 200
     assert 'data-session-warning' in page.text
     assert 'data-session-renew' in page.text
@@ -214,6 +222,10 @@ def test_entra_session_slides_for_thirty_minutes_warns_and_keeps_eight_hour_cap(
             (account_id,),
         )
     assert client.get('/accounts', follow_redirects=False).status_code == 303
+    assert client.get('/mijn-werk/status', follow_redirects=False).status_code == 401
+    assert client.get('/annotations/source-status', params={'document':'no-visible-document'}, follow_redirects=False).status_code == 401
+    assert client.get('/source-selection/progress',
+                      params={'snapshot': 'no-visible-document'}, follow_redirects=False).status_code == 401
 
 
 def test_callback_browser_state_replay_denied_and_no_header_trust(recovery_postgres, tmp_path, monkeypatch, *, production_app, production_console):

@@ -4,7 +4,7 @@ from tests.review_authority_fixture_support import materialised_row, source_frag
 # release-control-evidence: toegang
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
-from src.operations_console_app import _render_review_index, _render_review_room
+from src.operations_console_app import _render_review_index
 
 
 def _obj(object_id: str, proposed: str, *, status: str = "needs_review", section: str = "Inhoud") -> dict:
@@ -37,7 +37,7 @@ def test_default_review_index_is_one_content_task_without_category_choices():
     assert 'review-task-grid' not in html
     assert "Passage r1." in html
     assert "Passage h1." not in html
-    assert 'task=inventory' in html and 'task=history' in html
+    assert 'task=inventory' in html and 'task=history' not in html
     assert 'task=repair' not in html
 
 
@@ -48,14 +48,13 @@ def test_each_task_view_only_contains_its_own_work():
         _obj("d1", "definition"),
     ]
 
-    individual = _render_review_index("snap-1", objects, "richtlijn", task="individual", fragments=source_fragments(), bindings=approved_bindings(objects))
-    headings = _render_review_index("snap-1", objects, "richtlijn", task="headings", fragments=source_fragments(), bindings=approved_bindings(objects))
+    individual = _render_review_index("snap-1", objects, "richtlijn", task="contextual", fragments=source_fragments(), bindings=approved_bindings(objects))
+    headings = _render_review_index("snap-1", objects, "richtlijn", task="structure", fragments=source_fragments(), bindings=approved_bindings(objects))
 
     assert "Passage r1." in individual
     assert "Passage d1." not in individual
     assert "Passage h1." not in individual
-    assert "Passage h1." in headings
-    assert "Passage r1." not in headings
+    assert headings == ""
     assert "← Terug naar werkvoorraad" in individual
 
 
@@ -155,161 +154,7 @@ def test_review_dashboard_projects_distinct_final_dispositions_and_revision_work
     assert 'Kennisvoorstellen beoordelen' in dashboard
     assert 'Passage pending.' in dashboard and 'Passage revised.' in dashboard
     assert 'bronpassages afgehandeld' not in dashboard
-    assert 'task=history' in dashboard
-
-    decisions = _render_review_index(
-        "snap-1",
-        objects,
-        "richtlijn",
-        task="decisions",
-        audit_signals=[
-            {
-                "event_type": "review_audit_evidence",
-                "object_id": "rejected",
-                "actor": "reviewer.bert",
-                "occurred_at": "2026-09-18T10:00:00+00:00",
-                "details": {
-                    "snapshot_id": "snap-1",
-                    "decision": "reject",
-                    "comment": "Dit is geen zelfstandig kennisobject.",
-                },
-            },
-            {
-                "event_type": "review_audit_evidence",
-                "object_id": "revised",
-                "actor": "reviewer.bert",
-                "occurred_at": "2026-09-18T10:05:00+00:00",
-                "details": {
-                    "snapshot_id": "snap-1",
-                    "decision": "repair",
-                    "comment": "Gebruik de volledige bronzin.",
-                },
-            },
-        ], fragments=source_fragments(), bindings=approved_bindings(objects))
-
-    assert "Besluiten en historie" in decisions
-    assert "Goedgekeurd" in decisions
-    assert "Afgewezen" in decisions
-    assert "Context" in decisions
-    assert "Alleen onderbouwing" in decisions
-    assert "Niet opgenomen" in decisions
-    assert "Herzien na correctie" in decisions
-    assert "Dit is geen zelfstandig kennisobject." in decisions
-    assert "Gebruik de volledige bronzin." in decisions
-    assert "vorige versie 1.0" in decisions
-    assert "versie 1.0.1" in decisions
-    assert "Passage pending." not in decisions
-    assert "data-review-form" not in decisions
-    assert "Bekijk historie" in decisions
-    assert "task=history" in decisions
-
-
-class _HistoryConsole:
-    def __init__(self, rows: list[dict], signals: list[dict]) -> None:
-        self.rows = rows
-        self.signals = signals
-        self.object_reads: list[tuple[str, bool]] = []
-
-    def list_document_cards(self) -> list[dict]:
-        return [
-            {
-                "snapshot_id": "snap-1",
-                "title": "Richtlijn",
-                "version": "1.0",
-                "family": "test",
-                "class": "richtlijn",
-                "state": "captured",
-            }
-        ]
-
-    def snapshot_objects_and_revision(
-        self,
-        snapshot_id: str,
-        include_blocked: bool = False,
-    ) -> tuple[list[dict], str]:
-        self.object_reads.append((snapshot_id, include_blocked))
-        return self.rows, "revision-1"
-
-    def audit_review_signals(self) -> list[dict]:
-        return self.signals
-
-    def processing_status(self, snapshot_id: str) -> dict:
-        # This isolated history fixture has no open formation work.
-        return {"formation_incomplete": False}
-
-
-def test_object_history_reuses_one_document_read_and_shows_stored_version_diff() -> None:
-    previous = _with_register(
-        _obj("revised", "recommendation", status="revise"),
-        "selected_as_candidate",
-    )
-    previous["object_version"] = "1.0"
-    previous["object_type"] = "recommendation"
-    previous["governance"].update(
-        {
-            "validated_by": "reviewer.bert",
-            "validation_date": "2026-09-18T10:00:00+00:00",
-        }
-    )
-    current = _with_register(
-        _obj("revised", "recommendation", status="needs_review"),
-        "selected_as_candidate",
-    )
-    current["object_version"] = "1.0.1"
-    current["content"] = {"clean_text": "Passage revised met volledige bronzin."}
-    current["provenance"] = {
-        "previous_object_version": "1.0",
-        "revision_reason": "Gebruik de volledige bronzin.",
-    }
-    signals = [
-        {
-            "event_type": "review_audit_evidence",
-            "object_id": "revised",
-            "object_version": "1.0.1",
-            "actor": "reviewer.bert",
-            "occurred_at": "2026-09-18T10:05:00+00:00",
-            "details": {
-                "snapshot_id": "snap-1",
-                "decision": "repair",
-                "comment": "Gebruik de volledige bronzin.",
-            },
-        },
-        {
-            "event_type": "review_audit_evidence",
-            "object_id": "revised",
-            "object_version": "1.0",
-            "actor": "reviewer.bert",
-            "occurred_at": "2026-09-18T10:00:00+00:00",
-            "details": {
-                "snapshot_id": "snap-1",
-                "decision": "revise",
-                "comment": "Passage mist context.",
-            },
-        },
-    ]
-    console = _HistoryConsole([previous, current], signals)
-
-    html = _render_review_room(
-        console,  # type: ignore[arg-type]
-        {"display_name": "Bert", "roles": ["reviewer"]},
-        "snap-1",
-        "revised",
-        task="decisions",
-    )
-
-    assert console.object_reads == [("snap-1", True)]
-    assert "Objecthistorie" in html
-    assert "Verschil met vorige versie" in html
-    assert "Passage revised." in html
-    assert "Passage revised met volledige bronzin." in html
-    assert "Correctie gevraagd" in html
-    assert "Te beoordelen" in html
-    assert "Gebruik de volledige bronzin." in html
-    assert "Passage mist context." in html
-    assert "Versie 1.0" in html
-    assert "Versie 1.0.1" in html
-    assert "huidige versie" in html
-    assert '<form class="review-decision-form"' not in html
+    assert 'task=history' not in dashboard
 
 
 def test_dashboard_accounts_for_every_passage_without_hiding_followup_work():
@@ -337,6 +182,15 @@ def test_dashboard_accounts_for_every_passage_without_hiding_followup_work():
     assert 'Kennisvoorstellen beoordelen' in dashboard
     assert inventory.count('data-passage-id=') == 25
     assert followup.count('data-passage-id=') == 25
+    basis = re.search(r'worklist=([0-9a-f]{64})&amp;task=disposition', inventory)[1]
+    pinned = _render_review_index('snap-430', rows, 'richtlijn', task='disposition', expected_source_list=basis,
+                                  fragments=fragments, bindings=approved_bindings(rows))
+    assert 'Onbeslist (338)' in pinned and 'worklist=' + basis in pinned
+    remaining = [r for r in rows if r['object_id'] != 'u0']
+    changed = _render_review_index('snap-430', remaining, 'richtlijn', task='disposition', expected_source_list=basis,
+                                   fragments=fragments, bindings=approved_bindings(remaining))
+    assert 'sinds de getoonde telling gewijzigd' in changed and 'data-passage-id=' not in changed
+
     for task, expected in (('inventory', {row['object_id'] for row in rows}),
                            ('disposition', {f'u{i}' for i in range(338)})):
         seen = set()
@@ -360,3 +214,41 @@ def test_dashboard_counts_passages_without_implying_semantic_or_selected_groups(
     assert "review-task-grid" not in html
     assert "1 selecties" not in html
 
+
+
+def test_workboard_source_filter_pins_actual_members_and_rechecks_delivery_rights(tmp_path, production_console, production_app):
+    from html import unescape
+    import re
+    from fastapi.testclient import TestClient
+    from tests.test_source_context_review_v1 import _system
+    from src.review.review_workboard_v1 import review_work_item
+
+    state, _, reviewer, _, _, command = _system(tmp_path, production_console=production_console)
+    sid = command['snapshot_id']
+    client = TestClient(production_app(state), base_url='https://testserver')
+    assert client.post('/login',data={'username':'bert','password':'bert-secret'}, follow_redirects=False).status_code == 303
+    board = client.get('/review').text
+    inventory = unescape(re.search(r'data-review-inventory[^>]*?href="([^"]+)"',board)[1])
+    assert sid in inventory
+    def pill():
+        html = client.get(inventory).text
+        link, count = re.search(r'href="([^"]*worklist=[^"]+)">Onbeslist \((\d+)\)',html).groups()
+        return unescape(link), int(count)
+    def ids(path):
+        page = client.get(path)
+        assert page.status_code == 200
+        return set(re.findall(r'data-(?:passage-id|source-record)="([^"]+)"', page.text))
+    before, count = pill()
+    expected = set(review_work_item(state, account=reviewer, envelope=state._envelope(sid))['closure_gap_ids'])
+    assert count == len(expected) and expected and ids(before) == expected
+    state.confirm_source_context(**command)
+    changed = client.get(before)
+    assert 'sinds de getoonde telling gewijzigd' in changed.text and 'data-source-record=' not in changed.text and 'data-passage-id=' not in changed.text
+    after, count_after = pill()
+    actual = set(review_work_item(state, account=reviewer, envelope=state._envelope(sid))['closure_gap_ids'])
+    assert after != before and count_after == len(actual) and ids(after) == actual
+    envelope = state.workflow_document_store.get_envelope(sid)
+    envelope['named_reviewers'] = []
+    state.workflow_document_store.write_bundle(envelope=envelope)
+    denied = client.get(after, follow_redirects=False)
+    assert denied.status_code in (303,403,404) and 'data-passage-id' not in denied.text

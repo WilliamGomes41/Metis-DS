@@ -6,6 +6,8 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from tests.semantic_fixture_support import bind_fixture_selections
 from copy import deepcopy
 import pytest
@@ -49,8 +51,6 @@ def test_source_context_target_has_explicit_predecessor(tmp_path, *, production_
 @pytest.mark.parametrize("new_version", ["1.0", "0.9"])
 def test_correction_cannot_reuse_or_decrease_version(tmp_path, new_version, *, production_console):
     console, reviewer, sid, obj = _console(tmp_path, production_console=production_console)
-    console.review_object(actor_id=reviewer["account_id"], snapshot_id=sid,
-        object_id=obj["object_id"], decision="revise", comment="Expliciete correctie.")
     before = deepcopy(console.snapshot_objects(sid, include_blocked=True))
     with pytest.raises((ValueError, ConsoleError)):
         console.correct_object(actor_id=reviewer["account_id"], snapshot_id=sid,
@@ -98,7 +98,7 @@ def test_forward_cutover_chain_and_old_approval_does_not_carry(tmp_path, *, prod
     assert edge["snapshot_id"] == sid
     console.review_object(actor_id=reviewer["account_id"], snapshot_id=sid,
         object_id=before["object_id"], decision="approve", confirmed_object_type="definition",
-        relation_review_ack=True)
+        relation_review_ack=True, assessment=affirmative_assessment(), evidence_not_applicable=True)
     approved = deepcopy(current(console, sid, before["object_id"]))
     old_bindings = deepcopy(console.object_review_bindings(sid))
     assert exact_current_approver_ids(approved, old_bindings)
@@ -367,8 +367,11 @@ def test_reprocessing_retains_nonknowledge_ancestor_of_promoted_candidate(tmp_pa
 
 
 def test_legacy_published_history_remains_readable_but_cannot_gain_successor(tmp_path, *, production_console):
-    from src.review.revision_workflow import revise_object, validate_revision_write, current_revisions
-    _, _, sid, candidate = _console(tmp_path, production_console=production_console)
+    from src.review.revision_workflow import revise_object, current_revisions
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+    from tests.complete_workflow_support import seed_canonical_release
+    from tests.test_review_command_bounded_http_v1 import physical_state
+    state, _, sid, candidate = _console(tmp_path, production_console=production_console)
     published = deepcopy(candidate)
     published["governance"]["publication_status"] = "published"
     before = deepcopy(published)
@@ -376,8 +379,16 @@ def test_legacy_published_history_remains_readable_but_cannot_gain_successor(tmp
     proposed = deepcopy(published)
     proposed["content"]["clean_text"] += " Correction."
     successor = revise_object(published, proposed, snapshot_id=sid, actor="reviewer", reason="correction")
-    with pytest.raises(ValueError, match="published_working_revision_immutable"):
-        validate_revision_write([published], [published, successor], snapshot_id=sid)
+    # Legacy mirrors remain readable; actual immutable release history, rather
+    # than that mirror, must reject the successor at the locked native writer.
+    seed_canonical_release(state.workflow_document_store, snapshot_id=sid, token="legacy-lineage-seal")
+    history = deepcopy(state._load_objects(sid, remember=False))
+    envelope = state._envelope(sid)
+    physical_before = physical_state(state, sid)
+    with pytest.raises(WorkflowDocumentStoreError, match="published_working_revision_immutable"):
+        state.workflow_document_store.apply_review_changes(sid, history, [*history, successor], envelope, envelope)
+    assert state._load_objects(sid, remember=False) == history
+    assert physical_state(state, sid) == physical_before
     assert published == before
 
 

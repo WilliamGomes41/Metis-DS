@@ -68,6 +68,7 @@ def locked(console, sid, attempt_id):
     store = FormationTaskStore(console.workflow_document_store)
     with store.documents._connect() as con:
         with con.transaction():
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("SET LOCAL lock_timeout='5s'")
             document = con.execute('SELECT snapshot_id,source_sha256 AS sha256,source_version AS version,'
                 'object_generation,processing_storage_version FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE', (sid,)).fetchone()
@@ -97,7 +98,19 @@ def validate(console, con, document, row, active):
     if (active['source_hash'] != document['sha256'] or active['source_version'] != document['version']
             or row['object_generation'] != document['object_generation']):
         raise ConsoleError('processing_command_conflict')
-    if active.get('processing_configuration') != configuration(console):
+    if active.get('kind') == 'human_annotation_build':
+        from src.vorming.human_annotation_contract_v1 import MODE
+        from src.vorming.human_annotation_build_v1 import require_storage
+        require_storage(con)
+        if active.get('producer_contract') != MODE or not con.execute(
+                'SELECT workflow.annotation_seal_current(%s,%s) AS valid',
+                (document['snapshot_id'], active.get('annotation_seal_id'))).fetchone()['valid']:
+            raise ConsoleError('annotation_seal_stale')
+    elif active.get('kind') == 'human_annotation_source':
+        from src.vorming.human_annotation_source_v1 import require_storage, validate_configuration
+        require_storage(con)
+        validate_configuration(console, document, active)
+    elif active.get('processing_configuration') != configuration(console):
         raise ConsoleError('processing_configuration_changed')
     account = con.execute('SELECT account_id,roles,retirement FROM workflow.accounts WHERE account_id=%s FOR SHARE',
         (active['actor_id'],)).fetchone()
@@ -119,10 +132,14 @@ def block(con, active, error):
 
 def native_attempt(console, sid, attempt_id=None):
     with console.workflow_document_store._connect() as con:
-        row = con.execute('SELECT a.payload FROM workflow.processing_attempts a JOIN workflow.documents d USING(snapshot_id) '
+        row = con.execute('SELECT CASE WHEN d.document_storage_version=1 THEN i.payload ELSE a.payload END AS payload '
+            'FROM workflow.processing_attempts a JOIN workflow.documents d USING(snapshot_id) '
+            'LEFT JOIN workflow.processing_attempt_inputs i ON i.attempt_id=a.attempt_id '
             'WHERE a.snapshot_id=%s AND d.processing_storage_version=1 '
             + ('AND a.attempt_id=%s ' if attempt_id else '') + 'ORDER BY a.started_at DESC LIMIT 1',
             (sid, attempt_id) if attempt_id else (sid,)).fetchone()
+    if row and row['payload'] is None:
+        raise ConsoleError('document_inputs_attempt_index_incomplete')
     return row['payload'] if row and leased(row['payload']) else None
 
 

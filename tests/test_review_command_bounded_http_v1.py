@@ -17,6 +17,8 @@ def submission(page, sid, obj, comment="bounded native draft"):
     revision = re.search(r'name="snapshot_revision" value="([^"]+)"', page.text)
     assert revision and revision.group(1).startswith("review-generation-v1:")
     return {"snapshot_id": sid, "object_id": obj["object_id"], "snapshot_revision": revision.group(1),
+            "applicable": "yes", "complete": "yes", "placed_correctly": "yes",
+            "evidence_not_applicable": "yes",
             "suitability": "ja", "documentpositie_action": "dit_klopt", "type_action": "dit_klopt",
             "confirmed_object_type": "recommendation", "eindoordeel": "goedkeuren", "decision": "approve",
             "recommendation_direction": "against" if "geen" in obj["content"]["clean_text"] else "for",
@@ -117,5 +119,5 @@ def test_native_compact_post_is_bounded_and_preserves_independent_rows(
         # The post-commit GET owns queue navigation and must select a real next passage.
         next_page = client.get(saved.headers["location"], follow_redirects=False)
         assert next_page.status_code == 200
-        assert f'id="review-form-{second["object_id"]}"' in next_page.text
-        assert f'id="review-form-{focal["object_id"]}"' not in next_page.text
+        assert f'name="object_id" value="{second["object_id"]}"' in next_page.text
+        assert f'name="object_id" value="{focal["object_id"]}"' not in next_page.text

@@ -198,7 +198,9 @@ def _closed_objects(snapshot_id: str) -> list[dict[str, Any]]:
 class _ListReadSubject(_PostgresBadgeCountsMixin, ProportionateReviewConsole):
     def __init__(self, store: PostgresWorkflowDocumentRuntimeStore, account_id: str) -> None:
         self.workflow_document_store = store
-        self.canonical_publication_store = None
+        # Explicit empty canonical authority; this fixture measures workflow reads.
+        from tests.test_console_badge_counts_postgres_v1 import _CanonicalStore
+        self.canonical_publication_store = _CanonicalStore(set())
         self.account_id = account_id
         from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
         self.workflow_review_store = PostgresWorkflowReviewStore(store.config)
@@ -319,8 +321,8 @@ def test_list_status_and_workboard_are_set_based_at_pilot_scale() -> None:
         assert set(summaries) == set(snapshots)
 
         opened = summaries[snapshots[0]]
-        assert opened["heading_total"] == 1
-        assert opened["heading_pending"] == 1
+        assert opened["heading_total"] == 0
+        assert opened["heading_pending"] == 0
         assert opened["individual_total"] == 50
         assert opened["individual_pending"] == 50
         # Governance 'approved' without an exact binding does not close a duty.
@@ -380,6 +382,9 @@ def test_review_workboard_summary_uses_exact_authorizations_for_four_eyes() -> N
     )
     target["object_version"] = "2.0"
     target["confirmed_object_type"] = "recommendation"
+    envelope["review_policy"] = {"contract": "explicit-review-v1", "revision": 1, "primary": reviewer_a,
+                                 "assignments": [{"reviewer_id": reviewer_b, "participation": "required"}]}
+    target["metadata"]["review_policy"] = envelope["review_policy"]
     target["risk"] = {
         "level": "high",
         "risk_level": "high",

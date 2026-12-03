@@ -5,6 +5,14 @@ Frontend creation and changes also require the separately pinned
 Its canonical skill lives in `.agents/skills/impeccable/` and its independent
 manifest is `config/impeccable.v1.json`.
 
+Four interaction-craft skills that complement Impeccable are pinned separately;
+see [emil-design-skills](emil-design-skills.md) and
+`config/emil_design_skills.v1.json`.
+
+The explicitly requested [Emil Design Engineering skill](emil-design-eng.md) is
+also installed as a pinned project skill. It supplements the existing frontend
+guidance; its independent source manifest is `config/emil_design_eng.v1.json`.
+
 The independent source repository is
 [WilliamGomes41/plugins](https://github.com/WilliamGomes41/plugins).
 Metis commits only the reviewed files listed in
@@ -12,6 +20,16 @@ Metis commits only the reviewed files listed in
 The initial revision is `5108b719a7aa484ef1a9781f587c7bbeac793f92`.
 These are selective, unmodified snapshots, not a Git submodule or a live remote
 plugin installation. A new checkout works offline without the plugin repo.
+
+## External Stitch plugin
+
+Stitch is een extern geïnstalleerde plugin, geen kopie in Metis. Iedere
+ontwikkelaar of agentomgeving installeert de plugin vanuit de fork; zie
+[de installatie-instructies](https://github.com/WilliamGomes41/stitch-skills/blob/main/FORK.md).
+Ontwerpen genereren vereist daarnaast een werkende Stitch MCP-/accountverbinding.
+Als plugin of verbinding ontbreekt, meld dat en ga verder met het uitvoerbare
+werk volgens Impeccable; claim geen Stitch-generatie. Bewaar secrets en private
+bronteksten buiten GitHub en gebruik synthetische data voor externe prototypes.
 
 ## Selection and authority
 

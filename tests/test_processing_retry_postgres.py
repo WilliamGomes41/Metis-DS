@@ -73,16 +73,14 @@ def test_failure_deduplication_success_http_and_restart(workflow_postgres, tmp_p
     monkeypatch.setattr(console, "_fragments_and_spec", original)
     client = _client(restarted)
     response = client.post("/tree/reprocess", data={"snapshot_id": sid, "command_id": "success"}, follow_redirects=False)
-    assert response.status_code == 303, response.text
-    assert response.headers["location"] == f"/source-selection?document={sid}"
+    assert response.status_code == 404
     assert restarted._envelope(sid)[KEY][-1]["state"] == "failed"
-    with client:
-        from tests.test_availability_repair import drain
-        command = {"document": sid, "command_id": "success", "expected_revision": restarted.objects_revision(sid)}
-        assert client.post("/source-selection/start", data=command, follow_redirects=False).status_code == 303
-        drain(client, client.app)
-        assert client.post("/source-selection/start", data=command, follow_redirects=False).status_code == 303
-        drain(client, client.app)
+    args = dict(actor_id=actor, snapshot_id=sid, command_id='success', expected_revision=restarted.objects_revision(sid))
+    accepted, fresh = restarted.reserve_source_selection(**args)
+    assert fresh
+    restarted.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=accepted)
+    duplicate, fresh = restarted.reserve_source_selection(**args)
+    assert not fresh and duplicate['attempt_id'] == accepted['attempt_id']
     final = _console(tmp_path, workflow_postgres)
     assert final._envelope(sid)[KEY][-1]["state"] == "succeeded"
     assert final._envelope(sid)["quality_processing_runs"][-1]["attempt_id"] == final._envelope(sid)[KEY][-1]["attempt_id"]
@@ -90,7 +88,7 @@ def test_failure_deduplication_success_http_and_restart(workflow_postgres, tmp_p
     assert final._envelope(sid)["sha256"] == before["sha256"]
     # The initial failed ingest attempt plus the failed retry and the success.
     assert len(final._envelope(sid)[KEY]) == len(before.get(KEY) or []) + 2
-    diagnostics = _client(final).get("/review/processing-diagnostics", params={"document": sid}).json()
+    diagnostics = _client(final).get("/inzicht/document/diagnostiek", params={"document": sid}).json()
     assert diagnostics["processing_attempts"][0]["validation_code"] == attempt["validation_code"]
 
 
@@ -153,7 +151,9 @@ def test_reservation_guards_do_not_change_existing_work(workflow_postgres, tmp_p
     if mutation == "published":
         envelope["published"] = True
     elif mutation == "reviews":
-        envelope["review_passes"] = {"existing": {"decision": "approve"}}
+        from tests.test_workflow_postgres_concurrency import _authorization
+        console.workflow_review_store.replace_snapshot_bindings(sid, [
+            _authorization(sid, "existing-a", console._envelope(sid)["named_reviewers"][0])])
     elif mutation == "objects":
         objects = [{"object_id": "existing", "object_version": "1", "content": {"raw_text": "Existing work"}}]
     if mutation in {"published", "reviews", "objects"}:

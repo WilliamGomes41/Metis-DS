@@ -25,7 +25,7 @@ def structure(tmp_path, mode, *, production_console):
     accounts = _accounts(console)
     sid = _ingest_boom(console, accounts, data=data, filename="shared.pdf", content_type="application/pdf",
         named_reviewers=[], review_policy=policy(accounts))["snapshot_id"]
-    env = console._envelope(sid)
+    env = console._tree_envelope(sid, envelope=console._envelope(sid))
     objects = console.snapshot_objects(sid)
     by_text = {o["content"]["clean_text"]: o for o in objects if o["object_type"] != "document"}
     question, step, outcome = [by_text[t]["object_id"] for t in

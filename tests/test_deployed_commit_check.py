@@ -73,11 +73,26 @@ def workflow_command(environment):
 
 def manual_command():
     text = (ROOT / "docs/AZURE_STEP9_CUTOVER_RUNBOOK.md").read_text()
-    return re.search(r"```bash\n(az webapp deploy .*?)\n```", text, re.DOTALL)[1]
+    return re.search(r"```bash\n(python scripts/verify_console_deployment\.py .*?)\n```", text, re.DOTALL)[1]
+
+
+CONTAINER_IMAGE = "fixture.azurecr.io/metis@sha256:" + "c" * 64
+
+
+def container_command():
+    # The checked-in "4. Controleren" block: bounded health check, then App Service state and image.
+    text = (ROOT / "docs/AZURE_RELEASE_RUNBOOK.md").read_text()
+    section = text.split("## 4. Controleren", 1)[1]
+    command = re.search(r"```bash\n(.*?)\n```", section, re.DOTALL)[1]
+    assert "python3 scripts/verify_console_deployment.py" in command
+    command = command.replace("python3 scripts/verify_console_deployment.py", CHECKER)
+    # Bound startup waiting for this test only; the checker and its arguments stay the checked-in ones.
+    return command.replace("--attempts 18 --retry-delay 10", "")
 
 
 def run_route(route, origin, tmp_path):
-    command = manual_command() if route == "manual" else workflow_command(route)
+    command = (manual_command() if route == "manual" else
+               container_command() if route == "container" else workflow_command(route))
     # Substitute only the deployment address and bound startup waiting for this
     # test. The actual checked-in run command and HTTP client still execute.
     command = command.replace('https://${METIS_WEBAPP}.azurewebsites.net', origin)
@@ -86,18 +101,24 @@ def run_route(route, origin, tmp_path):
     tools = tmp_path / "bin"
     tools.mkdir(exist_ok=True)
     az = tools / "az"
-    az.write_text("#!/bin/sh\nexit 0\n")
+    az.write_text("#!/bin/sh\n"
+                  "case \"$*\" in\n"
+                  "  *'webapp show'*) echo Running ;;\n"
+                  f"  *'webapp config show'*) echo 'DOCKER|{CONTAINER_IMAGE}' ;;\n"
+                  "esac\nexit 0\n")
     az.chmod(0o700)
     return subprocess.run(
         ["bash", "-e", "-c", command], cwd=ROOT, capture_output=True, text=True, timeout=10,
         env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}",
              "APP_URL": origin, "REQUESTED_SHA": EXPECTED, "METIS_MAIN_SHA": EXPECTED,
              "METIS_SUBSCRIPTION_ID": "fixture", "METIS_RESOURCE_GROUP": "fixture",
-             "METIS_WEBAPP": "fixture"},
+             "METIS_WEBAPP": "fixture",
+             "app_url": origin, "release_sha": EXPECTED, "release_image_reference": CONTAINER_IMAGE,
+             "azure_subscription": "fixture", "resource_group": "fixture", "app_name": "fixture"},
     )
 
 
-@pytest.mark.parametrize("route", ["production", "test", "manual"])
+@pytest.mark.parametrize("route", ["production", "container", "test", "manual"])
 @pytest.mark.parametrize("commit,accepted", [(OLD, False), (EXPECTED, True)])
 def test_actual_deploy_route_checks_running_commit(route, commit, accepted, tmp_path):
     payload = {"status": "ok", "service": "operations-console", "deployed_commit": commit}
@@ -110,7 +131,7 @@ def test_actual_deploy_route_checks_running_commit(route, commit, accepted, tmp_
     )
 
 
-@pytest.mark.parametrize("route", ["production", "test", "manual"])
+@pytest.mark.parametrize("route", ["production", "container", "test", "manual"])
 @pytest.mark.parametrize("commit,accepted", [(OLD, False), (EXPECTED, True)])
 def test_deploy_route_normalizes_trailing_origin_slash(route, commit, accepted, tmp_path):
     payload = {"status": "ok", "service": "operations-console", "deployed_commit": commit}

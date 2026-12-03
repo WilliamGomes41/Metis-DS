@@ -8,6 +8,9 @@ from copy import deepcopy
 from src.vorming.semantic_replay_v1 import stable_json_hash
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
 from src.workflows.review_source_records_v1 import ReviewSourceRecords
+from src.workflows.processing_archives_v1 import ProcessingArchives
+from src.workflows.processing_archive_inputs_v1 import ProcessingArchiveInputs
+from src.workflows.formation_evidence_v1 import FormationEvidence
 
 STORAGE_VERSION = 1
 
@@ -18,9 +21,21 @@ def integrity(value, expected, code="formation_record_integrity_failed"):
     return value
 
 
-class FormationTaskStore(ReviewSourceRecords):
+class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, ProcessingArchives, FormationEvidence):
     def __init__(self, document_store):
         self.documents = document_store
+
+    def retained_extraction(self, envelope, record_hash):
+        from src.vorming.source_preparation_context_v1 import stored_extraction
+        with self.documents._connect() as con:
+            row = con.execute('SELECT payload FROM workflow.prepared_extraction_versions '
+                'WHERE record_hash=%s AND snapshot_id=%s',(record_hash,envelope['snapshot_id'])).fetchone()
+        if not row or row['payload'].get('record_hash') != record_hash:
+            raise WorkflowDocumentStoreError('source_extraction_identity_mismatch')
+        extraction = row['payload']
+        if stored_extraction({**envelope,'prepared_source_extraction':extraction}) is None:
+            raise WorkflowDocumentStoreError('source_extraction_identity_mismatch')
+        return extraction
 
     def _immutable(self, con, table, identity_column, identity, columns, values, payload):
         # All SQL identifiers are module-owned literals, never caller input.
@@ -36,7 +51,7 @@ class FormationTaskStore(ReviewSourceRecords):
 
     def retain_input(self, con, *, envelope, validator_input, semantic_identity, expected_revision):
         from src.vorming.source_preparation_context_v1 import KEY, stored_extraction
-        from src.vorming.pre_review_semantic_v1 import _content_fragments, _evidence_fragments
+        from src.vorming.prepared_source_views_v1 import content_fragments as _content_fragments, evidence_fragments as _evidence_fragments
         extraction = envelope.get(KEY)
         fragments = stored_extraction(envelope)
         if fragments is None:
@@ -93,7 +108,7 @@ class FormationTaskStore(ReviewSourceRecords):
             raise WorkflowDocumentStoreError("formation_input_source_mismatch")
         extraction = row["extraction"]
         from src.vorming.source_preparation_context_v1 import KEY, stored_extraction
-        from src.vorming.pre_review_semantic_v1 import _content_fragments, _evidence_fragments
+        from src.vorming.prepared_source_views_v1 import content_fragments as _content_fragments, evidence_fragments as _evidence_fragments
         source = extraction.get("source") or {}
         if (extraction.get("record_hash") != payload["extraction_hash"]
                 or source.get("snapshot_id") != payload["snapshot_id"]
@@ -245,13 +260,46 @@ class FormationTaskStore(ReviewSourceRecords):
         return True
 
     @staticmethod
-    def assert_activation(con, envelope):
+    def assert_activation(con, envelope, formation_activation_ref=None, *, objects=None):
+        from src.workflows.formation_evidence_v1 import available
+        if isinstance(formation_activation_ref, dict) and formation_activation_ref.get('layout') == 2:
+            from src.workflows.formation_evidence_v1 import assert_human_activation
+            assert_human_activation(con, envelope, formation_activation_ref, objects=objects)
+            return
+        if formation_activation_ref is not None:
+            latest = next(reversed(envelope.get('processing_attempts') or []), {})
+            diagnostic = latest.get('diagnostic') or {}
+            if (envelope.get('processing_storage') != 'task-v1'
+                    or not diagnostic.get('validator_input_ref')
+                    or (diagnostic.get('final_validation') or {}).get('version') != 3):
+                raise WorkflowDocumentStoreError('formation_evidence_compatible_writer_required')
+        if available(con):
+            pinned = con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s',
+                                 (envelope['snapshot_id'],)).fetchone()
+            if pinned and pinned['formation_evidence_id'] is not None:
+                if formation_activation_ref is None:
+                    from src.workflows.formation_evidence_v1 import retain_active_evidence
+                    retain_active_evidence(con, envelope, pinned['formation_evidence_id'])
+                    return
+                submitted = next(reversed(envelope.get('processing_attempts') or []), {})
+                diagnostic = submitted.get('diagnostic') or {}
+                if (envelope.get('processing_storage') != 'task-v1' or not diagnostic.get('validator_input_ref')
+                        or (diagnostic.get('final_validation') or {}).get('version') != 3):
+                    raise WorkflowDocumentStoreError('formation_evidence_compatible_writer_required')
         if envelope.get("processing_storage") != "task-v1":
             return
         latest = next(reversed(envelope.get("processing_attempts") or []),{})
         reference = (latest.get("diagnostic") or {}).get("validator_input_ref")
         # Decision-tree formation has its own existing activation contract.
         if not reference:
+            return
+        from src.workflows.formation_evidence_v1 import assert_activation
+        if ((latest.get('diagnostic') or {}).get('final_validation') or {}).get('version') == 3:
+            if formation_activation_ref is None:
+                raise WorkflowDocumentStoreError('formation_evidence_activation_operation_required')
+            if formation_activation_ref != (latest.get('diagnostic') or {}).get('formation_evidence_ref'):
+                raise WorkflowDocumentStoreError('formation_evidence_activation_changed')
+            assert_activation(con, envelope)
             return
         row = con.execute("SELECT final_validation,semantic_identity,expected_revision FROM workflow.formation_contexts "
                           "WHERE context_id=%s AND snapshot_id=%s",(reference["context_id"],envelope["snapshot_id"])).fetchone()
@@ -300,17 +348,37 @@ class FormationTaskStore(ReviewSourceRecords):
 
     @staticmethod
     def attempts(con, snapshot_id, *, include_versions=False):
-        return [{**row["payload"], **({"_record_version":row["record_version"]} if include_versions else {})} for row in con.execute(
-            "SELECT payload,record_version FROM workflow.processing_attempts WHERE snapshot_id=%s ORDER BY started_at,attempt_id",
-            (snapshot_id,)).fetchall()]
+        return FormationTaskStore.attempts_batch(con, [snapshot_id], include_versions=include_versions)[snapshot_id]
+
+    @staticmethod
+    def attempts_batch(con, snapshot_ids, *, include_versions=False):
+        result = {sid: [] for sid in snapshot_ids}
+        for row in con.execute(
+            "SELECT snapshot_id,payload,record_version FROM workflow.processing_attempts "
+            "WHERE snapshot_id=ANY(%s) ORDER BY snapshot_id,started_at,attempt_id", (snapshot_ids,)
+        ).fetchall():
+            attempt = dict(row["payload"])
+            if include_versions:
+                attempt["_record_version"] = row["record_version"]
+            result[row["snapshot_id"]].append(attempt)
+        return result
 
     @staticmethod
     def save_attempts(con, snapshot_id, attempts):
+        changed=False
         for attempt in attempts:
             attempt = dict(attempt)
             expected_version = attempt.pop("_record_version",None)
+            projection=attempt.pop('_input_projection',False)
+            if projection:
+                indexed=con.execute('SELECT payload=workflow.processing_attempt_input_for(%s::jsonb) AS unchanged '
+                    'FROM workflow.processing_attempt_inputs WHERE attempt_id=%s',(_json_text(attempt),attempt['attempt_id'])).fetchone()
+                if indexed and indexed['unchanged']:
+                    continue
             existing = con.execute("SELECT snapshot_id,command_id,payload,record_version FROM workflow.processing_attempts WHERE attempt_id=%s FOR UPDATE",
                                    (attempt["attempt_id"],)).fetchone()
+            if existing and projection:
+                attempt={**attempt,'diagnostic':{**(existing['payload'].get('diagnostic') or {}),**(attempt.get('diagnostic') or {})}}
             if existing and (existing["snapshot_id"] != snapshot_id or existing["command_id"] != attempt["command_id"]):
                 raise WorkflowDocumentStoreError("processing_command_conflict")
             if existing:
@@ -323,23 +391,27 @@ class FormationTaskStore(ReviewSourceRecords):
                             k:v for k,v in existing["payload"].items() if k != "diagnostic"}:
                         continue
                     raise WorkflowDocumentStoreError("processing_attempt_write_conflict")
+            changed=True
             con.execute("INSERT INTO workflow.processing_attempts(attempt_id,snapshot_id,command_id,started_at,object_generation,payload) "
                         "SELECT %s,snapshot_id,%s,%s,object_generation,%s::jsonb FROM workflow.documents WHERE snapshot_id=%s "
                         "ON CONFLICT(attempt_id) DO UPDATE SET payload=EXCLUDED.payload,record_version=workflow.processing_attempts.record_version+1",
                         (attempt["attempt_id"],attempt["command_id"],attempt["started_at"],_json_text(attempt),snapshot_id))
-        if attempts:
-            latest = con.execute("SELECT payload FROM workflow.processing_attempts WHERE attempt_id=%s",
-                                 (attempts[-1]["attempt_id"],)).fetchone()["payload"]
+        if attempts and changed:
+            latest = con.execute("SELECT payload FROM workflow.processing_attempts WHERE snapshot_id=%s "
+                "ORDER BY started_at DESC,attempt_id DESC LIMIT 1",(snapshot_id,)).fetchone()['payload']
             summary = {"processing_attempts": [{k: deepcopy(v) for k,v in latest.items() if k != "diagnostic"}],
                        "ingest_observations": [{k: a.get(k) for k in ("started_at","finished_at")}
                            for a in attempts if a.get("state") == "succeeded" and a.get("kind") == "ingest"]}
+            if con.execute('SELECT document_storage_version FROM workflow.documents WHERE snapshot_id=%s',(snapshot_id,)).fetchone()['document_storage_version']==1:
+                summary['ingest_observations']=[{'started_at':r['payload'].get('started_at'),'finished_at':r['payload'].get('finished_at')}
+                    for r in con.execute("SELECT payload FROM workflow.processing_attempt_inputs WHERE snapshot_id=%s "
+                        "AND state='succeeded' AND kind='ingest' ORDER BY started_at,attempt_id",(snapshot_id,)).fetchall()]
             summary["processing_attempts"][0]["diagnostic"] = {"phase": (latest.get("diagnostic") or {}).get("phase")}
             reference = (latest.get("diagnostic") or {}).get("validator_input_ref")
             if reference:
-                progress = con.execute("SELECT planned_task_count,completed_task_count FROM workflow.formation_contexts WHERE context_id=%s",
-                                       (reference["context_id"],)).fetchone()
+                progress = FormationTaskStore._attempt_progress(con, reference["context_id"], latest)
                 if progress:
-                    summary["formation_progress"] = FormationTaskStore._progress(progress)
+                    summary["formation_progress"] = progress
             con.execute("INSERT INTO workflow.processing_document_summaries(snapshot_id,payload) VALUES(%s,%s::jsonb) "
                         "ON CONFLICT(snapshot_id) DO UPDATE SET payload=EXCLUDED.payload",
                         (snapshot_id,_json_text(summary)))
@@ -367,13 +439,28 @@ class FormationTaskStore(ReviewSourceRecords):
         completed = min(planned,row["completed_task_count"])
         return {"planned_task_count":planned,"terminal_task_count":completed,"pending_task_count":planned-completed}
 
-    def progress(self, context_id):
-        with self.documents._connect() as con:
-            row = con.execute("SELECT planned_task_count,completed_task_count FROM workflow.formation_contexts WHERE context_id=%s",
-                              (context_id,)).fetchone()
+    @staticmethod
+    def _attempt_progress(con, context_id, attempt=None):
+        row = con.execute("SELECT planned_task_count,completed_task_count FROM workflow.formation_contexts WHERE context_id=%s",
+                          (context_id,)).fetchone()
         if not row:
+            return None
+        reference = ((attempt or {}).get("diagnostic") or {}).get("validator_input_ref") or {}
+        if (attempt and attempt.get("state") in {"succeeded", "incomplete_budget"}
+                and reference.get("context_id") == context_id):
+            accounted = con.execute("SELECT payload#>'{provider_evidence,formation_progress}' AS progress "
+                "FROM workflow.processing_checkpoints WHERE attempt_id=%s AND phase='formation_accounted' "
+                "ORDER BY checkpoint_id DESC LIMIT 1", (attempt["attempt_id"],)).fetchone()
+            if accounted and isinstance(accounted["progress"], dict):
+                return accounted["progress"]
+        return FormationTaskStore._progress(row)
+
+    def progress(self, context_id, *, attempt=None):
+        with self.documents._connect() as con:
+            progress = self._attempt_progress(con, context_id, attempt)
+        if progress is None:
             raise WorkflowDocumentStoreError("formation_context_missing")
-        return self._progress(row)
+        return progress
 
     def diagnostic(self, attempt):
         """Explicit evidence read; task history is assembled only on demand."""

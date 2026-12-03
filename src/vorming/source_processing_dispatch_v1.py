@@ -23,7 +23,7 @@ def claim(console, *, snapshot_id, attempt_id, actor_id=None, stop_event=None):
             observe("processing_claimed", snapshot_id, result)
         return result
     with console._reprocessing_transaction(snapshot_id):
-        envelope = console._envelope(snapshot_id)
+        envelope = console._processing_command_envelope(snapshot_id,attempt_id=attempt_id)
         attempt = assert_active(envelope, attempt_id, now())
         from src.vorming.source_selection_v1 import authorize
         authorize(console, actor_id or attempt["actor_id"], envelope)
@@ -64,7 +64,7 @@ def pending(console, *, limit=None, after_snapshot=None):
                     return found
             continue
         with console._reprocessing_transaction(sid):
-            envelope = console._envelope(sid)
+            envelope = console._processing_command_envelope(sid)
             before = deepcopy(envelope.get("processing_attempts"))
             expire_running(envelope, now())
             if envelope.get("processing_attempts") != before:
@@ -76,6 +76,36 @@ def pending(console, *, limit=None, after_snapshot=None):
                     if limit is not None and len(found) >= limit:
                         return found
     return found
+
+
+def retire_open_tree_attempts(console):
+    """Close pre-cutover model commands under their ordinary activation lock."""
+    from src.vorming.human_annotation_decision_tree_v1 import RETIRED
+    from src.vorming.processing_retry_v1 import finish
+
+    with console.workflow_document_store._connect() as con:
+        rows = con.execute("""
+            SELECT d.snapshot_id, a.payload->>'attempt_id' AS attempt_id
+              FROM workflow.processing_attempts a JOIN workflow.documents d USING(snapshot_id)
+             WHERE d.class='beslisboom' AND a.payload->>'state'='running'
+               AND a.payload->>'kind' NOT IN ('human_annotation_source','human_annotation_build')
+            UNION
+            SELECT d.snapshot_id, a->>'attempt_id'
+              FROM workflow.documents d CROSS JOIN LATERAL
+                   jsonb_array_elements(COALESCE(NULLIF(d.envelope_payload->'processing_attempts','null'), '[]')) a
+             WHERE d.class='beslisboom' AND d.processing_storage_version IS DISTINCT FROM 1
+               AND a->>'state'='running' AND a->>'kind' NOT IN ('human_annotation_source','human_annotation_build')
+        """).fetchall()
+    for row in rows:
+        sid, aid = row['snapshot_id'], row['attempt_id']
+        with console._reprocessing_transaction(sid):
+            envelope = console._processing_command_envelope(sid, attempt_id=aid)
+            active = next((a for a in envelope.get('processing_attempts', []) if a['attempt_id'] == aid), None)
+            if active and active['state'] == 'running':
+                finish(envelope, aid, state='failed', error=ConsoleError(RETIRED))
+                if active.get('dispatch'):
+                    active['dispatch'].update(state='blocked', token=None, blocked_reason=RETIRED)
+                console._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
 
 
 class SourceProcessingDispatcher:
@@ -148,6 +178,7 @@ class SourceProcessingDispatcher:
                 LOG.warning("source_dispatch_scan_failed")
 
     async def start(self):
+        await asyncio.to_thread(retire_open_tree_attempts, self.console)
         await self.scan()
         self.poller = asyncio.create_task(self._poll())
 

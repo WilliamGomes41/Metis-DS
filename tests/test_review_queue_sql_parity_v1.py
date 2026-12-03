@@ -33,7 +33,7 @@ def summary_database():
     # Isolated test schema: only columns consumed by the read-only query.
     definitions = {
         "documents": """snapshot_id text, class text, envelope_payload jsonb, publication_eligibility text,
-            document_id text DEFAULT 'parity-document', source_id text DEFAULT 'parity-source',
+            document_id text DEFAULT 'parity-document', logical_document_id text DEFAULT 'parity-logical', source_id text DEFAULT 'parity-source',
             title text DEFAULT 'Parity', state text DEFAULT 'in_review', source_date date,
             replaces_snapshot_id text, source_version text DEFAULT '1.0', source_sha256 text,
             uploader_account_id text DEFAULT 'a', topic_id text DEFAULT 'parity-topic'""",
@@ -45,6 +45,7 @@ def summary_database():
     }
     for table, columns in definitions.items():
         con.execute(f"CREATE TABLE {schema}.{table} ({columns})")
+    con.execute(f"CREATE FUNCTION {schema}.current_document_envelope({schema}.documents) RETURNS jsonb LANGUAGE SQL STABLE AS 'SELECT $1.envelope_payload'")
     con.execute(f"INSERT INTO {schema}.topics VALUES (%s,%s)", ("parity-topic", "Parity"))
     captured = {}
 
@@ -164,11 +165,7 @@ def test_sql_sets_match_domain_queues_including_missing_admission(summary_databa
         summary = subject.review_workboard_summaries(actor, "snap")["snap"]
         expected = reviewer_route_counts(objects, review_path=path, reviewer_id=actor, bindings=bindings, fragments=_allowed_source())
         for key, value in expected.items():
-            if key == "actionable_structure_duties" and kind == "richtlijn":
-                # Structure QA remains separate from content ReviewDuty.
-                assert summary[key] == 1
-            else:
-                assert summary[key] == value, (kind, actor, key)
+            assert summary[key] == value, (kind, actor, key)
         # The SQL projection selects documents. It cannot own a second duty predicate.
         assert "duty_rows" not in captured["sql"]
         assert "authorization_counts" not in captured["sql"]

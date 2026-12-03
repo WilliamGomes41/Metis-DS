@@ -11,6 +11,8 @@
 Only the native test needs METIS_TEST_POSTGRES_DSN. The imported fixture owns
 and drops a separate temporary database; no supplied database is reset.
 """
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from contextlib import contextmanager
 from copy import deepcopy
 import builtins
@@ -310,7 +312,9 @@ def _run(config, root, guard, monkeypatch, checkpoints, completed, expected=None
                 content_type="text/html", ingest_kind="new_version" if prior else "new",
                 replaces_snapshot_id=prior, title="D4 mirror lifecycle", version=version,
                 date="2026-09-16", live_url="https://example.test/d4", class_="richtlijn", family="d4",
-                named_reviewers=[accounts["reviewer"]["account_id"], accounts["second"]["account_id"]])
+                named_reviewers=[], review_choice={"contract": "review-configuration-v2", "option": "two_others",
+                    "reviewers": [accounts["reviewer"]["account_id"], accounts["second"]["account_id"]],
+                    "readers": [], "four_eyes_required": True})
         def review(sid):
             # Existing synthetic-history helper seeds high-risk fixture input;
             # all approvals and four-eyes checks use real console commands/PG.
@@ -322,9 +326,10 @@ def _run(config, root, guard, monkeypatch, checkpoints, completed, expected=None
             _complete_review(console, reviewer_id=accounts["reviewer"]["account_id"], snapshot_id=sid)
             current = next(row for row in console.snapshot_objects(sid) if row["object_id"] == target["object_id"])
             assert exact_current_approver_ids(current, console.object_review_bindings(sid)) == (accounts["reviewer"]["account_id"],)
-            with pytest.raises(ConsoleError, match="^independent_second_reviewer_required$"):
-                console.approve_second_review(actor_id=accounts["reviewer"]["account_id"], snapshot_id=sid, object_id=target["object_id"])
-            console.approve_second_review(actor_id=accounts["second"]["account_id"], snapshot_id=sid, object_id=target["object_id"])
+            before = console.object_review_bindings(sid)
+            console.approve_second_review(actor_id=accounts["reviewer"]["account_id"], snapshot_id=sid, object_id=target["object_id"], assessment=affirmative_assessment(), evidence_not_applicable=True)
+            assert console.object_review_bindings(sid) == before
+            console.approve_second_review(actor_id=accounts["second"]["account_id"], snapshot_id=sid, object_id=target["object_id"], assessment=affirmative_assessment(), evidence_not_applicable=True)
             current = next(row for row in console.snapshot_objects(sid) if row["object_id"] == target["object_id"])
             assert set(exact_current_approver_ids(current, console.object_review_bindings(sid))) == {
                 accounts["reviewer"]["account_id"], accounts["second"]["account_id"]}

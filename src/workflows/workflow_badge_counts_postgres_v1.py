@@ -15,6 +15,7 @@ from src.documents.document_status_v1 import derive_lifecycle_status
 from src.console_performance_v1 import measure_badges
 from src.publication.publish_authorization_v1 import still_matches
 from src.review.four_eyes_v1 import HIGH_RISK_FIELDS
+from src.review.knowledge_object_state_v1 import FINAL_VALIDATION_STATUSES
 from src.operations_console_v1 import CAPTURED, PRE_REVIEW_BLOCKED, ConsoleError
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.workflows.workflow_documents_cutover_v1 import _DOCUMENT_CARD_COLUMNS, _document_cards_from_rows
@@ -24,7 +25,7 @@ from src.workflows.workflow_remaining_cutover_v1 import (
     PostgresCompleteWorkflowDurablePublicationConsole,
 )
 
-_LIST_FINAL_REVIEW_STATUSES = ('approved', 'rejected', 'superseded')
+_LIST_FINAL_REVIEW_STATUSES = tuple(sorted(FINAL_VALIDATION_STATUSES))
 
 
 def _list_review_open(obj):
@@ -56,8 +57,7 @@ class _PostgresBadgeCountsMixin:
                                d.uploader_account_id,
                                d.state,
                                d.publication_eligibility,
-                               d.clinical_rereview_required,
-                               d.envelope_payload->'review_policy' IS NOT NULL AS has_explicit_policy,
+                               workflow.current_document_envelope(d)->'review_policy' IS NOT NULL AS has_explicit_policy,
                                EXISTS (
                                    SELECT 1
                                    FROM current_objects o
@@ -82,9 +82,6 @@ class _PostgresBadgeCountsMixin:
                            COUNT(*) FILTER (
                                WHERE r.snapshot_id IS NOT NULL AND s.has_explicit_policy
                            ) AS explicit_review_documents,
-                           COUNT(*) FILTER (
-                               WHERE s.clinical_rereview_required
-                           ) AS tree,
                            COALESCE(
                                ARRAY_AGG(s.snapshot_id) FILTER (
                                    WHERE s.state=%s
@@ -130,7 +127,6 @@ class _PostgresBadgeCountsMixin:
             where = "WHERE d.snapshot_id=ANY(%s)"
             params = (snapshot_ids,)
         try:
-            final_status_sql = ','.join("'" + status + "'" for status in _LIST_FINAL_REVIEW_STATUSES)
             with self.workflow_document_store._connect() as con:
                 rows = con.execute(
                     f"""
@@ -150,13 +146,13 @@ class _PostgresBadgeCountsMixin:
                                  AND COALESCE(o.payload->>'object_type','')<>'document'
                                  AND COALESCE(
                                      o.payload->'governance'->>'validation_status',''
-                                 ) NOT IN ({final_status_sql})
+                                 ) <> ALL(%s::text[])
                            ) AS has_open_review
                     FROM workflow.documents d
                     {where}
                     ORDER BY d.acquired_at,d.snapshot_id
                     """,
-                    params,
+                    (list(_LIST_FINAL_REVIEW_STATUSES), *params),
                 ).fetchall()
         except WorkflowDocumentStoreError:
             raise
@@ -168,8 +164,10 @@ class _PostgresBadgeCountsMixin:
         self,
         snapshot_ids: list[str],
     ) -> dict[str, dict[str, Any]]:
-        if not snapshot_ids or self.canonical_publication_store is None:
+        if not snapshot_ids:
             return {}
+        if self.canonical_publication_store is None:
+            raise ConsoleError("durable_publication_store_required")
         store = self.canonical_publication_store
         try:
             with store._connect() as con:
@@ -292,25 +290,10 @@ class _PostgresBadgeCountsMixin:
 
         out: dict[str, dict[str, str]] = {}
         for snapshot_id, row in workflow.items():
-            if self.canonical_publication_store is None:
-                state = str(row.get("state") or "")
-                if state == "withdrawn":
-                    release_status, serving_status = "withdrawn", "inactive"
-                elif state == "superseded":
-                    release_status, serving_status = "superseded", "inactive"
-                elif state == "published":
-                    release_status, serving_status = "published", "active"
-                else:
-                    release_status, serving_status = "none", "inactive"
-            else:
-                try:
-                    release_status, serving_status = self._release_dimensions(
-                        releases.get(snapshot_id)
-                    )
-                except CanonicalPublicationStoreError as exc:
-                    raise ConsoleError(
-                        "durable_lifecycle_status_read_failed", str(exc)
-                    ) from exc
+            try:
+                release_status, serving_status = self._release_dimensions(releases.get(snapshot_id))
+            except CanonicalPublicationStoreError as exc:
+                raise ConsoleError("durable_lifecycle_status_read_failed", str(exc)) from exc
 
             readiness: dict[str, Any] = {}
             if release_status == "none" and bool(row.get("has_open_review")):
@@ -347,9 +330,9 @@ class _PostgresBadgeCountsMixin:
                     # The WP7 trigger derives this exact metadata in the same
                     # document write. Old unprepared rows keep explicit lazy
                     # compatibility; prepared rows never inspect their archive.
-                    envelope_column = ('COALESCE(d.review_card_envelope,d.review_read_envelope,d.envelope_payload)'
+                    envelope_column = ('COALESCE(d.review_card_envelope,d.review_read_envelope,workflow.current_document_envelope(d))'
                         if getattr(self, 'review_card_read_mode', 'legacy') == 'compact' else
-                        'COALESCE(d.review_read_envelope,d.envelope_payload)')
+                        'COALESCE(d.review_read_envelope,workflow.current_document_envelope(d))')
                     columns = _DOCUMENT_CARD_COLUMNS.replace('d.envelope_payload', envelope_column)
                     rows = con.execute(
                         f"SELECT {columns} FROM workflow.documents d "
@@ -363,17 +346,17 @@ class _PostgresBadgeCountsMixin:
                             for row in _document_cards_from_rows(rows)}
                 rows = con.execute(
                     f"""
-                    SELECT {_DOCUMENT_CARD_COLUMNS},
-                           COALESCE((SELECT jsonb_object_agg(k,d.envelope_payload->k)
+                    SELECT {_DOCUMENT_CARD_COLUMNS.replace('d.envelope_payload','workflow.current_document_envelope(d)')},
+                           COALESCE((SELECT jsonb_object_agg(k,workflow.current_document_envelope(d)->k)
                              FROM unnest(ARRAY['content_kind','binary_path','immutable_storage_locator',
                                'prepared_source_extraction','decision_tree_formation','decision_unit_contract',
                                'decision_graph','decision_graph_evidence','decision_graph_reviews']) k
-                             WHERE d.envelope_payload ? k), '{{}}'::jsonb)
+                             WHERE workflow.current_document_envelope(d) ? k), '{{}}'::jsonb)
                            || jsonb_build_object('quality_processing_runs', COALESCE((
                                SELECT jsonb_agg((SELECT jsonb_object_agg(k,a->k)
                                    FROM unnest(ARRAY['outcome','document_extraction','extractor_versions','source_fragments']) k
                                    WHERE a ? k) ORDER BY n)
-                               FROM jsonb_array_elements(COALESCE(NULLIF(d.envelope_payload->'quality_processing_runs','null'::jsonb),'[]'::jsonb))
+                               FROM jsonb_array_elements(COALESCE(NULLIF(workflow.current_document_envelope(d)->'quality_processing_runs','null'::jsonb),'[]'::jsonb))
                                  WITH ORDINALITY AS runs(a,n)), '[]'::jsonb)) AS review_inputs
                     FROM workflow.documents d
                     LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
@@ -583,12 +566,7 @@ class _PostgresBadgeCountsMixin:
             releases = self._canonical_list_release_rows(list(summaries))
             lifecycle: dict[str, dict[str, str]] = {}
             for sid, summary in summaries.items():
-                if self.canonical_publication_store is None:
-                    state = str(summary["envelope"].get("state") or "")
-                    release_status = state if state in {"published", "withdrawn", "superseded"} else "none"
-                    serving_status = "active" if release_status == "published" else "inactive"
-                else:
-                    release_status, serving_status = self._release_dimensions(releases.get(sid))
+                release_status, serving_status = self._release_dimensions(releases.get(sid))
                 lifecycle[sid] = derive_lifecycle_status(
                     readiness={}, release_status=release_status, serving_status=serving_status,
                 )
@@ -749,9 +727,9 @@ class _PostgresBadgeCountsMixin:
             review_count = self._navigation_review_count(account)
         return {
             "ingest": int(row.get("ingest") or 0) if "researcher" in roles else 0,
-            "tree": int(row.get("tree") or 0)
-            if roles & {"researcher", "reviewer", "publisher"}
-            else 0,
+            # Compatibility response slot only: Documenten has no review queue.
+            # Assigned review work is counted by the existing review projection.
+            "tree": 0,
             "review": review_count if "reviewer" in roles else 0,
             "publish": publish,
             "accounts": 0,

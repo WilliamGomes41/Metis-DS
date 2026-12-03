@@ -2,17 +2,18 @@
 from src.request_diagnostics_v1 import diagnostic_phase
 
 import asyncio
-import re
+import json
 from html import escape
 import uuid
 from urllib.parse import urlencode
 
-from fastapi import Request, Query
+from fastapi import HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from src.operations_console_v1 import ConsoleError
-from src.review.beslisboom_path_v1 import review_path_for_klasse
-from src.vorming.source_selection_v1 import UNCHECKED, comparable_observations, projection
+from src.vorming.source_selection_v1 import (
+    UNCHECKED, comparable_observations, progress_attempt_key, projection, summary_projection,
+)
 from src.vorming.knowledge_materialisation_v1 import source_reconstruction_scope
 
 
@@ -49,13 +50,16 @@ def _source_pages_html(envelope: dict, diagnostic: dict, document: str, *, edita
                 <label>Reden<select name="category" required>{page_options}</select></label>
                 <label>Toelichting<input name="note" value="{escape(str(draft.get("note") or ""), quote=True) if str(draft.get("page")) == str(row["page"]) else ""}" required minlength="10" maxlength="500"></label>
                 <button type="submit">Pagina verantwoorden</button></form></td></tr>''')
-            else:
+            elif envelope['class'] == 'beslisboom':
                 owner = '/source-selection?' + urlencode({'document': document}) + '#source-page-' + str(int(row['page']))
                 rows.append(f'<tr><td>Pagina {int(row["page"])}</td><td>{escape(problem)}</td><td>{escape(action)}</td>'
                             f'<td><a href="{escape(owner, quote=True)}">Pagina verantwoorden in Vorming</a></td></tr>')
+            else:
+                rows.append(f'<tr><td>Pagina {int(row["page"])}</td><td>{escape(problem)}</td><td>{escape(action)}</td><td>Open</td></tr>')
         parts.append('<section id="paginas"><h3>Onopgeloste pagina’s</h3>'
-                     '<p>Verantwoord alleen een pagina zonder kennisinhoud in Vorming. Start daarna de verwerking opnieuw.</p>'
-                     '<table><thead><tr><th>Pagina</th><th>Probleem</th><th>Herstelactie</th><th>Verantwoorden</th></tr></thead>'
+                     + ('<p>Verantwoord alleen een pagina zonder kennisinhoud in Vorming. Start daarna de verwerking opnieuw.</p>'
+                        if envelope['class'] == 'beslisboom' else '')
+                     + '<table><thead><tr><th>Pagina</th><th>Probleem</th><th>Herstelactie</th><th>Verantwoorden</th></tr></thead>'
                      f'<tbody>{"".join(rows)}</tbody></table></section>')
     # Accepted-extraction evidence belongs to Inzicht. Vorming only needs
     # current findings/accountings; reading it here would repeat collect's read.
@@ -89,6 +93,14 @@ def source_recovery_controls(envelope, processing, account, *, draft=None, error
     from src.settings.insight_v1 import _DIAGNOSIS_UNFINISHED_STATES
     blocked = bool(blocking_code) or processing.get('state') in _DIAGNOSIS_UNFINISHED_STATES
     controls = ''
+    if processing.get('error_code') == 'decision_tree_model_route_retired':
+        controls = '<p>De AI-poging is afgesloten omdat beslisbomen voortaan door mensen worden geannoteerd.</p>'
+        if {'researcher', 'reviewer'} <= roles and envelope.get('review_policy'):
+            controls += ('<form method="post" action="/source-selection/annotation-successor">'
+                '<input type="hidden" name="document" value="' + escape(sid, quote=True) + '">'
+                '<input type="hidden" name="command_id" value="' + uuid.uuid4().hex + '">'
+                '<input type="hidden" name="expected_revision" value="' + escape(str(processing.get('objects_revision') or ''), quote=True) + '">'
+                '<button>Nieuwe werkrevisie voor annotatie maken</button></form>')
     if ('publisher' in roles and (account['account_id'] in envelope.get('named_reviewers', [])
             or account['account_id'] == envelope.get('uploader_account_id'))
             and processing.get('reason_code') == 'processing_attempt_limit_reached'
@@ -192,9 +204,7 @@ def _formation_problem_html(group, esc):
         for action in row['actions']:
             actions.setdefault(action['url'], action)
     direct = [a for a in actions.values() if not a['url'].startswith('/inzicht/')]
-    direct.sort(key=lambda a: 'task=repair' not in a['url'])
-    labels = {'Kandidaat herstellen': 'Herstel het voorstel',
-              'Bronbereik bekijken en behandelen': 'Bekijk en behandel dit bronstuk',
+    labels = {'Bronbereik bekijken en behandelen': 'Bekijk en behandel dit bronstuk',
               'Brongebruik bepalen of herstellen': 'Bekijk en behandel dit bronstuk',
               'Diagnose en herstelvoorwaarden': 'Bekijk de herstelvoorwaarden'}
     primary = direct[0] if direct else None
@@ -310,111 +320,6 @@ def _blockage_html(report, esc):
 
 
 @source_reconstruction_scope(reuse_existing=True)
-def render_continuation(console, account, document, object, *, return_task='', saved=False, review_revision=''):
-    """Present the existing literal repair command over its bounded read."""
-    from src import operations_console_app as ui
-    from src.review.review_passage_read_v1 import read_review_passage
-    inputs = read_review_passage(console, account, document, object)
-    obj = next((row for row in inputs.objects if row['object_id'] == object), None)
-    if obj is None:
-        raise ConsoleError('unknown_object')
-    proposal = ui.admission_of(obj).get('expand_merge') or {}
-    merged = str(proposal.get('merged_text') or '').strip()
-    current = str((obj.get('content') or {}).get('clean_text') or '')
-    adds_text = (' '.join(merged.split()) not in
-                 {' '.join(current.split()), ' '.join(ui.review_card_sentence(obj).split())})
-    available = proposal.get('kind') == 'sentence_continuation' and bool(merged) and adds_text
-    panel = '<h2>Afgebroken zin aanvullen</h2><p><b>Huidige passage:</b> ' + ui._esc(current) + '</p>'
-    if available:
-        parts = list(proposal.get('parts') or [])
-        missing = str(parts[1] if len(parts) > 1 else '').strip()
-        panel += ('<aside class="source-continuation-proposal">'
-            '<p><b>Ontbrekende brontekst:</b> ' + ui._esc(missing) + '</p>'
-            '<p><b>Herstelde passage:</b> ' + ui._esc(merged) + '</p>'
-            '<p>Na aanvullen ontstaat een nieuwe versie. Die versie is nog niet goedgekeurd '
-            'en moet opnieuw worden beoordeeld.</p></aside>')
-        if inputs.source_available and not console.snapshot_is_published(document):
-            panel += ('<form method="post" action="/review/context/accept">'
-                '<input type="hidden" name="snapshot_id" value="' + ui._esc(document) + '">'
-                '<input type="hidden" name="object_id" value="' + ui._esc(object) + '">'
-                '<input type="hidden" name="return_task" value="' + ui._esc(ui.normalize_review_task(return_task)) + '">'
-                + ui._snapshot_revision_input(inputs.revision) +
-                ('<input type="hidden" name="review_revision" value="' + ui._esc(review_revision) + '">' if review_revision else '') +
-                '<button class="btn-primary" type="submit">Passage aanvullen met brontekst</button></form>')
-        else:
-            panel += '<p class="banner warn">Bronaanvulling is hier alleen te lezen.</p>'
-    else:
-        panel += '<p>Er is geen actueel voorstel voor letterlijke bronaanvulling. Beoordeel de huidige passage in Review.</p>'
-    back = '/review?' + urlencode({'document': document, 'object': object,
-        'task': ui.normalize_review_task(return_task), **({'review_revision': review_revision} if review_revision else {})})
-    overview = '/source-selection?' + urlencode({'document': document})
-    notice = ('<p class="banner ok" role="status">De bronaanvulling is opgeslagen. '
-              'Beoordeel de huidige versie opnieuw in Review.</p>' if saved else '')
-    return ui._page(ui._nav(account, 'selection') +
-        '<section class="room review-room" data-formation-continuation><h1>Vorming</h1>'
-        '<p><a href="' + ui._esc(overview) + '">Voortgang en vormingsproblemen</a> · '
-        '<a href="' + ui._esc(back) + '">Deze passage beoordelen in Review</a></p>' + notice +
-        panel + ui._broncontext_html(obj, document, object, inputs.source_available) + '</section>')
-
-
-@source_reconstruction_scope(reuse_existing=True)
-def render_context(console, account, document, object, *, context_target='', context_mode='',
-                   context_page=0, context_q='', context_saved=False,
-                   context_draft=None, context_error='', review_revision=''):
-    """Present the existing bounded context read and command in its one workplace."""
-    from src import operations_console_app as ui
-    from src.review.review_passage_read_v1 import read_review_passage
-    from src.review.beslisboom_path_v1 import review_path_for_klasse
-    # Error rendering keeps the existing full-snapshot path: unsaved selected
-    # targets may be outside the bounded GET picker. Never silently drop them.
-    inputs = None
-    if context_draft is not None:
-        envelope = console._envelope(document)
-        if ('reviewer' not in account.get('roles', [])
-                or account['account_id'] not in envelope.get('named_reviewers', [])):
-            raise ConsoleError('reviewer_not_named_on_snapshot')
-        objects, revision = console.snapshot_objects_and_revision(document)
-    else:
-        inputs = read_review_passage(console, account, document, object,
-            context_target=context_target, choice_page=max(context_page, 0), choice_query=context_q)
-        envelope, objects, revision = inputs.envelope, inputs.objects, inputs.revision
-    obj = next((row for row in objects if row['object_id'] == object), None)
-    if obj is None:
-        raise ConsoleError('unknown_object')
-    projection, _ = ui._review_detail_projection(console, account, document, obj,
-        objects, review_path_for_klasse(envelope['class']), inputs)
-    editable = not console.snapshot_is_published(document)
-    panel = ui._source_context_panel(obj, objects, document, revision,
-        context_target=context_target, source_mode=context_mode == 'source',
-        draft=context_draft, error=context_error, projection=projection, editable=editable,
-        choices_html=ui._passage_choices_html(document, obj, inputs,
-            context_mode=context_mode, context_target=context_target) if editable else '')
-    saved = ('<p class="banner ok" role="status">Het contextbesluit is opgeslagen. '
-             'Beoordeel de betrokken passages opnieuw.</p>' if context_saved else '')
-    if review_revision:
-        origin = ui._esc(urlencode({'review_revision': review_revision}))
-        panel = re.sub(r'href="(/source-selection\?[^"#]*)(#[^"]*)?"',
-            lambda m: 'href="' + m[1] + '&amp;' + origin + (m[2] or '') + '"', panel)
-        panel = panel.replace('</form>',  '<input type="hidden" name="review_revision" value="' + ui._esc(review_revision) + '"></form>')
-    back = '/review?' + urlencode({'document': document, 'object': context_target or object, **({'review_revision': review_revision} if review_revision else {})})
-    overview = '/source-selection?' + urlencode({'document': document})
-    if inputs is not None:
-        available = inputs.source_available
-    else:
-        try:
-            console.open_source_passage(snapshot_id=document, object_id=object)
-            available = True
-        except ConsoleError:
-            available = False
-    return ui._page(ui._nav(account, 'selection') +
-        '<section class="room review-room" data-formation-context><h1>Vorming</h1>' +
-        '<p><a href="' + ui._esc(overview) + '">Voortgang en vormingsproblemen</a> · '
-        '<a href="' + ui._esc(back) + '">Deze passage beoordelen in Review</a></p>' + saved +
-        '<h2>Broncontext vastleggen</h2>' +
-        ui._broncontext_html(obj, document, object, available) + panel + '</section>')
-
-
-@source_reconstruction_scope(reuse_existing=True)
 def render_source_accountability(console, account, document):
     """Move the existing document inventory and exclusion form as one view."""
     from src import operations_console_app as ui
@@ -423,12 +328,19 @@ def render_source_accountability(console, account, document):
     envelope = console._envelope(document)
     if account['account_id'] not in envelope.get('named_reviewers', []):
         raise ConsoleError('reviewer_not_named_on_snapshot')
-    objects, revision = console.snapshot_objects_and_revision(document)
-    bindings = ui._review_bindings(console, document, objects=objects)
+    if getattr(console, 'workflow_document_store', None) is not None:
+        from src.review.review_passage_read_v1 import read_review_document
+        inputs = read_review_document(console, account, document, current_only=True)
+        envelope, objects, revision, bindings = inputs.envelope, inputs.objects, inputs.revision, inputs.bindings
+        fragments = inputs.fragments
+    else:
+        objects, revision = console.snapshot_objects_and_revision(document)
+        bindings = ui._review_bindings(console, document, objects=objects)
+        fragments = console.review_source_fragments(document)
     panel = ui._review_inventory(document, objects,
         review_path=review_path_for_klasse(envelope['class']), bindings=bindings,
         reviewer_id=account['account_id'], task='inventory', snapshot_revision=revision,
-        fragments=console.review_source_fragments(document), source_only=True,
+        fragments=fragments, source_only=True,
         edit_exclusions=not console.snapshot_is_published(document))
     overview = '/source-selection?' + urlencode({'document': document})
     review = '/review?' + urlencode({'document': document})
@@ -439,106 +351,376 @@ def render_source_accountability(console, account, document):
         '<a href="' + ui._esc(review) + '">Kennisvoorstellen beoordelen in Review</a></p>' + panel + '</section>')
 
 
-@source_reconstruction_scope(reuse_existing=True)
-def render_structure(console, account, document, *, conflict=False, q='', page=1):
-    """One presentation owner for the existing prose heading confirmation."""
-    from src import operations_console_app as ui
-    from src.review.beslisboom_path_v1 import review_path_for_klasse
-    console._require_role(account['account_id'], 'reviewer')
-    envelope = console._envelope(document)
-    if account['account_id'] not in envelope.get('named_reviewers', []):
-        raise ConsoleError('reviewer_not_named_on_snapshot')
-    review_path = review_path_for_klasse(envelope['class'])
-    if review_path == 'boom':
-        return RedirectResponse('/review?' + urlencode({'document': document, 'task': 'structure'}), status_code=303)
-    objects, revision = console.snapshot_objects_and_revision(document)
-    bindings = ui._review_bindings(console, document, objects=objects)
-    headings = ui._review_route_objects(objects, review_path=review_path,
-        bindings=bindings, reviewer_id=account['account_id'], canonical_task='structure',
-        fragments=console.review_source_fragments(document))
-    copy = ui._review_lane_copy(review_path, headings)
-    editable = not console.snapshot_is_published(document)
-    rows = ''.join(ui._review_index_item(obj, document, checkbox=editable, task='structure') for obj in headings)
-    panel = '<p class="review-task-empty">Er zijn geen open koppen om te bevestigen.</p>'
-    if headings:
-        panel = '<ol class="object-index review-heading-list">' + rows + '</ol>'
-        if editable:
-            panel = ('<form method="post" action="/review/headings/batch-confirm">'
-                '<input type="hidden" name="snapshot_id" value="' + ui._esc(document) + '">'
-                '<input type="hidden" name="interaction_id" value="' + ui._esc(ui.new_review_interaction_id()) + '">'
-                + ui._snapshot_revision_input(revision) +
-                '<div class="review-batch-tools"><span>Selecteer alleen koppen die je hebt gecontroleerd.</span>'
-                '<button class="btn-secondary" type="button" data-select-review-batch>Selecteer alles</button>'
-                '<button class="btn-secondary" type="button" data-clear-review-batch>Selectie wissen</button></div>'
-                + panel + '<button class="btn-primary" type="submit">' + ui._esc(copy['fast_button']) + '</button></form>')
-    if not editable:
-        panel = '<p class="banner warn">Deze gepubliceerde werkversie is alleen te lezen.</p>' + panel
-    overview = '/source-selection?' + urlencode({'document': document})
-    review_params = {'document': document}
-    if q or page != 1:
-        review_params.update(q=q, page=page)
-    review = '/review?' + urlencode(review_params)
-    return ui._page(ui._nav(account, 'selection') +
-        '<section class="room review-room" data-formation-structure><h1>Vorming</h1>'
-        + ui._task_links('review') +
-        '<h2>' + ui._esc(copy['fast_title']) + '</h2><p>Controleer de koppen tegen de oorspronkelijke bron en bevestig je selectie als structuur.</p>'
-        '<p><a href="' + ui._esc(overview) + '">Voortgang en vormingsproblemen</a> · '
-        '<a href="' + ui._esc(review) + '">Kennisvoorstellen beoordelen in Review</a></p>'
-        + ui._review_conflict_html(conflict) + '<section class="review-section review-lane-fast">' + panel + '</section></section>')
+ACTIVE_PROGRESS = {"bezig", "wacht op uitvoering"}
+
+
+def _phase_label(phase):
+    return {'source_and_validation': 'Bron lezen en controleren', 'reserved': 'Gereserveerd',
+                 'extraction_started': 'Brontekst uitlezen', 'extraction_finished': 'Brontekst beschikbaar',
+                 'model_request': 'Bronpassages selecteren', 'model_response': 'Selectie controleren',
+                 'proposal_received': 'Kandidaten controleren', 'activated': 'Resultaat opgeslagen',
+                 'validation_started': 'Brongetrouwheid voorbereiden',
+                 'source_reconstructed': 'Bronpassages reconstrueren', 'response_received': 'Modelantwoord ontvangen',
+                 'proposal_parsed': 'Voorstel controleren', 'evidence_resolved': 'Bronvelden en relaties controleren',
+                 'formation_accounted': 'Brondekking controleren', 'stopped': 'Verwerking gestopt'}.get(phase, 'Bronselectie en controle')
+
+
+def _progress_html(result, esc):
+    progress = ''
+    if result['state'] == 'bezig':
+        elapsed = result['elapsed_seconds']
+        phase = _phase_label(result['phase'])
+        remaining = result['remaining_seconds']
+        progress = (f'<p>Fase: {esc(phase)} · Verstreken: {esc(_minutes(elapsed)) if elapsed is not None else "onbekend"}'
+                    f'<span data-source-remaining{"" if remaining else " hidden"}>'
+                    f' · Geschat resterend: {esc(_range(remaining))}</span></p>')
+    if result.get('blocked_reason'):
+        reason = {'processing_attempt_expired':'De totale tijdslimiet is bereikt',
+                  'source_task_budget_exhausted':'Het verwerkingsbudget is uitgeput',
+                  'processing_document_call_budget_exhausted':'Het maximum aantal modelaanroepen is bereikt',
+                  'processing_configuration_changed':'De verwerkingsconfiguratie is gewijzigd',
+                  'researcher_role_required':'De uitvoeringsbevoegdheid is ingetrokken',
+                  'not_authenticated':'Het verantwoordelijke account is niet meer actief'}.get(result['blocked_reason'], 'Een verwerkingsvoorwaarde blokkeert de uitvoering')
+        progress = (f'<p>Verwerking vastgelopen: {esc(reason)}. '
+                    f'{esc(result.get("required_action") or "Los de blokkade op voordat u opnieuw start.")}</p>')
+    if result.get('budget_stopped') and not result.get('blocked_reason'):
+        counts = result.get('progress') or {}
+        done, open_ = counts.get('terminal_task_count'), counts.get('pending_task_count')
+        progress = (f'<p>Gestopt op taakbudget: {esc(done) if done is not None else "onbekend"} taken klaar, '
+                    f'{esc(open_) if open_ is not None else "onbekend"} taken open.</p>')
+    if result['state'] == 'wacht op uitvoering':
+        elapsed = result['elapsed_seconds']
+        deadline = result['deadline_seconds']
+        progress = (f'<p>Wacht op een uitvoeringsplek of conversiecapaciteit. '
+                    f'Verstreken sinds aanvraag: {esc(_minutes(elapsed)) if elapsed is not None else "onbekend"}. '
+                    f'Resterende totale tijdslimiet: {esc(_minutes(deadline)) if deadline is not None else "onbekend"}.</p>'
+                    '<p>De tijdslimiet loopt vanaf de aanvraag. Verloopt deze tijdens wachten, '
+                    'dan telt deze poging mee voor de herstelgrens. De geschatte verwerkingstijd bevat ook wachttijd.</p>')
+    return progress
+
+
+def _progress_script():
+    return """<script>
+(() => {
+  const controls = document.querySelector('[data-source-poll]');
+  const cards = new Map(Array.from(document.querySelectorAll('[data-source-attempt]'),
+    card => [card.dataset.sourceDocument, card]));
+  const feedback = controls.querySelector('[data-source-feedback]');
+  const pause = controls.querySelector('[data-source-pause]');
+  const refreshLink = controls.querySelector('a');
+  const picker = document.querySelector('#source-document');
+  const timeFormat = new Intl.DateTimeFormat('nl-NL', {timeStyle:'short'});
+  let lastRead = new Date();
+  let timer;
+  let paused = false;
+  let pending = false;
+  controls.hidden = false;
+
+  function schedule() {
+    clearTimeout(timer);
+    if (!document.hidden && !paused && !pending && cards.size) timer = setTimeout(refresh, 5000);
+  }
+
+  function setStatus(card, message) {
+    const status = card.querySelector('[data-source-status]');
+    if (status.textContent !== message) status.textContent = message;
+  }
+
+  function readProgress(params) {
+    return fetch('/source-selection/progress?' + params, {
+      redirect:'error', signal:AbortSignal.timeout(10000),
+    });
+  }
+
+  async function finish(card, row, manual) {
+    const id = card.dataset.sourceDocument;
+    cards.delete(id);
+    const detail = card.querySelector('[data-source-detail-link]') || document.createElement('a');
+    detail.className = 'btn-secondary';
+    detail.href = '/source-selection?' + new URLSearchParams({document:id});
+    detail.textContent = row?.state === 'volledigheid nog niet gecontroleerd'
+      ? 'Volledigheid controleren' : 'Actuele voortgang bekijken';
+    if (!detail.isConnected) card.querySelector('.source-actions').prepend(detail);
+    if (!row || id !== controls.dataset.sourceDetail || id !== picker.value ||
+        (!manual && (document.hidden || paused))) return;
+    const response = await readProgress(new URLSearchParams({
+      snapshot:id, detail:id, attempt:row.attempt, offset:controls.dataset.sourceOffset,
+    }));
+    if (response.status === 401 || response.status === 403) {
+      hideCard(id, card);
+      return false;
+    }
+    if (!response.ok) throw Error('Detail unavailable');
+    const {rows} = await response.json();
+    const current = rows.find(item => item.snapshot === id);
+    if (!current) {
+      hideCard(id, card);
+      return false;
+    }
+    if (current.attempt !== row.attempt || !current.detail || id !== picker.value) return;
+    replaceCard(card, current.detail);
+  }
+
+  function replaceCard(card, html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const replacement = template.content.firstElementChild;
+    if (replacement?.dataset.sourceDocument !== card.dataset.sourceDocument) return;
+    replacement.dataset.selected = card.dataset.selected;
+    const estimate = replacement.querySelector('.source-estimate');
+    if (estimate) estimate.textContent = card.querySelector('.source-estimate').textContent;
+    const replace = () => {
+      if (card.isConnected && !card.contains(document.activeElement)) card.replaceWith(replacement);
+    };
+    if (card.contains(document.activeElement)) card.addEventListener('focusout', () => setTimeout(replace, 0));
+    else replace();
+  }
+
+  function apply(card, row, manual) {
+    const progress = card.querySelector('[data-source-progress]');
+    if (row.attempt !== card.dataset.sourceAttempt) {
+      setStatus(card, 'De verwerking is overgegaan naar een andere poging.');
+      progress.replaceChildren();
+      return finish(card);
+    }
+    if (row.state !== card.dataset.sourceState || row.phase !== card.dataset.sourcePhase) {
+      setStatus(card, 'Status: ' + row.state);
+      if (row.running && row.state === 'bezig') {
+        const announcement = document.createElement('span');
+        announcement.className = 'sr-only';
+        announcement.textContent = ' · Fase: ' + row.phase_label;
+        card.querySelector('[data-source-status]').append(announcement);
+      }
+      card.dataset.sourceState = row.state;
+      card.dataset.sourcePhase = row.phase;
+    }
+    progress.innerHTML = row.progress;
+    const range = JSON.parse(card.dataset.sourceRange);
+    const remaining = progress.querySelector('[data-source-remaining]');
+    if (remaining && range && row.elapsed !== null && row.elapsed < range[1]) {
+      const minutes = seconds => seconds < 60 ? 'minder dan 1 min' : Math.ceil(seconds / 60) + ' min';
+      remaining.hidden = false;
+      remaining.textContent = ' · Geschat resterend: ongeveer ' +
+        minutes(range[0] - row.elapsed) + '–' + minutes(range[1] - row.elapsed) + ' (onzeker)';
+    }
+    if (!row.running) return finish(card, row, manual);
+  }
+
+  function hideCard(id, card) {
+    cards.delete(id);
+    card.remove();
+    Array.from(picker.options).find(option => option.value === id)?.remove();
+  }
+
+  async function refresh(manual = false) {
+    if (pending || !cards.size || (!manual && (document.hidden || paused))) return;
+    pending = true;
+    clearTimeout(timer);
+    try {
+      const active = Array.from(cards);
+      let lostAccess = false;
+      for (let start = 0; start < active.length; start += 50) {
+        if (!manual && (document.hidden || paused)) break;
+        const group = active.slice(start, start + 50);
+        const params = new URLSearchParams(group.map(([id]) => ['snapshot', id]));
+        const response = await readProgress(params);
+        if (response.status === 401 || response.status === 403) {
+          cards.forEach((card, id) => hideCard(id, card));
+          feedback.textContent = 'Toegang tot de voortgang is vervallen. Open Vorming opnieuw.';
+          return;
+        }
+        if (!response.ok) throw Error('Progress unavailable');
+        const {rows} = await response.json();
+        const current = new Map(rows.map(row => [row.snapshot, row]));
+        for (const [id, card] of group) {
+          const row = current.get(id);
+          if (row) lostAccess = (await apply(card, row, manual) === false) || lostAccess;
+          else {
+            hideCard(id, card);
+            lostAccess = true;
+          }
+        }
+      }
+      lastRead = new Date();
+      feedback.textContent = lostAccess ? 'Voor een document is de voortgang niet meer beschikbaar.'
+        : paused ? 'Automatisch bijwerken is gepauzeerd.' : '';
+    } catch {
+      feedback.textContent = 'Bijwerken niet gelukt. Laatst gelezen om ' + timeFormat.format(lastRead) +
+        '. Kies Ververs status om opnieuw te proberen.';
+    } finally {
+      pending = false;
+      schedule();
+    }
+  }
+
+  pause.addEventListener('click', () => {
+    paused = !paused;
+    pause.textContent = paused ? 'Updates hervatten' : 'Updates pauzeren';
+    feedback.textContent = paused ? 'Automatisch bijwerken is gepauzeerd.' : '';
+    schedule();
+  });
+  refreshLink.addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !cards.size) return;
+    event.preventDefault();
+    refresh(true);
+  });
+  document.addEventListener('visibilitychange', schedule);
+  schedule();
+})();
+</script>"""
+
+
+def require_decision_tree(envelope):
+    if envelope['class'] != 'beslisboom':
+        raise HTTPException(status_code=404)
 
 
 def install(app, console, require, page, nav, esc):
     from src.vorming.source_processing_dispatch_v1 import install_dispatcher
+    from src.vorming.source_selection_v1 import uses_annotation_card
     dispatcher = install_dispatcher(app, console)
 
+    def render_card(envelope, actor, observations, *, selected, detail, offset):
+        sid = envelope['snapshot_id']
+        if uses_annotation_card(envelope):
+            query = esc(urlencode({'document': sid}))
+            latest = next(reversed(envelope.get('processing_attempts') or []), {})
+            if envelope['annotation_source_prepared'] or envelope.get('annotation_source_started'):
+                readiness = 'prepared' if envelope['annotation_source_prepared'] else 'preparing'
+                annotate = f'<a class="btn-primary" data-open-annotation="{readiness}" href="/annotations?{query}">Annoteren</a>'
+            elif not envelope.get('received_source') or envelope['annotation_has_formed_work']:
+                annotate = '<p>Lever een nieuwe bronversie in om deze tekst te annoteren.</p>'
+                if 'researcher' in actor['roles']:
+                    annotate += '<a class="btn-primary" href="/ingest">Nieuwe bronversie inleveren</a>'
+            elif latest.get('state') == 'running':
+                annotate = '<p>Bronvoorbereiding voor annotatie is beschikbaar zodra de lopende verwerking is beëindigd.</p>'
+            else:
+                from src.vorming.human_annotation_ui_v1 import source_preparation_form
+
+                # This card was captured without formed objects. The POST compares
+                # the empty-frontier token against the locked current document.
+                revision = console.workflow_document_store.revision_for_rows([])
+                annotate = source_preparation_form(sid, revision, 'Annoteren', esc)
+            return (f'<article class="doc-card" id="source-{esc(sid)}" data-source-document="{esc(sid)}" data-document-class="{esc(envelope["class"])}"'
+                    f' data-selected="{str(sid == selected).lower()}"><h2>{esc(envelope["title"])}</h2>'
+                    f'<p class="source-meta">Bronversie {esc(envelope["version"])}</p>'
+                    f'<div class="source-actions">{annotate}<a class="btn-secondary" href="/annotations/build?{query}">'
+                    'Bekijk status bouwopdrachten</a></div></article>'), None
+        # Volledige controle alleen voor het expliciet gekozen document (D-PERF-2).
+        report = None
+        if detail:
+            from src.vorming.formation_problems_v1 import collect
+            report = collect(console, actor_id=actor['account_id'], snapshot_id=sid)
+        result = (projection(console, actor_id=actor['account_id'], snapshot_id=sid, documents=[],
+                             observations=observations, processing=report['processing']) if detail
+                  else summary_projection(console, envelope=envelope, observations=observations))
+        action = ''
+        active = result['state'] in ACTIVE_PROGRESS
+        if not detail:
+            label = 'Voortgang bekijken' if active else 'Document openen'
+            marker = ' data-source-detail-link' if active else ''
+            action = f'<a class="btn-secondary" href="/source-selection?document={esc(sid)}"{marker}>{label}</a>'
+        elif active or result['state'] == 'voltooid':
+            pass  # Active details already show progress; completion owns Naar Review below.
+        elif result['state'] == UNCHECKED:
+            action = f'<a class="btn-secondary" href="/source-selection?document={esc(sid)}">Volledigheid controleren</a>'
+        elif result['can_start']:
+            label = 'Starten' if result['state'] == 'nog niet gestart' else 'Hervatten'
+            action = (f'<form method="post" action="/source-selection/start">'
+                      f'<input type="hidden" name="document" value="{esc(sid)}">'
+                      f'<input type="hidden" name="expected_revision" value="{esc(result["revision"])}">'
+                      f'<input type="hidden" name="command_id" value="{uuid.uuid4().hex}">'
+                      f'<button class="btn-primary">{label}</button></form>')
+        else:
+            action = '<p>Hervatten is nu niet beschikbaar. Bekijk de vormingsproblemen hieronder voor de vervolgstap.</p>'
+        summary = ''
+        if result['state'] in {'voltooid', 'onderbroken', 'mislukt', UNCHECKED}:
+            summary = (f'<p>{result["candidates"]} gevormde kandidaten · {result["source_passages"]} overige bronpassages · {result["blocked"]} geblokkeerde kandidaten · {result["formation_blockers"]} verwerkingsblokkades.</p>'
+                       f'<p>Poging technisch geslaagd: {"ja" if result["attempt_succeeded"] else "nee"}. '
+                       f'Volledige bronverwerking: {"ja" if result["formation_complete"] else "nog niet bevestigd"}.</p>')
+        if result['candidates'] is None:
+            summary = '<p>Aantallen kandidaten en bronpassages zijn nog niet gecontroleerd. Open het document voor de actuele controles en vervolgacties.</p>'
+        diagnosis_link = ('' if detail else f'<a class="btn-secondary" href="/source-selection?{esc(urlencode({"document": sid}))}#formation-problems">Vormingsproblemen</a>')
+        diagnosis_link += f'<a class="btn-secondary" href="/inzicht/document?{esc(urlencode({"document": sid}))}">Bekijk diagnose in Inzicht</a>'
+        review = f'<a class="btn-primary" href="/review?document={esc(sid)}">Naar Review</a>' if result['review_available'] else ''
+        extent = _size(result["bytes"]) if result['bytes'] is not None else 'Bestandsgrootte onbekend'
+        fragment_count = envelope.get('source_fragment_count')
+        if fragment_count is not None:
+            extent += f' · {fragment_count} opgeslagen bronfragmenten'
+        problems = ''
+        if report is not None:
+            status = report['processing']
+            work_revision_url = None
+            if (not result['can_start'] and status.get('state') != 'running' and status.get('formation_incomplete')
+                    and 'researcher' in actor['roles'] and actor['account_id'] in envelope.get('named_reviewers', [])):
+                work_revision_url = '/review/policy?' + urlencode({'document': sid})
+            # collect has already loaded this request's full envelope; the list row is compact.
+            document = console._envelope(sid)
+            if 'decision_graph' in document:
+                if 'reviewer' in actor['roles'] and actor['account_id'] in document.get('named_reviewers', []):
+                    graph = esc(urlencode({'document': sid, 'task': 'graph'}))
+                    action += f'<a class="btn-secondary" href="/source-selection?{graph}">Beslisstructuur vastleggen</a>'
+                if not review:
+                    review = f'<a class="btn-primary" href="/review?document={esc(sid)}">Naar Review</a>'
+            if status.get('error_code') == 'decision_tree_model_route_retired':
+                status = {**status, 'objects_revision': console.objects_revision(sid)}
+            problems = source_recovery_controls(document, status, actor)
+            problems += ('<section class="formation-room" id="formation-problems">' +
+                _formation_problems_html(report, offset=offset, esc=esc, work_revision_url=work_revision_url) + '</section>')
+        key = progress_attempt_key(next(reversed(envelope.get('processing_attempts') or []), {}))
+        live = ''
+        status_markup = f'<p role="status">Status: {esc(result["state"])}</p>'
+        progress_markup = _progress_html(result, esc)
+        if active and key:
+            live = (f' data-source-attempt="{esc(key)}" data-source-phase="{esc(result["phase"])}"'
+                    f' data-source-state="{esc(result["state"])}"'
+                    f' data-source-range="{esc(json.dumps(result["estimate"]["range_seconds"]))}"')
+            status_markup = f'<p role="status" data-source-status>Status: {esc(result["state"])}</p>'
+            progress_markup = f'<div data-source-progress>{progress_markup}</div>'
+        return (f'<article class="doc-card" id="source-{esc(sid)}" data-source-document="{esc(sid)}" data-document-class="{esc(envelope["class"])}"'
+                f' data-selected="{str(sid == selected).lower()}"{live}>'
+                f'<h2>{esc(result["title"])}</h2><p class="source-meta">{esc(result["filename"])} · Bronversie {esc(result["version"])} · {esc(extent)}</p>'
+                f'{status_markup}<p class="source-estimate">{esc(_estimate(result["estimate"]))}</p>'
+                f'{progress_markup}{summary}'
+                f'<div class="source-actions">{action}{review}{diagnosis_link}</div>{problems}</article>'), result
+
     @app.get('/source-selection', response_class=HTMLResponse)
-    def selection_get(request: Request, document: str = '', offset: int = Query(0, ge=0),
-                      object: str = '', context_target: str = '', context_mode: str = '',
-                      context_page: int = 0, context_q: str = '', context_saved: str = '',
-                      task: str = '', q: str = '', review_page: int = Query(1, alias='page'),
-                      return_task: str = '', continuation_saved: str = '',
-                      repair_kind: str = 'source_units', repair_saved: str = '', graph_saved: str = '', review_revision: str = ''):
+    def selection_get(request: Request, document: str = '', selected_document: str = '', offset: int = Query(0, ge=0),
+                      object: str = '', task: str = '', graph_saved: str = ''):
+        context_editor = request.query_params.get('context_target') or request.query_params.get('context_mode') == 'source'
+        if object or context_editor or task not in {'', 'graph', 'disposition'}:
+            raise HTTPException(status_code=404)
         with diagnostic_phase("authorization"):
             actor = require(request)
-        if task == 'structure' and document:
-            return render_structure(console, actor, document, q=q, page=review_page)
+        if task and not document:
+            raise HTTPException(status_code=404)
+        if task:
+            from src.vorming.source_selection_v1 import authorize_account
+            if actor.get('_view_document') and document != actor['_view_document']:
+                raise ConsoleError('reviewer_not_named_on_snapshot')
+            envelope = console._envelope(document)
+            authorize_account(actor, envelope)
+            require_decision_tree(envelope)
+        if document and not task and not selected_document and not actor.get('_view_document'):
+            from src.vorming.human_annotation_v1 import owns_source
+            if owns_source(console, document):
+                return RedirectResponse('/annotations?' + urlencode({'document': document}), status_code=303)
         if task == 'graph' and document:
             from src.review.decision_review_ui_v1 import render_graph
             body = render_graph(console, actor, document, editing=True)
             if graph_saved == 'yes':
                 body = body.replace('<h2>Beslisstructuur vastleggen</h2>', '<h2>Beslisstructuur vastleggen</h2><p class="banner ok" role="status">De beslisstructuur is opgeslagen. Beoordeel de huidige graaf in Review.</p>')
             return body
-        if task == 'repair' and document:
-            if object:
-                from src.review.deterministic_review_repair_v1 import render_repair
-                body = render_repair(console, request, {'snapshot_id': document, 'object_id': object, 'review_revision': review_revision},
-                    repair_kind=repair_kind, saved=repair_saved == 'yes')
-                return body
-            console._require_role(actor['account_id'], 'reviewer')
-            envelope = console._envelope(document)
-            if actor['account_id'] not in envelope['named_reviewers']:
-                raise ConsoleError('reviewer_not_named_on_snapshot')
-            from src import operations_console_app as ui
-            objects = console.snapshot_objects(document)
-            panel = ui._review_inventory(document, objects, review_path=review_path_for_klasse(envelope['class']),
-                bindings=ui._review_bindings(console, document, objects=objects), reviewer_id=actor['account_id'],
-                task='repair', fragments=console.review_source_fragments(document))
-            diagnosis = '/inzicht/document?' + urlencode(dict(document=document))
-            return page(nav(actor, 'selection') + '<section class="room"><h1>Vorming</h1><h2>Passages herstellen</h2>' + panel +
-                '<p><a href="' + esc(diagnosis) + '">Documentdiagnose en bewijs bekijken</a></p></section>')
-        if task == 'continuation' and object:
-            return render_continuation(console, actor, document, object,
-                return_task=return_task, saved=continuation_saved == 'yes', review_revision=review_revision)
-        if object:
-            return render_context(console, actor, document, object, context_target=context_target,
-                context_mode=context_mode, context_page=context_page, context_q=context_q,
-                context_saved=context_saved == 'yes', review_revision=review_revision)
         if task == 'disposition' and document:
             return render_source_accountability(console, actor, document)
         # Overview owns compact progress inputs; only the chosen document loads detail.
         scoped_document = actor.get('_view_document')
-        documents = ([console._envelope(scoped_document)] if scoped_document else
-                     console.source_selection_documents(actor_id=actor['account_id'], document=document))
+        documents = console.source_selection_documents(
+            actor_id=actor['account_id'],
+            document=document if not selected_document and not scoped_document else '',
+            snapshot_ids=[scoped_document] if scoped_document else None,
+        )
+        document = selected_document or document
         visible = documents
         if document and document not in {row['snapshot_id'] for row in visible}:
             raise ConsoleError('reviewer_not_named_on_snapshot')
@@ -547,160 +729,103 @@ def install(app, console, require, page, nav, esc):
         cards = []
         running_visible = False
         # Eén keer per verzoek (PR-b): vergelijkbare metingen over alle documenten.
-        observations = comparable_observations(documents)
+        observations = comparable_observations([row for row in documents if row['class'] == 'beslisboom'])
         for envelope in visible:
-            sid = envelope['snapshot_id']
-            # Volledige controle alleen voor het expliciet gekozen document (D-PERF-2).
-            from src.vorming.source_selection_v1 import summary_projection
-            detail = bool(document) and sid == document
-            report = None
-            if detail:
-                from src.vorming.formation_problems_v1 import collect
-                report = collect(console, actor_id=actor['account_id'], snapshot_id=sid)
-            result = (projection(console, actor_id=actor['account_id'], snapshot_id=sid, documents=documents,
-                                 observations=observations, processing=report['processing']) if detail
-                      else summary_projection(console, envelope=envelope, observations=observations))
-            action = ''
-            if result['state'] in {'bezig', 'wacht op uitvoering'}:
-                running_visible = True
-            if not detail:
-                label = 'Voortgang bekijken' if result['state'] in {'bezig', 'wacht op uitvoering'} else 'Document openen'
-                action = f'<a class="btn-secondary" href="/source-selection?document={esc(sid)}">{label}</a>'
-                if result['state'] in {'bezig', 'wacht op uitvoering'}:
-                    action += '<p class="progress-refresh">Deze pagina ververst elke 5 seconden zolang de verwerking loopt.</p>'
-            elif result['state'] in {'bezig', 'wacht op uitvoering'}:
-                if sid == selected:
-                    # This page already polls the selected document; a link to itself only reloads.
-                    action = '<p class="progress-refresh">Deze pagina ververst elke 5 seconden zolang de verwerking loopt.</p>'
-                    running_visible = True
-                else:
-                    action = f'<a class="btn-secondary" href="/source-selection?document={esc(sid)}">Voortgang bekijken</a>'
-            elif result['state'] == 'voltooid':
-                action = ''  # The primary Naar Review action below owns continuation.
-            elif result['state'] == UNCHECKED:
-                action = f'<a class="btn-secondary" href="/source-selection?document={esc(sid)}">Volledigheid controleren</a>'
-            elif result['can_start']:
-                label = 'Starten' if result['state'] == 'nog niet gestart' else 'Hervatten'
-                from src.vorming.processing_document_budget_v1 import enabled as document_budget_enabled
-                authorization = ('<p>Starten geeft één opdracht voor het volledige document, binnen vier uur inclusief wachttijd. '
-                    'Het maximum aantal modelaanroepen is tweemaal het aantal geplande taken.</p>' if document_budget_enabled() else '')
-                action = authorization + (f'<form method="post" action="/source-selection/start">'
-                          f'<input type="hidden" name="document" value="{esc(sid)}">'
-                          f'<input type="hidden" name="expected_revision" value="{esc(result["revision"])}">'
-                          f'<input type="hidden" name="command_id" value="{uuid.uuid4().hex}">'
-                          f'<button class="btn-primary">{label}</button></form>')
-            else:
-                action = '<p>Hervatten is nu niet beschikbaar. Bekijk de vormingsproblemen hieronder voor de vervolgstap.</p>'
-            progress = ''
-            if result['state'] == 'bezig':
-                elapsed = result['elapsed_seconds']
-                phase = {'source_and_validation': 'Bron lezen en controleren', 'reserved': 'Gereserveerd',
-                         'extraction_started': 'Brontekst uitlezen', 'extraction_finished': 'Brontekst beschikbaar',
-                         'model_request': 'Bronpassages selecteren', 'model_response': 'Selectie controleren',
-                         'proposal_received': 'Kandidaten controleren', 'activated': 'Resultaat opgeslagen',
-                         'validation_started': 'Brongetrouwheid voorbereiden',
-                         'source_reconstructed': 'Bronpassages reconstrueren', 'response_received': 'Modelantwoord ontvangen',
-                         'proposal_parsed': 'Voorstel controleren', 'evidence_resolved': 'Bronvelden en relaties controleren',
-                         'formation_accounted': 'Brondekking controleren', 'stopped': 'Verwerking gestopt'}.get(result['phase'], 'Bronselectie en controle')
-                progress = (f'<p>Fase: {esc(phase)} · Verstreken: {esc(_minutes(elapsed)) if elapsed is not None else "onbekend"}'
-                            f' · Geschat resterend: {esc(_range(result["remaining_seconds"]))}</p>')
-            if result.get('blocked_reason'):
-                reason = {'processing_attempt_expired':'De totale tijdslimiet is bereikt',
-                          'source_task_budget_exhausted':'Het verwerkingsbudget is uitgeput',
-                          'processing_document_call_budget_exhausted':'Het maximum aantal modelaanroepen is bereikt',
-                          'processing_configuration_changed':'De verwerkingsconfiguratie is gewijzigd',
-                          'researcher_role_required':'De uitvoeringsbevoegdheid is ingetrokken',
-                          'not_authenticated':'Het verantwoordelijke account is niet meer actief'}.get(result['blocked_reason'], 'Een verwerkingsvoorwaarde blokkeert de uitvoering')
-                progress = (f'<p>Verwerking geblokkeerd: {esc(reason)}. '
-                            f'{esc(result.get("required_action") or "Los de blokkade op voordat u opnieuw start.")}</p>')
-            if result.get('document_budget'):
-                budget = result['document_budget']
-                maximum = budget['max_model_calls']
-                calls = (f"{budget['calls_reserved']} van {maximum}" if maximum is not None else "maximum volgt uit de taakplanning")
-                progress += (f'<p>Documentbudget: vier uur inclusief wachttijd. '
-                    f'Resterend: {esc(_minutes(budget["remaining_seconds"]))}. Modelaanroepen gereserveerd: {esc(calls)}.</p>')
-            if result.get('budget_stopped') and not result.get('blocked_reason'):
-                counts = result.get('progress') or {}
-                done, open_ = counts.get('terminal_task_count'), counts.get('pending_task_count')
-                progress = (f'<p>Gestopt op taakbudget: {esc(done) if done is not None else "onbekend"} taken klaar, '
-                            f'{esc(open_) if open_ is not None else "onbekend"} taken open.</p>')
-            if result['state'] == 'wacht op uitvoering':
-                elapsed = result['elapsed_seconds']
-                deadline = result['deadline_seconds']
-                progress = (f'<p>Wacht op een uitvoeringsplek of conversiecapaciteit. '
-                            f'Verstreken sinds aanvraag: {esc(_minutes(elapsed)) if elapsed is not None else "onbekend"}. '
-                            f'Resterende totale tijdslimiet: {esc(_minutes(deadline)) if deadline is not None else "onbekend"}.</p>'
-                            '<p>De tijdslimiet loopt vanaf de aanvraag. Verloopt deze tijdens wachten, '
-                            'dan telt deze poging mee voor de herstelgrens. De geschatte verwerkingstijd bevat ook wachttijd.</p>')
-            summary = ''
-            if result['state'] in {'voltooid', 'onderbroken', 'mislukt', UNCHECKED}:
-                summary = (f'<p>{result["candidates"]} gevormde kandidaten · {result["source_passages"]} overige bronpassages · {result["blocked"]} geblokkeerde kandidaten · {result["formation_blockers"]} verwerkingsblokkades.</p>'
-                           f'<p>Poging technisch geslaagd: {"ja" if result["attempt_succeeded"] else "nee"}. '
-                           f'Volledige bronverwerking: {"ja" if result["formation_complete"] else "nog niet bevestigd"}.</p>')
-            if result['candidates'] is None:
-                summary = '<p>Aantallen kandidaten en bronpassages zijn nog niet gecontroleerd. Open het document voor de actuele controles en vervolgacties.</p>'
-            diagnosis_link = ('' if detail else f'<a class="btn-secondary" href="/source-selection?{esc(urlencode({"document": sid}))}#formation-problems">Vormingsproblemen</a>')
-            diagnosis_link += f'<a class="btn-secondary" href="/inzicht/document?{esc(urlencode({"document": sid}))}">Bekijk diagnose in Inzicht</a>'
-            if (detail and 'reviewer' in actor.get('roles', [])
-                    and actor['account_id'] in envelope.get('named_reviewers', [])):
-                diagnosis_link += (f'<a class="btn-secondary" href="/source-selection?{esc(urlencode({"document": sid, "task": "disposition"}))}">'
-                                   'Brongebruik verantwoorden</a>')
-                if review_path_for_klasse(envelope['class']) != 'boom':
-                    diagnosis_link += (f'<a class="btn-secondary" href="/source-selection?{esc(urlencode({"document": sid, "task": "structure"}))}">'
-                                       'Koppen controleren</a>')
-            review = f'<a class="btn-primary" href="/review?document={esc(sid)}">Naar Review</a>' if result['review_available'] else ''
-            extent = _size(result["bytes"]) if result['bytes'] is not None else 'Bestandsgrootte onbekend'
-            fragment_count = envelope.get('source_fragment_count')
-            if fragment_count is not None:
-                extent += f' · {fragment_count} opgeslagen bronfragmenten'
-            problems = ''
-            if report is not None:
-                status = report['processing']
-                work_revision_url = None
-                if (not result['can_start'] and status.get('state') != 'running' and status.get('formation_incomplete')
-                        and 'researcher' in actor['roles'] and actor['account_id'] in envelope.get('named_reviewers', [])):
-                    work_revision_url = '/review/policy?' + urlencode({'document': sid})
-                # collect has already loaded this request's full envelope; the list row is compact.
-                problems = source_recovery_controls(console._envelope(sid), status, actor)
-                problems += ('<section class="formation-room" id="formation-problems">' +
-                    _formation_problems_html(report, offset=offset, esc=esc, work_revision_url=work_revision_url) + '</section>')
-            cards.append(f'<article class="doc-card" id="source-{esc(sid)}" data-source-document="{esc(sid)}" data-selected="{str(sid == selected).lower()}">'
-                         f'<h2>{esc(result["title"])}</h2><p class="source-meta">{esc(result["filename"])} · Bronversie {esc(result["version"])} · {esc(extent)}</p>'
-                         f'<p role="status">Status: {esc(result["state"])}</p>'
-                         f'<p class="source-estimate">{esc(_estimate(result["estimate"]))}</p>'
-                         f'{progress}{summary}<div class="source-actions">{action}{review}{diagnosis_link}</div>{problems}</article>')
+            markup, _ = render_card(envelope, actor, observations, selected=selected,
+                detail=bool(document) and envelope['snapshot_id'] == document, offset=offset)
+            cards.append(markup)
+            running_visible |= 'data-source-attempt=' in markup
         notice = '<div class="banner ok">Document veilig ontvangen. Start de bronverwerking wanneer je wilt.</div>' if request.query_params.get('received') == 'yes' else ''
-        # Any visible running/waiting document keeps the overview current.
-        # Every refresh reads the
-        # durable authority; no browser state can start another attempt.
-        script = '<script>setTimeout(function(){ window.location.reload(); }, 5000);</script>' if running_visible else ''
-        script += '<script>document.querySelectorAll("form[action=\\"/source-selection/start\\"]").forEach(function(form){form.addEventListener("submit",function(event){if(form.dataset.submitting){event.preventDefault();return;}form.dataset.submitting="yes";form.querySelector("button").disabled=true;});});</script>'
+        controls = ''
+        script = '<script>document.addEventListener("submit",function(event){const form=event.target;if(!form.matches("form[action=\\"/source-selection/start\\"]"))return;if(form.dataset.submitting){event.preventDefault();return;}form.dataset.submitting="yes";form.querySelector("button").disabled=true;});</script>'
+        script += """<script>
+(() => {
+const room = document.getElementById('source-selection');
+function remember(path, opening) {
+  try {
+    sessionStorage.setItem('metis-annotation-click', JSON.stringify({
+      path, opening, time: performance.timeOrigin + performance.now()
+    }));
+  } catch (_) { /* Timing is optional when browser storage is disabled. */ }
+}
+room.addEventListener('click', event => {
+  const link = event.target.closest('a[data-open-annotation]');
+  if (link && !event.defaultPrevented && event.button === 0 && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
+    remember(link.pathname + link.search, link.dataset.openAnnotation);
+  }
+});
+room.addEventListener('submit', event => {
+  const form = event.target;
+  if (!event.defaultPrevented && form.matches('form[action="/annotations/source"]')) {
+    remember('/annotations?' + new URLSearchParams({document:form.elements.document.value}), 'fresh');
+  }
+});
+})();
+</script>"""
+        if running_visible and not scoped_document:
+            refresh_url = request.url.path + (f'?{request.url.query}' if request.url.query else '')
+            refresh = f'<a class="btn-secondary" href="{esc(refresh_url)}">Ververs status</a>'
+            controls = (f'<div data-source-poll data-source-detail="{esc(document)}" data-source-offset="{offset}" hidden>'
+                        '<div class="source-actions"><button class="btn-secondary" type="button" data-source-pause>'
+                        'Updates pauzeren</button>' + refresh + '</div>'
+                        '<p role="status" data-source-feedback></p></div><noscript>' + refresh + '</noscript>')
+            script += _progress_script()
         return HTMLResponse(page(nav(actor, 'selection') + '<section class="room" id="source-selection"><h1>Vorming</h1>' + notice
                     + '<form method="get" class="source-picker"><label for="source-document">Document</label>'
-                    + '<div class="source-picker-row"><select id="source-document" name="document">' + options + '</select>'
-                    + '<button class="btn-secondary" type="submit">Document selecteren</button></div></form>'
+                    + '<div class="source-picker-row"><select id="source-document" name="selected_document">' + options + '</select>'
+                    + '<button class="btn-secondary" type="submit">Document selecteren</button></div></form>' + controls
                     + (''.join(sorted(cards, key=lambda card: 'data-selected="true"' not in card)) or '<p data-source-empty>Geen documenten beschikbaar voor bronverwerking.</p>') + '</section>' + script),
                             headers={'Cache-Control': 'no-store'})
 
-    @app.get('/formation-problems', response_class=HTMLResponse)
-    def formation_problems_get(request: Request, document: str = '', offset: int = Query(0, ge=0)):
-        require(request)
-        # Historical bookmarks only navigate; the existing owner checks the
-        # selected document and renders its one command form on the next GET.
-        query = {'document': document} if document else {}
-        if offset:
-            query['offset'] = offset
-        return RedirectResponse('/source-selection' + ('?' + urlencode(query) if query else ''),
-                                status_code=303, headers={'Cache-Control': 'no-store'})
+    @app.get('/source-selection/progress', response_class=JSONResponse)
+    def selection_progress(request: Request, snapshot: list[str] = Query(min_length=1, max_length=50),
+                           detail: str = '', attempt: str = '', offset: int = Query(0, ge=0)):
+        headers = {'Cache-Control': 'no-store'}
+        try:
+            actor = require(request)
+            scoped = actor.get('_view_document')
+            requested = list(dict.fromkeys(key for key in snapshot if not scoped or key == scoped))
+            documents = (console.source_selection_documents(actor_id=actor['account_id'], snapshot_ids=requested)
+                         if requested else [])
+            rows = []
+            for envelope in documents:
+                if envelope['class'] != 'beslisboom':
+                    continue
+                result = summary_projection(console, envelope=envelope, observations={})
+                sid = result['snapshot_id']
+                running = result['state'] in ACTIVE_PROGRESS
+                row = {'snapshot': sid, 'attempt': result['attempt_key'], 'state': result['state'],
+                       'phase': result['phase'], 'phase_label': _phase_label(result['phase']),
+                       'elapsed': result['elapsed_seconds'], 'progress': _progress_html(result, esc),
+                       'running': running}
+                if sid == detail and attempt and attempt == row['attempt'] and not running:
+                    card, current = render_card(envelope, actor, {}, selected=sid, detail=True, offset=offset)
+                    if (attempt in (current['attempt_key'], current['attempt_started_at'])
+                            and current['state'] not in ACTIVE_PROGRESS):
+                        row['detail'] = card
+                rows.append(row)
+        except ConsoleError as error:
+            if error.code == 'not_authenticated':
+                return JSONResponse({'error': 'not_authenticated'}, status_code=401, headers=headers)
+            if error.code in {'reviewer_not_named_on_snapshot', 'researcher_role_required'}:
+                return JSONResponse({'error': 'access_denied'}, status_code=403, headers=headers)
+            raise
+        return JSONResponse({'rows': rows}, headers=headers)
 
     @app.get('/inzicht/document/verwerkingsspoor')
-    def processing_trace_export(request: Request, document: str = ''):
+    def processing_trace_export(request: Request, document: str = '', attempt: str | None = None,
+                                origin_request: str | None = None):
         from src.vorming.source_selection_v1 import authorize
-        from src.vorming.processing_trace_v1 import processing_trace
+        from src.vorming.processing_trace_v1 import processing_trace, select_processing_attempt
         actor = require(request)
         envelope = console._envelope(document)
         authorize(console, actor['account_id'], envelope)
-        return JSONResponse(processing_trace(envelope), headers={'Cache-Control': 'no-store',
+        trace = processing_trace(envelope)
+        if attempt is not None or origin_request is not None:
+            selection = select_processing_attempt(envelope, attempt=attempt, origin_request=origin_request)
+            trace['selection'] = {'status': selection['status'],
+                                  'attempt_id': (selection.get('attempt') or {}).get('attempt_id')}
+        return JSONResponse(trace, headers={'Cache-Control': 'no-store',
             'Content-Disposition': 'attachment; filename=processing-trace.json'})
 
     @app.get('/inzicht/document/publicatiebewijs')
@@ -735,16 +860,40 @@ def install(app, console, require, page, nav, esc):
         return HTMLResponse(page(nav(actor, 'settings') + '<section class="room" id="blockage-report" style="overflow-wrap:anywhere">' + insight_tabs('documenten') +
             '<p><a href="/inzicht/document?' + esc(urlencode({'document': document})) + '">← Documentdiagnose</a></p>' + _blockage_html(report, esc) + selector + links + '</section>'), headers={'Cache-Control':'no-store'})
 
+    def reserve_tree(actor, sid, command, revision):
+        from src.vorming.source_selection_v1 import authorize_account
+        envelope = console._envelope(sid)
+        authorize_account(actor, envelope)
+        # Changing to or from a tree requires a separate successor snapshot.
+        require_decision_tree(envelope)
+        return console.reserve_source_selection(actor_id=actor['account_id'], snapshot_id=sid,
+                                                command_id=command, expected_revision=revision)
+
+    @app.post('/source-selection/annotation-successor')
+    async def annotation_successor(request: Request):
+        actor = require(request)
+        form = await request.form()
+        sid = str(form.get('document') or '')
+        status = console.processing_status(sid, actor_id=actor['account_id'])
+        if status.get('error_code') != 'decision_tree_model_route_retired':
+            raise ConsoleError('decision_review_command_required')
+        receipt = await asyncio.to_thread(console.create_review_successor, actor_id=actor['account_id'],
+            snapshot_id=sid, command_id=str(form.get('command_id') or ''),
+            expected_revision=str(form.get('expected_revision') or ''),
+            reason='Menselijke annotatie na afsluiting van de AI-poging.', receive_only=True)
+        return RedirectResponse('/annotations?' + urlencode({'document': receipt['snapshot_id']}), status_code=303)
+
     @app.post('/source-selection/start')
     async def selection_start(request: Request):
         actor = require(request)
         form = await request.form()
         sid = str(form.get('document') or '')
         try:
-            attempt, fresh = await asyncio.to_thread(console.reserve_source_selection,
-                actor_id=actor['account_id'], snapshot_id=sid, command_id=str(form.get('command_id') or ''),
-                expected_revision=str(form.get('expected_revision') or ''))
+            attempt, fresh = await asyncio.to_thread(reserve_tree, actor, sid,
+                str(form.get('command_id') or ''), str(form.get('expected_revision') or ''))
         except ConsoleError as exc:
+            if exc.code == 'decision_tree_annotation_required':
+                return RedirectResponse('/annotations?' + urlencode({'document': sid}), status_code=303)
             if exc.code != 'processing_attempt_in_progress':
                 raise
             return RedirectResponse('/source-selection?' + urlencode({'document': sid}), status_code=303)
@@ -753,3 +902,5 @@ def install(app, console, require, page, nav, esc):
         if attempt["state"] == "running":
             dispatcher.notify(sid, attempt)
         return RedirectResponse('/source-selection?' + urlencode({'document': sid}), status_code=303)
+
+    return dispatcher

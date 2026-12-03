@@ -103,10 +103,11 @@ def _roster(env, names):
     return '<p>Reviewdeelname: ' + esc('; '.join(text)) + '</p>'
 
 
-def filters(console, *, work, theme, q='', rows=None):
+def filters(console, *, work, theme, q='', rows=None, form_id=''):
     rows = console.list_document_cards() if rows is None else rows
     themes = sorted({str(e.get('family') or '') for e in rows} - {''})
-    return ('<form method="get" action="/review" class="review-filters"><label>Werk<select name="work">' +
+    target = f' id="{esc(form_id)}" tabindex="-1" aria-label="Reviewfilters"' if form_id else ''
+    return (f'<form method="get" action="/review" class="review-filters"{target}><label>Werk<select name="work">' +
             options([('mine', 'Mijn werk'), ('all', 'Alle reviewtrajecten')], work) +
             '</select></label><label>Thema<select name="theme">' +
             options([('', 'Alle thema’s'), *[(t, t) for t in themes]], theme) +
@@ -220,7 +221,10 @@ def install_routes(app, console, require, page):
             for target, available in choices['replace']:
                 forms.append(form('replace', 'Reviewer vervangen: '+names.get(target,'Voormalige reviewer'), available, target))
         from src.operations_console_app import _task_links
+        from src.review.four_eyes_v1 import advice_applies
         note = _task_links('review')
+        if any(advice_applies(obj) for obj in console.snapshot_objects(document)):
+            note += '<p data-four-eyes-advice>Metis adviseert een tweede beoordeling voor risicovolle passages in dit document.</p>'
         return page(navigation(actor,document)+'<h1>Deelnemers beheren</h1><p>'+esc(env['title'])+'</p>'+roster(console,env,names)+note+
                     ''.join(forms))
 

@@ -1,0 +1,1869 @@
+/* Source references only. Canonical text and object identity belong to the kernel. */
+import {bindRange} from '/annotations/binding.mjs';
+// #1060 slice 5: the card is the only way to annotate. The worker selects source text and chooses, in the menu
+// next to the selection, where it goes: the statement, what belongs to it, or its evidence. '−' in the card
+// removes. Metis derives the meaning; the reviewer confirms it. (Besluit William 2026-11-15: one way to add.)
+(async () => {
+  'use strict';
+  const state = JSON.parse(document.getElementById('annotation-data').textContent);
+  const el = id => document.getElementById('annotation-' + id);
+  // Record only a click on the corresponding document in this tab. The first
+  // confirmed save carries the sample, so opening and closing need no telemetry POST.
+  let clickTime = null, opening = null, readyMs = null, firstSelectionMs = null, timingSent = false;
+  try {
+    const savedClick = sessionStorage.getItem('metis-annotation-click');
+    sessionStorage.removeItem('metis-annotation-click');
+    const click = savedClick && JSON.parse(savedClick);
+    const age = click ? performance.timeOrigin - click.time : -1;
+    if (click && ['prepared','preparing','fresh'].includes(click.opening) && click.path === location.pathname + location.search && Number.isFinite(age) && age >= -5 && age < 600000) {
+      clickTime = click.time;
+      opening = click.opening;
+    }
+  } catch (_) { /* An unavailable clock or session store does not affect the editor. */ }
+  const elapsedFromClick = () => Math.max(0, Math.round(performance.timeOrigin + performance.now() - clickTime));
+
+  const sourceElements = new Map([...document.querySelectorAll('[data-source-block]')].map(node => [node.dataset.sourceBlock,node]));
+  const sourceText = new Map((state.anchor_blocks || []).map(block => [block.block_id,block.text]));
+  for (const [id,node] of sourceElements) sourceText.set(id,node.textContent);
+  state.cardSummaries = new Map();
+  const requested = new URLSearchParams(window.location.search).get('annotation');
+  // A save from the previous page can commit after the HTML was rendered.
+  // Verify the saved card before registering any editing handlers.
+  if (requested) {
+    try {
+      const url = '/annotations/card-basis?' + new URLSearchParams({document: state.snapshot_id,annotation: requested,objects_revision:state.objects_revision});
+      const response = await fetch(url, {cache: 'no-store'});
+      if (!response.ok) throw new Error();
+      const latest = await response.json();
+      const revision = state.entries.find(item => item.annotation_id === requested)?.revision;
+      if (['generation', 'working_revision_id', 'objects_revision', 'extraction_hash', 'normalization']
+          .some(key => latest[key] !== state[key]) || latest.revision !== (revision ?? 0)) {
+        location.reload();
+        return;
+      }
+    } catch {
+      const retry = document.createElement('a');
+      retry.href = location.href;
+      retry.textContent = 'Open de annotatie opnieuw';
+      el('initializing').replaceChildren('De opgeslagen versie kon niet worden gecontroleerd. ', retry);
+      return;
+    }
+  }
+  const fieldContract = state.field_contract;
+  const documentCheckHost = el('document-check-host');
+  function focusDocumentCheck() {
+    const heading=el('document-check-title');
+    if(!heading) return;
+    heading.focus({preventScroll:true});
+    heading.scrollIntoView({block:'center',behavior:'instant'});
+    // A late refresh can still change the layout above the heading.
+    // Keep the focused heading in view until the person acts, at most briefly.
+    const keep=()=>{
+      const current=el('document-check-title');
+      if(!current || document.activeElement!==current) return;
+      const box=current.getBoundingClientRect();
+      if(box.top<0 || box.bottom>innerHeight) current.scrollIntoView({block:'center',behavior:'instant'});
+    };
+    const observer=new ResizeObserver(keep);
+    observer.observe(document.body);
+    const events=['pointerdown','keydown','wheel','touchstart'];
+    const stop=()=>{observer.disconnect();events.forEach(type=>removeEventListener(type,stop,true));};
+    events.forEach(type=>addEventListener(type,stop,true));
+    setTimeout(stop,2000);
+  }
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const APPLICATION_ROLES = [
+    ['population', 'Voor wie?'],
+    ['scope', 'In welke situatie?'],
+    ['condition', 'Onder welke voorwaarde?'],
+  ];
+  const applicationRoles = new Set(APPLICATION_ROLES.map(([role])=>role));
+  const EXTRA_ROLES = [
+    ['exception', 'Uitzondering'],
+    ['context', 'Aanvullende context'],
+    ['evidence', 'Onderbouwing'],
+    ['strength_label', 'Sterktelabel'],
+  ];
+  const ROLE_LABELS = Object.fromEntries([
+    ['core', 'Uitspraak'], ...APPLICATION_ROLES, ...EXTRA_ROLES,
+  ]);
+  const HELP = {
+    core: ['Wijs aan wat de bron vaststelt, uitlegt of aanbeveelt.'],
+    type: ['Het soort zegt wat voor uitspraak dit is, bijvoorbeeld een aanbeveling of een definitie. Metis stelt het voor; de reviewer controleert het.'],
+    population: ['Wijs de personen of groep aan over wie de uitspraak gaat. Dit mag een deel van de uitspraak zijn.'],
+    scope: ['Wijs de zorgomgeving of werksituatie aan waarvoor de uitspraak geldt.'],
+    condition: ['Wijs aan wat het geval moet zijn voordat de uitspraak geldt.'],
+    exception: ['Wijs aan in welk geval iets anders geldt en wat de bron voor dat geval zegt, als ze dat vermeldt.'],
+    context: ['Wijs aan wat nodig is om de uitspraak te begrijpen of uit te voeren, bijvoorbeeld een lijst, definitie of tabelkop.'],
+    strength_label: ['Wijs alleen de sterkteaanduiding aan die direct bij deze aanbeveling staat.'],
+    evidence: ['Wijs de redenen of het bewijs voor de uitspraak aan. Een onderzoeksvraag of oproep tot vervolgonderzoek geeft op zichzelf geen onderbouwing.'],
+  };
+  const helpOpen=new Set();
+  const savedRows=new Map();
+  const savedBindings=state.object_bindings || {},buildPhase=state.current_build;
+  // Signals a worker can act on, shown in the row they are about.
+  const leaning=new Set(['supported_object_missing','condition_target_missing','exception_target_missing','annotation_relation_target_missing','no_independent_claim']);
+  const broken=new Set(['incomplete_sentence','recommendation_core_incomplete']);
+  const LOST_SELECTION='Wijs één bereik binnen een tekstblok aan. Voeg een volgende alinea afzonderlijk toe.';
+
+  // The card's state. Nothing here is a form field: the kernel stores what flush() sends.
+  let entry, selected=null, dirty=0, committed=0, timer, running=null, retryRequest=null, retryVersion=0, failed=false;
+  let selectingFromSource=false, lostSelection='';
+  let check=null, checking=false, finalizing=false, saving=false, deriving=false;
+  let confirmingDiscard=false, discarding=false;
+  // #1258: Metis' proposal for the Toepassing rows, only on request. Nothing is stored until the worker accepts it.
+  const APP_ROLES=new Set(['population','scope','condition','exception','context','evidence']);
+  let appProposals=[], appRequest=null, appNote='', appAnswers={accepted:{},declined:{}};
+  // A selection made while Metis reads waits in 'queued'. The menu stands at the selection; 'menuClosed' says the
+  // worker closed it for this selection.
+  // #1060 slice 4: a proposal is answered with + or −, never by ignoring it; 'asked' says saving met an open one.
+  let queued=null, asked=false, menuClosed=false;
+  // Besluit William 2026-11-14: switching the kind back restores Metis' proposal for that kind, for this statement.
+  const kindMemory={};
+
+  // #1067: the kind row stays mounted while it is shown. Moving or re-inserting the control would drop its focus and
+  // close an open choice, so the other rows are rebuilt around it.
+  const kindBox=document.createElement('div'),kindSelect=document.createElement('select');
+  {
+    const label=document.createElement('label');
+    kindBox.id='annotation-simple-type';kindBox.className='annotation-type-row';
+    kindSelect.id='annotation-simple-type-select';label.htmlFor=kindSelect.id;label.className='sr-only';label.textContent='Soort uitspraak';
+    kindSelect.add(new Option('Kies het soort',''));
+    for(const kind of state.kinds) kindSelect.add(new Option(kind.label,kind.value));
+    kindSelect.addEventListener('change',()=>{setKind(kindSelect.value);});
+    kindBox.append(label,kindSelect);
+  }
+  const typeDt=document.createElement('dt'),typeDd=document.createElement('dd');
+  typeDt.dataset.row=typeDd.dataset.row='type';
+
+  const hasCore = () => entry.ranges.some(a => a.role==='core');
+  const built = () => state.object_bindings?.[entry.annotation_id];
+  const checkIsCurrent = () => check && dirty===committed && check.annotation_id===entry.annotation_id &&
+    check.revision===entry.revision && check.basis.snapshot_id===state.snapshot_id &&
+    check.basis.working_revision_id===state.working_revision_id && check.basis.normalization===state.normalization &&
+    check.basis.generation===state.generation &&
+    check.basis.extraction_hash===state.extraction_hash && check.basis.objects_revision===state.objects_revision;
+  const openProposals = () => checkIsCurrent() ? check.proposals || [] : [];
+  const linkId = a => a.relationship_id || 'link-v1:'+JSON.stringify([entry.annotation_id,a.role,a.block_id,a.start,a.end]);
+  const literal = span => {
+    const text=sourceText.get(span.block_id);
+    return text === undefined ? span.quote || '' : Array.from(text).slice(span.start,span.end).join('');
+  };
+  const status = text => { el('status').textContent = text; };
+  // A built object is not in the document check any more: its card speaks of the object, not the phase.
+  const loadedStatus = () => built() ? (built().pending ? 'Aanpassing opgeslagen, nog niet opnieuw gebouwd.' : 'Opgebouwd kennisobject.') :
+    entry.revision ? entry.status==='ready' ? 'Klaar voor documentcontrole en opgeslagen.' : 'Concept opgeslagen.' : 'Nieuwe annotatie. Nog niets opgeslagen.';
+  const parameters = new URLSearchParams(location.search);
+  let lastSource = null, leaving = false, meaningRequest = null;
+  function anchorId(hash) {
+    try {return decodeURIComponent(hash.slice(1));} catch {return '';}
+  }
+  function sourcePosition() {
+    if(lastSource) return lastSource;
+    const hashBlock=anchorId(location.hash);
+    const requestedBlock=parameters.get('block');
+    if(sourceElements.has(hashBlock) && hashBlock!==requestedBlock) return {block_id:hashBlock};
+    if(requestedBlock) return {block_id:requestedBlock, start:parameters.get('start'), end:parameters.get('end')};
+    return entry?.pending_range || entry?.ranges.find(range=>range.role==='core') || {block_id:sourceElements.keys().next().value};
+  }
+  function place(url, source) {
+    if(!source?.block_id) return;
+    url.searchParams.set('block',source.block_id);
+    for(const key of ['start','end']) {
+      if(source[key]!=null && /^\d+$/.test(String(source[key]))) url.searchParams.set(key,source[key]);
+      else url.searchParams.delete(key);
+    }
+  }
+  function readerUrl(source=sourcePosition(), focus='') {
+    const url=new URL('/annotations',location.origin);
+    url.searchParams.set('document',state.snapshot_id);
+    url.searchParams.set('view','source');
+    place(url,source);
+    url.hash=focus || source?.block_id || '';
+    return url;
+  }
+  function cardReturn() {
+    if(entry?.annotation_id===requested && state.card_return) return new URL(state.card_return,location.origin);
+    return readerUrl();
+  }
+  function cardUrl(id,back,focus) {
+    const url=new URL('/annotations',location.origin);
+    url.searchParams.set('document',state.snapshot_id);
+    url.searchParams.set('annotation',id);
+    place(url,focus);
+    url.searchParams.set('back',back.pathname+back.search+back.hash);
+    url.hash='annotation-controls';
+    return url;
+  }
+  async function leaveFor(destination) {
+    if(leaving || saving || finalizing) return;
+    leaving=true;
+    meaningRequest?.abort();
+    if(queued) {const pending=queued;queued=null;captureSelection(pending,true);}
+    try {
+      await flush();
+      location.assign(destination);
+    } catch(error) {
+      leaving=false;
+      status(error.message+' Je werk blijft op deze kaart.');
+    }
+  }
+  function ordinaryClick(event) {
+    return event.button===0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+  }
+  function documentCheckUrl() {
+    const url=new URL(location.href);
+    url.searchParams.set('overview','true');
+    place(url,sourcePosition());
+    url.hash='annotation-document-check-title';
+    return url;
+  }
+  function setEntryUrl(id) {
+    const url=new URL(location.href);
+    if(id) url.searchParams.set('annotation',id);
+    else {url.searchParams.delete('annotation');url.searchParams.delete('back');}
+    history.replaceState(history.state,'',url);
+    const checkLink=documentCheckHost.querySelector('[data-open-document-check], [data-reload-document-check]');
+    if(checkLink) checkLink.href=documentCheckUrl();
+  }
+
+  // The meaning parts a kind has: the kernel binds exactly these, and a kind keeps no others.
+  function relevantFields(kind) {
+    const relevant=new Set(['subject_span','predicate_span',...(fieldContract.type_fields[kind] || [])]);
+    if(kind==='recommendation') for(const field of ['actor_span','target_group_span','scope_span','condition_span']) relevant.add(field);
+    return relevant;
+  }
+  function resetFields() {
+    entry.field_evidence ||= Object.fromEntries(fieldContract.fields.map(f => [f,{span:null,missing_reason:'uncertain'}]));
+    for(const field of Object.values(fieldContract.type_core_fields))
+      if(entry.field_evidence[field]?.core) entry.field_evidence[field]={span:null,missing_reason:'uncertain'};
+    // Parts of another kind would be stored and built unseen; switching back restores them from kindMemory only.
+    const relevant=relevantFields(entry.object_type);
+    for(const field of fieldContract.fields)
+      if(field!=='type_evidence_spans' && !relevant.has(field)) entry.field_evidence[field]={span:null,missing_reason:'uncertain'};
+    entry.field_evidence.type_evidence_spans={core:true};
+    const core=fieldContract.type_core_fields[entry.object_type];
+    if(core) entry.field_evidence[core]={core:true};
+    if(entry.object_type!=='recommendation') {
+      entry.recommendation_semantics=null;
+      delete entry.recommendation_strength_label;
+    }
+  }
+  // A meaning reference that lay only inside a removed range no longer has a source.
+  function clearDependentFields(removed) {
+    const contains=(outer,inner)=>outer.block_id===inner.block_id && outer.start<=inner.start && outer.end>=inner.end;
+    // The field a role binds stays only while a range of that same role still covers it.
+    const owned=fieldContract.context_bindings?.[removed.role];
+    for(const [field,evidence] of Object.entries(entry.field_evidence || {})) {
+      if(!evidence.span || !contains(removed,evidence.span)) continue;
+      const keepers=field===owned ? entry.ranges.filter(range=>range.role===removed.role) : entry.ranges;
+      if(!keepers.some(range=>contains(range,evidence.span)))
+        entry.field_evidence[field]={span:null,missing_reason:'uncertain'};
+    }
+  }
+
+  // Bind the selected source range using its existing annotation role.
+  function bindAs(role) {
+    try {
+      // What the card links belongs; '−' simply removes it. Evidence supports the statement.
+      entry=bindRange(entry,selected,{role,evidenceFunction:'supported_by'},fieldContract).entry;
+      // #1258: proposals belong to the statement they were made for; a changed statement drops them.
+      if(role==='core') {resetFields();clearApplicationProposals();}
+    } catch(error) {status(error.message);return;}
+    window.getSelection().removeAllRanges();
+    selected=null;entry.pending_range=null;
+    change();render();
+  }
+  async function useAs(kind) {
+    if(!selected || finalizing || deriving) return;
+    if(kind==='core') {bindAs('core');if(selected) return;await derive();return;}
+    if(kind==='strength_label') {
+      entry.recommendation_strength_label={...selected};
+      selected=null;entry.pending_range=null;
+      window.getSelection().removeAllRanges();
+      change();render();await runCheck();return;
+    }
+    if(kind==='evidence') entry.evidence_not_applicable=false;
+    bindAs(kind);await runCheck();
+  }
+  // The menu next to the selection: the selection goes where the worker chooses. Without a statement it can only
+  // become the statement; with one, 'Uitspraak' adds the next piece of it.
+  function add(kind) {
+    (async()=>{
+      if(finalizing || deriving || !selected) return;
+      await useAs(hasCore() ? kind : 'core');
+    })().catch(()=>{});
+  }
+  function onSelection() {
+    // A selection alone is already the statement: check it so Metis can propose what belongs to it.
+    renderCard();
+    if(!hasCore()) runCheck();
+  }
+  function removeRange(anchor) {
+    const index=entry.ranges.indexOf(anchor);if(index<0) return;
+    entry.ranges.splice(index,1);clearDependentFields(anchor);
+    // '−' means: this does not belong. For a list introduction that is the answer to Metis' proposal.
+    if(anchor.role==='list_introduction') decline(anchor);
+    change();render();runCheck();
+  }
+  function decline(span) {
+    const same=row=>['block_id','start','end'].every(key=>row[key]===span[key]);
+    entry.declined_context=(entry.declined_context || []).filter(row=>!same(row));
+    entry.declined_context.push({block_id:span.block_id,start:span.start,end:span.end,quote:span.quote});
+  }
+  async function answerProposal(proposal,add) {
+    if(finalizing || deriving) return;
+    asked=false;
+    // The selection is the statement; answering the proposal commits it first.
+    if(!hasCore() && selected) {await useAs('core');if(!hasCore()) return;}
+    if(add) {
+      try {entry=bindRange(entry,proposal,{role:'list_introduction',evidenceFunction:null},fieldContract).entry;}
+      catch(error) {status(error.message);return;}
+    } else decline(proposal);
+    change();render();runCheck();
+  }
+  // Removing a piece changes the statement: what Metis derived from it no longer holds.
+  // Removing the last piece removes the object itself, so no empty draft is left to block the document.
+  function removeStatement(anchor) {
+    const rest=anchor ? entry.ranges.filter(a=>a.role==='core' && a!==anchor) : [];
+    if(!rest.length && !built()) {discardObject().catch(()=>{});return;}
+    clearApplicationProposals();
+    entry.ranges=entry.ranges.filter(a=>anchor ? a!==anchor : a.role!=='core');entry.object_type=null;
+    entry.field_evidence=null;resetFields();change();render();
+    if(hasCore()) derive().catch(()=>{});
+  }
+  // #1256: deleting a card asks once, in the card itself; the safe answer has the focus.
+  function askDiscard(open) {
+    confirmingDiscard=open;renderCard();
+    (open ? el('discard-no') : el('discard-card'))?.focus();
+  }
+  el('discard-card').addEventListener('click',()=>askDiscard(true));
+  el('discard-no').addEventListener('click',()=>askDiscard(false));
+  // Escape cancels wherever the focus went while the question is open; a handler that already used it wins.
+  document.addEventListener('keydown',event=>{
+    if(confirmingDiscard && event.key==='Escape' && !event.defaultPrevented) {event.preventDefault();askDiscard(false);}
+  });
+  el('discard-yes').addEventListener('click',async()=>{
+    if(saving || finalizing || deriving) return;
+    // The answer is given: the question leaves at once, also when the save then fails and only the retry remains.
+    confirmingDiscard=false;renderCard();
+    await discardObject();
+    if(!entry.revision && !hasCore()) el('simple-heading').focus();
+  });
+  // ---- #1258: Toepassing automatisch invullen. The worker's own selection stays the ordinary way to fill the rows.
+  function clearApplicationProposals() {
+    appRequest?.abort();appRequest=null;
+    if(appProposals.length) sendApplicationAnswers();
+    appProposals=[];appNote='';
+  }
+  function applicationActions() {
+    const dd=document.createElement('dd'),note=document.createElement('p');
+    dd.className='annotation-application-actions';dd.dataset.row='application';
+    const button=(text,run,primary)=>{const b=document.createElement('button');b.type='button';b.className=primary ? 'btn-secondary annotation-application-fill' : 'btn-secondary';b.textContent=text;b.disabled=deriving || finalizing || saving;b.addEventListener('click',run);dd.append(b);return b;};
+    if(appRequest) {note.textContent='Metis zoekt voorstellen in deze sectie…';note.setAttribute('role','status');dd.append(note);return dd;}
+    if(appProposals.length) {
+      note.textContent=appProposals.length===1 ? '1 voorstel van Metis. Neem het over met + of wijs het af met −.' :
+        appProposals.length+' voorstellen van Metis. Beoordeel ze per rij met + en −, of in één keer.';
+      dd.append(note);
+      button('Alles accepteren',()=>answerAllApplication(true)).id='annotation-application-accept-all';
+      button('Weigeren',()=>answerAllApplication(false)).id='annotation-application-decline-all';
+      return dd;
+    }
+    if(entry.revision>0 && !built() && !entry.disposition)
+      button('Toepassing automatisch invullen',()=>{proposeApplication().catch(()=>{});},true).id='annotation-application-fill';
+    if(appNote) {note.textContent=appNote;note.setAttribute('role','status');dd.append(note);}
+    return dd;
+  }
+  function applicationLine(dd,label,proposal) {
+    const div=document.createElement('div'),text=document.createElement('p'),name=document.createElement('span'),quote=document.createElement('span'),signs=document.createElement('span');
+    div.className='annotation-line annotation-proposal';name.className='annotation-proposal-label';name.textContent='Voorstel van Metis';
+    quote.textContent=proposal.quote;text.append(name,quote);signs.className='annotation-signs';
+    const sign=(glyph,title,accept)=>{const b=document.createElement('button');b.type='button';b.className='annotation-sign';b.textContent=glyph;b.setAttribute('aria-label',title);b.title=title;b.dataset.application=accept ? 'accept' : 'decline';b.addEventListener('click',()=>answerApplication([proposal],accept));signs.append(b);};
+    sign('+','Overnemen bij '+label+': '+proposal.quote,true);
+    sign('−','Afwijzen, hoort niet bij '+label+': '+proposal.quote,false);
+    div.append(text,signs);dd.append(div);
+  }
+  async function proposeApplication() {
+    if(appRequest || !hasCore() || built() || entry.disposition || deriving || finalizing) return;
+    const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),55000);
+    appRequest=controller;appNote='';renderCard();
+    try {
+      await flush();
+      const id=entry.annotation_id,revision=entry.revision,version=dirty,basis=suggestionBasis();
+      const response=await fetch('/annotations/application-proposal',{method:'POST',headers:{'Content-Type':'application/json'},
+        signal:controller.signal,body:JSON.stringify({snapshot_id:state.snapshot_id,annotation_id:id,revision,basis})});
+      const data=await response.json();
+      if(!response.ok) throw Error(data.error==='annotation_suggestion_stale' ? 'Je kaart is intussen gewijzigd.' : data.message || 'Het voorstel kon niet worden gemaakt.');
+      if(appRequest!==controller) return;
+      if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision)
+        throw Error('Je kaart is intussen gewijzigd.');
+      appProposals=data.proposals;
+      appNote=appProposals.length ? '' : 'Metis vond in deze sectie niets om voor te stellen. Vul de Toepassing zelf in.';
+    } catch(error) {
+      if(appRequest!==controller) return;
+      appNote=(error.name==='AbortError' ? 'Het voorstel duurde te lang.' : error.message)+' Je kunt de Toepassing zelf invullen.';
+    } finally {
+      clearTimeout(deadline);
+      if(appRequest===controller) {appRequest=null;render();}
+    }
+  }
+  function answerApplication(chosen,accept) {
+    if(finalizing || saving || deriving) return;
+    let added=false,stale=0;
+    const overlaps=(a,b)=>a.block_id===b.block_id && a.start<b.end && b.start<a.end;
+    for(const proposal of chosen) {
+      if(!appProposals.includes(proposal)) continue;
+      appProposals=appProposals.filter(p=>p!==proposal);
+      // Checked again against the card as it is now: text linked by hand meanwhile is never added a second time.
+      if(accept && entry.ranges.some(range=>overlaps(range,proposal))) {stale+=1;continue;}
+      const bucket=accept ? appAnswers.accepted : appAnswers.declined;
+      bucket[proposal.role]=(bucket[proposal.role] || 0)+1;
+      if(!accept) continue;
+      // Like choosing Onderbouwing by hand: linked evidence replaces an earlier 'not applicable'.
+      if(proposal.role==='evidence') entry.evidence_not_applicable=false;
+      try {entry=bindRange(entry,proposal,{role:proposal.role,evidenceFunction:'supported_by'},fieldContract).entry;added=true;}
+      catch(error) {status(error.message);}
+    }
+    if(!appProposals.length) sendApplicationAnswers();
+    if(added) {change();render();runCheck();} else render();
+    if(stale) status(stale===1 ? 'Eén voorstel is niet overgenomen: die tekst staat al op de kaart.' : stale+' voorstellen zijn niet overgenomen: die tekst staat al op de kaart.');
+  }
+  function answerAllApplication(accept) {answerApplication([...appProposals],accept);}
+  function sendApplicationAnswers() {
+    const body=appAnswers;appAnswers={accepted:{},declined:{}};
+    if(!Object.keys(body.accepted).length && !Object.keys(body.declined).length) return;
+    fetch('/annotations/application-proposal/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).catch(()=>{});
+  }
+  function finishDiscard() {
+    load('');status('Weggehaald. Selecteer de volgende uitspraak.');
+  }
+  async function discardObject() {
+    queued=null;
+    try {
+      // A save whose answer is still unknown may already be stored. Wait for a running save and replay a failed one
+      // (same command, so the kernel answers with what it stored) before deciding whether there is anything to withdraw.
+      // If the replay fails too, the card and its error stay; nothing is cleared.
+      if(running) {try {await running;} catch(_) { /* its failure leaves retryRequest for the replay below */ }}
+      if(retryRequest) {failed=false;el('retry').hidden=true;await flush();}
+      // Withdraw what is stored as it now is; a refused edit (such as a duplicate) is not sent first.
+      // A failed withdrawal stays pending: a later successful save (such as the retry) still clears the card.
+      if(entry.revision) {entry.status='withdrawn';discarding=true;dirty+=1;await flush();}
+      finishDiscard();
+    } catch(_) { /* The save status says what failed; the work stays visible. */ }
+  }
+  async function setNoEvidence(value) {
+    if(value && !hasCore()) {await useAs('core');if(!hasCore()) return;}
+    entry.evidence_not_applicable=value;change();await runCheck();
+  }
+  // A changed kind keeps the selections; meaning parts of the old kind are cleared and stay open for the reviewer.
+  function setKind(value) {
+    if(saving || finalizing || deriving) {kindSelect.value=entry.object_type || '';return;}
+    // The visible control always shows the stored kind; an empty choice never hides a kind that is still saved.
+    if(!value || value===entry.object_type) {kindSelect.value=entry.object_type || '';return;}
+    // The memory belongs to this exact statement: a changed statement never gets meaning derived from the old one.
+    const statement=entry.annotation_id+'|'+JSON.stringify(entry.ranges.filter(a=>a.role==='core').map(a=>[a.block_id,a.start,a.end]));
+    const memory=kindMemory[statement] ||= {};
+    if(entry.object_type) memory[entry.object_type]={field_evidence:clone(entry.field_evidence || null),
+      recommendation_semantics:clone(entry.recommendation_semantics || null),
+      recommendation_strength_label:clone(entry.recommendation_strength_label || null)};
+    delete entry.disposition;entry.object_type=value;
+    if(memory[value]) {
+      entry.field_evidence=clone(memory[value].field_evidence);entry.recommendation_semantics=clone(memory[value].recommendation_semantics);
+      if(memory[value].recommendation_strength_label) entry.recommendation_strength_label=clone(memory[value].recommendation_strength_label);
+      else delete entry.recommendation_strength_label;
+    } else resetFields();
+    change();renderCard();runCheck();
+  }
+
+  // ---- Metis' proposal: kind and meaning, derived in the background from the statement.
+  const suggestionBasis=()=>Object.fromEntries(['snapshot_id','working_revision_id','extraction_hash','normalization','generation','objects_revision'].map(key=>[key,state[key]]));
+  async function derive() {
+    deriving=true;renderCard();
+    try {await proposeMeaning();}
+    finally {
+      deriving=false;el('suggestion-note').textContent='';
+      if(!leaving) await runCheck();
+      if(queued) {const value=queued;queued=null;captureSelection(value);}
+    }
+  }
+  async function proposeMeaning() {
+    if(entry.disposition) return;
+    const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),55000);
+    meaningRequest=controller;
+    el('suggestion-note').textContent='Metis leest je selectie. Dit kan tot een minuut duren.';
+    try {
+      if(!hasCore()) throw Error('Selecteer eerst de volledige uitspraak.');
+      await flush();
+      if(controller.signal.aborted) return;
+      const id=entry.annotation_id,version=dirty,revision=entry.revision,basis=suggestionBasis();
+      // Controls cannot change the meaning while this response is outstanding.
+      // Source selection remains usable; its dirty version invalidates the answer.
+      el('editor-inputs').disabled=true;
+      const response=await fetch('/annotations/suggest',{method:'POST',headers:{'Content-Type':'application/json'},
+        signal:controller.signal,body:JSON.stringify({snapshot_id:state.snapshot_id,annotation_id:id,revision,basis})});
+      const data=await response.json();
+      if(controller.signal.aborted) return;
+      if(!response.ok) throw Error(data.error==='annotation_suggestion_stale' ? 'Het opgeslagen werk is gewijzigd. Heropen de annotatie voordat je opnieuw een voorstel vraagt.' : data.message || 'Het voorstel kon niet worden gemaakt.');
+      if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision || JSON.stringify(data.basis)!==JSON.stringify(basis))
+        throw Error('Je selectie of opgeslagen werk is gewijzigd. Het oude voorstel is niet toegepast.');
+      // Ordinary draft save remains the only writer; no approval/status shortcut.
+      entry.object_type=data.object_type;entry.field_evidence=data.field_evidence;
+      entry.recommendation_semantics=data.recommendation_semantics;
+      // A strength label belongs to a recommendation only; another inferred kind drops it.
+      if(entry.object_type!=='recommendation') delete entry.recommendation_strength_label;
+      change();
+      el('controls').scrollTop=0;
+      if(window.matchMedia('(max-width:800px)').matches) el('controls').scrollIntoView({block:'start'});
+      await flush();
+      await runCheck();
+      el('suggestion-note').textContent='';
+    } catch(error) {
+      el('suggestion-note').textContent=(error.name==='AbortError' ? 'Het voorstel duurde te lang.' : error.message)+' Je opgeslagen werk blijft bewaard. Kies het soort en ga verder.';
+    } finally {
+      if(meaningRequest===controller) meaningRequest=null;
+      clearTimeout(deadline);el('editor-inputs').disabled=false;renderCard();
+    }
+  }
+
+  // ---- The card.
+  function renderCard() {
+    const confirmedReady=entry.status==='ready' && dirty===committed;
+    // An open proposal keeps the buttons usable: saving then points at the proposal to answer.
+    // #1257: an old storage format is not a fault of the work; the ordinary save converts it (see finishCurrent).
+    const complete=confirmedReady || checkIsCurrent() && !check.findings.some(f=>!['annotation_context_proposal_open','annotation_historical_format'].includes(f.code));
+    // A selected statement alone is a complete object: saving commits it first.
+    // A saved object that lost its statement must get one back before leaving.
+    const provisional=!hasCore() && !!selected,busy=finalizing || checking || deriving,object=built();
+    if(object) {
+      el('ready').textContent='Aanpassing opslaan';
+      // #1257: a built card in the old storage format keeps its save, which converts it (see finishCurrent).
+      el('ready').hidden=confirmedReady && entry.historical_finding!=='annotation_historical_format';
+      el('ready').disabled=busy || saving || !hasCore() || !complete;
+    } else {
+      el('ready').textContent='Opslaan';
+      el('ready').hidden=!!object || !hasCore() && !provisional;
+      el('ready').disabled=busy || !(provisional || complete);
+    }
+    const close=el('close-card');
+    close.hidden=!entry.revision || confirmingDiscard;
+    if(!close.hidden) close.href=cardReturn();
+    // #1256: a built object keeps its card (the kernel refuses to withdraw it); an empty card has nothing to delete.
+    const discardable=!object && !finalizing && (entry.revision>0 || hasCore() || !!selected);
+    if(!discardable) confirmingDiscard=false;
+    el('discard-card').hidden=!discardable || confirmingDiscard;
+    el('discard-card').disabled=busy || saving;
+    el('discard-confirm').hidden=!confirmingDiscard;
+    el('discard-yes').disabled=busy || saving;
+    if(confirmingDiscard) el('ready').hidden=true;
+    // #1258: requested proposals are answered (+, −, or in one go) before the card is finished.
+    if(appProposals.length || appRequest) el('ready').disabled=true;
+    renderRows();
+    renderMenu();
+    renderSavedAnnotations();
+  }
+
+  // Only acknowledged versions belong here. The active card may contain newer, unsaved work.
+  function belongsInSavedList(item) {
+    return Boolean(item && item.revision>0 && item.status!=='withdrawn' && !item.disposition &&
+      (item.excerpt || item.ranges?.some(range=>range.role==='core') || item.pending_range));
+  }
+  function savedCardOrigin(id) {
+    const origin=readerUrl(sourcePosition(),'saved-'+id);
+    if(el('document-check-title')) origin.searchParams.set('overview','true');
+    const offset=state.cardSummaries?.get(id)?.list_offset;
+    if(offset) origin.searchParams.set('list_offset',offset);
+    return origin;
+  }
+  function renderSavedAnnotations() {
+    const rows=new Map(state.cardSummaries);
+    for(const item of state.entries) rows.set(item.annotation_id,item);
+    const entries=[...rows.values()].filter(belongsInSavedList);
+    const list=el('saved-list'),ids=new Set(entries.map(item=>item.annotation_id));
+    for(const [id,row] of savedRows) if(!ids.has(id)) {row.remove();savedRows.delete(id);}
+    entries.forEach((item,index)=>{
+      const id=item.annotation_id,binding=savedBindings[id],changed=id===entry.annotation_id && dirty!==committed;
+      let label='Opgeslagen',detail='Nog niet gebouwd voor Review.';
+      if(changed) {label='Nog aanpassen';detail='Wijzigingen nog niet opgeslagen; de opgeslagen versie is bewaard.';}
+      else if(item.status!=='ready') {label='Nog aanpassen';detail='Concept opgeslagen.';}
+      else if(binding && !binding.pending) {label='Beschikbaar voor Review';detail='Kennisobject opgebouwd.';}
+      else if(buildPhase?.state==='running') {label='Wordt gebouwd';detail='Annotatie opgeslagen.';}
+      else if(binding?.pending) {
+        label='Aanpassing opgeslagen';
+        detail='Nog niet gebouwd voor Review.';
+      }
+      let row=savedRows.get(id);
+      if(!row) {
+        row=document.createElement('li');row.dataset.annotationId=id;
+        const link=document.createElement('a'),status=document.createElement('span'),note=document.createElement('span');
+        status.className='annotation-saved-status';note.className='annotation-saved-detail';
+        link.id='saved-'+id;
+        link.dataset.openCard='';
+        row.append(link,status,note);savedRows.set(id,row);
+      }
+      const [link,status,note]=row.children;
+      const text=item.ranges?.filter(range=>range.role==='core').map(range=>range.quote).join(' ') || item.pending_range?.quote || item.excerpt || 'Uitspraak nog aanvullen';
+      const chars=Array.from(text),excerpt=chars.slice(0,100).join('')+(chars.length>100 ? '…' : '');
+      link.textContent=excerpt;link.setAttribute('aria-label','Opgeslagen annotatie openen: '+excerpt);
+      const focus=item.ranges?.find(range=>range.role==='core') || item.pending_range || item;
+      link.href=cardUrl(id,savedCardOrigin(id),focus);
+      if(id===entry.annotation_id) link.setAttribute('aria-current','true');else link.removeAttribute('aria-current');
+      link.setAttribute('aria-disabled',String(finalizing || saving));
+      status.textContent=label;note.textContent=detail;
+      if(list.children[index]!==row) list.insertBefore(row,list.children[index] || null);
+    });
+    const total=state.source_window ? state.cardsTotal : entries.length;
+    el('saved-summary').textContent=total==null ? 'De opgeslagen annotaties worden geladen.' :
+      total ? total+' '+(total===1 ? 'annotatie opgeslagen.' : 'annotaties opgeslagen.') :
+      'Nog geen annotaties opgeslagen. Je opgeslagen uitspraken verschijnen hier.';
+  }
+
+  // ---- The menu at the selection. It sits in the scrolling document next to the selected text, so it scrolls with
+  // it; it comes right after the source block, so Tab reaches it from a keyboard selection.
+  const menu=document.createElement('span'),menuButtons={};
+  const applicationButton=document.createElement('button'),applicationChoices=document.createElement('span');
+  function showApplicationChoices(open) {
+    applicationChoices.hidden=!open;
+    applicationButton.setAttribute('aria-expanded',String(open));
+  }
+  {
+    menu.id='annotation-selection-menu';menu.className='annotation-selection-menu';menu.setAttribute('role','toolbar');
+    menu.setAttribute('aria-label','Selectie toevoegen aan');menu.hidden=true;
+    const addButton=(parent,role,label)=>{
+      const button=document.createElement('button');button.type='button';button.dataset.add=role;button.textContent=label;
+      button.addEventListener('click',()=>add(role));menuButtons[role]=button;parent.append(button);
+    };
+    addButton(menu,'core',ROLE_LABELS.core);
+    applicationButton.type='button';applicationButton.textContent='Toepassing';
+    applicationButton.setAttribute('aria-controls','annotation-application-choices');
+    applicationChoices.id='annotation-application-choices';applicationChoices.className='annotation-application-choices';
+    applicationChoices.setAttribute('role','group');applicationChoices.setAttribute('aria-label','Toepassing');
+    for(const [role,label] of APPLICATION_ROLES) addButton(applicationChoices,role,label);
+    applicationButton.addEventListener('click',()=>{
+      showApplicationChoices(applicationChoices.hidden);
+      renderMenu();
+      if(!applicationChoices.hidden) menuButtons.population.focus();
+    });
+    menu.append(applicationButton,applicationChoices);
+    showApplicationChoices(false);
+    for(const [role,label] of EXTRA_ROLES) addButton(menu,role,label);
+    // Keep the browser's selection while a choice is clicked.
+    menu.addEventListener('mousedown',event=>event.preventDefault());
+    menu.addEventListener('keydown',event=>{
+      const buttons=[...menu.querySelectorAll('button')].filter(button=>!button.closest('[hidden]'));
+      const at=buttons.indexOf(document.activeElement);
+      if(event.key==='Escape') {
+        if(!applicationChoices.hidden) {
+          showApplicationChoices(false);renderMenu();applicationButton.focus();
+        } else {
+          const block=menu.previousElementSibling;dismissMenu();block?.focus?.();
+        }
+        event.preventDefault();
+      } else if((event.key==='ArrowRight' || event.key==='ArrowLeft') && at>=0) {
+        buttons[(at+(event.key==='ArrowRight' ? 1 : buttons.length-1))%buttons.length].focus();event.preventDefault();
+      }
+    });
+  }
+  // The menu is placed from the selection as the card holds it, not from the browser's live selection, so a
+  // selection restored from a save (pending_range) gets its menu back after a reload (Codex P2).
+  function spanRange(span) {
+    const node=sourceElements.get(span.block_id);if(!node) return null;
+    const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT),range=document.createRange();
+    let seen=0,text,started=false;
+    while((text=walker.nextNode())) {
+      const points=Array.from(text.data),units=at=>points.slice(0,at).join('').length;
+      if(!started && span.start<=seen+points.length) {range.setStart(text,units(span.start-seen));started=true;}
+      if(started && span.end<=seen+points.length) {range.setEnd(text,units(span.end-seen));return range;}
+      seen+=points.length;
+    }
+    return null;
+  }
+  // Putting the menu away. Without a statement the selection stays visible in the card as the statement, with its
+  // own '−'. With one, the selection is shown nowhere else, so putting the menu away cancels it (Codex P2): no
+  // hidden pending selection keeps the card from being finished.
+  function dismissMenu() {
+    showApplicationChoices(false);
+    if(!hasCore()) {menuClosed=true;renderMenu();return;}
+    if(!selected && !entry.pending_range) {menuClosed=true;renderMenu();return;}
+    // Like every other edit ('−' included): save, then check again, so finishing is offered again at once.
+    selected=null;entry.pending_range=null;window.getSelection().removeAllRanges();
+    change();renderMenu();runCheck();
+  }
+  function renderMenu() {
+    const show=!!selected && !menuClosed && !entry.disposition && !finalizing && !deriving;
+    const block=show ? sourceElements.get(selected.block_id) : null,host=block?.closest('.annotation-document'),range=block ? spanRange(selected) : null;
+    // A choice clears the selection before the menu hides: focus returns to the passage the menu stood by, so
+    // the next Tab continues from there (Codex P2).
+    if(!range || !host) {if(menu.contains(document.activeElement)) (menu.previousElementSibling?.closest('[data-source-block]') || sourceElements.get(selected?.block_id))?.focus();menu.hidden=true;showApplicationChoices(false);return;}
+    // A selection restored inside folded source (the table of contents) opens it, as revealSource() does (Codex P2).
+    const folded=block.closest('details');
+    if(folded && !folded.open) folded.open=true;
+    if(menu.previousSibling!==block) block.after(menu);
+    const core=hasCore();
+    menuButtons.core.setAttribute('aria-label',core ? 'Toevoegen aan de uitspraak, als volgend stuk' : 'Toevoegen als uitspraak');
+    const choosingApplication=core && !applicationChoices.hidden;
+    menuButtons.core.hidden=choosingApplication;
+    applicationButton.hidden=!core;
+    for(const [role] of EXTRA_ROLES)
+      menuButtons[role].hidden=!core || choosingApplication || (role==='strength_label' && entry.object_type!=='recommendation');
+    menu.hidden=false;
+    // Below the selection: a phone shows its own menu above it.
+    const rects=[...range.getClientRects()].filter(r=>r.width || r.height),last=rects.at(-1) || range.getBoundingClientRect();
+    const box=host.getBoundingClientRect(),room=host.clientWidth-menu.offsetWidth-8;
+    menu.style.top=(last.bottom-box.top+host.scrollTop+6)+'px';
+    menu.style.left=Math.max(8,Math.min((rects[0] || last).left-box.left+host.scrollLeft,room))+'px';
+  }
+  function renderRows() {
+    const core=entry.ranges.filter(a=>a.role==='core'),evidence=entry.ranges.filter(a=>a.role==='evidence');
+    const done=entry.status==='ready' && dirty===committed && !built(),current=checkIsCurrent(),provisional=!core.length && !!selected;
+    el('simple-heading').textContent=!core.length && !selected ? 'Selecteer de uitspraak in de bron' : done ? 'Klaar voor documentcontrole' : '';
+    el('simple-heading').hidden=!el('simple-heading').textContent;
+    const findings=current ? check.findings : [],signals=current ? check.signals || [] : [],proposals=openProposals();
+    const rows=el('simple-rows'),showType=!entry.disposition && core.length>0 && !deriving;
+    for(const child of [...rows.childNodes]) if(!showType || (child!==typeDt && child!==typeDd)) child.remove();
+    let beforeType=typeDt.isConnected ? typeDt : null;
+    const hint=(dd,value)=>{const p=document.createElement('p');p.textContent=value;p.className='annotation-hint';dd.append(p);};
+    const sign=(parent,glyph,label,run,pressed=null)=>{const button=document.createElement('button');button.type='button';button.className='annotation-sign';button.textContent=glyph;button.setAttribute('aria-label',label);button.title=label;if(pressed!==null) button.setAttribute('aria-pressed',String(pressed));button.addEventListener('click',run);parent.append(button);return button;};
+    const line=(dd,value,label,remove)=>{const div=document.createElement('div'),p=document.createElement('p');div.className='annotation-line';p.textContent=value;div.append(p);sign(div,'−',label,remove);dd.append(div);};
+    // #1067: a '?' opens what to select in this row, under the row itself; it stays open while you work.
+    const explain=(name,dd,key,label)=>{
+      const button=document.createElement('button'),box=document.createElement('div');
+      button.type='button';button.className='annotation-help-toggle';button.textContent='?';
+      button.setAttribute('aria-label','Uitleg bij '+label);button.setAttribute('aria-controls','annotation-help-'+key);
+      button.setAttribute('aria-expanded',String(helpOpen.has(key)));
+      box.id='annotation-help-'+key;box.className='annotation-help';box.hidden=!helpOpen.has(key);
+      const parts=key==='core' && entry.object_type==='recommendation'
+        ? [...HELP.core, 'Een los sterktelabel kun je apart aanwijzen.'] : HELP[key];
+      for(const part of parts) {
+        const p=document.createElement('p');p.textContent=part;box.append(p);
+      }
+      button.addEventListener('click',()=>{
+        const open=!helpOpen.has(key);if(open) helpOpen.add(key);else helpOpen.delete(key);
+        button.setAttribute('aria-expanded',String(open));box.hidden=!open;
+      });
+      name.append(button);dd.append(box);
+    };
+    const row=(key,label,build)=>{
+      const kind=key==='type',dt=kind ? typeDt : document.createElement('dt'),dd=kind ? typeDd : document.createElement('dd');
+      const name=document.createElement('span'),text=document.createElement('span');
+      if(kind) {dt.replaceChildren();for(const child of [...dd.childNodes]) if(child!==kindBox) child.remove();}
+      else {dt.dataset.row=key;dd.dataset.row=key;}
+      if(applicationRoles.has(key) || key==='exception' || key==='context') dt.dataset.related='true';
+      text.textContent=label;name.className='annotation-row-name';name.append(text);dt.append(name);
+      if(HELP[key]) explain(name,dd,key,label);
+      if(kind && kindBox.parentNode===dd) for(const child of [...dd.childNodes]) if(child!==kindBox) dd.insertBefore(child,kindBox);
+      build(dd);
+      if(APP_ROLES.has(key)) for(const proposal of appProposals.filter(p=>p.role===key)) applicationLine(dd,label,proposal);
+      if(kind) {if(!dt.isConnected) rows.append(dt,dd);beforeType=null;}
+      else if(beforeType) {rows.insertBefore(dt,beforeType);rows.insertBefore(dd,beforeType);}
+      else rows.append(dt,dd);
+    };
+    // A recorded source disposition shows its category in the card.
+    if(entry.disposition) {
+      const reasons=Object.values(fieldContract.source_roles).flat();
+      const kind=reasons.find(r=>r.value===entry.disposition.reason)?.label || 'Geen uitspraak';
+      row('disposition','Geen uitspraak: '+kind.toLowerCase(),dd=>{for(const a of core) line(dd,a.quote,'Weghalen: '+a.quote,()=>{discardObject().catch(()=>{});});});
+      el('simple-status').textContent='';el('simple-notes').replaceChildren();
+      return;
+    }
+    if(core.length || provisional) row('core','Uitspraak',dd=>{
+      if(provisional) line(dd,selected.quote,'Selectie weghalen',()=>removeStatement());
+      for(const a of core) line(dd,a.quote,'Weghalen uit de uitspraak: '+a.quote,()=>removeStatement(a));
+      if(signals.some(item=>broken.has(item.code))) hint(dd,'Dit lijkt een afgebroken zin. Is de hele zin geselecteerd?');
+    });
+    // #1067: the kind of statement is a row like the others: Metis proposes it, anyone working in the card corrects it.
+    if(showType) row('type','Soort',dd=>{
+      // The control stays mounted (see typeDd), so a choice in progress keeps its focus.
+      if(document.activeElement!==kindSelect) kindSelect.value=entry.object_type || '';
+      kindSelect.disabled=saving;kindSelect.options[0].disabled=!!entry.object_type;
+      if(kindBox.parentNode!==dd) dd.append(kindBox);
+      hint(dd,entry.object_type ? 'Klopt het soort niet? Kies het juiste soort.' : 'Metis kon het soort niet bepalen. Kies het soort.');
+    });
+    if(core.length || provisional) {
+      const application=document.createElement('dt');
+      application.className='annotation-row-group';application.textContent='Toepassing';rows.append(application);
+      if(core.length) rows.append(applicationActions());
+      for(const [role,label] of APPLICATION_ROLES) row(role,label,dd=>{
+        for(const a of entry.ranges.filter(a=>a.role===role)) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
+      });
+      row('exception',ROLE_LABELS.exception,dd=>{
+        for(const a of entry.ranges.filter(a=>a.role==='exception')) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
+      });
+      row('context',ROLE_LABELS.context,dd=>{
+        const context=entry.ranges.filter(a=>!applicationRoles.has(a.role) && !['core','evidence','exception'].includes(a.role));
+        for(const a of context) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
+        for(const proposal of proposals) {
+          const div=document.createElement('div'),text=document.createElement('p'),label=document.createElement('span'),quote=document.createElement('span'),signs=document.createElement('span');
+          div.className='annotation-line annotation-proposal';label.className='annotation-proposal-label';label.textContent='Voorstel van Metis';
+          quote.textContent=proposal.quote;text.append(label,quote);signs.className='annotation-signs';
+          sign(signs,'+','Toevoegen aan Aanvullende context: '+proposal.quote,()=>{answerProposal(proposal,true).catch(()=>{});}).dataset.proposal='add';
+          sign(signs,'−','Afwijzen, hoort er niet bij: '+proposal.quote,()=>{answerProposal(proposal,false).catch(()=>{});}).dataset.proposal='decline';
+          div.append(text,signs);dd.append(div);
+        }
+        if(asked && proposals.length) hint(dd,'Beantwoord eerst het voorstel: + voegt de tekst toe, − wijst het af.');
+        if(!context.length && !proposals.length && signals.some(item=>leaning.has(item.code))) hint(dd,'De uitspraak leunt mogelijk op andere tekst. Hoort er een zin bij?');
+      });
+      if(entry.object_type==='recommendation' && core.length) row('strength_label','Sterktelabel',dd=>{
+        const label=entry.recommendation_strength_label;
+        if(label) line(dd,label.quote,'Sterktelabel weghalen',()=>{
+          delete entry.recommendation_strength_label;
+          change();render();runCheck();
+        });
+      });
+      row('evidence','Onderbouwing',dd=>{
+        for(const a of evidence) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
+        // An earlier explicit choice stays visible and removable; the card no longer asks for it.
+        if(!evidence.length && entry.evidence_not_applicable) line(dd,'Vastgelegd als niet van toepassing.','Keuze weghalen: niet van toepassing',()=>{setNoEvidence(false).catch(()=>{});});
+        if(!evidence.length && !entry.evidence_not_applicable) hint(dd,'Niets gekoppeld. Staat de onderbouwing in de bron? Selecteer haar en kies Onderbouwing.');
+      });
+    }
+    const own=finding=>finding.code==='annotation_core_required' && !entry.object_type || finding.code==='annotation_context_proposal_open';
+    el('simple-status').textContent=deriving ? 'Metis leest de uitspraak…'+(queued ? ' Je selectie wordt daarna toegevoegd.' : '') : !selected && lostSelection ||
+      (core.length && selected ? 'Kies bij je selectie welke rol de tekst heeft.' : !core.length ? '' :
+       done ? 'Dit is geen inhoudelijke goedkeuring of publicatie.' : checking ? 'Controleren…' : '');
+    const notes=el('simple-notes');notes.replaceChildren();
+    // A check that failed or never ran must not strand a complete object: offer the retry here.
+    if(core.length && !current && !checking && !deriving && !done) {
+      const li=document.createElement('li'),button=document.createElement('button');button.type='button';button.className='btn-secondary';
+      button.id='annotation-simple-recheck';button.textContent='Opnieuw controleren';button.addEventListener('click',()=>{runCheck();});li.append(button);notes.append(li);
+    }
+    // Before the statement is committed, the open points are about committing it, which saving does.
+    for(const finding of core.length ? findings.filter(f=>!own(f)) : []) {
+      const li=document.createElement('li');li.textContent=finding.message;notes.append(li);
+    }
+  }
+  function render() {renderSourceHighlights();renderCard();}
+
+  // ---- The source: marks for what is linked and proposed, and the selection being made.
+  // #1067: re-rendering a source block must not drop a selection the user is making in it. The block's text never
+  // changes, so the selection is kept as text positions and put back on the new nodes, direction included.
+  function replaceBlock(node, children) {
+    const next=document.createElement('div');next.append(...children);
+    if(next.innerHTML===node.innerHTML) return;
+    const selection=getSelection(), inside=selection.rangeCount && node.contains(selection.anchorNode) && node.contains(selection.focusNode);
+    const position=(container,offset)=>{const range=document.createRange();range.setStart(node,0);range.setEnd(container,offset);return range.toString().length;};
+    const kept=inside ? [position(selection.anchorNode,selection.anchorOffset),position(selection.focusNode,selection.focusOffset)] : null;
+    node.replaceChildren(...next.childNodes);
+    if(!kept) return;
+    const point=at=>{
+      const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);let text,last=null;
+      while((text=walker.nextNode())) {if(at<=text.length) return [text,at];at-=text.length;last=text;}
+      return last ? [last,last.length] : [node,0];
+    };
+    selection.setBaseAndExtent(...point(kept[0]),...point(kept[1]));
+  }
+  function renderSourceHighlights() {
+    const ranges = new Map();
+    const localIds = new Set([entry.annotation_id, ...state.entries.map(item => item.annotation_id)]);
+    for (const mark of state.marks || []) {
+      if(localIds.has(mark.annotation_id) || !sourceElements.has(mark.block_id)) continue;
+      if(!ranges.has(mark.block_id)) ranges.set(mark.block_id,[]);
+      ranges.get(mark.block_id).push({...mark,owner:mark.annotation_id,current:false});
+    }
+    for (const saved of [...state.entries.filter(e => e.annotation_id !== entry.annotation_id && e.status !== 'withdrawn'),entry]) {
+      for (const anchor of saved.ranges || []) {
+        if (!ranges.has(anchor.block_id)) ranges.set(anchor.block_id,[]);
+        ranges.get(anchor.block_id).push({...anchor,current:saved.annotation_id === entry.annotation_id,owner:saved.annotation_id});
+      }
+    }
+    // A proposal is marked apart: exact source text that is not linked yet.
+    for (const proposal of entry ? [...openProposals(), ...appProposals] : []) {
+      if (!ranges.has(proposal.block_id)) ranges.set(proposal.block_id,[]);
+      ranges.get(proposal.block_id).push({...proposal,proposal:true});
+    }
+    for (const [id, node] of sourceElements) {
+      const text = sourceText.get(id);
+      const anchors = ranges.get(id) || [];
+      if (!anchors.length) {
+        // The server already rendered untouched source text. Preserve its DOM and selection.
+        if (node.childNodes.length !== 1 || node.firstChild.nodeType !== Node.TEXT_NODE ||
+            node.firstChild.data !== text) {
+          replaceBlock(node,[document.createTextNode(text)]);
+        }
+        continue;
+      }
+      const chars = Array.from(text);
+      const cuts = [...new Set([0,chars.length,...anchors.flatMap(a => [a.start,a.end])])].sort((a,b) => a-b);
+      const content = document.createDocumentFragment();
+      for (let i=0;i<cuts.length-1;i++) {
+        const from=cuts[i], to=cuts[i+1], value=chars.slice(from,to).join('');
+        const covering=anchors.filter(a => a.start<=from && a.end>=to);
+        if (covering.length) {
+          const mark=document.createElement('mark');
+          if (covering.some(a => a.proposal)) {mark.dataset.proposal='true';mark.title='Voorstel van Metis';}
+          else if (covering.some(a => a.current)) {
+            mark.dataset.current='true';
+            if (entry.disposition) {
+              mark.title='Geen uitspraak';
+            } else {
+              const roles=covering.filter(a=>a.current).map(a=>a.role);
+              mark.dataset.role=roles.includes('core') ? 'core' : roles.includes('evidence') ? 'evidence' : 'belongs';
+              mark.title=[...new Set(roles.map(role=>ROLE_LABELS[role] || ROLE_LABELS.context))].join(' · ');
+            }
+          }
+          else {mark.dataset.annotation=covering[0].owner;mark.title='Deze annotatie openen';}
+          mark.textContent=value;content.append(mark);
+        } else content.append(document.createTextNode(value));
+      }
+      replaceBlock(node,[content]);
+    }
+  }
+  function captureSelection(value, closing=false) {
+    lastSource=value;
+    // A selection made while Metis reads the statement waits; it must not make that answer stale.
+    if(deriving && !closing) {queued=value;renderCard();return;}
+    showApplicationChoices(false);
+    selected=value;lostSelection='';
+    el('to-source').href='#'+value.block_id;
+    const role=!hasCore() ? 'core' : 'context';
+    entry.pending_range={...selected,role,evidence_function:null};
+    change();
+    if(!closing) onSelection();
+  }
+  let pressedMark=null;
+  function tappedMark(event) {
+    const point=event.changedTouches?.[0] || event;
+    return pressedMark && event.target.closest?.('mark[data-annotation]')===pressedMark.node &&
+      Math.hypot(point.clientX-pressedMark.x,point.clientY-pressedMark.y)<4;
+  }
+  function rememberSelection(event) {
+    // Sidebar clicks must never replace an explicitly chosen block with the
+    // browser's older, still-visible selection.
+    if (event.type==='mouseup' || event.type==='touchend') {
+      const started=selectingFromSource; selectingFromSource=false;
+      // A click on a restored highlight opens the saved card even if the browser kept the old range.
+      if (!started || tappedMark(event)) return;
+    } else if (!event.target.closest?.('[data-source-block]') ||
+               !['ArrowLeft','ArrowRight','Home','End','Shift'].includes(event.key)) return;
+    const selection = window.getSelection();
+    if (!selection.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    const parent = node => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest('[data-source-block]');
+    const first = parent(range.startContainer), last = parent(range.endContainer);
+    if (!first || first !== last) {
+      // Nothing was selected, so nothing changes: an invalid drag must not create an empty draft.
+      const had=!!(selected || entry.pending_range);selected = null;entry.pending_range=null;lostSelection=LOST_SELECTION;
+      if(had) change();else renderCard();
+      return;
+    }
+    const prefix = document.createRange(); prefix.selectNodeContents(first); prefix.setEnd(range.startContainer,range.startOffset);
+    const endPrefix = document.createRange(); endPrefix.selectNodeContents(first); endPrefix.setEnd(range.endContainer,range.endOffset);
+    const value={block_id:first.dataset.sourceBlock,start:Array.from(prefix.toString()).length,end:Array.from(endPrefix.toString()).length,quote:range.toString()};
+    // A key that does not change the selection (Escape, Tab back) does not reopen a menu the worker closed.
+    if(event.type==='keyup' && selected && ['block_id','start','end'].every(key=>selected[key]===value[key])) return;
+    menuClosed=false;
+    if (clickTime !== null && readyMs !== null && firstSelectionMs === null) firstSelectionMs = elapsedFromClick();
+    captureSelection(value);
+  }
+  document.addEventListener('mouseup',rememberSelection);
+  document.addEventListener('touchend',rememberSelection);
+  // Starting a new selection in the source puts the menu away; it returns at the new selection. Only its buttons
+  // take a click or tap, so the text it lies over stays selectable.
+  const startSelecting=event=>{
+    const point=event.changedTouches?.[0] || event;
+    const mark=event.target.closest?.('mark[data-annotation]');
+    pressedMark=mark ? {node:mark,x:point.clientX,y:point.clientY} : null;
+    selectingFromSource=!!event.target.closest?.('[data-source-block]');
+    if(selectingFromSource && !menu.hidden) dismissMenu();
+  };
+  document.addEventListener('mousedown',startSelecting);
+  document.addEventListener('touchstart',startSelecting);
+  document.addEventListener('keyup',rememberSelection);
+  document.querySelector('.annotation-document').addEventListener('keydown',event => {
+    const node=event.target.closest('[data-source-block]');
+    if(node) moveSourceSelection(event,node);
+  });
+  function moveSourceSelection(event,node) {
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key) || event.altKey || event.metaKey || event.ctrlKey && !['Home','End'].includes(event.key)) return;
+    event.preventDefault();
+    const selection=window.getSelection(),text=node.textContent;
+    const inside=node.contains(selection.anchorNode) && node.contains(selection.focusNode);
+    const offset=(container,position)=>{
+      const prefix=document.createRange();prefix.selectNodeContents(node);prefix.setEnd(container,position);
+      return prefix.toString().length;
+    };
+    const anchor=inside?offset(selection.anchorNode,selection.anchorOffset):0;
+    const focus=inside?offset(selection.focusNode,selection.focusOffset):0;
+    const boundaries=[...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(text)].map(part=>part.index);
+    boundaries.push(text.length);
+    let next;
+    if(event.key==='Home') next=0;
+    else if(event.key==='End') next=text.length;
+    else if(!event.shiftKey && anchor!==focus) next=event.key==='ArrowLeft'?Math.min(anchor,focus):Math.max(anchor,focus);
+    else next=event.key==='ArrowLeft'?boundaries.filter(n=>n<focus).at(-1)??0:boundaries.find(n=>n>focus)??text.length;
+    const point=position=>{
+      const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);let child,last;
+      while((child=walker.nextNode())) {
+        if(position<=child.length) return [child,position];
+        position-=child.length;last=child;
+      }
+      return last?[last,last.length]:[node,0];
+    };
+    const start=point(event.shiftKey?anchor:next),end=point(next);
+    selection.setBaseAndExtent(start[0],start[1],end[0],end[1]);
+    // The existing keyup handler captures exact source codepoint offsets;
+    // source text and the save/receipt owner remain unchanged.
+  }
+  const sourcePane=document.querySelector('.annotation-document');
+  const sourceToolbar=sourcePane.querySelector('.annotation-document-tools'),pageNav=el('page-nav');
+  const sourceHost=el('source-windows'),beforeSource=el('source-before'),afterSource=el('source-after');
+  let displayed=state.source_window && {...state.source_window},windowRequest=null;
+  const sourceParams=()=>({document:state.snapshot_id,extraction_hash:state.extraction_hash,normalization:state.normalization});
+  function fitSourcePane() {
+    const workplace=sourcePane.closest('.annotation-workplace');
+    const top=workplace.getBoundingClientRect().top + window.scrollY;
+    workplace.style.setProperty('--annotation-pane-height', `${Math.max(256,window.innerHeight-top-16)}px`);
+  }
+  function visibleSourceNode(selector) {
+    const top=sourceToolbar.getBoundingClientRect().bottom;
+    const bottom=sourcePane.getBoundingClientRect().bottom;
+    return [...sourceHost.querySelectorAll(selector)].find(node=>{
+      if(!node.matches('summary') && node.closest('details:not([open])')) return false;
+      const box=node.getBoundingClientRect();
+      return box.height>0 && box.bottom>top && box.top<bottom;
+    });
+  }
+  let readingFrame=0;
+  function syncReadingPage() {
+    if(!pageNav || readingFrame) return;
+    readingFrame=requestAnimationFrame(()=>{
+      readingFrame=0;
+      const section=visibleSourceNode('.annotation-page[data-source-page]:not([data-source-page=""])');
+      if(section) pageNav.value='source-page-'+section.dataset.sourcePage;
+    });
+  }
+  function scrollToSource(node) {
+    sourcePane.scrollTop+=node.getBoundingClientRect().top-sourceToolbar.getBoundingClientRect().bottom-8;
+    syncReadingPage();
+  }
+  fitSourcePane();
+  addEventListener('resize',()=>{fitSourcePane();syncReadingPage();});
+  sourceHost.addEventListener('toggle',syncReadingPage,true);
+  function showSourceControls() {
+    if(!beforeSource || !displayed) return;
+    beforeSource.hidden=displayed.start===0;
+    afterSource.hidden=displayed.end>=displayed.total;
+    beforeSource.disabled=afterSource.disabled=Boolean(windowRequest);
+    sourceHost.setAttribute('aria-busy', Boolean(windowRequest));
+  }
+  async function sourceResponse(path,params,signal) {
+    let response;
+    try {
+      response=await fetch(path+'?'+new URLSearchParams(params),{cache:'no-store',signal});
+    } catch(error) {
+      if(signal.aborted) throw error;
+      throw new Error('Geen verbinding met de server. Je werk staat hier nog. Probeer opnieuw.');
+    }
+    if(response.status===401) throw new Error('Je sessie is verlopen. Meld je opnieuw aan om deze bron te openen.');
+    if(response.status===403) throw new Error('Je hebt geen toegang meer tot deze bron.');
+    if(response.status===404) throw new Error('Deze passage of kaart is niet meer beschikbaar. Kies een sectie uit de inhoudsopgave.');
+    if(response.status===409) throw new Error('De bron of je werk is gewijzigd. Open de werkplek opnieuw.');
+    if(!response.ok) throw new Error('De tekst kon niet worden geladen. Probeer opnieuw.');
+    return response.json();
+  }
+  function joinSourceBoundary(existing,incoming,prepend) {
+    if(existing?.matches('.annotation-page') && incoming?.matches('.annotation-page') &&
+       existing.dataset.sourcePage===incoming.dataset.sourcePage) {
+      const left=prepend?incoming:existing,right=prepend?existing:incoming;
+      const rowEnd=left.lastElementChild,rowStart=right.firstElementChild.nextElementSibling;
+      if(rowEnd?.matches('.annotation-toc-row') && rowStart?.matches('.annotation-toc-row[data-toc-continuation]')) {
+        rowEnd.append(' ',...rowStart.childNodes);
+        rowStart.remove();
+      }
+      if(!existing.id && incoming.id) existing.id=incoming.id;
+      incoming.firstElementChild.remove();
+      if(prepend) existing.firstElementChild.after(...incoming.childNodes);
+      else existing.append(...incoming.childNodes);
+      incoming.remove();
+    } else if(existing?.matches('.annotation-toc') && incoming?.matches('.annotation-toc')) {
+      const heading=existing.firstElementChild;
+      incoming.firstElementChild.remove();
+      joinSourceBoundary(prepend?heading.nextElementSibling:existing.lastElementChild,
+        prepend?incoming.lastElementChild:incoming.firstElementChild,prepend);
+      if(prepend) heading.after(...incoming.childNodes);
+      else existing.append(...incoming.childNodes);
+      incoming.remove();
+    }
+  }
+  function insertWindow(data,direction) {
+    const template=document.createElement('template');
+    template.innerHTML=data.html;
+    const arriving=template.content;
+    const next=data.source_window;
+    const append=direction==='after' && next.start===displayed.end;
+    const prepend=direction==='before' && next.end===displayed.start;
+    const adjacent=append || prepend;
+    if(!adjacent) {
+      sourceElements.clear();
+      sourceHost.replaceChildren();
+      state.marks=[];
+    }
+    const original=prepend ? visibleSourceNode('[data-source-block],.annotation-toc > summary') : null;
+    const top=original?.getBoundingClientRect().top;
+    const added=new Set();
+    for(const node of arriving.querySelectorAll('[data-source-block]')) {
+      const id=node.dataset.sourceBlock;
+      if(sourceElements.has(id)) {
+        const wrapper=node.parentElement;
+        node.remove();
+        if(wrapper && !wrapper.querySelector('[data-source-block]')) wrapper.remove();
+        continue;
+      }
+      added.add(id);
+      sourceElements.set(id,node);
+      sourceText.set(id,node.textContent);
+    }
+    for(const section of arriving.querySelectorAll('.annotation-page')) {
+      if(!section.querySelector('[data-source-block]')) section.remove();
+      else if(section.id && document.getElementById(section.id)) section.removeAttribute('id');
+    }
+    for(const contents of arriving.querySelectorAll('.annotation-toc')) {
+      if(!contents.querySelector('.annotation-page')) contents.remove();
+    }
+    if(adjacent) joinSourceBoundary(prepend?sourceHost.firstElementChild:sourceHost.lastElementChild,
+      prepend?arriving.lastElementChild:arriving.firstElementChild,prepend);
+    if(prepend) sourceHost.prepend(arriving); else sourceHost.append(arriving);
+    displayed={start:adjacent?Math.min(next.start,displayed.start):next.start,
+      end:adjacent?Math.max(next.end,displayed.end):next.end,total:next.total,
+      previous_start:append?displayed.previous_start:next.previous_start};
+    state.marks=[...(state.marks || []),...(data.marks || []).filter(mark=>added.has(mark.block_id))];
+    renderSourceHighlights();
+    if(original?.isConnected) sourcePane.scrollTop+=original.getBoundingClientRect().top-top;
+    if(!adjacent) sourcePane.scrollTop=0;
+    syncReadingPage();
+  }
+  function loadWindow(params,direction='jump') {
+    const key=JSON.stringify(params);
+    if(windowRequest?.key===key) return windowRequest.promise;
+    windowRequest?.controller.abort();
+    const controller=new AbortController();
+    const request={key,controller};
+    windowRequest=request;
+    showSourceControls();
+    el('window-status').textContent='Brontekst laden…';
+    request.promise=(async()=>{
+      try {
+        const data=await sourceResponse('/annotations/source-window',{...sourceParams(),...params},controller.signal);
+        if(windowRequest!==request) return false;
+        if(['snapshot_id','extraction_hash','working_revision_id','normalization','generation'].some(key=>state[key]!==data[key])) {
+          throw new Error('De versie van deze bron is gewijzigd. Open de werkplek opnieuw.');
+        }
+        insertWindow(data,direction);
+        el('window-status').textContent='';
+        return true;
+      } catch(error) {
+        if(!controller.signal.aborted) el('window-status').textContent=error.message;
+        return false;
+      } finally {
+        if(windowRequest===request){windowRequest=null;showSourceControls();}
+      }
+    })();
+    return request.promise;
+  }
+  function adjacentWindow(direction) {
+    if(!displayed) return;
+    if(direction==='before' && displayed.start>0) return loadWindow({before:displayed.start},direction);
+    if(direction==='after' && displayed.end<displayed.total) return loadWindow({position:displayed.end},direction);
+  }
+  async function turnSourcePage(direction,button) {
+    const earlier=new Set(sourceElements.keys());
+    const focus=document.activeElement;
+    let target;
+    do {
+      if(!await adjacentWindow(direction) || (document.activeElement!==focus && document.activeElement!==document.body)) return;
+      target=[...sourceHost.querySelectorAll('[data-source-block]')].find(node=>
+        !earlier.has(node.dataset.sourceBlock) && !node.closest('details:not([open])'));
+      // An explicit Continue can cross a collapsed PDF contents without opening it.
+    } while(!target && direction==='after' && displayed.end<displayed.total);
+    if(target) {
+      target.focus({preventScroll:true});
+      scrollToSource(target);
+    } else if(button.hidden) {
+      sourcePane.focus({preventScroll:true});
+    }
+  }
+  beforeSource?.addEventListener('click',()=>turnSourcePage('before',beforeSource));
+  afterSource?.addEventListener('click',()=>turnSourcePage('after',afterSource));
+  // An intentional scroll can fetch more text. A short first page never starts a chain
+  // of background reads just because its last paragraph already fits on screen.
+  let reading=false,lastSourceScroll=sourcePane.scrollTop;
+  function browse(direction) {
+    reading=true;
+    if(!displayed || windowRequest) return;
+    const atEnd=sourcePane.scrollHeight-sourcePane.scrollTop-sourcePane.clientHeight<50;
+    if(direction==='after' && atEnd && displayed.end<displayed.total ||
+       direction==='before' && sourcePane.scrollTop<10 && displayed.start>0) {
+      reading=false;
+      adjacentWindow(direction);
+    }
+  }
+  sourcePane.addEventListener('wheel',event=>{if(event.deltaY) browse(event.deltaY>0?'after':'before');},{passive:true});
+  let touchStart;
+  sourcePane.addEventListener('touchstart',event=>{touchStart=event.touches?.[0]?.clientY;},{passive:true});
+  sourcePane.addEventListener('touchmove',event=>{
+    const distance=touchStart-event.touches?.[0]?.clientY;
+    if(Math.abs(distance)>20) {browse(distance>0?'after':'before');touchStart=undefined;}
+  },{passive:true});
+  sourcePane.addEventListener('pointerdown',()=>{reading=true;},{passive:true});
+  sourcePane.addEventListener('keydown',event=>{
+    if(event.key!=='PageUp' && event.key!=='PageDown' || event.target.matches('input,select,textarea')) return;
+    event.preventDefault();
+    const down=event.key==='PageDown';
+    browse(down?'after':'before');
+    sourcePane.scrollTop+=(down?1:-1)*Math.max(1,sourcePane.clientHeight-sourceToolbar.offsetHeight-24);
+  });
+  sourcePane.addEventListener('scroll',()=>{
+    syncReadingPage();
+    const top=sourcePane.scrollTop;
+    const down=top>lastSourceScroll;
+    const up=top<lastSourceScroll;
+    lastSourceScroll=top;
+    if(!reading || !displayed || windowRequest) return;
+    const nearEnd=sourcePane.scrollHeight-top-sourcePane.clientHeight<50;
+    if(down && nearEnd && displayed.end<displayed.total) {
+      reading=false;adjacentWindow('after');
+    } else if(up && top<10 && displayed.start>0) {
+      reading=false;adjacentWindow('before');
+    }
+  },{passive:true});
+  showSourceControls();
+  syncReadingPage();
+  async function revealSource(target) {
+    if(target.startsWith('source-page-') && state.source_pages) {
+      const page=state.source_pages.find(item=>'source-page-'+item.page===target);
+      if(page) target=page.block_id;
+    }
+    if(!document.getElementById(target) && displayed && target.startsWith('semblock-')) {
+      if(!await loadWindow({block:target})) return null;
+    }
+    const node=document.getElementById(target);
+    if(!node || !node.closest('.annotation-document')) return null;
+    for(let parent=node.parentElement;parent;parent=parent.parentElement) {
+      if(parent instanceof HTMLDetailsElement) parent.open=true;
+    }
+    scrollToSource(node);
+    return node;
+  }
+  const searchForm=el('source-search');
+  if(searchForm) {
+    let searchRequest=null,nextMatch=null,searchText='';
+    const results=el('search-results'),more=el('search-more'),feedback=el('search-status');
+    async function findText(append) {
+      const query=el('query').value.trim();
+      if(!query || append && (query!==searchText || nextMatch==null)) return;
+      searchRequest?.abort();
+      const controller=new AbortController();
+      searchRequest=controller;
+      if(!append){results.replaceChildren();nextMatch=null;more.hidden=true;}
+      searchText=query;
+      try {
+        const data=await sourceResponse('/annotations/source-search',
+          {...sourceParams(),query,after:append?nextMatch:-1},controller.signal);
+        if(controller.signal.aborted) return;
+        for(const match of data.matches) {
+          const li=document.createElement('li'),link=document.createElement('a');
+          link.href='#'+encodeURIComponent(match.block_id);
+          link.textContent=match.excerpt;
+          li.append(link);results.append(li);
+        }
+        nextMatch=data.next;
+        more.hidden=nextMatch==null;
+        feedback.textContent=results.childElementCount ? '' : 'Geen overeenkomende tekst in deze bron.';
+      } catch(error) {
+        if(!controller.signal.aborted) feedback.textContent=error.message;
+      }
+    }
+    searchForm.addEventListener('submit',event=>{event.preventDefault();findText(false);});
+    more.addEventListener('click',()=>findText(true));
+  }
+  let coverageSaving=false, coverageRequest=0, coverageOffset=0, coverageController=null;
+  async function loadSectionCoverage(offset=coverageOffset) {
+    if(!state.source_window || !state.confirmed_document_structure ||
+       state.document_round?.phase!=='checking' || coverageSaving || el('document-check-title')) return;
+    coverageController?.abort();
+    const controller=new AbortController(), request=++coverageRequest;
+    coverageController=controller;
+    try {
+      const result=await sourceResponse('/annotations/section-coverage',{...sourceParams(),offset},controller.signal);
+      if(request!==coverageRequest || coverageSaving || el('document-check-title')) return;
+      if(['working_revision_id','extraction_hash','normalization','generation'].some(key=>result[key]!==state[key]) ||
+         result.document_round?.revision!==state.document_round?.revision ||
+         result.current_build?.attempt_id!==state.current_build?.attempt_id ||
+         result.current_build?.state!==state.current_build?.state) {
+        throw new Error('De werkplek is gewijzigd. Open de actuele Documentcontrole.');
+      }
+      replaceContents(result.contents);
+      coverageOffset=offset;
+      el('coverage-status').replaceChildren();
+    } catch(error) {
+      if(controller.signal.aborted || request!==coverageRequest) return;
+      const retry=document.createElement('button');
+      retry.type='button'; retry.textContent='Sectiecontroles opnieuw laden';
+      retry.addEventListener('click',()=>loadSectionCoverage(offset));
+      el('coverage-status').replaceChildren(document.createTextNode(error.message+' '),retry);
+    } finally {
+      if(coverageController===controller) coverageController=null;
+    }
+  }
+  document.querySelector('.annotation-workplace').addEventListener('click',event=>{
+    const button=event.target.closest('[data-coverage-page]');
+    if(button) loadSectionCoverage(Number(button.dataset.coveragePage));
+  });
+  function replaceContents(next) {
+    const contents=document.querySelector('.annotation-contents');
+    if(!contents || !next) return;
+    const focused=contents.contains(document.activeElement) ? document.activeElement : null;
+    const destination=focused?.closest('li')?.querySelector('a')?.hash;
+    const previousScroll=contents.querySelector('ul').scrollTop;
+    contents.outerHTML=next;
+    const updated=document.querySelector('.annotation-contents');
+    updated.querySelector('ul').scrollTop=previousScroll;
+    if(focused) {
+      const target=[...updated.querySelectorAll('a')].find(link=>link.hash===destination);
+      (target || updated.querySelector('h2')).focus({preventScroll:true});
+    }
+  }
+  document.querySelector('.annotation-workplace').addEventListener('submit',async event=>{
+    const form=event.target;
+    if(!form.matches('[data-coverage-form]')) return;
+    event.preventDefault();
+    if(coverageSaving) return;
+    const notice=el('coverage-status');
+    coverageSaving=true;
+    const buttons=[...form.closest('.annotation-contents').querySelectorAll('[data-coverage-form] button')];
+    buttons.forEach(button=>button.disabled=true);
+    coverageRequest+=1;
+    notice.textContent='Dekking opslaan…';
+    try {
+      await flush();
+      const data=new FormData(form);
+      if(state.source_window && !el('document-check-title')) data.set('coverage_offset',String(coverageOffset));
+      const response=await fetch(form.action,{method:'POST',body:data,headers:{Accept:'application/json'}});
+      const result=await response.json();
+      if(el('document-check-title')) await refreshDocumentCheck();
+      if(result.generation===state.generation && (!el('document-check-title') || !data.has('coverage_offset'))) {
+        replaceContents(result.contents);
+      }
+      notice.textContent=result.message || 'Dekking opslaan is niet gelukt.';
+    } catch(error) {
+      notice.textContent='Dekking opslaan is niet gelukt. Je kunt het opnieuw proberen.';
+    } finally {
+      buttons.forEach(button=>button.disabled=false);
+      coverageSaving=false;
+    }
+  });
+
+  let documentCheckRequest=0;
+  async function refreshDocumentCheck(retry=true) {
+    coverageController?.abort();
+    const request=++documentCheckRequest;
+    const contentsRequest=coverageSaving ? null : coverageRequest;
+    const response=await fetch('/annotations/api?'+new URLSearchParams({document:state.snapshot_id,source_work:'true',objects_revision:state.objects_revision}));
+    if(!response.ok) throw new Error('Documentcontrole kon niet worden vernieuwd.');
+    const next=await response.json();
+    if(request!==documentCheckRequest) return;
+    if(['working_revision_id','extraction_hash','generation','objects_revision'].some(key=>next[key]!==state[key])
+        || next.document_round?.revision!==state.document_round?.revision
+        || next.current_build?.attempt_id!==state.current_build?.attempt_id
+        || next.current_build?.state!==state.current_build?.state) {
+      if(retry) return refreshDocumentCheck(false);
+      const link=document.createElement('a');
+      link.dataset.reloadDocumentCheck='';
+      link.href=documentCheckUrl();
+      link.textContent='Open de actuele Documentcontrole';
+      documentCheckHost.replaceChildren(link);
+      throw new Error('Het document is gewijzigd. Open de actuele Documentcontrole.');
+    }
+    if(!coverageSaving && contentsRequest===coverageRequest && next.contents) replaceContents(next.contents);
+    if(next.document_check_html!==undefined) {
+      const headingFocused=document.activeElement === el('document-check-title');
+      documentCheckHost.innerHTML=next.document_check_html;
+      if(headingFocused) el('document-check-title')?.focus({preventScroll:true});
+    }
+    if(next.workplace_route_html!==undefined) {
+      document.querySelector('.annotation-workspace-intro .ko-route').outerHTML=next.workplace_route_html;
+    }
+    renderSavedAnnotations();
+  }
+  async function openDocumentCheck() {
+    try {
+      await flush();
+      await refreshDocumentCheck();
+      if(!el('document-check-title')) return;
+      const url=documentCheckUrl();
+      if(location.href!==url.href) history.pushState(null,'',url);
+      focusDocumentCheck();
+    } catch(error) { el('document-check-feedback').textContent=error.message; }
+  }
+  documentCheckHost.addEventListener('click',event=>{
+    if(!event.target.closest('[data-open-document-check]') || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    openDocumentCheck();
+  });
+  function sourceLink(target) {
+    const link=target.closest?.('.annotation-contents a,#annotation-search-results a,.annotation-document-check a');
+    if(!link?.hash) return null;
+    const id=anchorId(link.hash);
+    if(!id.startsWith('semblock-')) return null;
+    const url=new URL(location.href);
+    url.searchParams.set('block',id);
+    url.searchParams.delete('start');url.searchParams.delete('end');
+    url.hash=id;
+    link.href=url;
+    return {link,id,url};
+  }
+  // Also give copy-link, keyboard and open-in-new-tab an address the server can resolve
+  // directly. URL fragments alone are never sent with the editor request.
+  for(const type of ['pointerdown','focusin','contextmenu']) {
+    document.addEventListener(type,event=>sourceLink(event.target));
+  }
+  let sourceNavigation=0;
+  async function followSource(id) {
+    const ticket=++sourceNavigation,focus=document.activeElement;
+    const node=await revealSource(id);
+    if(ticket===sourceNavigation && node?.matches('[data-source-block]') &&
+        (document.activeElement===focus || document.activeElement===document.body)) node.focus({preventScroll:true});
+  }
+  if (pageNav) pageNav.addEventListener('change',() => followSource(pageNav.value));
+  document.addEventListener('click',event => {
+    const destination=sourceLink(event.target);
+    if(destination && ordinaryClick(event)) {
+      event.preventDefault();
+      menuClosed=true;renderMenu();
+      if(location.href!==destination.url.href) {
+        const previous=sourcePosition()?.block_id;
+        if(previous) history.replaceState({...history.state,sourceBlock:previous},'',location.href);
+        history.pushState({sourceBlock:destination.id},'',destination.url);
+      }
+      lastSource={block_id:destination.id};
+      followSource(destination.id);
+      return;
+    }
+    const link=event.target.closest?.('a[href^="#"]');
+    if (link?.closest('.annotation-contents')) {
+      menuClosed = true;
+      renderMenu();
+    }
+    if (link?.hash) {
+      const target=anchorId(link.hash);
+      if(link.closest('.annotation-contents,.annotation-document-check') && !link.hasAttribute('data-open-card')) lastSource={block_id:target};
+      revealSource(target);
+    }
+    // A marked passage of another statement opens that statement's card.
+    const mark=event.target.closest?.('mark[data-annotation]');
+    if(mark && ordinaryClick(event) && (tappedMark(event) || window.getSelection().isCollapsed)) {
+      const block=mark.closest('[data-source-block]');
+      if(block) {
+        const prefix=document.createRange();
+        prefix.selectNodeContents(block);prefix.setEndBefore(mark);
+        const start=Array.from(prefix.toString()).length;
+        const focus={block_id:block.dataset.sourceBlock,start,end:start+Array.from(mark.textContent).length};
+        leaveFor(cardUrl(mark.dataset.annotation,readerUrl(focus),focus));
+      }
+    }
+    const nav=event.target.closest?.('[data-open-card],[data-resume-annotations],#annotation-close-card');
+    if(nav && ordinaryClick(event)) {
+      event.preventDefault();
+      const destination=nav.hasAttribute('data-resume-annotations') ? readerUrl() :
+        nav.id==='annotation-close-card' ? cardReturn() : new URL(nav.href);
+      const row=nav.closest('#annotation-saved-list li');
+      if(row) {
+        const back=savedCardOrigin(row.dataset.annotationId);
+        destination.searchParams.set('back',back.pathname+back.search+back.hash);
+      }
+      leaveFor(destination);
+    }
+  });
+  document.addEventListener('focusin',event=>{
+    const node=event.target.closest?.('[data-source-block]');
+    if(node && node.dataset.sourceBlock!==lastSource?.block_id) lastSource={block_id:node.dataset.sourceBlock};
+  });
+  // An in-page check has its own history entry. Re-authorize when the destination changes.
+  window.addEventListener('popstate',event=>{
+    const params=new URLSearchParams(location.search);
+    const checkView=params.get('overview')==='true';
+    if(state.document_round?.phase==='checking' && checkView!==!!el('document-check-title')) {
+      location.reload();return;
+    }
+    const target=anchorId(location.hash) || params.get('block') || event.state?.sourceBlock;
+    if(target?.startsWith('semblock-')) {lastSource={block_id:target};followSource(target);}
+  });
+  window.addEventListener('pagehide',event=>{if(event.persisted) document.body.hidden=true;});
+  window.addEventListener('pageshow',event=>{if(event.persisted) location.reload();});
+  window.addEventListener('hashchange',() => revealSource(anchorId(location.hash)));
+  if (location.hash) revealSource(anchorId(location.hash));
+
+  let cardsRequest=null,cardsOffset=0,cardsNext=null;
+  async function loadCardPage(offset) {
+    cardsRequest?.abort();
+    const controller=new AbortController();
+    cardsRequest=controller;
+    const generation=state.generation;
+    const previous=el('saved-previous'),more=el('saved-more'),feedback=el('saved-feedback');
+    try {
+      const data=await sourceResponse('/annotations/saved-cards',{document:state.snapshot_id,offset},controller.signal);
+      if(controller.signal.aborted) return;
+      if(state.generation!==generation) return loadCardPage(offset);
+      if(data.generation!==state.generation) {
+        feedback.textContent='Opgeslagen annotaties zijn gewijzigd. Heropen de werkplek voor de actuele lijst.';
+        return;
+      }
+      cardsOffset=data.offset;
+      cardsNext=cardsOffset+data.entries.length<data.total ? cardsOffset+data.entries.length : null;
+      state.cardsTotal=data.total;
+      state.cardSummaries.clear();
+      for(const row of data.entries) state.cardSummaries.set(row.annotation_id,{...row,list_offset:offset});
+      Object.assign(savedBindings,data.object_bindings || {});
+      previous.hidden=cardsOffset===0;
+      more.hidden=cardsNext===null;
+      feedback.textContent='';
+      renderSavedAnnotations();
+      document.dispatchEvent(new CustomEvent('metis:annotation-cards-loaded'));
+    } catch(error) {
+      if(controller.signal.aborted) return;
+      feedback.textContent=error.message;
+      more.hidden=false;
+      more.textContent='Opgeslagen annotaties opnieuw laden';
+      cardsNext=offset;
+    }
+  }
+  el('saved-previous').addEventListener('click',()=>loadCardPage(Math.max(0,cardsOffset-40)));
+  el('saved-more').addEventListener('click',()=>{
+    el('saved-more').textContent='Meer opgeslagen annotaties';
+    if(cardsNext!==null) loadCardPage(cardsNext);
+  });
+
+  // ---- Saving: one writer, the kernel's annotation command; every edit is a numbered version.
+  function change() {
+    entry.status = 'draft'; dirty += 1;check=null;renderCard();
+    status('Wijzigingen nog niet opgeslagen.'); clearTimeout(timer);
+    timer = setTimeout(() => { flush().catch(() => {}); },600);
+  }
+  function requestForCurrent() {
+    const reference = a => ({block_id:a.block_id,start:a.start,end:a.end,quote:a.quote,role:a.role,evidence_function:a.evidence_function,
+      ...(a.relationship_id ? {relationship_id:a.relationship_id} : {})});
+    const ranges = entry.ranges.map(reference);
+    return {snapshot_id:state.snapshot_id,command_id:crypto.randomUUID(),annotation_id:entry.annotation_id,
+      expected_revision:entry.revision,expected_generation:state.generation,extraction_hash:state.extraction_hash,normalization:state.normalization,
+      expected_objects_revision:state.objects_revision,
+      selection:{status:entry.status,object_type:entry.object_type,ranges,pending_range:entry.pending_range ? reference(entry.pending_range) : null,evidence_not_applicable:entry.evidence_not_applicable,
+        ...(entry.recommendation_strength_label && !entry.disposition && entry.object_type==='recommendation' ? {
+          recommendation_strength_label:{
+            block_id:entry.recommendation_strength_label.block_id,
+            start:entry.recommendation_strength_label.start,
+            end:entry.recommendation_strength_label.end,
+            quote:entry.recommendation_strength_label.quote,
+          }} : {}),
+        ...(entry.declined_context?.length && !entry.disposition ? {declined_context:entry.declined_context.map(row=>({block_id:row.block_id,start:row.start,end:row.end,quote:row.quote ?? literal(row)}))} : {}),
+        ...(entry.disposition ? {disposition:clone(entry.disposition)} : {
+        field_evidence:Object.fromEntries(Object.entries(entry.field_evidence).map(([f,e]) =>
+          [f,f==='type_evidence_spans' || f===fieldContract.type_core_fields[entry.object_type] ? {core:true} : e.span ? {...clone(e),quote:literal(e.span)} : clone(e)])),
+        recommendation_semantics: entry.recommendation_semantics ? {...clone(entry.recommendation_semantics),
+          direction_evidence:entry.recommendation_semantics.direction_evidence ? {span:entry.recommendation_semantics.direction_evidence,quote:literal(entry.recommendation_semantics.direction_evidence)} : null,
+          strength_evidence:entry.recommendation_semantics.strength_evidence ? {span:entry.recommendation_semantics.strength_evidence,quote:literal(entry.recommendation_semantics.strength_evidence)} : null} : null})}};
+  }
+  async function flush() {
+    clearTimeout(timer);
+    if (running) { await running; if (dirty !== committed) return flush(); return; }
+    if (failed) throw new Error('Los eerst de opslagfout op.');
+    if (dirty === committed) return;
+    running = (async () => {
+      while (dirty !== committed) {
+        const version = retryRequest ? retryVersion : dirty;
+        const body = retryRequest || requestForCurrent(); retryRequest = body; retryVersion = version;
+        status('Opslaan…');
+        try {
+          // A lost connection is said in the worker's language; the browser's own text is not.
+          const headers = {'Content-Type':'application/json'};
+          const includeTiming = !timingSent && firstSelectionMs !== null;
+          if (includeTiming) headers['X-Metis-Annotation-Timing'] = [opening, readyMs, firstSelectionMs].join(',');
+          const response = await fetch('/annotations/api',{method:'POST',headers,body:JSON.stringify(body)})
+            .catch(() => {throw new Error('Geen verbinding met de server. Je werk staat nog hier; probeer opnieuw.');});
+          const data = await response.json();
+          el('conflict').hidden = true;
+          if (!response.ok) {
+            if (data.error === 'annotation_core_duplicate' && data.conflicting_annotation_id) {
+              el('conflict-link').href = '/annotations?' + new URLSearchParams({document:state.snapshot_id,annotation:data.conflicting_annotation_id});
+              el('conflict').hidden = false;
+            }
+            if(['annotation_write_conflict','annotation_objects_stale','annotation_representation_stale','annotation_client_contract_stale'].includes(data.error)) {
+              el('save-conflict').hidden=false;el('local-work').textContent=body.selection.ranges.map(a=>a.quote).join('\n\n');
+              el('server-work').href='/annotations?'+new URLSearchParams({document:state.snapshot_id,annotation:entry.annotation_id});
+            }
+            // A duplicate statement is an answer about the input, like a validation error: change the
+            // selection (or remove it with −) instead of retrying the same request.
+            const answer = response.status === 422 || data.error === 'annotation_core_duplicate';
+            if (answer) { retryRequest = null; }
+            const error = new Error(data.message || 'Opslaan mislukt.'); error.validation = answer; throw error;
+          }
+          if (includeTiming) timingSent = true;
+          entry.revision = data.revision; state.generation = data.generation;
+          if (data.objects_revision) state.objects_revision = data.objects_revision;
+          if (built() && data.revision > body.expected_revision) built().pending = true;
+          if (savedBindings[entry.annotation_id] && data.revision > body.expected_revision) savedBindings[entry.annotation_id].pending = true;
+          // Only the sent snapshot is committed; edits made during fetch remain dirty.
+          delete entry.historical_finding;
+          const saved = {...clone(entry),...body.selection,revision:data.revision};
+          const index = state.entries.findIndex(e => e.annotation_id === entry.annotation_id);
+          if(state.cardsTotal!=null) {
+            const previous=index<0 ? state.cardSummaries.get(saved.annotation_id) : state.entries[index];
+            state.cardsTotal+=Number(belongsInSavedList(saved))-Number(belongsInSavedList(previous));
+          }
+          const previousStatus=state.entries[index]?.status;
+          if (index < 0) state.entries.push(saved); else state.entries[index] = saved;
+          committed = version; retryRequest = null;setEntryUrl(entry.annotation_id);
+          if(el('document-check-title')) refreshDocumentCheck().catch(error=>{el('document-check-feedback').textContent=error.message;});
+          else {
+            if(state.workplace_route_after_edit_html && data.revision>body.expected_revision) {
+              document.querySelector('.annotation-workspace-intro .ko-route').outerHTML=state.workplace_route_after_edit_html;
+              delete state.workplace_route_after_edit_html;
+            }
+            for(const input of documentCheckHost.querySelectorAll('[name=expected_generation]')) input.value=data.generation;
+            if(coverageController || previousStatus==='ready' || saved.status==='ready') loadSectionCoverage();
+          }
+          el('retry').hidden = true;
+          if(discarding && saved.status==='withdrawn' && dirty===committed) {finishDiscard();return;}
+          status(built() ? 'Aanpassing opgeslagen.' : data.status === 'ready' ? 'Klaar voor documentcontrole en opgeslagen.' : data.status === 'withdrawn' ? 'Annotatie teruggenomen en opgeslagen.' : 'Concept opgeslagen.');renderCard();
+        } catch (error) {
+          failed = !error.validation; el('retry').hidden = false;
+          status('Opslaan mislukt. ' + error.message); throw error;
+        }
+      }
+    })();
+    try { await running; } finally { running = null; }
+  }
+  el('retry').addEventListener('click',() => { failed = false; el('retry').hidden = true; flush().catch(() => {}); });
+
+  // ---- The check: one at a time. An edit made while a check is running invalidates that
+  // answer, so the same run checks again instead of leaving the card unchecked.
+  let checkRun=null, checkAgain=false;
+  function runCheck() {
+    if(checkRun) {checkAgain=true;return checkRun;}
+    checkRun=(async()=>{
+      do {
+        checkAgain=false;checking=true;check=null;renderCard();
+        try {
+          await flush();
+          if(!entry.revision) {status('Wijs eerst een uitspraak aan.');break;}
+          const id=entry.annotation_id, version=dirty;
+          const response=await fetch('/annotations/check?'+new URLSearchParams({document:state.snapshot_id,annotation:id,objects_revision:state.objects_revision}),{cache:'no-store'});
+          const data=await response.json();
+          if(!response.ok) throw new Error(data.message || 'Controle kon niet worden gelezen. Probeer opnieuw.');
+          if(entry.annotation_id===id && dirty===version) check=data;
+          else checkAgain=true;
+          if(check && !checkIsCurrent()) {check=null;status('Het opgeslagen werk is gewijzigd. Heropen de annotatie om de actuele versie te controleren.');}
+        } catch(error) {status((failed ? 'Opslaan mislukt. ' : 'Controle niet gelukt. ')+error.message);checkAgain=false;}
+      } while(checkAgain);
+    })().finally(()=>{checkRun=null;checking=false;render();});
+    return checkRun;
+  }
+
+  // ---- Finish a card or open Documentcontrole with the saved generation.
+  // Marks the current object ready through the existing check and save. True when it is saved as ready.
+  async function finishCurrent() {
+    // #1257: a card in the old storage format is stored again in the current one first, then checked like any card.
+    // A converted ready card is stored as a draft: only a current check without findings makes it ready again,
+    // also after a reload or when that check fails now.
+    if(entry.historical_finding==='annotation_historical_format' && !finalizing) {
+      if(entry.status==='ready') entry.status='draft';
+      if(dirty===committed) dirty+=1;
+      try {await flush();} catch(_) {return false; /* the save status says what failed */}
+      if(entry.status!=='withdrawn') await runCheck();
+    }
+    // A withdrawn card (for example an old one opened from the history) is only stored as it is; finishing never revives it.
+    if(entry.status==='withdrawn') return dirty===committed;
+    if(entry.status==='ready' && dirty===committed) return true;
+    if(finalizing || !checkIsCurrent() || check.findings.length) return false;
+    finalizing=true;el('editor-inputs').disabled=true;
+    try {
+      await flush();
+      await runCheck();
+      if(!checkIsCurrent() || check.findings.length) return false;
+      entry.status='ready';dirty+=1;await flush();
+      return entry.status==='ready' && dirty===committed;
+    } catch(_) { return false; /* Preserve current work and the exact uncertain request. */ }
+    finally {finalizing=false;el('editor-inputs').disabled=false;renderCard();}
+  }
+  // Saving first commits a statement that was only selected.
+  async function saveCard() {
+    // #1067: while 'Gereed' runs the kind cannot change; a choice made now would complete this save unseen.
+    saving=true;kindSelect.disabled=true;
+    let saved=false;
+    try {
+      if(!hasCore() && selected) await useAs('core');
+      saved=hasCore() && await finishCurrent();
+    } finally {saving=false;kindSelect.disabled=deriving;renderCard();}
+    if(!saved && openProposals().length) {
+      asked=true;renderCard();
+      document.querySelector('#annotation-simple-rows [data-proposal=add]')?.focus();
+    }
+    return saved;
+  }
+  el('ready').addEventListener('click',async()=>{
+    if(saving || finalizing) return;
+    if(built()) {
+      if(await saveCard()) await openDocumentCheck();
+      return;
+    }
+    if(await saveCard()) {
+      load('');status('Opgeslagen. Selecteer de volgende uitspraak.');
+    }
+  });
+  async function finishSourceSelection(continueAfterSave) {
+    if(finalizing || saving || checking || deriving) return;
+    if(hasCore() || selected) {if(await saveCard()) await continueAfterSave();return;}
+    // An object that holds nothing is not left behind to block the document.
+    if(entry.revision) {await discardObject();if(entry.revision) return;}
+    await continueAfterSave();
+  }
+  let changingRound=false;
+  documentCheckHost.addEventListener('submit',async event=>{
+    const form=event.target;
+    const buildForm=form.matches('[data-confirmed-document-build]');
+    if(!buildForm && !form.matches('[data-annotation-round]')) return;
+    event.preventDefault();
+    if(changingRound || saving || finalizing) return;
+    changingRound=true;
+    const feedback=el('document-check-feedback');
+    feedback.textContent='';
+    const submitter=event.submitter;
+    if(submitter) submitter.disabled=true;
+    const changeRound=async()=>{
+      await flush();
+      const data=new FormData(form);
+      data.set('expected_generation',String(state.generation));
+      const response=await fetch(form.action,{method:'POST',body:data,headers:{Accept:'application/json'}});
+      const result=await response.json();
+      if(!response.ok) throw new Error(result.message || 'De fase is niet opgeslagen.');
+      const target=new URL(result.location,location.origin);
+      const active=new URLSearchParams(location.search).get('annotation');
+      if(active) target.searchParams.set('annotation',active);
+      target.hash='annotation-document-check-title';
+      place(target,sourcePosition());
+      location.assign(target);
+    };
+    try {
+      if(checkRun) await checkRun;
+      if(buildForm) {
+        const expected=Number(new FormData(form).get('expected_generation'));
+        const selectionPending=!!selected && !hasCore();
+        await flush();
+        if(selectionPending || expected!==state.generation || !form.isConnected) {
+          await refreshDocumentCheck();
+          feedback.textContent=selectionPending ? 'Sla de geselecteerde uitspraak op of wis de selectie.' :
+            'Controleer de actuele bevindingen en start de bouw opnieuw.';
+          return;
+        }
+        const active=new URLSearchParams(location.search).get('annotation');
+        if(active) {
+          const input=document.createElement('input');
+          input.type='hidden';input.name='annotation';input.value=active;form.append(input);
+        }
+        HTMLFormElement.prototype.submit.call(form);
+        return;
+      }
+      await finishSourceSelection(changeRound);
+    } catch(error) {feedback.textContent=error.message;}
+    finally {
+      if(submitter) submitter.disabled=false;
+      changingRound=false;
+    }
+  });
+  // ---- Loading a statement's card.
+  function load(id) {
+    confirmingDiscard=false;discarding=false;clearApplicationProposals();
+    const saved = state.entries.find(e => e.annotation_id === id);
+    if (saved?.historical_finding === 'annotation_historical_read_only') {
+      document.getElementById('historisch-'+id)?.focus();
+      return false;
+    }
+    entry = saved ? clone(saved) : {annotation_id:crypto.randomUUID(),revision:0,status:'draft',object_type:null,ranges:[],evidence_not_applicable:false};
+    for(const a of entry.ranges) if(a.role!=='core') a.relationship_id=linkId(a);
+    if(!entry.field_evidence) resetFields();
+    check=null;deriving=false;queued=null;asked=false;lostSelection='';menuClosed=false;
+    el('suggestion-note').textContent='';
+    selected = entry.pending_range ? clone(entry.pending_range) : null;
+    if (selected) el('to-source').href='#'+selected.block_id;
+    dirty = committed = 0;setEntryUrl(saved?.annotation_id);
+    el('conflict').hidden = true;
+    render();
+    if(hasCore()) {
+      const loadedId=entry.annotation_id;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(entry.annotation_id===loadedId && dirty===committed && !checking) runCheck();
+      }));
+    }
+    return true;
+  }
+  window.addEventListener('beforeunload',event => { if (dirty !== committed || running) { event.preventDefault(); event.returnValue = ''; } });
+  // #1067: a browser that remembered the retired step form forgets it.
+  try {localStorage.removeItem('metis-annotation-form');} catch(_) { /* nothing remembered */ }
+  if (!load(requested)) load('');
+  if(location.hash.startsWith('#historisch-')) document.getElementById(location.hash.slice(1))?.focus();
+  el('editor-inputs').disabled=false;
+  if (clickTime !== null) readyMs = elapsedFromClick();
+  el('initializing').hidden=true;
+  status(loadedStatus());
+  async function restorePlace() {
+    const target=anchorId(location.hash);
+    if(/^(saved-|finding-|signal-)/.test(target)) {
+      const focusLink=()=>{
+        const link=document.getElementById(target);
+        if(!link) return false;
+        const details=link.closest('details');
+        if(details) details.open=true;
+        link.focus();
+        return true;
+      };
+      if(focusLink()) return;
+      if(target.startsWith('saved-')) {
+        const finish=()=>{
+          if(focusLink()) return;
+          const heading=el('saved-heading');
+          heading.tabIndex=-1;heading.focus();
+        };
+        if(state.source_window && state.cardsTotal==null) document.addEventListener('metis:annotation-cards-loaded',finish,{once:true});
+        else finish();
+      } else {
+        focusDocumentCheck();
+      }
+      return;
+    }
+    if(parameters.get('overview')==='true' || (parameters.get('view')!=='source' &&
+        (!parameters.has('block') || parameters.has('annotation')))) return;
+    const position=sourcePosition();
+    if(!position?.block_id) return;
+    await revealSource(position.block_id);
+    const node=document.getElementById(position.block_id);
+    if(!node?.matches('[data-source-block]')) return;
+    node.focus({preventScroll:true});
+    const from=parameters.get('start'), to=parameters.get('end');
+    if(from==null || to==null || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return;
+    const start=Number(from),end=Number(to),text=Array.from(node.textContent);
+    if(start>=end || end>text.length) return;
+    const range=document.createRange(), walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
+    let offset=0;
+    for(let child=walker.nextNode(); child;child=walker.nextNode()) {
+      const characters=Array.from(child.data);
+      const next=offset+characters.length;
+      if(start>=offset && start<next) range.setStart(child,characters.slice(0,start-offset).join('').length);
+      if(end>offset && end<=next) {range.setEnd(child,characters.slice(0,end-offset).join('').length);break;}
+      offset=next;
+    }
+    const selection=window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    lastSource={block_id:position.block_id,start,end};
+  }
+  restorePlace().catch(()=>{status('De eerdere bronpositie kon niet worden geopend. Kies een passage uit de inhoudsopgave.');});
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    if(state.source_window) {
+      loadSectionCoverage();
+      const offset=Number(parameters.get('list_offset'));
+      loadCardPage(Number.isSafeInteger(offset) && offset>0 ? offset : 0);
+    }
+  }));
+  if(location.hash==='#annotation-document-check-title') {
+    if(documentCheckHost.querySelector('[data-open-document-check]')) openDocumentCheck();
+    else focusDocumentCheck();
+  }
+})();

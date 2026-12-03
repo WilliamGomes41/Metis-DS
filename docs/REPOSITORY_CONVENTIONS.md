@@ -26,7 +26,7 @@ It is **not** the authoritative store for canonical clinical source binaries, pr
 
 ## Documentation layout
 
-The repository root is the operating surface: `PROTOCOL.md`, `ROADMAP.md`, `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `SECURITY.md`, plus code, config and build files. The steering hierarchy remains `PROTOCOL.md → ROADMAP.md → acceptatietests → code`. Current progress is read from merged code, tests, CI and commit history on `main`. `docs/history/` holds one-off step, audit and repair writeups; those files do not add a steering layer and must not be treated as current steering documents.
+The repository root is the operating surface: `PROTOCOL.md`, `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `SECURITY.md`, plus code, config and build files. The steering hierarchy remains `PROTOCOL.md → acceptatietests → code`. Open work is tracked in [GitHub Issues](https://github.com/WilliamGomes41/Metis-DS/issues). Current progress is read from merged code, tests, CI and commit history on `main`. `docs/history/` holds one-off step, audit and repair writeups; those files do not add a steering layer and must not be treated as current steering documents.
 
 ## Runtime output policy
 
@@ -42,8 +42,21 @@ Application versioning follows semantic versioning where practical:
 
 Protocol, schema and clinical knowledge versions remain independently versioned and must not be inferred from the application version.
 
-## Branch protection target
+## Repository and branch protection
 
-The authoritative remote is `WilliamGomes41/VENVN-DS`, with `main` as its default branch. Protocol v2.5 permits that remote to be public during a declared MVP period so GitHub branch protection can be enabled on the current free personal plan. After the MVP, public hosting is not the production baseline.
+The authoritative remote is [WilliamGomes41/Metis-DS](https://github.com/WilliamGomes41/Metis-DS), with `main` as its default branch.
 
-Until visibility is switched and protection is on, changes are handled procedurally through feature branches and pull requests. Gate G1 remains `BLOCKED` until `main` requires CI checks `test (3.12)` and `test (3.13)`, requires a pull request before merging, rejects force-pushes and cannot be deleted.
+**G1-doelchecks** zijn `test` en `handoff-contract`.
+
+**Tijdelijke G1-checks** zijn `test (3.12)` en `test (3.13)`. Ze geven de
+uitslag van `test` door tijdens de overstap.
+
+Changes go through feature branches and pull requests. Gate G1 protects
+against force-pushes and branch deletion and requires a pull request with
+successful checks and resolved review threads. A fresh native ruleset readback
+establishes which checks GitHub currently enforces.
+
+The strengthening plan for `handoff-contract` and resolved review threads is in
+[#1087 — native merge policy](change-contracts/1087-native-merge-policy.md).
+The snapshot validator and test-check cutover are in
+[#1135 — one test check](change-contracts/1135-single-required-test.md).

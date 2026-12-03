@@ -10,7 +10,6 @@ from copy import deepcopy
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlsplit
 
-import pytest
 from fastapi.testclient import TestClient
 
 from src.review.review_ledger import read_events
@@ -42,12 +41,14 @@ def test_installed_work_pages_lead_to_one_document_diagnosis_without_writes(inst
     before = deepcopy(state.snapshot_objects(sid)), state.objects_revision(sid), read_events(state._ledger_path)
     source = client.get('/source-selection', params={'document': sid})
     assert source.status_code == 200
-    links = Links(source.text).hrefs
+    assert 'Bekijk status bouwopdrachten' in source.text
+    documents = client.get('/tree')
+    assert documents.status_code == 200
+    links = Links(documents.text).hrefs
     diagnosis = [url for url in links if urlsplit(url).path == '/inzicht/document']
     assert len(diagnosis) == 1
     assert parse_qs(urlsplit(diagnosis[0]).query)['document'] == [sid]
     assert not any(urlsplit(url).path in {'/source-selection/blockage', '/source-selection/processing-trace'} for url in links)
-    assert source.text.count('Naar Review</a>') == 1
     page = client.get(diagnosis[0])
     assert page.status_code == 200, page.text
     for section in ('id="verwerking"', 'id="passages"', 'id="bewijs"', 'Reviewinteracties'):
@@ -93,46 +94,64 @@ def test_diagnosis_roles_keep_processing_passages_and_publication_evidence_separ
         assert other.get('/inzicht/document/' + path, params={'document': sid}).status_code == 400
     assert publisher_client.get('/inzicht/document/publicatiebewijs', params={'document': sid}).status_code == 200
     assert reviewer.get('/inzicht/document/publicatiebewijs', params={'document': sid}).status_code == 403
-    assert publisher_client.get('/inzicht/document/verwerkingsspoor', params={'document': sid}).status_code == 403
+    selection = {'document': sid, 'attempt': 'pa_' + 'a' * 32}
+    assert publisher_client.get('/inzicht/document/verwerkingsspoor', params=selection).status_code == 403
+    assert other.get('/inzicht/document/verwerkingsspoor', params=selection).status_code == 400
+    assert other.get('/inzicht/document', params=selection).status_code == 400
+    missing_attempt = reviewer.get('/inzicht/document', params=selection)
+    assert missing_attempt.status_code == 200
+    assert 'Voor dit document is geen poging gevonden met deze selectie.' in missing_attempt.text
+    export = reviewer.get('/inzicht/document/verwerkingsspoor', params=selection).json()
+    assert export['selection'] == {'status': 'not_found', 'attempt_id': None}
 
 
-@pytest.mark.parametrize(('old', 'new'), [
-    ('/settings/technical/processing', '/inzicht/document'),
-    ('/settings/technical/exports', '/inzicht/document'),
-    ('/source-selection/processing-trace', '/inzicht/document/verwerkingsspoor'),
-    ('/source-selection/publication-evidence', '/inzicht/document/publicatiebewijs'),
-    ('/source-selection/blockage', '/inzicht/document/blokkade'),
-    ('/review/passages-export', '/inzicht/document/passages'),
-    ('/review/processing-evidence-export', '/inzicht/document/verwerkingsbewijs'),
-    ('/review/processing-diagnostics', '/inzicht/document/diagnostiek'),
-    ('/review/processing-diagnostics-detail', '/inzicht/document/detaildiagnostiek'),
-    ('/review/processing-diagnostic-replay', '/inzicht/document/poging'),
-    ('/settings/quality', '/inzicht'),
-    ('/settings/quality/compare', '/inzicht/routevergelijking'),
-    ('/settings/quality/compare/comparison-1', '/inzicht/routevergelijking/comparison-1'),
-])
-def test_legacy_get_redirects_preserve_document_attempt_format_report_and_filters(tmp_path, old, new, *, production_app, production_console):
-    state, users, sid, _ = _system(tmp_path, production_console=production_console)
-    app = production_app(state)
-    client = login(app, users['reviewer_a']['username'])
-    params = {'document': sid, 'attempt': 'pa_' + 'a' * 32, 'format': 'csv', 'report': 'report1', 'from': '2026-09-01', 'q': 'Zorg & herstel', 'download': '1'}
-    response = client.get(old, params=params, follow_redirects=False)
-    assert response.status_code == 303
-    target = urlsplit(response.headers['location'])
-    assert target.path == new
-    for key, value in params.items():
-        assert parse_qs(target.query)[key] == [value]
-    if old == '/settings/quality':
-        override = client.get(old, params={**params, 'tab': 'systeem', 'view': 'other'}, follow_redirects=False)
-        assert parse_qs(urlsplit(override.headers['location']).query)['tab'] == ['kwaliteit']
-        assert parse_qs(urlsplit(override.headers['location']).query)['view'] == ['table']
-    assert TestClient(app).get(old, params=params, follow_redirects=False).status_code == 401
+def test_removed_insight_addresses_return_404(installed):
+    client, _, _, _, _, _, command = installed
+    sid = command["snapshot_id"]
+    for path in (
+        '/inzicht/veiligheidstests',
+        '/audit', '/audit/new', '/audit/archive', '/audit/semantic-safety', '/audit/audit-0123456789abcdef',
+        '/settings/technical/processing',
+        '/settings/technical/exports',
+        '/source-selection/processing-trace',
+        '/source-selection/publication-evidence',
+        '/source-selection/blockage',
+        '/review/passages-export',
+        '/review/processing-evidence-export',
+        '/review/processing-diagnostics',
+        '/review/processing-diagnostics-detail',
+        '/review/processing-diagnostic-replay',
+        '/settings/quality',
+        '/settings/quality/compare',
+        '/settings/quality/compare/comparison-1',
+    ):
+        response = client.get(path, params={'document': sid, 'format': 'csv'}, follow_redirects=False)
+        assert response.status_code == 404, path
+
+
+def test_document_diagnosis_links_to_the_hand_annotated_build_attempt(tmp_path, production_console, production_app):
+    from tests.test_human_annotation_build_postgres import saved_source
+    from tests.test_human_annotation_review_postgres import execute_build
+
+    state, actor, sid, _ = saved_source(production_console, tmp_path, for_build=False)
+    attempt = execute_build(state, actor, sid)['attempt_id']
+    with TestClient(production_app(state), base_url='https://testserver') as reviewer:
+        login_response = reviewer.post('/login', data={'username': 'reviewer', 'password': 'human-build-secret'},
+                                       follow_redirects=False)
+        assert login_response.status_code == 303
+        page = reviewer.get('/inzicht/document', params={'document': sid, 'attempt': attempt})
+        assert page.status_code == 200
+        links = {urlsplit(url).path: url for url in Links(page.text).hrefs}
+        trace = reviewer.get(links['/inzicht/document/verwerkingsspoor']).json()
+        assert trace['selection'] == {'status': 'selected', 'attempt_id': attempt}
+        report = reviewer.get(links['/inzicht/document/blokkade'] + '&download=1&attempt=' + attempt).json()
+        assert report['selected_attempt_id'] == attempt
 
 
 def test_quality_table_history_and_graphs_stay_in_one_tab_and_same_report(tmp_path, *, production_app, production_console):
     state, users, _, _ = _system(tmp_path, production_console=production_console)
     client = login(production_app(state), users['researcher']['username'])
-    data = client.get('/inzicht/api/quality', params={'kind': 'richtlijn'}).json()
+    data = client.get('/inzicht/api/quality', params={'kind': 'richtlijn', 'analysis':'review'}).json()
     params = {'tab': 'kwaliteit', 'view': 'table', 'kind': 'richtlijn', 'report': data['calculation_id']}
     table = client.get('/inzicht', params=params)
     assert table.status_code == 200
@@ -147,19 +166,20 @@ def test_quality_table_history_and_graphs_stay_in_one_tab_and_same_report(tmp_pa
 def test_configuration_has_no_diagnostics_and_controls_use_insight_addresses(tmp_path, *, production_app, production_console):
     state, users, _, _ = _system(tmp_path, production_console=production_console)
     client = login(production_app(state), users['researcher']['username'])
-    config = client.get('/settings/technical').text
+    config = client.get('/settings').text
     assert '/settings/llm' in config and '/settings/api-access' in config
-    assert not any(item in config for item in ('Routevergelijking', 'Semantische veiligheidstests', 'Alle exports', 'Verwerkingsproblemen herstellen', 'href="/inzicht'))
+    assert not any(item in config for item in ('Routevergelijking', 'Semantische veiligheidstests', 'Alle exports', 'Verwerkingsproblemen herstellen'))
     insight = client.get('/inzicht?tab=controles').text
-    assert '/inzicht/routevergelijking' in insight and '/inzicht/reviewsignalen' in insight
+    assert '/inzicht/reviewsignalen' in Links(insight).hrefs
+    assert '/inzicht/routevergelijking' not in insight and '/inzicht/veiligheidstests' not in insight
     assert '/settings/quality/compare' not in insight and '/settings/technical/exports' not in insight
 
 
-def test_installed_review_signals_keep_researcher_access_and_old_bookmark(installed):
+def test_installed_review_signals_keep_researcher_access_after_bookmark_removal(installed):
     client, _, researcher, _, _, _, _ = installed
     assert client.get('/inzicht/reviewsignalen').status_code == 403
     assert client.post('/login', data={'username': researcher['username'], 'password': 'anne-secret'}, follow_redirects=False).status_code == 303
     old = client.get('/audit/review-signals?q=zorg', follow_redirects=False)
-    assert old.status_code == 303 and old.headers['location'] == '/inzicht/reviewsignalen?q=zorg'
-    page = client.get(old.headers['location'])
+    assert old.status_code == 404
+    page = client.get('/inzicht/reviewsignalen?q=zorg')
     assert page.status_code == 200 and 'Signalen uit Review' in page.text

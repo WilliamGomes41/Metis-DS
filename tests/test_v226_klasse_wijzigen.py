@@ -184,7 +184,8 @@ def test_cross_model_direct_change_blocked_keeps_prior_objects(tmp_path: Path, *
             snapshot_id=richtlijn["snapshot_id"],
             new_class="beslisboom",
         )
-    with pytest.raises(ConsoleError, match="knowledge_class_change_requires_successor"):
+    # A formed tree carries its route graph, which names the same successor duty.
+    with pytest.raises(ConsoleError, match="decision_graph_class_change_requires_successor|knowledge_class_change_requires_successor"):
         console.promote_class(
             actor_id=accounts["reviewer"]["account_id"],
             snapshot_id=boom["snapshot_id"],
@@ -275,7 +276,8 @@ def test_same_model_uses_full_rereview_not_selective(tmp_path: Path, *, producti
         new_class="artikel",
     )
     assert changed["class"] == "artikel"
-    assert changed["clinical_rereview_required"] is True
+    assert all((obj.get("governance") or {}).get("validation_status") == "needs_review"
+               for obj in console.snapshot_objects(changed["snapshot_id"]))
     after = console.snapshot_objects(receipt["snapshot_id"])
     assert [row["object_id"] for row in after] == prior_ids
     assert all(obj["governance"]["validation_status"] == "needs_review" for obj in after)

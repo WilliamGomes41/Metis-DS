@@ -5,6 +5,8 @@ type-routed review lanes. Tests are the specification. PROTOCOL.md and
 docs/PROTOCOL_V2_* are not edited here.
 """
 from __future__ import annotations
+
+from tests.ko_review_fixture_support import affirmative_assessment
 from tests.semantic_fixture_support import bind_fixture_selections
 
 import json
@@ -16,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.retrieval.answerability_gate_v1 import evaluate_answerability
-from src.review.four_eyes_v1 import requires_four_eyes
+from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes
 from src.integrity_kernel import compute_canonical_object_hash
 from src.object_taxonomy_v1 import is_advice_weight, published_object_type
 from src.object_taxonomy_v1 import looks_like_structural_heading
@@ -432,7 +434,7 @@ def test_review_list_title_is_source_snippet_not_unclassified(tmp_path: Path, *,
     client = _client(console, production_app=production_app)
     pages = [
         client.get(f"/review?document={receipt['snapshot_id']}&task={task}").text
-        for task in ("headings", "individual", "control")
+        for task in ("inventory", "contextual", "repair")
     ]
     html = "".join(pages)
     titles = _index_link_titles(html)
@@ -443,7 +445,12 @@ def test_review_list_title_is_source_snippet_not_unclassified(tmp_path: Path, *,
         assert title != "Nog niet geclassificeerd"
     for obj in objects:
         snippet = _text_of(obj)
-        assert any(snippet[:40] in title or title[:40] in snippet for title in titles)
+        if obj["object_type"] == "heading":
+            detail = client.get("/review", params={"document": receipt["snapshot_id"], "object": obj["object_id"]})
+            assert detail.status_code == 200 and snippet[:40] in detail.text
+            assert 'task=structure' not in detail.text
+        else:
+            assert any(snippet[:40] in title or title[:40] in snippet for title in titles)
     unclassified = [obj for obj in objects if obj["object_type"] == "unclassified"]
     assert unclassified
     unclassified_titles = [
@@ -472,7 +479,7 @@ def test_four_thousand_identical_unclassified_titles_is_a_fail(tmp_path: Path, *
                                       for index in range(1, 13)])
     receipt = _ingest(console, accounts, data=html_src, filename="many.html", title="Veel passages")
     html = _client(console, production_app=production_app).get(
-        f"/review?document={receipt['snapshot_id']}&task=control"
+        f"/review?document={receipt['snapshot_id']}&task=repair"
     ).text
     titles = _index_link_titles(html)
     assert "unclassified" not in {title.lower() for title in titles}
@@ -482,7 +489,7 @@ def test_four_thousand_identical_unclassified_titles_is_a_fail(tmp_path: Path, *
     assert passage_titles == []
     visible = re.sub(r"\s+", " ", html)
     # The heading stays in the same not-yet-assessed coverage count as the 12 passages.
-    management = _client(console, production_app=production_app).get(f"/settings/technical?document={receipt['snapshot_id']}").text
+    management = _client(console, production_app=production_app).get(f"/inzicht/document?document={receipt['snapshot_id']}").text
     assert "Nog niet beoordeeld" in management
     assert "13" in management
     assert "unclassified" not in visible.casefold()
@@ -499,16 +506,16 @@ def test_review_lanes_from_type_without_speed_toggle(tmp_path: Path, *, producti
     receipt = _ingest(console, accounts, data=_toc_html(), filename="toc.html", title="TOC richtlijn")
     client = _client(console, production_app=production_app)
     dashboard = client.get(f"/review?document={receipt['snapshot_id']}").text
-    headings = client.get(f"/review?document={receipt['snapshot_id']}&task=headings").text
-    individual = client.get(f"/review?document={receipt['snapshot_id']}&task=individual").text
+    headings = client.get(f"/review?document={receipt['snapshot_id']}&task=inventory").text
+    individual = client.get(f"/review?document={receipt['snapshot_id']}&task=contextual").text
     lower = (dashboard + headings + individual).lower()
     assert 'data-workboard-document=' in dashboard
     assert "review-task-dashboard" not in dashboard
-    assert "review-lane-fast" in headings
+    assert "review-passage-inventory" in headings
     assert "data-content-review-workplace" in individual
     assert 'class="review-normal-risk"' in individual  # Batch is a presentation within this same task.
-    assert "/review/headings/batch-confirm" in headings
-    assert "bevestig geselecteerde koppen als structuur" in headings.lower()
+    assert "/review/headings/batch-confirm" not in headings
+    assert "task=structure" not in headings
     for forbidden in (
         "zwaar/licht",
         "snel/langzaam",
@@ -551,6 +558,13 @@ def test_fast_lane_batch_confirms_headings_as_structure(tmp_path: Path, *, produ
         assert (row.get("governance") or {}).get("validation_status") == "approved"
 
 
+def _compact_review_form(page):
+    from tests.test_source_context_review_ui_v1 import Forms
+    forms = [form for form in Forms(page).forms if 'data-ko-assessment-form' in form['attrs']]
+    assert len(forms) == 1
+    return forms[0]
+
+
 def test_slow_lane_stays_one_object_card(tmp_path: Path, *, production_app, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
@@ -563,11 +577,14 @@ def test_slow_lane_stays_one_object_card(tmp_path: Path, *, production_app, prod
     html = _client(console, production_app=production_app).get(
         f"/review?document={receipt['snapshot_id']}&object={slow['object_id']}"
     ).text
-    assert "review-card-two-column" in html
-    assert "confirmed_object_type" in html
-    assert "batch-confirm" not in html
-    assert html.count('class="review-decision-form"') == 1
-    assert html.count("<select") >= 1
+    form = _compact_review_form(html)
+    fields = {item.get('name') for item in form['inputs']}
+    assert form['attrs']['action'] == '/review'
+    assert {'applicable', 'complete', 'placed_correctly'} <= fields
+    assert 'confirmed_object_type' not in fields
+    assert next(item['value'] for item in form['inputs'] if item.get('name') == 'object_id') == slow['object_id']
+    assert 'batch-confirm' not in html
+    assert html.count('class="ko-question"') == 3
 
 
 def test_batch_confirm_rejects_slow_lane_objects(tmp_path: Path, *, production_console) -> None:
@@ -617,7 +634,7 @@ def test_human_can_reclassify_heading_that_is_advice_to_slow(tmp_path: Path, *, 
     assert refreshed.get("proposed_object_type") == "heading"
     assert review_lane(refreshed) == "slow"
     html = _client(console, production_app=production_app).get(
-        f"/review?document={receipt['snapshot_id']}&task=individual"
+        f"/review?document={receipt['snapshot_id']}&task=contextual"
     ).text
     assert heading["object_id"] not in html
     from src.review.knowledge_path_v1 import content_reviewable
@@ -685,7 +702,7 @@ def test_unclassified_not_supported_only_confirmed_recommendation_may_be() -> No
 # ---------------------------------------------------------------------------
 
 
-def test_four_eyes_still_required_for_exception_and_high_risk(tmp_path: Path, *, production_console) -> None:
+def test_four_eyes_advice_for_exception_and_high_risk(tmp_path: Path, *, production_console) -> None:
     html_src = (
         "<!doctype html><html lang=\"nl\"><body>"
         "<h1>Voorbeeldrichtlijn</h1>"
@@ -718,22 +735,26 @@ def test_four_eyes_still_required_for_exception_and_high_risk(tmp_path: Path, *,
         for obj in console.snapshot_objects(receipt["snapshot_id"])
         if obj["object_id"] == target["object_id"]
     )
-    assert requires_four_eyes({"confirmed_object_type": "exception"}) is True
-    assert requires_four_eyes(refreshed, confirmed_type="definition") is True
+    assert content_requires_four_eyes({"confirmed_object_type": "exception"})
+    assert not requires_four_eyes({"confirmed_object_type": "exception"})
+    assert content_requires_four_eyes(refreshed, confirmed_type="definition")
+    assert not requires_four_eyes(refreshed, confirmed_type="definition")
     console.review_object(
         actor_id=accounts["researcher"]["account_id"],
         snapshot_id=receipt["snapshot_id"],
         object_id=target["object_id"],
         decision="approve",
         confirmed_object_type="definition",
+        assessment=affirmative_assessment(), evidence_not_applicable=True,
     )
     considered = console.consider_publish(
         actor_id=accounts["publisher"]["account_id"],
         snapshot_id=receipt["snapshot_id"],
     )
     assert considered["publish_allowed"] is False
-    assert considered["four_eyes_required"] is True
-    assert "four_eyes_required" in considered["blockers"]
+    assert considered["four_eyes_required"] is False
+    assert considered["four_eyes_advice_count"] == 1
+    assert "four_eyes_required" not in considered["blockers"]
 
 
 def test_fast_lane_heading_accept_does_not_bypass_four_eyes(tmp_path: Path, *, production_console) -> None:
@@ -768,7 +789,8 @@ def test_fast_lane_heading_accept_does_not_bypass_four_eyes(tmp_path: Path, *, p
         if obj["object_id"] == heading["object_id"]
     )
     assert refreshed["confirmed_object_type"] == "heading"
-    assert requires_four_eyes(refreshed) is True
+    assert content_requires_four_eyes(refreshed)
+    assert not requires_four_eyes(refreshed)
     considered = console.consider_publish(
         actor_id=accounts["publisher"]["account_id"],
         snapshot_id=receipt["snapshot_id"],
@@ -780,7 +802,7 @@ def test_fast_lane_heading_accept_does_not_bypass_four_eyes(tmp_path: Path, *, p
     assert considered["tuple_authorization"] is False
 
 
-def test_reclassify_heading_onto_exception_still_needs_four_eyes(tmp_path: Path, *, production_console) -> None:
+def test_reclassify_heading_as_exception_shows_four_eyes_advice(tmp_path: Path, *, production_console) -> None:
     html_src = (
         "<!doctype html><html lang=\"nl\"><body>"
         "<h1>Tenzij samen met de cliënt hiervan wordt afgezien</h1>"
@@ -799,6 +821,8 @@ def test_reclassify_heading_onto_exception_still_needs_four_eyes(tmp_path: Path,
         snapshot_id=receipt["snapshot_id"],
         object_ids=[heading["object_id"]],
     )
+    before = next(obj for obj in console.snapshot_objects(receipt['snapshot_id'])
+                  if obj['object_id'] == heading['object_id'])
     console.confirm_object_type(
         actor_id=accounts["reviewer"]["account_id"],
         snapshot_id=receipt["snapshot_id"],
@@ -811,7 +835,18 @@ def test_reclassify_heading_onto_exception_still_needs_four_eyes(tmp_path: Path,
         if obj["object_id"] == heading["object_id"]
     )
     assert refreshed["confirmed_object_type"] == "exception"
-    assert requires_four_eyes(refreshed, confirmed_type="exception") is True
+    assert content_requires_four_eyes(refreshed, confirmed_type="exception")
+    assert not requires_four_eyes(refreshed, confirmed_type="exception")
+    assert refreshed['object_version'] != before['object_version']
+    assert refreshed['governance']['validation_status'] == 'needs_review'
+    assert refreshed['governance']['publication_status'] == 'unpublished'
+    assert refreshed['governance']['validated_by'] is None
+    assert refreshed['governance']['review_snapshot_hash'] is None
+    assert not any(row.get('valid') for row in console.object_review_bindings(receipt['snapshot_id'])
+                   if row['object_id'] == heading['object_id'])
+    history = console._load_objects(receipt['snapshot_id'])
+    assert next(row for row in history if (row['object_id'], row['object_version']) ==
+                (before['object_id'], before['object_version'])) == before
 
 
 # ---------------------------------------------------------------------------
