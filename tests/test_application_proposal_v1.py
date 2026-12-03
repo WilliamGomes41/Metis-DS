@@ -22,6 +22,23 @@ def test_window_stays_in_the_focus_section():
         proposals.window(blocks, 'missing')
 
 
+def test_window_always_keeps_a_long_focus_block():
+    blocks = [dict(block_id='before', text='x' * 11000, section_path=['A']),
+              dict(block_id='focus', text='y' * 13000, section_path=['A']),
+              dict(block_id='after', text='z', section_path=['A'])]
+    assert [b['block_id'] for b in proposals.window(blocks, 'focus')] == ['focus']
+    blocks[1]['text'] = 'y' * 500
+    assert [b['block_id'] for b in proposals.window(blocks, 'focus')] == ['before', 'focus', 'after']
+
+
+def test_proposals_past_the_cap_count_as_dropped():
+    text = ' '.join(f'regel{i:02d}' for i in range(20))
+    block = [{'block_id': 'b', 'text': text, 'start': 0}]
+    raw = {'proposals': [{'role': 'context', 'block_id': 'b', 'quote': f'regel{i:02d}'} for i in range(20)]}
+    kept, dropped = proposals.bind(raw, block, [])
+    assert len(kept) == proposals.MAX_PROPOSALS and dropped == 20 - proposals.MAX_PROPOSALS
+
+
 def test_bind_keeps_exact_unique_quotes_only():
     raw = {'proposals': [
         {'role': 'population', 'block_id': 'b', 'quote': 'patiënten in de thuiszorg'},

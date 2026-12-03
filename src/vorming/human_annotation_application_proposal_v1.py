@@ -23,21 +23,27 @@ These are proposals for human inspection, never an approval."""
 
 
 def window(blocks, focus):
-    """The focus block's section: up to three blocks before it and the following blocks, bounded in size."""
+    """The focus block's section: the focus block always, then up to three blocks before and the following blocks,
+    as far as the size budget allows."""
     index = next((i for i, b in enumerate(blocks) if b['block_id'] == focus), None)
     if index is None:
         raise ConsoleError('annotation_suggestion_invalid')
     section = blocks[index].get('section_path')
-    start = index
-    while start > max(0, index - 3) and blocks[start - 1].get('section_path') == section:
-        start -= 1
-    result, remaining = [], 12000
-    for block in blocks[start:start + 14]:
+    row = lambda b: {'block_id': b['block_id'], 'text': b['text'], 'start': 0}
+    remaining = 12000 - len(blocks[index]['text'])
+    before = []
+    for block in reversed(blocks[max(0, index - 3):index]):
         if block.get('section_path') != section or len(block['text']) > remaining:
             break
-        result.append({'block_id': block['block_id'], 'text': block['text'], 'start': 0})
+        before.insert(0, row(block))
         remaining -= len(block['text'])
-    return result
+    after = []
+    for block in blocks[index + 1:index + 11]:
+        if block.get('section_path') != section or len(block['text']) > remaining:
+            break
+        after.append(row(block))
+        remaining -= len(block['text'])
+    return [*before, row(blocks[index]), *after]
 
 
 def _overlaps(a, b):
@@ -51,7 +57,7 @@ def bind(raw, blocks, taken):
         raise ConsoleError('annotation_suggestion_invalid')
     by_id = {b['block_id']: b for b in blocks}
     result, dropped = [], 0
-    for item in rows[:MAX_PROPOSALS * 2]:
+    for position, item in enumerate(rows):
         if (not isinstance(item, dict) or item.get('role') not in ROLES
                 or item.get('block_id') not in by_id or not isinstance(item.get('quote'), str)):
             dropped += 1
@@ -62,6 +68,7 @@ def bind(raw, blocks, taken):
             continue
         result.append({**span, 'role': item['role'], 'quote': item['quote']})
         if len(result) == MAX_PROPOSALS:
+            dropped += len(rows) - position - 1  # everything past the cap is dropped too, and counted
             break
     return sorted(result, key=lambda a: ROLES.index(a['role'])), dropped
 

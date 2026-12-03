@@ -409,10 +409,13 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   function answerApplication(chosen,accept) {
     if(finalizing || saving || deriving) return;
-    let added=false;
+    let added=false,stale=0;
+    const overlaps=(a,b)=>a.block_id===b.block_id && a.start<b.end && b.start<a.end;
     for(const proposal of chosen) {
       if(!appProposals.includes(proposal)) continue;
       appProposals=appProposals.filter(p=>p!==proposal);
+      // Checked again against the card as it is now: text linked by hand meanwhile is never added a second time.
+      if(accept && entry.ranges.some(range=>overlaps(range,proposal))) {stale+=1;continue;}
       const bucket=accept ? appAnswers.accepted : appAnswers.declined;
       bucket[proposal.role]=(bucket[proposal.role] || 0)+1;
       if(!accept) continue;
@@ -423,6 +426,7 @@ import {bindRange} from '/annotations/binding.mjs';
     }
     if(!appProposals.length) sendApplicationAnswers();
     if(added) {change();render();runCheck();} else render();
+    if(stale) status(stale===1 ? 'Eén voorstel is niet overgenomen: die tekst staat al op de kaart.' : stale+' voorstellen zijn niet overgenomen: die tekst staat al op de kaart.');
   }
   function answerAllApplication(accept) {answerApplication([...appProposals],accept);}
   function sendApplicationAnswers() {

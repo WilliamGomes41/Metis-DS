@@ -93,6 +93,20 @@ const tasks=require('./browser_annotation_tasks.cjs');
     assert.equal(await page.locator('.annotation-proposal').count(),0);
     assert.equal((await read()).entries[0].revision,before,'declining writes nothing');
     assert.deepEqual((await answeredNone).postDataJSON(),{accepted:{},declined:{evidence:1}});
+    // Codex review #1263: text linked by hand while a proposal is open is never added a second time.
+    await page.locator('#annotation-application-fill:enabled').waitFor({timeout:15000});
+    await fill.click();
+    await page.getByText('1 voorstel van Metis.',{exact:false}).waitFor();
+    await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:'Dit blijkt'}),'Dit blijkt uit het onderzoek.','context');
+    await row('context').locator('.annotation-line:not(.annotation-proposal)').filter({hasText:'Dit blijkt uit het onderzoek.'}).waitFor();
+    await proposal('evidence','Dit blijkt uit het onderzoek.').locator('[data-application=accept]').click();
+    await page.getByText('Eén voorstel is niet overgenomen: die tekst staat al op de kaart.',{exact:true}).waitFor();
+    assert.equal(await row('evidence').locator('.annotation-line:not(.annotation-proposal)').count(),0,'no second role for the same text');
+    await row('context').locator('.annotation-line').filter({hasText:'Dit blijkt uit het onderzoek.'}).locator('button.annotation-sign').click();
+    await page.waitForFunction(async sid=>{
+      const entry=(await (await fetch('/annotations/api?document='+sid)).json()).entries[0];
+      return !entry.ranges.some(r=>r.role==='context' || r.role==='evidence');
+    },sid,{timeout:15000});
     // Codex review #1263 (P1): extending the statement drops proposals made for the old statement.
     await page.locator('#annotation-application-fill:enabled').waitFor({timeout:15000});
     await fill.click();
