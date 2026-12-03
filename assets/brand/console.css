@@ -1546,6 +1546,11 @@ html[data-theme="dark"] .care-owl-pupil { fill: #0b1b34; }
   .topbar { padding-inline-end: 33px; }
 }
 
+@media (1360px <= width < 1440px) {
+  .topbar { column-gap: 16px; }
+  .rooms a, .rooms button { padding-inline: 7px; }
+}
+
 @media (861px <= width < 1360px) {
   .topbar .rooms { order: 0; flex-basis: auto; margin-left: 0; }
 }

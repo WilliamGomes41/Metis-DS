@@ -98,12 +98,16 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
         await checkPrimaryLinks();
         const name = header.locator('.who-name');
         assert.equal(await name.textContent(), 'Robin Jansen');
-        const nameGap = await name.evaluate(name => {
+        const nameGeometry = await name.evaluate(name => {
           const text = document.createRange();
           text.selectNodeContents(name);
-          return name.closest('.topbar').getBoundingClientRect().right - text.getBoundingClientRect().right;
+          return {
+            endGap: name.closest('.topbar').getBoundingClientRect().right - text.getBoundingClientRect().right,
+            lines: text.getClientRects().length,
+          };
         });
-        assert.ok(nameGap >= 32, 'name has room to the right of its last letter: ' + nameGap);
+        assert.equal(nameGeometry.lines, 1, 'the display name fits on one line');
+        assert.ok(nameGeometry.endGap >= 32, 'name has room to the right of its last letter: ' + nameGeometry.endGap);
         const centers = await header.locator('.brand, .rooms, .theme-picker, .who')
           .evaluateAll(nodes => nodes.map(node => {
             const rect = node.getBoundingClientRect();
