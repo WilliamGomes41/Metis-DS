@@ -350,6 +350,11 @@ import {bindRange} from '/annotations/binding.mjs';
   async function discardObject() {
     queued=null;
     try {
+      // A save whose answer is still unknown may already be stored. Wait for a running save and replay a failed one
+      // (same command, so the kernel answers with what it stored) before deciding whether there is anything to withdraw.
+      // If the replay fails too, the card and its error stay; nothing is cleared.
+      if(running) {try {await running;} catch(_) { /* its failure leaves retryRequest for the replay below */ }}
+      if(retryRequest) {failed=false;el('retry').hidden=true;await flush();}
       // Withdraw what is stored as it now is; a refused edit (such as a duplicate) is not sent first.
       // A failed withdrawal stays pending: a later successful save (such as the retry) still clears the card.
       if(entry.revision) {entry.status='withdrawn';discarding=true;dirty+=1;await flush();}

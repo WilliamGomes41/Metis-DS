@@ -136,6 +136,32 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.waitForURL(url=>!url.searchParams.has('annotation'));
     assert.equal(await trash.count(),0,'the cleared card has nothing to delete');
     assert.equal((await read()).entries.filter(entry=>entry.status!=='withdrawn').length,0);
+    // Codex review #1260 (P1): the first save of a new card is stored, but its answer is lost. The trash must
+    // resolve that save (replaying the same command) and withdraw the stored draft, not only clear the screen.
+    const lost='Het zorgplan is een overzicht van afspraken.';
+    let dropAnswer=true;
+    await page.route('**/annotations/api',async route=>{
+      if(dropAnswer && route.request().method()==='POST') {
+        dropAnswer=false;
+        await route.fetch();                       // the kernel stores the draft ...
+        return route.abort('connectionreset');      // ... but the browser never hears the answer
+      }
+      return route.continue();
+    });
+    const sent=writes.length;
+    await tasks.selectText(page,page.locator('[data-source-block]').filter({hasText:lost}),lost);
+    await page.getByRole('button',{name:'Opslaan opnieuw proberen',exact:true}).waitFor();
+    const stored=(await read()).entries.filter(entry=>entry.status!=='withdrawn');
+    assert.equal(stored.length,1,'the lost answer hid a stored draft');
+    await page.unroute('**/annotations/api');
+    await trash.click();
+    await page.getByRole('button',{name:'Verwijderen',exact:true}).click();
+    await page.getByText('Weggehaald. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
+    assert.equal((await read()).entries.filter(entry=>entry.status!=='withdrawn').length,0,'the stored draft is withdrawn');
+    const replayed=writes.slice(sent);
+    assert.equal(replayed[0].command_id,replayed[1].command_id,'the unknown save is replayed with the same command');
+    assert.equal(replayed.at(-1).selection.status,'withdrawn');
+    assert.equal(await page.getByRole('button',{name:'Opslaan opnieuw proberen',exact:true}).isVisible(),false);
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1);});
