@@ -63,6 +63,8 @@ const tasks=require('./browser_annotation_tasks.cjs');
     }
     await page.setViewportSize({width:1440,height:1100});
     assert.equal(saves.length,savesWithProposals,'showing proposals writes nothing');
+    // Codex review #1263: open proposals are answered before the card can be finished.
+    assert.equal(await page.locator('#annotation-ready').isDisabled(),true,'finishing waits for the answers');
 
     // Per row: decline one, accept one. Then accept the rest in one go.
     await proposal('evidence','Dit blijkt uit het onderzoek.').locator('[data-application=decline]').click();
@@ -72,6 +74,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.getByRole('button',{name:'Alles accepteren',exact:true}).click();
     await row('condition').locator('.annotation-line:not(.annotation-proposal)').filter({hasText:'Alleen bij jeuk.'}).waitFor();
     assert.equal(await page.locator('.annotation-proposal').count(),0);
+    await page.locator('#annotation-ready:enabled').waitFor({timeout:15000});
     await page.waitForFunction(()=>!document.querySelector('#annotation-status')?.textContent.includes('nog niet opgeslagen'),undefined,{timeout:15000});
     await page.waitForFunction(async sid=>{
       const entry=(await (await fetch('/annotations/api?document='+sid)).json()).entries[0];

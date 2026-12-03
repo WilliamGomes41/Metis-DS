@@ -555,6 +555,8 @@ import {bindRange} from '/annotations/binding.mjs';
     el('discard-confirm').hidden=!confirmingDiscard;
     el('discard-yes').disabled=busy || saving;
     if(confirmingDiscard) el('ready').hidden=true;
+    // #1258: requested proposals are answered (+, −, or in one go) before the card is finished.
+    if(appProposals.length || appRequest) el('ready').disabled=true;
     renderRows();
     renderMenu();
     renderSavedAnnotations();
