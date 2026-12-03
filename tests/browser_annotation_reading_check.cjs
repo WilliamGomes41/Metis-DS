@@ -21,11 +21,14 @@ const assert = require('node:assert/strict');
     const pages = page.locator('#annotation-page-nav');
     const blocks = pane.locator('[data-source-block]');
     const next = pane.getByRole('button', {name: 'Verder lezen'});
-    const offer = page.getByRole('button', {name: 'Overnemen', exact: true});
+    // An empty card asks for a statement; reading must never fill it with an old selection.
+    const emptyCard = page.locator('#annotation-simple-heading', {hasText: 'Selecteer de uitspraak in de bron'});
     const toc = pane.locator('details.annotation-toc');
     const browserScroll = () => page.evaluate(() => window.scrollY);
 
-    await offer.waitFor();
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await emptyCard.waitFor();
+    assert.equal(await page.locator('#annotation-offer, #annotation-take-offer').count(), 0, 'Metis does not propose a statement');
     assert.ok(manifest.blocks.length > 72, 'source must need several windows');
     assert.ok(await blocks.count() >= 20, 'an early heading must not leave the reader with a tiny window');
     assert.ok(await blocks.count() <= 24, 'reads stay bounded');
@@ -38,7 +41,7 @@ const assert = require('node:assert/strict');
       window.getSelection().addRange(range);
     });
     await page.keyboard.press('PageDown');
-    assert.equal(await offer.isVisible(), true, 'reading keys must not capture an old selection');
+    assert.equal(await emptyCard.isVisible(), true, 'reading keys must not capture an old selection');
     await page.evaluate(() => window.getSelection().removeAllRanges());
     await toc.locator('summary').click();
     const before = await browserScroll();
@@ -49,7 +52,7 @@ const assert = require('node:assert/strict');
       await page.waitForFunction(() => !document.getElementById('annotation-source-after').disabled);
       assert.equal(await toc.count(), 1);
       assert.equal(await toc.evaluate(element => element.open), true, 'continuation preserves the open PDF contents');
-      assert.equal(await offer.isVisible(), true);
+      assert.equal(await emptyCard.isVisible(), true);
       assert.equal(await browserScroll(), before);
     }
     assert.equal(await next.isVisible(), false);
@@ -71,7 +74,7 @@ const assert = require('node:assert/strict');
     await page.waitForFunction(() => document.getElementById('annotation-page-nav').value === 'source-page-5');
     assert.equal(await browserScroll(), before);
     assert.ok((await toolbar.boundingBox()).y >= 0);
-    assert.equal(await offer.isVisible(), true);
+    assert.equal(await emptyCard.isVisible(), true);
     await page.screenshot({path: output + '/annotation-reader-desktop.png'});
 
     await pane.evaluate(element => {element.scrollTop = element.scrollHeight;});
@@ -87,10 +90,8 @@ const assert = require('node:assert/strict');
     const search = await toolbar.getByRole('searchbox').boundingBox();
     const mobileToolbar = await toolbar.boundingBox();
     assert.ok(search.x + search.width <= mobileToolbar.x + mobileToolbar.width);
-    assert.equal(await offer.isVisible(), true);
+    assert.equal(await emptyCard.isVisible(), true);
     await page.screenshot({path: output + '/annotation-reader-mobile.png', fullPage: true});
-    await page.getByRole('button', {name: 'Zelf selecteren', exact: true}).click();
-    assert.equal(await offer.isVisible(), false);
 
     await page.setViewportSize({width: 1440, height: 900});
     await page.goto(base + '/annotations?document=' + manifest.snapshot);

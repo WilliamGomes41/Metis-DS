@@ -56,7 +56,7 @@ import {bindRange} from '/annotations/binding.mjs';
     if(!heading) return;
     heading.focus({preventScroll:true});
     heading.scrollIntoView({block:'center',behavior:'instant'});
-    // A late offer or refresh can still change the layout above the heading.
+    // A late refresh can still change the layout above the heading.
     // Keep the focused heading in view until the person acts, at most briefly.
     const keep=()=>{
       const current=el('document-check-title');
@@ -194,7 +194,6 @@ import {bindRange} from '/annotations/binding.mjs';
   async function leaveFor(destination) {
     if(leaving || saving || finalizing) return;
     leaving=true;
-    dismissOffer();
     meaningRequest?.abort();
     if(queued) {const pending=queued;queued=null;captureSelection(pending,true);}
     try {
@@ -428,13 +427,7 @@ import {bindRange} from '/annotations/binding.mjs';
     }
     const close=el('close-card');
     close.hidden=!entry.revision;
-    const fresh=el('new-card');
-    fresh.hidden=true;
-    if(!close.hidden) {
-      close.href=cardReturn();
-      fresh.href=readerUrl();
-      fresh.hidden=close.href===fresh.href;
-    }
+    if(!close.hidden) close.href=cardReturn();
     renderRows();
     renderMenu();
     renderSavedAnnotations();
@@ -629,13 +622,6 @@ import {bindRange} from '/annotations/binding.mjs';
       if(applicationRoles.has(key) || key==='exception' || key==='context') dt.dataset.related='true';
       text.textContent=label;name.className='annotation-row-name';name.append(text);dt.append(name);
       if(HELP[key]) explain(name,dd,key,label);
-      if(adoptedCard===entry.annotation_id && !kind && !deriving) {
-        sign(dt,'+','Brontekst toevoegen aan '+label,()=>{
-          if(selected) {add(key);return;}
-          status('Selecteer tekst in de bron en kies '+label+'.');
-          sourceElements.get(entry.ranges[0]?.block_id)?.focus();
-        });
-      }
       if(kind && kindBox.parentNode===dd) for(const child of [...dd.childNodes]) if(child!==kindBox) dd.insertBefore(child,kindBox);
       build(dd);
       if(kind) {if(!dt.isConnected) rows.append(dt,dd);beforeType=null;}
@@ -750,7 +736,7 @@ import {bindRange} from '/annotations/binding.mjs';
       }
     }
     // A proposal is marked apart: exact source text that is not linked yet.
-    for (const proposal of [...(entry ? openProposals() : []), ...offerRanges]) {
+    for (const proposal of entry ? openProposals() : []) {
       if (!ranges.has(proposal.block_id)) ranges.set(proposal.block_id,[]);
       ranges.get(proposal.block_id).push({...proposal,proposal:true});
     }
@@ -793,7 +779,6 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   function captureSelection(value, closing=false) {
     lastSource=value;
-    dismissOffer();
     // A selection made while Metis reads the statement waits; it must not make that answer stale.
     if(deriving && !closing) {queued=value;renderCard();return;}
     showApplicationChoices(false);
@@ -1345,7 +1330,7 @@ import {bindRange} from '/annotations/binding.mjs';
         leaveFor(cardUrl(mark.dataset.annotation,readerUrl(focus),focus));
       }
     }
-    const nav=event.target.closest?.('[data-open-card],[data-resume-annotations],#annotation-close-card,#annotation-new-card');
+    const nav=event.target.closest?.('[data-open-card],[data-resume-annotations],#annotation-close-card');
     if(nav && ordinaryClick(event)) {
       event.preventDefault();
       const destination=nav.hasAttribute('data-resume-annotations') ? readerUrl() :
@@ -1583,8 +1568,7 @@ import {bindRange} from '/annotations/binding.mjs';
       return;
     }
     if(await saveCard()) {
-      const focus=entry.ranges.find(a=>a.role==='core')?.block_id;
-      load('');status('Opgeslagen. Selecteer de volgende uitspraak.');requestOffer(focus);
+      load('');status('Opgeslagen. Selecteer de volgende uitspraak.');
     }
   });
   async function finishSourceSelection(continueAfterSave) {
@@ -1648,59 +1632,7 @@ import {bindRange} from '/annotations/binding.mjs';
     }
   });
   // ---- Loading a statement's card.
-  let offerRanges=[], offerRequest=null, adoptedCard=null;
-  function dismissOffer() {
-    offerRequest?.abort();
-    offerRequest=null;
-    const highlighted=offerRanges.length;
-    offerRanges=[];
-    el('offer').hidden=true;
-    if(highlighted) renderSourceHighlights();
-  }
-  async function requestOffer(focus) {
-    dismissOffer();
-    if(entry.revision || selected || hasCore()) return;
-    const controller=new AbortController(), basis=suggestionBasis(), id=entry.annotation_id;
-    offerRequest=controller;
-    el('offer').hidden=false;
-    el('offer-message').textContent='Metis zoekt een uitspraak…';
-    el('offer-ranges').replaceChildren();
-    el('take-offer').hidden=true;
-    el('skip-offer').hidden=false;
-    try {
-      const response=await fetch('/annotations/passage-offer',{method:'POST',signal:controller.signal,
-        headers:{'Content-Type':'application/json'},body:JSON.stringify({snapshot_id:state.snapshot_id,focus:focus || null,basis})});
-      if(!response.ok) throw Error();
-      const {ranges}=await response.json();
-      if(controller.signal.aborted || entry.annotation_id!==id || selected || dirty!==0 ||
-          JSON.stringify(basis)!==JSON.stringify(suggestionBasis())) return;
-      offerRanges=ranges;
-      for(const range of ranges) {
-        const title=document.createElement('dt'),quote=document.createElement('dd');
-        title.textContent=ROLE_LABELS[range.role];quote.textContent=literal(range);
-        el('offer-ranges').append(title,quote);
-      }
-      el('offer-message').textContent=ranges.length ? 'Voorstel van Metis' : 'Geen voorstel gevonden. Selecteer zelf een uitspraak.';
-      el('take-offer').hidden=!ranges.length;
-      el('skip-offer').hidden=!ranges.length;
-      renderSourceHighlights();
-    } catch(error) {
-      if(controller.signal.aborted) return;
-      el('offer-message').textContent='Voorstel niet beschikbaar. Selecteer zelf een uitspraak.';
-      el('skip-offer').hidden=true;
-    }
-  }
-  el('skip-offer').addEventListener('click',()=>{dismissOffer();status('Selecteer zelf een uitspraak.');});
-  el('take-offer').addEventListener('click',async()=>{
-    if(!offerRanges.length || hasCore() || selected || entry.revision) return;
-    let draft=entry;
-    for(const range of offerRanges)
-      draft=bindRange(draft,range,{role:range.role,evidenceFunction:'supported_by'},fieldContract).entry;
-    dismissOffer();adoptedCard=draft.annotation_id;entry=draft;resetFields();change();render();
-    await derive();
-  });
   function load(id) {
-    dismissOffer();
     const saved = state.entries.find(e => e.annotation_id === id);
     if (saved?.historical_finding === 'annotation_historical_read_only') {
       document.getElementById('historisch-'+id)?.focus();
@@ -1790,11 +1722,6 @@ import {bindRange} from '/annotations/binding.mjs';
       loadSectionCoverage();
       const offset=Number(parameters.get('list_offset'));
       loadCardPage(Number.isSafeInteger(offset) && offset>0 ? offset : 0);
-    }
-    if(!entry.revision && !selected && !dirty && parameters.get('view')!=='source' && parameters.get('overview')!=='true') {
-      const focused=document.activeElement?.closest('[data-source-block]')?.dataset.sourceBlock;
-      const hash=anchorId(location.hash);
-      requestOffer(focused || (sourceElements.has(hash) ? hash : sourceElements.keys().next().value));
     }
   }));
   if(location.hash==='#annotation-document-check-title') {
