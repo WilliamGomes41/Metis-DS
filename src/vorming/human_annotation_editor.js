@@ -340,7 +340,8 @@ import {bindRange} from '/annotations/binding.mjs';
   });
   el('discard-yes').addEventListener('click',async()=>{
     if(saving || finalizing || deriving) return;
-    confirmingDiscard=false;
+    // The answer is given: the question leaves at once, also when the save then fails and only the retry remains.
+    confirmingDiscard=false;renderCard();
     await discardObject();
     if(!entry.revision && !hasCore()) el('simple-heading').focus();
   });

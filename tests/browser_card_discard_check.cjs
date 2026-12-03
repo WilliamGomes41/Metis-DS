@@ -127,6 +127,9 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.getByRole('button',{name:'Verwijderen',exact:true}).click();
     const retry=page.getByRole('button',{name:'Opslaan opnieuw proberen',exact:true});
     await retry.waitFor();
+    // Codex review #1260: after the answer only the retry remains; no question that seems to cancel it.
+    assert.equal(await confirm.isVisible(),false,'the answered question is gone');
+    assert.equal(await page.getByRole('button',{name:'Annuleren',exact:true}).isVisible(),false);
     assert.equal((await read()).entries.find(entry=>entry.annotation_id===remaining.annotation_id).status==='withdrawn',false,
       'the failed save changed nothing');
     await page.unroute('**/annotations/api');
