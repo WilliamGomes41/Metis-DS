@@ -1,0 +1,101 @@
+// #1258: "Toepassing automatisch invullen" proposes rows on request; nothing is stored until the worker accepts.
+const {chromium}=require(process.env.METIS_PLAYWRIGHT_MODULE || 'playwright');
+const assert=require('node:assert/strict');
+const tasks=require('./browser_annotation_tasks.cjs');
+
+(async()=>{
+  const base=process.env.METIS_BROWSER_BASE,output=process.env.METIS_BROWSER_OUTPUT;
+  const manifest=await(await fetch(base+'/browser-manifest')).json();
+  const browser=await chromium.launch({executablePath:process.env.METIS_BROWSER_EXECUTABLE,headless:true});
+  try {
+    const page=await browser.newPage({viewport:{width:1440,height:1100}}),errors=[],saves=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('request',request=>{
+      const path=new URL(request.url()).pathname;
+      if(request.method()!=='POST') return;
+      if(path==='/annotations/api') saves.push(request.postDataJSON());
+    });
+    await page.goto(base+'/login');
+    await page.locator('[name=username]').fill(manifest.username);
+    await page.locator('[name=password]').fill(manifest.password);
+    await Promise.all([page.waitForURL(url=>url.pathname!='/login'),page.locator('button[type=submit]').click()]);
+    await page.goto(base+'/ingest');
+    const core='Controleer de huid dagelijks.';
+    await page.locator('[name=file]').setInputFiles({name:'toepassing.html',mimeType:'text/html',buffer:Buffer.from(
+      '<html><body><p>'+core+'</p><p>Dit geldt voor patiënten in de thuiszorg.</p><p>Alleen bij jeuk.</p><p>Dit blijkt uit het onderzoek.</p></body></html>')});
+    for(const [name,value] of Object.entries({title:'Toepassing invullen',version:'1',date:'2026-12-03',family:'test'}))
+      await page.locator(`[name=${name}]`).fill(value);
+    await page.locator('[name=class_]').selectOption('richtlijn');
+    await page.locator('[name=review_option][value=uploader_sole]').check();
+    await Promise.all([page.waitForURL(url=>url.pathname==='/annotations'),page.locator('#ingest-submit').click()]);
+    const sid=new URL(page.url()).searchParams.get('document');
+    await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
+    await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
+    const fill=page.getByRole('button',{name:'Toepassing automatisch invullen',exact:true});
+    const row=key=>page.locator('#annotation-simple-rows dd[data-row='+key+']');
+    const proposal=(key,text)=>row(key).locator('.annotation-proposal').filter({hasText:text});
+
+    // Without a statement there is nothing to fill in.
+    assert.equal(await fill.count(),0);
+    // The worker selects the statement; the option appears next to the manual way.
+    await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:core}),core,'core');
+    await row('core').getByText(core,{exact:true}).waitFor();
+    await fill.waitFor();
+    await page.locator('#annotation-application-fill:enabled').waitFor({timeout:15000});
+
+    // Metis proposes per row; an invented quote and the statement itself are never offered.
+    await fill.click();
+    await page.getByText('3 voorstellen van Metis.',{exact:false}).waitFor();
+    const savesWithProposals=saves.length;
+    await proposal('population','patiënten in de thuiszorg').waitFor();
+    await proposal('condition','Alleen bij jeuk.').waitFor();
+    await proposal('evidence','Dit blijkt uit het onderzoek.').waitFor();
+    assert.equal(await page.locator('.annotation-proposal').filter({hasText:'Niet in de bron.'}).count(),0);
+    assert.equal(await row('context').locator('.annotation-proposal').count(),0);
+    let stored=(await read()).entries[0];
+    assert.deepEqual(stored.ranges.map(range=>range.role),['core'],'a proposal is not stored');
+    for(const width of [1440,390]) {
+      await page.setViewportSize({width,height:1100});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no horizontal scroll at '+width+'px');
+      await page.locator('#annotation-controls').screenshot({path:output+'/application-'+width+'.png'});
+    }
+    await page.setViewportSize({width:1440,height:1100});
+    assert.equal(saves.length,savesWithProposals,'showing proposals writes nothing');
+
+    // Per row: decline one, accept one. Then accept the rest in one go.
+    await proposal('evidence','Dit blijkt uit het onderzoek.').locator('[data-application=decline]').click();
+    await proposal('population','patiënten in de thuiszorg').locator('[data-application=accept]').click();
+    await row('population').locator('.annotation-line:not(.annotation-proposal)').filter({hasText:'patiënten in de thuiszorg'}).waitFor();
+    const answeredAll=page.waitForRequest(request=>new URL(request.url()).pathname==='/annotations/application-proposal/answer');
+    await page.getByRole('button',{name:'Alles accepteren',exact:true}).click();
+    await row('condition').locator('.annotation-line:not(.annotation-proposal)').filter({hasText:'Alleen bij jeuk.'}).waitFor();
+    assert.equal(await page.locator('.annotation-proposal').count(),0);
+    await page.waitForFunction(()=>!document.querySelector('#annotation-status')?.textContent.includes('nog niet opgeslagen'),undefined,{timeout:15000});
+    await page.waitForFunction(async sid=>{
+      const entry=(await (await fetch('/annotations/api?document='+sid)).json()).entries[0];
+      return entry.ranges.length===3;
+    },sid,{timeout:15000});
+    stored=(await read()).entries[0];
+    assert.deepEqual(stored.ranges.map(range=>range.role).sort(),['condition','core','population'],'only accepted rows are stored');
+    assert.equal(stored.ranges.find(range=>range.role==='population').quote,'patiënten in de thuiszorg');
+    assert.deepEqual((await answeredAll).postDataJSON(),{accepted:{population:1,condition:1},declined:{evidence:1}},'B5 counts per row');
+
+    // Weigeren in one go leaves the card as it is.
+    await page.locator('#annotation-application-fill:enabled').waitFor({timeout:15000});
+    await fill.click();
+    await page.getByText('1 voorstel van Metis.',{exact:false}).waitFor();
+    await proposal('evidence','Dit blijkt uit het onderzoek.').waitFor();
+    const before=(await read()).entries[0].revision;
+    const answeredNone=page.waitForRequest(request=>new URL(request.url()).pathname==='/annotations/application-proposal/answer');
+    await page.getByRole('button',{name:'Weigeren',exact:true}).click();
+    assert.equal(await page.locator('.annotation-proposal').count(),0);
+    assert.equal((await read()).entries[0].revision,before,'declining writes nothing');
+    assert.deepEqual((await answeredNone).postDataJSON(),{accepted:{},declined:{evidence:1}});
+    // The manual way stays: the selection menu still offers every row.
+    await tasks.selectText(page,page.locator('[data-source-block]').filter({hasText:'Dit blijkt'}),'het onderzoek');
+    await page.getByRole('button',{name:'Onderbouwing',exact:true}).waitFor();
+    assert.deepEqual(errors,[]);
+  } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exit(1);});

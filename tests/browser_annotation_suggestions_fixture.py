@@ -7,7 +7,25 @@ from tests.browser_human_annotation_fixture import app
 from tests.test_annotation_suggestions import proposal, provider
 
 
+def application_proposal(request):
+    """#1258: deterministic proposals over the supplied section; one invented and one core quote are refused."""
+    blocks = request['blocks']
+    wanted = {'patiënten in de thuiszorg': 'population', 'Alleen bij jeuk.': 'condition',
+              'Dit blijkt uit het onderzoek.': 'evidence', 'Niet in de bron.': 'scope'}
+    proposals = []
+    for block in blocks:
+        for quote, role in wanted.items():
+            if quote in block['text']:
+                proposals.append({'role': role, 'block_id': block['block_id'], 'quote': quote})
+    if blocks:
+        proposals.append({'role': 'scope', 'block_id': blocks[0]['block_id'], 'quote': 'Niet in de bron.'})
+        proposals.append({'role': 'context', 'block_id': request['core'][0]['block_id'], 'quote': request['core'][0]['quote']})
+    return provider({'proposals': proposals})
+
+
 def controlled_transport(url, headers, payload, limits):
+    if payload['text']['format']['name'] == 'application_proposal':
+        return application_proposal(json.loads(payload['input'][1]['content']))
     selected = json.loads(payload['input'][1]['content'])['selected']
     text = selected[0]['text']
     time.sleep(1)

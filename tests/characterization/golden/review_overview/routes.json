@@ -55,6 +55,18 @@
       ]
     ],
     [
+      "/annotations/application-proposal",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/application-proposal/answer",
+      [
+        "POST"
+      ]
+    ],
+    [
       "/annotations/assets/{digest}/{name}",
       [
         "GET"
