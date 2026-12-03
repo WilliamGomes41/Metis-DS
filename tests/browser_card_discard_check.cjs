@@ -114,6 +114,28 @@ const tasks=require('./browser_annotation_tasks.cjs');
     assert.ok(live.every(entry=>![...(entry.ranges||[]),...(entry.pending_range ? [entry.pending_range] : [])]
       .some(range=>range.quote===morning)),'no live card keeps the deleted selection');
     assert.equal(live.length,1);
+    // Codex review #1260: a withdrawal whose save fails still clears the card once the retry succeeds.
+    const remaining=(await read()).entries.find(entry=>entry.status!=='withdrawn');
+    await page.locator('#annotation-saved-list a').filter({hasText:second.slice(0,20)}).click();
+    await page.waitForURL(url=>url.searchParams.get('annotation')===remaining.annotation_id);
+    let failOnce=true;
+    await page.route('**/annotations/api',route=>{
+      if(failOnce && route.request().method()==='POST') {failOnce=false;return route.abort('connectionreset');}
+      return route.continue();
+    });
+    await trash.click();
+    await page.getByRole('button',{name:'Verwijderen',exact:true}).click();
+    const retry=page.getByRole('button',{name:'Opslaan opnieuw proberen',exact:true});
+    await retry.waitFor();
+    assert.equal((await read()).entries.find(entry=>entry.annotation_id===remaining.annotation_id).status==='withdrawn',false,
+      'the failed save changed nothing');
+    await page.unroute('**/annotations/api');
+    await retry.click();
+    await page.getByText('Weggehaald. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
+    await page.locator('#annotation-simple-heading').getByText('Selecteer de uitspraak in de bron',{exact:true}).waitFor();
+    await page.waitForURL(url=>!url.searchParams.has('annotation'));
+    assert.equal(await trash.count(),0,'the cleared card has nothing to delete');
+    assert.equal((await read()).entries.filter(entry=>entry.status!=='withdrawn').length,0);
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1);});
