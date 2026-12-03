@@ -111,8 +111,6 @@ import {bindRange} from '/annotations/binding.mjs';
   let selectingFromSource=false, lostSelection='';
   let check=null, checking=false, finalizing=false, saving=false, deriving=false;
   let confirmingDiscard=false, discarding=false;
-  // #1257: a card stored again from the old format counts as done only after a current check without findings.
-  let conversionUnchecked=false;
   // A selection made while Metis reads waits in 'queued'. The menu stands at the selection; 'menuClosed' says the
   // worker closed it for this selection.
   // #1060 slice 4: a proposal is answered with + or −, never by ignoring it; 'asked' says saving met an open one.
@@ -443,7 +441,7 @@ import {bindRange} from '/annotations/binding.mjs';
     const confirmedReady=entry.status==='ready' && dirty===committed;
     // An open proposal keeps the buttons usable: saving then points at the proposal to answer.
     // #1257: an old storage format is not a fault of the work; the ordinary save converts it (see finishCurrent).
-    const complete=confirmedReady && !conversionUnchecked || checkIsCurrent() && !check.findings.some(f=>!['annotation_context_proposal_open','annotation_historical_format'].includes(f.code));
+    const complete=confirmedReady || checkIsCurrent() && !check.findings.some(f=>!['annotation_context_proposal_open','annotation_historical_format'].includes(f.code));
     // A selected statement alone is a complete object: saving commits it first.
     // A saved object that lost its statement must get one back before leaving.
     const provisional=!hasCore() && !!selected,busy=finalizing || checking || deriving,object=built();
@@ -624,7 +622,7 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   function renderRows() {
     const core=entry.ranges.filter(a=>a.role==='core'),evidence=entry.ranges.filter(a=>a.role==='evidence');
-    const done=entry.status==='ready' && dirty===committed && !built() && !conversionUnchecked,current=checkIsCurrent(),provisional=!core.length && !!selected;
+    const done=entry.status==='ready' && dirty===committed && !built(),current=checkIsCurrent(),provisional=!core.length && !!selected;
     el('simple-heading').textContent=!core.length && !selected ? 'Selecteer de uitspraak in de bron' : done ? 'Klaar voor documentcontrole' : '';
     el('simple-heading').hidden=!el('simple-heading').textContent;
     const findings=current ? check.findings : [],signals=current ? check.signals || [] : [],proposals=openProposals();
@@ -1569,19 +1567,16 @@ import {bindRange} from '/annotations/binding.mjs';
   // Marks the current object ready through the existing check and save. True when it is saved as ready.
   async function finishCurrent() {
     // #1257: a card in the old storage format is stored again in the current one first, then checked like any card.
+    // A converted ready card is stored as a draft: only a current check without findings makes it ready again,
+    // also after a reload or when that check fails now.
     if(entry.historical_finding==='annotation_historical_format' && !finalizing) {
+      if(entry.status==='ready') entry.status='draft';
       if(dirty===committed) dirty+=1;
-      conversionUnchecked=true;
       try {await flush();} catch(_) {return false; /* the save status says what failed */}
+      if(entry.status!=='withdrawn') await runCheck();
     }
     // A withdrawn card (for example an old one opened from the history) is only stored as it is; finishing never revives it.
-    if(entry.status==='withdrawn') {conversionUnchecked=false;return dirty===committed;}
-    // The converted card advances only on a current check without findings; a failed check never counts as done.
-    if(conversionUnchecked) {
-      if(!checkIsCurrent()) await runCheck();
-      if(!checkIsCurrent() || check.findings.length) return false;
-      conversionUnchecked=false;
-    }
+    if(entry.status==='withdrawn') return dirty===committed;
     if(entry.status==='ready' && dirty===committed) return true;
     if(finalizing || !checkIsCurrent() || check.findings.length) return false;
     finalizing=true;el('editor-inputs').disabled=true;
@@ -1681,7 +1676,7 @@ import {bindRange} from '/annotations/binding.mjs';
   });
   // ---- Loading a statement's card.
   function load(id) {
-    confirmingDiscard=false;discarding=false;conversionUnchecked=false;
+    confirmingDiscard=false;discarding=false;
     const saved = state.entries.find(e => e.annotation_id === id);
     if (saved?.historical_finding === 'annotation_historical_read_only') {
       document.getElementById('historisch-'+id)?.focus();
