@@ -13,10 +13,13 @@ html:not([data-theme="glass"]) .canvas:has(.my-work) > .topbar {
 }
 
 .my-work {
-  display: grid;
-  grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr);
   max-width: 94rem;
   margin-inline: auto;
+}
+
+.my-work-board {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr);
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--wit);
@@ -24,7 +27,7 @@ html:not([data-theme="glass"]) .canvas:has(.my-work) > .topbar {
 
 .my-work-intro {
   padding: clamp(1.25rem, 3vw, 2.5rem);
-  border-radius: 13px 0 0;
+  border-radius: 13px 0 0 13px;
   background: var(--water-light);
 }
 
@@ -88,24 +91,23 @@ html:not([data-theme="glass"]) .canvas:has(.my-work) > .topbar {
 }
 
 .my-work-metrics {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  gap: .25rem 1rem;
-  padding: .4rem clamp(1.25rem, 3vw, 2.5rem);
-  border-top: 1px solid var(--line);
-  border-radius: 0 0 13px 13px;
-  background: var(--water-soft);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .75rem;
+  margin-top: .75rem;
 }
 
 .my-work-document-card {
   display: flex;
-  align-items: baseline;
-  gap: .5rem;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .4rem;
   min-width: 0;
-  min-height: 2.75rem;
-  padding: .6rem .5rem;
-  border-radius: 6px;
+  padding: .8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--wit);
   color: var(--paars);
   font-size: .9375rem;
   text-decoration: none;
@@ -114,15 +116,21 @@ html:not([data-theme="glass"]) .canvas:has(.my-work) > .topbar {
 .my-work-document-card[hidden] { display: none; }
 
 .my-work-document-card:hover {
-  background: var(--water-light);
+  border-color: var(--paars);
+  background: var(--water-soft);
+}
+
+.my-work-document-card:hover > :first-child {
   text-decoration: underline;
   text-underline-offset: .2em;
 }
 
 .my-work-document-card [data-my-work-count] {
   color: var(--text);
+  font-size: 1.3rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 main:has(> .my-work) + .console-release {
@@ -133,12 +141,12 @@ main:has(> .my-work) + .console-release {
 }
 
 @media (max-width: 48rem) {
-  .my-work { grid-template-columns: minmax(0, 1fr); }
+  .my-work-board { grid-template-columns: minmax(0, 1fr); }
   .my-work-intro { border-radius: 13px 13px 0 0; }
 }
 
 @media (max-width: 35rem) {
   .my-work-action { grid-template-columns: minmax(0, 1fr); }
   .my-work-action a { justify-self: start; }
-  .my-work-metrics { flex-direction: column; }
+  .my-work-metrics { grid-template-columns: minmax(0, 1fr); }
 }

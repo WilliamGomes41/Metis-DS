@@ -1,4 +1,4 @@
-# Mijn werk: taken vooraan en compacte overzichtsbalk
+# Mijn werk met taken en overzichtstegels
 
 Change class: C  
 Rewrite risk: none  
@@ -13,7 +13,7 @@ Na aanmelding zijn de persoonlijke taken en de overzichten op ‘Mijn werk’ di
 ## Wijziging
 
 - De persoonlijke taken (`data-my-work-actions`) staan vooraan, in een werkvlak dat de beschikbare breedte gebruikt.
-- De links naar Documenten, Kennisobjecten in review en Gepubliceerde kennisobjecten, met hun actuele aantallen, staan in een compacte balk (`<nav aria-label="Overzichten">`) onder de taken. De pijlicoontjes in die links zijn weg.
+- Documenten, Kennisobjecten in review en Gepubliceerde kennisobjecten staan elk in een eigen klikbare tegel onder de taken. Iedere tegel toont het actuele aantal.
 - Zonder taken toont de pagina "Er zijn geen taken die jouw aandacht vragen."
 - Op kleine schermen staan de onderdelen onder elkaar (`assets/brand/my-work.css`).
 
@@ -23,4 +23,4 @@ Taakselectie, autorisatie, routes, de aantallen en de automatische verversing (`
 
 ## Bewijs
 
-`tests/test_console_duty_first_home.py` (PostgreSQL) controleert dat de melding zonder taken zichtbaar is en dat de taken vóór de overzichtsbalk staan. De bestaande tests voor Mijn werk, stylesheetcaching en publicatietaken blijven slagen.
+`tests/test_console_duty_first_home.py` (PostgreSQL) controleert de melding zonder taken en de volgorde van taken en overzichtstegels. De bestaande tests dekken ook de actuele tellingen en taaklinks.

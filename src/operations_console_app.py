@@ -3535,15 +3535,17 @@ def create_console_app(
         body = _page(
             _nav(account, "home") + f"""
             <section class="room my-work" aria-labelledby="my-work-title">
-              <header class="my-work-intro">
-                <h1 id="my-work-title">Mijn werk</h1>
-              </header>
-              <div class="my-work-tasks">
-                <div data-my-work-actions>{dashboard["actions_html"]}</div>
-                <p class="my-work-empty">Er zijn geen taken die jouw aandacht vragen.</p>
-                <p data-my-work-signed-out hidden>Je sessie is verlopen.
-                  <a href="/login">Meld opnieuw aan</a>.
-                </p>
+              <div class="my-work-board">
+                <header class="my-work-intro">
+                  <h1 id="my-work-title">Mijn werk</h1>
+                </header>
+                <div class="my-work-tasks">
+                  <div data-my-work-actions>{dashboard["actions_html"]}</div>
+                  <p class="my-work-empty">Er zijn geen taken die jouw aandacht vragen.</p>
+                  <p data-my-work-signed-out hidden>Je sessie is verlopen.
+                    <a href="/login">Meld opnieuw aan</a>.
+                  </p>
+                </div>
               </div>
               <nav class="my-work-metrics" aria-label="Overzichten">
                 {_home_metric("Documenten", "/tree", "documents", dashboard["documents"])}
