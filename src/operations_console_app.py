@@ -983,6 +983,7 @@ def _nav(account: dict[str, Any] | None, current: str = "", *, include_care: boo
         else "niet aangemeld"
     )
     rooms = [
+        ("home", "/", "Mijn werk"),
         ("ingest", "/ingest", "Inleveren"),
         ("selection", "/source-selection", "Vorming"),
         ("review", "/review", "Review"),
@@ -991,20 +992,14 @@ def _nav(account: dict[str, Any] | None, current: str = "", *, include_care: boo
         ("settings", "/settings", "Instellingen"),
     ]
     links = []
-    active_room = ""
     current_key = "settings" if current in {"settings", "accounts", "llm-settings", "about", "audit"} else current
     for key, href, label in rooms:
         current_attr = ' aria-current="page"' if current_key == key else ""
-        if current_attr:
-            active_room = f'<span class="console-menu-room">{label}</span>'
         links.append(f'<a href="{href}"{current_attr}>{label}</a>')
     links.append('<form method="post" action="/logout"><button class="quiet" type="submit">Uitloggen</button></form>')
-    home_current = ' aria-current="page"' if current_key == "home" else ""
-    if home_current:
-        active_room = '<span class="console-menu-room">Mijn werk</span>'
     return f"""
     <header class="topbar">
-      <a class="brand metis-brand" href="/"{home_current} aria-label="Metis — V&amp;VN Data Services">
+      <a class="brand metis-brand" href="/" aria-label="Metis — V&amp;VN Data Services">
         <span class="metis-mark-frame">{_metis_mark()}</span>
         <span class="brand-copy">
           <strong>Metis</strong>
@@ -1012,7 +1007,7 @@ def _nav(account: dict[str, Any] | None, current: str = "", *, include_care: boo
         </span>
       </a>
       <button class="console-menu-toggle" type="button" data-console-menu hidden
-              aria-expanded="false" aria-controls="console-menu-panel">Menu{active_room}</button>
+              aria-expanded="false" aria-controls="console-menu-panel">Menu</button>
       <div class="console-menu-panel" id="console-menu-panel">
         <nav class="rooms">{"".join(links)}</nav>
         <select class="theme-picker" data-theme-picker aria-label="Weergave" hidden>

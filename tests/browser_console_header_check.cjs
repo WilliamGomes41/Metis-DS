@@ -18,7 +18,28 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
       assert.equal(response.status(), status, path);
       await page.getByRole('heading', {name:heading, exact:true}).first().waitFor();
       const header = page.locator('header.topbar');
-      const menu = header.getByRole('button', {name:/Menu/});
+      const menu = header.getByRole('button', {name:'Menu', exact:true});
+      const nav = header.getByRole('navigation');
+      const home = nav.getByRole('link', {name:'Mijn werk', exact:true});
+      const current = nav.locator('a[aria-current="page"]');
+      const checkPrimaryLinks = async () => {
+        assert.deepEqual((await nav.getByRole('link').allTextContents()).slice(0, 2), ['Mijn werk', 'Inleveren']);
+        assert.equal(await home.getAttribute('href'), '/');
+        assert.equal(await header.locator('.metis-brand').getAttribute('aria-current'), null);
+        if (path === '/' || path === '/ingest') {
+          assert.equal(await current.count(), 1);
+          assert.equal(await current.textContent(), path === '/' ? 'Mijn werk' : 'Inleveren');
+        }
+        if (path === '/') {
+          const style = await home.evaluate(link => {
+            const {backgroundColor, boxShadow, color} = getComputedStyle(link);
+            return {backgroundColor, boxShadow, color};
+          });
+          assert.equal(style.backgroundColor, 'rgb(234, 248, 248)');
+          assert.match(style.boxShadow, /rgb\(69, 170, 199\).*inset/);
+          assert.equal(style.color, 'rgb(93, 50, 151)');
+        }
+      };
       if (path === '/ingest' || isReviewer)
         await page.screenshot({path:directory + '/console-header-' + width + '-start.png'});
       await page.keyboard.press('Tab');
@@ -38,9 +59,10 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
       if (width <= 390) {
         assert.equal(await menu.getAttribute('aria-expanded'), 'false', path);
         assert.equal(await header.getByRole('button', {name:'Uitloggen'}).count(), 0, path);
-        if (path === '/ingest' || isReviewer) {
+        assert.equal(await menu.innerText(), 'Menu', path);
+        assert.equal(await home.count(), 0, path + ' closed menu');
+        if (path === '/' || path === '/ingest' || isReviewer) {
           if (!isReviewer) {
-            assert.match(await menu.innerText(), /Inleveren/);
             const height = (await header.boundingBox()).height;
             assert.ok(height <= 160, '390 px compact header');
             fs.writeFileSync(directory + '/console-header-geometry.json',
@@ -49,16 +71,18 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
           await menu.focus();
           await page.keyboard.press(isReviewer ? 'Space' : 'Enter');
           assert.equal(await menu.getAttribute('aria-expanded'), 'true');
+          await checkPrimaryLinks();
           await page.keyboard.press('Tab');
           assert.ok(await header.locator('nav.rooms a').first()
             .evaluate(link => link === document.activeElement), 'keyboard reaches first menu link');
           await header.getByRole('button', {name:'Uitloggen'}).waitFor();
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal overflow');
-          await page.screenshot({path:directory + '/console-header-' + width + '-open.png'});
+          const screenshot = path === '/' ? 'mijn-werk-' + width + '-menu-open' : 'console-header-' + width + '-open';
+          await page.screenshot({path:directory + '/' + screenshot + '.png'});
           await page.keyboard.press('Escape');
           assert.equal(await menu.getAttribute('aria-expanded'), 'false');
           assert.ok(await menu.evaluate(button => button === document.activeElement), 'Escape restores focus');
-          if (!isReviewer) {
+          if (path === '/ingest' && !isReviewer) {
             await menu.click();
             const theme = header.getByRole('combobox', {name:'Weergave'});
             const previous = await theme.inputValue();
@@ -71,6 +95,15 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
         }
       } else {
         assert.equal(await menu.count(), 0);
+        await checkPrimaryLinks();
+        const name = header.locator('.who-name');
+        assert.equal(await name.textContent(), 'Robin Jansen');
+        const nameGap = await name.evaluate(name => {
+          const text = document.createRange();
+          text.selectNodeContents(name);
+          return name.closest('.topbar').getBoundingClientRect().right - text.getBoundingClientRect().right;
+        });
+        assert.ok(nameGap >= 32, 'name has room to the right of its last letter: ' + nameGap);
         const centers = await header.locator('.brand, .rooms, .theme-picker, .who')
           .evaluateAll(nodes => nodes.map(node => {
             const rect = node.getBoundingClientRect();
