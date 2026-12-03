@@ -54,10 +54,26 @@ const tasks=require('./browser_annotation_tasks.cjs');
       await page.locator('#annotation-controls').screenshot({path:output+'/old-format-'+width+'.png'});
     }
     await page.setViewportSize({width:1440,height:1100});
+    // Codex review #1261: when the check after the conversion fails, the card is converted but not reported done.
+    let failCheck=true;
+    await page.route('**/annotations/check**',route=>{
+      if(failCheck) {failCheck=false;return route.fulfill({status:503,contentType:'application/json',body:'{"error":"unavailable"}'});}
+      return route.continue();
+    });
+    await save.click();
+    await page.getByText('Controle niet gelukt.',{exact:false}).first().waitFor();
+    assert.equal(failCheck,false,'the check after the conversion was the one that failed');
+    assert.equal(new URL(page.url()).searchParams.get('annotation'),card.annotation_id,'a failed check keeps the card open');
+    assert.equal(await page.getByText('Opgeslagen. Selecteer de volgende uitspraak.',{exact:true}).count(),0);
+    const midway=(await read()).entries.find(entry=>entry.annotation_id===card.annotation_id);
+    assert.equal(midway.revision,old.revision+1,'the conversion itself was saved');
+    await page.unroute('**/annotations/check**');
+    await page.getByRole('button',{name:'Opnieuw controleren',exact:true}).click();
+    await page.locator('#annotation-ready:enabled').waitFor();
     await save.click();
     await page.getByText('Opgeslagen. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
     const converted=(await read()).entries.find(entry=>entry.annotation_id===card.annotation_id);
-    assert.equal(converted.revision,old.revision+1,'one save in the current format');
+    assert.equal(converted.revision,old.revision+1,'one save in the current format, not repeated');
     assert.equal(converted.status,'ready');
     assert.equal(converted.historical_finding,undefined,'the old format is gone');
     assert.deepEqual(converted.ranges.map(range=>range.quote),[statement],'the selection is kept');
