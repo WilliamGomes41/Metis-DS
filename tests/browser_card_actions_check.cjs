@@ -1,4 +1,5 @@
 // #1254/#1255: the worker selects the statement; the card closes with an icon.
+// #1253 B1 (GO projectlead 2026-12-03): the card has no separate "Nieuwe annotatie" shortcut.
 const {chromium}=require(process.env.METIS_PLAYWRIGHT_MODULE || 'playwright');
 const assert=require('node:assert/strict');
 const tasks=require('./browser_annotation_tasks.cjs');
@@ -51,6 +52,8 @@ const tasks=require('./browser_annotation_tasks.cjs');
     assert.equal((await close.innerText()).trim(),'','the close action shows an icon, not text');
     assert.equal(await close.locator('svg[aria-hidden=true]').count(),1);
     assert.equal(await close.getAttribute('title'),'Sluit kaart');
+    assert.equal(await page.locator('#annotation-new-card').count(),0);
+    assert.equal(await page.getByRole('link',{name:'Nieuwe annotatie',exact:true}).count(),0);
     for(const width of [1440,1024,768,375]) {
       await page.setViewportSize({width,height:900});
       const box=await close.boundingBox();

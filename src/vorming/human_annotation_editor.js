@@ -427,13 +427,7 @@ import {bindRange} from '/annotations/binding.mjs';
     }
     const close=el('close-card');
     close.hidden=!entry.revision;
-    const fresh=el('new-card');
-    fresh.hidden=true;
-    if(!close.hidden) {
-      close.href=cardReturn();
-      fresh.href=readerUrl();
-      fresh.hidden=close.href===fresh.href;
-    }
+    if(!close.hidden) close.href=cardReturn();
     renderRows();
     renderMenu();
     renderSavedAnnotations();
@@ -1336,7 +1330,7 @@ import {bindRange} from '/annotations/binding.mjs';
         leaveFor(cardUrl(mark.dataset.annotation,readerUrl(focus),focus));
       }
     }
-    const nav=event.target.closest?.('[data-open-card],[data-resume-annotations],#annotation-close-card,#annotation-new-card');
+    const nav=event.target.closest?.('[data-open-card],[data-resume-annotations],#annotation-close-card');
     if(nav && ordinaryClick(event)) {
       event.preventDefault();
       const destination=nav.hasAttribute('data-resume-annotations') ? readerUrl() :
