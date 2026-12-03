@@ -77,6 +77,32 @@ const tasks=require('./browser_annotation_tasks.cjs');
     assert.equal(converted.status,'ready');
     assert.equal(converted.historical_finding,undefined,'the old format is gone');
     assert.deepEqual(converted.ranges.map(range=>range.quote),[statement],'the selection is kept');
+    // Codex review #1261 (P1): a withdrawn card in the old format is converted, but stays withdrawn.
+    const other='Het zorgplan is een overzicht van afspraken.';
+    await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:other}),other,'core');
+    await page.locator('#annotation-ready:enabled').click();
+    await page.getByText('Opgeslagen. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
+    const gone=(await read()).entries.find(entry=>entry.ranges.some(range=>range.quote===other));
+    await page.goto(base+'/annotations?'+new URLSearchParams({document:sid,annotation:gone.annotation_id}));
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await page.getByRole('button',{name:'Kaart verwijderen',exact:true}).click();
+    await page.getByRole('button',{name:'Verwijderen',exact:true}).click();
+    await page.getByText('Weggehaald. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
+    const withdrawn=(await read()).entries.find(entry=>entry.annotation_id===gone.annotation_id);
+    assert.equal(withdrawn.status,'withdrawn');
+    const oldWithdrawn=await page.evaluate(async body=>(await fetch('/browser-test/old-format',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json(),{snapshot_id:sid,annotation_id:gone.annotation_id});
+    await page.goto(base+'/annotations?'+new URLSearchParams({document:sid,annotation:gone.annotation_id}));
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    const opened=await page.evaluate(id=>new URL(location.href).searchParams.get('annotation')===id,gone.annotation_id);
+    assert.ok(opened,'the withdrawn old card opens from its history link');
+    // Wait until the card is checked; then the ordinary save is offered and is the risk.
+    await page.locator('#annotation-ready:enabled').waitFor({timeout:15000});
+    await page.locator('#annotation-ready:enabled').click();
+    await page.getByText('Opgeslagen. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
+    const after=(await read()).entries.find(entry=>entry.annotation_id===gone.annotation_id);
+    assert.equal(after?.status ?? 'withdrawn','withdrawn','a withdrawn card is never revived');
+    assert.ok(!after || after.revision>=oldWithdrawn.revision);
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1);});

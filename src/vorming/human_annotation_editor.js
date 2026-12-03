@@ -1574,6 +1574,8 @@ import {bindRange} from '/annotations/binding.mjs';
       conversionUnchecked=true;
       try {await flush();} catch(_) {return false; /* the save status says what failed */}
     }
+    // A withdrawn card (for example an old one opened from the history) is only stored as it is; finishing never revives it.
+    if(entry.status==='withdrawn') {conversionUnchecked=false;return dirty===committed;}
     // The converted card advances only on a current check without findings; a failed check never counts as done.
     if(conversionUnchecked) {
       if(!checkIsCurrent()) await runCheck();
