@@ -1,16 +1,17 @@
-# Annotatiekaart: mens kiest de uitspraak, kaart sluiten met icoon
+# Annotatiekaart: mens kiest de uitspraak, kaart sluiten en verwijderen met icoon
 
 Change class: B  
 Rewrite risk: none  
 Touches lifecycle invariants: no
 
-Issues: #1254 (F1), #1255 (F2), besluit B1 uit #1253.
+Issues: #1254 (F1), #1255 (F2), #1256 (F3), besluiten B1, B2 en B4 uit #1253.
 
 ## Belofte
 
 - Een nieuwe kaart opent direct klaar voor de eigen selectie van de annotator. Metis stelt geen uitspraak voor.
 - Een opgeslagen kaart sluit met een exit-icoon.
 - De kaartacties hebben geen aparte snelkoppeling "Nieuwe annotatie" meer.
+- De annotator kan een kaart verwijderen met een prullenbak, na één bevestiging in de kaart zelf.
 
 Handmatig annoteren werkt precies zoals eerst.
 
@@ -33,9 +34,37 @@ Handmatig annoteren werkt precies zoals eerst.
 
 "Sluit kaart" in de kaartacties wordt een icoonknop van 44×44 px. De bestemming blijft `cardReturn()`, en de toegankelijke naam en de tooltip blijven "Sluit kaart". De alleen-lezen pagina voor historische annotaties is ongewijzigd.
 
+## F3: prullenbak (#1256)
+
+De prullenbak staat naast het exit-icoon. Hij verschijnt zodra de kaart iets bevat: een opgeslagen versie, een uitspraak of een selectie. Er komt geen nieuw domeingedrag bij: hij roept het bestaande `discardObject()` aan.
+
+| Kaart | Na bevestigen |
+|---|---|
+| Opgeslagen (draft, ready, uncertain of alleen een opgeslagen selectie) | Eén gewone save met status `withdrawn`, en daarna een lege kaart |
+| Nooit opgeslagen | De kaart wordt leeggemaakt, er wordt niets geschreven |
+| Gebouwd kennisobject | Geen prullenbak (B2). De kernel weigert terugnemen al (`annotation_replacement_required`) |
+
+**De bevestiging** staat in de knoppenrij: "Kaart verwijderen?" met Verwijderen en Annuleren.
+- Annuleren krijgt de focus, en Escape annuleert.
+- Annuleren schrijft niets en zet de focus terug op de prullenbak.
+- Zolang de vraag open staat, zijn Opslaan en Sluit kaart verborgen.
+
+```text
+Domain entity/aggregate: HumanAnnotation (workflow.annotation_heads / annotation_versions)
+Invariant(s):            versies zijn append-only; een gebouwd object wordt niet teruggenomen
+Durable state before:    head revision n, status draft | ready | uncertain
+Durable state after:     head revision n+1, status withdrawn; versie n blijft bewaard
+Transaction boundary:    de bestaande save-transactie (versie + head + annotation_commands)
+Failure/recovery result: revision n blijft de head; de kaart toont "Opslaan opnieuw proberen"
+Duplicate execution:     zelfde command_id → zelfde resultaat
+Concurrency result:      expected_revision; een conflict geeft de bestaande conflictweergave
+Audit/evidence:          de withdrawn-versie met author_id
+```
+
 ## Domein
 
-- **Stateless.** De verwijderde route las alleen en schreef niets. Er verandert geen durable state, migratie, autoriteit of lifecycle.
+- **F1, F2 en B1 zijn stateless.** De verwijderde route las alleen en schreef niets.
+- **F3 schrijft alleen via de bestaande opslag**, met de bestaande status `withdrawn`. Er verandert geen migratie, autoriteit of publicatielifecycle.
 - **Eén kandidaatmaker:** die regel (`docs/agents/abstraction-boundaries.md`) blijft ongemoeid.
 - **Opslaan:** annotaties worden alleen nog via `POST /annotations/api` opgeslagen, net als voorheen.
 
@@ -46,9 +75,18 @@ Handmatig annoteren werkt precies zoals eerst.
   - Na het opslaan geeft "Opslaan en naar volgend kennisobject" al een lege kaart.
   - Een opgeslagen kaart sluit met het exit-icoon terug naar de plek waar hij geopend is.
   - Er verdwijnt geen data of functie.
+- **B2:** bij een gebouwd kennisobject is er geen prullenbak (verbergen, niet uitgeschakeld tonen).
+- **B4:** verwijderen vraagt eerst om bevestiging. Er komt geen "Ongedaan maken": herstel van een teruggenomen kaart is niet onderzocht.
 
 ## Bewijs
 
+- **`tests/browser_card_discard_check.cjs` (Chromium, echte HTTP en PostgreSQL)** controleert:
+  - een lege kaart heeft geen prullenbak;
+  - na bevestigen gaat er precies één save met `withdrawn` uit, voor precies die kaart, en dat blijft zo na herladen; de andere kaart blijft;
+  - annuleren met de knop of met Escape schrijft niets;
+  - een opgeslagen losse selectie wordt ook teruggenomen;
+  - op 375, 768, 1024 en 1440 px is er geen horizontale scroll en zijn de knoppen minstens 44 px hoog.
+- **`tests/browser_human_build_check.cjs`:** de kaart van een gebouwd kennisobject toont geen prullenbak.
 - **`tests/browser_card_actions_check.cjs` (Chromium, echte HTTP en PostgreSQL)** controleert:
   - dat er geen request naar `/annotations/passage-offer` gaat bij openen, opslaan en sluiten;
   - dat er geen voorstelblok, Overnemen of "Nieuwe annotatie" is;

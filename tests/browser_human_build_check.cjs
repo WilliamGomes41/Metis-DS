@@ -118,6 +118,15 @@ const assert = require('node:assert/strict');
   await page.getByRole('heading',{name:'Laatste bouwopdracht'}).waitFor();
   assert.equal(await page.locator('#annotation-build-status').innerText(),'Geslaagd');
   assert.equal(await page.getByText('Kennisobjecten gebouwd',{exact:true}).locator('+ dd').innerText(),'1');
+  // #1256 B2 (GO projectlead 2026-12-03): a built object's card offers no trash; the kernel refuses to withdraw it.
+  const builtState=await page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
+  const builtId=Object.keys(builtState.object_bindings)[0];
+  assert.ok(builtId,'the build bound an annotation');
+  await page.goto(base+'/annotations?'+new URLSearchParams({document:sid,annotation:builtId}));
+  await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  await page.getByRole('link',{name:'Sluit kaart',exact:true}).waitFor();
+  assert.equal(await page.locator('#annotation-discard-card').isVisible(),false);
+  assert.equal(await page.getByRole('button',{name:'Kaart verwijderen',exact:true}).count(),0);
   for (const width of [1440,390]) {
     await page.setViewportSize({width,height:1000});
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);

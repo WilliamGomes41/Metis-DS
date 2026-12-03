@@ -110,6 +110,7 @@ import {bindRange} from '/annotations/binding.mjs';
   let entry, selected=null, dirty=0, committed=0, timer, running=null, retryRequest=null, retryVersion=0, failed=false;
   let selectingFromSource=false, lostSelection='';
   let check=null, checking=false, finalizing=false, saving=false, deriving=false;
+  let confirmingDiscard=false, discarding=false;
   // A selection made while Metis reads waits in 'queued'. The menu stands at the selection; 'menuClosed' says the
   // worker closed it for this selection.
   // #1060 slice 4: a proposal is answered with + or −, never by ignoring it; 'asked' says saving met an open one.
@@ -326,12 +327,39 @@ import {bindRange} from '/annotations/binding.mjs';
     entry.field_evidence=null;resetFields();change();render();
     if(hasCore()) derive().catch(()=>{});
   }
+  // #1256: deleting a card asks once, in the card itself; the safe answer has the focus.
+  function askDiscard(open) {
+    confirmingDiscard=open;renderCard();
+    (open ? el('discard-no') : el('discard-card'))?.focus();
+  }
+  el('discard-card').addEventListener('click',()=>askDiscard(true));
+  el('discard-no').addEventListener('click',()=>askDiscard(false));
+  // Escape cancels wherever the focus went while the question is open; a handler that already used it wins.
+  document.addEventListener('keydown',event=>{
+    if(confirmingDiscard && event.key==='Escape' && !event.defaultPrevented) {event.preventDefault();askDiscard(false);}
+  });
+  el('discard-yes').addEventListener('click',async()=>{
+    if(saving || finalizing || deriving) return;
+    // The answer is given: the question leaves at once, also when the save then fails and only the retry remains.
+    confirmingDiscard=false;renderCard();
+    await discardObject();
+    if(!entry.revision && !hasCore()) el('simple-heading').focus();
+  });
+  function finishDiscard() {
+    load('');status('Weggehaald. Selecteer de volgende uitspraak.');
+  }
   async function discardObject() {
     queued=null;
     try {
+      // A save whose answer is still unknown may already be stored. Wait for a running save and replay a failed one
+      // (same command, so the kernel answers with what it stored) before deciding whether there is anything to withdraw.
+      // If the replay fails too, the card and its error stay; nothing is cleared.
+      if(running) {try {await running;} catch(_) { /* its failure leaves retryRequest for the replay below */ }}
+      if(retryRequest) {failed=false;el('retry').hidden=true;await flush();}
       // Withdraw what is stored as it now is; a refused edit (such as a duplicate) is not sent first.
-      if(entry.revision) {entry.status='withdrawn';dirty+=1;await flush();}
-      load('');status('Weggehaald. Selecteer de volgende uitspraak.');
+      // A failed withdrawal stays pending: a later successful save (such as the retry) still clears the card.
+      if(entry.revision) {entry.status='withdrawn';discarding=true;dirty+=1;await flush();}
+      finishDiscard();
     } catch(_) { /* The save status says what failed; the work stays visible. */ }
   }
   async function setNoEvidence(value) {
@@ -426,8 +454,16 @@ import {bindRange} from '/annotations/binding.mjs';
       el('ready').disabled=busy || !(provisional || complete);
     }
     const close=el('close-card');
-    close.hidden=!entry.revision;
+    close.hidden=!entry.revision || confirmingDiscard;
     if(!close.hidden) close.href=cardReturn();
+    // #1256: a built object keeps its card (the kernel refuses to withdraw it); an empty card has nothing to delete.
+    const discardable=!object && !finalizing && (entry.revision>0 || hasCore() || !!selected);
+    if(!discardable) confirmingDiscard=false;
+    el('discard-card').hidden=!discardable || confirmingDiscard;
+    el('discard-card').disabled=busy || saving;
+    el('discard-confirm').hidden=!confirmingDiscard;
+    el('discard-yes').disabled=busy || saving;
+    if(confirmingDiscard) el('ready').hidden=true;
     renderRows();
     renderMenu();
     renderSavedAnnotations();
@@ -1491,6 +1527,7 @@ import {bindRange} from '/annotations/binding.mjs';
             if(coverageController || previousStatus==='ready' || saved.status==='ready') loadSectionCoverage();
           }
           el('retry').hidden = true;
+          if(discarding && saved.status==='withdrawn' && dirty===committed) {finishDiscard();return;}
           status(built() ? 'Aanpassing opgeslagen.' : data.status === 'ready' ? 'Klaar voor documentcontrole en opgeslagen.' : data.status === 'withdrawn' ? 'Annotatie teruggenomen en opgeslagen.' : 'Concept opgeslagen.');renderCard();
         } catch (error) {
           failed = !error.validation; el('retry').hidden = false;
@@ -1633,6 +1670,7 @@ import {bindRange} from '/annotations/binding.mjs';
   });
   // ---- Loading a statement's card.
   function load(id) {
+    confirmingDiscard=false;discarding=false;
     const saved = state.entries.find(e => e.annotation_id === id);
     if (saved?.historical_finding === 'annotation_historical_read_only') {
       document.getElementById('historisch-'+id)?.focus();
