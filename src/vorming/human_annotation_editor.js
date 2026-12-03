@@ -110,6 +110,7 @@ import {bindRange} from '/annotations/binding.mjs';
   let entry, selected=null, dirty=0, committed=0, timer, running=null, retryRequest=null, retryVersion=0, failed=false;
   let selectingFromSource=false, lostSelection='';
   let check=null, checking=false, finalizing=false, saving=false, deriving=false;
+  let confirmingDiscard=false;
   // A selection made while Metis reads waits in 'queued'. The menu stands at the selection; 'menuClosed' says the
   // worker closed it for this selection.
   // #1060 slice 4: a proposal is answered with + or −, never by ignoring it; 'asked' says saving met an open one.
@@ -326,6 +327,22 @@ import {bindRange} from '/annotations/binding.mjs';
     entry.field_evidence=null;resetFields();change();render();
     if(hasCore()) derive().catch(()=>{});
   }
+  // #1256: deleting a card asks once, in the card itself; the safe answer has the focus.
+  function askDiscard(open) {
+    confirmingDiscard=open;renderCard();
+    (open ? el('discard-no') : el('discard-card'))?.focus();
+  }
+  el('discard-card').addEventListener('click',()=>askDiscard(true));
+  el('discard-no').addEventListener('click',()=>askDiscard(false));
+  el('discard-confirm').addEventListener('keydown',event=>{
+    if(event.key==='Escape') {event.preventDefault();askDiscard(false);}
+  });
+  el('discard-yes').addEventListener('click',async()=>{
+    if(saving || finalizing || deriving) return;
+    confirmingDiscard=false;
+    await discardObject();
+    if(!entry.revision && !hasCore()) el('simple-heading').focus();
+  });
   async function discardObject() {
     queued=null;
     try {
@@ -426,8 +443,16 @@ import {bindRange} from '/annotations/binding.mjs';
       el('ready').disabled=busy || !(provisional || complete);
     }
     const close=el('close-card');
-    close.hidden=!entry.revision;
+    close.hidden=!entry.revision || confirmingDiscard;
     if(!close.hidden) close.href=cardReturn();
+    // #1256: a built object keeps its card (the kernel refuses to withdraw it); an empty card has nothing to delete.
+    const discardable=!object && !finalizing && (entry.revision>0 || hasCore() || !!selected);
+    if(!discardable) confirmingDiscard=false;
+    el('discard-card').hidden=!discardable || confirmingDiscard;
+    el('discard-card').disabled=busy || saving;
+    el('discard-confirm').hidden=!confirmingDiscard;
+    el('discard-yes').disabled=busy || saving;
+    if(confirmingDiscard) el('ready').hidden=true;
     renderRows();
     renderMenu();
     renderSavedAnnotations();
@@ -1633,6 +1658,7 @@ import {bindRange} from '/annotations/binding.mjs';
   });
   // ---- Loading a statement's card.
   function load(id) {
+    confirmingDiscard=false;
     const saved = state.entries.find(e => e.annotation_id === id);
     if (saved?.historical_finding === 'annotation_historical_read_only') {
       document.getElementById('historisch-'+id)?.focus();
