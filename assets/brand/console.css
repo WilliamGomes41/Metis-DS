@@ -1543,12 +1543,9 @@ html[data-theme="dark"] .care-owl-pupil { fill: #0b1b34; }
 .console-menu-panel { display: contents; }
 
 @media (width > 860px) {
-  .topbar { padding-inline-end: 33px; }
-}
-
-@media (1360px <= width < 1440px) {
-  .topbar { column-gap: 16px; }
-  .rooms a, .rooms button { padding-inline: 7px; }
+  /* The account name keeps its full width; when a wider system font no longer fits one row, the header wraps. */
+  .topbar { flex-wrap: wrap; padding-inline-end: 33px; }
+  .who { flex-shrink: 0; max-width: 100%; }
 }
 
 @media (861px <= width < 1360px) {
