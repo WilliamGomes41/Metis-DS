@@ -4,6 +4,30 @@
   "team_id": "2766ee91-9cc4-449b-92db-12ce6593d76a",
   "bindings": [
     {
+      "github_issue": 1258,
+      "linear_issue": "MET-182"
+    },
+    {
+      "github_issue": 1257,
+      "linear_issue": "MET-181"
+    },
+    {
+      "github_issue": 1256,
+      "linear_issue": "MET-180"
+    },
+    {
+      "github_issue": 1255,
+      "linear_issue": "MET-179"
+    },
+    {
+      "github_issue": 1254,
+      "linear_issue": "MET-178"
+    },
+    {
+      "github_issue": 1253,
+      "linear_issue": "MET-177"
+    },
+    {
       "github_issue": 1247,
       "linear_issue": "MET-175"
     },
