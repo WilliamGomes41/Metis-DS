@@ -447,7 +447,8 @@ import {bindRange} from '/annotations/binding.mjs';
     const provisional=!hasCore() && !!selected,busy=finalizing || checking || deriving,object=built();
     if(object) {
       el('ready').textContent='Aanpassing opslaan';
-      el('ready').hidden=confirmedReady;
+      // #1257: a built card in the old storage format keeps its save, which converts it (see finishCurrent).
+      el('ready').hidden=confirmedReady && entry.historical_finding!=='annotation_historical_format';
       el('ready').disabled=busy || saving || !hasCore() || !complete;
     } else {
       el('ready').textContent='Opslaan en naar volgend kennisobject';
