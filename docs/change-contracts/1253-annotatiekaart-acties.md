@@ -4,7 +4,7 @@ Change class: B
 Rewrite risk: none  
 Touches lifecycle invariants: no
 
-Issues: #1254 (F1), #1255 (F2), #1256 (F3), besluiten B1, B2 en B4 uit #1253.
+Issues: #1254 (F1), #1255 (F2), #1256 (F3), #1257 (F4), besluiten B1, B2 en B4 uit #1253.
 
 ## Belofte
 
@@ -61,7 +61,20 @@ Concurrency result:      expected_revision; een conflict geeft de bestaande conf
 Audit/evidence:          de withdrawn-versie met author_id
 ```
 
-## Domein
+## F4: geen aparte knop voor het oude opslagformaat (#1257)
+
+Een kaart van vóór migratie 042 (`required_links` of `required_for_meaning` in de payload) gaf in de check de bevinding `annotation_historical_format`. Daardoor stond de gewone opslagknop uit, en kon alleen de knop "Gecontroleerde selectie opnieuw opslaan" haar omzetten.
+
+**Wat er verandert:**
+- De aparte knop verdwijnt.
+- `annotation_historical_format` blokkeert de gewone opslagknop niet meer.
+- `finishCurrent()` slaat zo'n kaart eerst opnieuw op in het huidige formaat (één gewone save), controleert haar opnieuw en rondt haar daarna af zoals elke kaart.
+- De melding wordt: "Deze annotatie heeft een oud opslagformaat. Controleer de selectie en sla de kaart op; Metis zet haar dan om."
+
+**Wat blijft:** een kaart in het oude formaat met inhoudelijke keuzes (`annotation_historical_read_only`) blijft alleen-lezen. De kernel en de databasegrens (de guard van migratie 042) blijven ongewijzigd.
+
+**Een niet gedane telling:** hoeveel kaarten in productie nog het oude formaat hebben, is niet geteld. Deze uitvoering werkt bij 0 en bij meer dan 0, dus de telling is voor de werking niet nodig.
+
 
 - **F1, F2 en B1 zijn stateless.** De verwijderde route las alleen en schreef niets.
 - **F3 schrijft alleen via de bestaande opslag**, met de bestaande status `withdrawn`. Er verandert geen migratie, autoriteit of publicatielifecycle.
@@ -79,6 +92,13 @@ Audit/evidence:          de withdrawn-versie met author_id
 - **B4:** verwijderen vraagt eerst om bevestiging. Er komt geen "Ongedaan maken": herstel van een teruggenomen kaart is niet onderzocht.
 
 ## Bewijs
+
+- **`tests/browser_card_old_format_check.cjs` (Chromium, echte HTTP en PostgreSQL)** controleert:
+  - een opgeslagen kaart wordt in de testdatabase een pre-042-versie; zo zou een oude back-up haar bevatten, via `tests/browser_old_format_annotation_fixture.py`;
+  - de kaart toont de melding over het oude formaat, zonder aparte knop;
+  - de gewone opslagknop staat aan;
+  - één klik geeft precies één nieuwe versie in het huidige formaat, met dezelfde selectie, status `ready` en zonder historische bevinding.
+  - Zonder de omzetlogica "slaagt" de opslag zonder save, en faalt de test.
 
 - **`tests/browser_card_discard_check.cjs` (Chromium, echte HTTP en PostgreSQL)** controleert:
   - een lege kaart heeft geen prullenbak;

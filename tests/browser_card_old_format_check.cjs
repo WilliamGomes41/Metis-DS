@@ -1,0 +1,66 @@
+// #1257: a card in the retired storage format is converted by the ordinary save; no separate button.
+const {chromium}=require(process.env.METIS_PLAYWRIGHT_MODULE || 'playwright');
+const assert=require('node:assert/strict');
+const tasks=require('./browser_annotation_tasks.cjs');
+
+(async()=>{
+  const base=process.env.METIS_BROWSER_BASE,output=process.env.METIS_BROWSER_OUTPUT;
+  const manifest=await(await fetch(base+'/browser-manifest')).json();
+  const browser=await chromium.launch({executablePath:process.env.METIS_BROWSER_EXECUTABLE,headless:true});
+  try {
+    const page=await browser.newPage({viewport:{width:1440,height:1100}}),errors=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.goto(base+'/login');
+    await page.locator('[name=username]').fill(manifest.username);
+    await page.locator('[name=password]').fill(manifest.password);
+    await Promise.all([page.waitForURL(url=>url.pathname!='/login'),page.locator('button[type=submit]').click()]);
+    await page.goto(base+'/ingest');
+    const statement='Controleer de huid dagelijks.';
+    await page.locator('[name=file]').setInputFiles({name:'old.html',mimeType:'text/html',
+      buffer:Buffer.from('<html><body><p>Het zorgplan is een overzicht van afspraken.</p><p>'+statement+'</p></body></html>')});
+    for(const [name,value] of Object.entries({title:'Oud opslagformaat',version:'1',date:'2026-12-03',family:'test'}))
+      await page.locator(`[name=${name}]`).fill(value);
+    await page.locator('[name=class_]').selectOption('richtlijn');
+    await page.locator('[name=review_option][value=uploader_sole]').check();
+    await Promise.all([page.waitForURL(url=>url.pathname==='/annotations'),page.locator('#ingest-submit').click()]);
+    const sid=new URL(page.url()).searchParams.get('document');
+    await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
+    await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
+
+    await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:statement}),statement,'core');
+    await page.locator('#annotation-ready:enabled').click();
+    await page.getByText('Opgeslagen. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
+    const card=(await read()).entries[0];
+    assert.equal(card.status,'ready');
+
+    // The stored head becomes a pre-042 version, as an old backup would carry it.
+    const old=await page.evaluate(async body=>(await fetch('/browser-test/old-format',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json(),{snapshot_id:sid,annotation_id:card.annotation_id});
+    assert.equal(old.revision,card.revision+1);
+    await page.goto(base+'/annotations?'+new URLSearchParams({document:sid,annotation:card.annotation_id}));
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await page.getByText('Deze annotatie heeft een oud opslagformaat.',{exact:false}).first().waitFor();
+
+    // No separate button; the ordinary save is available and converts the card.
+    assert.equal(await page.locator('#annotation-save-current-format').count(),0);
+    assert.equal(await page.getByRole('button',{name:'Gecontroleerde selectie opnieuw opslaan',exact:true}).count(),0);
+    const save=page.locator('#annotation-ready');
+    await page.locator('#annotation-ready:enabled').waitFor();
+    for(const width of [1440,390]) {
+      await page.setViewportSize({width,height:1000});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.locator('#annotation-controls').screenshot({path:output+'/old-format-'+width+'.png'});
+    }
+    await page.setViewportSize({width:1440,height:1100});
+    await save.click();
+    await page.getByText('Opgeslagen. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
+    const converted=(await read()).entries.find(entry=>entry.annotation_id===card.annotation_id);
+    assert.equal(converted.revision,old.revision+1,'one save in the current format');
+    assert.equal(converted.status,'ready');
+    assert.equal(converted.historical_finding,undefined,'the old format is gone');
+    assert.deepEqual(converted.ranges.map(range=>range.quote),[statement],'the selection is kept');
+    assert.deepEqual(errors,[]);
+  } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exit(1);});
