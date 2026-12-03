@@ -1,10 +1,8 @@
-"""Duty-first logged-in home SUPERSEDES #127 sketch B.
+"""Authenticated home navigation and post-login routing.
 
-Logged-in `/` MUST use the horizontal Metis workboard: nav Mijn werk
-first and current on `/`, then Inleveren, Review, Publiceren and
-Documenten; four large clickable tiles in that same order. Review is
-a neutral destination; live counts are loaded only in task rooms (#546). Post-auth still lands
-on `/`, not `/ingest`. `/tree` Documenten stays unchanged (v2.32).
+The home page groups the four process steps in order, followed by a separate
+document-management link. Review remains a neutral destination. Login lands
+on `/`, and the `/tree` document workspace retains its own navigation.
 
 PROTOCOL.md and docs/PROTOCOL_V2_* are not edited here. publish()
 stays G2-BLOCKED. Item A Recent activity, Item B SHA-256 duplicate
@@ -250,7 +248,7 @@ def test_home_heading_and_lead(tmp_path: Path, *, production_app, production_con
     assert "Kies de volgende stap in het proces." in visible
 
 
-def test_home_has_five_horizontal_process_tiles_with_links(tmp_path: Path, *, production_app, production_console) -> None:
+def test_home_groups_document_management_outside_the_workflow(tmp_path: Path, *, production_app, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     _accounts(console)
     html = _client(console, production_app=production_app).get("/").text
@@ -263,10 +261,11 @@ def test_home_has_five_horizontal_process_tiles_with_links(tmp_path: Path, *, pr
     assert "Goedgekeurde stukken publiceren" in visible
     assert "Documenten" in visible
     assert "Zoeken, openen of beheren" in visible
-    assert len(re.findall(r'<a class="home-tile(?: |")', html)) == 5
-    assert [match.group(1) for match in re.finditer(r'<a class="home-tile[^>]* href="([^"]+)"', html)] == [
-        "/ingest", "/source-selection", "/review", "/publish", "/tree"
+    groups = dict(re.findall(r'<nav class="home-[^"]+" aria-label="([^"]+)">(.*?)</nav>', html, re.S))
+    assert re.findall(r'href="([^"]+)"', groups["Werkproces"]) == [
+        "/ingest", "/source-selection", "/review", "/publish"
     ]
+    assert re.findall(r'href="([^"]+)"', groups["Documentbeheer"]) == ["/tree"]
     assert 'enctype="multipart/form-data"' not in html
 
 

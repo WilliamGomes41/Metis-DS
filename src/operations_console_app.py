@@ -955,20 +955,15 @@ def _review_validation_script() -> str:
 def _home_tile(
     *,
     href: str,
-    icon: str,
     title: str,
     description: str,
-    badge: str,
-    priority: bool = False,
+    action: str,
 ) -> str:
-    priority_class = " home-tile-priority" if priority else ""
-    priority_label = '<span class="home-tile-now">Nu doen</span>' if priority else ""
     return f"""
-    <a class="home-tile{priority_class}" href="{href}">
-      <span class="home-tile-icon" aria-hidden="true">{icon}</span>
+    <a class="home-tile" href="{href}">
       <span class="home-tile-title">{title}</span>
       <span class="home-tile-description">{description}</span>
-      <span class="home-tile-footer"><span class="home-tile-badge">{badge}</span>{priority_label}</span>
+      <span class="home-action" aria-hidden="true">{action}</span>
     </a>
     """
 
@@ -4045,54 +4040,53 @@ def create_console_app(
         account = _current(request)
         if not account:
             return login_form()
-        tiles = "".join(
+        workflow = "".join(
             (
                 _home_tile(
                     href="/ingest",
-                    icon="⇧",
                     title="Inleveren",
                     description="Nieuwe bron toevoegen",
-                    badge="Bron inleveren",
+                    action="Bron inleveren",
                 ),
                 _home_tile(
                     href="/source-selection",
-                    icon="▤",
                     title="Vorming",
                     description="Start of hervat verwerking per document",
-                    badge="Vorming openen",
+                    action="Vorming openen",
                 ),
                 _home_tile(
                     href="/review",
-                    icon="✓",
                     title="Review",
                     description="Beoordeel aangeleverde bronnen",
-                    badge="Review openen",
+                    action="Review openen",
                 ),
                 _home_tile(
                     href="/publish",
-                    icon="⇧",
                     title="Publicatie",
                     description="Goedgekeurde stukken publiceren",
-                    badge="Publicatieoverzicht openen",
-                ),
-                _home_tile(
-                    href="/tree",
-                    icon="▰",
-                    title="Documenten",
-                    description="Zoeken, openen of beheren",
-                    badge="Documenten openen",
+                    action="Publicatieoverzicht openen",
                 ),
             )
+        )
+        documents = _home_tile(
+            href="/tree",
+            title="Documenten",
+            description="Zoeken, openen of beheren",
+            action="Documenten openen",
         )
         return _page(
             f"""
             {_nav(account, "home")}
-            <section class="room home-room">
-              <h1>Mijn werk</h1>
-              <p class="lead">Kies de volgende stap in het proces.</p>
-              <div class="home-tiles">{tiles}</div>
-            </section>
-            """
+            <main class="room home-room" aria-labelledby="home-title">
+              <header class="home-intro">
+                <h1 id="home-title">Mijn werk</h1>
+                <p class="lead">Kies de volgende stap in het proces.</p>
+              </header>
+              <nav class="home-tiles" aria-label="Werkproces">{workflow}</nav>
+              <nav class="home-library" aria-label="Documentbeheer">{documents}</nav>
+            </main>
+            """,
+            stylesheets=("home.css",),
         )
 
     @app.get("/help/{topic}", response_class=HTMLResponse)
