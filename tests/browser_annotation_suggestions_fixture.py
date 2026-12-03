@@ -54,3 +54,30 @@ import os
 os.environ['METIS_LLM_API_KEY'] = 'synthetic-browser-test-key'
 os.environ['METIS_LLM_MODEL'] = 'synthetic-browser-model'
 suggestions.logged_post_json = controlled_transport
+
+
+# #1258: a card saved earlier with 'evidence not applicable', which the card itself no longer offers to set.
+from fastapi import Request as _Request
+
+
+@app.post('/browser-test/evidence-not-applicable')
+async def _evidence_not_applicable(request: _Request):
+    from copy import deepcopy
+    from src.integrity_kernel import stable_hash
+    body = await request.json()
+    sid, annotation_id = body['snapshot_id'], body['annotation_id']
+    console = app.state.operations_kernel
+    with console.workflow_document_store._connect() as con:
+        head = con.execute(
+            'SELECT h.revision, v.status, v.author_id, v.payload FROM workflow.annotation_heads h '
+            'JOIN workflow.annotation_versions v USING(snapshot_id,annotation_id,revision) '
+            'WHERE h.snapshot_id=%s AND h.annotation_id=%s', (sid, annotation_id)).fetchone()
+        payload = deepcopy(head['payload'])
+        payload['evidence_not_applicable'] = True
+        revision = head['revision'] + 1
+        con.execute('INSERT INTO workflow.annotation_versions(snapshot_id,annotation_id,revision,status,author_id,payload,payload_hash) '
+                    'VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s)',
+                    (sid, annotation_id, revision, head['status'], head['author_id'], json.dumps(payload), stable_hash(payload)))
+        con.execute('UPDATE workflow.annotation_heads SET revision=%s WHERE snapshot_id=%s AND annotation_id=%s',
+                    (revision, sid, annotation_id))
+    return {'revision': revision}

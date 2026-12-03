@@ -267,7 +267,8 @@ import {bindRange} from '/annotations/binding.mjs';
     try {
       // What the card links belongs; '−' simply removes it. Evidence supports the statement.
       entry=bindRange(entry,selected,{role,evidenceFunction:'supported_by'},fieldContract).entry;
-      if(role==='core') resetFields();
+      // #1258: proposals belong to the statement they were made for; a changed statement drops them.
+      if(role==='core') {resetFields();clearApplicationProposals();}
     } catch(error) {status(error.message);return;}
     window.getSelection().removeAllRanges();
     selected=null;entry.pending_range=null;
@@ -415,6 +416,8 @@ import {bindRange} from '/annotations/binding.mjs';
       const bucket=accept ? appAnswers.accepted : appAnswers.declined;
       bucket[proposal.role]=(bucket[proposal.role] || 0)+1;
       if(!accept) continue;
+      // Like choosing Onderbouwing by hand: linked evidence replaces an earlier 'not applicable'.
+      if(proposal.role==='evidence') entry.evidence_not_applicable=false;
       try {entry=bindRange(entry,proposal,{role:proposal.role,evidenceFunction:'supported_by'},fieldContract).entry;added=true;}
       catch(error) {status(error.message);}
     }

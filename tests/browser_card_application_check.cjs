@@ -93,6 +93,30 @@ const tasks=require('./browser_annotation_tasks.cjs');
     assert.equal(await page.locator('.annotation-proposal').count(),0);
     assert.equal((await read()).entries[0].revision,before,'declining writes nothing');
     assert.deepEqual((await answeredNone).postDataJSON(),{accepted:{},declined:{evidence:1}});
+    // Codex review #1263 (P1): extending the statement drops proposals made for the old statement.
+    await page.locator('#annotation-application-fill:enabled').waitFor({timeout:15000});
+    await fill.click();
+    await page.getByText('1 voorstel van Metis.',{exact:false}).waitFor();
+    await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:'Dit geldt voor'}),'Dit geldt voor','core');
+    await row('core').getByText('Dit geldt voor',{exact:true}).waitFor();
+    assert.equal(await page.locator('.annotation-proposal').count(),0,'old proposals are gone after the statement changed');
+    // Codex review #1263 (P2): accepting proposed evidence replaces an earlier 'not applicable'.
+    await page.waitForFunction(()=>!document.querySelector('#annotation-status')?.textContent.includes('nog niet opgeslagen'),undefined,{timeout:15000});
+    await page.waitForFunction(async sid=>(await (await fetch('/annotations/api?document='+sid)).json()).entries[0].ranges.filter(r=>r.role==='core').length===2,sid,{timeout:15000});
+    const cardId=(await read()).entries[0].annotation_id;
+    await page.evaluate(async body=>{await fetch('/browser-test/evidence-not-applicable',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});},{snapshot_id:sid,annotation_id:cardId});
+    await page.goto(base+'/annotations?'+new URLSearchParams({document:sid,annotation:cardId}));
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await row('evidence').getByText('Vastgelegd als niet van toepassing.',{exact:true}).waitFor();
+    await page.locator('#annotation-application-fill:enabled').waitFor({timeout:15000});
+    await fill.click();
+    await proposal('evidence','Dit blijkt uit het onderzoek.').locator('[data-application=accept]').click();
+    await page.waitForFunction(async sid=>{
+      const entry=(await (await fetch('/annotations/api?document='+sid)).json()).entries[0];
+      return entry.ranges.some(r=>r.role==='evidence');
+    },sid,{timeout:15000});
+    assert.equal((await read()).entries[0].evidence_not_applicable,false,'linked evidence replaces not applicable');
     // The manual way stays: the selection menu still offers every row.
     await tasks.selectText(page,page.locator('[data-source-block]').filter({hasText:'Dit blijkt'}),'het onderzoek');
     await page.getByRole('button',{name:'Onderbouwing',exact:true}).waitFor();
