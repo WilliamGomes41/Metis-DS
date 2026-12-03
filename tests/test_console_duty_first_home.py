@@ -177,7 +177,8 @@ def test_authenticated_start_opens_my_work(tmp_path, roles, production_app, prod
     assert re.search(r'data-my-work-count[^>]*>0<', login.text)
     assert "Er zijn geen taken die jouw aandacht vragen." in login.text
     assert login.text.index('data-my-work-actions') < login.text.index('aria-label="Overzichten"')
-    assert 'class="brand metis-brand" href="/" aria-current="page"' in login.text
+    assert _nav_entry(login.text, "/") == ("Mijn werk", "page")
+    assert 'class="brand metis-brand" href="/" aria-current' not in login.text
     assert 'class="my-work-document-card" href="/tree"' in login.text
     assert _h1s(client.get("/tree").text) == ["Documenten"]
 
@@ -243,7 +244,9 @@ def test_tree_documenten_unchanged_v232(tmp_path: Path, *, production_app, produ
     tree_label, tree_current = _nav_entry(tree, "/tree")
     assert tree_label == "Documenten" or tree_label.startswith("Documenten")
     assert tree_current == "page"
-    assert '/' not in _nav_hrefs(tree)
+    assert _nav_hrefs(tree)[0] == "/"
+    assert _nav_entry(tree, "/")[0] == "Mijn werk"
+    assert _nav_entry(tree, "/")[1] != "page"
     assert re.search(r'<a class="brand metis-brand" href="/"', tree)
     for label in FORBIDDEN_LIVE_LABELS:
         assert label not in tree
