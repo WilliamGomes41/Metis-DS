@@ -175,6 +175,8 @@ def test_authenticated_start_opens_my_work(tmp_path, roles, production_app, prod
     assert login.headers["cache-control"] == "no-store"
     assert _h1s(login.text) == ["Mijn werk"]
     assert re.search(r'data-my-work-count[^>]*>0<', login.text)
+    assert "Er zijn geen taken die jouw aandacht vragen." in login.text
+    assert login.text.index('data-my-work-actions') < login.text.index('aria-label="Overzichten"')
     assert 'class="brand metis-brand" href="/" aria-current="page"' in login.text
     assert 'class="my-work-document-card" href="/tree"' in login.text
     assert _h1s(client.get("/tree").text) == ["Documenten"]
