@@ -177,7 +177,7 @@ def test_authenticated_start_opens_my_work(tmp_path, roles, production_app, prod
     assert re.search(r'data-my-work-count[^>]*>0<', login.text)
     assert "Er zijn geen taken die jouw aandacht vragen." in login.text
     assert (
-        login.text.index('<h1 id="my-work-title">')
+        login.text.index('<h1 id="my-work-title"')
         < login.text.index('aria-label="Overzichten"')
         < login.text.index('data-my-work-actions')
     )
@@ -413,7 +413,9 @@ def test_review_store_failure_keeps_the_rest_of_my_work(tmp_path, monkeypatch, p
     monkeypatch.setattr(console, "review_workboard_summaries", unavailable, raising=False)
     home = client.get("/")
     assert home.status_code == 200
-    assert "Een deel van je acties is tijdelijk niet beschikbaar." in home.text
+    assert re.search(r'<h3>Review</h3>.*?Niet geladen.*?Opnieuw proberen', home.text, re.S)
+    assert home.text.count("Niet geladen") == 1
     status = client.get("/mijn-werk/status").json()
     assert status["review"] is None and status["documents"] == 0
-    assert "tijdelijk niet beschikbaar" in status["actions_html"]
+    assert status["actions_html"].count("Niet geladen") == 1
+    assert 'data-my-work-retry="review"' in status["actions_html"]

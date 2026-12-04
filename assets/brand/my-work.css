@@ -17,12 +17,36 @@ html:not([data-theme="glass"]) .canvas:has(.my-work) > .console-navigation > .to
   margin-inline: auto;
 }
 
-.my-work h1 {
-  margin: 0 0 var(--space-4);
+.my-work-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-block-end: var(--space-4);
+}
+
+.my-work-heading h1 {
+  margin: 0;
   color: var(--brand-ink);
   font-size: 2rem;
   letter-spacing: -.025em;
 }
+
+.my-work-freshness:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  color: var(--muted);
+}
+
+.my-work [data-my-work-retry] button {
+  min-height: 44px;
+  text-align: center;
+  transition: none;
+}
+
+.my-work [data-my-work-retry] button:active { transform: none; }
 
 .my-work-tasks {
   --my-work-inset: clamp(.85rem, 2vw, 1.5rem);
@@ -45,7 +69,7 @@ html:not([data-theme="glass"]) .canvas:has(.my-work) > .console-navigation > .to
   display: none;
 }
 
-.my-work-attention h2 {
+.my-work-tasks h2 {
   margin: 0;
   padding: .8rem var(--my-work-inset);
   border-radius: 13px 13px 0 0;
@@ -86,6 +110,8 @@ html:not([data-theme="glass"]) .canvas:has(.my-work) > .console-navigation > .to
 .my-work-action + .my-work-action {
   border-top: 1px solid var(--line);
 }
+
+.my-work-action [data-my-work-retry] { justify-self: end; }
 
 [data-my-work-collapsed] [data-my-work-overflow] {
   display: none;

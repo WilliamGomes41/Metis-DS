@@ -267,9 +267,83 @@ async function checkMyWorkAttention(page, base, directory) {
     await page.reload();
     assert.deepEqual(await visibleTitles(), collapsedTitles);
     assert.equal(await disclosure.count(), 0);
+
+    await checkMyWorkRecovery(page, base, directory, setStage);
   } finally {
     await setStage(null);
   }
+}
+
+async function checkMyWorkRecovery(page, base, directory, setStage) {
+  const attention = page.getByRole('region', {name:'Vraagt jouw aandacht'});
+  const empty = attention.getByText('Er zijn geen taken die jouw aandacht vragen.', {exact:true});
+  const counters = page.getByRole('navigation', {name:'Overzichten'}).getByRole('status');
+  const tasks = attention.getByRole('listitem').locator('strong');
+  const freshness = page.locator('[data-my-work-freshness]');
+  const statusUrl = base + '/mijn-werk/status';
+
+  await page.setViewportSize({width:1440,height:900});
+  await setStage('empty');
+  await page.reload();
+  await empty.waitFor();
+  assert.equal(await attention.getByRole('heading', {level:3}).count(), 0);
+  assert.equal(await attention.getByRole('button').count(), 0);
+  await page.screenshot({path:directory + '/mijn-werk-leeg.png'});
+
+  await page.setViewportSize({width:390,height:900});
+  await setStage('partial');
+  await page.reload();
+  const retryWorkplace = attention.getByRole('button', {name:'Opnieuw proberen'});
+  assert.deepEqual(await attention.getByRole('heading', {level:3}).allTextContents(), ['Vorming (3)', 'Review']);
+  assert.equal(await attention.getByText('Niet geladen', {exact:true}).count(), 1);
+  assert.equal(await retryWorkplace.count(), 1);
+  assert.ok(await retryWorkplace.evaluate(button => {
+    const row = button.closest('.my-work-action').getBoundingClientRect();
+    return Math.abs(row.right - button.getBoundingClientRect().right) < 1;
+  }));
+  assert.equal(await empty.isVisible(), false);
+  assert.equal(await freshness.isVisible(), false);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({path:directory + '/mijn-werk-deels-geladen.png', fullPage:true});
+
+  await setStage('initial');
+  await retryWorkplace.click();
+  await attention.getByRole('heading', {name:'Review (2)', exact:true}).waitFor();
+  assert.equal(await retryWorkplace.count(), 0);
+  await page.setViewportSize({width:1440,height:900});
+  await attention.getByRole('button', {name:'Zie meer (nog 4)'}).click();
+  const previous = {counters:await counters.allTextContents(), tasks:await tasks.allTextContents()};
+
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route(statusUrl, async route => {
+    await pending;
+    await route.fulfill({status:503, json:{documents:null, review:0, review_visible:true, published:0, actions_html:''}});
+  }, {times:1});
+  const requested = page.waitForRequest(statusUrl);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true})));
+  try {
+    await requested;
+    assert.deepEqual(await counters.allTextContents(), previous.counters);
+    assert.deepEqual(await tasks.allTextContents(), previous.tasks);
+    assert.equal(await empty.isVisible(), false);
+    assert.equal(await freshness.isVisible(), false);
+  } finally {
+    release();
+  }
+  await freshness.waitFor();
+  assert.match(await freshness.getByRole('status').textContent(), /Niet bijgewerkt sinds/);
+  assert.ok(Number.isFinite(Date.parse(await freshness.locator('time').getAttribute('datetime'))));
+  assert.deepEqual(await counters.allTextContents(), previous.counters);
+  assert.deepEqual(await tasks.allTextContents(), previous.tasks);
+  assert.equal(await attention.getByRole('button', {name:'Toon minder'}).count(), 1);
+  await page.screenshot({path:directory + '/mijn-werk-laatste-stand.png', fullPage:true});
+
+  await setStage('empty');
+  await freshness.getByRole('button', {name:'Opnieuw proberen'}).click();
+  await empty.waitFor();
+  assert.equal(await freshness.isVisible(), false);
+  assert.equal(await tasks.count(), 0);
 }
 
 (async()=>{

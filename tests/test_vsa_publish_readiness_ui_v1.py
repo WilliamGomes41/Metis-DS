@@ -480,7 +480,7 @@ def test_dashboard_publication_follows_active_releases_and_current_readiness(
     with monkeypatch.context() as patch:
         patch.setattr(console, "_canonical_list_release_rows", refuse_read)
         assert task(successor) not in get(publisher)["actions_html"]
-        assert "tijdelijk niet beschikbaar" in get(publisher)["actions_html"]
+        assert 'data-my-work-retry="publication"' in get(publisher)["actions_html"]
 
     assert publish(successor).status_code == 303
     v2 = store.release_for_snapshot(successor)
