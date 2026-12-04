@@ -92,9 +92,13 @@ def test_same_workspace_check_build_review_and_publication(
         def unexpected_second_read(*args, **kwargs):
             pytest.fail('Documentcontrole read the source again after capturing the seal input')
         guard.setattr(annotation, '_read_set', unexpected_second_read)
-        panel = client.get('/annotations', params={'document': sid, 'overview': 'true'})
+        block = next(row['block_id'] for row in baseline['blocks'] if row['text'] == 'Diagnostiek')
+        panel = client.get('/annotations', params={'document': sid, 'overview': 'true',
+                                                   'block': block, 'start': 0, 'end': 5})
         assert panel.status_code == 200
     assert 'Terug naar annoteren' in panel.text and 'Overige begeleidende tekst' in panel.text
+    assert (f'data-resume-annotations href="/annotations?document={sid}&amp;view=source'
+            f'&amp;block={block}&amp;start=0&amp;end=5#{block}"') in panel.text
     prior_round = overview()['document_round']
     editor = client.get('/annotations', params={'document': sid, 'view': 'source'})
     assert 'data-route="annotate"' in editor.text and 'data-open-document-check' in editor.text

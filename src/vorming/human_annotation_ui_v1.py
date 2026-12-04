@@ -480,7 +480,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         return ('<form method="post" action="/annotations/round" data-annotation-round>'
                 + hidden + '<button type="submit" class="btn-primary">Ik ben klaar met dit document</button></form>')
 
-    def document_check_panel(state, document, annotation=None, *, published=None):
+    def document_check_panel(state, document, annotation=None, *, published=None, source_position=None):
         if console.snapshot_is_published(document) if published is None else published:
             return ''
         if (state.get('document_round') or {}).get('phase') != 'checking':
@@ -496,7 +496,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         findings = state['inspection']['findings']
         body = '<section class="annotation-document-check" aria-labelledby="annotation-document-check-title">'
         body += '<h2 id="annotation-document-check-title" tabindex="-1">Documentcontrole</h2>'
-        resume = '/annotations?' + urlencode({'document': document, 'view': 'source'})
+        resume = annotation_passage_url(document, source_position)
         body += f'<a class="btn-secondary" data-resume-annotations href="{esc(resume)}">Terug naar annoteren</a>'
         active = state['current_build']
         if active and active['state'] == 'running':
@@ -687,7 +687,13 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
         # #1060 slice 5: the card offers the kinds of statement; Metis proposes one, the worker may correct it.
         state['kinds'] = [{'value':key,'label':label} for key,label in TYPES.items() if key in CLOSED_OBJECT_TYPES]
-        panel = document_check_panel(state, document, request.query_params.get('annotation'), published=published)
+        query = request.query_params
+        block = query.get('block')
+        source_position = None
+        if block and any(row['block_id'] == block for row in state['blocks']):
+            source_position = {'block_id': block}
+            source_position.update({key: query[key] for key in ('start', 'end') if key in query})
+        panel = document_check_panel(state, document, requested, published=published, source_position=source_position)
         for key in ('inspection', 'materialization_context'):
             state.pop(key, None)
         # Visible source text already travels in accessible HTML. The active card can also
