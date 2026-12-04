@@ -88,7 +88,11 @@ const assert = require('node:assert/strict');
     await page.waitForFunction(() => !document.querySelector('[data-confirmed-document-build]'));
     await page.evaluate(() => window.scrollTo({top:0, behavior:'instant'}));
     await page.screenshot({path: output + '/document-check-open.png', fullPage: true});
+    // The server-rendered link must keep the source position while editor setup is waiting.
+    const {promise: validatingCard, resolve: pauseCardBasis} = Promise.withResolvers();
+    await page.route(url => url.pathname === '/annotations/card-basis', pauseCardBasis, {times: 1});
     await page.reload();
+    const cardBasisRequest = await validatingCard;
     await toc.locator('[data-section-status="open"]').first().waitFor();
     const back=page.getByRole('link',{name:'Terug naar annoteren',exact:true});
     const section=(await toc.getByRole('link',{name:'Diagnostiek',exact:true}).getAttribute('href')).split('#').pop();
@@ -97,9 +101,14 @@ const assert = require('node:assert/strict');
       if(req.method()==='POST' && ['/annotations/api','/annotations/round','/annotations/finalize',
         '/annotations/coverage'].includes(new URL(req.url()).pathname)) navWrites.push(req.url());
     });
-    await back.click();
+    try {
+      await back.click();
+    } finally {
+      await cardBasisRequest.abort().catch(() => {});
+    }
     await page.waitForURL(url=>!url.searchParams.has('overview') && !url.searchParams.has('annotation'));
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('block'), section);
     assert.equal(await page.locator('.ko-route [aria-current=step]').textContent(),'Annoteren');
     assert.equal(await page.evaluate(()=>document.activeElement?.id),section);
     await page.goBack();
