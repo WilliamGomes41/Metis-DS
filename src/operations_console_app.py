@@ -862,22 +862,36 @@ def _home_metric(label, href, key, value, *, hidden=False):
 
 
 def _home_actions(formation, review, publication, *, incomplete):
-    rows = []
+    groups = []
+    hidden_count = 0
     for workplace, actions in (("Vorming", formation), ("Review", review), ("Publicatie", publication)):
-        for action in actions:
+        if not actions:
+            continue
+        rows = []
+        for index, action in enumerate(actions):
+            overflow = ' data-my-work-overflow' if index else ''
             rows.append(
-                '<li class="my-work-action">'
-                f'<span class="my-work-workplace">{workplace}</span>'
-                f'<span>{_esc(action["title"])} <span class="muted">· {_esc(action["version"])}</span></span>'
-                f'<a href="{_esc(action["href"])}">{_esc(action["label"])}'
+                f'<li class="my-work-action"{overflow}>'
+                f'<span><strong>{_esc(action["title"])}</strong> <span class="muted">·&nbsp;{_esc(action["version"])}</span></span>'
+                f'<a class="btn-primary" href="{_esc(action["href"])}">{_esc(action["label"])}'
                 f'<span class="sr-only"> — {_esc(action["title"])}</span></a></li>'
             )
-    if not rows and not incomplete:
+        groups.append(
+            f'<div class="my-work-workplace"><h3>{workplace} <span class="muted">({len(rows)})</span></h3>'
+            f'<ul class="my-work-action-list" role="list">{"".join(rows)}</ul></div>'
+        )
+        hidden_count += len(rows) - 1
+    if not groups and not incomplete:
         return ""
     notice = '<p class="muted">Een deel van je acties is tijdelijk niet beschikbaar.</p>' if incomplete else ""
-    tasks = '<ul class="my-work-action-list">' + "".join(rows) + '</ul>' if rows else ""
+    tasks = '<div id="my-work-groups">' + "".join(groups) + '</div>' if groups else ""
+    toggle = (
+        '<button class="my-work-toggle" type="button" aria-controls="my-work-groups" aria-expanded="false" '
+        f'data-my-work-toggle="{hidden_count}" hidden>Zie meer (nog {hidden_count})</button>'
+        if hidden_count else ""
+    )
     return '<section class="my-work-attention" aria-labelledby="my-work-attention">' + (
-        '<h2 id="my-work-attention">Vraagt jouw aandacht</h2>' + notice + tasks + '</section>'
+        '<h2 id="my-work-attention">Vraagt jouw aandacht</h2>' + notice + tasks + toggle + '</section>'
     )
 
 
@@ -893,17 +907,40 @@ _MY_WORK_REFRESH = """
   const signedOut = panel.querySelector('[data-my-work-signed-out]');
   let inFlight = false;
   let expired = false;
+  let expanded = false;
+  let renderedActions = actions.innerHTML;
+
+  const renderDisclosure = () => {
+    actions.toggleAttribute('data-my-work-collapsed', !expanded);
+    const toggle = actions.querySelector('[data-my-work-toggle]');
+    if (!toggle) return;
+    toggle.hidden = false;
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.textContent = expanded ? 'Toon minder' : `Zie meer (nog ${toggle.dataset.myWorkToggle})`;
+  };
+  actions.addEventListener('click', event => {
+    if (!event.target.closest('[data-my-work-toggle]')) return;
+    expanded = !expanded;
+    renderDisclosure();
+  });
+  renderDisclosure();
 
   const show = (node, value) => {
     if (node.textContent !== value) node.textContent = value;
   };
   const display = (value) => Number.isSafeInteger(value) ? String(value) : 'Tijdelijk niet beschikbaar';
   const updateActions = (html) => {
-    if (actions.innerHTML === html) return;
-    const link = actions.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+    if (renderedActions === html) return;
+    const focused = actions.contains(document.activeElement) ? document.activeElement : null;
+    const href = focused?.getAttribute('href');
+    renderedActions = html;
     actions.innerHTML = html;
-    if (link) {
-      const replacement = Array.from(actions.querySelectorAll('a')).find(node => node.getAttribute('href') === link);
+    renderDisclosure();
+    if (focused) {
+      const replacement = href
+        ? Array.from(actions.querySelectorAll('a')).find(node =>
+            node.getAttribute('href') === href && (expanded || !node.closest('[data-my-work-overflow]')))
+        : actions.querySelector('[data-my-work-toggle]');
       (replacement || panel.querySelector('[data-my-work-metric="documents"]')).focus();
     }
   };
@@ -3528,24 +3565,20 @@ def create_console_app(
         body = _page(
             _nav(account, "home") + f"""
             <section class="room my-work" aria-labelledby="my-work-title">
-              <div class="my-work-board">
-                <header class="my-work-intro">
-                  <h1 id="my-work-title">Mijn werk</h1>
-                </header>
-                <div class="my-work-tasks">
-                  <div data-my-work-actions>{dashboard["actions_html"]}</div>
-                  <p class="my-work-empty">Er zijn geen taken die jouw aandacht vragen.</p>
-                  <p data-my-work-signed-out hidden>Je sessie is verlopen.
-                    <a href="/login">Meld opnieuw aan</a>.
-                  </p>
-                </div>
-              </div>
+              <h1 id="my-work-title">Mijn werk</h1>
               <nav class="my-work-metrics" aria-label="Overzichten">
                 {_home_metric("Documenten", "/tree", "documents", dashboard["documents"])}
                 {_home_metric("Kennisobjecten in review", "/review", "review", dashboard["review"],
                               hidden=not dashboard["review_visible"])}
                 {_home_metric("Gepubliceerde kennisobjecten", "/publicaties", "published", dashboard["published"])}
               </nav>
+              <div class="my-work-tasks">
+                <div data-my-work-actions>{dashboard["actions_html"]}</div>
+                <p class="my-work-empty">Er zijn geen taken die jouw aandacht vragen.</p>
+                <p data-my-work-signed-out hidden>Je sessie is verlopen.
+                  <a href="/login">Meld opnieuw aan</a>.
+                </p>
+              </div>
             </section>
             """ + _MY_WORK_REFRESH,
             title="Mijn werk — V&amp;VN Data Services",

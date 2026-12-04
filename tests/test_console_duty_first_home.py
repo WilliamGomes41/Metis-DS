@@ -176,7 +176,11 @@ def test_authenticated_start_opens_my_work(tmp_path, roles, production_app, prod
     assert _h1s(login.text) == ["Mijn werk"]
     assert re.search(r'data-my-work-count[^>]*>0<', login.text)
     assert "Er zijn geen taken die jouw aandacht vragen." in login.text
-    assert login.text.index('data-my-work-actions') < login.text.index('aria-label="Overzichten"')
+    assert (
+        login.text.index('<h1 id="my-work-title">')
+        < login.text.index('aria-label="Overzichten"')
+        < login.text.index('data-my-work-actions')
+    )
     assert _nav_entry(login.text, "/") == ("Mijn werk", "page")
     assert 'class="brand metis-brand" href="/" aria-current' not in login.text
     assert 'class="my-work-document-card" href="/tree"' in login.text

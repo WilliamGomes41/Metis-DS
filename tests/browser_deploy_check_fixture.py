@@ -8,6 +8,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from psycopg import sql
 from psycopg.rows import tuple_row
 
+from src.publication import publish_readiness_ui_v1
+from src.review import review_workboard_v1
+from src.vorming import source_selection_v1
 from tests.browser_postgres_support import browser_application
 from tests.test_availability_repair import bind, provider
 
@@ -24,6 +27,58 @@ console.ingest(actor_id=author, filename='fixture.html', content_type='text/html
                title='Single passage', version='1', date='2026-10-23', live_url='',
                class_='richtlijn', family='fixture', named_reviewers=[reviewer])
 faults = {}
+my_work_stage = None
+
+
+def fixture_actions(workplace):
+    rows = {
+        'formation': [
+            ('Werkinstructie valpreventie', '2.1', '/annotations?document=formation-first', 'Annoteren'),
+            ('Handleiding overdracht', '1.0', '/source-selection?document=formation-second',
+             'Bronvoorbereiding opnieuw proberen'),
+            ('Stappenplan dagelijkse zorg', '3.2', '/annotations?document=formation-third', 'Vorming hervatten'),
+        ],
+        'review': [
+            ('Richtlijn samenwerking', '2.0', '/review?document=review-first', 'Naar beoordeling'),
+            ('Zorgplan evalueren', '1.1', '/review?document=review-second', 'Naar beoordeling'),
+        ],
+        'publication': [
+            ('Protocol veilig werken', '4.0', '/publish?document=publication-first', 'Publicatie afronden'),
+            ('Werkwijze verslaglegging', '1.4', '/publish?document=publication-second', 'Publicatie afronden'),
+        ],
+    }[workplace]
+    if my_work_stage == 'single':
+        rows = rows[:1]
+    if my_work_stage == 'refreshed' and workplace == 'formation':
+        rows.append(('Nieuwe bron na verversing', '1.0', '/annotations?document=formation-new', 'Annoteren'))
+    return [dict(title=title, version=version, href=href, label=label) for title, version, href, label in rows]
+
+
+def fixture_dashboard(original, workplace):
+    def dashboard(state, account, *args):
+        if my_work_stage is None or account['account_id'] != author:
+            return original(state, account, *args)
+        tasks = fixture_actions(workplace)
+        if workplace == 'review':
+            return len(tasks), tasks
+        if workplace == 'publication':
+            return tasks, False
+        return tasks
+    return dashboard
+
+
+source_selection_v1.dashboard_formation_actions = fixture_dashboard(
+    source_selection_v1.dashboard_formation_actions, 'formation')
+review_workboard_v1.dashboard_review = fixture_dashboard(review_workboard_v1.dashboard_review, 'review')
+publish_readiness_ui_v1.dashboard_publication_actions = fixture_dashboard(
+    publish_readiness_ui_v1.dashboard_publication_actions, 'publication')
+
+
+@app.post('/browser-my-work-stage')
+async def set_my_work_stage(request: Request):
+    global my_work_stage
+    my_work_stage = (await request.json())['stage']
+    return JSONResponse({'stage': my_work_stage})
 
 
 @app.middleware('http')
