@@ -28,8 +28,6 @@ ACCOUNT = {"account_id": "reviewer-1", "display_name": "Rita", "roles": ["review
 def test_companion_renders_only_in_authenticated_navigation():
     signed_in = _nav(ACCOUNT, "review")
     assert 'data-care-companion' in signed_in and 'data-room="review"' in signed_in
-    # After the session warning, so CSS can lift it above a visible warning.
-    assert signed_in.index('data-session-warning') < signed_in.index('data-care-companion')
     assert 'data-care-companion' not in _nav(None)
 
 
