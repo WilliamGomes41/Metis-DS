@@ -99,15 +99,25 @@ const assert = require('node:assert/strict');
     await pane.getByRole('heading', {name: 'Samenvatting', exact: true}).waitFor();
     assert.equal(await toc.evaluate(element => element.open), false);
 
+    const windowReads = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.pathname === '/annotations/source-window')
+        windowReads.push(url.searchParams.has('before') ? 'before' : 'after');
+    });
     for (const anchor of [manifest.early_anchor, manifest.blocks.at(-1)]) {
       await page.goto(base + '/annotations?document=' + manifest.snapshot + '&block=' + anchor);
       const original = await blocks.evaluateAll(nodes => nodes.map(node => node.dataset.sourceBlock));
       const start = manifest.blocks.indexOf(original[0]);
       assert.ok(start > 0);
       const previousWindow = page.waitForResponse(response => new URL(response.url()).pathname === '/annotations/source-window');
+      windowReads.length = 0;
       await pane.getByRole('button', {name: 'Vorige tekst laden'}).click();
       assert.equal((await previousWindow).status(), 200);
       await page.waitForFunction(() => !document.getElementById('annotation-source-before').disabled);
+      // Let the scroll that keeps the reading position fire before checking what was loaded.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      assert.deepEqual(windowReads, ['before'], 'loading earlier text does not also load later text');
       const combined = await blocks.evaluateAll(nodes => nodes.map(node => node.dataset.sourceBlock));
       assert.deepEqual(combined, manifest.blocks.slice(Math.max(0, start - 24), start + original.length));
     }
