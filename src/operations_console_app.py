@@ -861,11 +861,14 @@ def _home_metric(label, href, key, value, *, hidden=False):
     """
 
 
-def _home_actions(formation, review, publication, *, incomplete):
+def _home_actions(formation, review, publication, *, unavailable):
     groups = []
     hidden_count = 0
-    for workplace, actions in (("Vorming", formation), ("Review", review), ("Publicatie", publication)):
-        if not actions:
+    for key, workplace, actions in (
+        ("formation", "Vorming", formation), ("review", "Review", review), ("publication", "Publicatie", publication)
+    ):
+        failed = key in unavailable
+        if not actions and not failed:
             continue
         rows = []
         for index, action in enumerate(actions):
@@ -876,23 +879,24 @@ def _home_actions(formation, review, publication, *, incomplete):
                 f'<a class="btn-primary" href="{_esc(action["href"])}">{_esc(action["label"])}'
                 f'<span class="sr-only"> — {_esc(action["title"])}</span></a></li>'
             )
-        groups.append(
-            f'<div class="my-work-workplace"><h3>{workplace} <span class="muted">({len(rows)})</span></h3>'
-            f'<ul class="my-work-action-list" role="list">{"".join(rows)}</ul></div>'
+        count = "" if failed else f' <span class="muted">({len(rows)})</span>'
+        notice = (
+            '<div class="my-work-action"><span class="muted">Niet geladen</span>'
+            f'<form action="/" method="get" data-my-work-retry="{key}">'
+            '<button class="btn-secondary" type="submit">Opnieuw proberen</button></form></div>'
+            if failed else ""
         )
-        hidden_count += len(rows) - 1
-    if not groups and not incomplete:
+        tasks = f'<ul class="my-work-action-list" role="list">{"".join(rows)}</ul>' if rows else ""
+        groups.append(f'<div class="my-work-workplace"><h3>{workplace}{count}</h3>{notice}{tasks}</div>')
+        hidden_count += max(0, len(rows) - 1)
+    if not groups:
         return ""
-    notice = '<p class="muted">Een deel van je acties is tijdelijk niet beschikbaar.</p>' if incomplete else ""
-    tasks = '<div id="my-work-groups">' + "".join(groups) + '</div>' if groups else ""
     toggle = (
         '<button class="my-work-toggle" type="button" aria-controls="my-work-groups" aria-expanded="false" '
         f'data-my-work-toggle="{hidden_count}" hidden>Zie meer (nog {hidden_count})</button>'
         if hidden_count else ""
     )
-    return '<section class="my-work-attention" aria-labelledby="my-work-attention">' + (
-        '<h2 id="my-work-attention">Vraagt jouw aandacht</h2>' + notice + tasks + toggle + '</section>'
-    )
+    return '<div id="my-work-groups">' + "".join(groups) + '</div>' + toggle
 
 
 _MY_WORK_REFRESH = """
@@ -905,6 +909,11 @@ _MY_WORK_REFRESH = """
   const reviewCount = review.querySelector('[data-my-work-count]');
   const actions = panel.querySelector('[data-my-work-actions]');
   const signedOut = panel.querySelector('[data-my-work-signed-out]');
+  const freshness = panel.querySelector('[data-my-work-freshness]');
+  const updatedTime = freshness.querySelector('time');
+  const timeFormat = new Intl.DateTimeFormat('nl-NL', {dateStyle: 'short', timeStyle: 'short'});
+  const heading = panel.querySelector('#my-work-title');
+  let lastUpdated = new Date();
   let inFlight = false;
   let expired = false;
   let expanded = false;
@@ -928,20 +937,28 @@ _MY_WORK_REFRESH = """
   const show = (node, value) => {
     if (node.textContent !== value) node.textContent = value;
   };
-  const display = (value) => Number.isSafeInteger(value) ? String(value) : 'Tijdelijk niet beschikbaar';
+  const showCount = (node, value) => {
+    if (Number.isSafeInteger(value)) show(node, String(value));
+  };
   const updateActions = (html) => {
     if (renderedActions === html) return;
     const focused = actions.contains(document.activeElement) ? document.activeElement : null;
     const href = focused?.getAttribute('href');
+    const retry = focused?.closest('[data-my-work-retry]')?.dataset.myWorkRetry;
     renderedActions = html;
     actions.innerHTML = html;
     renderDisclosure();
     if (focused) {
-      const replacement = href
-        ? Array.from(actions.querySelectorAll('a')).find(node =>
-            node.getAttribute('href') === href && (expanded || !node.closest('[data-my-work-overflow]')))
-        : actions.querySelector('[data-my-work-toggle]');
-      (replacement || panel.querySelector('[data-my-work-metric="documents"]')).focus();
+      let replacement;
+      if (href) {
+        replacement = Array.from(actions.querySelectorAll('a')).find(node =>
+          node.getAttribute('href') === href && (expanded || !node.closest('[data-my-work-overflow]')));
+      } else if (retry) {
+        replacement = actions.querySelector(`[data-my-work-retry="${CSS.escape(retry)}"] button`);
+      } else {
+        replacement = actions.querySelector('[data-my-work-toggle]');
+      }
+      (replacement || heading).focus();
     }
   };
   const clear = () => {
@@ -950,11 +967,15 @@ _MY_WORK_REFRESH = """
     show(reviewCount, '');
     updateActions('');
   };
-  const unavailable = () => {
-    show(documents, display(null));
-    show(published, display(null));
-    show(reviewCount, display(null));
-    updateActions('<p class="muted">Je acties zijn tijdelijk niet beschikbaar.</p>');
+  const markStale = () => {
+    if (!freshness.hidden) return;
+    updatedTime.dateTime = lastUpdated.toISOString();
+    updatedTime.textContent = timeFormat.format(lastUpdated);
+    freshness.hidden = false;
+  };
+  const hideFreshness = () => {
+    if (freshness.contains(document.activeElement)) heading.focus();
+    freshness.hidden = true;
   };
 
   const refresh = async () => {
@@ -971,36 +992,44 @@ _MY_WORK_REFRESH = """
         clear();
         review.hidden = true;
         signedOut.hidden = false;
+        hideFreshness();
         return;
       }
-      if (!response.ok && response.status !== 503) {
-        unavailable();
+      if (!response.ok) {
+        markStale();
         return;
       }
       const payload = await response.json();
-      if (typeof payload.actions_html !== 'string') {
-        unavailable();
+      if (typeof payload.actions_html !== 'string' || typeof payload.review_visible !== 'boolean'
+          || ![payload.documents, payload.published, payload.review].every(value =>
+            value === null || Number.isSafeInteger(value))) {
+        markStale();
         return;
       }
-      show(documents, display(payload.documents));
-      show(published, display(payload.published));
-      show(reviewCount, display(payload.review));
+      showCount(documents, payload.documents);
+      showCount(published, payload.published);
+      if (payload.review_visible) showCount(reviewCount, payload.review);
+      else show(reviewCount, '');
       review.hidden = !payload.review_visible;
       updateActions(payload.actions_html);
+      lastUpdated = new Date();
+      hideFreshness();
     } catch (_) {
-      unavailable();
+      markStale();
     } finally {
       inFlight = false;
     }
   };
 
+  panel.addEventListener('submit', event => {
+    if (!event.target.matches('[data-my-work-retry]')) return;
+    event.preventDefault();
+    refresh();
+  });
   window.setInterval(refresh, 15000);
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('pageshow', (event) => {
-    if (event.persisted) {
-      clear();
-      refresh();
-    }
+    if (event.persisted) refresh();
   });
 })();
 </script>
@@ -3503,23 +3532,23 @@ def create_console_app(
         formation_actions = []
         publication_actions = []
         published_count = None
-        incomplete = False
+        unavailable_workplaces = set()
         # A failing read (also a PostgreSQL store failure) only marks that part
         # unknown; the rest of Mijn werk stays visible.
         from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
         if review_visible:
             try:
                 review_count, review_actions = dashboard_review(state, account)
-                incomplete = review_count is None
             except (ConsoleError, WorkflowDocumentStoreError) as exc:
                 note_handled_error(getattr(exc, "code", None) or str(exc))
-                incomplete = True
+            if review_count is None:
+                unavailable_workplaces.add("review")
         if roles & {"researcher", "reviewer"}:
             try:
                 formation_actions = dashboard_formation_actions(state, account)
             except (ConsoleError, WorkflowDocumentStoreError) as exc:
                 note_handled_error(getattr(exc, "code", None) or str(exc))
-                incomplete = True
+                unavailable_workplaces.add("formation")
         try:
             documents = state.list_document_cards()
         except ConsoleError as exc:
@@ -3533,20 +3562,23 @@ def create_console_app(
             note_handled_error(str(exc))
         if "publisher" in roles:
             if documents is None:
-                incomplete = True
+                unavailable_workplaces.add("publication")
             else:
                 try:
                     publication_actions, unavailable = dashboard_publication_actions(state, account, documents)
-                    incomplete = incomplete or unavailable
+                    if unavailable:
+                        unavailable_workplaces.add("publication")
                 except (ConsoleError, WorkflowDocumentStoreError) as exc:
                     note_handled_error(getattr(exc, "code", None) or str(exc))
-                    incomplete = True
+                    unavailable_workplaces.add("publication")
         return {
             "documents": None if documents is None else len({row["logical_document_id"] for row in documents}),
             "review": review_count,
             "review_visible": review_visible,
             "published": published_count,
-            "actions_html": _home_actions(formation_actions, review_actions, publication_actions, incomplete=incomplete),
+            "actions_html": _home_actions(
+                formation_actions, review_actions, publication_actions, unavailable=unavailable_workplaces
+            ),
         }
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -3565,20 +3597,29 @@ def create_console_app(
         body = _page(
             _nav(account, "home") + f"""
             <section class="room my-work" aria-labelledby="my-work-title">
-              <h1 id="my-work-title">Mijn werk</h1>
+              <div class="my-work-heading">
+                <h1 id="my-work-title" tabindex="-1">Mijn werk</h1>
+                <div class="my-work-freshness" data-my-work-freshness hidden>
+                  <span role="status">Niet bijgewerkt sinds <time></time></span>
+                  <form action="/" method="get" data-my-work-retry="dashboard">
+                    <button class="btn-secondary" type="submit">Opnieuw proberen</button>
+                  </form>
+                </div>
+              </div>
               <nav class="my-work-metrics" aria-label="Overzichten">
                 {_home_metric("Documenten", "/tree", "documents", dashboard["documents"])}
                 {_home_metric("Kennisobjecten in review", "/review", "review", dashboard["review"],
                               hidden=not dashboard["review_visible"])}
                 {_home_metric("Gepubliceerde kennisobjecten", "/publicaties", "published", dashboard["published"])}
               </nav>
-              <div class="my-work-tasks">
+              <section class="my-work-tasks" aria-labelledby="my-work-attention">
+                <h2 id="my-work-attention">Vraagt jouw aandacht</h2>
                 <div data-my-work-actions>{dashboard["actions_html"]}</div>
                 <p class="my-work-empty">Er zijn geen taken die jouw aandacht vragen.</p>
                 <p data-my-work-signed-out hidden>Je sessie is verlopen.
                   <a href="/login">Meld opnieuw aan</a>.
                 </p>
-              </div>
+              </section>
             </section>
             """ + _MY_WORK_REFRESH,
             title="Mijn werk — V&amp;VN Data Services",

@@ -49,6 +49,8 @@ def fixture_actions(workplace):
     }[workplace]
     if my_work_stage == 'single':
         rows = rows[:1]
+    if my_work_stage == 'empty' or (my_work_stage == 'partial' and workplace == 'publication'):
+        rows = []
     if my_work_stage == 'refreshed' and workplace == 'formation':
         rows.append(('Nieuwe bron na verversing', '1.0', '/annotations?document=formation-new', 'Annoteren'))
     return [dict(title=title, version=version, href=href, label=label) for title, version, href, label in rows]
@@ -60,6 +62,8 @@ def fixture_dashboard(original, workplace):
             return original(state, account, *args)
         tasks = fixture_actions(workplace)
         if workplace == 'review':
+            if my_work_stage == 'partial':
+                return None, []
             return len(tasks), tasks
         if workplace == 'publication':
             return tasks, False
