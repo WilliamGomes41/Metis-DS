@@ -1203,7 +1203,8 @@ import {bindRange} from '/annotations/binding.mjs';
     const distance=touchStart-event.touches?.[0]?.clientY;
     if(Math.abs(distance)>20) {browse(distance>0?'after':'before');touchStart=undefined;}
   },{passive:true});
-  sourcePane.addEventListener('pointerdown',()=>{reading=true;},{passive:true});
+  // Pressing a load button is not a reading scroll; its own scroll adjustment must not fetch more.
+  sourcePane.addEventListener('pointerdown',event=>{if(!event.target.closest('button')) reading=true;},{passive:true});
   sourcePane.addEventListener('keydown',event=>{
     if(event.key!=='PageUp' && event.key!=='PageDown' || event.target.matches('input,select,textarea')) return;
     event.preventDefault();

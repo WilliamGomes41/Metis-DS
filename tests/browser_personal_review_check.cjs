@@ -133,7 +133,7 @@ const {writeFile} = require('node:fs/promises');
       const main = page.getByRole('main');
       assert.equal(await main.count(), 1);
       assert.ok(await main.evaluate(node => node === document.activeElement));
-      const menu = page.getByRole('button', {name:'Menu Review'});
+      const menu = page.getByRole('button', {name:'Menu', exact:true});
       await menu.click();
       assert.equal(await menu.getAttribute('aria-expanded'), 'true');
       assert.equal(await page.locator('header').getByRole('link', {name:'Instellingen', exact:true}).isVisible(), true);

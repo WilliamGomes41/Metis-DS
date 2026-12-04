@@ -377,7 +377,7 @@ def test_installed_layout_receipt_opens_annotation_for_uploaded_source(tmp_path,
         assert 'Bron openen voor annotatie' in selected.text
         nav=re.search(r'<nav class="rooms">(.*?)</nav>',selected.text,re.S).group(1)
         labels=re.findall(r'<a[^>]*>(.*?)</a>',nav)
-        assert labels[:5]==['Inleveren','Vorming','Review','Publicatie','Documenten']
+        assert labels[:6]==['Mijn werk','Inleveren','Vorming','Review','Publicatie','Documenten']
 
 
 def test_estimates_require_comparable_complete_observations_and_config(tmp_path):

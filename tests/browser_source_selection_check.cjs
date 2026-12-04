@@ -13,7 +13,7 @@ const fs = require('fs');
   await page.locator('[name=password]').fill('fixture-only');
   await Promise.all([page.waitForURL(base+'/'), page.locator('button[type=submit]').click()]);
   await page.goto(base+'/source-selection');
-  const expected = ['Inleveren','Vorming','Review','Publicatie','Documenten'];
+  const expected = ['Mijn werk','Inleveren','Vorming','Review','Publicatie','Documenten'];
   const titles = await page.locator('nav.rooms a').allTextContents();
   if (JSON.stringify(titles.slice(0,expected.length))!==JSON.stringify(expected)) throw Error('workflow order '+JSON.stringify(titles));
   await page.screenshot({path:output+'/vorming.png',fullPage:true});

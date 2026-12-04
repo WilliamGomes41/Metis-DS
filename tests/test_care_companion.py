@@ -148,7 +148,9 @@ def test_deploy_check_opens_the_navigation_rooms_in_a_frame_that_cannot_submit()
     listed = re.search(r"const DEPLOY_PAGES = \[(.*?)\]\.map", source, re.S).group(1)
     paths = re.findall(r"'(/[^']*)'\]", listed)
     rooms = re.findall(r'<a href="(/[^"]*)"', re.search(r'<nav class="rooms">(.*?)</nav>', _nav(ACCOUNT), re.S).group(1))
-    assert paths == rooms + ["/inzicht"]
+    # Mijn werk (/) is the start page in the navigation, not a work room the deploy check opens.
+    assert rooms[0] == "/"
+    assert paths == rooms[1:] + ["/inzicht"]
     # Same-origin reads only: no forms, popups, downloads or top-level navigation.
     assert re.findall(r"sandbox: '([^']*)'", source) == ["allow-same-origin allow-scripts"]
     # Raad inside a probed page only counts errors; it never opens or fetches.

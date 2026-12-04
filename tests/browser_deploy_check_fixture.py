@@ -14,6 +14,7 @@ from tests.test_availability_repair import bind, provider
 app = browser_application('deploy-check-browser', processing_binder=lambda state: None)
 console = app.state.operations_kernel
 author = console.create_account(username='author', password='fixture-only',
+                                display_name='Robin Jansen',
                                 roles=('researcher', 'reviewer', 'publisher'))['account_id']
 reviewer = console.create_account(username='reviewer', password='fixture-only', roles=('reviewer',),
                                   display_name='AangeslotenReviewerMetEenLangeNaamZonderSpaties')['account_id']
