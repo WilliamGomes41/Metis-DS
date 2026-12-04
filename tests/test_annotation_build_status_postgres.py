@@ -46,26 +46,53 @@ def test_status_is_document_scoped_and_follows_durable_build_history(
         assert response.status_code == 200
         return response.text
 
+    def status(client, attempt):
+        response = client.get('/annotations/build/api', params={'document': sid, 'attempt': attempt})
+        assert response.status_code == 200
+        return response.json()
+
     client = login(console)
     assert 'Er is nog geen bouwopdracht voor dit document.' in page(client)
     with console.workflow_document_store._connect() as con:
         assert build.latest_build(con, sid) is None
     stopped = build.finalize(console, actor_id=actor, **closing(build.overview(console, **scope)))['attempt_id']
     assert 'Wacht op verwerking' in page(client)
+    waiting = status(client, stopped)
+    assert (waiting['completed_steps'], waiting['working_steps'], waiting['wait_seconds']) == (1, [], None)
     claimed = claim(console, snapshot_id=sid, attempt_id=stopped, actor_id=actor)
     assert '>Bezig<' in page(client)
+    working = status(client, stopped)
+    assert (working['completed_steps'], working['working_steps']) == (1, [2, 3])
+    assert working['wait_seconds'] is not None and working['active_seconds'] is not None
     console._record_processing_failure(sid, stopped, ConsoleError('processing_attempt_expired'),
                                        claim_token=claimed['dispatch']['token'])
     stopped_page = page(client, stopped)
     assert '>Gestopt<' in stopped_page and 'processing_attempt_expired' in stopped_page
-    assert 'Naar Documentcontrole' in stopped_page
-    assert '<dt>Kennisobjecten gebouwd</dt><dd>Onbekend</dd>' in stopped_page
+    assert 'Open Documentcontrole' in stopped_page
+    assert 'Technische details' in stopped_page
+    assert 'Kennisobjecten gebouwd' not in stopped_page
+    assert status(client, stopped)['working_steps'] == []
 
     running = build.finalize(console, actor_id=actor, **closing(build.overview(console, **scope)))['attempt_id']
     restarted = restart_production(console)
     client = login(restarted)
     assert 'Wacht op verwerking' in page(client)
-    restarted.execute_source_selection(**scope, attempt=native_attempt(restarted, sid, running))
+    from src.workflows import review_card_inputs_postgres_v1 as card_inputs
+
+    prepare_activation = card_inputs.prepare_activation
+    observed = []
+
+    def observe_before_activation(*args, **kwargs):
+        proof_page = page(client, running)
+        assert 'Kennisobjecten gebouwd' not in proof_page
+        assert 'Naar Review' not in proof_page
+        observed.append(status(client, running))
+        return prepare_activation(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(card_inputs, 'prepare_activation', observe_before_activation)
+        restarted.execute_source_selection(**scope, attempt=native_attempt(restarted, sid, running))
+    assert observed and (observed[0]['completed_steps'], observed[0]['working_steps']) == (3, [4])
     completed = page(client)
     assert '>Geslaagd<' in completed
     assert '<dt>Kennisobjecten gebouwd</dt><dd>1</dd>' in completed, completed.split('<dl>')[1].split('</dl>')[0]
@@ -73,8 +100,8 @@ def test_status_is_document_scoped_and_follows_durable_build_history(
     assert 'Naar Review' in completed
     assert stopped in completed
     assert '<h2>Geselecteerde bouwopdracht</h2>' in page(client, stopped)
-    assert 'Naar Documentcontrole' not in page(client, stopped)
-    assert client.get('/annotations/build/api', params={'document': sid}).json()['attempt_id'] == running
+    assert 'Open Documentcontrole' not in page(client, stopped)
+    assert (status(client, running)['completed_steps'], status(client, running)['working_steps']) == (4, [])
 
     edit = correction_request(restarted, sid, saved)
     next(row for row in edit['selection']['ranges'] if row['role'] == 'evidence')['evidence_function'] = 'explains'

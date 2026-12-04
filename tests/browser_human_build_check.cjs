@@ -109,6 +109,32 @@ const assert = require('node:assert/strict');
     await page.screenshot({path:`${output}/human-stale-${width}.png`,fullPage:true});
   }
   await page.getByRole('link',{name:'Terug naar documentcontrole'}).click();
+  await page.route('**/annotations/build/api?*', route => route.abort(), {times:1});
+  await page.getByRole('button',{name:'Afronden en bouwen',exact:true}).click();
+  await page.waitForURL(url => url.pathname === '/annotations/build');
+  await page.getByText('Verversen lukt tijdelijk niet. De laatst bekende status blijft zichtbaar.').waitFor();
+  await page.locator('[data-build-step="3"][data-step-state="complete"]').waitFor();
+  await page.locator('[data-build-step="4"][data-step-state="working"]').waitFor();
+  assert.equal(await page.locator('.annotation-build-results').count(),0);
+  assert.equal(await page.locator('#annotation-build-feedback').isVisible(),false);
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:1000});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
+    await page.screenshot({path:`${output}/human-building-${width}.png`,fullPage:true});
+  }
+  await page.request.post(base+'/browser-stop-first-build');
+  await page.locator('#annotation-build-status[data-build-state="failed"]').waitFor();
+  assert.equal(await page.locator('[data-build-step="4"]').getAttribute('data-step-state'),'open');
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:1000});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
+    await page.screenshot({path:`${output}/human-stopped-${width}.png`,fullPage:true});
+  }
+  const technical = page.getByText('Technische details',{exact:true});
+  await technical.focus();
+  await page.keyboard.press('Enter');
+  await page.getByText('processing_timeout',{exact:true}).waitFor();
+  await page.getByRole('link',{name:'Open Documentcontrole'}).click();
   await page.getByRole('button',{name:'Afronden en bouwen',exact:true}).click();
   await page.waitForURL(url => url.pathname === '/annotations/build');
   await page.waitForFunction(() => document.getElementById('annotation-build-status').dataset.buildState === 'succeeded', {timeout:30000});
@@ -118,6 +144,15 @@ const assert = require('node:assert/strict');
   await page.getByRole('heading',{name:'Laatste bouwopdracht'}).waitFor();
   assert.equal(await page.locator('#annotation-build-status').innerText(),'Geslaagd');
   assert.equal(await page.getByText('Kennisobjecten gebouwd',{exact:true}).locator('+ dd').innerText(),'1');
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:1000});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
+    await page.screenshot({path:`${output}/human-build-${width}.png`,fullPage:true});
+  }
+  const history = page.getByText('Eerdere pogingen (1)',{exact:true});
+  await history.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('navigation',{name:'Bouwpogingen'}).getByRole('link',{name:/Gestopt/}).waitFor();
   // #1256 B2 (GO projectlead 2026-12-03): a built object's card offers no trash; the kernel refuses to withdraw it.
   const builtState=await page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
   const builtId=Object.keys(builtState.object_bindings)[0];
@@ -127,11 +162,6 @@ const assert = require('node:assert/strict');
   await page.getByRole('link',{name:'Sluit kaart',exact:true}).waitFor();
   assert.equal(await page.locator('#annotation-discard-card').isVisible(),false);
   assert.equal(await page.getByRole('button',{name:'Kaart verwijderen',exact:true}).count(),0);
-  for (const width of [1440,390]) {
-    await page.setViewportSize({width,height:1000});
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
-    await page.screenshot({path:`${output}/human-build-${width}.png`,fullPage:true});
-  }
   await page.goto(base+'/annotations/build?document='+sid+'&attempt='+completedAttempt);
   await page.getByRole('heading',{name:'Laatste bouwopdracht'}).waitFor();
   await page.locator('#annotation-build-review').click();
