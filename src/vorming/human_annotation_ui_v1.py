@@ -1168,7 +1168,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             body += '</article></div>'
             body += f'<script src="{script_urls["build.js"]}" defer></script>'
         return HTMLResponse(page(nav(actor, 'selection') + '<section class="room annotation-build-room">' +
-                            body + '</section>', title=title), headers={'Cache-Control': 'no-store'})
+                            body + '</section>', title=title, stylesheets=('annotation-build.css',)),
+                            headers={'Cache-Control': 'no-store'})
 
     @app.get('/annotations/build.js')
     def build_script(request: Request):

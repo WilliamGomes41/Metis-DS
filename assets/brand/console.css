@@ -2511,79 +2511,11 @@ html[data-theme="dark"] mark.broncontext-marked { color: #1f2933; }
 .annotation-type-row select { font-size: 1rem; min-height: 2.75rem; max-width: 100%; }
 
 .annotation-build-room {
-  max-width: 66rem;
+  max-width: 48rem;
 }
-.annotation-build-layout {
-  display: grid;
-  gap: var(--space-4);
-  grid-template-areas: 'attempt' 'history';
+.annotation-build-room .doc-card {
+  margin-block-end: var(--space-4);
 }
-.annotation-build-attempt { grid-area: attempt; min-width: 0; }
-.annotation-build-history { grid-area: history; }
-.annotation-build-history ul { list-style: none; padding: 0; margin: 0; }
-.annotation-build-history a {
-  display: block;
-  padding: var(--space-2);
-  min-height: 44px;
-  overflow-wrap: anywhere;
-}
-.annotation-build-history a[aria-current="page"] { background: var(--water-soft); }
-.annotation-build-history a span { display: block; color: var(--muted); }
-.annotation-build-attempt h2 { margin-block-start: 0; }
-.annotation-build-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
-.annotation-build-steps { list-style: none; padding: 0; margin-block: var(--space-4); }
-.annotation-build-steps li {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1.65rem minmax(0, 1fr);
-  gap: var(--space-3);
-  align-items: start;
-  padding-block: 0 var(--space-3);
-}
-.annotation-build-steps li:not(:last-child)::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 calc(.825rem - .5px);
-  border-inline-start: 1px solid var(--water);
-}
-.annotation-build-marker {
-  position: relative;
-  display: grid;
-  place-items: center;
-  block-size: 1.65rem;
-  border: 1px solid var(--water);
-  border-radius: 50%;
-  background: var(--white);
-  font-variant-numeric: tabular-nums;
-}
-.annotation-build-steps [data-step-state="complete"] .annotation-build-marker {
-  border-color: var(--paars);
-  background: var(--paars);
-  color: var(--wit);
-  font-size: 0;
-}
-.annotation-build-steps [data-step-state="complete"] .annotation-build-marker::after {
-  content: '';
-  width: .32rem;
-  height: .6rem;
-  border: solid currentColor;
-  border-width: 0 2px 2px 0;
-  transform: translateY(-.05rem) rotate(45deg);
-}
-.annotation-build-steps [data-step-state="working"] .annotation-build-marker {
-  background: var(--water-soft);
-  border-style: dashed;
-}
-.annotation-build-steps [data-step-state="working"] + [data-step-state="working"] { margin-block-start: calc(-1 * var(--space-2)); }
-.annotation-build-stop {
-  padding: var(--space-3);
-  background: var(--water-soft);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow-wrap: anywhere;
-}
-.annotation-build-stop > p { margin-block-start: 0; }
-.annotation-build-stop details { margin-block-start: var(--space-2); }
 .annotation-build-room dl {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
@@ -2597,13 +2529,8 @@ html[data-theme="dark"] mark.broncontext-marked { color: #1f2933; }
   margin-inline-start: 0;
   font-weight: 700;
 }
-@media (min-width: 760px) {
-  .annotation-build-layout:has(.annotation-build-history) {
-    grid-template-columns: minmax(11rem, 15rem) minmax(0, 1fr);
-    grid-template-areas: 'history attempt';
-    align-items: start;
-  }
-  .annotation-build-history[open] > summary { display: none; }
+.annotation-build-room li {
+  margin-block: var(--space-2);
 }
 
 /* Reveal motion for occasional and rare state changes

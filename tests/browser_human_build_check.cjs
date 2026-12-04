@@ -115,6 +115,7 @@ const assert = require('node:assert/strict');
   await page.getByText('Verversen lukt tijdelijk niet. De laatst bekende status blijft zichtbaar.').waitFor();
   await page.locator('[data-build-step="3"][data-step-state="complete"]').waitFor();
   await page.locator('[data-build-step="4"][data-step-state="working"]').waitFor();
+  assert.equal(await page.locator('.annotation-build-layout').evaluate(node => getComputedStyle(node).display),'grid');
   assert.equal(await page.locator('.annotation-build-results').count(),0);
   assert.equal(await page.locator('#annotation-build-feedback').isVisible(),false);
   for (const width of [1440,390]) {
