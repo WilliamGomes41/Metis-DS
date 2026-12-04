@@ -93,6 +93,7 @@ def test_status_is_document_scoped_and_follows_durable_build_history(
         patch.setattr(card_inputs, 'prepare_activation', observe_before_activation)
         restarted.execute_source_selection(**scope, attempt=native_attempt(restarted, sid, running))
     assert observed and (observed[0]['completed_steps'], observed[0]['working_steps']) == (3, [4])
+    assert observed[0]['message'] == 'Bezig · stap 4 van 4'
     completed = page(client)
     assert '>Geslaagd<' in completed
     assert '<dt>Kennisobjecten gebouwd</dt><dd>1</dd>' in completed, completed.split('<dl>')[1].split('</dl>')[0]
