@@ -186,6 +186,92 @@ async function checkSessionWarning(page, base, directory) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
+async function checkMyWorkAttention(page, base, directory) {
+  const setStage = async stage => {
+    const response = await page.request.post(base + '/browser-my-work-stage', {data:{stage}});
+    assert.ok(response.ok());
+  };
+  await setStage('initial');
+  await page.emulateMedia({colorScheme:'light'});
+  await page.clock.install();
+  const title = page.getByRole('heading', {name:'Mijn werk', exact:true});
+  const metrics = page.getByRole('navigation', {name:'Overzichten'});
+  const attention = page.getByRole('region', {name:'Vraagt jouw aandacht'});
+  const band = attention.getByRole('heading', {name:'Vraagt jouw aandacht'});
+  const rows = attention.getByRole('listitem');
+  const collapsedTitles = ['Werkinstructie valpreventie', 'Richtlijn samenwerking', 'Protocol veilig werken'];
+  const visibleTitles = () => rows.locator('strong').allTextContents();
+  const disclosure = attention.getByRole('button', {name:/Zie meer|Toon minder/});
+
+  try {
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({width,height:900});
+      await page.goto(base + '/');
+      await disclosure.waitFor();
+      assert.deepEqual(await metrics.getByRole('link').locator('span:first-child').allTextContents(), [
+        'Documenten', 'Kennisobjecten in review', 'Gepubliceerde kennisobjecten',
+      ]);
+      const [headingBox, metricBox, attentionBox] = await Promise.all(
+        [title.boundingBox(), metrics.boundingBox(), attention.boundingBox()]);
+      assert.ok(headingBox.y + headingBox.height < metricBox.y);
+      assert.ok(metricBox.y + metricBox.height < attentionBox.y);
+      assert.equal(headingBox.x, metricBox.x);
+      assert.ok(Math.abs(attentionBox.x - metricBox.x) <= 1);
+      assert.ok(Math.abs(attentionBox.x + attentionBox.width - metricBox.x - metricBox.width) <= 1);
+      assert.equal(await title.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+      assert.equal(await band.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(234, 248, 248)');
+      assert.deepEqual(await attention.getByRole('heading', {level:3}).allTextContents(), [
+        'Vorming (3)', 'Review (2)', 'Publicatie (2)',
+      ]);
+      assert.deepEqual(await visibleTitles(), collapsedTitles);
+      assert.equal(await disclosure.textContent(), 'Zie meer (nog 4)');
+      assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+      const positions = await rows.getByRole('link').evaluateAll(links => links.map(link => {
+        const row = link.closest('li').getBoundingClientRect();
+        const action = link.getBoundingClientRect();
+        return {endGap:row.right - action.right, color:getComputedStyle(link).backgroundColor};
+      }));
+      assert.ok(positions.every(({endGap,color}) => endGap < 1 && color === 'rgb(93, 50, 151)'));
+      assert.equal(await attention.evaluate(node => getComputedStyle(node).animationName), 'none');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (width !== 320) await page.screenshot({path:directory + '/mijn-werk-aandacht-' + width + '.png'});
+
+      await disclosure.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await disclosure.textContent(), 'Toon minder');
+      assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+      assert.deepEqual(await visibleTitles(), [
+        ...collapsedTitles.slice(0, 1), 'Handleiding overdracht', 'Stappenplan dagelijkse zorg',
+        'Richtlijn samenwerking', 'Zorgplan evalueren', 'Protocol veilig werken', 'Werkwijze verslaglegging',
+      ]);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (width !== 320)
+        await page.screenshot({path:directory + '/mijn-werk-aandacht-' + width + '-open.png', fullPage:true});
+    }
+
+    await page.bringToFront();
+    const focusedAction = attention.getByRole('link', {name:'Naar beoordeling — Zorgplan evalueren'});
+    await focusedAction.focus();
+    await setStage('refreshed');
+    await page.clock.fastForward(15000);
+    await attention.getByText('Nieuwe bron na verversing', {exact:true}).waitFor();
+    assert.equal(await rows.count(), 8);
+    assert.equal(await disclosure.textContent(), 'Toon minder');
+    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+    assert.ok(await focusedAction.evaluate(node => node === document.activeElement));
+    await disclosure.click();
+    assert.deepEqual(await visibleTitles(), collapsedTitles);
+    assert.equal(await disclosure.textContent(), 'Zie meer (nog 5)');
+
+    await setStage('single');
+    await page.reload();
+    assert.deepEqual(await visibleTitles(), collapsedTitles);
+    assert.equal(await disclosure.count(), 0);
+  } finally {
+    await setStage(null);
+  }
+}
+
 (async()=>{
   const base=process.env.METIS_BROWSER_BASE;
   const directory=process.env.METIS_BROWSER_OUTPUT;
@@ -206,6 +292,12 @@ async function checkSessionWarning(page, base, directory) {
           await checkSessionWarning(await sessionContext.newPage(), base, directory);
         } finally {
           await sessionContext.close();
+        }
+        const attentionContext = await newContext({storageState:await context.storageState()});
+        try {
+          await checkMyWorkAttention(await attentionContext.newPage(), base, directory);
+        } finally {
+          await attentionContext.close();
         }
         for (const width of [390, 1440]) {
           await page.setViewportSize({width,height:900});

@@ -17,33 +17,24 @@ html:not([data-theme="glass"]) .canvas:has(.my-work) > .console-navigation > .to
   margin-inline: auto;
 }
 
-.my-work-board {
-  display: grid;
-  grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--wit);
-}
-
-.my-work-intro {
-  padding: clamp(1.25rem, 3vw, 2.5rem);
-  border-radius: 13px 0 0 13px;
-  background: var(--water-light);
-}
-
-.my-work-intro h1 {
-  margin: 0;
+.my-work h1 {
+  margin: 0 0 var(--space-4);
   color: var(--brand-ink);
   font-size: 2rem;
   letter-spacing: -.025em;
 }
 
 .my-work-tasks {
-  padding: clamp(1.25rem, 3vw, 2.5rem);
+  --my-work-inset: clamp(.85rem, 2vw, 1.5rem);
+  margin-top: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--wit);
 }
 
 .my-work-tasks p {
   margin: 0;
+  padding: var(--my-work-inset);
 }
 
 .my-work-empty {
@@ -55,9 +46,26 @@ html:not([data-theme="glass"]) .canvas:has(.my-work) > .console-navigation > .to
 }
 
 .my-work-attention h2 {
-  margin: 0 0 .65rem;
+  margin: 0;
+  padding: .8rem var(--my-work-inset);
+  border-radius: 13px 13px 0 0;
+  background: var(--water-light);
   color: var(--brand-ink);
   font-size: 1.125rem;
+}
+
+.my-work-workplace {
+  padding: var(--space-3) var(--my-work-inset);
+}
+
+.my-work-workplace + .my-work-workplace {
+  border-top: 1px solid var(--line);
+}
+
+.my-work-workplace h3 {
+  margin: 0;
+  color: var(--brand-ink);
+  font-size: 1rem;
 }
 
 .my-work-action-list {
@@ -68,10 +76,10 @@ html:not([data-theme="glass"]) .canvas:has(.my-work) > .console-navigation > .to
 
 .my-work-action {
   display: grid;
-  grid-template-columns: 6rem minmax(0, 1fr) minmax(0, 13rem);
-  align-items: baseline;
-  gap: .35rem 1rem;
-  padding: .8rem 0;
+  grid-template-columns: minmax(0, 1fr) fit-content(47%);
+  align-items: center;
+  gap: var(--space-3);
+  padding: .55rem 0;
   overflow-wrap: anywhere;
 }
 
@@ -79,22 +87,54 @@ html:not([data-theme="glass"]) .canvas:has(.my-work) > .console-navigation > .to
   border-top: 1px solid var(--line);
 }
 
-.my-work-workplace {
-  color: var(--muted);
-  font-weight: 650;
+[data-my-work-collapsed] [data-my-work-overflow] {
+  display: none;
 }
 
-.my-work-action a {
+.my-work-action .btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   justify-self: end;
-  text-decoration-thickness: .08em;
-  text-underline-offset: .2em;
+  min-height: 44px;
+  margin: 0;
+  padding: .5rem .85rem;
+  font-size: .9375rem;
+  font-weight: 700;
+  text-align: center;
+  transition: none;
+}
+
+.my-work-action .btn-primary:active {
+  transform: none;
+}
+
+.my-work-toggle {
+  width: 100%;
+  min-height: 44px;
+  padding: .75rem var(--my-work-inset);
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 13px 13px;
+  background: transparent;
+  color: var(--paars);
+  font-weight: 700;
+  text-align: left;
+}
+
+.my-work-toggle:hover {
+  background: var(--water-soft);
+}
+
+.my-work-toggle:focus-visible {
+  outline: 3px solid var(--rood);
+  outline-offset: -3px;
 }
 
 .my-work-metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   gap: .75rem;
-  margin-top: .75rem;
 }
 
 .my-work-document-card {
@@ -140,13 +180,8 @@ main:has(> .my-work) + .console-release {
   padding: 1.5rem 4rem 0 0;
 }
 
-@media (max-width: 48rem) {
-  .my-work-board { grid-template-columns: minmax(0, 1fr); }
-  .my-work-intro { border-radius: 13px 13px 0 0; }
-}
-
 @media (max-width: 35rem) {
-  .my-work-action { grid-template-columns: minmax(0, 1fr); }
-  .my-work-action a { justify-self: start; }
+  .my-work-action { grid-template-columns: minmax(0, 1fr) fit-content(62%); }
+  .my-work-action .btn-primary { padding-inline: .625rem; hyphens: auto; }
   .my-work-metrics { grid-template-columns: minmax(0, 1fr); }
 }

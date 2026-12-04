@@ -60,7 +60,7 @@ def test_deploy_check_names_each_failing_page_and_changes_nothing(tmp_path, cons
 
 
 def test_shared_console_header_responsive_and_keyboard_navigation(console_browser_env):
-    """Prove navigation, account spacing and the timed warning in the signed-in header."""
+    """Prove the signed-in header and the Mijn werk dashboard, including background refresh."""
     root, env = console_browser_env
     subprocess.run([env.get('METIS_BROWSER_NODE', 'node'), str(root / 'tests/browser_console_header_check.cjs')],
                    env=env, cwd=root, check=True, timeout=90)
