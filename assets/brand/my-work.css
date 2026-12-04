@@ -3,12 +3,12 @@
   flex-direction: column;
 }
 
-.canvas:has(.my-work) > .topbar {
+.canvas:has(.my-work) > .console-navigation > .topbar {
   margin-bottom: clamp(1.25rem, 3vw, 2.75rem);
 }
 
 html:not([data-theme="glass"]) .canvas:has(.my-work),
-html:not([data-theme="glass"]) .canvas:has(.my-work) > .topbar {
+html:not([data-theme="glass"]) .canvas:has(.my-work) > .console-navigation > .topbar {
   background: var(--surface-soft);
 }
 

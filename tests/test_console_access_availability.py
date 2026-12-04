@@ -165,10 +165,12 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 const callbacks = {};
 const warning = {hidden: true};
 const text = {textContent: ''};
+const countdown = {textContent: ''};
 const title = {textContent: 'Je sessie verloopt bijna'};
 const button = {textContent: '', addEventListener: (_, fn) => {callbacks.click = fn;}};
 const elements = {
   '[data-session-warning]': warning, '[data-session-warning-text]': text,
+  '[data-session-countdown]': countdown,
   '[data-session-renew]': button, '#session-warning-title': title
 };
 const requests = [];
@@ -190,7 +192,7 @@ setImmediate(async () => {
   for (let i = 0; i < input.ticks; i++) if (callbacks[1000]) callbacks[1000]();
   if (input.click && callbacks.click) await callbacks.click();
   process.stdout.write(JSON.stringify({requests, hidden: warning.hidden,
-    text: text.textContent, title: title.textContent, button: button.textContent,
+    text: text.textContent, countdown: countdown.textContent, title: title.textContent, button: button.textContent,
     href: sandbox.location.href}));
 });
 """], input=json.dumps(dict(selectors=sorted(page.selectors), script=script, status=status, remaining=remaining,
@@ -223,6 +225,9 @@ def test_authenticated_session_warning_and_renewal(tmp_path, status, remaining, 
                                 remaining=remaining, reason=reason, ticks=ticks, click=True)
     assert result["hidden"] is False
     assert result["title"] == expected_title
+    expected_time = max(0, remaining - ticks)
+    assert result["countdown"] == f"{expected_time // 60}:{expected_time % 60:02}"
+    assert not any(char.isdigit() for char in result["text"])
     if status == 401 or ticks or reason == "absolute":
         assert result["button"] == "Opnieuw aanmelden"
         assert result["href"].startswith("/auth/microsoft?next=")

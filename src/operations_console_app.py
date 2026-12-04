@@ -561,6 +561,7 @@ try {{
 const sessionWarning = document.querySelector('[data-session-warning]');
 const sessionWarningTitle = document.querySelector('#session-warning-title');
 const sessionWarningText = document.querySelector('[data-session-warning-text]');
+const sessionCountdown = document.querySelector('[data-session-countdown]');
 const sessionRenew = document.querySelector('[data-session-renew]');
 let sessionRemaining = null;
 let sessionReason = '';
@@ -570,8 +571,8 @@ const sessionPath = location.pathname + location.search;
 const formatSessionRemaining = (seconds) => {{
   const value = Math.max(0, Number(seconds) || 0);
   const minutes = Math.floor(value / 60);
-  const secs = Math.floor(value % 60);
-  return minutes ? `${{minutes}} min ${{secs}} sec` : `${{secs}} sec`;
+  const secs = String(Math.floor(value % 60)).padStart(2, '0');
+  return `${{minutes}}:${{secs}}`;
 }};
 
 const renderSessionWarning = () => {{
@@ -581,24 +582,21 @@ const renderSessionWarning = () => {{
     return;
   }}
   sessionWarning.hidden = false;
+  sessionCountdown.textContent = formatSessionRemaining(sessionRemaining);
+  let title = 'Je sessie verloopt bijna';
+  let text = 'Je wordt wegens inactiviteit automatisch uitgelogd.';
+  let action = 'Blijf ingelogd';
   if (sessionRemaining <= 0) {{
-    if (sessionWarningTitle) sessionWarningTitle.textContent = 'Je sessie is verlopen';
-    sessionWarningText.textContent = 'Je sessie is verlopen. Meld opnieuw aan om verder te gaan.';
-    if (sessionRenew) sessionRenew.textContent = 'Opnieuw aanmelden';
-    return;
+    title = 'Je sessie is verlopen';
+    text = 'Je sessie is verlopen. Meld opnieuw aan om verder te gaan.';
+    action = 'Opnieuw aanmelden';
+  }} else if (sessionReason === 'absolute') {{
+    text = 'Je maximale sessieduur is bijna bereikt. Meld opnieuw aan.';
+    action = 'Opnieuw aanmelden';
   }}
-  if (sessionWarningTitle) sessionWarningTitle.textContent = 'Je sessie verloopt bijna';
-  if (sessionReason === 'absolute') {{
-    sessionWarningText.textContent =
-      'Je maximale sessieduur is bijna bereikt. Meld opnieuw aan binnen ' +
-      formatSessionRemaining(sessionRemaining) + '.';
-    if (sessionRenew) sessionRenew.textContent = 'Opnieuw aanmelden';
-  }} else {{
-    sessionWarningText.textContent =
-      'Je wordt wegens inactiviteit automatisch uitgelogd over ' +
-      formatSessionRemaining(sessionRemaining) + '.';
-    if (sessionRenew) sessionRenew.textContent = 'Blijf ingelogd';
-  }}
+  if (sessionWarningTitle.textContent !== title) sessionWarningTitle.textContent = title;
+  if (sessionWarningText.textContent !== text) sessionWarningText.textContent = text;
+  if (sessionRenew.textContent !== action) sessionRenew.textContent = action;
 }};
 
 const applySessionStatus = (status) => {{
@@ -840,16 +838,14 @@ document.querySelectorAll('[data-review-form]').forEach((form) => {{
 
 def _session_warning() -> str:
     """Only authenticated page navigation renders session controls."""
-    return '''<div data-session-warning hidden role="dialog" aria-live="assertive" aria-labelledby="session-warning-title"
-     style="position:fixed;inset:auto 1rem 1rem auto;z-index:1000;max-width:28rem;">
-  <div class="banner warn" style="box-shadow:0 8px 30px rgba(0,0,0,.18);">
+    return '''<section class="session-warning" data-session-warning hidden aria-labelledby="session-warning-title">
+  <span class="session-warning-clock" role="timer" aria-label="Resterende sessietijd" data-session-countdown></span>
+  <div class="session-warning-message" role="alert" aria-atomic="true">
     <strong id="session-warning-title">Je sessie verloopt bijna</strong>
-    <p data-session-warning-text style="margin:.5rem 0;"></p>
-    <div style="display:flex;gap:.5rem;flex-wrap:wrap;">
-      <button class="btn-primary" type="button" data-session-renew>Blijf ingelogd</button>
-    </div>
+    <p data-session-warning-text></p>
   </div>
-</div>'''
+  <button class="btn-primary" type="button" data-session-renew>Blijf ingelogd</button>
+</section>'''
 
 
 _MY_WORK_UNAVAILABLE = "Tijdelijk niet beschikbaar"
@@ -998,6 +994,7 @@ def _nav(account: dict[str, Any] | None, current: str = "", *, include_care: boo
         links.append(f'<a href="{href}"{current_attr}>{label}</a>')
     links.append('<form method="post" action="/logout"><button class="quiet" type="submit">Uitloggen</button></form>')
     return f"""
+    <div class="console-navigation">
     <header class="topbar">
       <a class="brand metis-brand" href="/" aria-label="Metis — V&amp;VN Data Services">
         <span class="metis-mark-frame">{_metis_mark()}</span>
@@ -1019,6 +1016,7 @@ def _nav(account: dict[str, Any] | None, current: str = "", *, include_care: boo
       </div>
     </header>
     {_session_warning() if account else ""}
+    </div>
     {_care_companion(current) if account and include_care else ""}
     {_CONSOLE_NAV_END}
     """

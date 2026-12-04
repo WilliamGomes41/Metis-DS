@@ -1,4 +1,4 @@
-// Keyboard, responsive layout and navigation in the actual console header.
+// Keyboard, responsive layout, navigation and session warning in the actual console header.
 const {chromium}=require(process.env.METIS_PLAYWRIGHT_MODULE);
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -122,6 +122,70 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
   }
 }
 
+async function checkSessionWarning(page, base, directory) {
+  const warning = page.getByRole('region', {name:/Je sessie/});
+  const clock = warning.getByRole('timer', {name:'Resterende sessietijd'});
+  const message = warning.getByRole('alert');
+  const owl = page.locator('[data-care-toggle]');
+  let status = {remaining_seconds: 121, warning_reason: 'idle'};
+  await page.route('**/session/status', route => route.fulfill({json:status}));
+  await page.emulateMedia({colorScheme:'light', reducedMotion:'reduce'});
+  const start = new Date('2026-12-04T08:00:00Z');
+  await page.clock.install({time:start});
+  await page.clock.pauseAt(new Date(start.getTime() + 1000));
+
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({width,height:844});
+    const polled = page.waitForResponse(base + '/session/status');
+    await page.goto(base + '/');
+    await (await polled).finished();
+    assert.equal(await warning.count(), 0, '121 seconds leaves the warning hidden');
+    const owlBefore = await owl.boundingBox();
+    await page.clock.runFor(1000);
+    await warning.waitFor();
+    assert.equal(await clock.textContent(), '2:00');
+    await page.clock.runFor(12000);
+    assert.equal(await clock.textContent(), '1:48');
+    assert.equal(await message.locator('p').textContent(), 'Je wordt wegens inactiviteit automatisch uitgelogd.');
+    const action = warning.getByRole('button', {name:'Blijf ingelogd'});
+    const strip = await warning.boundingBox();
+    const header = await page.locator('.topbar').boundingBox();
+    const time = await clock.boundingBox();
+    assert.equal(strip.x, header.x);
+    assert.equal(strip.width, header.width);
+    assert.equal(strip.y, header.y + header.height);
+    assert.ok(time.x < (await message.boundingBox()).x);
+    const button = await action.boundingBox();
+    assert.ok(button.x > time.x + time.width);
+    if (width > 560)
+      assert.ok(Math.abs((button.y + button.height / 2) - (time.y + time.height / 2)) < 1);
+    assert.deepEqual(await owl.boundingBox(), owlBefore, 'Raad stays in the same corner');
+    const colors = await clock.evaluate(node => {
+      const style = getComputedStyle(node);
+      return [style.color, style.borderTopColor, style.backgroundColor];
+    });
+    assert.deepEqual(colors, ['rgb(226, 49, 0)', 'rgb(226, 49, 0)', 'rgb(255, 255, 255)']);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.screenshot({path:directory + '/sessiewaarschuwing-' + width + '.png', animations:'disabled'});
+
+    await page.locator('main').evaluate(main => { main.style.minHeight = '200vh'; window.scrollTo(0, 500); });
+    assert.ok(await page.evaluate(() => scrollY > 0));
+    assert.ok((await warning.boundingBox()).y < 200, 'the warning stays below the navigation while scrolling');
+  }
+
+  status = {remaining_seconds: 1, warning_reason: 'absolute'};
+  await page.reload();
+  await warning.waitFor();
+  await warning.getByRole('button', {name:'Opnieuw aanmelden'}).waitFor();
+  assert.equal(await message.locator('p').textContent(), 'Je maximale sessieduur is bijna bereikt. Meld opnieuw aan.');
+  await page.clock.runFor(1000);
+  assert.equal(await clock.textContent(), '0:00');
+  assert.equal(await message.locator('strong').textContent(), 'Je sessie is verlopen');
+  assert.equal(await message.locator('p').textContent(), 'Je sessie is verlopen. Meld opnieuw aan om verder te gaan.');
+  await warning.getByRole('button', {name:'Opnieuw aanmelden'}).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
 (async()=>{
   const base=process.env.METIS_BROWSER_BASE;
   const directory=process.env.METIS_BROWSER_OUTPUT;
@@ -137,6 +201,12 @@ async function checkConsoleHeader(page, base, directory, isReviewer) {
       await Promise.all([page.waitForURL(base+'/'),page.locator('button[type=submit]').click()]);
       await checkConsoleHeader(page, base, directory, username===manifest.reviewer);
       if (username===manifest.author) {
+        const sessionContext = await newContext({storageState:await context.storageState()});
+        try {
+          await checkSessionWarning(await sessionContext.newPage(), base, directory);
+        } finally {
+          await sessionContext.close();
+        }
         for (const width of [390, 1440]) {
           await page.setViewportSize({width,height:900});
           await page.goto(base+'/');
