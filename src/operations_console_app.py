@@ -3181,6 +3181,7 @@ def _render_review_room(
                     """
             )
     objects_html = ""
+    evidence_link = ""
     if chosen_row:
         objects_html = (
             f'<div class="doc-card review-document-card">'
@@ -3197,7 +3198,12 @@ def _render_review_room(
         bindings = None
         if not chosen_object_id:
             bindings, fragments = _review_document_source_inputs(console, chosen, snapshot_objects, read_inputs)
-        objects_html += _review_formation_notice(console, chosen, read_inputs, review_path=review_path, document_source=fragments)
+        formation_notice = _review_formation_notice(
+            console, chosen, read_inputs, review_path=review_path, document_source=fragments,
+        )
+        objects_html += formation_notice
+        if not formation_notice or review_path == "boom":
+            evidence_link = _document_evidence_link(account, chosen_row)
         if not chosen_object_id:
             objects_html += _render_review_index(
                 chosen,
@@ -3307,7 +3313,7 @@ def _render_review_room(
               {conflict_html if not chosen_object_id else ""}
               {"".join(cards) if not chosen else ""}
               {objects_html or empty}
-              {_document_evidence_link(account, chosen_row)}
+              {evidence_link}
             </section>
             """
     )
