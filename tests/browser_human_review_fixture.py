@@ -3,6 +3,7 @@ from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import annotation_section_coverage_v1 as coverage
 from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import human_annotation_v1 as annotation
+from src.vorming import human_annotation_materialisation_v1 as materialisation
 from tests.browser_postgres_support import browser_application
 from tests.test_human_annotation_build_postgres import saved_source
 from tests.test_human_annotation_review_postgres import execute_build, candidate, approve
@@ -27,6 +28,21 @@ reviewer = console._envelope(sid)['named_reviewers'][0]
 oid = candidate(console, sid)['object_id']
 approve(console, sid, oid, reviewer)
 version = candidate(console, sid)['object_version']
+
+# Inject one late content finding after the real HTTP reservation and source checks.
+inspect_build = materialisation.inspect_document
+next_correction_stops = True
+
+
+def inspect_browser_build(entries, **kwargs):
+    global next_correction_stops
+    if next_correction_stops and any(row['annotation_id'] == original['annotation_id'] for row in entries):
+        next_correction_stops = False
+        return {'findings': [{'annotation_id': original['annotation_id'], 'code': 'annotation_fields_required'}]}
+    return inspect_build(entries, **kwargs)
+
+
+materialisation.inspect_document = inspect_browser_build
 
 
 @app.get('/browser-manifest')

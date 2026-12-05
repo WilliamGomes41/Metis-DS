@@ -8,9 +8,9 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
-from html import unescape
+from html import escape, unescape
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 from starlette.testclient import TestClient
@@ -59,8 +59,9 @@ def prepare_reviewable_document(production_console, root):
 
 
 @pytest.mark.parametrize('storage', ['legacy', 'v1'])
+@pytest.mark.parametrize('target', ['annotation', 'section'])
 def test_named_reviewer_uses_documentcontrole_and_preserves_the_other_approval(
-        production_console, production_app, tmp_path, monkeypatch, storage):
+        production_console, production_app, tmp_path, monkeypatch, storage, target):
     monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
     if storage == 'v1':
         monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
@@ -157,23 +158,52 @@ def test_named_reviewer_uses_documentcontrole_and_preserves_the_other_approval(
         blocked(resumed)
 
         with monkeypatch.context() as failed_worker:
-            def stop(*args, **kwargs):
-                raise ConsoleError('processing_timeout')
-            failed_worker.setattr(resumed, '_verified_source_bytes', stop)
-            with pytest.raises(ConsoleError, match='processing_timeout'):
+            from src.vorming import human_annotation_materialisation_v1 as materialisation
+            if target == 'annotation':
+                failed_worker.setattr(materialisation, 'inspect_document', lambda *args, **kwargs: {
+                    'findings': [{'annotation_id': first['annotation_id'], 'code': 'annotation_fields_required'}],
+                })
+                expected_error = 'annotation_document_incomplete'
+            else:
+                failed_worker.setattr(build.document_check, 'findings', lambda *args, **kwargs: [
+                    {'annotation_id': None, 'section': section['block_id'], 'code': 'annotation_document_coverage_required'},
+                ])
+                expected_error = 'annotation_document_check_invalid'
+            with pytest.raises(ValueError, match=expected_error):
                 resumed.execute_source_selection(**actor, attempt=native_attempt(resumed, sid, pending))
         assert build.correction_state(resumed, sid, oid) == 'saved'
         blocked(resumed)
-        status_page = client.get(attempt_url).text
-        recover, = re.findall(r'<a [^>]*href="([^"]+)"[^>]*>Open Documentcontrole</a>', status_page)
-        recover = unescape(recover)
-        assert urlsplit(recover).fragment == 'annotation-document-check-title'
-        assert 'De bouw is gestopt' in client.get(recover).text
+        with TestClient(production_app(resumed)) as owner:
+            owner.post('/login', data={'username': 'builder', 'password': 'human-build-secret'})
+            assignee, observer = (client, owner) if target == 'annotation' else (owner, client)
+            label = 'Open dezelfde kaart in Vorming' if target == 'annotation' else 'Open Documentcontrole'
+            status_page = assignee.get(attempt_url).text
+            recover, = re.findall(rf'<a [^>]*href="([^"]+)"[^>]*>{label}</a>', status_page)
+            recover = unescape(recover)
+            query = parse_qs(urlsplit(recover).query)
+            assert query['recovery'] == [pending]
+            if target == 'annotation':
+                assert query['annotation'] == [first['annotation_id']]
+                assert urlsplit(recover).fragment == 'annotation-controls'
+            else:
+                assert unquote(urlsplit(recover).fragment) == section['block_id']
+            assert 'data-build-recovery' in assignee.get(recover).text
+            assert escape(recover, quote=True) in assignee.get('/').text
+            assert escape(recover, quote=True) not in observer.get('/').text
+            assert escape(recover, quote=True) not in observer.get(attempt_url).text
+            # A stale delivery after the stop cannot replace the stored finding.
+            resumed._record_processing_failure(sid, pending, ConsoleError('processing_timeout'), claim_token='stale')
+            assert escape(recover, quote=True) in assignee.get(attempt_url).text
         retry = client.post('/annotations/finalize', data=build_form(), follow_redirects=False)
         assert retry.status_code == 303
         retry_id = parse_qs(urlsplit(retry.headers['location']).query)['attempt'][0]
         assert retry_id != pending
         resumed.execute_source_selection(**actor, attempt=native_attempt(resumed, sid, retry_id))
+        assert escape(recover, quote=True) not in client.get(attempt_url).text
+        if target == 'annotation':
+            after = client.get(retry.headers['location']).text
+            review, = re.findall(r'<a id="annotation-build-review" [^>]*href="([^"]+)"', after)
+            assert parse_qs(urlsplit(unescape(review)).query)['object'] == [oid]
 
     latest = restart_production(console)
     corrected = object_for(latest, oid)

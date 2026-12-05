@@ -3,6 +3,7 @@ from collections import defaultdict
 from copy import deepcopy
 
 from src.vorming.document_spec_v1 import document_spec
+from src.vorming.human_annotation_recovery_v1 import AnnotationBuildBlocked
 from src.vorming.human_annotation_preview_v1 import inspect_document
 from src.vorming.human_annotation_contract_v1 import MODE
 from src.vorming.human_annotation_preview_v1 import usable_annotation_semantics
@@ -35,13 +36,16 @@ def build_objects(seal, entries, *, fragments):
     from src.vorming import annotation_document_check_v1 as document_check
     check_input = seal.get(document_check.KEY)
     if check_input is not None:
-        if check_input.get('version') != 1 or document_check.findings(check_input, definition, entries, fragments):
+        if check_input.get('version') != 1:
             raise ValueError('annotation_document_check_invalid')
+        findings = document_check.findings(check_input, definition, entries, fragments)
+        if findings:
+            raise AnnotationBuildBlocked('annotation_document_check_invalid', findings)
     confirmed_headings = structure.anchors(definition)
     inspection = inspect_document(entries, fragments=fragments, confirmed_headings=confirmed_headings,
                                   allow_unselected=check_input is not None)
     if inspection['findings']:
-        raise ValueError('annotation_document_incomplete')
+        raise AnnotationBuildBlocked('annotation_document_incomplete', inspection['findings'])
     decisions, occupied, context_spans = [], defaultdict(list), []
     for entry in entries:
         payload = entry['payload']

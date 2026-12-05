@@ -276,12 +276,23 @@ def dashboard_formation_actions(console, account):
     """Continue confirmed work through its existing authorization and command routes."""
     from urllib.parse import urlencode
 
+    from src.vorming import human_annotation_recovery_v1 as recovery
     from src.vorming.human_annotation_source_v1 import progress
     from src.vorming.processing_retry_v1 import admission_closed
+    from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 
     actor_id = account['account_id']
     actions = []
-    for envelope in console.source_selection_documents(actor_id=actor_id):
+    documents = console.source_selection_documents(actor_id=actor_id)
+    recoveries = {}
+    if documents:
+        with workflow_read_transaction(console.workflow_document_store) as con:
+            for row in recovery.pending(con, [doc['snapshot_id'] for doc in documents]):
+                if row['assignee_id'] == actor_id:
+                    recoveries.setdefault(row['snapshot_id'], []).append(recovery.action(row))
+    for sid in console.published_snapshot_ids(list(recoveries)) if recoveries else ():
+        del recoveries[sid]
+    for envelope in documents:
         sid = envelope['snapshot_id']
         latest = next(reversed(envelope.get('processing_attempts') or []), {})
         query = urlencode({'document': sid})
@@ -291,6 +302,10 @@ def dashboard_formation_actions(console, account):
         if state == 'running' and latest.get('expires_at') and datetime.fromisoformat(latest['expires_at']) <= now():
             state = 'expired'
         if state == 'running':
+            continue
+        if sid in recoveries:
+            actions.extend({'title': envelope['title'], 'version': envelope['version'], **action}
+                           for action in recoveries[sid])
             continue
         if uses_annotation_card(envelope) or envelope.get('annotation_source_started'):
             if envelope.get('annotation_has_formed_work'):

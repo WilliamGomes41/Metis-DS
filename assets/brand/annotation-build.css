@@ -64,6 +64,11 @@
   background: var(--water-soft);
   border-style: dashed;
 }
+.annotation-build-steps [data-step-state="stopped"] .annotation-build-marker {
+  border-color: var(--review-red);
+  color: var(--review-red);
+}
+.annotation-build-steps .annotation-build-stop { margin-block-start: var(--space-2); }
 .annotation-build-steps [data-step-state="working"] + [data-step-state="working"] { margin-block-start: calc(-1 * var(--space-2)); }
 .annotation-build-stop {
   padding: var(--space-3);
