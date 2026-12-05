@@ -284,10 +284,11 @@ def dashboard_formation_actions(console, account):
     actor_id = account['account_id']
     actions = []
     documents = console.source_selection_documents(actor_id=actor_id)
+    annotation_documents = [doc['snapshot_id'] for doc in documents if doc.get('annotation_source_prepared')]
     recoveries = {}
-    if documents:
+    if annotation_documents:
         with workflow_read_transaction(console.workflow_document_store) as con:
-            for row in recovery.pending(con, [doc['snapshot_id'] for doc in documents]):
+            for row in recovery.pending(con, annotation_documents):
                 if row['assignee_id'] == actor_id:
                     recoveries.setdefault(row['snapshot_id'], []).append(recovery.action(row))
     for sid in console.published_snapshot_ids(list(recoveries)) if recoveries else ():
