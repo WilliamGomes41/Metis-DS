@@ -11,14 +11,14 @@ from src.vorming import prose_transition_v1 as domain
 def install(app, console, require):
     @app.get('/source-selection/transition')
     async def read(request: Request, document: str):
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         result = await asyncio.to_thread(domain.inventory, console,
             actor_id=actor['account_id'], snapshot_id=document)
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
     @app.post('/source-selection/transition')
     async def stop(request: Request):
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         try:
             payload = await request.json()
         except (json.JSONDecodeError, UnicodeDecodeError):
