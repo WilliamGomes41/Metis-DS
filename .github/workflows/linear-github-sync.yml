@@ -1,7 +1,9 @@
 name: GitHub Linear sync
 
 on:
-  pull_request_target:
+  # GitHub blokkeert pull_request_target standaard op publieke repo's. De job
+  # hieronder checkt niets uit en draait alleen voor PR's uit deze repository.
+  pull_request:
     types: [opened, synchronize, reopened, edited, closed, ready_for_review]
   issues:
     types: [opened, edited, closed, reopened]
@@ -24,8 +26,9 @@ jobs:
   request-sync:
     if: >-
       github.repository == 'WilliamGomes41/Metis-DS' &&
-      (github.event_name == 'pull_request_target' || github.event_name == 'issues' ||
-       github.event_name == 'issue_comment')
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository) ||
+       github.event_name == 'issues' || github.event_name == 'issue_comment')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

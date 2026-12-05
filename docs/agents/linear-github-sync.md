@@ -89,7 +89,9 @@ machineblokken met een oude head zijn geen actuele voltooiingsbeslissing.
 ## Veiligheid en herstel
 
 De privileged job checkt **uitsluitend main** uit en voert geen code van een PR
-uit, ook niet bij pull_request_target. Eventtekst wordt niet in shellcommando's
+uit. PR-gebeurtenissen gebruiken `pull_request`, omdat GitHub
+`pull_request_target` op publieke repo's standaard blokkeert. Alleen PR's uit
+deze repository vragen de sync aan; die job checkt niets uit. Eventtekst wordt niet in shellcommando's
 geïnterpoleerd. De PR-testjob krijgt geen Linear-secret. De integratie volgt geen
 HTTP-redirects met autorisatieheaders en toont geen ruwe API-foutbody's.
 

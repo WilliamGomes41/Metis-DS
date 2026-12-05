@@ -294,7 +294,7 @@ def test_repository_workflow_uses_only_main_with_credentials_and_has_no_chat_hos
     root = Path(__file__).resolve().parents[1]
     workflow = yaml.safe_load((root / ".github/workflows/linear-github-sync.yml").read_text())
     events = workflow.get("on", workflow.get(True))
-    assert set(events) == {"schedule", "pull_request_target", "issues", "issue_comment", "workflow_dispatch"}
+    assert set(events) == {"schedule", "pull_request", "issues", "issue_comment", "workflow_dispatch"}
     job = workflow["jobs"]["reconcile"]
     checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["ref"] == "refs/heads/main"
@@ -317,8 +317,10 @@ def test_event_runs_only_request_the_serialized_sync_on_main():
     root = Path(__file__).resolve().parents[1]
     workflow = yaml.safe_load((root / ".github/workflows/linear-github-sync.yml").read_text())
     reconcile, request = workflow["jobs"]["reconcile"], workflow["jobs"]["request-sync"]
-    for event in ("pull_request_target", "issues", "issue_comment"):
+    for event in ("pull_request", "issues", "issue_comment"):
         assert f"'{event}'" in request["if"] and f"'{event}'" not in reconcile["if"]
+    # Forks krijgen geen schrijftoken; alleen PR's uit deze repository vragen de sync aan.
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in request["if"]
     for event in ("schedule", "workflow_dispatch"):
         assert f"'{event}'" in reconcile["if"]
     assert "github.repository == 'WilliamGomes41/Metis-DS'" in request["if"]
@@ -329,6 +331,24 @@ def test_event_runs_only_request_the_serialized_sync_on_main():
     assert "gh workflow run linear-github-sync.yml" in run and "--ref main" in run
     assert "github.event." not in run
     assert reconcile["concurrency"] == {"group": "github-linear-sync-MET", "cancel-in-progress": False}
+
+
+def test_pr_events_do_not_use_the_restricted_pull_request_target_trigger():
+    """GitHub blokkeert pull_request_target standaard op publieke repo's (startup_failure).
+
+    # release-control-evidence: scope/belofte
+    # release-control-evidence: slop
+    # release-control-evidence: releasebewijs
+    """
+    import yaml
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.safe_load((root / ".github/workflows/linear-github-sync.yml").read_text())
+    events = workflow.get("on", workflow.get(True))
+    assert "pull_request_target" not in events
+    assert set(events["pull_request"]["types"]) == {
+        "opened", "synchronize", "reopened", "edited", "closed", "ready_for_review"}
+    request = workflow["jobs"]["request-sync"]
+    assert not any("uses" in step for step in request["steps"]), "Geen checkout van PR-code"
 
 
 def test_github_pagination_reads_beyond_first_hundred():
