@@ -90,18 +90,21 @@ def _prepare(store, con, sid, histories, envelope, previous):
     for obj in current:
         old = previous.get(obj['object_id'])
         proof = (old or {}).get('proof')
+        inputs = source_input(obj)
         if (proof and proof.get('producer') == producer_contract()
-                and proof.get('input_hash') == stable_hash(source_input(obj))):
+                and proof.get('input_hash') == stable_hash(inputs)):
             reuse[obj['object_id']] = proof
         else:
-            needed.append(obj)
+            needed.append(inputs)
     fragments = None
     if needed and str(envelope.get('class')) != 'beslisboom':
         from src.workflows.formation_task_store_v1 import FormationTaskStore
         # The existing source reader verifies selected membership/mapping only;
         # it neither opens the original binary nor reconstructs source on GET.
-        fragments = FormationTaskStore(store).read_review_source(envelope,
-            objects=[source_input(obj) for obj in needed], con=con)
+        # A detached strength proof needs its original applicability scope,
+        # including uncited contradictory labels. Ordinary proofs stay windowed.
+        fragments = FormationTaskStore(store).read_review_source(
+            envelope, objects=None if any('strength_confirmation' in inputs for inputs in needed) else needed, con=con)
         if fragments is None:
             raise WorkflowDocumentStoreError('review_card_retained_source_unprepared')
     records = {}

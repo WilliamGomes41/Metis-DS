@@ -173,6 +173,11 @@ def test_pdf_strength_label_survives_annotation_build_admission_and_review(
     assert approval['decision'] == 'approve'
     assert approval['object_version'] == stored['object_version']
     assert approval['canonical_object_hash'] == compute_canonical_object_hash(stored)
+    from src.workflows.review_card_inputs_postgres_v1 import capture_review_cards
+    with console.workflow_document_store._connect() as con:
+        capture = capture_review_cards(console.workflow_document_store, con, [sid])[sid]
+    facts = next(o for o in capture['objects'] if o['object_id'] == stored['object_id'])
+    assert facts.proof['confirmed_strength_anchor'] == [witness[key] for key in ('block_id', 'start', 'end')]
 
 
 @pytest.mark.parametrize('layout', ['same', 'following'])
