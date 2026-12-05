@@ -194,6 +194,7 @@ class ReadSource(PreparedSource):
         self.reference = freeze(reference)
         self.complete = complete
         self._docling_loader = docling_loader
+        self._captured_docling_record = None
         self.raw = freeze(raw)
         self.payload = freeze({**header, 'views': views,
                                'read_scope': 'complete' if complete else 'dependency_window'})
@@ -202,7 +203,7 @@ class ReadSource(PreparedSource):
     def capture_docling_record(self):
         # Capture into this read window before a command enters its I/O-free phase.
         if self._docling_loader is not None:
-            self._captured_docling_record = self._docling_loader()
+            self._captured_docling_record = freeze(self._docling_loader())
             self._docling_loader = None
 
     @property
