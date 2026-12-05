@@ -815,7 +815,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         panel = document_check_panel(state, document, requested, actor=actor, published=published,
                                      source_position=source_position, recovery_notice=section_notice)
         view = 'controle' if 'inspection' in state else 'annoteren'
-        for key in ('inspection', 'materialization_context'):
+        for key in ('inspection', 'materialization_context', 'contents_positions'):
             state.pop(key, None)
         # Visible source text already travels in accessible HTML. The active card can also
         # cite exact ranges outside this window; its additional blocks travel just once.

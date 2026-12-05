@@ -92,7 +92,7 @@ html[data-annotation-view=annoteren] .annotation-contents .annotation-contents-t
     padding: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
+    scrollbar-width: none;
   }
 }
 @media (max-width: 1080px) {
