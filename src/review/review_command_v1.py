@@ -155,7 +155,7 @@ def _refuse_static_disposition(command):
         require_allowed_review_disposition(command)
 
 
-def _prepare_review_source_inputs(console, envelope, original_ids):
+def _prepare_review_source_inputs(console, envelope, original_ids, *, capture_docling=False):
     sid = envelope["snapshot_id"]
     documents = console.workflow_document_store
     source_path = frozen = fragments = None
@@ -164,13 +164,19 @@ def _prepare_review_source_inputs(console, envelope, original_ids):
         try:
             source_path, frozen = console._verified_source_bytes(envelope)
             fragments = console._read_source_fragments(envelope, source_path)
-            from src.vorming.prepared_source_views_v1 import prepare
-            fragments = prepare(fragments).fragments
-        except ConsoleError as exc:
+            from src.vorming.docling_contract_v1 import CONTRACT as DOCLING_CONTRACT
+            from src.vorming.prepared_source_views_v1 import ReadSource, prepare
+            source = prepare(fragments)
+            fragments = source.fragments
+            if capture_docling and isinstance(source, ReadSource) and any(
+                str(row.get('parser_version') or '').startswith(DOCLING_CONTRACT + '/') for row in fragments
+            ):
+                source.capture_docling_record()
+        except (ConsoleError, WorkflowDocumentStoreError) as exc:
             # Existing safe disposition/defer paths need no source. Keep
             # their contract; the original kernel raises this pinned error
             # if its chosen branch actually requires source validation.
-            source_failure = exc.code
+            source_failure = exc.code if isinstance(exc, ConsoleError) else str(exc)
             fragments = None
     original_checks = None
     if original_ids is not None:
@@ -485,7 +491,7 @@ def _execute_prepared_command(console, command, invoke, *, compact=False, admiss
         if not source_resolution:
             _refuse_static_disposition(command)
         envelope, path, frozen, fragments, source_error, originals = _prepare_review_source_inputs(
-            console, envelope, command.get('_original_ids'))
+            console, envelope, command.get('_original_ids'), capture_docling=True)
         try:
             with workflow_read_transaction(reviews):
                 current, histories, bindings, events = _batch_state(console, command, envelope, generation,

@@ -199,10 +199,17 @@ class ReadSource(PreparedSource):
                                'read_scope': 'complete' if complete else 'dependency_window'})
         self._populate(self.raw, self.payload, stored_filters=header['filters'])
 
+    def capture_docling_record(self):
+        # Capture into this read window before a command enters its I/O-free phase.
+        if self._docling_loader is not None:
+            self._captured_docling_record = self._docling_loader()
+            self._docling_loader = None
+
     @property
     def docling_record(self):
-        # Only explicit consumers of original Docling evidence request it.
-        # Passage mapping uses the exact retained fragment locators directly.
+        # Ordinary source reads still load Docling evidence only on demand.
+        if self._docling_loader is None:
+            return self._captured_docling_record
         return self._docling_loader()
 
 

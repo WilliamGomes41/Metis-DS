@@ -12,6 +12,7 @@ The generated PDFs exercise two layouts independently of the full source PDF.
 # release-control-evidence: releasebewijs
 """
 from copy import deepcopy
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -74,16 +75,40 @@ def label_anchor(view, label=LABEL):
     return {'block_id': block['block_id'], 'start': start, 'end': start + len(label), 'quote': label}
 
 
-@pytest.mark.parametrize('layout,manual,label', [
-    ('same', False, LABEL),
-    ('following', False, LABEL),
-    ('same', True, LABEL),
-    ('following', True, LABEL),
-    ('following', True, 'Sterke aanbeveling'),
-], ids=['automatic-same', 'automatic-following', 'manual-same', 'manual-following', 'manual-no-direction'])
+def _use_docling_strength_fixture(monkeypatch):
+    from src.vorming import docling_pdf_v1
+    from src.vorming.docling_contract_v1 import translate
+    from tests.test_docling_contract_v1 import result
+
+    def extract(path, *, document_id, source_id, **kwargs):
+        digest = sha256(path.read_bytes()).hexdigest()
+        payload = result()
+        payload['source_sha256'] = digest
+        page = payload['document']['pages']['1']
+        page['size'] = {'width': 840, 'height': 842}
+        text = f'{STATEMENT} {LABEL}'
+        item, = payload['document']['texts']
+        item.update(text=text, orig=text)
+        item['prov'][0]['charspan'] = [0, len(text)]
+        return translate(payload, document_id=document_id, source_id=source_id, source_sha256=digest)
+
+    monkeypatch.setattr(docling_pdf_v1, 'extract', extract)
+
+
+@pytest.mark.parametrize('layout,manual,label,extractor', [
+    ('same', False, LABEL, 'legacy-comparison'),
+    ('following', False, LABEL, 'legacy-comparison'),
+    ('same', True, LABEL, 'legacy-comparison'),
+    ('following', True, LABEL, 'legacy-comparison'),
+    ('following', True, 'Sterke aanbeveling', 'legacy-comparison'),
+    ('same', True, LABEL, 'docling'),
+], ids=['automatic-same', 'automatic-following', 'manual-same', 'manual-following',
+        'manual-no-direction', 'docling'])
 def test_pdf_strength_label_survives_annotation_build_admission_and_review(
-        tmp_path, production_console, monkeypatch, layout, manual, label):
-    monkeypatch.setenv('METIS_PDF_EXTRACTOR', 'legacy-comparison')
+        tmp_path, production_console, monkeypatch, layout, manual, label, extractor):
+    monkeypatch.setenv('METIS_PDF_EXTRACTOR', extractor)
+    if extractor == 'docling':
+        _use_docling_strength_fixture(monkeypatch)
     console = production_console(root=tmp_path, immutable_source_store=MemorySourceStore())
     actor, sid, view, selection = prepare_recommendation_pdf(console, layout, labels=(label,))
     witness = label_anchor(view, label)
@@ -137,9 +162,17 @@ def test_pdf_strength_label_survives_annotation_build_admission_and_review(
                           recommendation_strength_level='strong')
         result = client.post('/review', data=fields, follow_redirects=False)
         assert result.status_code == 303, result.text
+    console = restart_production(console)
     stored = candidate(console, sid)
+    assert stored['object_id'] == obj['object_id']
     assert stored['confirmed_recommendation_semantics']['strength'] == 'strong'
     assert stored['confirmed_recommendation_semantics']['strength_evidence_span'] == label
+    approvals = [binding for binding in console.object_review_bindings(sid)
+                 if binding['object_id'] == stored['object_id'] and binding['valid']]
+    approval, = approvals
+    assert approval['decision'] == 'approve'
+    assert approval['object_version'] == stored['object_version']
+    assert approval['canonical_object_hash'] == compute_canonical_object_hash(stored)
 
 
 @pytest.mark.parametrize('layout', ['same', 'following'])
