@@ -1,0 +1,191 @@
+.annotation-confirm-contents { max-width: 48rem; margin: 1.5rem auto; }
+.annotation-confirm-contents ol { padding: 0; list-style: none; margin: 0 0 1.25rem; }
+.annotation-confirm-contents li {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr) auto;
+  column-gap: .75rem;
+  border-bottom: 1px solid var(--line);
+  padding-block: .5rem;
+  padding-inline-start: calc(var(--heading-indent) * 1.25rem);
+}
+.annotation-confirm-contents li label { grid-column: 2 / -1; margin: 0 0 .25rem; font-size: .875rem; }
+.annotation-confirm-contents li :is(input, select) { width: 100%; min-width: 0; margin: 0; }
+.annotation-confirm-contents button { min-height: 2.75rem; }
+.annotation-confirm-contents-hint { margin: 0 0 .75rem; color: var(--muted); font-size: .875rem; }
+.annotation-confirm-contents-number { grid-column: 1; grid-row: 2; align-self: center; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .annotation-confirm-contents li {
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+    padding-inline-start: calc(var(--heading-indent) * .5rem);
+  }
+  .annotation-confirm-contents li select { grid-column: 2; }
+}
+
+.annotation-contents-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .25rem; }
+.annotation-contents .annotation-contents-head h2 { margin: 0; }
+.annotation-contents-toggle, .annotation-contents-toggle .icon-row,
+.annotation-contents-original, .annotation-contents-toggle .icon-open { display: none; }
+html[data-annotation-contents=collapsed] .annotation-contents-toggle .icon-close { display: none; }
+html[data-annotation-contents=collapsed] .annotation-contents-toggle .icon-open { display: block; }
+html[data-annotation-view=annoteren] .annotation-contents .annotation-contents-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0;
+}
+.annotation-workplace .annotation-contents a {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+.annotation-contents-number, .annotation-confirm-contents-number {
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--paars);
+}
+.annotation-contents-number { flex: none; min-width: 1.75rem; }
+.annotation-contents-title { min-width: 0; overflow-wrap: anywhere; }
+.annotation-contents li:not([data-contents-top]) .annotation-contents-number,
+.annotation-confirm-contents li:not([data-contents-top]) .annotation-confirm-contents-number,
+:is(.annotation-contents, .annotation-confirm-contents) li[data-number-source=none]
+  :is(.annotation-contents-number, .annotation-confirm-contents-number) { font-weight: 400; color: var(--muted); }
+.annotation-contents a[aria-current=location] {
+  background: var(--water-light);
+  box-shadow: inset 3px 0 0 var(--paars);
+  border-radius: 0 6px 6px 0;
+  font-weight: 700;
+}
+.annotation-workplace[data-annotation-mode=controle] .annotation-contents a { display: block; }
+.annotation-workplace[data-annotation-mode=controle] .annotation-contents-original { display: inline; }
+.annotation-workplace[data-annotation-mode=controle] :is(.annotation-contents-number, .annotation-contents-title) { display: none; }
+
+@media (min-width: 1081px) {
+  html[data-annotation-view=annoteren] .annotation-workplace .annotation-contents ul {
+    max-height: calc(var(--annotation-pane-height, 100dvh - 2rem) - 4.5rem);
+  }
+  html[data-annotation-contents=collapsed] .annotation-document .annotation-page { width: min(100%, 890px); max-width: 100ch; }
+  html[data-annotation-contents=collapsed] .annotation-workplace:has(.annotation-contents) {
+    grid-template-columns: 3.5rem minmax(0, 2.29fr) minmax(19rem, 1fr);
+  }
+  html[data-annotation-contents=collapsed] .annotation-workplace .annotation-contents {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: .5rem;
+    padding: .375rem .25rem;
+    max-height: var(--annotation-pane-height, calc(100dvh - 2rem));
+  }
+  html[data-annotation-contents=collapsed] .annotation-workplace .annotation-contents ul {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: .25rem;
+    width: 100%;
+    min-height: 0;
+    max-height: none;
+    padding: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+}
+@media (max-width: 1080px) {
+  .annotation-contents-toggle .icon-side { display: none; }
+  .annotation-contents-toggle .icon-row { display: block; }
+  html[data-annotation-contents=collapsed] .annotation-workplace .annotation-contents {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    padding: .5rem .75rem;
+  }
+  html[data-annotation-contents=collapsed] .annotation-contents-head { order: 2; }
+  html[data-annotation-contents=collapsed] .annotation-workplace .annotation-contents ul {
+    display: flex;
+    flex: 1 1 auto;
+    gap: .25rem;
+    min-width: 0;
+    max-height: none;
+    padding: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  html[data-annotation-contents=collapsed] .annotation-workplace .annotation-contents li { width: 2.75rem; }
+  html[data-annotation-contents=collapsed] .annotation-contents a[aria-current=location] {
+    box-shadow: inset 0 -3px 0 var(--paars);
+  }
+}
+
+html[data-annotation-contents=collapsed] .annotation-contents-head { margin: 0; }
+html[data-annotation-contents=collapsed] .annotation-contents
+  :is(.annotation-contents-head h2, .annotation-contents-title, .annotation-section-status) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+html[data-annotation-contents=collapsed] .annotation-contents
+  :is([data-coverage-form], [data-coverage-page], li:not([data-contents-top])),
+html[data-annotation-contents=collapsed] .annotation-contents > p { display: none; }
+html[data-annotation-contents=collapsed] .annotation-workplace .annotation-contents li {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+html[data-annotation-contents=collapsed] .annotation-contents a {
+  position: relative;
+  justify-content: center;
+  gap: 0;
+  width: 100%;
+  height: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+  border-radius: .5rem;
+  text-decoration: none;
+}
+html[data-annotation-contents=collapsed] .annotation-contents-number { min-width: 0; font-size: 1rem; color: var(--text); }
+html[data-annotation-contents=collapsed] .annotation-contents a:hover .annotation-contents-number {
+  text-decoration: underline 2px;
+  text-underline-offset: .2em;
+}
+html[data-annotation-contents=collapsed] .annotation-contents a[aria-current=location] .annotation-contents-number {
+  color: var(--paars);
+}
+html[data-annotation-contents=collapsed] .annotation-workplace .annotation-contents a:focus-visible {
+  outline: 3px solid var(--rood);
+  outline-offset: -3px;
+}
+html[data-theme=dark][data-annotation-contents=collapsed] .annotation-workplace .annotation-contents a:focus-visible {
+  outline-color: var(--review-red);
+}
+html[data-annotation-contents=collapsed] .annotation-contents li[data-chapter-status] .annotation-contents-number {
+  transform: translateY(-.25rem);
+}
+html[data-annotation-contents=collapsed] .annotation-contents li[data-chapter-status] a::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: .3125rem;
+  width: .375rem;
+  height: .375rem;
+  margin-left: -.1875rem;
+  border-radius: 50%;
+}
+html[data-annotation-contents=collapsed] .annotation-contents li[data-chapter-status=checked] a::after { background: var(--paars); }
+html[data-annotation-contents=collapsed] .annotation-contents li[data-chapter-status=open] a::after {
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+html[data-annotation-contents=collapsed] .annotation-contents li[data-chapter-status=stale] a::after { background: var(--review-red); }
+html[data-annotation-contents=collapsed] .annotation-contents li[data-number-source=none]
+  .annotation-contents-number { color: var(--muted); }

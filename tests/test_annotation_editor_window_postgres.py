@@ -323,9 +323,10 @@ def test_open_round_with_many_cards_keeps_section_checks_off_the_editor_request(
     params = {'document':sid, 'extraction_hash':full['extraction_hash'], 'normalization':full['normalization']}
     loaded_intervals = []
     read_cores = reader._section_cores
-    def measure(con, row, nav, header, start, end):
+    def measure(con, row, nav, header, start, end, *, extra=()):
         loaded_intervals.append((start, end))
-        return read_cores(con, row, nav, header, start, end)
+        assert all(last - first <= 2 for first, last in extra)
+        return read_cores(con, row, nav, header, start, end, extra=extra)
     monkeypatch.setattr(reader, '_section_cores', measure)
     authoritative = annotations.overview(console, **access, include_coverage=True)[coverage.KEY]
     all_seen = []
@@ -333,6 +334,9 @@ def test_open_round_with_many_cards_keeps_section_checks_off_the_editor_request(
         partial = reader.coverage_view(console, **access, offset=offset)
         assert len(partial[coverage.KEY]['sections']) <= reader.COVERAGE_PAGE
         all_seen.extend(partial[coverage.KEY]['sections'])
+        assert partial[coverage.KEY]['chapter_statuses'] == {
+            section['block_id']: section['status'] for section in authoritative['sections']
+        }
     assert all_seen == authoritative['sections']
     assert len(loaded_intervals) == 3 and all(end - start <= 2 * reader.COVERAGE_PAGE for start, end in loaded_intervals)
     response = client.get('/annotations/section-coverage', params={**params, 'offset':24})

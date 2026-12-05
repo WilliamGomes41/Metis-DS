@@ -96,8 +96,12 @@ async function checkColdModules(browser, page, base, first) {
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     const last = page.locator('[data-source-block]').filter({hasText: 'Lees passage 65 met zorg.'});
     assert.equal(await last.count(), 0, 'a distant section is not transported and mounted on opening');
-    const lateHeading = page.getByRole('navigation', {name: 'Inhoudsopgave', exact: true})
-      .getByRole('link', {name: renamed.title, exact: true});
+    const contents = page.getByRole('navigation', {name: 'Inhoudsopgave', exact: true});
+    await page.setViewportSize({width:1440, height:900});
+    assert.equal(Math.round((await contents.locator('li[data-contents-top] a').first().boundingBox()).width), 46);
+    assert.ok(await contents.locator('ul').evaluate(list => list.scrollHeight > list.clientHeight));
+    await page.setViewportSize({width:390, height:900});
+    const lateHeading = contents.getByRole('link', {name: '65 ' + renamed.title, exact: true});
     await lateHeading.focus();
     const address = await lateHeading.evaluate(link=>link.href);
     const headingId = new URL(address).searchParams.get('block');
@@ -157,6 +161,7 @@ async function checkColdModules(browser, page, base, first) {
     assert.equal(await page.evaluate(()=>getSelection().toString()),'L',
       'the correct late passage is selectable while both open-round section checks and saved cards are unavailable');
     releaseCoverage(); releaseCards();
+    await page.getByRole('button', {name:'Titels in de inhoudsopgave', exact:true}).click();
     await page.getByRole('button',{name:'Dekking hele richtlijn controleren',exact:true}).waitFor();
     assert.ok(first.document && second.document && first.document !== second.document);
     assert.equal(first.scripts.length, 2);

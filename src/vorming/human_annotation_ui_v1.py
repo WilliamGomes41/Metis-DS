@@ -161,7 +161,53 @@ def location_label(block):
     return ' · '.join(labels)
 
 
-def source_contents_html(entries, *, coverage=None, document='', editable=True):
+SOURCE_HEADING_NUMBER = re.compile(r'^\s*([0-9]{1,3}(?:\.[0-9]{1,3}){0,4})\.?\s+(?=\S)')
+CONTENTS_PREFERENCE = 'metis-annotation-contents:annoteren'
+
+
+def contents_numbering(entries):
+    """Project heading numbers from confirmed titles and levels, never from storage."""
+    if not entries:
+        return []
+    top = min(row['level'] for row in entries)
+    matches = [SOURCE_HEADING_NUMBER.match(row['title']) for row in entries]
+    top_matches = [match for row, match in zip(entries, matches) if row['level'] == top]
+    source_numbering = 2 * sum(match is not None for match in top_matches) >= len(top_matches)
+    stack, counts = [], [0]
+    result = []
+    for row, match in zip(entries, matches):
+        level = row['level']
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+            counts.pop()
+        counts[-1] += 1
+        stack.append((level, str(counts[-1])))
+        counts.append(0)
+        if source_numbering:
+            number = match[1] if match else '–'
+            title = row['title'][match.end():] if match else row['title']
+        else:
+            number = '.'.join(part for _, part in stack)
+            title = row['title']
+        result.append((number, title, level - top))
+    return result
+
+
+CONTENTS_TOGGLE = (
+    '<button type="button" class="btn-secondary annotation-icon-action annotation-contents-toggle" '
+    'aria-controls="annotation-contents-list" aria-expanded="true" '
+    'aria-label="Titels in de inhoudsopgave" title="Inhoudsopgave inklappen">'
+    '<svg class="icon-side" viewBox="0 0 24 24" aria-hidden="true">'
+    '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>'
+    '<path class="icon-open" d="m13 8 4 4-4 4"/><path class="icon-close" d="m17 8-4 4 4 4"/></svg>'
+    '<svg class="icon-row" viewBox="0 0 24 24" aria-hidden="true">'
+    '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>'
+    '<path class="icon-open" d="m8 13 4 4 4-4"/><path class="icon-close" d="m8 17 4-4 4 4"/></svg>'
+    '</button>'
+)
+
+
+def source_contents_html(entries, *, coverage=None, document='', editable=True, positions=None, headings=None):
     if not entries:
         return ''
     full = coverage is not None and coverage['scope'] == 'full'
@@ -181,8 +227,19 @@ def source_contents_html(entries, *, coverage=None, document='', editable=True):
         rows = [known.get(item['block_id'], item) for item in entries]
     else:
         rows = coverage['sections'] if full else entries
+    headings = entries if headings is None else headings
+    numbers = {row['block_id']: number for row, number in zip(headings, contents_numbering(headings))}
     for row in rows:
-        target = quote(row['block_id'], safe='')
+        block_id = row['block_id']
+        target = quote(block_id, safe='')
+        number, title, indent = numbers.get(block_id, ('–', row['title'], 0))
+        top = not headings or (block_id in numbers and indent == 0)
+        position = (positions or {}).get(block_id)
+        position_attr = f' data-contents-position="{position}"' if type(position) is int else ''
+        top_attr = ' data-contents-top' if top else ''
+        unnumbered = ' data-number-source="none"' if number == '–' else ''
+        chapter_status = row.get('status') or (coverage or {}).get('chapter_statuses', {}).get(block_id)
+        status_attr = f' data-chapter-status="{chapter_status}"' if chapter_status else ''
         detail = ''
         if full and 'status' in row:
             status = {'checked': 'Nagekeken', 'stale': 'Opnieuw nakijken', 'open': 'Nog te controleren'}[row['status']]
@@ -190,9 +247,14 @@ def source_contents_html(entries, *, coverage=None, document='', editable=True):
             if editable and row['status'] != 'checked':
                 detail += coverage_form({'section': row['block_id'], 'fingerprint': row['fingerprint']},
                                         'Markeer als nagekeken', target=row['title'])
+        number_hidden = ' aria-hidden="true"' if number == '–' else ''
+        tooltip = row['title'] if number == '–' else f'{number} · {title}'
         items.append(
-            f'<li style="--contents-indent:{row["level"] - 1}">'
-            f'<a href="#{target}">{escape(row["title"])}</a>{detail}</li>'
+            f'<li style="--contents-indent:{row["level"] - 1}"{top_attr}{unnumbered}{status_attr}{position_attr}>'
+            f'<a href="#{target}" title="{escape(tooltip, quote=True)}">'
+            f'<span class="annotation-contents-original">{escape(row["title"])}</span>'
+            f'<span class="annotation-contents-number"{number_hidden}>{number}</span>'
+            f'<span class="annotation-contents-title">{escape(title)}</span></a>{detail}</li>'
         )
     scope = ''
     if coverage is not None and editable:
@@ -206,24 +268,36 @@ def source_contents_html(entries, *, coverage=None, document='', editable=True):
             if 0 <= offset < total:
                 scope += f'<button type="button" data-coverage-page="{offset}">{label}</button>'
     return ('<nav class="annotation-contents" aria-label="Inhoudsopgave">'
-            '<h2 tabindex="-1">Inhoudsopgave</h2>' + scope + '<ul>' + ''.join(items) + '</ul></nav>')
+            '<div class="annotation-contents-head"><h2 tabindex="-1">Inhoudsopgave</h2>'
+            + CONTENTS_TOGGLE + '</div>' + scope + '<ul id="annotation-contents-list">'
+            + ''.join(items) + '</ul></nav>')
 
 
-def confirm_contents_html(document, basis, entries, *, annotation=''):
+def confirm_contents_html(document, basis, entries, *, annotation='', script_url=''):
     rows = []
-    for index, row in enumerate(entries, 1):
+    for index, (row, (number, _title, indent)) in enumerate(zip(entries, contents_numbering(entries)), 1):
+        top = ' data-contents-top' if indent == 0 else ''
+        unnumbered = ' data-number-source="none"' if number == '–' else ''
+        hidden = ' aria-hidden="true"' if unnumbered else ''
+        description = '' if unnumbered else f' aria-describedby="heading-{index}-number"'
         options = ''.join(
             f'<option value="{level}"{" selected" if level == row["level"] else ""}>Niveau {level}</option>'
             for level in range(1, 5)
         )
         rows.append(
-            '<li><input type="hidden" name="anchor" value="' + escape(row['block_id'], quote=True) + '">'
+            f'<li style="--heading-indent:{indent}"{top}{unnumbered}><input type="hidden" name="anchor" value="' + escape(row['block_id'], quote=True) + '">'
             f'<label for="heading-{index}">Kop {index}</label>'
-            f'<input id="heading-{index}" name="title" value="{escape(row["title"], quote=True)}" required maxlength="2000">'
+            f'<span class="annotation-confirm-contents-number" id="heading-{index}-number"{hidden}>{number}</span>'
+            f'<input id="heading-{index}" name="title" value="{escape(row["title"], quote=True)}"'
+            f'{description} required maxlength="2000">'
             f'<select name="level" aria-label="Kopniveau voor kop {index}">{options}</select></li>'
         )
     if rows:
-        body = '<h2>Klopt de inhoudsopgave?</h2><ol>' + ''.join(rows) + '</ol>'
+        body = ('<h2>Klopt de inhoudsopgave?</h2><p class="annotation-confirm-contents-hint">'
+                'Het nummer links is het hoofdstuknummer tijdens het annoteren.</p><ol>'
+                + ''.join(rows) + '</ol>')
+        if script_url:
+            body += f'<script type="module" src="{escape(script_url, quote=True)}"></script>'
     else:
         body = '<p>Deze bron bevat geen koppen. Je kunt het hele document als één sectie controleren.</p>'
     annotation_field = (f'<input type="hidden" name="annotation" value="{escape(annotation, quote=True)}">'
@@ -235,13 +309,7 @@ def confirm_contents_html(document, basis, entries, *, annotation=''):
         f'<input type="hidden" name="basis" value="{escape(basis, quote=True)}">'
         + annotation_field + body +
         '<button class="btn-primary" type="submit">Bevestig en ga annoteren</button></form></section>'
-        '<style>.annotation-confirm-contents{max-width:48rem;margin:1.5rem auto}'
-        '.annotation-confirm-contents ol{padding:0;list-style:none;margin:0 0 1.25rem}'
-        '.annotation-confirm-contents li{display:grid;grid-template-columns:minmax(0,1fr) auto;'
-        'column-gap:.75rem;border-bottom:1px solid var(--line);padding:.5rem 0}'
-        '.annotation-confirm-contents li label{grid-column:1/-1;margin:0 0 .25rem;font-size:.875rem}'
-        '.annotation-confirm-contents li :is(input,select){width:100%;min-width:0;margin:0}'
-        '.annotation-confirm-contents button{min-height:2.75rem}</style>'
+
     )
 
 
@@ -255,7 +323,8 @@ def source_document_html(blocks):
     def source_text(block):
         identity = escape(block['block_id'], quote=True)
         return ('<span class="annotation-source-text" data-source-block="' + identity +
-                '" id="' + identity + '" tabindex="0" aria-describedby="annotation-keyboard-hint" title="' +
+                '" id="' + identity + '" data-source-position="' + str(block['position']) +
+                '" tabindex="0" aria-describedby="annotation-keyboard-hint" title="' +
                 escape(location_label(block), quote=True) + '">' + escape(block['text']) + '</span>')
 
     for index, block in enumerate(blocks):
@@ -463,7 +532,11 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                    else definition['entries'])
         if not entries and state['blocks']:
             entries = [{'block_id': state['blocks'][0]['block_id'], 'title': 'Hele document', 'level': 1}]
-        return source_contents_html(entries, coverage=coverage, document=document, editable=editable)
+        positions = state.get('contents_positions')
+        if positions is None:
+            positions = {block['block_id']: block['position'] for block in state['blocks'] if 'position' in block}
+        return source_contents_html(entries, coverage=coverage, document=document, editable=editable,
+                                    positions=positions, headings=definition['entries'])
 
     install_source_routes(app, console, require, source_document_html=source_document_html,
                           confirmed_contents=confirmed_contents)
@@ -698,13 +771,15 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             body = ('<h1>Inhoudsopgave bevestigen</h1><h2>' + esc(state['title']) + '</h2>'
                     f'<p><a target="_blank" rel="noopener" href="{esc(original)}">Open het vastgelegde origineel</a></p>'
                     + confirm_contents_html(document, state['extraction_hash'], proposed_contents,
-                                            annotation=request.query_params.get('annotation', '')))
+                                            annotation=request.query_params.get('annotation', ''),
+                                            script_url=script_urls['contents-confirm.js']))
             return HTMLResponse(page(nav(actor, 'selection') + '<section class="room">' + body + '</section>',
-                                     title='Inhoudsopgave bevestigen'), headers={'Cache-Control': 'no-store'})
+                                     title='Inhoudsopgave bevestigen', stylesheets=('annotation-contents.css',)),
+                                headers={'Cache-Control': 'no-store'})
         # Both editor controls use the same bounded, canonical publication history.
         published = document in console.published_snapshot_ids([document])
         contents = (confirmed_contents(state, document, published=published) if confirmed is not None else
-                    source_contents_html(proposed_contents))
+                    source_contents_html(proposed_contents, positions=state.get('contents_positions')))
         blocks = source_document_html(state['blocks'])
         pages = ([row['page'] for row in state['source_pages']] if 'source_pages' in state else
                  list(dict.fromkeys(loc['page'] for block in state['blocks']
@@ -739,7 +814,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                     section_notice = notice
         panel = document_check_panel(state, document, requested, actor=actor, published=published,
                                      source_position=source_position, recovery_notice=section_notice)
-        for key in ('inspection', 'materialization_context'):
+        view = 'controle' if 'inspection' in state else 'annoteren'
+        for key in ('inspection', 'materialization_context', 'contents_positions'):
             state.pop(key, None)
         # Visible source text already travels in accessible HTML. The active card can also
         # cite exact ranges outside this window; its additional blocks travel just once.
@@ -756,10 +832,17 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 'Meer zoekresultaten</button>')
             before = '<button type="button" id="annotation-source-before" hidden>Vorige tekst laden</button>'
             after = '<button type="button" id="annotation-source-after" hidden>Verder lezen</button>'
+        contents_setup = (
+            '<script>(()=>{const h=document.documentElement;'
+            f'h.dataset.annotationView="{view}";'
+            'if(h.dataset.annotationView==="annoteren"){let choice;'
+            f'try{{choice=localStorage.getItem("{CONTENTS_PREFERENCE}")}}catch(_){{}}'
+            'h.dataset.annotationContents=choice==="expanded"?"expanded":"collapsed";}})()</script>'
+        )
         body = '<header class="annotation-workspace-intro">' + intro + '''</header><details class="annotation-instruction"><summary>Hulp bij annoteren</summary><p>Wijs een eigen uitspraak aan: iets wat de bron stelt, definieert, verklaart of aanbeveelt. Selecteer tekst in de bron en kies naast de selectie welke rol de tekst in het kennisobject heeft.</p></details>
 <nav class="annotation-mobile-nav" aria-label="Wisselen tussen bron en annotatie"><a id="annotation-to-controls" href="#annotation-controls">Naar huidige annotatie</a><a id="annotation-to-source" href="#'''+esc(state['blocks'][0]['block_id'] if state['blocks'] else '')+'''">Terug naar bron</a></nav>
 <p id="annotation-coverage-status" role="status"></p>
-<div class="annotation-workplace">'''+contents+'''<div class="annotation-document" tabindex="-1" aria-label="Document in leesvolgorde"><div class="annotation-document-tools"><strong>Documenttekst</strong><span id="annotation-keyboard-hint" class="sr-only">Selecteer rechtstreeks in de bron. Met toetsenbord: focus een passage en gebruik Shift met de pijltoetsen naar links of rechts. Home en End gaan naar begin en einde van de passage.</span>'''+('<label for="annotation-page-nav">Ga naar pagina</label><select id="annotation-page-nav">'+page_options+'</select>' if pages else '')+source_tools+'''</div>'''+before+'''<div id="annotation-source-windows">'''+blocks+'''</div>'''+after+'''<p id="annotation-window-status" role="status"></p></div>
+'''+contents_setup+'''<div class="annotation-workplace" data-annotation-mode="'''+view+'''">'''+contents+'''<div class="annotation-document" tabindex="-1" aria-label="Document in leesvolgorde"><div class="annotation-document-tools"><strong>Documenttekst</strong><span id="annotation-keyboard-hint" class="sr-only">Selecteer rechtstreeks in de bron. Met toetsenbord: focus een passage en gebruik Shift met de pijltoetsen naar links of rechts. Home en End gaan naar begin en einde van de passage.</span>'''+('<label for="annotation-page-nav">Ga naar pagina</label><select id="annotation-page-nav">'+page_options+'</select>' if pages else '')+source_tools+'''</div>'''+before+'''<div id="annotation-source-windows">'''+blocks+'''</div>'''+after+'''<p id="annotation-window-status" role="status"></p></div>
 <aside id="annotation-controls" tabindex="-1" aria-label="Huidige annotatie"><h2>Kennisobject voorbereiden</h2>'''+card_notice+'''
 <p id="annotation-initializing" role="status">De annotatiewerkplek wordt klaargezet.</p>
 <fieldset id="annotation-editor-inputs" aria-label="Annotatie bewerken" disabled>
@@ -886,7 +969,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 .annotation-selection-menu button{min-height:2.25rem;padding:0 .75rem;border:1px solid var(--paars);border-radius:8px;background:var(--wit);color:var(--paars);font:inherit;font-weight:600;cursor:pointer;max-width:100%;white-space:normal;touch-action:manipulation;pointer-events:auto}.annotation-selection-menu button:hover{background:color-mix(in srgb,var(--paars) 10%,var(--wit))}.annotation-selection-menu button:active{opacity:.8}.annotation-selection-menu button:focus-visible{outline:2px solid var(--paars);outline-offset:2px}@media(pointer:coarse){.annotation-selection-menu button{min-height:2.75rem}}#annotation-simple-notes{padding-left:1.1rem;margin:.5rem 0}#annotation-simple-notes:empty,#annotation-simple-status:empty,#annotation-suggestion-note:empty{display:none}#annotation-simple-type{margin-top:1.25rem}#annotation-local-work{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}#annotation-controls button{touch-action:manipulation}#annotation-controls button:focus-visible,#annotation-controls summary:focus-visible{outline:2px solid var(--paars);outline-offset:3px}#annotation-controls button:active{opacity:.8}
 @media(max-width:800px){.annotation-task-actions{padding-bottom:max(1rem,env(safe-area-inset-bottom))}#annotation-controls select{font-size:1rem}.annotation-document{max-height:60dvh}}
 </style>'''
-        return HTMLResponse(page(nav(actor,'selection')+'<section class="room">'+body+'</section>'+css,title='Bron aanwijzen'),
+        return HTMLResponse(page(nav(actor,'selection')+'<section class="room">'+body+'</section>'+css,title='Bron aanwijzen',
+                                 stylesheets=('annotation-contents.css',)),
                             headers={'Cache-Control':'no-store', 'Link':editor_modules})
 
     @app.post('/annotations/structure')

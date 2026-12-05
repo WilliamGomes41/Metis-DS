@@ -29,15 +29,16 @@ const fs=require('node:fs');
     await page.screenshot({path:output+'/structure-confirmation-mobile.png',fullPage:true});
     await page.setViewportSize({width:1440,height:1000});
     await confirm.click();
+    await page.getByRole('button',{name:'Titels in de inhoudsopgave',exact:true}).click();
     await page.getByRole('navigation',{name:'Inhoudsopgave',exact:true})
-      .getByRole('link',{name:'Bevestigde bronselectie',exact:true}).waitFor();
+      .getByRole('link',{name:'1 Bevestigde bronselectie',exact:true}).waitFor();
   }
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
   assert.equal(await page.locator('#annotation-source-input,.annotation-selection-help').count(),0,'The duplicate selection field must be removed');
   assert.equal(await page.getByText('Huidige passage',{exact:true}).count(),0);
   assert.equal(await page.locator('#annotation-ready').isVisible(),false,'Nothing is selected, so there is nothing to save');
   const contents=page.getByRole('navigation',{name:'Inhoudsopgave',exact:true});
-  const headings=contents.getByRole('link',{name:'Herhaalde kop',exact:true});
+  const headings=contents.getByRole('link',{name:/Herhaalde kop$/});
   assert.equal(await headings.count(),2);
   const destinations=await headings.evaluateAll(links=>links.map(link=>decodeURIComponent(link.hash.slice(1))));
   assert.notEqual(destinations[0],destinations[1],'Repeated heading text must navigate to separate source blocks');
@@ -94,7 +95,7 @@ const fs=require('node:fs');
   await touchPage.goto(base+'/annotations?'+new URLSearchParams({document:sid,annotation}));
   const mobileContents=touchPage.getByRole('navigation',{name:'Inhoudsopgave',exact:true});
   {
-    await mobileContents.getByRole('link',{name:'Bevestigde bronselectie',exact:true}).waitFor();
+    await mobileContents.getByRole('link',{name:'1 Bevestigde bronselectie',exact:true}).waitFor();
     await mobileContents.locator('[data-section-status="checked"]').waitFor();
     assert.equal(await mobileContents.locator('[data-section-status="checked"]').count(),1);
     await touchPage.screenshot({path:output+'/section-coverage-mobile.png',fullPage:true});
@@ -103,7 +104,7 @@ const fs=require('node:fs');
     assert.equal(await mobileContents.locator('[data-section-status]').count(),0);
   }
   assert.ok((await mobileContents.boundingBox()).y<(await touchPage.locator('.annotation-document').boundingBox()).y);
-  await mobileContents.getByRole('link',{name:'Herhaalde kop',exact:true}).last().tap();
+  await mobileContents.getByRole('link',{name:/Herhaalde kop$/}).last().tap();
   assert.equal(decodeURIComponent(new URL(touchPage.url()).hash.slice(1)),destinations[1]);
   assert.equal(await touchPage.locator('.annotation-selection-menu').isVisible(),false);
   assert.equal((await read(touchPage)).entries[0].pending_range.block_id,firstId);
