@@ -19,7 +19,8 @@ pytestmark = [
 
 def test_version_change_and_rollback_keep_exact_module_pairs(tmp_path, monkeypatch):
     root = Path(scripts.__file__).parent
-    for name in ("editor.js", "binding.mjs", "tree.js", "build_status.js", "source_status.js"):
+    for name in ("editor.js", "binding.mjs", "contents_confirm.js", "tree.js", "build_status.js",
+                 "source_status.js"):
         copy(root / ("human_annotation_" + name), tmp_path)
     monkeypatch.setattr(scripts, "__file__", str(tmp_path / "scripts.py"))
 
@@ -52,5 +53,5 @@ def test_version_change_and_rollback_keep_exact_module_pairs(tmp_path, monkeypat
             mismatch = client.get(stale_url, headers=auth)
             assert mismatch.status_code == 404
             assert mismatch.headers["cache-control"] == "no-store"
-    for name in ("tree.js", "build.js"):
+    for name in ("contents-confirm.js", "tree.js", "build.js"):
         assert old_urls[name] == new_urls[name]
