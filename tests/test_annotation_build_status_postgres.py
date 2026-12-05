@@ -67,8 +67,10 @@ def test_status_is_document_scoped_and_follows_durable_build_history(
     console._record_processing_failure(sid, stopped, ConsoleError('processing_attempt_expired'),
                                        claim_token=claimed['dispatch']['token'])
     stopped_page = page(client, stopped)
-    assert '>Gestopt<' in stopped_page and 'processing_attempt_expired' in stopped_page
-    assert 'Open Documentcontrole' in stopped_page
+    # Een verlopen poging is een budgetstop: beheer handelt die af via een herstelactie.
+    assert 'Gestopt · stap onbekend' in stopped_page and 'processing_attempt_expired' in stopped_page
+    assert 'De beschikbare tijd voor deze bouwopdracht is verstreken.' in stopped_page
+    assert 'Open Documentcontrole' not in stopped_page
     assert 'Technische details' in stopped_page
     assert 'Kennisobjecten gebouwd' not in stopped_page
     assert status(client, stopped)['working_steps'] == []
