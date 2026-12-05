@@ -31,3 +31,9 @@ naar de oude HTML-ingang (alleen de redirect), 7 → 0 oude labels, en
 2 → 2 publicatie- en 3 → 3 intrekkingsverwijzingen op documentniveau. Alle
 bestaande exporthandlers blijven bereikbaar. De browserlinks in
 `assets/brand/care-companion.js` zijn ook omgezet.
+
+De laatste gerichte proef omvatte 59 PostgreSQL-, karakterisatie- en
+browsertests. Die bevestigden de document- en pogingselectie, exportrechten,
+weergavecontrole, terugkeer naar Vorming bij bronherstel en het uitblijven van
+duurzame wijzigingen door de bewijsweergave. Alle 59 slaagden. Volledige
+regressieverificatie volgt via CI.
