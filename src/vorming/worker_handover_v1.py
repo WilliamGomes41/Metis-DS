@@ -123,9 +123,9 @@ def validate(console, con, document, row, active):
         raise ConsoleError('published_objects_must_not_be_rewritten')
 
 
-def block(con, active, error):
+def block(con, snapshot_id, active, error):
     from src.vorming.formation_checkpoint_v1 import finish_task_failure
-    finish_task_failure(con, active, error)
+    finish_task_failure(con, snapshot_id, active, error)
     active['dispatch'].update(state='blocked', blocked_reason=error.code,
         required_action='Nieuwe geautoriseerde start of herstel na oplossen van de blokkade.')
 
@@ -151,7 +151,7 @@ def discover(console, sid, attempt):
         try:
             validate(console, con, document, row, active)
         except ConsoleError as error:
-            block(con, active, error)
+            block(con, sid, active, error)
             return None
         dispatch = active['dispatch']
         if dispatch['state'] == 'claimed' and (datetime.fromisoformat(dispatch['lease_expires_at']) <= now() or worker_expired(active, now())):
@@ -172,7 +172,7 @@ def claim_native(console, sid, attempt_id, *, actor_id=None, stop_event=None, wo
         try:
             validate(console, con, document, row, active)
         except ConsoleError as error:
-            block(con, active, error)
+            block(con, sid, active, error)
             denied = error
         else:
             clock = now()
@@ -211,7 +211,7 @@ def renew(console, sid, claimed):
         try:
             validate(console, con, document, row, active)
         except ConsoleError as error:
-            block(con, active, error)
+            block(con, sid, active, error)
             return False
         boundary = datetime.fromisoformat(active['expires_at'])
         if document_scoped(active):

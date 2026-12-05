@@ -233,6 +233,10 @@ def finalize(console, *, actor_id, snapshot_id, command_id, overview_hash,
         receipt = issued_receipt(con)
         if receipt:
             return receipt
+        # Native discovery owns the durable stop and its recovery evidence,
+        # including expiry between the preflight and this document lock.
+        if (active := latest_build(con, snapshot_id)) and active['state'] == 'running':
+            annotations.fail('processing_attempt_in_progress')
         if 'tree_source' not in basis and (basis.get(document_check.KEY, {}).get('round', {}).get('phase') != 'checking'
                 or 'confirmed_document_structure' not in basis):
             annotations.fail('annotation_document_incomplete')
@@ -276,23 +280,26 @@ def execute(console, *, actor_id, snapshot_id, attempt, deadline):
     from src.workflows.formation_evidence_v1 import human_capture
     from src.vorming.worker_handover_v1 import locked, validate
     from src.vorming.processing_retry_v1 import finish
+    from src.vorming.human_annotation_recovery_v1 import build_step
     store = FormationTaskStore(console.workflow_document_store)
     envelope = deepcopy(console._processing_command_envelope(snapshot_id, attempt_id=attempt['attempt_id']))
-    console._verified_source_bytes(envelope)
-    with console.workflow_document_store._connect() as con:
-        _, seal, entries, _ = human_capture(con, snapshot_id, attempt['attempt_id'])
-    extraction = store.retained_extraction(envelope, seal['extraction_hash'])
-    fragments = stored_extraction({**envelope, 'prepared_source_extraction': extraction})
-    from src.vorming.prepared_source_views_v1 import prepare
-    source_ref = store.publish_review_source(store.prepare_review_source(
-        {'snapshot_id': snapshot_id, 'extraction_hash': seal['extraction_hash']}, prepare(fragments).payload))
+    with build_step(2):
+        console._verified_source_bytes(envelope)
+        with console.workflow_document_store._connect() as con:
+            _, seal, entries, _ = human_capture(con, snapshot_id, attempt['attempt_id'])
+        extraction = store.retained_extraction(envelope, seal['extraction_hash'])
+        fragments = stored_extraction({**envelope, 'prepared_source_extraction': extraction})
+        from src.vorming.prepared_source_views_v1 import prepare
+        source_ref = store.publish_review_source(store.prepare_review_source(
+            {'snapshot_id': snapshot_id, 'extraction_hash': seal['extraction_hash']}, prepare(fragments).payload))
     with locked(console, snapshot_id, attempt['attempt_id']) as (con, document, row, active):
         validate(console, con, document, row, active)
         if active['dispatch'].get('token') != attempt['dispatch']['token']:
             annotations.fail('processing_command_conflict')
         active.setdefault('diagnostic', {})['review_source_ref'] = source_ref
-    prepared = store.prepare_formation_evidence(envelope, attempt_id=attempt['attempt_id'])
-    proof_ref = store.publish_formation_evidence(envelope, prepared)
+    with build_step(3):
+        prepared = store.prepare_formation_evidence(envelope, attempt_id=attempt['attempt_id'])
+        proof_ref = store.publish_formation_evidence(envelope, prepared)
     import json
     objects = [json.loads(payload) for role, _, _, payload in prepared.members if role == 'result']
     if seal.get('revision_basis'):
@@ -334,10 +341,11 @@ def execute(console, *, actor_id, snapshot_id, attempt, deadline):
     prepared_envelope['quality_processing_runs'][-1].update(
         attempt_id=attempt['attempt_id'], execution=MODE, annotation_seal_id=attempt['annotation_seal_id'])
     from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
-    review_preparation = prepare_activation(console.workflow_document_store, prepared_envelope, objects, fragments)
-    if '_document_inputs' in prepared_envelope:
-        prepared_envelope = console.workflow_document_store.prepare_producer_inputs(prepared_envelope)
-    with console._reprocessing_transaction(snapshot_id):
+    with build_step(4):
+        review_preparation = prepare_activation(console.workflow_document_store, prepared_envelope, objects, fragments)
+        if '_document_inputs' in prepared_envelope:
+            prepared_envelope = console.workflow_document_store.prepare_producer_inputs(prepared_envelope)
+    with build_step(4), console._reprocessing_transaction(snapshot_id):
         annotations.authorize(console, actor_id, console._envelope(snapshot_id))
         console._assert_source_work_unchanged(envelope, seal['objects_revision'], 'published_objects_must_not_be_rewritten')
         if envelope.get('successor_guard'):

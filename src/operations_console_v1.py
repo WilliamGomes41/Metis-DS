@@ -2213,7 +2213,7 @@ class OperationsConsole:
             observe('processing_checkpoint', snapshot_id, active, phase=phase)
         return write
 
-    def authorize_processing_recovery(self, *, actor_id, snapshot_id, reason):
+    def authorize_processing_recovery(self, *, actor_id, snapshot_id, reason, build_attempt_id=None):
         """One grant per blocked snapshot; consumption belongs to reservation."""
         from src.vorming.processing_retry_v1 import now, expire_running, status as processing_retry_status
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
@@ -2230,7 +2230,13 @@ class OperationsConsole:
             if self.snapshot_is_published(snapshot_id):
                 raise ConsoleError("published_objects_must_not_be_rewritten")
             objects, revision = self.snapshot_objects_and_revision(snapshot_id, include_blocked=True)
-            if (not self._can_resume_formation(snapshot_id)
+            if build_attempt_id is not None:
+                from src.vorming.human_annotation_recovery_v1 import current_build_stop
+                from src.workflows.workflow_transaction_v1 import workflow_transaction_connection
+                con = workflow_transaction_connection()
+                if con is None or not current_build_stop(con, snapshot_id, build_attempt_id):
+                    raise ConsoleError("processing_recovery_not_required")
+            elif (not self._can_resume_formation(snapshot_id)
                     and (envelope.get("publication_eligibility") != PRE_REVIEW_BLOCKED or objects
                          or self._bindings.get(snapshot_id))):
                 raise ConsoleError("pre_review_retry_existing_work")

@@ -77,7 +77,7 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
                    a.payload->'dispatch'->>'claimed_at' AS claimed_at,
                    a.payload->'dispatch'->>'claim_number' AS claim_number,
                    a.payload->'dispatch'->>'released_at' AS released_at,
-                   CASE WHEN %(history)s THEN a.payload#>'{diagnostic,annotation_recoveries}' END AS recoveries,
+                   a.payload#>'{diagnostic,annotation_recoveries}' AS recoveries,
                    COALESCE(a.payload#>>'{diagnostic,final_validation,stage}' = 'sealed'
                        AND a.payload#>'{diagnostic,final_validation,formation_evidence_ref}'
                            = a.payload#>'{diagnostic,formation_evidence_ref}'
@@ -94,7 +94,7 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
                 ON s.seal_id = c.seal_id AND s.snapshot_id = c.snapshot_id
              WHERE c.snapshot_id = %(snapshot)s AND a.payload->>'kind' = 'human_annotation_build'
              ORDER BY a.started_at DESC, a.attempt_id DESC
-            """, {'snapshot': snapshot_id, 'history': history}).fetchall()
+            """, {'snapshot': snapshot_id}).fetchall()
         selected = next((row for row in rows if not attempt_id or row['attempt_id'] == attempt_id), None)
         if selected is None and attempt_id:
             raise ConsoleError('annotation_build_unknown')
@@ -109,19 +109,22 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
                       if history and selected and selected['state'] == 'succeeded' else None)
         recovered_ids = set()
         recovery_actions = []
-        if history and selected:
-            if selected['state'] == 'succeeded':
+        if selected:
+            if history and selected['state'] == 'succeeded':
                 recovered_ids = {row['finding']['object_id'] for row in recovery.pending(con, [snapshot_id], before=selected)}
             elif selected['recoveries']:
-                open_rows = {
+                open_rows = {} if not history or published else {
                     (row['finding']['kind'], row['finding']['target']): row
-                    for row in recovery.pending(con, [snapshot_id])
-                    if row['attempt_id'] == selected['attempt_id'] and not published
+                    for row in recovery.pending(con, [snapshot_id], for_management=True)
+                    if row['attempt_id'] == selected['attempt_id']
                 }
                 for finding in selected['recoveries']:
                     row = open_rows.get((finding['kind'], finding['target']), {})
                     recovery_actions.append({
                         'codes': finding['codes'], 'role': finding['role'], 'open': bool(row),
+                        'step': finding.get('step', 2 if finding['kind'] != 'technical' else None),
+                        'category': finding.get('category'),
+                        'operator_role': row.get('operator_role'),
                         'display_name': row.get('display_name'),
                         'action': recovery.action(row) if row.get('assignee_id') == actor['account_id'] else None,
                     })

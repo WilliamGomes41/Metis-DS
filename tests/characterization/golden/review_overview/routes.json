@@ -97,6 +97,24 @@
       ]
     ],
     [
+      "/annotations/build/authorize-recovery",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/build/recovery",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/build/recovery",
+      [
+        "POST"
+      ]
+    ],
+    [
       "/annotations/card-basis",
       [
         "GET"
@@ -242,6 +260,12 @@
     ],
     [
       "/health",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/health/build-recovery",
       [
         "GET"
       ]

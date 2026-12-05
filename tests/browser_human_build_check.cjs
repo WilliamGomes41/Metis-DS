@@ -135,7 +135,7 @@ const assert = require('node:assert/strict');
   await technical.focus();
   await page.keyboard.press('Enter');
   await page.getByText('processing_timeout',{exact:true}).waitFor();
-  await page.getByRole('link',{name:'Open Documentcontrole'}).click();
+  await page.goto(base+'/annotations?'+new URLSearchParams({document:sid,overview:'true'}));
   await page.getByRole('button',{name:'Afronden en bouwen',exact:true}).click();
   await page.waitForURL(url => url.pathname === '/annotations/build');
   await page.waitForFunction(() => document.getElementById('annotation-build-status').dataset.buildState === 'succeeded', {timeout:30000});
