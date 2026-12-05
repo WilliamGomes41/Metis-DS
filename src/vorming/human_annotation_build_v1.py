@@ -166,23 +166,29 @@ def overview(console, *, actor_id, snapshot_id, include_coverage=False):
 
 
 def correction_state(console, snapshot_id, object_id):
-    """Read-only: is this built object waiting for a rebuild of a saved correction?
+    """Return whether a saved correction is waiting for or undergoing a build."""
+    return correction_status(console, snapshot_id, object_id)[0]
 
-    ``None`` when the current object matches its annotation; ``'saved'`` when a
-    correction is stored but no build runs; ``'building'`` while a build runs.
-    Display only: approval of a pending object is refused by the database guard.
-    """
+
+def correction_status(console, snapshot_id, object_id):
+    """Read-only status and any open recovery for this exact object."""
+    from src.vorming.human_annotation_recovery_v1 import pending
+
     with console.workflow_document_store._connect() as con:
         con.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         if con.execute("SELECT to_regprocedure('workflow.annotation_pending_objects(text)') AS name").fetchone()['name'] is None:
-            return None
+            return None, None
         if not con.execute('SELECT 1 FROM workflow.annotation_pending_objects(%s) WHERE object_id=%s',
                            (snapshot_id, object_id)).fetchone():
-            return None
+            return None, None
         active = con.execute("SELECT a.payload->>'state' AS state FROM workflow.annotation_build_commands c "
             "JOIN workflow.processing_attempts a ON a.attempt_id=c.attempt_id WHERE c.snapshot_id=%s "
             "ORDER BY a.started_at DESC,a.attempt_id DESC LIMIT 1", (snapshot_id,)).fetchone()
-    return 'building' if active and active['state'] == 'running' else 'saved'
+        if active and active['state'] == 'running':
+            return 'building', None
+        recovery = next((row for row in pending(con, [snapshot_id])
+                         if row['finding']['object_id'] == object_id), None)
+        return 'saved', recovery
 
 
 def finalize(console, *, actor_id, snapshot_id, command_id, overview_hash,

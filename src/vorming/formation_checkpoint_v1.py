@@ -550,6 +550,8 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
                 elif dispatch.get("budget_expires_at") and datetime.fromisoformat(dispatch["budget_expires_at"]) <= now():
                     error = ConsoleError("source_task_budget_exhausted")
             finish_task_failure(con, active, error)
+            from src.vorming.human_annotation_recovery_v1 import record
+            record(con, snapshot_id, active, error)
             if leased(active):
                 active["dispatch"].update(state="blocked", blocked_reason=getattr(error,"code","processing_dependency_failed"),
                     required_action="Los de blokkade op en start opnieuw met de bestaande herstelautorisatie waar vereist.")

@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 
 from src.operations_console_v1 import ConsoleError
+from src.vorming import human_annotation_recovery_v1 as recovery
 from src.vorming.human_annotation_v1 import authorize
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 
@@ -41,9 +42,9 @@ def _quality_candidates(con, snapshot_id, attempt):
     return None if row is None else set(row['object_ids'])
 
 
-def _review_count(console, actor, snapshot_id, object_ids):
+def _review_result(console, actor, snapshot_id, object_ids, recovered_ids):
     from src.review.review_passage_read_v1 import read_review_navigation
-    from src.review.review_duty_v1 import review_duty_counts
+    from src.review.review_duty_v1 import review_duty_counts, reviewer_route_for
     from src.review.beslisboom_path_v1 import review_path_for_klasse
 
     try:
@@ -51,18 +52,22 @@ def _review_count(console, actor, snapshot_id, object_ids):
     except ConsoleError as error:
         if error.code in {'reviewer_not_named_on_snapshot', 'workflow_document_unavailable',
                           'workflow_review_unavailable'}:
-            return None
+            return None, None
         raise
-    return review_duty_counts(
-        (obj for obj in inputs.objects if obj['object_id'] in object_ids),
-        review_path=review_path_for_klasse(inputs.envelope['class']),
-        bindings=inputs.bindings, fragments=inputs.fragments,
-    )['review_duties']
+    objects = [obj for obj in inputs.objects if obj['object_id'] in object_ids]
+    scope = {'review_path': review_path_for_klasse(inputs.envelope['class']),
+             'bindings': inputs.bindings, 'fragments': inputs.fragments}
+    targets = [(obj['object_id'], duty['canonical_task']) for obj in objects
+               if obj['object_id'] in recovered_ids
+               and (duty := reviewer_route_for(obj, reviewer_id=actor['account_id'], **scope))
+               and duty['actionable']]
+    return review_duty_counts(objects, **scope)['review_duties'], targets[0] if len(targets) == 1 else None
 
 
 def status_overview(console, actor, snapshot_id, attempt_id, *, history):
     envelope = console._envelope(snapshot_id)
     authorize(console, actor['account_id'], envelope)
+    published = history and console.snapshot_is_published(snapshot_id)
     store = console.workflow_document_store
     with workflow_read_transaction(store) as con:
         rows = con.execute("""
@@ -72,6 +77,7 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
                    a.payload->'dispatch'->>'claimed_at' AS claimed_at,
                    a.payload->'dispatch'->>'claim_number' AS claim_number,
                    a.payload->'dispatch'->>'released_at' AS released_at,
+                   CASE WHEN %(history)s THEN a.payload#>'{diagnostic,annotation_recoveries}' END AS recoveries,
                    COALESCE(a.payload#>>'{diagnostic,final_validation,stage}' = 'sealed'
                        AND a.payload#>'{diagnostic,final_validation,formation_evidence_ref}'
                            = a.payload#>'{diagnostic,formation_evidence_ref}'
@@ -88,7 +94,7 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
                 ON s.seal_id = c.seal_id AND s.snapshot_id = c.snapshot_id
              WHERE c.snapshot_id = %(snapshot)s AND a.payload->>'kind' = 'human_annotation_build'
              ORDER BY a.started_at DESC, a.attempt_id DESC
-            """, {'snapshot': snapshot_id}).fetchall()
+            """, {'snapshot': snapshot_id, 'history': history}).fetchall()
         selected = next((row for row in rows if not attempt_id or row['attempt_id'] == attempt_id), None)
         if selected is None and attempt_id:
             raise ConsoleError('annotation_build_unknown')
@@ -101,6 +107,24 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
             ).fetchone()['definition']
         object_ids = (_quality_candidates(con, snapshot_id, selected)
                       if history and selected and selected['state'] == 'succeeded' else None)
+        recovered_ids = set()
+        recovery_actions = []
+        if history and selected:
+            if selected['state'] == 'succeeded':
+                recovered_ids = {row['finding']['object_id'] for row in recovery.pending(con, [snapshot_id], before=selected)}
+            elif selected['recoveries']:
+                open_rows = {
+                    (row['finding']['kind'], row['finding']['target']): row
+                    for row in recovery.pending(con, [snapshot_id])
+                    if row['attempt_id'] == selected['attempt_id'] and not published
+                }
+                for finding in selected['recoveries']:
+                    row = open_rows.get((finding['kind'], finding['target']), {})
+                    recovery_actions.append({
+                        'codes': finding['codes'], 'role': finding['role'], 'open': bool(row),
+                        'display_name': row.get('display_name'),
+                        'action': recovery.action(row) if row.get('assignee_id') == actor['account_id'] else None,
+                    })
 
     if selected is None:
         return envelope, None, []
@@ -108,9 +132,10 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
     latest = selected['attempt_id'] == rows[0]['attempt_id']
     current = latest and selected['current_generation']
     review_count = None
+    review_target = None
     if (current and object_ids is not None and 'reviewer' in actor['roles']
             and actor['account_id'] in envelope.get('named_reviewers', [])):
-        review_count = _review_count(console, actor, snapshot_id, object_ids)
+        review_count, review_target = _review_result(console, actor, snapshot_id, object_ids, recovered_ids)
         # Review is captured by its own reader. A concurrent save or a new
         # attempt between both reads invalidates the proposed Review link.
         with workflow_read_transaction(store) as con:
@@ -127,6 +152,7 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
         if not still_current or not still_current['ok']:
             current = False
             review_count = None
+            review_target = None
 
     finish = selected['finished_at']
     if finish:
@@ -158,6 +184,8 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
         'working_steps': working_steps,
         'built_count': len(object_ids) if object_ids is not None else None,
         'review_count': review_count,
+        'review_target': review_target,
+        'recovery_actions': recovery_actions,
         'can_recover': current and selected['state'] not in {'running', 'succeeded'}
-                       and not console.snapshot_is_published(snapshot_id),
+                       and not (published if history else console.snapshot_is_published(snapshot_id)),
     }, rows if history else []

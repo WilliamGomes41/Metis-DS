@@ -11,7 +11,10 @@ flowchart TD
     START -->|alleen publisher| PUB[Publicatie]
     V -->|richtlijn| A[Inhoudsopgave en annotaties]
     A --> B[Documentcontrole en bouwen]
-    B --> R
+    B -->|Geslaagde bouw| R
+    B -->|Definitieve inhoudelijke stop| STOP[Bestaande bouwpoging met hersteldoel]
+    STOP --> HREF[Bouwopdrachten en Mijn werk]
+    HREF -->|Bevoegde behandelaar, zelfde kaart of sectie| A
     V -->|beslisboom| G[Beslisstructuur vastleggen]
     G -->|beslisroutes beoordelen| R
     V --> UI

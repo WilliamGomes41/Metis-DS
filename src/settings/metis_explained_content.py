@@ -71,6 +71,7 @@ MODELS = (
          Reference("Bevestigde sectie-indeling", "docs/change-contracts/1152-confirmed-document-structure.md"),
          Reference("Sectiedekking in Vorming", "docs/change-contracts/1154-section-coverage.md"),
          Reference("Documentcontrole en bouwen", "docs/change-contracts/1156-annotation-document-check.md"),
+         Reference("Herstel na een inhoudelijke bouwstop", "docs/change-contracts/1281-annotation-build-recovery.md"),
          Reference("Testdocumenten verwijderen", "docs/architecture/test-document-deletion-1037.md"),
          Reference("Wijzigingscontract MET-41", "docs/change-contracts/met41-operational-document-inputs.md"),
          Reference("Leesgrenzen van Review", "docs/architecture/review-input-scopes-951.md"),

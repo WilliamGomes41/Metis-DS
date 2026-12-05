@@ -480,7 +480,13 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         return ('<form method="post" action="/annotations/round" data-annotation-round>'
                 + hidden + '<button type="submit" class="btn-primary">Ik ben klaar met dit document</button></form>')
 
-    def document_check_panel(state, document, annotation=None, *, published=None, source_position=None):
+    def recovery_reasons(codes):
+        fallback = 'Controleer de opgeslagen annotatie en het bronbewijs.'
+        reasons = dict.fromkeys(FINDINGS.get(code, fallback) for code in codes)
+        return ''.join(f'<p>{esc(reason)}</p>' for reason in reasons)
+
+    def document_check_panel(state, document, annotation=None, *, published=None, source_position=None,
+                             recovery_notice=''):
         if console.snapshot_is_published(document) if published is None else published:
             return ''
         if (state.get('document_round') or {}).get('phase') != 'checking':
@@ -496,6 +502,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         findings = state['inspection']['findings']
         body = '<section class="annotation-document-check" aria-labelledby="annotation-document-check-title">'
         body += '<h2 id="annotation-document-check-title" tabindex="-1">Documentcontrole</h2>'
+        body += recovery_notice
         resume = annotation_passage_url(document, source_position)
         body += f'<a class="btn-secondary" data-resume-annotations href="{esc(resume)}">Terug naar annoteren</a>'
         active = state['current_build']
@@ -693,7 +700,22 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         if block and any(row['block_id'] == block for row in state['blocks']):
             source_position = {'block_id': block}
             source_position.update({key: query[key] for key in ('start', 'end') if key in query})
-        panel = document_check_panel(state, document, requested, published=published, source_position=source_position)
+        card_notice = section_notice = ''
+        if not published and (attempt_id := query.get('recovery')):
+            from src.vorming.human_annotation_recovery_v1 import pending
+            from src.workflows.workflow_transaction_v1 import workflow_read_transaction
+            with workflow_read_transaction(console.workflow_document_store) as con:
+                actions = pending(con, [document])
+            for row in actions:
+                finding = row['finding']
+                if row['attempt_id'] != attempt_id or row['assignee_id'] != actor['account_id']:
+                    continue
+                if finding['kind'] == 'annotation' and finding['target'] == requested:
+                    card_notice = '<div class="banner" data-build-recovery>' + recovery_reasons(finding['codes']) + '</div>'
+                elif finding['kind'] == 'section' and finding['target'] == block:
+                    section_notice = '<div class="banner" data-build-recovery>' + recovery_reasons(finding['codes']) + '</div>'
+        panel = document_check_panel(state, document, requested, published=published,
+                                     source_position=source_position, recovery_notice=section_notice)
         for key in ('inspection', 'materialization_context'):
             state.pop(key, None)
         # Visible source text already travels in accessible HTML. The active card can also
@@ -715,7 +737,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 <nav class="annotation-mobile-nav" aria-label="Wisselen tussen bron en annotatie"><a id="annotation-to-controls" href="#annotation-controls">Naar huidige annotatie</a><a id="annotation-to-source" href="#'''+esc(state['blocks'][0]['block_id'] if state['blocks'] else '')+'''">Terug naar bron</a></nav>
 <p id="annotation-coverage-status" role="status"></p>
 <div class="annotation-workplace">'''+contents+'''<div class="annotation-document" tabindex="-1" aria-label="Document in leesvolgorde"><div class="annotation-document-tools"><strong>Documenttekst</strong><span id="annotation-keyboard-hint" class="sr-only">Selecteer rechtstreeks in de bron. Met toetsenbord: focus een passage en gebruik Shift met de pijltoetsen naar links of rechts. Home en End gaan naar begin en einde van de passage.</span>'''+('<label for="annotation-page-nav">Ga naar pagina</label><select id="annotation-page-nav">'+page_options+'</select>' if pages else '')+source_tools+'''</div>'''+before+'''<div id="annotation-source-windows">'''+blocks+'''</div>'''+after+'''<p id="annotation-window-status" role="status"></p></div>
-<aside id="annotation-controls" tabindex="-1" aria-label="Huidige annotatie"><h2>Kennisobject voorbereiden</h2>
+<aside id="annotation-controls" tabindex="-1" aria-label="Huidige annotatie"><h2>Kennisobject voorbereiden</h2>'''+card_notice+'''
 <p id="annotation-initializing" role="status">De annotatiewerkplek wordt klaargezet.</p>
 <fieldset id="annotation-editor-inputs" aria-label="Annotatie bewerken" disabled>
 <p id="annotation-status" role="status" aria-live="polite"></p>
@@ -1054,6 +1076,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             if attempt['dispatch_state'] == 'pending':
                 return 'Wacht op verwerking'
             return 'Bezig · stap 4 van 4' if attempt.get('working_steps') == [4] else 'Bezig'
+        if attempt.get('recovery_actions'):
+            return 'Gestopt bij stap 2 · Bron en annotaties verifiëren'
         return 'Geslaagd' if attempt['state'] == 'succeeded' else 'Gestopt'
 
     def build_status(actor, document, attempt, *, history=False):
@@ -1123,18 +1147,36 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             body += '</span></p>'
             if not selected['current']:
                 body += '<p class="banner warn">Deze opdracht hoort bij een eerdere bouw of annotatieversie.</p>'
+            stop = ''
+            recovery_actions = selected['recovery_actions']
             if selected['state'] not in {'running', 'succeeded'}:
                 reason = ERRORS.get(selected['error_code'], '') or 'De bouw is gestopt. Je opgeslagen annotaties zijn bewaard.'
-                body += f'<div class="annotation-build-stop"><p id="annotation-build-detail">{esc(reason)}</p>'
-                if selected['can_recover'] and selected['document_check']:
+                stop = '<div class="annotation-build-stop">'
+                if recovery_actions:
+                    for task in recovery_actions:
+                        stop += recovery_reasons(task['codes'])
+                        if not task['open']:
+                            continue
+                        if task['display_name']:
+                            role = 'Reviewer' if task['role'] == 'reviewer' else 'Researcher'
+                            stop += f'<p>Toegewezen aan <strong>{esc(task["display_name"])}</strong> · {role}</p>'
+                        else:
+                            stop += '<p>Er is geen bevoegde behandelaar voor deze herstelactie.</p>'
+                        if action := task['action']:
+                            stop += f'<p><a class="btn-primary" href="{esc(action["href"])}">{action["label"]}</a></p>'
+                else:
+                    stop += f'<p id="annotation-build-detail">{esc(reason)}</p>'
+                if not recovery_actions and selected['can_recover'] and selected['document_check']:
                     recovery = '/annotations?' + urlencode({'document': document, 'overview': 'true'})
                     recovery += '#annotation-document-check-title'
-                    body += f'<a class="btn-primary" href="{esc(recovery)}">Open Documentcontrole</a>'
-                body += ('<details><summary>Technische details</summary><dl>'
+                    stop += f'<a class="btn-primary" href="{esc(recovery)}">Open Documentcontrole</a>'
+                stop += ('<details><summary>Technische details</summary><dl>'
                          f'<div><dt>Meldcode</dt><dd>{esc(selected["error_code"] or "Niet vastgelegd")}</dd></div>'
                          f'<div><dt>Poging-ID</dt><dd>{esc(selected["attempt_id"])}</dd></div></dl></details></div>')
             elif selected['state'] == 'running':
                 body += '<p id="annotation-build-feedback" class="muted" role="status" hidden></p>'
+            if not recovery_actions:
+                body += stop
 
             steps = ('Invoer vastleggen', 'Bron en annotaties verifiëren',
                      'Kennisobjecten vormen en toetsen', 'Resultaat opslaan en Review voorbereiden')
@@ -1144,11 +1186,15 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                     step_state, step_label = 'complete', 'Afgerond'
                 elif number in selected['working_steps']:
                     step_state, step_label = 'working', 'In uitvoering'
+                elif number == 2 and recovery_actions:
+                    step_state, step_label = 'stopped', 'Gestopt'
                 else:
                     step_state, step_label = 'open', 'Nog niet bevestigd'
                 body += (f'<li data-build-step="{number}" data-step-state="{step_state}">'
                          f'<span class="annotation-build-marker" aria-hidden="true">{number}</span>'
                          f'<div><strong>{name}</strong><span class="sr-only" data-step-label> · {step_label}</span>')
+                if number == 2 and recovery_actions:
+                    body += stop
                 if number == 4 and selected['state'] == 'succeeded':
                     built_count, review_count = selected['built_count'], selected['review_count']
                     results = [('Kennisobjecten gebouwd', built_count), ('Klaar voor Review', review_count)]
@@ -1157,8 +1203,13 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                     if counts:
                         body += '<dl class="annotation-build-results">' + counts + '</dl>'
                     if selected['current'] and review_count:
-                        review = '/review?' + urlencode({'document': document})
-                        body += f'<p><a id="annotation-build-review" class="btn-primary" href="{esc(review)}">Naar Review</a></p>'
+                        review_params = {'document': document}
+                        review_label = 'Naar Review'
+                        if target := selected['review_target']:
+                            review_params.update(object=target[0], task=target[1])
+                            review_label = 'Open dezelfde kaart in Review'
+                        review = '/review?' + urlencode(review_params)
+                        body += f'<p><a id="annotation-build-review" class="btn-primary" href="{esc(review)}">{review_label}</a></p>'
                 body += '</div></li>'
             body += '</ol>'
             outline = selected['outline']

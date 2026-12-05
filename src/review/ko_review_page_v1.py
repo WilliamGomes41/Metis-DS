@@ -235,9 +235,10 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
         confirmed_only=reading or published)
     # #1064 and #1169: a saved correction needs a successful build before this version can be approved.
     rebuilding = None
+    recovery = None
     if annotation and not published:
-        from src.vorming.human_annotation_build_v1 import correction_state
-        rebuilding = correction_state(console, sid, obj['object_id'])
+        from src.vorming.human_annotation_build_v1 import correction_status
+        rebuilding, recovery = correction_status(console, sid, obj['object_id'])
     can_approve = bool(not published and inputs.source_available and route and route.get('actionable')
                        and descriptor.can_confirm and not conflict and not rebuilding)
     lineage = (obj.get('metadata') or {}).get('revision_lineage') or {}
@@ -252,7 +253,10 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
         if queue_page > 1:
             review_params['queue_page'] = queue_page
         back = '/review?' + urlencode(review_params)
-        repair = '/annotations?' + urlencode({'document': sid, 'annotation': annotation['annotation_id'], 'back': back})
+        repair_params = {'document': sid, 'annotation': annotation['annotation_id'], 'back': back}
+        if recovery and recovery['assignee_id'] == account['account_id']:
+            repair_params['recovery'] = recovery['attempt_id']
+        repair = '/annotations?' + urlencode(repair_params)
         repair += '#annotation-controls'
         correction_link = '<a href="' + escape(repair, quote=True) + '">Aanpassen in de kaart</a>'
     elif path == 'boom' and 'decision_graph' in inputs.envelope and _offers_route_type(console, sid, inputs.envelope, obj):
@@ -329,6 +333,16 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
             notice += '<p><a href="' + escape(reopen, quote=True) + '">Passage opnieuw beoordelen</a></p>'
     elif (obj.get('governance') or {}).get('validation_status') == 'rejected':
         notice = _rejection_notice(console, obj)
+    elif recovery:
+        from src.vorming.human_annotation_ui_v1 import FINDINGS
+        reasons = dict.fromkeys(FINDINGS.get(code, 'Controleer de opgeslagen annotatie en het bronbewijs.')
+                                for code in recovery['finding']['codes'])
+        notice = ('<div class="ko-notice" role="status" data-ko-rebuilding="saved" data-ko-build-recovery>'
+                  '<p>Bouw gestopt. Goedkeuren blijft geblokkeerd.</p>')
+        notice += ''.join('<p>' + escape(reason) + '</p>' for reason in reasons)
+        if recovery['display_name']:
+            notice += '<p>Behandelaar: ' + escape(recovery['display_name']) + '</p>'
+        notice += '</div>'
     elif rebuilding:
         notice = ('<p class="ko-notice" role="status" data-ko-rebuilding="' + rebuilding + '">'
                   + ('De nieuwe versie wordt opgebouwd. Deze pagina ververst vanzelf.' if rebuilding == 'building' else
