@@ -242,13 +242,16 @@ def _bindings(con,row,ids):
 COVERAGE_PAGE = 12
 
 
-def _section_cores(con, row, nav, header, start, end):
+def _section_cores(con, row, nav, header, start, end, *, extra=()):
     # Range identities are enough for the authoritative section fingerprint.
     # The block interval and the saved-range index exclude other sections.
+    starts, ends = zip((start, end), *extra)
     return con.execute("""
-        WITH section_blocks AS MATERIALIZED (
+        WITH intervals AS (SELECT * FROM unnest(%s::integer[], %s::integer[]) r(start, finish)),
+        section_blocks AS MATERIALIZED (
             SELECT ordinal, block_id FROM workflow.source_read_blocks
-            WHERE views_id=%s AND view_name=%s AND ordinal >= %s AND ordinal < %s
+            JOIN intervals ON ordinal >= start AND ordinal < finish
+            WHERE views_id=%s AND view_name=%s
         )
         SELECT h.annotation_id, b.ordinal, b.block_id,
                (a->>'start')::int AS start, (a->>'end')::int AS stop
@@ -258,7 +261,7 @@ def _section_cores(con, row, nav, header, start, end):
         WHERE h.snapshot_id=%s AND v.status='ready' AND a->>'role'='core'
           AND NOT (v.payload ? 'disposition')
           AND jsonb_path_query_array(v.payload,'$.ranges[*].block_id') ?| ARRAY(SELECT block_id FROM section_blocks)
-        """, (nav['root'], header['aliases']['full'], start, end, row['snapshot_id'])).fetchall()
+        """, (list(starts), list(ends), nav['root'], header['aliases']['full'], row['snapshot_id'])).fetchall()
 
 
 def coverage_view(console, *, actor_id, snapshot_id, offset=0, extraction_hash=None, normalization=None):
@@ -286,26 +289,43 @@ def coverage_view(console, *, actor_id, snapshot_id, offset=0, extraction_hash=N
         end = min(offset + COVERAGE_PAGE, len(outline))
         page = outline[offset:end]
         ids = [entry['block_id'] for entry in page]
+        headings = definition['entries'] or outline
+        top_level = min((entry['level'] for entry in headings), default=1)
+        chapters = {entry['block_id'] for entry in headings if entry['level'] == top_level}
         recorded = con.execute("""
             SELECT scope, (SELECT jsonb_object_agg(id, confirmations->id)
                 FROM unnest(%s::text[]) k(id) WHERE confirmations ? id) AS receipts
             FROM workflow.annotation_section_coverage WHERE snapshot_id=%s
-            """, (ids, snapshot_id)).fetchone() or {'scope':'selection', 'receipts':{}}
-        result = {'scope':recorded['scope'], 'basis':stable_hash(definition), 'sections':[]}
+            """, (sorted(chapters.union(ids)), snapshot_id)).fetchone() or {'scope': 'selection', 'receipts': {}}
+        result = {'scope': recorded['scope'], 'basis': stable_hash(definition), 'sections': []}
         if result['scope'] == 'full' and page:
-            groups = {key: [] for key in ids}
-            last = starts[end] if end < len(starts) else nav['total']
-            for anchor in _section_cores(con, row, nav, header, starts[offset], last):
+            receipts = recorded['receipts'] or {}
+            # Unconfirmed chapters are open. Check only the additional ranges
+            # that distinguish an existing checked receipt from a stale one.
+            confirmed_chapters = chapters.intersection(receipts)
+            additional = [(index, section) for index, section in enumerate(outline)
+                          if section['block_id'] in confirmed_chapters and not offset <= index < end]
+            ends = [*starts[1:], nav['total']]
+            intervals = [(starts[index], ends[index]) for index, _ in additional]
+            groups = {key: [] for key in (*ids, *(section['block_id'] for _, section in additional))}
+            for anchor in _section_cores(con, row, nav, header, starts[offset], ends[end - 1], extra=intervals):
                 key = outline[bisect_right(starts, anchor['ordinal']) - 1]['block_id']
                 groups[key].append((anchor['annotation_id'], anchor['block_id'], anchor['start'], anchor['stop']))
-            receipts = recorded['receipts'] or {}
-            result['sections'] = [coverage.section_progress(result['basis'], item, groups[item['block_id']],
-                                     receipts.get(item['block_id'])) for item in page]
-            result['page'] = {'start':offset, 'end':end, 'total':len(outline), 'size':COVERAGE_PAGE}
+            statuses = {chapter: 'open' for chapter in chapters}
+            for item in [*page, *(section for _, section in additional)]:
+                key = item['block_id']
+                progress = coverage.section_progress(result['basis'], item, groups[key], receipts.get(key))
+                if key in chapters:
+                    statuses[key] = progress['status']
+                if key in ids:
+                    result['sections'].append(progress)
+            result['chapter_statuses'] = statuses
+            result['page'] = {'start': offset, 'end': end, 'total': len(outline), 'size': COVERAGE_PAGE}
         return {**{key:row[key] for key in ('working_revision_id','generation','extraction_hash','normalization')},
                 'document_round':current_round, 'current_build':latest_build(con, snapshot_id),
                 'build_is_current':bool(row['current_seal_id'] and row['sealed_generation']==row['generation']),
                 structure.KEY:definition, coverage.KEY:result, 'coverage_outline':outline,
+                'contents_positions': {entry['block_id']: start for entry, start in zip(outline, starts)},
                 'blocks':[{'block_id':nav['first']}] if nav['first'] else []}
 
 

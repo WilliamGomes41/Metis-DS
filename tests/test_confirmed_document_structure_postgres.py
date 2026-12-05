@@ -55,7 +55,7 @@ def test_confirm_outline_then_build_and_review_same_document(tmp_path, monkeypat
     reopened = client.get(location)
     assert 'annotation-simple-rows' in reopened.text
     target = entries[1]['block_id']
-    assert f'href="#{target}">Klinische kenmerken</a>' in reopened.text
+    assert f'href="#{target}" title="2 · Klinische kenmerken"' in reopened.text
     assert f'data-source-block="{target}"' in reopened.text
     passage = client.get('/annotations/source-window', params={'document':sid, 'block':target,
         'extraction_hash':view['extraction_hash'], 'normalization':view['normalization']})

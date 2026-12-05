@@ -12,6 +12,7 @@ def annotation_scripts(directory: Path):
     for name, filename in (
         ("binding.mjs", "human_annotation_binding.mjs"),
         ("editor.js", "human_annotation_editor.js"),
+        ("contents-confirm.js", "human_annotation_contents_confirm.js"),
         ("tree.js", "human_annotation_tree.js"),
         ("build.js", "human_annotation_build_status.js"),
         ("source-status.js", "human_annotation_source_status.js"),

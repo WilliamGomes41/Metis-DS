@@ -1022,13 +1022,85 @@ import {bindRange} from '/annotations/binding.mjs';
       return box.height>0 && box.bottom>top && box.top<bottom;
     });
   }
+  const workplace = sourcePane.closest('.annotation-workplace');
+  const contentsMode = document.documentElement.dataset;
+  const contentsPreference = 'metis-annotation-contents:annoteren';
+  const contentsToggle = () => workplace.querySelector('.annotation-contents-toggle');
+
+  function syncContentsToggle() {
+    const button = contentsToggle();
+    if (!button) return;
+    const collapsed = contentsMode.annotationContents === 'collapsed';
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.title = collapsed ? 'Inhoudsopgave uitklappen' : 'Inhoudsopgave inklappen';
+  }
+
+  function syncCurrentContents() {
+    const contents = workplace.querySelector('.annotation-contents');
+    if (!contents) return;
+    const node = visibleSourceNode('[data-source-block]');
+    let current = null;
+    if (node && contentsMode.annotationView === 'annoteren') {
+      const firstVisible = Number(node.dataset.sourcePosition);
+      const headings = contentsMode.annotationContents === 'collapsed'
+        ? '[data-contents-top][data-contents-position]'
+        : '[data-contents-position]';
+      for (const heading of contents.querySelectorAll(headings)) {
+        if (Number(heading.dataset.contentsPosition) > firstVisible) break;
+        current = heading.querySelector('a');
+      }
+    }
+    const before = contents.querySelector('[aria-current=location]');
+    if (before !== current) {
+      before?.removeAttribute('aria-current');
+      current?.setAttribute('aria-current', 'location');
+    }
+  }
+
+  function setContents(next, button) {
+    const selection = window.getSelection();
+    const sourceSelection = selection.rangeCount && !selection.isCollapsed &&
+      sourcePane.contains(selection.anchorNode) && sourcePane.contains(selection.focusNode);
+    const anchor = sourceSelection && [selection.anchorNode, selection.anchorOffset,
+      selection.focusNode, selection.focusOffset];
+    const top = visibleSourceNode('[data-source-block]');
+    const offset = top && top.getBoundingClientRect().top - sourceToolbar.getBoundingClientRect().bottom;
+    contentsMode.annotationContents = next;
+    try { localStorage.setItem(contentsPreference, next); } catch (_) { /* Keep the choice in this view. */ }
+    syncContentsToggle();
+    button.focus({preventScroll: true});
+    if (anchor) selection.setBaseAndExtent(...anchor);
+    fitSourcePane();
+    if (top) sourcePane.scrollTop += top.getBoundingClientRect().top -
+      sourceToolbar.getBoundingClientRect().bottom - offset;
+    syncReadingPage();
+    renderMenu();
+  }
+
+  workplace.addEventListener('mousedown', event => {
+    // Keep an active source selection when the pointer moves to the contents control.
+    const selection = window.getSelection();
+    if (event.target.closest('.annotation-contents-toggle') && !selection.isCollapsed &&
+        sourcePane.contains(selection.anchorNode)) event.preventDefault();
+  });
+  workplace.addEventListener('click', event => {
+    const button = event.target.closest('.annotation-contents-toggle');
+    if (button && contentsMode.annotationView === 'annoteren') {
+      setContents(contentsMode.annotationContents === 'collapsed' ? 'expanded' : 'collapsed', button);
+    }
+  });
+  syncContentsToggle();
+
   let readingFrame=0;
   function syncReadingPage() {
-    if(!pageNav || readingFrame) return;
+    if(readingFrame) return;
     readingFrame=requestAnimationFrame(()=>{
       readingFrame=0;
-      const section=visibleSourceNode('.annotation-page[data-source-page]:not([data-source-page=""])');
-      if(section) pageNav.value='source-page-'+section.dataset.sourcePage;
+      if (pageNav) {
+        const section=visibleSourceNode('.annotation-page[data-source-page]:not([data-source-page=""])');
+        if(section) pageNav.value='source-page-'+section.dataset.sourcePage;
+      }
+      syncCurrentContents();
     });
   }
   function scrollToSource(node) {
@@ -1313,13 +1385,18 @@ import {bindRange} from '/annotations/binding.mjs';
     const contents=document.querySelector('.annotation-contents');
     if(!contents || !next) return;
     const focused=contents.contains(document.activeElement) ? document.activeElement : null;
+    const toggleFocused = focused === contentsToggle();
     const destination=focused?.closest('li')?.querySelector('a')?.hash;
-    const previousScroll=contents.querySelector('ul').scrollTop;
+    const previousList = contents.querySelector('ul');
+    const scroll = [previousList.scrollLeft, previousList.scrollTop];
     contents.outerHTML=next;
     const updated=document.querySelector('.annotation-contents');
-    updated.querySelector('ul').scrollTop=previousScroll;
+    updated.querySelector('ul').scrollTo(...scroll);
+    syncContentsToggle();
+    syncCurrentContents();
     if(focused) {
-      const target=[...updated.querySelectorAll('a')].find(link=>link.hash===destination);
+      const target = toggleFocused ? contentsToggle() : [...updated.querySelectorAll('a')]
+        .find(link => link.hash === destination);
       (target || updated.querySelector('h2')).focus({preventScroll:true});
     }
   }
@@ -1390,6 +1467,12 @@ import {bindRange} from '/annotations/binding.mjs';
       await flush();
       await refreshDocumentCheck();
       if(!el('document-check-title')) return;
+      contentsMode.annotationView = 'controle';
+      delete contentsMode.annotationContents;
+      workplace.dataset.annotationMode = 'controle';
+      syncContentsToggle();
+      fitSourcePane();
+      syncReadingPage();
       const url=documentCheckUrl();
       if(location.href!==url.href) history.pushState(null,'',url);
       focusDocumentCheck();

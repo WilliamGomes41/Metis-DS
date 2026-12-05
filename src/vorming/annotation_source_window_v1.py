@@ -234,7 +234,9 @@ def page(con, nav, header, *, block=None, position=None, before=None):
     previous = max(0, start - SIZE) if start else None
     return {'source_window': {'start':start,'end':end,'total':total,'previous_start':previous},
             'blocks':read_blocks(con, nav, header, start=start,end=end),
-            'proposed_contents':nav['headings'],'source_pages':nav['pages']}
+            'proposed_contents':nav['headings'],'source_pages':nav['pages'],
+            'contents_positions': {heading['block_id']: ordinal
+                                   for heading, ordinal in zip(nav['headings'], nav['section_starts'])}}
 
 
 def exact_fragments(store, con, row, nav, header, block_ids):

@@ -61,7 +61,8 @@ def test_reader_keeps_every_exact_block_and_folds_contents_without_repeated_cont
     assert 'class="annotation-list-item"' in html
     assert 'Dit hele tekstblok aanwijzen' not in html
     contents = source_contents_html(proposed(blocks))
-    assert 'href="#block-7">Aanbevelingen</a>' in contents
+    assert 'href="#block-7"' in contents
+    assert 'class="annotation-contents-title">Aanbevelingen</span>' in contents
     assert 'href="#block-2"' not in contents
     assert 'href="#block-3"' not in contents
 
