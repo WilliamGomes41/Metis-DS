@@ -3523,6 +3523,7 @@ def create_console_app(
         from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError
         from src.publication.publish_readiness_ui_v1 import dashboard_publication_actions
         from src.review.review_workboard_v1 import dashboard_review
+        from src.vorming.human_annotation_recovery_v1 import dashboard_actions as build_recovery_actions
         from src.vorming.source_selection_v1 import dashboard_formation_actions
 
         roles = set(account["roles"])
@@ -3549,6 +3550,11 @@ def create_console_app(
             except (ConsoleError, WorkflowDocumentStoreError) as exc:
                 note_handled_error(getattr(exc, "code", None) or str(exc))
                 unavailable_workplaces.add("formation")
+        try:
+            formation_actions.extend(build_recovery_actions(state, account["account_id"]))
+        except (ConsoleError, WorkflowDocumentStoreError) as exc:
+            note_handled_error(getattr(exc, "code", None) or str(exc))
+            unavailable_workplaces.add("formation")
         try:
             documents = state.list_document_cards()
         except ConsoleError as exc:

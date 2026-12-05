@@ -14,6 +14,11 @@ flowchart TD
     B -->|Geslaagde bouw| R
     B -->|Definitieve inhoudelijke stop| STOP[Bestaande bouwpoging met hersteldoel]
     STOP --> HREF[Bouwopdrachten en Mijn werk]
+    B -->|Technische stop| OPS[Bestaande poging met technische herstelactie]
+    OPS --> HREF
+    HREF -->|Aangewezen beheerder of achtervang| MAN[Technische herstelmetadata en overdracht]
+    MAN -->|Bevoegde behandelaar| A
+    PROBE[Externe bewaking van bouwherstel] -->|PostgreSQL onbereikbaar| ALERT[Ingericht incidentkanaal]
     HREF -->|Bevoegde behandelaar, zelfde kaart of sectie| A
     V -->|beslisboom| G[Beslisstructuur vastleggen]
     G -->|beslisroutes beoordelen| R

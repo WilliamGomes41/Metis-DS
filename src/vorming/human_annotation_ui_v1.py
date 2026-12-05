@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 import asyncio
 from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
 
-from fastapi import Request
+from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from src.operations_console_v1 import ConsoleError
@@ -16,6 +16,7 @@ from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import annotation_section_coverage_v1 as section_coverage
 from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import human_annotation_v1 as domain
+from src.vorming import human_annotation_recovery_v1 as recovery
 from src.vorming.source_accountability_v1 import ROLES as SOURCE_ROLES
 
 PREPARATION_PHASES = {
@@ -23,6 +24,8 @@ PREPARATION_PHASES = {
     'annotation_source_extract': 'De bron wordt uitgelezen. Bij PDF controleren we ook de pagina-indeling en tabellen.',
     'annotation_source_check': 'De brontekst en selectieposities worden gecontroleerd.',
 }
+BUILD_STEPS = ('Invoer vastleggen', 'Bron en annotaties verifiëren',
+               'Kennisobjecten vormen en toetsen', 'Resultaat opslaan en Review voorbereiden')
 
 
 def preparation_message(phase):
@@ -485,7 +488,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         reasons = dict.fromkeys(FINDINGS.get(code, fallback) for code in codes)
         return ''.join(f'<p>{esc(reason)}</p>' for reason in reasons)
 
-    def document_check_panel(state, document, annotation=None, *, published=None, source_position=None,
+    def document_check_panel(state, document, annotation=None, *, actor=None, published=None, source_position=None,
                              recovery_notice=''):
         if console.snapshot_is_published(document) if published is None else published:
             return ''
@@ -506,12 +509,28 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         resume = annotation_passage_url(document, source_position)
         body += f'<a class="btn-secondary" data-resume-annotations href="{esc(resume)}">Terug naar annoteren</a>'
         active = state['current_build']
+        grant_required = False
         if active and active['state'] == 'running':
             body += '<p role="status">Metis bouwt de opgeslagen annotaties.</p>'
         elif state['already_built']:
             body += '<p>Metis heeft de opgeslagen annotaties gebouwd.</p>'
         elif active and active['state'] != 'succeeded':
             body += '<p role="status">De bouw is gestopt. Je opgeslagen annotaties zijn bewaard.</p>'
+            if actor:
+                processing = console.processing_status(document, actor_id=actor['account_id'])
+                grant_required = processing.get('reason_code') == 'processing_attempt_limit_reached'
+                if grant_required:
+                    envelope = console._envelope(document)
+                    grant_required_for_actor = 'publisher' in actor['roles'] and (
+                        actor['account_id'] == envelope.get('uploader_account_id')
+                        or actor['account_id'] in envelope.get('named_reviewers', ()))
+                    body += '<p>De bouwlimiet is bereikt. Een bevoegde publisher kan eenmalig herstel toestaan.</p>'
+                    if grant_required_for_actor:
+                        body += ('<form method="post" action="/annotations/build/authorize-recovery">'
+                                 f'<input type="hidden" name="document" value="{esc(document)}">'
+                                 f'<input type="hidden" name="attempt" value="{esc(active["attempt_id"])}">'
+                                 '<label>Reden voor eenmalig herstel <input name="reason" required maxlength="1000"></label>'
+                                 '<p><button class="btn-primary" type="submit">Sta eenmalig herstel toe</button></p></form>')
         if findings:
             body += '<ul>'
             for finding in findings:
@@ -539,7 +558,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 messages = [SIGNALS.get(code, 'Een onderdeel is niet vastgesteld.') for code in entry['signals']]
                 body += f'<li>{esc(" ".join(messages))} <a data-open-card id="{esc(destination)}" href="{esc(url)}">Open annotatie</a></li>'
             body += '</ul></details>'
-        if state['can_finalize']:
+        if state['can_finalize'] and not grant_required:
             fields = {'document': document, 'command_id': str(uuid4()), 'overview_hash': state['overview_hash'],
                       'expected_generation': str(state['generation']), 'expected_revision': state['objects_revision']}
             hidden = ''.join(f'<input type="hidden" name="{key}" value="{esc(value)}">' for key, value in fields.items())
@@ -708,13 +727,17 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 actions = pending(con, [document])
             for row in actions:
                 finding = row['finding']
-                if row['attempt_id'] != attempt_id or row['assignee_id'] != actor['account_id']:
+                if row['attempt_id'] != attempt_id or row['assignee_id'] != actor['account_id'] or row['operator_role']:
                     continue
+                category = finding.get('category')
+                reason = (f'<p>{esc(recovery.TECHNICAL_REASONS[category])}</p>'
+                          if category else recovery_reasons(finding['codes']))
+                notice = '<div class="banner" data-build-recovery>' + reason + '</div>'
                 if finding['kind'] == 'annotation' and finding['target'] == requested:
-                    card_notice = '<div class="banner" data-build-recovery>' + recovery_reasons(finding['codes']) + '</div>'
-                elif finding['kind'] == 'section' and finding['target'] == block:
-                    section_notice = '<div class="banner" data-build-recovery>' + recovery_reasons(finding['codes']) + '</div>'
-        panel = document_check_panel(state, document, requested, published=published,
+                    card_notice = notice
+                elif finding['kind'] == 'technical' or (finding['kind'] == 'section' and finding['target'] == block):
+                    section_notice = notice
+        panel = document_check_panel(state, document, requested, actor=actor, published=published,
                                      source_position=source_position, recovery_notice=section_notice)
         for key in ('inspection', 'materialization_context'):
             state.pop(key, None)
@@ -1077,12 +1100,87 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 return 'Wacht op verwerking'
             return 'Bezig · stap 4 van 4' if attempt.get('working_steps') == [4] else 'Bezig'
         if attempt.get('recovery_actions'):
-            return 'Gestopt bij stap 2 · Bron en annotaties verifiëren'
+            step = stopped_step(attempt)
+            return f'Gestopt bij stap {step} · {BUILD_STEPS[step - 1]}' if step else 'Gestopt · stap onbekend'
         return 'Geslaagd' if attempt['state'] == 'succeeded' else 'Gestopt'
+
+    def stopped_step(attempt):
+        steps = {action['step'] for action in attempt['recovery_actions']}
+        return next(iter(steps)) if len(steps) == 1 else None
 
     def build_status(actor, document, attempt, *, history=False):
         from src.vorming.human_annotation_build_read_v1 import status_overview
         return status_overview(console, actor, document, attempt, history=history)
+
+    def show_build_time(value):
+        from datetime import datetime, timezone
+        if not value:
+            return 'Niet vastgelegd'
+        timestamp = datetime.fromisoformat(value) if isinstance(value, str) else value
+        return ('<time datetime="' + esc(timestamp.isoformat()) + '">' +
+                timestamp.astimezone(timezone.utc).strftime('%d-%m-%Y %H:%M UTC') + '</time>')
+
+    @app.get('/annotations/build/recovery', response_class=HTMLResponse)
+    def recovery_page(request: Request, document: str, kind: str, target: str):
+        actor = require(request)
+        attempt = request.query_params.get('recovery', '')
+        item, recipients = recovery.management_detail(console, actor['account_id'], document, attempt, kind, target)
+        headers = {'Cache-Control': 'no-store'}
+        if not item:
+            return HTMLResponse('Deze herstelactie is niet beschikbaar voor jouw account.', status_code=404, headers=headers)
+        finding = item['finding']
+        category = finding.get('category')
+        reason = (f'<p>{esc(recovery.TECHNICAL_REASONS[category])}</p>'
+                  if category else recovery_reasons(finding['codes']))
+        values = {'document': document, 'attempt': attempt, 'kind': kind, 'target': target}
+        fields = ''.join(f'<input type="hidden" name="{key}" value="{esc(value)}">' for key, value in values.items())
+        options = ''.join(f'<option value="{esc(account["account_id"])}">{esc(account["display_name"])}</option>'
+                          for account in recipients)
+        action = 'Draag over voor herbouw' if item['operator_role'] == 'Technisch beheer' else 'Wijs een bevoegde behandelaar toe'
+        body = '<h1>Herstelactie bouwopdracht</h1>' + reason
+        body += f'<p>Toegewezen aan <strong>{esc(item["display_name"])}</strong> · {item["operator_role"]}</p>'
+        step = finding.get('step', 2 if category is None else None)
+        if step:
+            body += f'<p>Stap {step} · {BUILD_STEPS[step - 1]}</p>'
+        if recipients:
+            if item['operator_role'] == 'Technisch beheer':
+                body += '<p>Draag de opdracht over zodra de technische oorzaak is opgelost.</p>'
+            body += (f'<form method="post" action="/annotations/build/recovery">{fields}'
+                     '<label>Behandelaar <select name="recipient" required>'
+                     '<option value="">Kies een bevoegde behandelaar</option>' + options + '</select></label>'
+                     f'<p><button class="btn-primary" type="submit">{action}</button></p></form>')
+        else:
+            body += '<p>Wijs eerst een bevoegde researcher of reviewer aan volgens de bestaande afspraken voor dit document.</p>'
+        body += ('<details><summary>Technische details</summary>'
+                 f'<p>Meldcode: {esc(", ".join(finding["codes"]))}</p><p>Poging-ID: {esc(attempt)}</p>'
+                 f'<p>Gestopt op {show_build_time(item["finished_at"])}</p></details>')
+        return HTMLResponse(page(nav(actor, 'selection') + '<section class="room">' + body + '</section>',
+                                 title='Herstelactie bouwopdracht'), headers=headers)
+
+    @app.post('/annotations/build/recovery')
+    def assign_recovery(request: Request, document: str = Form(...), attempt: str = Form(...),
+                        kind: str = Form(...), target: str = Form(...), recipient: str = Form(...)):
+        actor = require(request)
+        if recovery.handoff(console, actor_id=actor['account_id'], snapshot_id=document, attempt_id=attempt,
+                            kind=kind, target=target, recipient=recipient):
+            return RedirectResponse('/', status_code=303)
+        return HTMLResponse('Deze herstelactie of behandelaar is niet meer beschikbaar.',
+                            status_code=409, headers={'Cache-Control': 'no-store'})
+
+    @app.post('/annotations/build/authorize-recovery')
+    def authorize_recovery(request: Request, document: str = Form(...), attempt: str = Form(...), reason: str = Form(...)):
+        actor = require(request)
+        console.authorize_processing_recovery(actor_id=actor['account_id'], snapshot_id=document,
+                                              reason=reason, build_attempt_id=attempt)
+        return RedirectResponse('/annotations?' + urlencode({'document': document, 'overview': 'true'})
+                                + '#annotation-document-check-title', status_code=303)
+
+    @app.get('/health/build-recovery', include_in_schema=False)
+    def build_recovery_health():
+        # A monitor outside PostgreSQL must treat an HTTP failure or timeout as unavailable.
+        status = 200 if recovery.operational_ready(console) else 503
+        return JSONResponse({'status': 'ok' if status == 200 else 'unavailable'}, status_code=status,
+                            headers={'Cache-Control': 'no-store'})
 
     @app.get('/annotations/build/api')
     def get_build_status(request: Request, document: str, attempt: str = ''):
@@ -1099,15 +1197,6 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 
     @app.get('/annotations/build', response_class=HTMLResponse)
     def build_page(request: Request, document: str, attempt: str = ''):
-        from datetime import datetime, timezone
-
-        def show_time(value):
-            if not value:
-                return 'Niet vastgelegd'
-            timestamp = datetime.fromisoformat(value) if isinstance(value, str) else value
-            return ('<time datetime="' + esc(timestamp.isoformat()) + '">' +
-                    timestamp.astimezone(timezone.utc).strftime('%d-%m-%Y %H:%M UTC') + '</time>')
-
         actor = require(request)
         envelope, selected, attempts = build_status(actor, document, attempt, history=True)
         title = 'Bouwopdrachten'
@@ -1128,7 +1217,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                     link = '/annotations/build?' + urlencode({'document': document, 'attempt': row['attempt_id']})
                     current = ' aria-current="page"' if row['attempt_id'] == selected['attempt_id'] else ''
                     items.append(f'<li><a href="{esc(link)}"{current}><strong>{build_state_label(row)}</strong>'
-                                 f' · {show_time(row["started_at"])}'
+                                 f' · {show_build_time(row["started_at"])}'
                                  f'<span>Annotatieversie {row["generation"]}</span></a></li>')
                 body += (f'<details class="annotation-build-history" id="annotation-build-history">'
                          f'<summary>Eerdere pogingen ({len(attempts) - 1})</summary>'
@@ -1138,7 +1227,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                      f'data-build-state="{esc(selected["state"])}" data-status-url="{esc(poll_url)}">'
                      f'{build_state_label(selected)}</p>')
             body += (f'<p class="annotation-build-meta">Annotatieversie {selected["generation"]} · '
-                     f'Ingediend {show_time(selected["started_at"])} '
+                     f'Ingediend {show_build_time(selected["started_at"])} '
                      '<span id="annotation-build-timing">')
             if selected['wait_seconds'] is not None:
                 body += f' · Wachttijd {selected["wait_seconds"]} s · Actieve bouwtijd {selected["active_seconds"]} s'
@@ -1149,16 +1238,18 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 body += '<p class="banner warn">Deze opdracht hoort bij een eerdere bouw of annotatieversie.</p>'
             stop = ''
             recovery_actions = selected['recovery_actions']
+            failed_step = stopped_step(selected)
             if selected['state'] not in {'running', 'succeeded'}:
                 reason = ERRORS.get(selected['error_code'], '') or 'De bouw is gestopt. Je opgeslagen annotaties zijn bewaard.'
                 stop = '<div class="annotation-build-stop">'
                 if recovery_actions:
                     for task in recovery_actions:
-                        stop += recovery_reasons(task['codes'])
+                        stop += (f'<p>{esc(recovery.TECHNICAL_REASONS[task["category"]])}</p>'
+                                 if task['category'] else recovery_reasons(task['codes']))
                         if not task['open']:
                             continue
                         if task['display_name']:
-                            role = 'Reviewer' if task['role'] == 'reviewer' else 'Researcher'
+                            role = task['operator_role'] or ('Reviewer' if task['role'] == 'reviewer' else 'Researcher')
                             stop += f'<p>Toegewezen aan <strong>{esc(task["display_name"])}</strong> · {role}</p>'
                         else:
                             stop += '<p>Er is geen bevoegde behandelaar voor deze herstelactie.</p>'
@@ -1167,33 +1258,33 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 else:
                     stop += f'<p id="annotation-build-detail">{esc(reason)}</p>'
                 if not recovery_actions and selected['can_recover'] and selected['document_check']:
-                    recovery = '/annotations?' + urlencode({'document': document, 'overview': 'true'})
-                    recovery += '#annotation-document-check-title'
-                    stop += f'<a class="btn-primary" href="{esc(recovery)}">Open Documentcontrole</a>'
+                    check = '/annotations?' + urlencode({'document': document, 'overview': 'true'})
+                    check += '#annotation-document-check-title'
+                    stop += f'<a class="btn-primary" href="{esc(check)}">Open Documentcontrole</a>'
+                if any(task['category'] for task in recovery_actions):
+                    stop += '<p>Je opgeslagen annotaties zijn bewaard.</p>'
                 stop += ('<details><summary>Technische details</summary><dl>'
                          f'<div><dt>Meldcode</dt><dd>{esc(selected["error_code"] or "Niet vastgelegd")}</dd></div>'
                          f'<div><dt>Poging-ID</dt><dd>{esc(selected["attempt_id"])}</dd></div></dl></details></div>')
             elif selected['state'] == 'running':
                 body += '<p id="annotation-build-feedback" class="muted" role="status" hidden></p>'
-            if not recovery_actions:
+            if failed_step is None:
                 body += stop
 
-            steps = ('Invoer vastleggen', 'Bron en annotaties verifiëren',
-                     'Kennisobjecten vormen en toetsen', 'Resultaat opslaan en Review voorbereiden')
             body += '<ol class="annotation-build-steps" aria-label="Bouwstappen">'
-            for number, name in enumerate(steps, start=1):
-                if number <= selected['completed_steps']:
+            for number, name in enumerate(BUILD_STEPS, start=1):
+                if number == failed_step:
+                    step_state, step_label = 'stopped', 'Gestopt'
+                elif number <= selected['completed_steps']:
                     step_state, step_label = 'complete', 'Afgerond'
                 elif number in selected['working_steps']:
                     step_state, step_label = 'working', 'In uitvoering'
-                elif number == 2 and recovery_actions:
-                    step_state, step_label = 'stopped', 'Gestopt'
                 else:
                     step_state, step_label = 'open', 'Nog niet bevestigd'
                 body += (f'<li data-build-step="{number}" data-step-state="{step_state}">'
                          f'<span class="annotation-build-marker" aria-hidden="true">{number}</span>'
                          f'<div><strong>{name}</strong><span class="sr-only" data-step-label> · {step_label}</span>')
-                if number == 2 and recovery_actions:
+                if number == failed_step:
                     body += stop
                 if number == 4 and selected['state'] == 'succeeded':
                     built_count, review_count = selected['built_count'], selected['review_count']

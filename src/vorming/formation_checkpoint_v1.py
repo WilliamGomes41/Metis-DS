@@ -484,7 +484,7 @@ def task_checkpoint_writer(console, snapshot_id, attempt_id):
     return None
 
 
-def finish_task_failure(con, active, error):
+def finish_task_failure(con, snapshot_id, active, error):
     """One stop classification and retry-accounting rule for native attempts."""
     from src.vorming.processing_retry_v1 import finish
     budget = getattr(error, "code", None) in {"source_task_budget_exhausted", "processing_document_call_budget_exhausted"}
@@ -495,6 +495,8 @@ def finish_task_failure(con, active, error):
         active["formation_progress_made"] = con.execute(
             "SELECT EXISTS(SELECT 1 FROM workflow.formation_task_results WHERE attempt_id=%s) AS made",
             (active["attempt_id"],)).fetchone()["made"]
+    from src.vorming.human_annotation_recovery_v1 import record
+    record(con, snapshot_id, active, error)
 
 
 def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
@@ -549,9 +551,7 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
                     error = ConsoleError("source_task_budget_exhausted" if document_scoped(active) else "processing_attempt_expired")
                 elif dispatch.get("budget_expires_at") and datetime.fromisoformat(dispatch["budget_expires_at"]) <= now():
                     error = ConsoleError("source_task_budget_exhausted")
-            finish_task_failure(con, active, error)
-            from src.vorming.human_annotation_recovery_v1 import record
-            record(con, snapshot_id, active, error)
+            finish_task_failure(con, snapshot_id, active, error)
             if leased(active):
                 active["dispatch"].update(state="blocked", blocked_reason=getattr(error,"code","processing_dependency_failed"),
                     required_action="Los de blokkade op en start opnieuw met de bestaande herstelautorisatie waar vereist.")

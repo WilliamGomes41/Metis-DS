@@ -52,6 +52,7 @@ import pytest
     ('tests.browser_annotation_source_progress_fixture', 'browser_annotation_source_progress_check.cjs'),
     ('tests.browser_test_document_deletion_fixture', 'browser_test_document_deletion_check.cjs'),
     ('tests.browser_human_build_fixture', 'browser_human_build_check.cjs'),
+    ('tests.browser_human_build_recovery_fixture', 'browser_human_build_recovery_check.cjs'),
     ('tests.browser_human_review_fixture', 'browser_human_review_check.cjs'),
     ('tests.browser_my_work_publication_fixture', 'browser_my_work_publication_check.cjs'),
 ])
@@ -104,6 +105,7 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                                     'browser_annotation_source_progress_check.cjs':4,
                                     'browser_test_document_deletion_check.cjs':5,
                                     'browser_human_build_check.cjs':14,
+                                    'browser_human_build_recovery_check.cjs':2,
                                     'browser_human_review_check.cjs':11,
                                     'browser_my_work_publication_check.cjs':2}.get(script,6)
             assert len(list(tmp_path.glob('*.png'))) == expected_screenshots

@@ -289,7 +289,7 @@ def dashboard_formation_actions(console, account):
     if annotation_documents:
         with workflow_read_transaction(console.workflow_document_store) as con:
             for row in recovery.pending(con, annotation_documents):
-                if row['assignee_id'] == actor_id:
+                if row['assignee_id'] == actor_id and not row['operator_role']:
                     recoveries.setdefault(row['snapshot_id'], []).append(recovery.action(row))
     for sid in console.published_snapshot_ids(list(recoveries)) if recoveries else ():
         del recoveries[sid]
