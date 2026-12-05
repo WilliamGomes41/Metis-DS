@@ -178,6 +178,18 @@ def test_pdf_strength_label_survives_annotation_build_admission_and_review(
         capture = capture_review_cards(console.workflow_document_store, con, [sid])[sid]
     facts = next(o for o in capture['objects'] if o['object_id'] == stored['object_id'])
     assert facts.proof['confirmed_strength_anchor'] == [witness[key] for key in ('block_id', 'start', 'end')]
+    if extractor == 'docling':
+        from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
+        from src.vorming.semantic_passage_v1 import validated_confirmed_strength_anchor
+        from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+        def unavailable_record():
+            raise WorkflowDocumentStoreError('source_read_integrity_failed')
+
+        retained = console.review_source_fragments(sid)
+        monkeypatch.setattr(retained.root, '_docling_loader', unavailable_record)
+        assert validated_confirmed_strength_anchor(
+            stored, fragments=retained, source_blocks=_read_source_blocks(retained, include_headings=True)) is None
 
 
 @pytest.mark.parametrize('layout', ['same', 'following'])
