@@ -196,8 +196,9 @@ def annotate_trees_at_ingest(console):
                 try:
                     form_by_annotation(console, command["actor_id"], sid)
                 except ConsoleError as error:
-                    # An identical concurrent upload annotates the same snapshot first.
-                    if error.code != "annotation_write_conflict":
+                    # An identical concurrent upload annotates the same snapshot first,
+                    # or has already reserved the build for it.
+                    if error.code not in {"annotation_write_conflict", "processing_attempt_in_progress"}:
                         raise
         return receipt
 
