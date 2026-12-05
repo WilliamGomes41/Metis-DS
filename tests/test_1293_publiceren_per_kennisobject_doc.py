@@ -5,6 +5,7 @@ points. These checks fail when they drift apart, so the CI steps described in
 its section D keep pointing at real files and the same inventory entries.
 
 # release-control-evidence: scope/belofte
+# release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
 import json
