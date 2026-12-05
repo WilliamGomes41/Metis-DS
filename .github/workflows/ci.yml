@@ -171,6 +171,22 @@ jobs:
           if-no-files-found: error
       - name: Product API v1 backward compatibility
         run: python scripts/product_api_contract.py --check --base-ref origin/main
+      - name: '#1293 caller inventory of old publication and diagnosis entries'
+        # Same command on main (baseline) and this commit (treatment). Add
+        # --retired <entry> in the slice that retires that entry; see
+        # docs/change-contracts/1293-publiceren-per-kennisobject-verification.md §D.
+        run: |
+          python scripts/publication_entry_inventory.py --ref origin/main --output output/1293-inventory-baseline.json
+          python scripts/publication_entry_inventory.py --kept evidence_routes --output output/1293-inventory-treatment.json
+          python scripts/publication_entry_inventory.py --compare output/1293-inventory-baseline.json output/1293-inventory-treatment.json --output output/1293-inventory-diff.json
+      - name: 'Upload #1293 caller inventory'
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: publiceren-per-ko-inventory
+          path: output/1293-inventory-*.json
+          if-no-files-found: error
       - run: python -m compileall -q src tests
 
   suite:
