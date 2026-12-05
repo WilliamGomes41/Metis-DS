@@ -1051,7 +1051,9 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 
     def build_state_label(attempt):
         if attempt['state'] == 'running':
-            return 'Wacht op verwerking' if attempt['dispatch_state'] == 'pending' else 'Bezig'
+            if attempt['dispatch_state'] == 'pending':
+                return 'Wacht op verwerking'
+            return 'Bezig · stap 4 van 4' if attempt.get('working_steps') == [4] else 'Bezig'
         return 'Geslaagd' if attempt['state'] == 'succeeded' else 'Gestopt'
 
     def build_status(actor, document, attempt, *, history=False):
@@ -1066,6 +1068,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             result.update(attempt_id=selected['attempt_id'], state=selected['state'],
                           message=build_state_label(selected), duration_seconds=selected['duration_seconds'],
                           current=selected['current'], started_at=selected['claimed_at'],
+                          completed_steps=selected['completed_steps'], working_steps=selected['working_steps'],
+                          wait_seconds=selected['wait_seconds'], active_seconds=selected['active_seconds'],
                           detail=ERRORS.get(selected['error_code'], ''))
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
@@ -1093,53 +1097,79 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             params = {'document': document, 'attempt': selected['attempt_id']}
             poll_url = '/annotations/build/api?' + urlencode(params)
             label = 'Laatste bouwopdracht' if selected['latest'] else 'Geselecteerde bouwopdracht'
-            body += f'<article class="doc-card"><h2>{label}</h2>'
+            body += '<div class="annotation-build-layout">'
+            if len(attempts) > 1:
+                items = []
+                for row in attempts:
+                    link = '/annotations/build?' + urlencode({'document': document, 'attempt': row['attempt_id']})
+                    current = ' aria-current="page"' if row['attempt_id'] == selected['attempt_id'] else ''
+                    items.append(f'<li><a href="{esc(link)}"{current}><strong>{build_state_label(row)}</strong>'
+                                 f' · {show_time(row["started_at"])}'
+                                 f'<span>Annotatieversie {row["generation"]}</span></a></li>')
+                body += (f'<details class="annotation-build-history" id="annotation-build-history">'
+                         f'<summary>Eerdere pogingen ({len(attempts) - 1})</summary>'
+                         '<nav aria-label="Bouwpogingen"><ul>' + ''.join(items) + '</ul></nav></details>')
+            body += f'<article class="doc-card annotation-build-attempt"><h2>{label}</h2>'
             body += (f'<p id="annotation-build-status" class="banner" role="status" '
                      f'data-build-state="{esc(selected["state"])}" data-status-url="{esc(poll_url)}">'
                      f'{build_state_label(selected)}</p>')
+            body += (f'<p class="annotation-build-meta">Annotatieversie {selected["generation"]} · '
+                     f'Ingediend {show_time(selected["started_at"])} '
+                     '<span id="annotation-build-timing">')
+            if selected['wait_seconds'] is not None:
+                body += f' · Wachttijd {selected["wait_seconds"]} s · Actieve bouwtijd {selected["active_seconds"]} s'
+            elif selected['duration_seconds'] is not None:
+                body += f' · Sinds indienen {selected["duration_seconds"]} s'
+            body += '</span></p>'
             if not selected['current']:
                 body += '<p class="banner warn">Deze opdracht hoort bij een eerdere bouw of annotatieversie.</p>'
-            duration = selected['duration_seconds']
-            built_count, review_count = selected['built_count'], selected['review_count']
-            fields = (
-                ('Annotatieversie', str(selected['generation']), ''),
-                ('Opdracht ingediend', show_time(selected['started_at']), ''),
-                ('Gestart', show_time(selected['claimed_at']), ' id="annotation-build-started"'),
-                ('Duur sinds indienen', f'{duration} s' if duration is not None else 'Niet vastgelegd', ' id="annotation-build-duration"'),
-                ('Kennisobjecten gebouwd', str(built_count) if built_count is not None else 'Onbekend', ''),
-                ('Klaar voor Review', str(review_count) if review_count is not None else 'Onbekend', ''),
-            )
-            body += '<dl>' + ''.join(f'<div><dt>{key}</dt><dd{attr}>{value}</dd></div>'
-                                     for key, value, attr in fields) + '</dl>'
             if selected['state'] not in {'running', 'succeeded'}:
-                reason = ERRORS.get(selected['error_code'], '')
-                if not reason:
-                    reason = ('Meldcode: ' + selected['error_code'] if selected['error_code']
-                              else 'De reden is niet vastgelegd.')
-                body += '<p id="annotation-build-detail">' + esc(reason) + '</p>'
+                reason = ERRORS.get(selected['error_code'], '') or 'De bouw is gestopt. Je opgeslagen annotaties zijn bewaard.'
+                body += f'<div class="annotation-build-stop"><p id="annotation-build-detail">{esc(reason)}</p>'
+                if selected['can_recover'] and selected['document_check']:
+                    recovery = '/annotations?' + urlencode({'document': document, 'overview': 'true'})
+                    recovery += '#annotation-document-check-title'
+                    body += f'<a class="btn-primary" href="{esc(recovery)}">Open Documentcontrole</a>'
+                body += ('<details><summary>Technische details</summary><dl>'
+                         f'<div><dt>Meldcode</dt><dd>{esc(selected["error_code"] or "Niet vastgelegd")}</dd></div>'
+                         f'<div><dt>Poging-ID</dt><dd>{esc(selected["attempt_id"])}</dd></div></dl></details></div>')
+            elif selected['state'] == 'running':
+                body += '<p id="annotation-build-feedback" class="muted" role="status" hidden></p>'
+
+            steps = ('Invoer vastleggen', 'Bron en annotaties verifiëren',
+                     'Kennisobjecten vormen en toetsen', 'Resultaat opslaan en Review voorbereiden')
+            body += '<ol class="annotation-build-steps" aria-label="Bouwstappen">'
+            for number, name in enumerate(steps, start=1):
+                if number <= selected['completed_steps']:
+                    step_state, step_label = 'complete', 'Afgerond'
+                elif number in selected['working_steps']:
+                    step_state, step_label = 'working', 'In uitvoering'
+                else:
+                    step_state, step_label = 'open', 'Nog niet bevestigd'
+                body += (f'<li data-build-step="{number}" data-step-state="{step_state}">'
+                         f'<span class="annotation-build-marker" aria-hidden="true">{number}</span>'
+                         f'<div><strong>{name}</strong><span class="sr-only" data-step-label> · {step_label}</span>')
+                if number == 4 and selected['state'] == 'succeeded':
+                    built_count, review_count = selected['built_count'], selected['review_count']
+                    results = [('Kennisobjecten gebouwd', built_count), ('Klaar voor Review', review_count)]
+                    counts = ''.join(f'<div><dt>{key}</dt><dd>{value}</dd></div>'
+                                     for key, value in results if value is not None)
+                    if counts:
+                        body += '<dl class="annotation-build-results">' + counts + '</dl>'
+                    if selected['current'] and review_count:
+                        review = '/review?' + urlencode({'document': document})
+                        body += f'<p><a id="annotation-build-review" class="btn-primary" href="{esc(review)}">Naar Review</a></p>'
+                body += '</div></li>'
+            body += '</ol>'
             outline = selected['outline']
             if outline and outline['entries']:
                 body += '<details><summary>Bevestigde inhoudsopgave</summary><ul>' + ''.join(
                     f'<li>{esc(row["title"])}</li>' for row in outline['entries']) + '</ul></details>'
-            if selected['current'] and review_count:
-                review = '/review?' + urlencode({'document': document})
-                body += f'<p><a id="annotation-build-review" class="btn-primary" href="{esc(review)}">Naar Review</a></p>'
-            elif selected['can_recover'] and selected['document_check']:
-                recovery = '/annotations?' + urlencode({'document': document, 'overview': 'true'})
-                recovery += '#annotation-document-check-title'
-                body += f'<p><a class="btn-secondary" href="{esc(recovery)}">Naar Documentcontrole</a></p>'
-            body += '<p id="annotation-build-feedback" class="muted" role="status" hidden></p></article>'
-            other_attempts = [row for row in attempts if row['attempt_id'] != selected['attempt_id']]
-            if other_attempts:
-                items = []
-                for row in other_attempts:
-                    link = '/annotations/build?' + urlencode({'document': document, 'attempt': row['attempt_id']})
-                    items.append(f'<li><a href="{esc(link)}">{build_state_label(row)} · '
-                                 f'{show_time(row["started_at"])} · Annotatieversie {row["generation"]}</a></li>')
-                body += '<details><summary>Andere bouwopdrachten</summary><ul>' + ''.join(items) + '</ul></details>'
+            body += '</article></div>'
             body += f'<script src="{script_urls["build.js"]}" defer></script>'
         return HTMLResponse(page(nav(actor, 'selection') + '<section class="room annotation-build-room">' +
-                            body + '</section>', title=title), headers={'Cache-Control': 'no-store'})
+                            body + '</section>', title=title, stylesheets=('annotation-build.css',)),
+                            headers={'Cache-Control': 'no-store'})
 
     @app.get('/annotations/build.js')
     def build_script(request: Request):

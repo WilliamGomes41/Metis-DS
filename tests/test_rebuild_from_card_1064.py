@@ -165,7 +165,7 @@ def test_named_reviewer_uses_documentcontrole_and_preserves_the_other_approval(
         assert build.correction_state(resumed, sid, oid) == 'saved'
         blocked(resumed)
         status_page = client.get(attempt_url).text
-        recover, = re.findall(r'<a [^>]*href="([^"]+)"[^>]*>Naar Documentcontrole</a>', status_page)
+        recover, = re.findall(r'<a [^>]*href="([^"]+)"[^>]*>Open Documentcontrole</a>', status_page)
         recover = unescape(recover)
         assert urlsplit(recover).fragment == 'annotation-document-check-title'
         assert 'De bouw is gestopt' in client.get(recover).text

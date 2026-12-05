@@ -70,6 +70,13 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
                    a.payload->>'state' AS state, a.payload->>'error_code' AS error_code,
                    a.payload->'dispatch'->>'state' AS dispatch_state,
                    a.payload->'dispatch'->>'claimed_at' AS claimed_at,
+                   a.payload->'dispatch'->>'claim_number' AS claim_number,
+                   a.payload->'dispatch'->>'released_at' AS released_at,
+                   COALESCE(a.payload#>>'{diagnostic,final_validation,stage}' = 'sealed'
+                       AND a.payload#>'{diagnostic,final_validation,formation_evidence_ref}'
+                           = a.payload#>'{diagnostic,formation_evidence_ref}'
+                       AND NULLIF(a.payload#>>'{diagnostic,formation_evidence_ref,proof_id}', '') IS NOT NULL,
+                       false) AS evidence_sealed,
                    s.seal_id, s.generation, s.payload ? 'document_check' AS document_check,
                    heads.generation = s.generation
                        AND heads.working_revision_id = s.payload->>'working_revision_id' AS current_generation
@@ -126,12 +133,29 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
         end = datetime.fromisoformat(finish)
     else:
         end = datetime.now(timezone.utc) if selected['state'] == 'running' else None
+    completed_steps = 4 if selected['state'] == 'succeeded' else 3 if selected['evidence_sealed'] else 1
+    working_steps = []
+    if selected['state'] == 'running' and selected['dispatch_state'] == 'claimed':
+        working_steps = [4] if selected['evidence_sealed'] else [2, 3]
+
+    wait_seconds = active_seconds = None
+    # claimed_at describes the latest claim. A handover makes it unsuitable
+    # for measuring either wait before the first claim or total active time.
+    if selected['claim_number'] == '1' and not selected['released_at'] and selected['claimed_at'] and end:
+        claimed = datetime.fromisoformat(selected['claimed_at'])
+        if selected['started_at'] <= claimed <= end:
+            wait_seconds = int((claimed - selected['started_at']).total_seconds())
+            active_seconds = int((end - claimed).total_seconds())
     return envelope, {
         **selected,
         'outline': outline,
         'latest': latest,
         'current': current,
         'duration_seconds': max(0, int((end - selected['started_at']).total_seconds())) if end else None,
+        'wait_seconds': wait_seconds,
+        'active_seconds': active_seconds,
+        'completed_steps': completed_steps,
+        'working_steps': working_steps,
         'built_count': len(object_ids) if object_ids is not None else None,
         'review_count': review_count,
         'can_recover': current and selected['state'] not in {'running', 'succeeded'}
