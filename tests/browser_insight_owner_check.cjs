@@ -19,25 +19,23 @@ const assert = require('node:assert/strict');
   }
   for (const width of [1440, 390]) {
     await page.setViewportSize({width, height: 1000});
-    for (const [i, obj] of m.objects.entries()) {
-      await page.goto(base + '/inzicht/document?document=' + encodeURIComponent(m.document));
-      assert.equal(await page.locator('form[action="/review/resolve"],form[action="/tree/processing-recovery"],form[action="/inzicht/document/pagina-verantwoorden"]').count(), 0);
-      const link = page.locator('#acties a').filter({hasText: obj.candidate_text}).first();
-      const details = link.locator('xpath=ancestor::details');
-      await details.locator('summary').click();
-      if (i === 0) await proof('diagnosis', width);
-      await link.focus();
-      await Promise.all([page.waitForURL(u => u.pathname === '/review'), page.keyboard.press('Enter')]);
-      const url = new URL(page.url());
-      assert.equal(url.searchParams.get('document'), m.document);
-      assert.equal(url.searchParams.get('object'), obj.object_id);
-      assert.equal(url.searchParams.get('task'), 'inventory');
-      assert.equal(await page.locator('form[action="/review/resolve"]').count(), 0);
-      assert.ok((await page.locator('body').innerText()).includes(obj.candidate_text));
-      await proof('owner-' + i, width);
-      await page.reload();
-      assert.deepEqual(await state(), before, 'diagnosis/owner GETs and refresh preserve durable work');
-    }
+    await page.goto(base + '/tree');
+    const card = page.locator('#documents details.document-row').filter({
+      has: page.locator('a[href^="/tree?document=' + encodeURIComponent(m.document) + '"]')
+    });
+    await card.locator('summary').first().click();
+    await proof('document-card', width);
+    await card.getByRole('link', {name: 'Bekijk bewijs en downloads'}).click();
+    assert.equal(new URL(page.url()).pathname, '/tree');
+    assert.equal(await page.locator('#bewijs h3').filter({hasText: 'Bewijs en downloads'}).count(), 1);
+    assert.equal(await page.locator('#bewijs a[href^="/inzicht/document/passages?"]').count(), 2);
+    assert.equal(await page.locator('#bewijs a[href^="/inzicht/document/verwerkingsbewijs?"]').count(), 1);
+    assert.equal(await page.locator('#verwerking, #acties').count(), 0);
+    await proof('document-evidence', width);
+    await page.goto(base + '/inzicht/document?document=' + encodeURIComponent(m.document));
+    assert.equal(new URL(page.url()).pathname, '/tree');
+    await proof('evidence-bookmark', width);
+    assert.deepEqual(await state(), before, 'evidence GETs and bookmarks preserve durable work');
   }
   await browser.close();
 })().catch(error => { console.error(error); process.exit(1); });

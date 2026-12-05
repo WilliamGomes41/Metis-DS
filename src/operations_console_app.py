@@ -1093,18 +1093,18 @@ def _care_companion(current: str) -> str:
     return markup(current)
 
 
-def _diagnosis_access(account: dict[str, Any], envelope: dict[str, Any]) -> bool:
-    """Who may open /inzicht/document: processing readers or publishers."""
-    roles = set(account.get("roles") or [])
-    return bool(roles & {"researcher", "publisher"}) or (
-        "reviewer" in roles and account.get("account_id") in (envelope.get("named_reviewers") or []))
-
-
-def _diagnosis_link(account: dict[str, Any], envelope: dict[str, Any] | None) -> str:
-    if not envelope or not _diagnosis_access(account, envelope):
+def _document_evidence_link(account: dict[str, Any], envelope: dict[str, Any] | None) -> str:
+    if not envelope:
         return ""
+    roles = set(account["roles"])
     query = _esc(urlencode({"document": envelope["snapshot_id"]}))
-    return f'<p><a href="/inzicht/document?{query}">Bekijk diagnose in Inzicht</a></p>'
+    if "researcher" in roles or (
+        "reviewer" in roles and account["account_id"] in envelope.get("named_reviewers", [])
+    ):
+        return f'<p><a href="/tree?{query}#bewijs">Bekijk bewijs en downloads</a></p>'
+    if "publisher" in roles:
+        return f'<p><a href="/publish?{query}#bewijs">Bekijk publicatiebewijs</a></p>'
+    return ""
 
 
 def _task_links(topic: str) -> str:
@@ -3075,7 +3075,7 @@ def _formation_incomplete_banner(console, snapshot_id: str, *, review_path, form
     if not status.get("formation_incomplete"):
         return ""
     path, label = (('/source-selection', 'Vormingsproblemen behandelen') if review_path == 'boom'
-                   else ('/inzicht/document', 'Bekijk documentdiagnose'))
+                   else ('/tree', 'Bekijk bewijs en downloads'))
     link = f'{path}?{urlencode({"document": snapshot_id})}'
     return ('<div class="banner warn" role="alert" data-formation-incomplete>'
             '<p><strong>Kennisvorming onvolledig.</strong> Zelfstandig geldige voorstellen kunnen worden beoordeeld. '
@@ -3102,7 +3102,7 @@ def _review_formation_notice(console, snapshot_id, read_inputs, *, review_path, 
     if not read_inputs.envelope['_review_check_formation']:
         return ''
     if isinstance(read_inputs, ReviewPassageInputs):
-        path = '/source-selection' if review_path == 'boom' else '/inzicht/document'
+        path = '/source-selection' if review_path == 'boom' else '/tree'
         link = path + '?' + urlencode({'document': snapshot_id})
         return ('<div class="banner" role="status" data-document-assessment="not_evaluated">'
                 '<p>De vorming van dit document wordt apart beoordeeld. Je kunt hier deze passage beoordelen.</p>'
@@ -3307,7 +3307,7 @@ def _render_review_room(
               {conflict_html if not chosen_object_id else ""}
               {"".join(cards) if not chosen else ""}
               {objects_html or empty}
-              {_diagnosis_link(account, chosen_row)}
+              {_document_evidence_link(account, chosen_row)}
             </section>
             """
     )
@@ -3700,7 +3700,7 @@ def create_console_app(
             "documents": ("Documenten", "/tree", """
               <h2>Documentbeheer</h2><p>Zoek een document en open de beschikbare taak.
               Gepubliceerde versies blijven ongewijzigd. Een wijziging van documenttype kan een nieuwe
-              beoordeling of verwerking vereisen. Open de annotatiewerkplek voor een richtlijn. Een beslisboom start of hervat je in Vorming. Documentdiagnose staat in Inzicht.</p>"""),
+              beoordeling of verwerking vereisen. Open de annotatiewerkplek voor een richtlijn. Een beslisboom start of hervat je in Vorming. Bewijs en downloads staan bij de documentversie.</p>"""),
         }
         if topic not in topics:
             raise ConsoleError("unknown_document")
@@ -4745,8 +4745,31 @@ def create_console_app(
         return RedirectResponse(target + "?" + urlencode({"document": receipt["snapshot_id"], "received": "yes"}), status_code=303)
 
     @app.get("/tree", response_class=HTMLResponse)
-    def tree(request: Request, q: str = "", page: int = 1) -> str:
+    def tree(request: Request, q: str = "", page: int = 1, document: str = "") -> HTMLResponse:
         account = _require(request)
+        if document:
+            envelope = state._envelope(document)
+            processing_access = ("researcher" in account["roles"] or
+                                 ("reviewer" in account["roles"] and account["account_id"] in envelope.get("named_reviewers", [])))
+            if not processing_access and "publisher" in account["roles"]:
+                evidence = ('<section id="bewijs"><h3>Bewijs en downloads</h3>'
+                            '<p>Een onderzoeker of toegewezen reviewer kan het verwerkingsbewijs bekijken.</p></section>')
+            else:
+                from src.settings.document_evidence_v1 import document_evidence_panel
+                from src.vorming.source_selection_v1 import authorize_account
+                authorize_account(account, envelope)
+                evidence = document_evidence_panel(
+                    app, state, account, state._processing_history_envelope(document),
+                    attempt=request.query_params.get("attempt"),
+                    origin_request=request.query_params.get("origin_request"),
+                )
+            return HTMLResponse(_page(
+                _nav(account, "tree") + '<section class="room" id="documents"><h1>Documenten</h1>'
+                '<p><a href="/tree">Alle documenten</a></p>'
+                f'<h2>{_esc(envelope.get("title") or document)}</h2>'
+                f'<p>Bronversie {_esc(envelope.get("version") or "")}</p>{evidence}</section>',
+                title="Bewijs en downloads — Documenten — V&amp;VN Data Services",
+            ), headers={"Cache-Control": "no-store"})
         can_move = "researcher" in account["roles"] or "publisher" in account["roles"]
         can_promote = "reviewer" in account["roles"]
         payload = state.family_tree()
@@ -4830,10 +4853,16 @@ def create_console_app(
                           <button class="btn-secondary" type="submit">Klasse wijzigen</button>
                         </form>
                         """))
-                if can_move or child['snapshot_id'] in named_on:
+                query = _esc(urlencode({"document": child["snapshot_id"]}))
+                if "researcher" in account["roles"] or child["snapshot_id"] in named_on:
                     rows.append(_document_action_row(
-                        "Diagnose",
-                        f'<p><a href="/inzicht/document?{_esc(urlencode({"document": child["snapshot_id"]}))}">Bekijk diagnose in Inzicht</a></p>',
+                        "Bewijs",
+                        f'<p><a href="/tree?{query}#bewijs">Bekijk bewijs en downloads</a></p>',
+                    ))
+                elif "publisher" in account["roles"]:
+                    rows.append(_document_action_row(
+                        "Bewijs",
+                        f'<p><a href="/publish?{query}#bewijs">Bekijk publicatiebewijs</a></p>',
                     ))
                 cards.append(
                     f"""
@@ -4851,7 +4880,7 @@ def create_console_app(
                 f'<h2>Onderwerp {_esc(family)}</h2><div class="doc-list">{"".join(cards)}</div>'
             )
         empty = '<p class="muted document-empty">Nog geen documenten. <a href="/ingest">Lever een document in</a> om te beginnen.</p>'
-        return _page(
+        return HTMLResponse(_page(
             f"""
             {_nav(account, "tree")}
             <section class="room" id="documents">
@@ -4863,7 +4892,7 @@ def create_console_app(
             </section>
             """,
             title="Documenten — V&amp;VN Data Services",
-        )
+        ))
 
     def source_recovery_error(account, snapshot_id, draft, error):
         # Presentation only: reuse the current processing-read guard and one form renderer.
@@ -4900,7 +4929,7 @@ def create_console_app(
             authorize_account(account, state._envelope(snapshot_id))
         except ConsoleError:
             # Supported publisher-only command callers have no processing-read rights.
-            return RedirectResponse('/inzicht/document?' + urlencode({'document': snapshot_id}), status_code=303)
+            return RedirectResponse('/publish?' + urlencode({'document': snapshot_id}) + '#bewijs', status_code=303)
         return RedirectResponse('/source-selection?' + urlencode({'document': snapshot_id}) + '#processing-recovery', status_code=303)
 
     @app.post("/inzicht/document/pagina-verantwoorden")

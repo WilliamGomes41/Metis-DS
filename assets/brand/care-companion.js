@@ -162,7 +162,7 @@
       }
       status.textContent = rows.length + ' document(en) vragen aandacht:' + (page.complete ? '' : ' Het overzicht is onvolledig.');
       for (const row of rows) {
-        const link = el('a', {href: '/inzicht/document?' + new URLSearchParams({document: row.snapshot_id}), text: row.title || row.snapshot_id});
+        const link = el('a', {href: '/tree?' + new URLSearchParams({document: row.snapshot_id}), text: row.title || row.snapshot_id});
         const detail = [row.code, ...(row.reasons || []).map((reason) => reason.code)].filter(Boolean).slice(0, 3).join(', ');
         const why = [row.processing_blocked ? 'opgeslagen verwerkingsblokkade' : '',
           row.processing_access ? (row.blocked === null ? 'aantal geblokkeerde kandidaten niet vastgesteld' : row.blocked + ' geblokkeerde kandidaten') : '',
@@ -198,7 +198,7 @@
               ? `${check.passed} geslaagd, ${check.differences} afwijking(en), ${check.not_established} niet vastgesteld`
               : (check.reason || '');
             list.append(el('li', {},
-              el('a', {href: '/inzicht/document?' + new URLSearchParams({document: documentId, attempt}) + '#weergavecontrole',
+              el('a', {href: '/tree?' + new URLSearchParams({document: documentId, attempt}) + '#weergavecontrole',
                 text: CHECK_STATES[check.state] || check.state}),
               el('span', {class: 'care-muted', text: ' — ' + [summary, check.created_at.slice(0, 16).replace('T', ' ')].filter(Boolean).join(' · ')})));
           }

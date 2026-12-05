@@ -69,8 +69,8 @@ def _blocker_view(code: str, snapshot_id: str, *, decision_tree: bool = False) -
     recovery_label = None
     source_blocker = code in {'source_passage_review_incomplete', 'source_formation_incomplete'}
     if source_blocker and not decision_tree:
-        recovery_href = f"/inzicht/document?document={quote(snapshot_id, safe='')}"
-        recovery_label = "Bekijk documentdiagnose"
+        recovery_href = f"/tree?document={quote(snapshot_id, safe='')}"
+        recovery_label = "Bekijk bewijs en downloads"
     elif source_blocker or code == 'pre_review_processing_incomplete':
         recovery_href = f"/source-selection?document={quote(snapshot_id, safe='')}"
         recovery_label = "Open Vorming"
@@ -382,7 +382,7 @@ def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str) -
                                            "status_shown_below": view["overall_state"] == UNCHECKED_STATE})}
                   {_render_publish_state(view)}
                   {_render_four_eyes_advice(view)}
-                  <p><a href="/inzicht/document?document={quote(str(envelope['snapshot_id']), safe='')}">Bekijk diagnose in Inzicht</a></p>
+                  <p id="bewijs"><a href="/inzicht/document/publicatiebewijs?document={quote(str(envelope['snapshot_id']), safe='')}">Publicatiebewijs (JSON)</a></p>
                 </article>
                 '''
 

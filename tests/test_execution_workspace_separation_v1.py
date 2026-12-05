@@ -81,8 +81,8 @@ def test_task_help_and_management_are_separate_readonly_destinations(tmp_path, *
     assert sid in [row['snapshot_id'] for row in documents]
     diagnostics = client.get('/inzicht/document', params={'document': sid})
     assert diagnostics.status_code == 200
-    assert diagnostics.url.path == '/inzicht/document'
-    assert 'Passages en brondekking' in diagnostics.text
+    assert diagnostics.url.path == '/tree'
+    assert 'Bewijs en downloads' in diagnostics.text
     assert not any(a.get('method') == 'post' and a.get('action') == '/review' for _, a in Surface(diagnostics.text).tags)
     assert (console.snapshot_objects(sid), console._envelope(sid)) == before
     stranger = console.create_account(username='stranger', password=TEST_PASSWORD, roles=('reviewer',))
@@ -134,7 +134,7 @@ def test_blocked_processing_opens_explicit_source_selection_from_management(tmp_
     assert page.status_code == 200
     assert "Naar Vorming voor Starten of Hervatten" not in page.text
     assert 'action="/tree/reprocess"' not in page.text
-    assert 'pre_review_llm_provider_unavailable' in page.text
+    assert 'Bewijs en downloads' in page.text
     commands = []
     monkeypatch.setattr(console, 'retry_pre_review', lambda **kw: commands.append(kw))
     response = client.post('/tree/reprocess', data={'snapshot_id': sid, 'command_id': 'reviewable-retry'}, follow_redirects=False)

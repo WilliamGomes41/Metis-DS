@@ -94,7 +94,7 @@ def test_grant_only_authorizes_and_publisher_only_caller_is_preserved(tmp_path, 
     console.assign_roles(actor_id=author, account_id=publisher, roles=('publisher',))
     direct = client(console, production_app, 'publisher-only')
     result = direct.post('/tree/processing-recovery', data={'snapshot_id': other, 'reason': 'Bestaande directe publisher-opdracht.'}, follow_redirects=False)
-    assert result.status_code == 303 and result.headers['location'].startswith('/inzicht/document?')
+    assert result.status_code == 303 and result.headers['location'].startswith('/publish?')
     assert direct.get(result.headers['location']).status_code == 200
     assert direct.get('/source-selection?document=' + other).status_code == 403
     assert restart_production(console)._envelope(other)['processing_recovery']['consumed_by'] is None
