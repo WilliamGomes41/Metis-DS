@@ -256,7 +256,12 @@ def source_accountability(objects, *, review_path="richtlijn", bindings=None, fr
         elif fragments is not None and confirmed_strength_reference(target):
             if source_blocks is None:
                 source_blocks = _read_source_blocks(fragments, include_headings=True)
-            anchor = validated_confirmed_strength_anchor(target, fragments=fragments, source_blocks=source_blocks)
+            try:
+                anchor = validated_confirmed_strength_anchor(target, fragments=fragments, source_blocks=source_blocks)
+            except (OSError, RuntimeError):
+                # An unavailable retained record cannot close a source passage.
+                # Card preparation propagates the same failure for retry.
+                continue
         key = _strength_key(target, anchor)
         if key and target_state(target) == "approved":
             approved_strength[key].add(target["object_id"])

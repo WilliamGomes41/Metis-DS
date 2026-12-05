@@ -722,8 +722,7 @@ def validated_confirmed_strength_anchor(obj, *, fragments, source_blocks):
         # including following labels and headings outside the selection.
         validate_bound_recommendation_semantics(obj, fragments=fragments)
         return standalone_strength_anchor([reference], source_blocks)
-    except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError):
-        # A retained extractor record can fail its integrity check on access.
+    except (AttributeError, KeyError, TypeError, ValueError):
         return None
 
 

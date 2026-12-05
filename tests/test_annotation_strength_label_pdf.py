@@ -179,8 +179,8 @@ def test_pdf_strength_label_survives_annotation_build_admission_and_review(
     facts = next(o for o in capture['objects'] if o['object_id'] == stored['object_id'])
     assert facts.proof['confirmed_strength_anchor'] == [witness[key] for key in ('block_id', 'start', 'end')]
     if extractor == 'docling':
-        from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
-        from src.vorming.semantic_passage_v1 import validated_confirmed_strength_anchor
+        from src.review.review_card_facts_v1 import prepare_source_proof
+        from src.vorming.source_containers_v1 import source_accountability
         from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 
         def unavailable_record():
@@ -188,8 +188,10 @@ def test_pdf_strength_label_survives_annotation_build_admission_and_review(
 
         retained = console.review_source_fragments(sid)
         monkeypatch.setattr(retained.root, '_docling_loader', unavailable_record)
-        assert validated_confirmed_strength_anchor(
-            stored, fragments=retained, source_blocks=_read_source_blocks(retained, include_headings=True)) is None
+        projection = source_accountability(console.snapshot_objects(sid), fragments=retained, bindings=approvals)
+        assert all(stored['object_id'] not in row['target_ids'] for row in projection.values())
+        with pytest.raises(WorkflowDocumentStoreError, match='source_read_integrity_failed'):
+            prepare_source_proof(stored, retained)
 
 
 @pytest.mark.parametrize('layout', ['same', 'following'])
