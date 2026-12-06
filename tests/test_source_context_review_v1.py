@@ -235,7 +235,7 @@ def test_native_context_publication_successor_withdrawal_and_restart(recovery_po
     _close_context_review(state, reviewer, sid, target['object_id'])
     client = TestClient(production_app(state), headers={"Origin": "https://testserver"})
     assert client.post('/login', data={'username': 'carla', 'password': 'carla-secret'}, follow_redirects=False).status_code == 303
-    assert client.post('/publish', data={'snapshot_id': sid, 'publish_confirmed': 'yes'}, follow_redirects=False).status_code == 303
+    assert client.post('/publish/document-release', data={'snapshot_id': sid, 'publish_confirmed': 'yes'}, follow_redirects=False).status_code == 303
     r1 = state.canonical_publication_store.release_for_snapshot(sid)
     assert r1 is not None
     old_objects = deepcopy(state.snapshot_objects(sid))
@@ -264,7 +264,7 @@ def test_native_context_publication_successor_withdrawal_and_restart(recovery_po
     state.confirm_source_context(**{**command, 'snapshot_id': sid2, 'source_object_id': label2['object_id'],
         'target_object_ids': [target2['object_id']], 'command_id': 'v2-label', 'expected_revision': state.objects_revision(sid2)})
     _close_context_review(state, reviewer, sid2, target2['object_id'])
-    assert client.post('/publish', data={'snapshot_id': sid2, 'publish_confirmed': 'yes'}, follow_redirects=False).status_code == 303
+    assert client.post('/publish/document-release', data={'snapshot_id': sid2, 'publish_confirmed': 'yes'}, follow_redirects=False).status_code == 303
     r2 = state.canonical_publication_store.release_for_snapshot(sid2)
     assert state.snapshot_objects(sid) == old_objects
     assert state.document_release_serving_status(sid)['serving_status'] == 'inactive'

@@ -370,14 +370,14 @@ def test_form_backed_document_commands_carry_doc_ref(events):
     from fastapi import Form
     app = FastAPI()
 
-    @app.post('/publish')
+    @app.post('/publish/document-release')
     def publish(snapshot_id: str = Form(...)):
         return {'ok': snapshot_id.startswith('snap-')}
 
     app.add_middleware(RequestDiagnostics)
     sid = 'snap-8e5d062cf95bfe2f-6a00cd1d'
     with TestClient(app) as client:
-        assert client.post('/publish', data={'snapshot_id': sid}).json() == {'ok': True}
+        assert client.post('/publish/document-release', data={'snapshot_id': sid}).json() == {'ok': True}
     finished = next(e for e in events if e['event'] == 'request_finished')
     assert finished['doc_ref'] == doc_ref(sid) and sid not in json.dumps(events)
 

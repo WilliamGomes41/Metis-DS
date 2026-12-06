@@ -104,7 +104,7 @@ const path = require('node:path');
       await shoot(slug === 'main' ? 'regression' : slug === 'second' ? 'second-open' : slug === 'source' ? 'passage-open' : 'conflict');
       stable(before, await proof(slug));
       const refused = await page.evaluate(async sid => {
-        const response = await fetch('/publish', {method: 'POST', credentials: 'same-origin',
+        const response = await fetch('/publish/document-release', {method: 'POST', credentials: 'same-origin',
           body: new URLSearchParams({snapshot_id: sid, publish_confirmed: 'yes'})});
         return {status: response.status, text: await response.text()};
       }, manifest.documents[slug].snapshot_id);

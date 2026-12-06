@@ -386,7 +386,7 @@ def test_direct_post_cannot_bypass_backend_readiness(tmp_path: Path, *, producti
     _login(client, "publisher.carla")
 
     blocked = client.post(
-        "/publish",
+        "/publish/document-release",
         data={"snapshot_id": receipt["snapshot_id"], "publish_confirmed": "yes"},
     )
 
@@ -409,7 +409,7 @@ def test_stale_ready_page_is_rechecked_on_publish_post(tmp_path: Path, *, produc
     source.blobs[locator] = b"changed after readiness screen"
 
     blocked = client.post(
-        "/publish",
+        "/publish/document-release",
         data={"snapshot_id": receipt["snapshot_id"], "publish_confirmed": "yes"},
     )
 
@@ -472,7 +472,7 @@ def test_dashboard_publication_follows_active_releases_and_current_readiness(
         return "/publish?" + urlencode({"document": snapshot_id})
 
     def publish(snapshot_id):
-        return publisher.post("/publish", data={"snapshot_id": snapshot_id, "publish_confirmed": "yes"},
+        return publisher.post("/publish/document-release", data={"snapshot_id": snapshot_id, "publish_confirmed": "yes"},
                               follow_redirects=False)
 
     assert get(watcher)["published"] == 0
@@ -486,7 +486,7 @@ def test_dashboard_publication_follows_active_releases_and_current_readiness(
     assert task(snapshot) not in get(watcher)["actions_html"]
     assert 'data-publish-form' in publisher.get(task(snapshot)).text
     assert watcher.get(task(snapshot)).status_code == 403
-    assert publisher.post("/publish", data={"snapshot_id": snapshot}).status_code == 400
+    assert publisher.post("/publish/document-release", data={"snapshot_id": snapshot}).status_code == 400
 
     def refuse_write(**_payload):
         raise CanonicalPublicationStoreError("test_registry_write_failed")

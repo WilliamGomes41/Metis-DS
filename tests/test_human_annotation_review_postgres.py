@@ -645,7 +645,10 @@ def test_upload_entry_follows_source_class(production_console, tmp_path, klasse,
 
 
 
-def test_full_http_upload_pause_correction_build_review_publish_api_mcp_chain(production_console, tmp_path):
+@pytest.mark.parametrize("object_cutover", [False, True])
+def test_full_http_upload_pause_correction_build_review_publish_api_mcp_chain(
+    production_console, tmp_path, object_cutover,
+):
     from time import monotonic, sleep
     from urllib.parse import urlsplit, parse_qs
     from starlette.testclient import TestClient
@@ -744,18 +747,42 @@ def test_full_http_upload_pause_correction_build_review_publish_api_mcp_chain(pr
         assert 'data-ko-assessment-form' not in client.get('/review',params={'document':sid,'object':obj['object_id']}).text
     readiness = resumed.publication_readiness(sid)
     assert readiness['publication_ready'], readiness['blockers']
-    release = resumed.publish(actor_id=publisher['account_id'], snapshot_id=sid)
+    if object_cutover:
+        import json
+        import re
+
+        from tests.production_support import production_application
+        from tests.test_publish_knowledge_object_postgres import AZURE_ORIGIN, SOURCE, _selection, _session
+
+        source_hash = resumed._envelope(sid)["sha256"]
+        resumed = production_application(
+            resumed.root, resumed.workflow_document_store.config, azure=True,
+            immutable_source_store=resumed.immutable_source_store,
+            processing_binder=resumed._metis_test_processing_binder,
+            environment={"METIS_KO_RELEASE_SOURCES": json.dumps({source_hash: SOURCE})},
+        ).state.operations_kernel
+        client = _session(resumed, "publisher", "http-publish-secret", origin=AZURE_ORIGIN)
+        old = client.post("/publish", data={"snapshot_id": sid, "publish_confirmed": "yes"})
+        assert old.status_code == 405
+        selected = _selection(client, sid, obj["object_id"], label="Productie")
+        committed = client.post("/publish/knowledge-object", data=selected)
+        assert committed.status_code == 200 and 'Kennisobject vrijgegeven' in committed.text, committed.text
+        release_id = re.search(r'data-ko-release="([^"]+)"', committed.text)[1]
+        published_count = 1
+    else:
+        release = resumed.publish(actor_id=publisher["account_id"], snapshot_id=sid)
+        release_id, published_count = release["release_id"], release["published_items"]
     from src.product_api_v1 import create_product_app
     from tests.test_product_api_v1 import paths, registry, headers
     public = TestClient(create_product_app('real', paths=paths(tmp_path), tenant_registry=registry(docs=('*',)),
         canonical_publication_store=resumed.canonical_publication_store,immutable_source_store=resumed.immutable_source_store))
     result = public.get('/v1/knowledge/'+obj['object_id'],headers=headers())
-    assert result.status_code == 200 and result.json()['release']['release_id'] == release['release_id']
+    assert result.status_code == 200 and result.json()['release']['release_id'] == release_id
     assert 'Verklaart de uitspraak' in result.json()['content']
     from src.settings.metis_mcp_queries_v1 import McpQueries
     queries = McpQueries(restart_production(resumed), 'https://testserver')
     status = queries.read(publisher, 'get_publication_status', {'snapshot_id':sid})
-    assert status['active_registry_object_count'] == release['published_items']
+    assert status['active_registry_object_count'] == published_count
     passages = queries.read(publisher, 'get_passages', {'snapshot_id':sid,'object_id':obj['object_id']})
     assert passages['items'][0]['object_version'] == candidate(resumed, sid)['object_version']
 

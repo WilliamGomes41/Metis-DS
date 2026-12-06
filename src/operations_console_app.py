@@ -410,6 +410,8 @@ ERROR_COPY = {
     "delete_title_confirmation_required": "Typ de exacte documenttitel om te bevestigen.",
     "published_projection_must_not_be_deleted": "Dit document is gepubliceerd en kan hier niet worden verwijderd. Vraag de beheerder naar de procedure voor intrekken.",
     "publish_confirmation_required": "Bevestig eerst dat je de gereviewde kennisobjecten wilt publiceren.",
+    "object_publication_required": "Open Publiceren en kies de kennisobjecten die je wilt vrijgeven.",
+    "document_release_selection_changed": "De beslisboom of de beoordeling is gewijzigd. Open Publiceren opnieuw.",
     "already_published": "Dit document is al gepubliceerd. Controleer de publicatiestatus; opnieuw publiceren is niet nodig.",
     "g2_source_store_unavailable": "De bronopslag is niet bereikbaar. Publiceren is daarom geblokkeerd. Probeer later opnieuw; meld het bij de beheerder als dit blijft gebeuren.",
     "g2_source_checksum_mismatch": "Het opgeslagen bronbestand wijkt af van de gecontroleerde versie. Publiceren is geblokkeerd. Laat de beheerder dit onderzoeken.",
@@ -5799,17 +5801,19 @@ def create_console_app(
         )
 
 
-    @app.post("/publish")
-    def publish_post(
+    @app.post("/publish/document-release")
+    def publish_document_release(
         request: Request,
         snapshot_id: str = Form(...),
         publish_confirmed: str = Form(""),
+        expected_document_revision: str = Form(""),
     ) -> RedirectResponse:
         account = _require(request)
         if publish_confirmed != "yes":
             raise ConsoleError("publish_confirmation_required")
         with diagnostic_phase("publish_commit"):
-            result = state.publish(actor_id=account["account_id"], snapshot_id=snapshot_id)
+            kwargs = {"expected_document_revision": expected_document_revision} if expected_document_revision else {}
+            result = state.publish(actor_id=account["account_id"], snapshot_id=snapshot_id, **kwargs)
         if result.get("status") != "PASS":
             blockers = result.get("blockers") or ["object_tuple_required"]
             raise ConsoleError(str(blockers[0]))
