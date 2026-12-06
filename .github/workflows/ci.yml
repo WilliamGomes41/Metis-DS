@@ -367,10 +367,20 @@ jobs:
       METIS_TEST_POSTGRES_DSN: host=/tmp/metis-test-postgres-socket dbname=metis_test user=postgres
 
     steps:
+      - name: Require successful preflight, suite, browser and characterization
+        env:
+          REQUIRED_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          if [[ "$REQUIRED_RESULTS" != "success,success,success,success" ]]; then
+            echo "::error::Missing or unsuccessful required CI proof ($REQUIRED_RESULTS)"
+            exit 1
+          fi
       - uses: actions/checkout@v4
+        if: ${{ !cancelled() }}
         with:
           fetch-depth: 0
       - uses: actions/setup-python@v5
+        if: ${{ !cancelled() }}
         with:
           python-version: '3.13'
       - name: Install dependencies for conditional historical reproduction
@@ -380,6 +390,7 @@ jobs:
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'codex/d6a')
         run: python scripts/measure_test_suite.py --ref 9fa2004 --output output/d6a-before.json
       - name: Count changed lines by Vorming route (#1321)
+        if: ${{ !cancelled() }}
         env:
           DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           DIFF_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -392,19 +403,12 @@ jobs:
           python scripts/vorming_cleanup_linecount.py --base "$base" --head "$DIFF_HEAD" --output output/vorming-cleanup/change.json
           python scripts/vorming_cleanup_linecount.py --base "$baseline" --head "$DIFF_HEAD" --output output/vorming-cleanup/since-baseline.json
       - name: Upload Vorming cleanup line counts
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: vorming-cleanup-lines-1321
           path: output/vorming-cleanup/
           if-no-files-found: error
-      - name: Require successful preflight, suite, browser and characterization
-        env:
-          REQUIRED_RESULTS: ${{ join(needs.*.result, ',') }}
-        run: |
-          if [[ "$REQUIRED_RESULTS" != "success,success,success,success" ]]; then
-            echo "::error::Missing or unsuccessful required CI proof ($REQUIRED_RESULTS)"
-            exit 1
-          fi
       - name: Download all executed suite shards
         uses: actions/download-artifact@v4
         with:
