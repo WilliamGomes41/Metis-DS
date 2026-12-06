@@ -4,6 +4,7 @@ No approval or serving authority lives here. Legacy source records keep their
 old human-disposition policy. New records may account for narrowly recognized
 document information and validated, current target context.
 """
+from collections import defaultdict
 import re
 from src.request_diagnostics_v1 import diagnostic_phase
 
@@ -174,6 +175,13 @@ def bound_context_valid(obj, *, fragments=None):
         return False
 
 
+def _strength_key(obj, anchor):
+    source = obj.get("source") or {}
+    identity = tuple(source.get(key) for key in ("source_id", "source_checksum", "version"))
+    document_id = obj.get("document_id")
+    return (document_id, *identity, *anchor) if anchor and document_id and all(identity) else None
+
+
 @diagnostic_phase('source_accountability')
 def source_accountability(objects, *, review_path="richtlijn", bindings=None, fragments=None):
     """One read-only source role/closure/action projection for a current bundle.
@@ -186,6 +194,10 @@ def source_accountability(objects, *, review_path="richtlijn", bindings=None, fr
     from src.operations_console_v1 import review_lane
     from src.review.review_duty_v1 import review_duty_for, review_stage, exact_current_approver_ids
     from src.review.source_context_review_v1 import context_issues, role_of, links_of, verify_literal_source
+    from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
+    from src.vorming.semantic_passage_v1 import (
+        confirmed_strength_reference, standalone_strength_anchor, validated_confirmed_strength_anchor,
+    )
 
     objects = list(objects)
     bindings = tuple(bindings or ())
@@ -193,6 +205,8 @@ def source_accountability(objects, *, review_path="richtlijn", bindings=None, fr
     fragments = preserve_fragments(fragments) if fragments is not None else None
     conflicts = context_issues(objects)
     targets = []
+    approved_strength = defaultdict(set)
+    source_blocks = None
 
     def target_state(target):
         oid = str(target.get("object_id") or "")
@@ -233,8 +247,25 @@ def source_accountability(objects, *, review_path="richtlijn", bindings=None, fr
                     and not row.get("unresolved_reason")):
                 targets.append((target, row["span"], state))
 
-    from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
-    source_blocks = None
+    for target in objects:
+        if is_source_record(target) or is_boom_object(target):
+            continue
+        anchor = None
+        if isinstance(fragments, ReviewFactSources):
+            anchor = fragments.proof_for(target).get("confirmed_strength_anchor")
+        elif fragments is not None and confirmed_strength_reference(target):
+            if source_blocks is None:
+                source_blocks = _read_source_blocks(fragments, include_headings=True)
+            try:
+                anchor = validated_confirmed_strength_anchor(target, fragments=fragments, source_blocks=source_blocks)
+            except (OSError, RuntimeError):
+                # An unavailable retained record cannot close a source passage.
+                # Card preparation propagates the same failure for retry.
+                continue
+        key = _strength_key(target, anchor)
+        if key and target_state(target) == "approved":
+            approved_strength[key].add(target["object_id"])
+
     result = {}
     for obj in objects:
         oid = str(obj.get("object_id") or "")
@@ -335,6 +366,13 @@ def source_accountability(objects, *, review_path="richtlijn", bindings=None, fr
             machine_reason = fragments.proof_for(obj)['metadata_reason'] if not manual else None
         else:
             machine_reason = accounting_reason(evidence["text"]) if not manual else None
+        strength_ids = ()
+        if not manual and approved_strength:
+            if isinstance(fragments, ReviewFactSources):
+                anchor = fragments.proof_for(obj).get("standalone_strength_anchor")
+            else:
+                anchor = standalone_strength_anchor(spans, source_blocks)
+            strength_ids = approved_strength.get(_strength_key(obj, anchor), ())
         if machine_reason:
             finish("navigation" if machine_reason == "navigation" else "document_information",
                    "accounted", "none", machine_reason, "document_information")
@@ -344,6 +382,9 @@ def source_accountability(objects, *, review_path="richtlijn", bindings=None, fr
                                           if state in {"pending", "approved"}]) for s in spans):
             closed = all(_covers(s, [span for _, span, state in linked if state == "approved"]) for s in spans)
             finish("linked_context", "accounted" if closed else "waiting_on_target", "none", evidence["reason"])
+        elif strength_ids:
+            row["target_ids"] = sorted(set(row["target_ids"]) | set(strength_ids))
+            finish("linked_context", "accounted", "none", "confirmed_source_context")
         else:
             finish("unresolved", "open", "source_disposition", evidence["reason"])
     return result

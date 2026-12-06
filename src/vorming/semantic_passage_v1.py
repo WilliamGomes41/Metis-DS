@@ -24,6 +24,7 @@ from src.vorming.knowledge_relation_proposal_v1 import (
 from src.vorming.recommendation_semantics_v1 import (
     PROPOSED_FIELD,
     RECOMMENDATION_SEMANTICS_VERSION,
+    confirmed_recommendation_semantics_of,
     source_label_direction,
     source_literal_strength,
     source_strength_cues,
@@ -664,6 +665,65 @@ def validate_bound_recommendation_semantics(obj, *, fragments):
         core_contract_v3=(metadata.get("source_bound_fields") or {}).get("version") == "source-bound-fields-v3")
     if rebuilt != semantics or binding != evidence:
         _fail("recommendation_semantics_binding_mismatch")
+
+
+def confirmed_strength_reference(obj):
+    """Return the existing source reference for an explicit, confirmed label."""
+    if obj.get("confirmed_object_type") != "recommendation" or obj.get("proposed_object_type") != "recommendation":
+        return None
+    semantics = confirmed_recommendation_semantics_of(obj)
+    text = semantics.get("strength_evidence_span")
+    if (semantics.get("strength_status") != "explicit" or not isinstance(text, str)
+            or semantics.get("source_label") != text or not is_source_strength_label(text)
+            or validate_recommendation_semantics(semantics, confirmed=True)):
+        return None
+    direction = source_label_direction(text)
+    if (source_literal_strength(text) != semantics.get("strength")
+            or direction is not None and direction != semantics.get("direction")):
+        return None
+    metadata = obj.get("metadata") or {}
+    annotation = metadata.get(STRENGTH_LABEL_EVIDENCE)
+    if isinstance(annotation, dict) and annotation.get("text") == text:
+        return annotation.get("label")
+    proof = metadata.get("recommendation_semantics_evidence")
+    proposed = obj.get(PROPOSED_FIELD)
+    if (isinstance(proof, dict) and proof.get("version") == RECOMMENDATION_SEMANTICS_EVIDENCE_VERSION
+            and isinstance(proposed, dict) and proposed.get("strength_evidence_span") == text):
+        return proof.get("strength")
+    return None
+
+
+def standalone_strength_anchor(spans, source_blocks):
+    """Identify one exact cue, allowing surrounding source whitespace."""
+    if len(spans) != 1:
+        return None
+    span = spans[0]
+    block_id, start, end = span["block_id"], span["start"], span["end"]
+    block = source_blocks.get(block_id)
+    if block is None or not 0 <= start < end <= len(block[0]["text"]):
+        return None
+    text = block[0]["text"][start:end]
+    cue = text.strip()
+    matches = list(source_strength_cues(cue))
+    if len(matches) != 1 or matches[0].span() != (0, len(cue)):
+        return None
+    start += len(text) - len(text.lstrip())
+    return [block_id, start, start + len(cue)]
+
+
+def validated_confirmed_strength_anchor(obj, *, fragments, source_blocks):
+    reference = confirmed_strength_reference(obj)
+    if not isinstance(reference, dict):
+        return None
+    if getattr(fragments, "name", "full") != "full" or not getattr(getattr(fragments, "root", None), "complete", True):
+        return None
+    try:
+        # Applicability and conflicts are rechecked against the retained source,
+        # including following labels and headings outside the selection.
+        validate_bound_recommendation_semantics(obj, fragments=fragments)
+        return standalone_strength_anchor([reference], source_blocks)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 def _span_signature(spans: list[dict[str, Any]]) -> tuple[tuple[str, int, int], ...]:
