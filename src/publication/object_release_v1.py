@@ -228,3 +228,32 @@ def publish(console, *, actor_id: str, selection: dict[str, str]) -> str:
             return release_id
     except CanonicalPublicationStoreError as exc:
         raise ConsoleError(str(exc)) from exc
+
+
+def withdraw(console, *, actor_id: str, snapshot_id: str, object_id: str, object_version: str,
+             release_id: str, reason: str) -> str:
+    if not getattr(console, "object_release_sources", None):
+        raise ConsoleError("object_release_disabled")
+    if (not all((snapshot_id, object_id, object_version, release_id, reason.strip()))
+            or len(reason) > 2048):
+        raise ConsoleError("object_withdrawal_confirmation_invalid")
+    reviews = console.workflow_review_store
+    try:
+        with console._store_write_lock(), workflow_transaction(reviews) as con:
+            reviews._lock_authorizations(con)
+            account = console._require_role(actor_id, "publisher", current=True, key_share=True)
+            row = con.execute(
+                "SELECT logical_document_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
+                (snapshot_id,),
+            ).fetchone()
+            if row is None:
+                raise ConsoleError("canonical_expected_release_changed")
+            return console.canonical_publication_store.withdraw_object_release(
+                snapshot_id=snapshot_id, logical_document_id=row["logical_document_id"],
+                object_id=object_id, object_version=object_version, release_id=release_id,
+                channel=console.object_release_channel, actor=account["username"], actor_id=actor_id,
+                reason=reason, withdrawn_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+            )
+    except CanonicalPublicationStoreError as exc:
+        code, _, details = str(exc).partition(":")
+        raise ConsoleError(code, details) from exc
