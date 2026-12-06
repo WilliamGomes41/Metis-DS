@@ -173,6 +173,25 @@ def test_pdf_strength_label_survives_annotation_build_admission_and_review(
     assert approval['decision'] == 'approve'
     assert approval['object_version'] == stored['object_version']
     assert approval['canonical_object_hash'] == compute_canonical_object_hash(stored)
+    from src.workflows.review_card_inputs_postgres_v1 import capture_review_cards
+    with console.workflow_document_store._connect() as con:
+        capture = capture_review_cards(console.workflow_document_store, con, [sid])[sid]
+    facts = next(o for o in capture['objects'] if o['object_id'] == stored['object_id'])
+    assert facts.proof['confirmed_strength_anchor'] == [witness[key] for key in ('block_id', 'start', 'end')]
+    if extractor == 'docling':
+        from src.review.review_card_facts_v1 import prepare_source_proof
+        from src.vorming.source_containers_v1 import source_accountability
+        from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+        def unavailable_record():
+            raise WorkflowDocumentStoreError('source_read_integrity_failed')
+
+        retained = console.review_source_fragments(sid)
+        monkeypatch.setattr(retained.root, '_docling_loader', unavailable_record)
+        projection = source_accountability(console.snapshot_objects(sid), fragments=retained, bindings=approvals)
+        assert all(stored['object_id'] not in row['target_ids'] for row in projection.values())
+        with pytest.raises(WorkflowDocumentStoreError, match='source_read_integrity_failed'):
+            prepare_source_proof(stored, retained)
 
 
 @pytest.mark.parametrize('layout', ['same', 'following'])

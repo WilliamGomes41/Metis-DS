@@ -79,21 +79,49 @@ class ReviewFactSources:
 
 
 def preserve_review_sources(fragments):
-    return fragments if isinstance(fragments, ReviewFactSources) else preserve_fragments(fragments)
+    from src.vorming.docling_contract_v1 import ExtractedFragments
+    from src.vorming.prepared_source_views_v1 import freeze_extraction
+
+    if isinstance(fragments, ReviewFactSources):
+        return fragments
+    if isinstance(fragments, ExtractedFragments):
+        return freeze_extraction(fragments)
+    return preserve_fragments(fragments)
 
 
 def projection_hash(obj):
     return obj.exact_hash if isinstance(obj, ReviewObjectFacts) else exact_review_snapshot_hash(obj)
 
 
+def _strength_source_record(obj):
+    from src.vorming.source_accountability_v1 import CONTAINERS_VERSION, evidence_of
+    from src.vorming.recommendation_semantics_v1 import is_source_strength_label
+
+    evidence = evidence_of(obj)
+    return (evidence if evidence.get('version') == CONTAINERS_VERSION
+            and is_source_strength_label(evidence['text']) else {})
+
+
 def source_input(obj):
     """Complete primitive dependencies; no policy/governance or approval state."""
+    from src.vorming.semantic_passage_v1 import confirmed_strength_reference
+
     md = obj.get('metadata') or {}
-    return {k: deepcopy(obj.get(k)) for k in ('object_id', 'source', 'content', 'semantic_passage')} | {
+    inputs = {k: deepcopy(obj.get(k)) for k in ('object_id', 'source', 'content', 'semantic_passage')} | {
         'source_fragments': deepcopy((obj.get('provenance') or {}).get('source_fragments')),
         'metadata': {k: deepcopy(md.get(k)) for k in ('semantic_passage', 'source_accountability',
                     'source_bound_context', 'human_annotation', 'source_bound_fields', 'decision_unit_construction', 'result_bundle')},
     }
+
+    if confirmed_strength_reference(obj):
+        inputs['strength_confirmation'] = {k: deepcopy(obj.get(k)) for k in (
+            'proposed_object_type', 'confirmed_object_type',
+            'proposed_recommendation_semantics', 'confirmed_recommendation_semantics')}
+        inputs['metadata'].update({k: deepcopy(md.get(k)) for k in (
+            'recommendation_semantics_evidence', 'recommendation_strength_label_evidence')})
+    elif _strength_source_record(obj):
+        inputs['standalone_strength_source'] = True
+    return inputs
 
 
 def prepare_source_proof(obj, fragments):
@@ -104,7 +132,12 @@ def prepare_source_proof(obj, fragments):
     from src.vorming.source_containers_v1 import accounting_reason, bound_context_valid
     from src.vorming.decision_unit_construction_v1 import unit_issues
     from src.vorming.human_annotation_projection_v1 import has_literal_support
+    from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
+    from src.vorming.semantic_passage_v1 import (
+        standalone_strength_anchor, validated_confirmed_strength_anchor,
+    )
 
+    inputs = source_input(obj)
     evidence = evidence_of(obj)
     literal = False
     if fragments is not None:
@@ -112,9 +145,9 @@ def prepare_source_proof(obj, fragments):
             literal = verify_literal_source(obj, fragments, (obj.get('source') or {}).get('source_checksum'))
         except (AttributeError, KeyError, TypeError, ValueError):
             pass
-    return {
+    proof = {
         'producer': producer_contract(),
-        'input_hash': stable_hash(source_input(obj)),
+        'input_hash': stable_hash(inputs),
         'lineage': source_lineage_resolves(obj, fragments=fragments),
         'literal': literal,
         'literal_identity': literal_identity(obj),
@@ -126,6 +159,13 @@ def prepare_source_proof(obj, fragments):
         'metadata_reason': accounting_reason(evidence['text']) if evidence else None,
         'unit_issues': unit_issues(obj),
     }
+    if fragments is not None and 'strength_confirmation' in inputs:
+        proof['confirmed_strength_anchor'] = validated_confirmed_strength_anchor(
+            obj, fragments=fragments, source_blocks=_read_source_blocks(fragments, include_headings=True))
+    elif literal and inputs.get('standalone_strength_source'):
+        proof['standalone_strength_anchor'] = standalone_strength_anchor(
+            evidence['spans'], _read_source_blocks(fragments, include_headings=True))
+    return proof
 
 
 def prepare_object_facts(obj, *, proof):
