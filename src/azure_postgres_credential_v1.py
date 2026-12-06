@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import ssl
 import time
+from functools import lru_cache
 from threading import Lock
 from typing import Any
 
@@ -91,3 +92,9 @@ class CachedAzurePostgresCredential:
             token = self._credential.get_token(*scopes)
             self._tokens[key] = token
             return token
+
+
+@lru_cache(maxsize=None)
+def shared_postgres_credential() -> CachedAzurePostgresCredential:
+    """The process-wide fallback for stores built without an explicit credential."""
+    return CachedAzurePostgresCredential()
