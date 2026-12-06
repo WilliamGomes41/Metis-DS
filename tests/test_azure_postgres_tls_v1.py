@@ -3,6 +3,7 @@
 # release-control-evidence: scope/belofte
 # release-control-evidence: opslag toegang
 # release-control-evidence: kwaliteit
+# release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
 from __future__ import annotations
@@ -245,3 +246,27 @@ def test_token_cache_refresh_is_unchanged_by_tls(monkeypatch):
     clock[0] += 500
     assert cache.get_token("scope").token == "synthetic-2"
     assert len(requested) == 2
+
+
+@pytest.mark.parametrize("module_name,class_name,error", ADAPTERS)
+def test_stores_without_credential_share_one_cached_token(monkeypatch, trust_root, module_name, class_name, error):
+    """Product API stores are built without a credential; connects must not refetch tokens."""
+    from src import azure_postgres_credential_v1 as credentials
+    built, requested = [], []
+
+    def default_credential():
+        built.append(1)
+        return SimpleNamespace(get_token=lambda *s: requested.append(s) or SimpleNamespace(
+            token="synthetic-test-token", expires_on=10**10))
+
+    monkeypatch.setattr(credentials, "DefaultAzureCredential", default_credential)
+    credentials.shared_postgres_credential.cache_clear()
+    monkeypatch.setattr(psycopg, "connect", lambda *a, **k: k["password"])
+    config = PostgresCanonicalConfig(host="metis.postgres.database.azure.com", database="metis", user="runtime")
+    module = importlib.import_module(module_name)
+    stores = [getattr(module, class_name)(config=config) for _ in range(2)]
+    try:
+        assert [store._connect() for store in stores * 2] == ["synthetic-test-token"] * 4
+        assert len(built) == len(requested) == 1
+    finally:
+        credentials.shared_postgres_credential.cache_clear()

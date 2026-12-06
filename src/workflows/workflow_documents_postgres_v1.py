@@ -13,9 +13,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from azure.identity import DefaultAzureCredential
-
-from src.azure_postgres_credential_v1 import azure_postgres_tls_options, postgres_dsn_tls_options
+from src.azure_postgres_credential_v1 import (
+    azure_postgres_tls_options, postgres_dsn_tls_options, shared_postgres_credential,
+)
 from src.publication.canonical_publication_postgres_v1 import AZURE_POSTGRES_SCOPE, PostgresCanonicalConfig
 from src.documents.topic_identity_v1 import topic_identity
 
@@ -112,7 +112,7 @@ class PostgresWorkflowDocumentStore:
             if self.config.dsn:
                 return connect_postgres(psycopg, self.config.dsn, row_factory=dict_row,
                                         connect_timeout=10, **postgres_dsn_tls_options(self.config.dsn))
-            credential = self._credential or DefaultAzureCredential()
+            credential = self._credential or shared_postgres_credential()
             token = credential.get_token(AZURE_POSTGRES_SCOPE).token
             return connect_postgres(psycopg,
                 host=self.config.host,
