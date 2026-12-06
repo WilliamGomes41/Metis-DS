@@ -71,38 +71,22 @@ def _blocker_message(code: str) -> str:
 
 
 def _blocker_view(code: str, snapshot_id: str, *, rows=(), decision_tree: bool = False) -> dict[str, Any]:
+    """Name the blocker and open its existing owner; retired repair links stay absent."""
     params = {"document": snapshot_id}
     path, label = None, None
     message = _blocker_message(code)
-    row = next((row for row in rows if code in row.get("blockers", ())), {})
-    if code == "source_passage_review_incomplete" and decision_tree:
-        path, label = "/source-selection", "Open bronafhandeling in Vorming"
-        params["task"] = "disposition"
-    elif code == "source_passage_review_incomplete":
-        row = next((row for row in rows if code in row.get("blockers", ())
-                    and row.get("source_action") in {"source_disposition", "technical_repair"}), {})
-        path, label = "/review", "Open bronafhandeling"
-        params["task"] = "disposition"
-        if row.get("source_action") == "source_disposition":
-            path = "/review/bronpassage"
-        elif row.get("source_action") == "technical_repair":
-            path, label = "/review", "Open bronherstel"
-            params["task"] = "repair"
-        if path == "/review/bronpassage" or params["task"] == "repair":
-            params["object"] = row["object_id"]
-    elif code in {"source_formation_incomplete", "pre_review_processing_incomplete", "decision_graph_missing"}:
+    source_blocker = code in {"source_passage_review_incomplete", "source_formation_incomplete"}
+    if source_blocker and not decision_tree:
+        path, label = "/tree", "Bekijk bewijs en downloads"
+    elif source_blocker or code in {"pre_review_processing_incomplete", "decision_graph_missing"}:
         path, label = "/source-selection", "Open Vorming"
     elif code == "decision_graph_review_incomplete":
         path, label = "/review/decision-graph", "Open graafbeoordeling"
     elif code in {"required_policy_review_missing", "archived_required_review_unfilled"}:
         path, label = "/review/policy", "Open reviewbeleid"
-    elif code in {"review_repair_incomplete", "review_disposition_inconsistent", "source_context_review_incomplete"}:
-        path, label = "/review", "Open correcties"
-        params["task"] = "repair"
-        if row:
-            params["object"] = row["object_id"]
     elif code in REVIEW_RECOVERY_BLOCKERS:
         path, label = "/review", "Open Review"
+        row = next((row for row in rows if code in row.get("blockers", ())), {})
         if row.get("review_stage") == "second_review":
             message = "Een onafhankelijke tweede beoordeling staat nog open."
             params.update(object=row["object_id"], task="second_review")
@@ -177,7 +161,41 @@ def publish_readiness_view(
         "technical_blocker_codes": technical_codes,
         "technical_blockers": [_blocker_view(code, snapshot_id, rows=rows or (), decision_tree=decision_tree) for code in technical_codes],
         "approved_objects": approved,
+        "object_readiness": [
+            _object_readiness_view(row, snapshot_id, decision_tree=decision_tree)
+            for row in rows or [] if row.get("blockers")
+        ],
     }
+
+
+def _object_readiness_view(row: dict[str, Any], snapshot_id: str, *, decision_tree: bool) -> dict[str, Any]:
+    priority = ("review_disposition_inconsistent", "review_repair_incomplete",
+                "review_work_incomplete", "source_passage_review_incomplete")
+    code = next((code for code in priority if code in row["blockers"]), row["blockers"][0])
+    reason = _blocker_view(code, snapshot_id, rows=(row,), decision_tree=decision_tree)
+    if code == "source_passage_review_incomplete" and row.get("source_closure") == "waiting_on_target":
+        reason["message"] = "Deze bronpassage wacht op een definitief beoordeeld kennisobject."
+    return {**row, "reason": reason}
+
+
+def _object_readiness_list(view: dict[str, Any], *, can_review: bool) -> str:
+    rows: list[str] = []
+    for row in view.get("object_readiness") or []:
+        reason = row["reason"]
+        href = reason.get("recovery_href")
+        recovery = (f' <a class="btn-secondary" href="{_esc(href)}">{_esc(reason["recovery_label"])}</a>'
+                    if href and (can_review or not href.startswith(("/review?", "/review/"))) else "")
+        state = row.get("state") or "Bronpassage"
+        text = row.get("text") or "Passage zonder afzonderlijke tekst"
+        rows.append(f'<li data-readiness-object="{_esc(row["object_id"])}" '
+            f'data-ko-state="{_esc(row.get("state") or "")}" data-blocker-code="{_esc(reason["code"])}">'
+            f'<p class="publication-passage-text"><strong>{_esc(text)}</strong></p>'
+            f'<p class="publication-passage-state">{_esc(state)}</p>'
+            f'<div class="publication-next-step"><p>{_esc(reason["message"])}</p>{recovery}</div></li>')
+    if not rows:
+        return ""
+    return ('<section class="section" data-object-readiness><h3>Wat staat nog open per passage?</h3>'
+            '<ul class="stack">' + "".join(rows) + '</ul></section>')
 
 
 def _approved_objects(view: dict[str, Any]) -> str:
@@ -332,10 +350,12 @@ def _render_publish_state(view: dict[str, Any], *, can_review: bool = False) -> 
     delegated = not can_review and any(
         (item.get("recovery_href") or "").startswith(("/review?", "/review/"))
         for item in view["curation_blockers"] + view["technical_blockers"]
+        + [row["reason"] for row in view.get("object_readiness") or []]
     )
     return (
         '<div class="banner warn" data-publication-state="blocked">'
         "Publicatie is nog geblokkeerd. Rond onderstaande punten af.</div>"
+        + _object_readiness_list(view, can_review=can_review)
         + f'<div class="sections" data-publication-readiness>{"".join(sections)}</div>'
         + ('<p class="muted">Taak voor een toegewezen reviewer.</p>' if delegated else '')
     )

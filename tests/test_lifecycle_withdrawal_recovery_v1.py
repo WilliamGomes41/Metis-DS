@@ -12,6 +12,7 @@ from tests.semantic_fixture_support import bind_fixture_selections
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from contextlib import contextmanager
 from copy import deepcopy
+import re
 from threading import Event
 from html.parser import HTMLParser
 import shutil
@@ -179,9 +180,16 @@ def _assert_review_projection(console, client, snapshot_id):
     inventory = client.get("/review", params={"document": snapshot_id, "task": "inventory"})
     assert inventory.status_code == 200
     rows = _PassageInventory(inventory.text).rows
-    expected = {obj["object_id"] for obj in before if obj.get("object_type") != "document"}
-    assert len(rows) == len(expected)
-    assert {oid for oid, _ in rows} == expected
+    current = {obj["object_id"] for obj in before if obj.get("object_type") != "document"}
+    listed = {oid for oid, _ in rows}
+    assert len(rows) == len(listed) and listed <= current
+    # Definitively approved knowledge objects leave the inventory for Publish (#1301);
+    # open review work never does. After release the object view shows its
+    # publication lifecycle (published, superseded or withdrawn).
+    for oid in current - listed:
+        approved = client.get("/review", params={"document": snapshot_id, "object": oid, "task": "inventory"})
+        assert approved.status_code == 200
+        assert re.search(r"data-ko-state>(Goedgekeurd|Gepubliceerd|Vervangen|Ingetrokken)<", approved.text)
     assert all(category in {"structure", "contextual", "batch", "second_review", "waiting", "repair", "disposition", "handled"} for _, category in rows)
     assert console.snapshot_objects(snapshot_id) == before
     assert console.object_review_bindings(snapshot_id) == bindings

@@ -780,7 +780,7 @@ def test_v216_through_v219_review_extract_still_holds(tmp_path: Path, *, product
     assert "Bevestig geselecteerde koppen als structuur" not in html
     assert "task=structure" not in html
     if leftover:
-        assert "Alle passages en hun afhandeling" in _visible_text(html)
+        assert "Passages en bronafhandeling" in _visible_text(html)
         assert "unclassified" not in _visible_text(html).casefold()
     duty_ids = {obj["object_id"] for obj in duty}
     leftover_ids = {obj["object_id"] for obj in leftover}

@@ -222,9 +222,11 @@ def test_view_model_preserves_codes_order_categories_and_recovery() -> None:
 
 
 @pytest.mark.parametrize("source_action,path", [
-    ("source_disposition", "/review/bronpassage?document=snap-test&task=disposition&object=source"),
-    ("technical_repair", "/review?document=snap-test&task=repair&object=source"),
-    ("none", "/review?document=snap-test&task=disposition"),
+    # Source work opens the document evidence on Documenten (Slice 1); the retired
+    # repair task is never linked from Publiceren.
+    ("source_disposition", "/tree?document=snap-test"),
+    ("technical_repair", "/tree?document=snap-test"),
+    ("none", "/tree?document=snap-test"),
 ])
 def test_open_source_action_keeps_the_existing_recovery_destination(source_action, path):
     code = "source_passage_review_incomplete"
@@ -290,8 +292,7 @@ def test_publish_page_separates_curation_and_technical_blockers(tmp_path: Path, 
     assert "Nog 4 inhoudelijke bronpassage(s)" in page.text
     assert "Er staat nog een inhoudelijke correctie open." in page.text
     assert "De reviewuitkomst en de vastgelegde passage-afhandeling zijn niet consistent." in page.text
-    assert "Taak voor een toegewezen reviewer." in page.text
-    assert f'/review?document={receipt["snapshot_id"]}' not in page.text
+    assert "task=repair" not in page.text
     assert 'data-publish-form' not in page.text
     assert str(receipt["snapshot_id"]) in page.text
 

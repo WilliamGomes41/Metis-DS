@@ -68,9 +68,9 @@ def test_control_information_is_secondary_to_review_tasks():
     assert "Passages herstellen" not in dashboard
     assert 'class="review-management"' not in dashboard
     assert 'class="review-blocked-notice"' not in dashboard
-    assert "Alle passages en hun afhandeling" not in dashboard
-    assert "Alle passages en hun afhandeling" in control
-    assert "Alle passages en hun afhandeling" in control
+    assert "Passages en bronafhandeling" not in dashboard
+    assert "Passages en bronafhandeling" in control
+    assert "Passages en bronafhandeling" in control
 
 
 def test_control_card_highlights_blocked_passages_as_work():

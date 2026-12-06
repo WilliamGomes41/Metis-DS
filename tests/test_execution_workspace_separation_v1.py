@@ -155,7 +155,9 @@ def test_publish_keeps_review_recovery_and_hides_technical_diagnosis(tmp_path, m
     assert page.status_code == 200
     text = ' '.join(Surface(page.text).text)
     assert 'private_provider_error' not in text and 'four_eyes_required' not in text
-    assert f'/review?document={sid}' in page.text
+    # A publisher without a review assignment learns who does the Review task (#1301).
+    assert f'/review?document={sid}' not in page.text
+    assert 'Taak voor een toegewezen reviewer.' in page.text
     assert 'data-publish-form' not in page.text
 
 
