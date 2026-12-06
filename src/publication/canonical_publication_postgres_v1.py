@@ -559,7 +559,7 @@ class PostgresCanonicalPublicationStore:
                         object_version = str(obj["object_version"])
                         current = con.execute(
                             """
-                            SELECT r.object_version,r.release_id,r.state,r.published_at,
+                            SELECT object_version,release_id,state,published_at,
                                    EXISTS (SELECT 1 FROM audit_events e WHERE e.entity_type='release'
                                        AND e.entity_id=r.release_id AND e.event_type='release_published'
                                        AND e.details->>'release_scope'='knowledge_object') AS object_release
@@ -569,7 +569,7 @@ class PostgresCanonicalPublicationStore:
                         ).fetchone()
                         if object_release is not None and current is not None:
                             raise CanonicalPublicationStoreError("canonical_object_release_already_exists")
-                        if object_release is None and current and current["object_release"]:
+                        if object_release is None and current and current.get("object_release"):
                             raise CanonicalPublicationStoreError("canonical_active_release_scope_conflict")
                         advance = (
                             False
