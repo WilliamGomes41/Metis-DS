@@ -344,13 +344,18 @@ def test_reviewed_relation_requires_exact_active_target(production_console, tmp_
     assert console.canonical_publication_store.active_publication_rows() == []
 
 
-def test_object_withdrawal_is_exact_replayable_and_keeps_independent_serving(case, tmp_path, monkeypatch):
-    console, sid, a, b, actor_id, reviewer, settings, _ = case
-    client = _session(console, "publisher", "test-publisher-pass")
-    a_selection = _selection(client, sid, a["object_id"])
+@pytest.mark.parametrize("azure", [False, True])
+def test_object_withdrawal_is_exact_replayable_and_keeps_independent_serving(
+        production_console, tmp_path, monkeypatch, azure):
+    console, sid, a, b, actor_id, reviewer, settings, _ = _build_case(production_console, tmp_path, azure=azure)
+    origin = AZURE_ORIGIN if azure else ORIGIN
+    channel = "production" if azure else "internal_test"
+    label = "Productie" if azure else "Intern testkanaal"
+    client = _session(console, "publisher", "test-publisher-pass", origin=origin)
+    a_selection = _selection(client, sid, a["object_id"], label=label)
     a_release = pilot.publish(console, actor_id=actor_id, selection=a_selection)
     approve(console, sid, b["object_id"], reviewer)
-    b_selection = _selection(client, sid, b["object_id"])
+    b_selection = _selection(client, sid, b["object_id"], label=label)
     b_release = pilot.publish(console, actor_id=actor_id, selection=b_selection)
 
     page = client.get("/publish", params={"document": sid})
@@ -360,7 +365,7 @@ def test_object_withdrawal_is_exact_replayable_and_keeps_independent_serving(cas
     url = "/publish/knowledge-object/withdraw"
     assert client.post(url, data={**data, "object_version": "retired"}).status_code == 409
     assert client.post(url, data={**data, "reason": ""}).status_code == 409
-    assert _session(console, "reviewer", "human-build-secret").post(url, data=data).status_code >= 400
+    assert _session(console, "reviewer", "human-build-secret", origin=origin).post(url, data=data).status_code >= 400
     assert client.post(url, data=data, headers={"Origin": "https://other.invalid"}).status_code == 403
     store = console.canonical_publication_store
     original_audit = store._audit
@@ -373,18 +378,18 @@ def test_object_withdrawal_is_exact_replayable_and_keeps_independent_serving(cas
     with monkeypatch.context() as failed:
         failed.setattr(store, "_audit", fail_withdrawal_audit)
         assert client.post(url, data=data).status_code == 503
-        assert set(store.active_object_releases(sid).values()) == {a_release, b_release}
+        assert set(store.active_object_releases(sid, channel=channel).values()) == {a_release, b_release}
     response = client.post(url, data=data)
     assert response.status_code == 200 and "Kennisobject ingetrokken" in response.text
 
     resumed = production_application(
-        console.root, console.workflow_document_store.config, environment=settings,
+        console.root, console.workflow_document_store.config, environment=settings, azure=azure,
         processing_binder=console._metis_test_processing_binder, immutable_source_store=console.immutable_source_store,
     ).state.operations_kernel
-    replay = _session(resumed, "publisher", "test-publisher-pass")
+    replay = _session(resumed, "publisher", "test-publisher-pass", origin=origin)
     assert replay.post(url, data=data).status_code == 200
     assert replay.post(url, data={**data, "reason": "Andere reden"}).status_code == 409
-    assert store.active_object_releases(sid) == {(b["object_id"], b_selection["object_version"]): b_release}
+    assert store.active_object_releases(sid, channel=channel) == {(b["object_id"], b_selection["object_version"]): b_release}
     evidence = replay.get("/inzicht/document/publicatiebewijs", params={"document": sid, "release": a_release})
     assert evidence.status_code == 200 and evidence.json()["release"]["release_id"] == a_release
     assert evidence.json()["release"]["withdrawal"]["reason"] == data["reason"]
@@ -415,3 +420,23 @@ def test_object_withdrawal_is_exact_replayable_and_keeps_independent_serving(cas
     checked = api.post("/v1/publication-references/check", headers=headers, json={"references": references})
     assert checked.status_code == 200
     assert [row["state"] for row in checked.json()["results"]] == ["withdrawn", "active"]
+
+
+def test_object_withdrawal_refuses_an_exact_registered_dependency(case, monkeypatch):
+    console, sid, a, b, actor_id, reviewer, _, _ = case
+    store = console.canonical_publication_store
+    a_selection = pilot.preview(console, actor_id=actor_id, snapshot_id=sid, object_id=a["object_id"])["selection"]
+    a_release = pilot.publish(console, actor_id=actor_id, selection=a_selection)
+    approve(console, sid, b["object_id"], reviewer)
+    dependency = store.active_object_release_dependencies({(a["object_id"], a_selection["object_version"])})
+    # Seed a native registry package with a mandatory dependent release.
+    monkeypatch.setattr(pilot, "_dependency_package", lambda *args, **kwargs: list(dependency.values()))
+    b_selection = pilot.preview(console, actor_id=actor_id, snapshot_id=sid, object_id=b["object_id"])["selection"]
+    b_release = pilot.publish(console, actor_id=actor_id, selection=b_selection)
+
+    response = _session(console, "publisher", "test-publisher-pass").post("/publish/knowledge-object/withdraw", data={
+        "snapshot_id": sid, "object_id": a["object_id"], "object_version": a_selection["object_version"],
+        "release_id": a_release, "reason": "Verouderd bronadvies", "confirmed": "yes",
+    })
+    assert response.status_code == 409 and b_release in response.text
+    assert set(store.active_object_releases(sid).values()) == {a_release, b_release}
