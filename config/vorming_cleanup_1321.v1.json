@@ -1,0 +1,1376 @@
+{
+  "version": 1,
+  "baseline": "1422e4772e98f18c0dce74beff3f958ea1a40a89",
+  "entries": [
+    {
+      "id": "1321-001",
+      "path": "src/vorming/extract_coverage_v1.py",
+      "lines": [
+        19,
+        25
+      ],
+      "category": "Kandidaat voor opruimen",
+      "anchor": {
+        "symbol": "DUTCH_STATUS_LABELS"
+      },
+      "status": "open",
+      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-002",
+      "path": "src/vorming/extract_coverage_v1.py",
+      "lines": [
+        99,
+        114
+      ],
+      "category": "Kandidaat voor opruimen",
+      "anchor": {
+        "symbol": "coverage_panel_rows"
+      },
+      "status": "open",
+      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-003",
+      "path": "src/vorming/decision_tree_route_v1.py",
+      "lines": [
+        152,
+        153
+      ],
+      "category": "Kandidaat voor opruimen",
+      "anchor": {
+        "text": "if not with_graph:\nreturn fields"
+      },
+      "status": "open",
+      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken."
+    },
+    {
+      "id": "1321-004",
+      "path": "src/vorming/source_selection_ui_v1.py",
+      "lines": [
+        909,
+        911
+      ],
+      "category": "Kandidaat voor opruimen",
+      "anchor": {
+        "text": "if attempt[\"state\"] == \"running\":\ndispatcher.notify(sid, attempt)\nreturn RedirectResponse('/source-selection?' + urlencode({'document': sid}), status_code=303)"
+      },
+      "status": "open",
+      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken."
+    },
+    {
+      "id": "1321-005",
+      "path": "src/vorming/human_annotation_ui_v1.py",
+      "lines": [
+        1420,
+        1420
+      ],
+      "category": "Kandidaat voor opruimen",
+      "anchor": {
+        "text": "'annotation_prose_required':'Open de beslisboom in Vorming.',"
+      },
+      "status": "open",
+      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken."
+    },
+    {
+      "id": "1321-006",
+      "path": "src/vorming/human_annotation_ui_v1.py",
+      "lines": [
+        873,
+        873
+      ],
+      "category": "Kandidaat voor opruimen",
+      "anchor": {
+        "text": ".#annotation-source-work{margin:0 0 1rem;border-block-end:1px solid var(--line);padding:.5rem 0}"
+      },
+      "status": "open",
+      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken."
+    },
+    {
+      "id": "1321-007",
+      "path": "src/vorming/processing_retry_v1.py",
+      "lines": [
+        181,
+        181
+      ],
+      "category": "Kandidaat voor opruimen",
+      "anchor": {
+        "symbol": "STOP_REASONS"
+      },
+      "status": "open",
+      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-008",
+      "path": "src/vorming/source_bound_fields_v3.py",
+      "lines": [
+        20,
+        20
+      ],
+      "category": "Kandidaat voor opruimen",
+      "anchor": {
+        "symbol": "ADMISSION_VERSION"
+      },
+      "status": "open",
+      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-009",
+      "path": "src/vorming/admission_gate_v1.py",
+      "lines": [
+        1075,
+        1076
+      ],
+      "category": "Alleen aangeroepen door tests",
+      "anchor": {
+        "symbol": "blocked_audit_lane"
+      },
+      "status": "open",
+      "reason": "Controleer of de testvoorbereiding of het contract deze functie nog vereist.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-010",
+      "path": "src/vorming/attempt_diagnostics_v1.py",
+      "lines": [
+        168,
+        214
+      ],
+      "category": "Alleen aangeroepen door tests",
+      "anchor": {
+        "symbol": "replay_diagnostic"
+      },
+      "status": "open",
+      "reason": "Controleer of de testvoorbereiding of het contract deze functie nog vereist.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-011",
+      "path": "src/vorming/heading_parent_list_v1.py",
+      "lines": [
+        206,
+        208
+      ],
+      "category": "Alleen aangeroepen door tests",
+      "anchor": {
+        "symbol": "freeze_heading_anchors"
+      },
+      "status": "open",
+      "reason": "Controleer of de testvoorbereiding of het contract deze functie nog vereist.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-012",
+      "path": "src/vorming/heading_parent_list_v1.py",
+      "lines": [
+        279,
+        297
+      ],
+      "category": "Alleen aangeroepen door tests",
+      "anchor": {
+        "symbol": "default_structural_parent"
+      },
+      "status": "open",
+      "reason": "Controleer of de testvoorbereiding of het contract deze functie nog vereist.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-013",
+      "path": "src/vorming/human_annotation_build_v1.py",
+      "lines": [
+        168,
+        170
+      ],
+      "category": "Alleen aangeroepen door tests",
+      "anchor": {
+        "symbol": "correction_state"
+      },
+      "status": "open",
+      "reason": "Controleer of de testvoorbereiding of het contract deze functie nog vereist.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-014",
+      "path": "src/vorming/recommendation_semantics_v1.py",
+      "lines": [
+        450,
+        472
+      ],
+      "category": "Alleen aangeroepen door tests",
+      "anchor": {
+        "symbol": "legacy_recommendation_semantics_view"
+      },
+      "status": "open",
+      "reason": "Controleer of de testvoorbereiding of het contract deze functie nog vereist.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-015",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        170,
+        181
+      ],
+      "category": "Alleen aangeroepen door tests",
+      "anchor": {
+        "symbol": "prepare"
+      },
+      "status": "open",
+      "reason": "Controleer of de testvoorbereiding of het contract deze functie nog vereist."
+    },
+    {
+      "id": "1321-016",
+      "path": "src/vorming/semantic_passage_v1.py",
+      "lines": [
+        1228,
+        1253
+      ],
+      "category": "Alleen aangeroepen door tests",
+      "anchor": {
+        "symbol": "source_coverage_records"
+      },
+      "status": "open",
+      "reason": "Controleer of de testvoorbereiding of het contract deze functie nog vereist.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-017",
+      "path": "src/vorming/decision_tree_proposal_v1.py",
+      "lines": [
+        80,
+        109
+      ],
+      "category": "Behouden formaatcontract",
+      "anchor": {
+        "symbol": "proposal_schema"
+      },
+      "status": "open",
+      "reason": "Verifieer het geldende omschakelcontract bij de eindbeslissing.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-018",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        94,
+        203
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "text": "SEMANTIC_DEVELOPER_PROMPT = (\n\"Form meaning units for human review by selecting only exact source spans. \"\n\"Copy each selected source substring verbatim into its literal reference; \""
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies."
+    },
+    {
+      "id": "1321-019",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        210,
+        225
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "_stamp_passage_formation"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-020",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        228,
+        235
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "_stable_json_hash"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-021",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        250,
+        252
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "_bounded_provider_json"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-022",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        257,
+        295
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "_request_payload"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-023",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        298,
+        313
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "_materialised_content"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-024",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        318,
+        352
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "_source_ordered_units"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-025",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        355,
+        363
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "_extractor_contract"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-026",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        366,
+        402
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "_replay_identity"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-027",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        407,
+        530
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "_provider_proposal"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-028",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        532,
+        783
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "_semantic_execution_before_review"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-029",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        786,
+        810
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "semantic_units_before_review"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-030",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        813,
+        876
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "semantic_spec_from_fragments"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-031",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        922,
+        991
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "text": "if (formation_context or {}).get(\"resume_formation\"):\nfrom src.vorming.source_selection_v1 import assert_resume_configuration\nassert_resume_configuration(console, console._processing_command_envelope(formation_context[\"snapshot_id\"]))"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies."
+    },
+    {
+      "id": "1321-032",
+      "path": "src/vorming/bounded_formation_v1.py",
+      "lines": [
+        254,
+        498
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "execute"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies."
+    },
+    {
+      "id": "1321-033",
+      "path": "src/vorming/recoverable_formation_v1.py",
+      "lines": [
+        19,
+        222
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "prepare"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies."
+    },
+    {
+      "id": "1321-034",
+      "path": "src/vorming/recoverable_formation_v1.py",
+      "lines": [
+        362,
+        412
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "restrict_supplement"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-035",
+      "path": "src/vorming/recommendation_task_plan_v1.py",
+      "lines": [
+        19,
+        34
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "build_plan"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-036",
+      "path": "src/vorming/recommendation_task_plan_v1.py",
+      "lines": [
+        41,
+        56
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "narrow_task"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-037",
+      "path": "src/vorming/recommendation_task_plan_v1.py",
+      "lines": [
+        59,
+        103
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "symbol": "remaining_tasks"
+      },
+      "status": "open",
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-038",
+      "path": "src/vorming/human_annotation_ui_v1.py",
+      "lines": [
+        1091,
+        1146
+      ],
+      "category": "Bereikbare bronrolroute",
+      "anchor": {
+        "symbol": "source_role"
+      },
+      "status": "open",
+      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver.",
+      "route": "/annotations/source-role",
+      "unique_name": true
+    },
+    {
+      "id": "1321-039",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        464,
+        465
+      ],
+      "category": "Bereikbare bronrolroute",
+      "anchor": {
+        "text": "if source_role_group:\nrequest_hash = stable_hash({'request': request_hash, 'source_role_group': source_role_group})"
+      },
+      "status": "open",
+      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver."
+    },
+    {
+      "id": "1321-040",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        497,
+        513
+      ],
+      "category": "Bereikbare bronrolroute",
+      "anchor": {
+        "text": "if source_role_group is not None:\nfrom src.vorming.human_annotation_preview_v1 import inspect_for_overview, source_range_key, source_work\nif frontier != expected_objects_revision:"
+      },
+      "status": "open",
+      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver."
+    },
+    {
+      "id": "1321-041",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        746,
+        749
+      ],
+      "category": "Bereikbare bronrolroute",
+      "anchor": {
+        "text": "if include_source_work and envelope[\"class\"] != \"beslisboom\":\nfrom src.vorming.human_annotation_preview_v1 import inspect_for_overview, source_work\ninspection = inspect_for_overview(entries, fragments=fragments, confirmed_headings=structure.anchors(confirmation))"
+      },
+      "status": "open",
+      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver."
+    },
+    {
+      "id": "1321-042",
+      "path": "src/vorming/human_annotation_preview_v1.py",
+      "lines": [
+        27,
+        28
+      ],
+      "category": "Bereikbare bronrolroute",
+      "anchor": {
+        "symbol": "source_range_key"
+      },
+      "status": "open",
+      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-043",
+      "path": "src/vorming/human_annotation_preview_v1.py",
+      "lines": [
+        31,
+        57
+      ],
+      "category": "Bereikbare bronrolroute",
+      "anchor": {
+        "symbol": "source_work"
+      },
+      "status": "open",
+      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-044",
+      "path": "src/vorming/source_processing_dispatch_v1.py",
+      "lines": [
+        81,
+        108
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "symbol": "retire_open_tree_attempts"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-045",
+      "path": "src/vorming/source_selection_ui_v1.py",
+      "lines": [
+        96,
+        103
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "text": "if processing.get('error_code') == 'decision_tree_model_route_retired':\ncontrols = '<p>De AI-poging is afgesloten omdat beslisbomen voortaan door mensen worden geannoteerd.</p>'\nif {'researcher', 'reviewer'} <= roles and envelope.get('review_policy'):"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-046",
+      "path": "src/vorming/source_selection_ui_v1.py",
+      "lines": [
+        879,
+        891
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "symbol": "annotation_successor"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-047",
+      "path": "src/vorming/source_selection_ui_v1.py",
+      "lines": [
+        609,
+        685
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "text": "report = None\nif detail:\nfrom src.vorming.formation_problems_v1 import collect"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-048",
+      "path": "src/vorming/processing_retry_v1.py",
+      "lines": [
+        282,
+        283
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "text": "if latest.get(\"error_code\") == \"decision_tree_model_route_retired\":\nallowed, reason, recovery_available = False, latest[\"error_code\"], False"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-049",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        77,
+        81
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "text": "if envelope['class'] == 'beslisboom' and not (envelope.get('received_source') or {}).get('formation_route'):\nfrom src.vorming.human_annotation_decision_tree_v1 import RETIRED\nhistory = console._processing_command_envelope(snapshot_id)"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-050",
+      "path": "src/vorming/decision_unit_construction_v1.py",
+      "lines": [
+        26,
+        33
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "symbol": "_complete"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-051",
+      "path": "src/vorming/decision_unit_construction_v1.py",
+      "lines": [
+        36,
+        69
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "symbol": "reconstruct"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-052",
+      "path": "src/vorming/decision_unit_construction_v1.py",
+      "lines": [
+        157,
+        169
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "symbol": "label_usage"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-053",
+      "path": "src/vorming/prose_transition_v1.py",
+      "lines": [
+        1,
+        114
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "module": "prose_transition_v1"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-054",
+      "path": "src/vorming/prose_transition_api_v1.py",
+      "lines": [
+        1,
+        35
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "module": "prose_transition_api_v1"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-055",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        514,
+        522
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "text": "historical = historical_finding(head['payload']) if head else None\nif historical:\nif stable_hash(head['payload']) != head['payload_hash']:"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-056",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        599,
+        600
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "symbol": "HISTORICAL_NEUTRAL"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-057",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        603,
+        611
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "symbol": "historical_finding"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-058",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        614,
+        649
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "symbol": "_validate_historical_links"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-059",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        652,
+        672
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "symbol": "validate_historical_display"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-060",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        840,
+        845
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "text": "historical = historical_finding(entry['payload'])\nif historical:\nif stable_hash(entry['payload']) != entry['payload_hash']:"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-061",
+      "path": "src/vorming/human_annotation_ui_v1.py",
+      "lines": [
+        431,
+        472
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "symbol": "historical_annotations_html"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-062",
+      "path": "src/vorming/human_annotation_editor.js",
+      "lines": [
+        1747,
+        1755
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "text": "if(entry.historical_finding==='annotation_historical_format' && !finalizing) {\nif(entry.status==='ready') entry.status='draft';\nif(dirty===committed) dirty+=1;"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-063",
+      "path": "src/vorming/human_annotation_editor.js",
+      "lines": [
+        1859,
+        1862
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "text": "if (saved?.historical_finding === 'annotation_historical_read_only') {\ndocument.getElementById('historisch-'+id)?.focus();\nreturn false;"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-064",
+      "path": "src/settings/route_comparison_v1.py",
+      "lines": [
+        1,
+        68
+      ],
+      "category": "Historie, overgang en herstel",
+      "anchor": {
+        "module": "route_comparison_v1"
+      },
+      "status": "open",
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
+    },
+    {
+      "id": "1321-065",
+      "path": "src/vorming/decision_tree_experiment_v1.py",
+      "lines": [
+        1,
+        154
+      ],
+      "category": "Evaluatie en beheer",
+      "anchor": {
+        "module": "decision_tree_experiment_v1"
+      },
+      "status": "open",
+      "reason": "Controleer de aanroep vanuit metingen en beheerscripts."
+    },
+    {
+      "id": "1321-066",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        238,
+        247
+      ],
+      "category": "Evaluatie en beheer",
+      "anchor": {
+        "symbol": "_post_json"
+      },
+      "status": "open",
+      "reason": "Controleer de aanroep vanuit metingen en beheerscripts.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-067",
+      "path": "src/operations_console_v1.py",
+      "lines": [
+        1589,
+        1603
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "text": "elif review_path == \"boom\":\nfreeze_errors = boom_freeze_errors(\ndata=data,"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
+    },
+    {
+      "id": "1321-068",
+      "path": "src/review/beslisboom_path_v1.py",
+      "lines": [
+        231,
+        242
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "_usable_freeze_payload"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-069",
+      "path": "src/review/beslisboom_path_v1.py",
+      "lines": [
+        245,
+        257
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "is_live_rest_sole_source"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-070",
+      "path": "src/review/beslisboom_path_v1.py",
+      "lines": [
+        260,
+        280
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "boom_freeze_errors"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-071",
+      "path": "src/review/beslisboom_path_v1.py",
+      "lines": [
+        283,
+        292
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "_applies_if_ids"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-072",
+      "path": "src/review/beslisboom_path_v1.py",
+      "lines": [
+        295,
+        308
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "_json_string_byte_span"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-073",
+      "path": "src/review/beslisboom_path_v1.py",
+      "lines": [
+        311,
+        343
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "BoomLocator"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-074",
+      "path": "src/review/beslisboom_path_v1.py",
+      "lines": [
+        346,
+        362
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "derive_boom_risk_fields"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-075",
+      "path": "src/review/beslisboom_path_v1.py",
+      "lines": [
+        365,
+        423
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "extract_boom_fragments"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-076",
+      "path": "src/vorming/decision_tree_route_v1.py",
+      "lines": [
+        25,
+        34
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "export_types"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-077",
+      "path": "src/vorming/decision_tree_route_v1.py",
+      "lines": [
+        37,
+        40
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "_EXPORT_MEMBER_MODES"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-078",
+      "path": "src/vorming/decision_tree_route_v1.py",
+      "lines": [
+        43,
+        97
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "verify_export_preserved"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-079",
+      "path": "src/vorming/decision_tree_route_v1.py",
+      "lines": [
+        100,
+        120
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "_export_enrichment"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-080",
+      "path": "src/vorming/decision_tree_route_v1.py",
+      "lines": [
+        130,
+        133
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "text": "if kind == \"boom\":\nfrom src.review.beslisboom_path_v1 import extract_boom_fragments\nfrom src.vorming.decision_bundles_v1 import split_bundles"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
+    },
+    {
+      "id": "1321-081",
+      "path": "src/vorming/decision_graph_v1.py",
+      "lines": [
+        153,
+        157
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "text": "if kind == \"boom\":\nfor index, branch in export_branches(data, fragments):\ninventory[\"items\"][f\"export-branch-{index}\"] = {"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
+    },
+    {
+      "id": "1321-082",
+      "path": "src/vorming/decision_graph_v1.py",
+      "lines": [
+        161,
+        170
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "export_branches"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-083",
+      "path": "src/vorming/human_annotation_decision_tree_v1.py",
+      "lines": [
+        61,
+        98
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "export_entries"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-084",
+      "path": "src/vorming/human_annotation_decision_tree_v1.py",
+      "lines": [
+        101,
+        114
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "symbol": "validate_export_choices"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
+      "unique_name": true
+    },
+    {
+      "id": "1321-085",
+      "path": "src/vorming/human_annotation_decision_tree_v1.py",
+      "lines": [
+        134,
+        134
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "text": "exported = context[\"content_kind\"] == \"boom\""
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
+    },
+    {
+      "id": "1321-086",
+      "path": "src/vorming/human_annotation_decision_tree_v1.py",
+      "lines": [
+        139,
+        147
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "text": "proposed_types=route.export_types(proposal, fragments) if exported else None)\nif exported:\ndata = json.dumps({\"branches\": source[\"branches\"]}).encode()"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
+    },
+    {
+      "id": "1321-087",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        114,
+        115
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "text": "if kind == 'boom':\nsource['branches'] = json.loads(data).get('branches', [])"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
+    },
+    {
+      "id": "1321-088",
+      "path": "src/vorming/human_annotation_v1.py",
+      "lines": [
+        440,
+        441
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "text": "if 'branches' in tree_source:\nvalidate_export_choices(selection, fragments, tree_source['inventory'])"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
+    },
+    {
+      "id": "1321-089",
+      "path": "src/vorming/human_annotation_tree_ui_v1.py",
+      "lines": [
+        19,
+        19
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "text": "export = envelope['content_kind'] == 'boom'"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
+    },
+    {
+      "id": "1321-090",
+      "path": "src/vorming/human_annotation_tree_ui_v1.py",
+      "lines": [
+        21,
+        21
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "text": "graph = saved['graph'] if saved else export_entries(fragments, inventory) if export else empty_entries()"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
+    },
+    {
+      "id": "1321-091",
+      "path": "src/vorming/human_annotation_tree.js",
+      "lines": [
+        47,
+        47
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "text": "if(fromExport) allowed = ['action','question'].includes(unit.role) ? {action:roles.action,question:roles.question} : {[unit.role]:roles[unit.role]};"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
+    },
+    {
+      "id": "1321-092",
+      "path": "src/vorming/human_annotation_tree.js",
+      "lines": [
+        52,
+        52
+      ],
+      "category": "Actieve JSON-invoer",
+      "anchor": {
+        "text": "check.disabled=fromExport && graph.connections.some(edge=>edge.to===unit.ref);"
+      },
+      "status": "open",
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
+    }
+  ],
+  "related_files": {
+    "scripts/decision_tree_route_inventory.py": "Evaluatie en beheer",
+    "scripts/verify_eenzaamheid_semantic.py": "Evaluatie en beheer",
+    "tests/test_attempt_diagnostics_v1.py": "Alleen aangeroepen door tests",
+    "tests/test_context_proposal_1060.py": "Bereikbare bronrolroute",
+    "tests/test_d3_2_recommendation_semantics_proposal.py": "Alleen aangeroepen door tests",
+    "tests/test_d3_recommendation_semantics_kernel.py": "Alleen aangeroepen door tests",
+    "tests/test_decision_tree_annotation_route_v1.py": "Actieve JSON-invoer + Alleen aangeroepen door tests + Historie, overgang en herstel",
+    "tests/test_historical_annotation_overview.py": "Historie, overgang en herstel",
+    "tests/test_prose_transition_postgres.py": "Historie, overgang en herstel",
+    "tests/test_rebuild_from_card_1064.py": "Alleen aangeroepen door tests",
+    "tests/test_route_comparison_http_v1.py": "Historie, overgang en herstel",
+    "tests/test_v228_structural_heading_nav_and_confirmed_strength_gate.py": "Alleen aangeroepen door tests",
+    "tests/test_v230_phase1_admission_gate.py": "Alleen aangeroepen door tests",
+    "config/vorming_cleanup_1321.v1.json": "Verificatieset #1321",
+    "scripts/vorming_cleanup_linecount.py": "Verificatieset #1321",
+    "tests/test_1321_cleanup_inventory.py": "Verificatieset #1321",
+    "tests/test_1321_linecount.py": "Verificatieset #1321",
+    "tests/test_1321_vorming_chain_postgres.py": "Verificatieset #1321",
+    "tests/test_1321_retired_routes_failfirst.py": "Verificatieset #1321",
+    "tests/test_1321_historical_dossiers.py": "Verificatieset #1321",
+    "tests/fixtures/1321/historical_tree.json": "Verificatieset #1321",
+    "tests/fixtures/1321/historical_annotation.json": "Verificatieset #1321",
+    "tests/fixtures/1321/interrupted_tree.json": "Verificatieset #1321"
+  }
+}

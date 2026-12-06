@@ -387,6 +387,21 @@ jobs:
       - name: D6a baseline on the unchanged main base
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'codex/d6a')
         run: python scripts/measure_test_suite.py --ref 9fa2004 --output output/d6a-before.json
+      - name: Count changed lines by Vorming route (#1321)
+        env:
+          DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DIFF_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          base="$DIFF_BASE"
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then base=$(git rev-parse "$DIFF_HEAD^"); fi
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then base=$(git merge-base "$base" "$DIFF_HEAD"); fi
+          python scripts/vorming_cleanup_linecount.py --base "$base" --head "$DIFF_HEAD" --output output/vorming-cleanup-lines.json
+      - name: Upload Vorming cleanup line counts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vorming-cleanup-lines-1321
+          path: output/vorming-cleanup-lines.json
+          if-no-files-found: error
       - name: Download all executed suite shards
         uses: actions/download-artifact@v4
         with:

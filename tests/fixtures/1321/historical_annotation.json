@@ -1,0 +1,82 @@
+{
+  "entry": {
+    "annotation_id": "00000000-0000-4000-8000-000000000112",
+    "payload": {
+      "evidence_not_applicable": false,
+      "object_type": null,
+      "pending_range": null,
+      "ranges": [
+        {
+          "block_id": "semblock-1b8e7b5b3fa92846559f",
+          "end": 17,
+          "evidence_function": null,
+          "quote_sha256": "2954dbac2071c2ef73599a4687dbd1708861b2a465bbf9e63603ad4232f5bb82",
+          "required_for_meaning": false,
+          "role": "core",
+          "start": 0
+        }
+      ],
+      "required_links": [
+        {
+          "evidence_function": null,
+          "relationship_id": "link-v1:[\"00000000-0000-4000-8000-000000000112\",\"condition\",\"semblock-e8784f15d4aa151d1d22\",0,16]",
+          "required_for_meaning": false,
+          "role": "condition",
+          "withdrawal_reason": "Deze voorwaarde hoorde bij een andere uitspraak."
+        }
+      ],
+      "selection_version": "human-annotation-input-v2",
+      "status": "draft"
+    },
+    "payload_hash": "cd7ece361c1d7a7cacb96f5ef17cffd184b9bfb1a9b4bf46b781fdf82db1c098",
+    "revision": 1
+  },
+  "expected": {
+    "entries": [
+      {
+        "annotation_id": "00000000-0000-4000-8000-000000000112",
+        "codes": [
+          "annotation_historical_read_only"
+        ],
+        "revision": 1
+      }
+    ],
+    "findings": [
+      {
+        "annotation_id": "00000000-0000-4000-8000-000000000112",
+        "code": "annotation_historical_read_only"
+      }
+    ],
+    "source_assessments": [],
+    "strength_labels": {},
+    "unaccounted_ranges": []
+  },
+  "fragments": [
+    {
+      "clean_text": "De huid is droog.",
+      "fragment_hash": "hash-core",
+      "fragment_id": "core",
+      "raw_text": "De huid is droog.",
+      "section_path": [
+        "Behandeling"
+      ],
+      "source_locator": {
+        "locator_type": "web_line_range",
+        "locator_value": "lines:1-1"
+      }
+    },
+    {
+      "clean_text": "Alleen bij jeuk.",
+      "fragment_hash": "hash-condition",
+      "fragment_id": "condition",
+      "raw_text": "Alleen bij jeuk.",
+      "section_path": [
+        "Behandeling"
+      ],
+      "source_locator": {
+        "locator_type": "web_line_range",
+        "locator_value": "lines:1-1"
+      }
+    }
+  ]
+}

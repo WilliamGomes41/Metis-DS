@@ -1,0 +1,6 @@
+{
+  "command_id": "legacy-tree",
+  "kind": "ingest",
+  "state": "failed",
+  "error_code": "decision_tree_model_route_retired"
+}
