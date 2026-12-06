@@ -452,7 +452,7 @@ class ProductState:
 
         selectors = {(row["publication"]["release_id"], row["snapshot_id"]) for row in authority_rows}
         try:
-            proofs = store.publication_source_proofs(selectors)
+            proofs = store.publication_source_proofs(selectors) if selectors else {}
         except Exception as exc:
             raise ProductCorpusError("product_source_lineage_unavailable") from exc
         try:
