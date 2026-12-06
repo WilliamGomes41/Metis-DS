@@ -140,6 +140,11 @@ def provenance_resolves(obj: dict[str, Any], fragments: Any) -> bool:
     return fragments is None or source_lineage_resolves(obj, fragments=fragments)
 
 
+def is_definitively_approved(state: dict[str, Any]) -> bool:
+    """The current review projection can carry a compatibility state and errors."""
+    return state.get("state") == GOEDGEKEURD and not state.get("invalid")
+
+
 def _own_bindings(obj: dict[str, Any], bindings: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     object_id = str(obj.get("object_id") or "")
     return [row for row in bindings if str(row.get("object_id") or "") == object_id]

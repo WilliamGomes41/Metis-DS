@@ -221,7 +221,7 @@ def test_selected_publish_page_explains_open_objects_without_changing_work(tmp_p
     assert 'stale-publish-snapshot' not in missing.text
     assert 'Publicatie voltooid' not in missing.text
     assert f'data-publish-document="{sid}"' in missing.text
-    assert 'data-object-readiness' not in missing.text and 'data-publish-form' not in missing.text
+    assert 'data-approved-objects' not in missing.text and 'data-publish-form' not in missing.text
     assert 'Dit document is niet beschikbaar.' not in overview.text
     assert 'Dit document is niet beschikbaar.' not in selected.text
     assert considered == [sid]
@@ -231,10 +231,11 @@ def test_selected_publish_page_explains_open_objects_without_changing_work(tmp_p
     assert 'publish_document' in missing_trace['phases'] and 'publish_check' not in missing_trace['phases']
     assert detail_trace['phase_tree']['publish_document/publish_check']['calls'] == 1
     assert missing_id not in str(missing_trace)
-    assert 'data-object-readiness' not in overview.text
+    assert 'data-approved-objects' not in overview.text
     assert 'data-publish-form' not in overview.text
-    assert f'data-readiness-object="{candidate["object_id"]}"' in selected.text
-    assert 'data-ko-state="Bewijs open"' in selected.text
+    assert 'data-approved-objects' in selected.text
+    assert f'data-publish-object="{candidate["object_id"]}"' not in selected.text
+    assert 'Taak voor een toegewezen reviewer.' in selected.text
     assert 'De eerste beoordeling staat nog open.' in selected.text
     assert 'data-publish-form' not in selected.text
     assert _durable(console, sid) == before

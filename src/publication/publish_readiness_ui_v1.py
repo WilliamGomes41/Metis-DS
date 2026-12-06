@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse
 from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError, PostgresCanonicalPublicationStore
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
 from src.publication.publication_readiness_v1 import READINESS_AUTHORITY_UNAVAILABLE
+from src.review.knowledge_object_state_v1 import is_definitively_approved
 from src.documents.document_status_v1 import derive_lifecycle_status
 from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error
 
@@ -26,6 +27,7 @@ from src.operations_console_app import (
     _document_card_heading,
     _esc,
     _nav,
+    _object_type_label,
     _page,
     _task_links,
 )
@@ -43,6 +45,10 @@ CURATION_BLOCKER_LABELS = {
         "De reviewuitkomst en de vastgelegde passage-afhandeling zijn niet consistent."
     ),
     "review_repair_incomplete": "Er staat nog een inhoudelijke correctie open.",
+    "decision_graph_review_incomplete": "De beslisboom wacht op een definitieve graafbeoordeling.",
+    "decision_graph_missing": "De beslisboom moet nog worden opgebouwd.",
+    "required_policy_review_missing": "Een volgens het reviewbeleid vereiste beoordeling ontbreekt.",
+    "archived_required_review_unfilled": "De beoordeling van een gearchiveerde reviewer moet opnieuw worden toegewezen.",
 }
 REVIEW_RECOVERY_BLOCKERS = frozenset(
     {
@@ -64,24 +70,50 @@ def _blocker_message(code: str) -> str:
     )
 
 
-def _blocker_view(code: str, snapshot_id: str, *, decision_tree: bool = False) -> dict[str, Any]:
-    recovery_href = None
-    recovery_label = None
-    source_blocker = code in {'source_passage_review_incomplete', 'source_formation_incomplete'}
-    if source_blocker and not decision_tree:
-        recovery_href = f"/tree?document={quote(snapshot_id, safe='')}"
-        recovery_label = "Bekijk bewijs en downloads"
-    elif source_blocker or code == 'pre_review_processing_incomplete':
-        recovery_href = f"/source-selection?document={quote(snapshot_id, safe='')}"
-        recovery_label = "Open Vorming"
+def _blocker_view(code: str, snapshot_id: str, *, rows=(), decision_tree: bool = False) -> dict[str, Any]:
+    params = {"document": snapshot_id}
+    path, label = None, None
+    message = _blocker_message(code)
+    row = next((row for row in rows if code in row.get("blockers", ())), {})
+    if code == "source_passage_review_incomplete" and decision_tree:
+        path, label = "/source-selection", "Open bronafhandeling in Vorming"
+        params["task"] = "disposition"
+    elif code == "source_passage_review_incomplete":
+        row = next((row for row in rows if code in row.get("blockers", ())
+                    and row.get("source_action") in {"source_disposition", "technical_repair"}), {})
+        path, label = "/review", "Open bronafhandeling"
+        params["task"] = "disposition"
+        if row.get("source_action") == "source_disposition":
+            path = "/review/bronpassage"
+        elif row.get("source_action") == "technical_repair":
+            path, label = "/review", "Open bronherstel"
+            params["task"] = "repair"
+        if path == "/review/bronpassage" or params["task"] == "repair":
+            params["object"] = row["object_id"]
+    elif code in {"source_formation_incomplete", "pre_review_processing_incomplete", "decision_graph_missing"}:
+        path, label = "/source-selection", "Open Vorming"
+    elif code == "decision_graph_review_incomplete":
+        path, label = "/review/decision-graph", "Open graafbeoordeling"
+    elif code in {"required_policy_review_missing", "archived_required_review_unfilled"}:
+        path, label = "/review/policy", "Open reviewbeleid"
+    elif code in {"review_repair_incomplete", "review_disposition_inconsistent", "source_context_review_incomplete"}:
+        path, label = "/review", "Open correcties"
+        params["task"] = "repair"
+        if row:
+            params["object"] = row["object_id"]
     elif code in REVIEW_RECOVERY_BLOCKERS:
-        recovery_href = f"/review?document={quote(snapshot_id, safe='')}"
-        recovery_label = "Open Review"
+        path, label = "/review", "Open Review"
+        if row.get("review_stage") == "second_review":
+            message = "Een onafhankelijke tweede beoordeling staat nog open."
+            params.update(object=row["object_id"], task="second_review")
+        elif row.get("review_stage") == "first_review":
+            message = "De eerste beoordeling staat nog open."
+            params["object"] = row["object_id"]
     return {
         "code": code,
-        "message": _blocker_message(code),
-        "recovery_href": recovery_href,
-        "recovery_label": recovery_label,
+        "message": message,
+        "recovery_href": f"{path}?{urlencode(params)}" if path else None,
+        "recovery_label": label,
     }
 
 
@@ -96,6 +128,11 @@ def publish_readiness_view(
     blocker_codes = list(considered.get("blockers") or [])
     curation_codes = list(considered.get("curation_blockers") or [])
     technical_codes = list(considered.get("technical_blockers") or [])
+    rows = considered.get("object_readiness")
+    graph_open = decision_tree and any(code.startswith("decision_graph_") for code in blocker_codes)
+    approved = None if rows is None else [
+        row for row in rows if not graph_open and is_definitively_approved(row) and not row.get("blockers")
+    ]
 
     # Graceful fail-closed fallback for an older/error result. Normal production
     # flow carries all Slice 4 fields and therefore never needs this fallback.
@@ -129,7 +166,7 @@ def publish_readiness_view(
         "blocker_codes": blocker_codes,
         "curation_ready": curation_ready,
         "curation_blocker_codes": curation_codes,
-        "curation_blockers": [_blocker_view(code, snapshot_id, decision_tree=decision_tree) for code in curation_codes],
+        "curation_blockers": [_blocker_view(code, snapshot_id, rows=rows or (), decision_tree=decision_tree) for code in curation_codes],
         "unresolved_review_object_count": int(
             considered.get("unresolved_review_object_count") or 0
         ),
@@ -138,56 +175,34 @@ def publish_readiness_view(
         ),
         "technical_ready": technical_ready,
         "technical_blocker_codes": technical_codes,
-        "technical_blockers": [_blocker_view(code, snapshot_id, decision_tree=decision_tree) for code in technical_codes],
-        "object_readiness": [
-            _object_readiness_view(row, snapshot_id, decision_tree=decision_tree)
-            for row in considered.get("object_readiness") or [] if row.get("blockers")
-        ],
+        "technical_blockers": [_blocker_view(code, snapshot_id, rows=rows or (), decision_tree=decision_tree) for code in technical_codes],
+        "approved_objects": approved,
     }
 
 
-def _object_readiness_view(row: dict[str, Any], snapshot_id: str, *, decision_tree: bool) -> dict[str, Any]:
-    priority = ("review_disposition_inconsistent", "review_repair_incomplete",
-                "review_work_incomplete", "source_passage_review_incomplete")
-    code = next((code for code in priority if code in row["blockers"]), row["blockers"][0])
-    reason = _blocker_view(code, snapshot_id, decision_tree=decision_tree)
-    if code == "review_work_incomplete":
-        reason["message"] = ("Een onafhankelijke tweede beoordeling staat nog open."
-            if row.get("review_stage") == "second_review" else "De eerste beoordeling staat nog open.")
-        reason["recovery_href"] += "&object=" + quote(row["object_id"], safe="")
-    elif code == "source_passage_review_incomplete" and row.get("source_closure") == "waiting_on_target":
-        reason["message"] = "Deze bronpassage wacht op een definitief beoordeeld kennisobject."
-    return {**row, "reason": reason}
-
-
-def _object_readiness_list(view: dict[str, Any]) -> str:
-    rows: list[str] = []
-    for row in view.get("object_readiness") or []:
-        reason = row["reason"]
-        recovery = (f' <a class="btn-secondary" href="{_esc(reason["recovery_href"])}">'
-                    f'{_esc(reason["recovery_label"])}</a>') if reason.get("recovery_href") else ""
-        state = row.get("state") or "Bronpassage"
-        text = row.get("text") or "Passage zonder afzonderlijke tekst"
-        rows.append(f'<li data-readiness-object="{_esc(row["object_id"])}" '
-            f'data-ko-state="{_esc(row.get("state") or "")}" data-blocker-code="{_esc(reason["code"])}">'
-            f'<p class="publication-passage-text"><strong>{_esc(text)}</strong></p>'
-            f'<p class="publication-passage-state">{_esc(state)}</p>'
-            f'<div class="publication-next-step"><p>{_esc(reason["message"])}</p>{recovery}</div></li>')
-    if not rows:
+def _approved_objects(view: dict[str, Any]) -> str:
+    approved = view.get("approved_objects")
+    if approved is None or view["overall_state"] not in {"ready", "blocked"}:
         return ""
-    return ('<section class="section" data-object-readiness><h3>Wat staat nog open per passage?</h3>'
-            '<ul class="stack">' + "".join(rows) + '</ul></section>')
+    rows = []
+    for row in approved:
+        text = row["text"] or "Kennisobject zonder afzonderlijke tekst"
+        kind = _object_type_label(row["object_type"])
+        rows.append(f'<li data-publish-object="{_esc(row["object_id"])}" '
+                    f'data-object-version="{_esc(row["object_version"])}">'
+                    f'<p class="publication-passage-text">{_esc(text)}</p>'
+                    f'<p class="publication-passage-state">{_esc(kind)} · KO-versie {_esc(row["object_version"])}</p></li>')
+    body = '<ul>' + "".join(rows) + '</ul>' if rows else '<p>Voor deze documentversie zijn er nog geen definitief goedgekeurde kennisobjecten.</p>'
+    return '<section class="section" data-approved-objects><h3>Goedgekeurde kennisobjecten</h3>' + body + '</section>'
 
 
-def _blocker_list(items: list[dict[str, Any]]) -> str:
+def _blocker_list(items: list[dict[str, Any]], *, can_review: bool) -> str:
     rows: list[str] = []
     for item in items:
         recovery = ""
-        if item.get("recovery_href"):
-            recovery = (
-                f' <a class="btn-secondary" href="{_esc(item["recovery_href"])}">'
-                f'{_esc(item.get("recovery_label") or "Open")}</a>'
-            )
+        href = item.get("recovery_href")
+        if href and (can_review or not href.startswith(("/review?", "/review/"))):
+            recovery = f' <a class="btn-secondary" href="{_esc(href)}">{_esc(item["recovery_label"])}</a>'
         rows.append(
             f'<li data-blocker-code="{_esc(item["code"])}">'
             f'<span>{_esc(item["message"])}</span>{recovery}</li>'
@@ -232,13 +247,13 @@ def _render_four_eyes_advice(view: dict[str, Any]) -> str:
     return f'<p data-four-eyes-advice>Advies vier ogen niet gevolgd: {count} {noun}</p>'
 
 
-def _render_publish_state(view: dict[str, Any]) -> str:
+def _render_publish_state(view: dict[str, Any], *, can_review: bool = False) -> str:
     if view["overall_state"] == UNCHECKED_STATE:
         href = f"/publish?document={quote(str(view['snapshot_id']), safe='')}"
         return (
             f'<div class="banner warn" data-publication-state="{UNCHECKED_STATE}">'
             f"Status: {UNCHECKED_LABEL}.</div>"
-            f'<p><a class="btn-secondary" href="{_esc(href)}">Volledigheid controleren</a></p>'
+            f'<p><a class="btn-secondary" href="{_esc(href)}">Bekijk kennisobjecten</a></p>'
         )
     historical = {
         "withdrawn": "Ingetrokken. Deze versie is niet beschikbaar via de API.",
@@ -300,26 +315,29 @@ def _render_publish_state(view: dict[str, Any]) -> str:
         sections.append(
             '<section class="section" data-readiness-category="curation">'
             "<h3>Review en inhoud</h3>"
-            f"{count_html}{_blocker_list(view['curation_blockers'])}"
+            f"{count_html}{_blocker_list(view['curation_blockers'], can_review=can_review)}"
             "</section>"
         )
 
     if not view["technical_ready"]:
-        review_blockers = [item for item in view["technical_blockers"] if item.get("recovery_href")]
         sections.append(
             '<section class="section" data-readiness-category="technical">'
             '<h3>Publicatie nog niet beschikbaar</h3>'
-            + _blocker_list(review_blockers)
-            + ('<p>De vereiste publicatiecontroles zijn niet afgerond. Onderzoek de blokkade in Inzicht.</p>'
-               if len(review_blockers) < len(view["technical_blockers"]) or not review_blockers else '')
+            + _blocker_list(view["technical_blockers"], can_review=can_review)
+            + ('<p>Onderzoek technische blokkades in Inzicht.</p>'
+               if any(not item.get("recovery_href") for item in view["technical_blockers"]) else '')
             + '</section>'
         )
 
+    delegated = not can_review and any(
+        (item.get("recovery_href") or "").startswith(("/review?", "/review/"))
+        for item in view["curation_blockers"] + view["technical_blockers"]
+    )
     return (
         '<div class="banner warn" data-publication-state="blocked">'
         "Publicatie is nog geblokkeerd. Rond onderstaande punten af.</div>"
-        + _object_readiness_list(view)
         + f'<div class="sections" data-publication-readiness>{"".join(sections)}</div>'
+        + ('<p class="muted">Taak voor een toegewezen reviewer.</p>' if delegated else '')
     )
 
 
@@ -374,13 +392,14 @@ def _apply_release_state(console: OperationsConsole, envelope: dict[str, Any], v
             view["overall_state"] = "authority_unavailable"
 
 
-def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str) -> str:
+def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str, *, can_review: bool = False) -> str:
     return f'''
                 <article class="doc-card" data-publish-document="{_esc(envelope['snapshot_id'])}">
                   {_document_card_heading({**envelope, "status": display_status, "meaningful_status": display_status,
                                            # The state line below already names it and carries the action.
                                            "status_shown_below": view["overall_state"] == UNCHECKED_STATE})}
-                  {_render_publish_state(view)}
+                  {_approved_objects(view)}
+                  {_render_publish_state(view, can_review=can_review)}
                   {_render_four_eyes_advice(view)}
                   <p id="bewijs"><a href="/inzicht/document/publicatiebewijs?document={quote(str(envelope['snapshot_id']), safe='')}">Publicatiebewijs (JSON)</a></p>
                 </article>
@@ -527,7 +546,8 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
             display_status = _RELEASE_DISPLAY.get(view["overall_state"]) or derive_lifecycle_status(
                 release_status="none", serving_status="inactive", readiness=considered,
             )["presentation_status"]
-            rows.append(_card(envelope, view, display_status))
+            can_review = ("reviewer" in account["roles"] and account["account_id"] in envelope["named_reviewers"])
+            rows.append(_card(envelope, view, display_status, can_review=can_review))
 
         notice = ""
         if document and not rows:

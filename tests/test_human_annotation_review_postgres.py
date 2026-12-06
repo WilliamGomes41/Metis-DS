@@ -413,12 +413,26 @@ def test_correction_preserves_required_independent_ingest_reviewers(production_c
     first = policy['primary']
     second = policy['assignments'][0]['reviewer_id']
     execute_build(console, actor, sid)
+    from fastapi.testclient import TestClient
+    from tests.production_support import application_for
+
+    console.create_account(username='publisher', password='publish-fixture', roles=('publisher',))
+    publisher = TestClient(application_for(console))
+    assert publisher.post('/login', data={'username': 'publisher', 'password': 'publish-fixture'},
+                          follow_redirects=False).status_code == 303
+
+    def published_rows(oid):
+        response = publisher.get('/publish', params={'document': sid})
+        assert response.status_code == 200
+        return f'data-publish-object="{oid}"' in response.text
+
     for cycle in range(2):
         obj = candidate(console, sid)
         approve(console, sid, obj['object_id'], first)
         obj = candidate(console, sid)
         assert review_stage(obj, review_path='richtlijn', bindings=console.object_review_bindings(sid),
                             fragments=console.review_source_fragments(sid)) == SECOND_REVIEW
+        assert not published_rows(obj['object_id'])
         # The existing owner treats the same person's already exact judgment
         # as a replay. It must never count it as an independent second vote.
         console.approve_second_review(actor_id=first, snapshot_id=sid, object_id=obj['object_id'],
@@ -429,12 +443,14 @@ def test_correction_preserves_required_independent_ingest_reviewers(production_c
         console.approve_second_review(actor_id=second, snapshot_id=sid, object_id=obj['object_id'],
             assessment=affirmative_assessment())
         assert len({b['reviewer_id'] for b in console.object_review_bindings(sid) if b['valid']}) == 2
+        assert published_rows(obj['object_id'])
         if cycle == 0:
             request = correction_request(console, sid, original)
             next(a for a in request['selection']['ranges'] if a['role'] == 'evidence')['evidence_function'] = 'explains'
             annotation.save(console, actor_id=actor, **request)
             assert not any(b['valid'] for b in console.object_review_bindings(sid))
             execute_build(console, actor, sid)
+            assert not published_rows(obj['object_id'])
     assert console._envelope(sid)['review_configuration'] == chosen
     assert console._envelope(sid)['review_policy'] == policy
 

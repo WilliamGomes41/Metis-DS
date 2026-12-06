@@ -2431,9 +2431,9 @@ def _review_inventory(
     page: int = 1,
     expected_source_list: str = "",
 ) -> str:
-    """Every current passage remains reachable; no admission or finality writes."""
+    """Render Review work and source audit rows from the current revision."""
     from src.vorming.source_containers_v1 import source_accountability, partition
-    from src.review.knowledge_object_state_v1 import is_knowledge_object
+    from src.review.knowledge_object_state_v1 import derive_ko_state, is_definitively_approved, is_knowledge_object
     projection = source_accountability(objects, review_path=review_path, bindings=bindings, fragments=fragments)
     followups = review_followup_queues(objects, review_path=review_path, projection=projection)
     followup_tasks = {
@@ -2448,7 +2448,7 @@ def _review_inventory(
     }
     outcomes = {
         "not_yet_assessed": "Nog niet afgehandeld", "candidate_review_open": "Kandidaat nog te beoordelen",
-        "review_open": "Afhandeling nog niet definitief", "approved": "Goedgekeurd",
+        "review_open": "Afhandeling nog niet definitief", "approved": "Reviewbesluit controleren",
         "rejected": "Afgewezen", "superseded": "Vervangen door opvolger",
         "used_as_context": "Als context gebruikt", "linked_as_support": "Als onderbouwing gebruikt",
         "excluded_with_reason": "Gemotiveerd uitgesloten",
@@ -2466,6 +2466,9 @@ def _review_inventory(
     from src.vorming.source_accountability_v1 import is_source_record, evidence_of
     selected = []
     disposition_ids = []
+    bindings_by_object = {}
+    for binding in bindings or ():
+        bindings_by_object.setdefault(binding.get("object_id"), []).append(binding)
     for obj in objects:
         if obj.get("object_type") == "document":
             continue
@@ -2491,6 +2494,11 @@ def _review_inventory(
                 category = "disposition"
         if task != "inventory" and category != task:
             continue
+        if category == "handled" and disposition["outcome"] == "approved":
+            state = derive_ko_state(obj, review_path=review_path,
+                                    bindings=bindings_by_object.get(object_id, ()), fragments=fragments)
+            if is_definitively_approved(state):
+                continue
         selected.append((obj, category, disposition))
     # Source-selection owns its existing complete exclusion form. Review pages
     # render only visible rows after exact source/actor classification.
@@ -2705,14 +2713,14 @@ def _review_inventory(
         source_html += '</section>'
     if source_only:
         return source_html or '<p class="review-task-empty">Er zijn geen bronregels om af te handelen.</p>'
-    title = ("Kennisvoorstellen en bronverantwoording" if source_groups else "Alle passages en hun afhandeling") if task == "inventory" else labels[task]
+    title = ("Kennisvoorstellen en bronverantwoording" if source_groups else "Passages en bronafhandeling") if task == "inventory" else labels[task]
     source_filter = _esc(urlencode({'document': snapshot_id, **({'worklist':source_list} if source_list else {}),
                                     'task':'disposition'}))
     return (
         '<section class="review-passage-inventory">'
         + _review_task_header(snapshot_id, title, "Beoordelingswerk en bronafhandeling zijn afzonderlijke controles; de aantallen mogen overlappen")
         + f'<p>{"Op deze pagina: " if navigation else ""}{len(items)} overige passages; {len(metadata_items) + len(source_items) + sum(len(g) for g in source_groups.values())} bronregels.</p>'
-        + f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Alle passages bekijken</a></p>'
+        + f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Bekijk passages en bronafhandeling</a></p>'
         + (f'<nav class="review-filter" data-review-filter aria-label="Filter bronafhandeling">'
            f'<a{" aria-current=\"page\"" if task == "disposition" else ""} '
            f'href="/review?{source_filter}">Onbeslist{source_count}</a> · '
@@ -2824,7 +2832,7 @@ def _render_review_index(
         content = ''.join(panels) or '<p class="review-task-empty">Geen inhoudelijke beoordeling voor jou beschikbaar. Je eigen werk is klaar of wacht op een andere reviewer.</p>'
         return (_review_task_header(snapshot_id, "Kennisvoorstellen beoordelen", "") +
             '<section data-content-review-workplace>' + content +
-            f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Alle passages bekijken</a></p></section>')
+            f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Bekijk passages en bronafhandeling</a></p></section>')
     if task == "structure" and review_path == "boom":
         paths = _review_route_objects(snapshot_objects, review_path=review_path, bindings=bindings,
             reviewer_id=reviewer_id, canonical_task="structure", fragments=fragments)

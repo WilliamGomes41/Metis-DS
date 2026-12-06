@@ -91,5 +91,5 @@ def test_publiceren_names_the_unchecked_state_once(production_console, productio
     card = re.search(rf'<article class="doc-card" data-publish-document="{snapshot_id}">(.*?)</article>', page, re.S).group(1)
     assert card.count("volledigheid nog niet gecontroleerd") == 1
     assert "Status: volledigheid nog niet gecontroleerd." in card
-    assert "Volledigheid controleren" in card
+    assert "Bekijk kennisobjecten" in card
     assert "<span>klasse <b>richtlijn</b></span>" in card
