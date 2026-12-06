@@ -119,7 +119,7 @@ def validate(console, con, document, row, active):
     document['named_reviewers'] = [r['account_id'] for r in con.execute(
         'SELECT account_id FROM workflow.document_reviewers WHERE snapshot_id=%s', (document['snapshot_id'],)).fetchall()]
     authorize_account(account, document)
-    if console.workflow_document_store._release_history_locked(con, document['snapshot_id']):
+    if console.workflow_document_store._release_history_locked(con, document['snapshot_id'], include_objects=True):
         raise ConsoleError('published_objects_must_not_be_rewritten')
 
 

@@ -589,7 +589,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
             raise WorkflowDocumentStoreError(PUBLISHED_WORKING_REVISION_IMMUTABLE)
 
     @staticmethod
-    def _release_history_locked(con: Any, snapshot_id: str) -> Mapping[str, Any] | None:
+    def _release_history_locked(con: Any, snapshot_id: str, *, include_objects: bool = False) -> Mapping[str, Any] | None:
         """Read immutable publication history from canonical PostgreSQL authority.
 
         Local/test workflow databases may exist without canonical tables. In that
@@ -612,12 +612,13 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
             JOIN publication_releases rel ON rel.release_id=ev.entity_id
             WHERE ev.entity_type='release'
               AND ev.event_type='release_published'
+              AND (%s OR COALESCE(ev.details->>'release_scope','document')='document')
               AND ev.details->>'snapshot_id'=%s
               AND rel.status IN ('published','withdrawn')
             ORDER BY rel.published_at DESC NULLS LAST
             LIMIT 1
             """,
-            (snapshot_id,),
+            (include_objects, snapshot_id),
         ).fetchone()
 
     @classmethod

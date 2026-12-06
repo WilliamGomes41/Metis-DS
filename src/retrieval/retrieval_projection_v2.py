@@ -426,6 +426,7 @@ def build_projection(envelopes: list[dict[str, Any]]) -> tuple[list[dict[str, An
                 else {}
             ),
             "source_locator": source_locator,
+            **({"object_release": pub["object_release"]} if pub.get("object_release") else {}),
             "chunk_readiness": chunk_readiness,
         }
         # Preserve structured clinical logic separately from free-text retrieval text.

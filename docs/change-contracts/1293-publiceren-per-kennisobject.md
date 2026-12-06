@@ -79,3 +79,16 @@ Voor een noodzakelijke KO-afhankelijkheid legt de vrijgave de exacte versie en t
 | Afgebroken commit, afgebroken terugmelding en herstart | Vóór commit blijft de set gelijk. Na commit herleidt herstel dezelfde vrijgave uit opgeslagen bewijs. |
 | Documentcommando op een objectdocument, objectcommando op een documentrelease | Weigering onder de gedeelde lock. Behoud actieve set, releasehistorie, exports en referenties. |
 | Andere runtime of ongeautoriseerde actor probeert de proefactie | Weigering. Controleer ook een geldige publisher in een omgeving waar de proef uitstaat. |
+
+
+## Proefconfiguratie
+
+De Console zet de proefschrijfroute aan met `CONSOLE_TEST_KO_RELEASE_SOURCES`.
+De instelling bevat JSON met per SHA-256 van een vooraf geverifieerde synthetische
+bron de velden `license`, `author` en `persistent_id`. De Console accepteert
+de instelling alleen buiten Azure, op dezelfde lokale PostgreSQL-database als
+de workflow en met een testdatabasenaam. De Product API gebruikt haar bestaande
+REAL- en toegangsconfiguratie tegen diezelfde database en de afgescheiden
+bronopslag. Het verwijderen van de instelling stopt nieuwe bevestigingen en laat
+de vastgelegde vrijgaven leesbaar. Een terugrol naar code van vóór de
+kennisobjectvrijgave gebruikt de proefbasis van vóór de activering.
