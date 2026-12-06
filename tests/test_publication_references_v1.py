@@ -267,3 +267,34 @@ def test_evidence_gate_rejects_missing_variant(tmp_path):
     root.remove(next(c for c in root if c.get("name") == "test_access_change_during_read[revocation]"))
     with pytest.raises(ValueError, match="revocation"):
         require_cases(root)
+
+
+def test_source_proof_is_pinned_to_the_exact_release_in_postgres(scenario):
+    from src.product_api_v1 import ProductCorpusError
+
+    scenario.publish("x", "release-first", ["first-object"])
+    scenario.publish("x", "release-second", ["second-object"], day=1)
+    first = ("release-first", "snap-x")
+    second = ("release-second", "snap-x")
+    assert set(scenario.store.publication_source_proofs({first, second})) == {first, second}
+    assert scenario.store.publication_source_proofs({("release-second", "snap-other")}) == {}
+
+    # Stage two active items from the same source, as a storage fixture for the
+    # future KO writer. Damage the older active release's proof only.
+    with scenario.store._connect() as con:
+        con.execute("""
+            INSERT INTO publication_registry(object_id,object_version,release_id,state,published_at)
+            SELECT i.object_id,i.object_version,i.release_id,'active',r.published_at
+            FROM publication_release_items i JOIN publication_releases r USING (release_id)
+            WHERE i.release_id=%s
+        """, (first[0],))
+        con.execute("""
+            UPDATE audit_events
+            SET details=details - 'source_locator'
+            WHERE entity_type='release' AND entity_id=%s AND event_type='release_published'
+        """, (first[0],))
+
+    assert set(scenario.store.publication_source_proofs({first, second})) == {second}
+    assert scenario.store.release_for_snapshot("snap-x")["release_id"] == second[0]
+    with pytest.raises(ProductCorpusError, match="product_source_lineage_missing"):
+        scenario.client.app.state.product.refresh()

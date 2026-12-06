@@ -10,7 +10,7 @@ from src.integrity_kernel import compute_canonical_object_hash
 class PublicationObservation:
     observed_at: datetime
     active: list[dict]
-    sources: dict[str, dict]
+    sources: dict[tuple[str, str], dict]
     releases: dict[str, list[dict]]
     states: dict[tuple[str, str, str, str], str]
 
@@ -23,20 +23,9 @@ def observe(store, selectors: list[tuple[str, str, str, str]]) -> PublicationObs
         observed_at = con.execute("SELECT statement_timestamp() AS instant").fetchone()["instant"]
         active = store.active_publication_rows(connection=con)
         # Prove the recorded source for the active release, inside the same snapshot.
-        source_rows = con.execute("""
-            SELECT DISTINCT s.snapshot_id,s.source_locator,s.source_checksum AS source_sha256,
-                   r.release_id
-              FROM publication_registry r
-              JOIN canonical_object_sources c USING (object_id,object_version)
-              JOIN source_snapshots s USING (snapshot_id)
-              JOIN audit_events e ON e.entity_type='release' AND e.entity_id=r.release_id
-               AND e.event_type='release_published' AND e.details->>'snapshot_id'=s.snapshot_id
-               AND e.details->>'source_locator'=s.source_locator
-               AND e.details->>'source_sha256'=s.source_checksum
-             WHERE r.state='active'
-        """).fetchall()
-        proofs = {(row["release_id"], row["snapshot_id"]) for row in source_rows}
-        if any((row["publication"]["release_id"], row["snapshot_id"]) not in proofs for row in active):
+        selectors_for_source = {(row["publication"]["release_id"], row["snapshot_id"]) for row in active}
+        sources = store.publication_source_proofs(selectors_for_source, connection=con)
+        if sources.keys() != selectors_for_source:
             raise CanonicalPublicationStoreError("reference_source_lineage_missing")
         release_ids, ids, versions, hashes = map(list, zip(*selectors))
         rows = con.execute("""
@@ -123,4 +112,4 @@ def observe(store, selectors: list[tuple[str, str, str, str]]) -> PublicationObs
                 states[key] = "withdrawn"
             elif row["status"] in {"published", "superseded"} and row["supersession"] and not row["withdrawal"]:
                 states[key] = "superseded"
-    return PublicationObservation(observed_at, active, {r["snapshot_id"]: r for r in source_rows}, releases, states)
+    return PublicationObservation(observed_at, active, sources, releases, states)

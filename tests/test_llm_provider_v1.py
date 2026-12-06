@@ -75,11 +75,10 @@ class _CanonicalAuthority:
     def active_publication_rows(self):
         return self.rows
 
-    def release_for_snapshot(self, snapshot_id):
-        return {
-            "source_sha256": hashlib.sha256(self.source_bytes).hexdigest(),
-            "source_locator": self.locator,
-        }
+    def publication_source_proofs(self, releases):
+        proof = {"source_sha256": hashlib.sha256(self.source_bytes).hexdigest(),
+                 "source_locator": self.locator}
+        return {key: proof for key in releases}
 
 
 class _SourceAuthority:
