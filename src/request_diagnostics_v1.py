@@ -23,7 +23,10 @@ from typing import Callable, Any
 _LOGGER = logging.getLogger('metis.console.diagnostics')
 _CURRENT = ContextVar('metis_request_diagnostics', default=None)
 ROUTES = frozenset({'/login', '/ingest', '/tree', '/source-selection', '/review', '/publish'})
-COMMAND_ROUTES = frozenset({'/source-selection/start', '/publish'})
+COMMAND_ROUTES = frozenset({
+    '/source-selection/start', '/publish/document-release', '/publish/document-release/withdraw',
+    '/publish/knowledge-object', '/publish/knowledge-object/bundle', '/publish/knowledge-object/withdraw',
+})
 # Every other route is observed too (telemetry hub), except polling and static assets.
 EXCLUDED_PREFIXES = ('/session/status', '/brand/', '/favicon', '/telemetry/api/', '/health')
 PHASES = frozenset({'authorization', 'document_list', 'document_store_read', 'document_load',

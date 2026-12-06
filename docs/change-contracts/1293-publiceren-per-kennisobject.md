@@ -66,6 +66,9 @@ Voor een noodzakelijke KO-afhankelijkheid legt de vrijgave de exacte versie en t
 | Publiceren, publicatiebewijs, Mijn werk en Documenten | Toon actieve KO-vrijgave naast de nog open werkrevisie. Gebruik bestaande rollen en leesroutes voor historie. |
 | Azure broncontrole, legacy-herstel en herstel van documentpublicaties | De proef activeert deze topologieën niet. Aangrenzende herstelroutes mogen een proefrelease niet aanzien voor een gesloten documentrelease. |
 
+De [routekaart van slice 7](1293-publicatie-omschakeling.md) legt de vervallen
+POST-routes, de bevestigde beslisboomactie en de ondersteunde bewijsingangen vast.
+
 ## Voorbeelden en te bewijzen grenzen
 
 | Proef | Verwachte uitkomst |

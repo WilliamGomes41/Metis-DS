@@ -177,7 +177,7 @@ jobs:
         # docs/change-contracts/1293-publiceren-per-kennisobject-verification.md §D.
         run: |
           python scripts/publication_entry_inventory.py --ref origin/main --output output/1293-inventory-baseline.json
-          python scripts/publication_entry_inventory.py --kept evidence_routes --retired diagnosis_label --limit diagnosis_html=1 --output output/1293-inventory-treatment.json
+          python scripts/publication_entry_inventory.py --kept evidence_routes --retired diagnosis_label --retired document_publish --retired document_withdraw --limit diagnosis_html=1 --output output/1293-inventory-treatment.json
           python scripts/publication_entry_inventory.py --compare output/1293-inventory-baseline.json output/1293-inventory-treatment.json --output output/1293-inventory-diff.json
       - name: 'Upload #1293 caller inventory'
         if: always()

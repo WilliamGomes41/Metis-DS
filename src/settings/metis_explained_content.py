@@ -167,7 +167,7 @@ MODELS = (
         "Versiegebonden bewijs voorkomt dat een besluit over oude tekst onbedoeld als goedkeuring van gewijzigde tekst geldt.",
         ("Een historische beoordeling bewijst niet dat een opvolgende versie is goedgekeurd.",
          "Een bronversie, kennisrevisie en publicatierelease zijn verschillende identiteiten."),
-        "Beoordelaars besluiten over de exacte kennisversie. Bevoegde publicatiebeheerders geven een kennisobject vrij, vervangen het of trekken het in via hetzelfde publicatieregister. Een documentbundel geeft de geselecteerde kennisobjecten samen vrij. Ieder lid behoudt zijn eigen release en kan afzonderlijk worden vervangen of ingetrokken. Bij vervanging activeert het register de goedgekeurde opvolger en beëindigt het de bevestigde voorganger in één transactie.",
+        "Beoordelaars besluiten over de exacte kennisversie. Bevoegde publicatiebeheerders geven een kennisobject vrij, vervangen het of trekken het in via hetzelfde publicatieregister. Een documentbundel geeft de geselecteerde kennisobjecten samen vrij. Een beslisboom blijft één geheel en vraagt bevestiging van de beoordeelde graaf. Ieder lid behoudt zijn eigen release en kan afzonderlijk worden vervangen of ingetrokken. Bij vervanging activeert het register de goedgekeurde opvolger en beëindigt het de bevestigde voorganger in één transactie.",
         "Het revisiecontract en de lifecycle-afspraken leggen de opvolgingsregels vast. Beschikbaarheid in een specifieke omgeving vraagt actuele publicatie-informatie.",
         (Reference("Herkomst van kennisrevisies", "docs/change-contracts/t11-knowledge-revision-lineage.md"),
          Reference("Publicatie en levenscyclus", "docs/agents/lifecycle-vsa.md")),

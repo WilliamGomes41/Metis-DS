@@ -227,7 +227,7 @@ def test_actual_publication_boundaries_correlate_without_rerunning_readiness(tmp
     monkeypatch.setattr(_LOGGER, 'info', lambda fmt, payload: events.append(json.loads(payload)))
     client = TestClient(production_app(console), base_url='https://testserver')
     client.post('/login', data={'username':'publisher.carla','password':TEST_PASSWORD})
-    response = client.post('/publish', data={'snapshot_id':receipt['snapshot_id'],'publish_confirmed':'yes'}, follow_redirects=False)
+    response = client.post('/publish/document-release', data={'snapshot_id':receipt['snapshot_id'],'publish_confirmed':'yes'}, follow_redirects=False)
     assert response.status_code == 303
     observed = collect_publication(console,actor_id=accounts['publisher']['account_id'],snapshot_id=receipt['snapshot_id'])
     evidence = publication_route_from_events(observed,events)

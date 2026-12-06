@@ -368,15 +368,15 @@ def publication_story(tmp_path, monkeypatch, *, recovery=False, postgres=None, p
     monkeypatch.setattr(restarted, "_extract", forbidden)
     client = TestClient(production_app(restarted))
     data = {"snapshot_id": sid, "publish_confirmed": "yes"}
-    assert client.post("/publish", data=data, follow_redirects=False).status_code in {302, 303, 401, 403}
+    assert client.post("/publish/document-release", data=data, follow_redirects=False).status_code in {302, 303, 401, 403}
     client.cookies.set(COOKIE, restarted.authenticate("author", "test-password")["token"])
-    assert client.post("/publish", data=data, follow_redirects=False).status_code == 403
+    assert client.post("/publish/document-release", data=data, follow_redirects=False).status_code == 403
     assert restarted._projection_from_authority() == []
     ready = restarted.publication_readiness(sid)
     assert ready["publication_ready"], ready["blockers"]
     assert not restarted.processing_status(sid)["formation_incomplete"]
     client.cookies.set(COOKIE, restarted.authenticate("reviewer", "test-password")["token"])
-    assert client.post("/publish", data=data, follow_redirects=False).status_code == 303
+    assert client.post("/publish/document-release", data=data, follow_redirects=False).status_code == 303
     projection = restarted._projection_from_authority()
     assert len(projection) == len(candidates(restarted, sid))
     final = make(); bind(final)

@@ -284,6 +284,39 @@ class PostgresCanonicalPublicationStore:
             channel=channel, where="e.details->>'logical_document_id'=%s", scope=logical_document_id,
         )
 
+    def object_release_cards(self, snapshot_id: str, *, channel: str) -> list[dict[str, Any]]:
+        """Read active and historical entries once for the selected document."""
+        try:
+            with self._connect() as con:
+                return con.execute(
+                    """
+                    SELECT i.release_id, i.object_id, i.object_version,
+                           e.details#>>'{object_release,bundle_id}' AS bundle_id,
+                           c.canonical_json->'content'->>'clean_text' AS text,
+                           CASE WHEN r.release_id IS NOT NULL THEN NULL
+                                WHEN rel.status='withdrawn' THEN 'Ingetrokken'
+                                WHEN EXISTS (
+                                    SELECT 1 FROM audit_events a
+                                    WHERE a.entity_type='object' AND a.entity_id=i.object_id
+                                        AND a.entity_version=i.object_version AND a.event_type='superseded'
+                                        AND a.details->>'previous_release_id'=i.release_id
+                                ) THEN 'Vervangen' ELSE 'Historisch' END AS status
+                    FROM audit_events e
+                    JOIN publication_releases rel ON rel.release_id=e.entity_id
+                    JOIN publication_release_items i USING (release_id)
+                    JOIN canonical_object_versions c USING (object_id,object_version)
+                    LEFT JOIN publication_registry r
+                        ON (r.release_id,r.object_id,r.object_version)=(i.release_id,i.object_id,i.object_version)
+                        AND r.state='active'
+                    WHERE e.entity_type='release' AND e.event_type='release_published'
+                        AND e.details->>'snapshot_id'=%s AND e.details->>'release_scope'='knowledge_object'
+                        AND e.details#>>'{object_release,selection,channel}'=%s
+                    ORDER BY i.object_id, rel.published_at DESC, rel.release_id
+                    """, (snapshot_id, channel),
+                ).fetchall()
+        except Exception as exc:
+            raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
+
     def active_object_releases(self, snapshot_id: str, *, channel: str = INTERNAL_OBJECT_CHANNEL) -> dict[tuple[str, str], str]:
         rows = self.active_object_release_cards(snapshot_id, channel=channel)
         return {(row["object_id"], row["object_version"]): row["release_id"] for row in rows}

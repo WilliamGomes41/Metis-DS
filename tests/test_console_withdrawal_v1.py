@@ -49,23 +49,23 @@ def _login(client, name="publisher.carla"):
 
 def test_http_withdrawal_role_origin_confirmation_reason_and_expected_release(tmp_path, monkeypatch, *, production_app, production_console):
     console, authority, client, payload = _system(tmp_path, monkeypatch, production_app=production_app, production_console=production_console)
-    assert client.post("/publish/withdraw", data=payload).status_code == 401
+    assert client.post("/publish/document-release/withdraw", data=payload).status_code == 401
     _login(client, "reviewer.bert")
-    assert client.post("/publish/withdraw", data=payload).status_code == 403
+    assert client.post("/publish/document-release/withdraw", data=payload).status_code == 403
     _login(client)
-    assert client.post("/publish/withdraw", data=payload, headers={"Origin": "https://evil.test"}).status_code == 403
+    assert client.post("/publish/document-release/withdraw", data=payload, headers={"Origin": "https://evil.test"}).status_code == 403
     for field in ("withdraw_confirmed", "reason", "expected_release_id"):
-        assert client.post("/publish/withdraw", data={**payload, field: ""}).status_code == 400
-    stale = client.post("/publish/withdraw", data={**payload, "expected_release_id": "old"})
+        assert client.post("/publish/document-release/withdraw", data={**payload, field: ""}).status_code == 400
+    stale = client.post("/publish/document-release/withdraw", data={**payload, "expected_release_id": "old"})
     assert stale.status_code == 409
     assert authority.writes == 0
     page = client.get("/publish")
     assert f'name="expected_release_id" value="{payload["expected_release_id"]}"' in page.text
-    assert client.post("/publish/withdraw", data=payload).status_code == 200
+    assert client.post("/publish/document-release/withdraw", data=payload).status_code == 200
     assert authority.commands[-1]["actor"] == "publisher.carla"
     assert authority.commands[-1]["logical_document_id"] == console._envelope(payload["snapshot_id"])["logical_document_id"]
     assert authority.commands[-1]["withdrawn_at"]
-    assert client.post("/publish/withdraw", data=payload).status_code == 200
+    assert client.post("/publish/document-release/withdraw", data=payload).status_code == 200
     assert authority.writes == 1
     page = client.get("/publish")
     assert 'data-publication-state="withdrawn"' in page.text
@@ -127,13 +127,13 @@ def test_committed_withdrawal_reports_pending_projection_and_retry_repairs_it(tm
     _login(client)
     with monkeypatch.context() as patch:
         patch.setattr(console, "_sync_snapshot_from_authority", lambda *args: (_ for _ in ()).throw(OSError("injected PostgreSQL readback failure")))
-        response = client.post("/publish/withdraw", data=payload)
+        response = client.post("/publish/document-release/withdraw", data=payload)
     assert response.status_code == 200
     assert 'data-withdrawal-result="pending"' in response.text
     assert f'name="expected_release_id" value="{payload["expected_release_id"]}"' in response.text
     assert "Publicatie ingetrokken" in response.text
     assert _release_state(authority, payload["expected_release_id"]) == "withdrawn"
-    response = client.post("/publish/withdraw", data=payload)
+    response = client.post("/publish/document-release/withdraw", data=payload)
     assert 'data-withdrawal-result="current"' in response.text
     assert console._envelope(payload["snapshot_id"])["state"] == "withdrawn"
     assert authority.writes == 1
@@ -148,12 +148,12 @@ def test_lost_commit_response_is_reported_as_unknown_and_same_command_is_safe(tm
         raise CanonicalPublicationStoreError("canonical_postgres_write_failed")
     with monkeypatch.context() as patch:
         patch.setattr(authority, "withdraw_logical_document", lost_response)
-        response = client.post("/publish/withdraw", data=payload)
+        response = client.post("/publish/document-release/withdraw", data=payload)
     assert response.status_code == 503
     assert "Uitkomst niet bevestigd" in response.text
     assert f'name="expected_release_id" value="{payload["expected_release_id"]}"' in response.text
     assert "niet uitgevoerd" not in response.text
-    assert client.post("/publish/withdraw", data=payload).status_code == 200
+    assert client.post("/publish/document-release/withdraw", data=payload).status_code == 200
     assert authority.writes == 1
 
 

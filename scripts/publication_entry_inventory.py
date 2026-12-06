@@ -45,7 +45,7 @@ ENTRIES: dict[str, tuple[str, str]] = {
     ),
     'document_publish': (
         'Document-level publish command POST /publish',
-        r'''(action=\\?["']/publish\\?["']|@app\.post\(\s*["']/publish["'])''',
+        r'''(method=\\?["']post\\?["'][^>]*action=\\?["']/publish\\?["']|@app\.post\(\s*["']/publish["'])''',
     ),
     'document_withdraw': (
         'Document-level withdraw command POST /publish/withdraw',

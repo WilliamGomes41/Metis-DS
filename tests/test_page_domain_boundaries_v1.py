@@ -49,7 +49,7 @@ def test_diagnosis_opens_each_actual_passage_and_no_get_changes_native_work(tmp_
     uploader = _client(console, production_app, 'uploader.854')
     for path, allowed in [('/', {'/logout'}), ('/tree', {'/logout', '/tree/move', '/tree/promote', '/documents/delete'}),
                           ('/ingest', {'/logout', '/ingest'}),
-                          ('/publish?document=' + sid, {'/logout', '/publish', '/publish/withdraw'}),
+                          ('/publish?document=' + sid, {'/logout', '/publish/document-release', '/publish/document-release/withdraw'}),
                           ('/tree?document=' + sid, {'/logout', '/tree/move', '/tree/promote', '/documents/delete', '/inzicht/document/weergavecontrole'})]:
         response = uploader.get(path)
         assert response.status_code == 200, response.text

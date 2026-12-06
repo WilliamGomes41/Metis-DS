@@ -128,11 +128,11 @@ def test_publish_page_requires_explicit_confirmation_and_then_clears_badge(tmp_p
     page = client.get("/publish", params={"document": receipt["snapshot_id"]})
     assert "Klaar om te publiceren: 1 gereviewd kennisobject" in page.text
     assert 'name="publish_confirmed"' in page.text
-    missing = client.post("/publish", data={"snapshot_id": receipt["snapshot_id"]})
+    missing = client.post("/publish/document-release", data={"snapshot_id": receipt["snapshot_id"]})
     assert missing.status_code == 400
 
     published = client.post(
-        "/publish",
+        "/publish/document-release",
         data={"snapshot_id": receipt["snapshot_id"], "publish_confirmed": "yes"},
         follow_redirects=True,
     )

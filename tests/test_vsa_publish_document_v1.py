@@ -466,7 +466,7 @@ def test_reviewer_cannot_reconcile_existing_release_via_publish_route(
     assert login.status_code == 303
 
     denied = client.post(
-        "/publish",
+        "/publish/document-release",
         data={"snapshot_id": snapshot_id, "publish_confirmed": "yes"},
         follow_redirects=False,
     )

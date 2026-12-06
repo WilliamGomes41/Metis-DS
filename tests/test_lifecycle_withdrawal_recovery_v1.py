@@ -130,7 +130,7 @@ def _complete_review_http(console, accounts, receipt):
 
 def _publish_http(console, client, accounts, receipt):
     _complete_review_http(console, accounts, receipt)
-    response = client.post("/publish", data={"snapshot_id": receipt["snapshot_id"], "publish_confirmed": "yes"}, follow_redirects=False)
+    response = client.post("/publish/document-release", data={"snapshot_id": receipt["snapshot_id"], "publish_confirmed": "yes"}, follow_redirects=False)
     assert response.status_code == 303, response.text
     return console.canonical_publication_store.release_for_snapshot(receipt["snapshot_id"])
 
@@ -233,7 +233,7 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     console.workflow_document_store.write_bundle(envelope=pending)
     console.refresh_workflow_documents()
     stale = dict(snapshot_id=v1["snapshot_id"], expected_release_id=r1["release_id"], reason="Source withdrawn", withdraw_confirmed="yes")
-    assert client.post("/publish/withdraw", data=stale).status_code == 409
+    assert client.post("/publish/document-release/withdraw", data=stale).status_code == 409
     assert console.document_release_serving_status(v2["snapshot_id"])["serving_status"] == "active"
 
     access = PostgresApiAccessStore(config)
@@ -255,7 +255,7 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     payload = {**stale, "snapshot_id": v2["snapshot_id"], "expected_release_id": r2["release_id"]}
     with monkeypatch.context() as patch:
         patch.setattr(console, "_apply_release_state", lambda *a: (_ for _ in ()).throw(OSError("publication state update unavailable")))
-        response = client.post("/publish/withdraw", data=payload)
+        response = client.post("/publish/document-release/withdraw", data=payload)
     assert response.status_code == 200
     assert 'data-withdrawal-result="pending"' in response.text
     assert _documents(api, active) == (200, [other["document_id"]])
@@ -264,7 +264,7 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     assert retired.json()["detail"]["code"] == "document_not_found"
     remaining = api.get(other_url, headers=headers).json()
     assert remaining == {**kept, "request_id": remaining["request_id"]}
-    assert client.post("/publish/withdraw", data=payload).status_code == 200
+    assert client.post("/publish/document-release/withdraw", data=payload).status_code == 200
     with console.canonical_publication_store._connect() as con:
         events = con.execute("SELECT actor,details FROM audit_events WHERE entity_id=%s AND event_type='release_withdrawn'", (r2["release_id"],)).fetchall()
     assert len(events) == 1
@@ -319,7 +319,7 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     assert fresh.document_release_serving_status(v2["snapshot_id"]) == {"release_status": "withdrawn", "serving_status": "inactive"}
     for receipt in (v1, v2):
         assert fresh.publish(actor_id=accounts["publisher"]["account_id"], snapshot_id=receipt["snapshot_id"])["status"] == "BLOCKED"
-    assert restarted_client.post("/publish/withdraw", data=payload).status_code == 200
+    assert restarted_client.post("/publish/document-release/withdraw", data=payload).status_code == 200
     assert _documents(restarted_api, active) == (200, [other["document_id"]])
     fresh_registry = PostgresAuditRegistry(fresh.workflow_remaining_store)
     restored_retention = AuditRetentionService(live_store=fresh_registry, archive_store=target_audits, runtime=fresh.runtime)

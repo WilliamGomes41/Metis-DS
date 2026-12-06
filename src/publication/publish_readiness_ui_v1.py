@@ -395,8 +395,6 @@ def _approved_objects(view: dict[str, Any]) -> str:
 
 def _active_objects(view: dict[str, Any]) -> str:
     cards = view.get("active_object_cards") or []
-    if not cards:
-        return ""
     snapshot_id = view["snapshot_id"]
     rows = []
     shown_bundles = set()
@@ -424,7 +422,18 @@ def _active_objects(view: dict[str, Any]) -> str:
             ' Ik bevestig intrekking van deze kennisobjectversie.</label>'
             '<button type="submit" class="btn-secondary">Trek dit kennisobject in</button></form></details></li>'
         )
-    return '<section class="section"><h3>Actieve kennisobjecten</h3><ul>' + "".join(rows) + '</ul></section>'
+    active = '<h3>Actieve kennisobjecten</h3><ul>' + "".join(rows) + '</ul>' if rows else ""
+    history = []
+    for row in view.get("historical_object_cards") or []:
+        href = "/inzicht/document/publicatiebewijs?" + urlencode({"document": snapshot_id, "release": row["release_id"]})
+        history.append(
+            f'<li><p>{_esc(row["text"] or row["release_id"])}</p>'
+            f'<p>{_esc(row["status"])} · KO-versie {_esc(row["object_version"])}</p>'
+            f'<p><a href="{_esc(href)}">Publicatiebewijs (JSON)</a></p></li>'
+        )
+    previous = ('<details><summary>Eerdere kennisobjectvrijgaven</summary><ul>'
+                + "".join(history) + '</ul></details>') if history else ""
+    return '<section class="section" id="bewijs">' + active + previous + '</section>' if active or previous else ""
 
 
 def _blocker_list(items: list[dict[str, Any]], *, can_review: bool) -> str:
@@ -505,7 +514,7 @@ def _render_publish_state(view: dict[str, Any], *, can_review: bool = False) -> 
         if not view.get("withdraw_release_id"):
             return banner
         return banner + f'''
-          <form method="post" action="/publish/withdraw" class="stack" data-withdraw-form>
+          <form method="post" action="/publish/document-release/withdraw" class="stack" data-withdraw-form>
             <input type="hidden" name="snapshot_id" value="{_esc(view['snapshot_id'])}">
             <input type="hidden" name="expected_release_id" value="{_esc(view['withdraw_release_id'])}">
             <label>Reden voor intrekking <textarea name="reason" required></textarea></label>
@@ -522,18 +531,22 @@ def _render_publish_state(view: dict[str, Any], *, can_review: bool = False) -> 
             active += _object_readiness_list(view, can_review=can_review)
         return active
     if view["publish_form_allowed"]:
-        if view.get("bundle_setup"):
+        if view.get("object_release_enabled"):
+            return ""
+        graph_revision = view.get("graph_release_revision")
+        if view.get("object_mode") and not graph_revision:
             return ""
         count = int(view["publishable_object_count"])
         noun = "kennisobject" if count == 1 else "kennisobjecten"
         reviewed = "gereviewd" if count == 1 else "gereviewde"
         return f'''
           <div class="banner ok" data-publication-state="ready">Klaar om te publiceren: {count} {reviewed} {noun}. Review en technische controles zijn afgerond.</div>
-          <form method="post" action="/publish" class="stack" data-publish-form>
+          <form method="post" action="/publish/document-release" class="stack" data-publish-form>
             <input type="hidden" name="snapshot_id" value="{_esc(view['snapshot_id'])}">
+            {f'<input type="hidden" name="expected_document_revision" value="{_esc(graph_revision)}">' if graph_revision else ""}
             <label class="check"><input type="checkbox" name="publish_confirmed" value="yes" required>
               Ik bevestig publicatie van deze gereviewde kennisobjecten.</label>
-            <button type="submit">Publiceer document</button>
+            <button type="submit">{"Publiceer beslisboom" if graph_revision else "Publiceer document"}</button>
           </form>
         '''
 
@@ -599,7 +612,7 @@ def _publisher_account(console: OperationsConsole, request: Request) -> dict[str
 
 def _withdrawal_retry_form(snapshot_id: str, release_id: str, reason: str) -> str:
     return f'''
-      <form method="post" action="/publish/withdraw">
+      <form method="post" action="/publish/document-release/withdraw">
         <input type="hidden" name="snapshot_id" value="{_esc(snapshot_id)}">
         <input type="hidden" name="expected_release_id" value="{_esc(release_id)}">
         <input type="hidden" name="reason" value="{_esc(reason)}">
@@ -639,9 +652,10 @@ def _apply_release_state(console: OperationsConsole, envelope: dict[str, Any], v
 
 def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str, *, can_review: bool = False) -> str:
     proof = ""
-    if not view.get("object_releases") and not view.get("bundle_setup"):
+    if not (view.get("object_releases") or view.get("historical_object_cards") or view.get("bundle_setup")):
         snapshot = quote(str(envelope["snapshot_id"]), safe="")
-        proof = f'<p id="bewijs"><a href="/inzicht/document/publicatiebewijs?document={snapshot}">Publicatiebewijs (JSON)</a></p>'
+        anchor = ' id="bewijs"' if view.get("selected_document") else ""
+        proof = f'<p{anchor}><a href="/inzicht/document/publicatiebewijs?document={snapshot}">Publicatiebewijs (JSON)</a></p>'
     return f'''
                 <article class="doc-card" data-publish-document="{_esc(envelope['snapshot_id'])}">
                   {_document_card_heading({**envelope, "status": display_status, "meaningful_status": display_status,
@@ -691,11 +705,31 @@ def dashboard_publication_actions(console, account, documents):
             continue
         if READINESS_AUTHORITY_UNAVAILABLE in readiness.get("blockers", ()):
             incomplete = True
-        if readiness.get("publication_ready") is True:
+        ready = readiness.get("publication_ready") is True
+        label = "Publicatie afronden"
+        if getattr(console, "object_release_sources", None) and row["class"] != "beslisboom":
+            approved = [obj for obj in readiness.get("object_readiness", [])
+                        if is_definitively_approved(obj) and not obj.get("blockers")]
+            ready = False
+            if approved:
+                try:
+                    store = console.canonical_publication_store
+                    active = store.active_object_releases(snapshot_id, channel=console.object_release_channel)
+                    used = store.object_release_conflicts([obj["object_id"] for obj in approved])
+                except CanonicalPublicationStoreError as exc:
+                    note_handled_error(str(exc))
+                    incomplete = True
+                    continue
+                active_ids = {oid for oid, _ in active}
+                ready = any((obj["object_id"], obj["object_version"]) not in active
+                            and (obj["object_id"] not in used or obj["object_id"] in active_ids)
+                            for obj in approved)
+            label = "Bekijk goedgekeurde kennisobjecten"
+        if ready:
             actions.append({
                 "title": row["title"], "version": row["version"],
                 "href": "/publish?" + urlencode({"document": snapshot_id}),
-                "label": "Publicatie afronden",
+                "label": label,
             })
     return actions, incomplete
 
@@ -742,7 +776,7 @@ def active_publications_page(console, account):
 
 
 def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, trusted_origin=None) -> None:
-    """Present readiness and explicit withdrawal; keep publication POST unchanged."""
+    """Present scoped publication actions and version-bound withdrawal."""
     if getattr(app.state, "publish_readiness_ui_v1", False):
         return
 
@@ -796,17 +830,27 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
                 considered=considered,
                 decision_tree=envelope["class"] == "beslisboom",
             )
+            view["selected_document"] = True
             _apply_release_state(console, envelope, view)
-            if getattr(console, "object_release_sources", None):
+            view["object_mode"] = bool(getattr(console, "object_release_sources", None))
+            if view["object_mode"] and envelope["class"] == "beslisboom" and view["publish_form_allowed"]:
+                header = console._envelope(document)
+                if header.get("decision_graph"):
+                    if "_document_inputs" in header:
+                        header = console._tree_envelope(document, envelope=header)
+                    view["graph_release_revision"] = console._document_release_confirmation(document, header)
+            if view["object_mode"] and envelope["class"] != "beslisboom":
                 from src.publication import object_release_v1
                 try:
                     view["object_release_channel"] = console.object_release_channel
-                    cards = console.canonical_publication_store.active_object_release_cards(
+                    cards = console.canonical_publication_store.object_release_cards(
                         document, channel=console.object_release_channel,
                     )
-                    view["active_object_cards"] = cards
+                    active = [row for row in cards if row["status"] is None]
+                    view["active_object_cards"] = active
+                    view["historical_object_cards"] = [row for row in cards if row["status"] is not None]
                     view["object_releases"] = {
-                        (row["object_id"], row["object_version"]): row["release_id"] for row in cards
+                        (row["object_id"], row["object_version"]): row["release_id"] for row in active
                     }
                     view["object_release_enabled"] = view["overall_state"] in {"ready", "blocked"}
                     view["bundle_setup"] = bundle
@@ -1055,7 +1099,7 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
         app.add_api_route("/publish/knowledge-object/withdraw", withdraw_object_post,
                           methods=["POST"], response_class=HTMLResponse)
 
-    @app.post("/publish/withdraw", response_class=HTMLResponse)
+    @app.post("/publish/document-release/withdraw", response_class=HTMLResponse)
     def withdraw_post(
         request: Request,
         snapshot_id: str = Form(""),

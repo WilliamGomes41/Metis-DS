@@ -151,7 +151,7 @@ def test_invalid_publish_is_still_refused_at_post(tmp_path, helper_calls, *, pro
     source.blobs[str(receipts[0]["immutable_storage_locator"])] = b"gewijzigd na overzicht"
     helper_calls.clear()
 
-    blocked = client.post("/publish", data={"snapshot_id": receipts[0]["snapshot_id"], "publish_confirmed": "yes"})
+    blocked = client.post("/publish/document-release", data={"snapshot_id": receipts[0]["snapshot_id"], "publish_confirmed": "yes"})
 
     assert blocked.status_code == 400
     assert 'data-error-code="g2_source_checksum_mismatch"' in blocked.text
