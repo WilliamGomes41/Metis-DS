@@ -1934,6 +1934,22 @@ h1, h2,
 
 #documents .document-row > .banner a { color: inherit; font-weight: 700; }
 
+#documents .document-evidence {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 6rem;
+}
+#documents .document-evidence a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+#documents .document-evidence form {
+  margin-block: .75rem;
+}
+#documents .document-evidence :is(select, input) {
+  max-width: 100%;
+}
 #documents .document-actions {
   display: block;
   padding: 4px 20px;

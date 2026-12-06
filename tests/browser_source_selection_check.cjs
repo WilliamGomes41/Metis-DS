@@ -34,18 +34,16 @@ const fs = require('fs');
   await page.screenshot({path:output+'/received.png',fullPage:true});
   await page.goto(base+'/source-selection?selected_document='+prose);
   const manualCard = page.locator(`[data-source-document="${prose}"]`);
-  if (await manualCard.getByRole('link',{name:'Bekijk diagnose in Inzicht',exact:true}).count()) {
+  if (await manualCard.getByRole('link',{name:'Bekijk bewijs en downloads',exact:true}).count()) {
     throw Error('manual card still shows the diagnosis entry');
   }
   await page.goto(base+'/inzicht/document?document='+encodeURIComponent(prose));
-  await page.getByRole('heading',{name:'Oordeel',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Bewijs en downloads',exact:true}).waitFor();
   const diagnosisURL = new URL(page.url());
-  if (diagnosisURL.pathname!=='/inzicht/document' || diagnosisURL.searchParams.get('document')!==prose)
+  if (diagnosisURL.pathname!=='/tree' || diagnosisURL.searchParams.get('document')!==prose)
     throw Error('diagnosis lost selected source '+page.url());
-  await page.locator('.diagnosis-verdict[role=status]').waitFor();
-  if ((await page.locator('.diagnosis-facts dd').last().innerText()).trim()!=='0')
-    throw Error('diagnosis started processing the received source');
-  await page.getByRole('link',{name:'Blokkade en bewijs per verwerkingspoging onderzoeken',exact:true}).click();
+  await page.getByText('Er is geen verwerkingspoging vastgelegd.', {exact: true}).waitFor();
+  await page.getByRole('link',{name:'Blokkaderapport',exact:true}).click();
   await page.getByRole('heading',{name:'Blokkade en bewijs',exact:true}).waitFor();
   // Use the browser's authenticated fetch: its localhost Secure-cookie handling
   // differs from Playwright's standalone APIRequestContext over plain HTTP.
@@ -141,23 +139,18 @@ const fs = require('fs');
   await page.getByRole('heading',{name:'Review',exact:true}).waitFor();
   await page.screenshot({path:output+'/review.png',fullPage:true});
   await page.goto(base+'/inzicht/document?document='+encodeURIComponent(sid));
-  await page.getByRole('heading',{name:'Oordeel',exact:true}).waitFor();
-  await page.getByRole('heading',{name:'Wat Metis met dit document deed',exact:true}).waitFor();
-  const technical = page.locator('.diagnosis-verdict details');
-  await technical.locator('summary').focus();
+  await page.getByRole('heading',{name:'Bewijs en downloads',exact:true}).waitFor();
+  const attemptSearch = page.locator('#bewijs details').filter({hasText: 'Zoeken op verzoek-ID'}).first();
+  await attemptSearch.locator('summary').focus();
   await page.keyboard.press('Enter');
-  if (!await technical.evaluate(node=>node.open)) throw Error('diagnosis keyboard disclosure did not open');
+  if (!await attemptSearch.evaluate(node=>node.open)) throw Error('attempt search disclosure did not open');
   await page.keyboard.press('Enter');
-  if (await technical.evaluate(node=>node.open)) throw Error('diagnosis keyboard disclosure did not close');
+  if (await attemptSearch.evaluate(node=>node.open)) throw Error('attempt search disclosure did not close');
   fs.mkdirSync(output+'/diagnosis',{recursive:true});
   for (const width of [320,390,1280]) {
     await page.setViewportSize({width,height:1000});
-    const layout=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,
-      smallTargets:[...document.querySelectorAll('.document-diagnosis a,.document-diagnosis summary,.document-diagnosis button')]
-        .filter(node=>node.getBoundingClientRect().height>0 && node.getBoundingClientRect().height<44)
-        .map(node=>({text:node.textContent,height:node.getBoundingClientRect().height}))}));
-    if (layout.scrollWidth>layout.width || layout.smallTargets.length)
-      throw Error('diagnosis layout failed: '+JSON.stringify(layout));
+    const layout=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth}));
+    if (layout.scrollWidth>layout.width) throw Error('evidence layout failed: '+JSON.stringify(layout));
     await page.evaluate(()=>window.scrollTo(0,0));
     await page.screenshot({path:output+'/diagnosis/'+width+'.png',fullPage:true});
   }

@@ -27,7 +27,10 @@ const {chromium} = require(process.env.METIS_PLAYWRIGHT_MODULE);
     if (status!==404) throw Error('Historical start returned '+status);
     await login('reviewer');
     await page.goto(base+'/review?document='+sid+'&task=inventory');
-    await page.getByRole('link',{name:'Bekijk documentdiagnose',exact:true}).waitFor();
+    const evidence = page.getByRole('link',{name:'Bekijk bewijs en downloads',exact:true});
+    await evidence.waitFor();
+    await evidence.click();
+    await page.getByRole('heading', {name:'Bewijs en downloads', exact:true}).waitFor();
     if (errors.length) throw Error('browser errors: '+errors.join(','));
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exit(1);});

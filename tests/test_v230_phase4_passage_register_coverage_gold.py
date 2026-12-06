@@ -575,7 +575,7 @@ def test_researcher_ops_surface_may_show_coverage_without_touching_the_card(tmp_
         f"/review?document={receipt['snapshot_id']}&object={adviseert['object_id']}"
     ).text
     card = _card(card_html, adviseert["object_id"])
-    assert "Controleoverzicht per kop" in index
+    assert "Bewijs en downloads" in index
     assert "Controleoverzicht per kop" not in card
     assert "selected_as_candidate" not in card
 

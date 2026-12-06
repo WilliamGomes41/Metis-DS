@@ -138,7 +138,7 @@ def collect(console, *, actor_id, snapshot_id):
         elif reason == 'processing_attempt_limit_reached':
             actions.append({'label': 'Herstelvoorwaarden in Vorming',
                             'url': _url('/source-selection', snapshot_id) + '#processing-recovery'})
-        actions.append({'label': 'Diagnose en herstelvoorwaarden', 'url': _url('/inzicht/document', snapshot_id)})
+        actions.append({'label': 'Diagnose en herstelvoorwaarden', 'url': _url('/tree', snapshot_id)})
         problems[pid] = {'problem_id': pid, 'kind': kind, **explain(reason), 'spans': spans,
                          'object_id': oid, 'page': page, 'actions': actions,
                          'source_excerpt': _source_excerpt(spans, source_blocks)}

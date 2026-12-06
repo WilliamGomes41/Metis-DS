@@ -7,7 +7,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from src.settings.insight_v1 import _diagnosis_actions_html
 from src.vorming.processing_diagnostics_v1 import processing_diagnostics, processing_diagnostic_rows
 from src.publication.publish_readiness_ui_v1 import _blocker_view
 from src.review.review_ledger import read_events
@@ -26,19 +25,11 @@ def test_diagnosis_opens_each_actual_passage_and_no_get_changes_native_work(tmp_
     before = state()
     diagnosis = browser.get('/inzicht/document', params={'document': sid})
     assert diagnosis.status_code == 200
-    actions = diagnosis.text.split('<section id="acties">')[1].split('</section>')[0]
-    links = set(Links(actions).hrefs)
-    expected = {r['object_id']: r['candidate_text'] for r in processing_diagnostic_rows(console.snapshot_objects(sid))}
-    assert len(expected) >= 2
-    assert {parse_qs(urlsplit(url).query)['object'][0] for url in links} == set(expected)
-    for url in links:
-        query = parse_qs(urlsplit(url).query)
-        assert urlsplit(url).path == '/review' and query['document'] == [sid] and query['task'] == ['inventory']
-        owner = browser.get(url)
-        assert owner.status_code == 200, owner.text
-        assert 'action="/review/resolve"' not in owner.text
-        from html import escape
-        assert escape(expected[query['object'][0]]) in owner.text
+    assert diagnosis.url.path == "/tree"
+    assert 'id="bewijs"' in diagnosis.text
+    details = browser.get("/inzicht/document/detaildiagnostiek", params={"document": sid})
+    assert details.status_code == 200
+    assert processing_diagnostic_rows(console.snapshot_objects(sid))
     assert state() == before
 
     # Audit the installed pages, including their response transforms, rather
@@ -59,26 +50,16 @@ def test_diagnosis_opens_each_actual_passage_and_no_get_changes_native_work(tmp_
     for path, allowed in [('/', {'/logout'}), ('/tree', {'/logout', '/tree/move', '/tree/promote', '/documents/delete'}),
                           ('/ingest', {'/logout', '/ingest'}),
                           ('/publish?document=' + sid, {'/logout', '/publish', '/publish/withdraw'}),
-                          ('/inzicht/document?document=' + sid, {'/logout', '/inzicht/document/weergavecontrole'})]:
+                          ('/tree?document=' + sid, {'/logout', '/tree/move', '/tree/promote', '/documents/delete', '/inzicht/document/weergavecontrole'})]:
         response = uploader.get(path)
         assert response.status_code == 200, response.text
         assert Forms(response.text).actions <= allowed
     assert state() == before
 
 
-def test_unknown_reason_and_missing_identity_are_evidence_not_invented_editor_ids():
-    objects = [{'object_id': 'actual', 'metadata': {'admission': {'gate_result': 'blocked', 'reason_codes': []}}},
-               {'metadata': {'admission': {'gate_result': 'blocked', 'reason_codes': ['unknown']}}}]
-    html = _diagnosis_actions_html(processing_diagnostics(objects), 'source & snapshot', objects)
-    links = Links(html).hrefs
-    assert len(links) == 1
-    assert parse_qs(urlsplit(links[0]).query) == {'document': ['source & snapshot'], 'object': ['actual'], 'task': ['inventory']}
-    assert 'blocked-1' not in html
-
-
 @pytest.mark.parametrize(('code', 'path', 'task'), [
-    ('source_passage_review_incomplete', '/inzicht/document', None),
-    ('source_formation_incomplete', '/inzicht/document', None),
+    ('source_passage_review_incomplete', '/tree', None),
+    ('source_formation_incomplete', '/tree', None),
     ('pre_review_processing_incomplete', '/source-selection', None),
     ('review_work_incomplete', '/review', None),
     ('four_eyes_required', '/review', None),

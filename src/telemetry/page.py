@@ -874,7 +874,7 @@ function renderDocuments() {
         el('span', { class: d.telemetry.errors ? 'st-error' : '' }, d.telemetry.errors ? icon('critical') : null, ` ${d.telemetry.errors} / ${d.telemetry.requests}`),
         el('div', { style: 'display:flex;flex-direction:column;gap:2px' },
           el('button', { type: 'button', class: 'linkbtn', onclick: () => openSystem(d.doc_ref) }, 'Verzoeken en fouten'),
-          el('a', { href: '/inzicht/document?document=' + encodeURIComponent(d.snapshot_id) }, 'Documentdiagnose'))] })),
+          el('a', { href: '/tree?document=' + encodeURIComponent(d.snapshot_id) }, 'Bewijs en downloads'))] })),
     'documents', null, renderDocuments);
 }
 let docTyping; $('#d-q').addEventListener('input', () => { clearTimeout(docTyping); docTyping = setTimeout(() => loadDocuments(false), 250); });

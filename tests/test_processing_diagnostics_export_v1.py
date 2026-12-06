@@ -303,7 +303,7 @@ def test_all_passages_export_includes_every_current_passage_and_evidence(tmp_pat
     assert json.loads(exported[0]["admission"]) == payload["rows"][0]["admission"]
     assert client.get(url + "&format=xml").status_code == 400
     page = client.get(f"/inzicht/document?document={snapshot_id}")
-    assert "Bronpassages:" in page.text
+    assert "Bronpassages (CSV)" in page.text and "Bronpassages (JSON)" in page.text
     assert "&amp;format=csv" in page.text
     assert "&amp;format=json" in page.text
     assert console.snapshot_objects(snapshot_id) == objects

@@ -641,7 +641,7 @@ def install(app, console, require, page, nav, esc):
         if result['candidates'] is None:
             summary = '<p>Aantallen kandidaten en bronpassages zijn nog niet gecontroleerd. Open het document voor de actuele controles en vervolgacties.</p>'
         diagnosis_link = ('' if detail else f'<a class="btn-secondary" href="/source-selection?{esc(urlencode({"document": sid}))}#formation-problems">Vormingsproblemen</a>')
-        diagnosis_link += f'<a class="btn-secondary" href="/inzicht/document?{esc(urlencode({"document": sid}))}">Bekijk diagnose in Inzicht</a>'
+        diagnosis_link += f'<a class="btn-secondary" href="/tree?{esc(urlencode({"document": sid}))}">Bekijk bewijs en downloads</a>'
         review = f'<a class="btn-primary" href="/review?document={esc(sid)}">Naar Review</a>' if result['review_available'] else ''
         extent = _size(result["bytes"]) if result['bytes'] is not None else 'Bestandsgrootte onbekend'
         fragment_count = envelope.get('source_fragment_count')
@@ -858,7 +858,7 @@ room.addEventListener('submit', event => {
         links += '<p><a href="?' + esc(urlencode({**query, 'download':1})) + '">Opgeslagen bewijs downloaden</a></p>'
         links += '<p><a href="?' + esc(urlencode({**query, 'checks':1, 'download':1})) + '">Opnieuw controleren en rapport downloaden</a></p>'
         return HTMLResponse(page(nav(actor, 'settings') + '<section class="room" id="blockage-report" style="overflow-wrap:anywhere">' + insight_tabs('documenten') +
-            '<p><a href="/inzicht/document?' + esc(urlencode({'document': document})) + '">← Documentdiagnose</a></p>' + _blockage_html(report, esc) + selector + links + '</section>'), headers={'Cache-Control':'no-store'})
+            '<p><a href="/tree?' + esc(urlencode(query)) + '#bewijs">← Bewijs en downloads</a></p>' + _blockage_html(report, esc) + selector + links + '</section>'), headers={'Cache-Control':'no-store'})
 
     def reserve_tree(actor, sid, command, revision):
         from src.vorming.source_selection_v1 import authorize_account

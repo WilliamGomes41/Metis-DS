@@ -56,7 +56,7 @@ def test_documents_rows_show_status_aligned_actions_and_closed_delete(production
     assert '<span class="document-status" data-tone="neutral"><span class="visually-hidden">Status: </span>nog niet gestart</span>' in summary
     assert "Open de bron om te annoteren" in row and "/annotations?document=" in row
     labels = re.findall(r'<h3 class="document-action-label">(.*?)</h3>', row)
-    assert labels == ["Onderwerp", "Klasse", "Diagnose"]
+    assert labels == ["Onderwerp", "Klasse", "Bewijs"]
     assert "Nu: <b>Eenzaamheid</b>" in row and "Nu: <b>richtlijn</b>" in row
     assert "Deze wijziging vereist een nieuwe beoordeling" in row
     danger = re.search(r'<details class="document-danger">\s*<summary>Document verwijderen</summary>(.*?)</details>', row, re.S)

@@ -359,7 +359,7 @@ def install(app, state, require, render_page, nav):
             raise
         except (ValueError, ViewCheckConflict):
             return JSONResponse({'error': 'view_check_context_unavailable'}, status_code=409, headers=HEADERS)
-        return RedirectResponse('/inzicht/document?' + urlencode({'document': document, 'attempt': attempt,
+        return RedirectResponse('/tree?' + urlencode({'document': document, 'attempt': attempt,
                                 'view_check': row['id']}) + '#weergavecontrole', status_code=303, headers=HEADERS)
 
     @app.get('/inzicht/weergavecontrole/{identifier}')
@@ -373,7 +373,7 @@ def install(app, state, require, render_page, nav):
         if request.headers.get('origin') != service().config.origin:
             return JSONResponse({'error': 'origin_denied'}, status_code=403, headers=HEADERS)
         service().store.cancel(identifier, account['account_id'])
-        return RedirectResponse('/inzicht/document?' + urlencode({'document': row['snapshot_id'],
+        return RedirectResponse('/tree?' + urlencode({'document': row['snapshot_id'],
                                 'attempt': row['context']['attempt_id']}) + '#weergavecontrole', status_code=303, headers=HEADERS)
 
     @app.get('/inzicht/weergavecontrole/{identifier}/bewijs')
@@ -435,7 +435,7 @@ def panel(app, state, account, document, attempt=''):
             expired = datetime.fromisoformat(result['evidence'][0]['expires_at']) <= datetime.now(timezone.utc)
             body += ('<p>Bewijs verlopen.</p>' if expired else f'<a href="/inzicht/weergavecontrole/{row["id"]}/bewijs">Bekijk schermbewijs</a>')
         if row['state'] in {'queued', 'running'} and row['owner_account_id'] == account['account_id']:
-            body += '<p><a href="/inzicht/document?' + escape(urlencode({'document': document, 'attempt': attempt}), quote=True) + '#weergavecontrole">Vernieuw resultaat</a></p>'
+            body += '<p><a href="/tree?' + escape(urlencode({'document': document, 'attempt': attempt}), quote=True) + '#weergavecontrole">Vernieuw resultaat</a></p>'
             body += f'<form method="post" action="/inzicht/weergavecontrole/{row["id"]}/annuleren"><button>Annuleren</button></form>'
         body += '</article>'
     return body + '</section>'

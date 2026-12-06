@@ -45,13 +45,13 @@ def test_installed_work_pages_lead_to_one_document_diagnosis_without_writes(inst
     documents = client.get('/tree')
     assert documents.status_code == 200
     links = Links(documents.text).hrefs
-    diagnosis = [url for url in links if urlsplit(url).path == '/inzicht/document']
+    diagnosis = [url for url in links if urlsplit(url).path == '/tree' and urlsplit(url).query]
     assert len(diagnosis) == 1
     assert parse_qs(urlsplit(diagnosis[0]).query)['document'] == [sid]
     assert not any(urlsplit(url).path in {'/source-selection/blockage', '/source-selection/processing-trace'} for url in links)
     page = client.get(diagnosis[0])
     assert page.status_code == 200, page.text
-    for section in ('id="verwerking"', 'id="passages"', 'id="bewijs"', 'Reviewinteracties'):
+    for section in ('id="bewijs"', 'Bewijs en downloads'):
         assert section in page.text
     assert '/inzicht/document/verwerkingsspoor?' in page.text
     assert '/inzicht/document/verwerkingsbewijs?' in page.text
@@ -59,7 +59,7 @@ def test_installed_work_pages_lead_to_one_document_diagnosis_without_writes(inst
     for path in ('/review', '/tree'):
         work = client.get(path)
         assert work.status_code == 200
-        assert '/inzicht/document?' in work.text
+        assert '/tree?document=' in work.text
         assert 'class="processing-diagnostics"' not in work.text
     assert before == (state.snapshot_objects(sid), state.objects_revision(sid), read_events(state._ledger_path))
 
@@ -72,11 +72,12 @@ def test_diagnosis_roles_keep_processing_passages_and_publication_evidence_separ
     assert TestClient(app).get('/inzicht/document', params={'document': sid}).status_code == 401
     other = login(app, outsider['username'])
     assert other.get('/inzicht/document', params={'document': sid}).status_code == 400
+    assert other.get('/tree', params={'document': sid}).status_code == 400
     missing = other.get('/inzicht/document')
     assert missing.status_code == 400 and 'text/html' in missing.headers['content-type']
     assert not any(parse_qs(urlsplit(url).query).get('document') == [sid]
                    for url in Links(other.get('/tree').text).hrefs
-                   if urlsplit(url).path == '/inzicht/document')
+                   if urlsplit(url).path == '/tree' and urlsplit(url).query)
     reviewer = login(app, users['reviewer_a']['username'])
     researcher = login(app, users['researcher']['username'])
     publisher_client = login(app, publisher['username'])
@@ -98,7 +99,10 @@ def test_diagnosis_roles_keep_processing_passages_and_publication_evidence_separ
     assert publisher_client.get('/inzicht/document/verwerkingsspoor', params=selection).status_code == 403
     assert other.get('/inzicht/document/verwerkingsspoor', params=selection).status_code == 400
     assert other.get('/inzicht/document', params=selection).status_code == 400
-    missing_attempt = reviewer.get('/inzicht/document', params=selection)
+    redirect = reviewer.get('/inzicht/document', params=selection, follow_redirects=False)
+    assert redirect.status_code == 303
+    assert parse_qs(urlsplit(redirect.headers['location']).query) == {key: [value] for key, value in selection.items()}
+    missing_attempt = reviewer.get(redirect.headers['location'])
     assert missing_attempt.status_code == 200
     assert 'Voor dit document is geen poging gevonden met deze selectie.' in missing_attempt.text
     export = reviewer.get('/inzicht/document/verwerkingsspoor', params=selection).json()
@@ -144,8 +148,12 @@ def test_document_diagnosis_links_to_the_hand_annotated_build_attempt(tmp_path, 
         links = {urlsplit(url).path: url for url in Links(page.text).hrefs}
         trace = reviewer.get(links['/inzicht/document/verwerkingsspoor']).json()
         assert trace['selection'] == {'status': 'selected', 'attempt_id': attempt}
-        report = reviewer.get(links['/inzicht/document/blokkade'] + '&download=1&attempt=' + attempt).json()
+        report = reviewer.get(links['/inzicht/document/blokkade'] + '&download=1').json()
         assert report['selected_attempt_id'] == attempt
+        blockage = reviewer.get(links['/inzicht/document/blokkade'])
+        back = next(url for url in Links(blockage.text).hrefs if urlsplit(url).fragment == 'bewijs')
+        assert urlsplit(back).path == '/tree'
+        assert parse_qs(urlsplit(back).query) == {'document': [sid], 'attempt': [attempt]}
 
 
 def test_quality_table_history_and_graphs_stay_in_one_tab_and_same_report(tmp_path, *, production_app, production_console):

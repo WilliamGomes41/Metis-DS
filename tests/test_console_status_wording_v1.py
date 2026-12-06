@@ -76,7 +76,7 @@ def test_publisher_without_annotation_access_only_sees_status(production_console
     assert page.status_code == 200
     assert "Na het annoteren" in page.text
     assert f'href="/annotations?document={sid}"' not in page.text
-    assert f'href="/inzicht/document?document={sid}"' in page.text
+    assert f'href="/publish?document={sid}#bewijs"' in page.text
 
 
 def test_stuck_documents_are_called_vastgelopen() -> None:
