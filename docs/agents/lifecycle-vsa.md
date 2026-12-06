@@ -7,7 +7,7 @@ This file is normative for every issue that changes ingest, document/version ide
 ## Afgeschermde proef voor kennisobjectvrijgave
 
 De expliciet goedgekeurde proef in [#1293](../change-contracts/1293-publiceren-per-kennisobject.md)
-gebruikt de §7.1-uitzondering in het protocol. De documentregels voor één actieve
+past de G2-voorwaarden van §7.1 toe op de bronsnapshot. De documentregels voor één actieve
 release en het sluiten van de werkrevisie blijven gelden voor documentvrijgave.
 In de proef mag een logisch document actieve vrijgaven per kennisobjectlijn
 hebben terwijl de werkrevisie openblijft. Deze regels gelden vanaf de eerste

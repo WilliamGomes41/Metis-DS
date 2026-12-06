@@ -197,6 +197,29 @@ def test_publish_exact_ko_in_open_workflow_and_replay_through_restart(case, tmp_
     assert _post(_session(disabled, "publisher", "test-publisher-pass"), selection).status_code == 404
 
 
+def test_ordinary_deletion_preserves_open_review_and_released_source(case, monkeypatch):
+    console, sid, a, b, actor_id, _, _, _ = case
+    client = _session(console, "publisher", "test-publisher-pass")
+    selection = _selection(client, sid, a["object_id"])
+    assert _post(client, selection).status_code == 200
+    assert not console.snapshot_is_published(sid)
+
+    envelope = console._envelope(sid)
+    locator = envelope["immutable_storage_locator"]
+    source_bytes = console.immutable_source_store.load_verified(locator)
+    removed = []
+    monkeypatch.setattr(console.immutable_source_store, "delete_verified", removed.append, raising=False)
+    response = client.post("/documents/delete", data={
+        "snapshot_id": sid, "confirm": "1", "confirm_title": envelope["title"], "next": "/tree",
+    })
+    assert response.status_code == 400
+    assert "kan hier niet worden verwijderd" in response.text
+    assert not removed
+    assert console.immutable_source_store.load_verified(locator) == source_bytes
+    assert b["object_id"] in console.consider_publish(actor_id=actor_id, snapshot_id=sid)["unresolved_review_object_ids"]
+    assert console.canonical_publication_store.active_object_releases(sid)
+
+
 def test_precommit_failure_and_document_scope_guard(case, monkeypatch):
     console, sid, a, _, actor_id, _, _, _ = case
     client = _session(console, "publisher", "test-publisher-pass")
