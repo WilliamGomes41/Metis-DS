@@ -975,7 +975,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 
     @app.post('/annotations/structure')
     async def confirm_structure(request: Request):
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         form = await request.form()
         document = str(form.get('document') or '')
         try:
@@ -1006,7 +1006,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 
     @app.post('/annotations/round')
     async def change_document_round(request: Request):
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         form = await request.form()
         document = str(form.get('document') or '')
         location = '/annotations?' + urlencode({'document': document, 'overview': 'true'})
@@ -1032,7 +1032,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 
     @app.post('/annotations/coverage')
     async def record_coverage(request: Request):
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         form = await request.form()
         document = str(form.get('document') or '')
         basis = str(form.get('basis') or '')
@@ -1090,7 +1090,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 
     @app.post('/annotations/source-role')
     async def source_role(request: Request):
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         form = await request.form()
         document = str(form.get('document') or '')
         document_url = '/annotations?'+urlencode({'document': document})
@@ -1147,7 +1147,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 
     @app.post('/annotations/finalize')
     async def finalize_document(request: Request):
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         form = await request.form()
         document = str(form.get('document') or '')
         from src.vorming import human_annotation_build_v1 as build
@@ -1405,7 +1405,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 
     @app.post('/annotations/source')
     async def prepare_source(request: Request):
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         form = await request.form()
         from src.vorming import human_annotation_source_v1 as source
         document = str(form.get('document') or '')
@@ -1481,7 +1481,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         # #1258 B5: counts of accepted and declined proposals per row, for telemetry only.
         from src.vorming.human_annotation_application_proposal_v1 import record_answers
         try:
-            require(request)
+            await asyncio.to_thread(require, request)
             record_answers(await request.json())
         except ConsoleError as exc:
             status = 403 if exc.code in {'not_authenticated','researcher_role_required','reviewer_not_named_on_snapshot'} else 422
@@ -1498,7 +1498,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             from src.vorming.human_annotation_application_proposal_v1 import suggest as propose
         else:
             from src.vorming.human_annotation_suggestion_v1 import suggest as propose
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         try:
             body = await request.json()
             result = await run_in_threadpool(propose, console, actor_id=actor['account_id'], request=body)
@@ -1518,7 +1518,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 
     @app.post('/annotations/api')
     async def save(request: Request):
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         try:
             body = await request.json()
         except ValueError:

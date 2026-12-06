@@ -871,10 +871,10 @@ room.addEventListener('submit', event => {
 
     @app.post('/source-selection/annotation-successor')
     async def annotation_successor(request: Request):
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         form = await request.form()
         sid = str(form.get('document') or '')
-        status = console.processing_status(sid, actor_id=actor['account_id'])
+        status = await asyncio.to_thread(console.processing_status, sid, actor_id=actor['account_id'])
         if status.get('error_code') != 'decision_tree_model_route_retired':
             raise ConsoleError('decision_review_command_required')
         receipt = await asyncio.to_thread(console.create_review_successor, actor_id=actor['account_id'],
@@ -885,7 +885,7 @@ room.addEventListener('submit', event => {
 
     @app.post('/source-selection/start')
     async def selection_start(request: Request):
-        actor = require(request)
+        actor = await asyncio.to_thread(require, request)
         form = await request.form()
         sid = str(form.get('document') or '')
         try:
