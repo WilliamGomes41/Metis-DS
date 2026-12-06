@@ -178,6 +178,7 @@ def _publication_object_rows(
             **state,
             "review_stage": review.get(object_id, {}).get("stage"),
             "source_closure": source.get("closure"),
+            "source_action": source.get("human_action"),
             "blockers": blockers,
         })
     return rows

@@ -10,7 +10,7 @@ import html
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 
@@ -51,12 +51,10 @@ def test_saved_object_can_be_reopened_without_writing(
         else:
             inventory = client.get('/review', params={'document': sid, 'task': 'inventory'})
         assert inventory.status_code == 200
-        row = re.search(r'<li data-passage-id="' + re.escape(obj['object_id']) + r'".*?</li>',
-                        inventory.text, re.S)
-        assert row, 'The reviewed object must still appear in the full inventory'
-        link = re.search(r'<a class="review-row-title" href="([^"]+)"', row[0])
-        assert link
-        target = html.unescape(link[1])
+        # A definitively approved KO leaves the Review inventory for Publish (#1301);
+        # its own object view stays reachable without writing.
+        assert f'data-passage-id="{obj["object_id"]}"' not in inventory.text
+        target = '/review?' + urlencode({'document': sid, 'object': obj['object_id'], 'task': 'inventory'})
     parsed = urlsplit(target)
     assert parsed.path == '/review', 'Open the knowledge object, not only its source passage'
     assert parse_qs(parsed.query)['object'] == [obj['object_id']]

@@ -221,6 +221,56 @@ def test_view_model_preserves_codes_order_categories_and_recovery() -> None:
     assert view["technical_blockers"][1]["recovery_href"] is None
 
 
+@pytest.mark.parametrize("source_action,path", [
+    # Source work opens the document evidence on Documenten (Slice 1); the retired
+    # repair task is never linked from Publiceren.
+    ("source_disposition", "/tree?document=snap-test"),
+    ("technical_repair", "/tree?document=snap-test"),
+    ("none", "/tree?document=snap-test"),
+])
+def test_open_source_action_keeps_the_existing_recovery_destination(source_action, path):
+    code = "source_passage_review_incomplete"
+    raw = {"curation_blockers": [code], "blockers": [code], "object_readiness": [
+        {"object_id": "waiting", "source_action": "none", "blockers": [code]},
+        {"object_id": "source", "source_action": source_action, "blockers": [code]},
+    ]}
+    view = publish_readiness_view(snapshot_id="snap-test", envelope_state="in_review", considered=raw)
+    assert view["curation_blockers"][0]["recovery_href"] == path
+    assert view["approved_objects"] == []
+
+
+def test_open_graph_review_keeps_the_graph_in_its_review_workplace():
+    code = "decision_graph_review_incomplete"
+    row = {"state": "Goedgekeurd", "invalid": [], "blockers": []}
+    raw = {"curation_blockers": [code], "blockers": [code], "object_readiness": [row]}
+    view = publish_readiness_view(snapshot_id="snap-test", envelope_state="in_review",
+                                  decision_tree=True, considered=raw)
+    assert view["approved_objects"] == []
+    assert view["curation_blockers"][0]["recovery_href"] == "/review/decision-graph?document=snap-test"
+
+
+def test_publisher_keeps_review_policy_recovery_but_not_assigned_review_work():
+    from src.publication.publish_readiness_ui_v1 import _render_publish_state
+
+    codes = ["archived_required_review_unfilled", "decision_graph_review_incomplete"]
+    raw = {"curation_blockers": codes, "blockers": codes, "object_readiness": []}
+    view = publish_readiness_view(snapshot_id="snap-test", envelope_state="in_review",
+                                  decision_tree=True, considered=raw)
+    html = _render_publish_state(view, can_review=False)
+    # The policy route sends a publisher to reviewer replacement, which only a publisher may do.
+    assert 'href="/review/policy?document=snap-test"' in html
+    assert "/review/decision-graph?" not in html
+    assert "Taak voor een toegewezen reviewer." in html
+
+
+def test_invalid_approval_does_not_enter_the_publication_workspace():
+    valid = {"state": "Goedgekeurd", "invalid": [], "blockers": []}
+    stale = {**valid, "invalid": ["approved_without_current_binding"]}
+    raw = {"object_readiness": [valid, stale]}
+    view = publish_readiness_view(snapshot_id="snap-test", envelope_state="in_review", considered=raw)
+    assert view["approved_objects"] == [valid]
+
+
 def test_publish_page_separates_curation_and_technical_blockers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, production_app, production_console) -> None:
     console, _accounts, receipt, _source = _console_with_document(tmp_path, production_console=production_console)
     curation_blockers = ["source_passage_review_incomplete", "review_repair_incomplete", "review_disposition_inconsistent"]
@@ -257,7 +307,6 @@ def test_publish_page_separates_curation_and_technical_blockers(tmp_path: Path, 
     assert "Er staat nog een inhoudelijke correctie open." in page.text
     assert "De reviewuitkomst en de vastgelegde passage-afhandeling zijn niet consistent." in page.text
     assert "task=repair" not in page.text
-    assert "Open Review" in page.text
     assert 'data-publish-form' not in page.text
     assert str(receipt["snapshot_id"]) in page.text
 

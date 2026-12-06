@@ -642,7 +642,7 @@ def test_ui_must_not_hide_stored_fragments_without_extract(tmp_path: Path, *, pr
     html = _client(console, production_app=production_app).get(
         f"/review?document={receipt['snapshot_id']}&task=inventory"
     ).text
-    assert "Alle passages en hun afhandeling" in html
+    assert "Passages en bronafhandeling" in html
     assert "Nog niet afgehandeld" in html
     card = _client(console, production_app=production_app).get(
         f"/review?document={receipt['snapshot_id']}&object={planted['object_id']}"

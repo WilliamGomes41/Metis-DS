@@ -30,7 +30,7 @@ def test_smetten_exception_survives_human_annotation_build_and_review(tmp_path, 
     exception = 'Sla de dagelijkse huidcontrole over als de patiënt de controle weigert.'
     console = production_console(root=tmp_path)
     researcher = console.create_account(username='annotator', password='fixture-only', roles=('researcher',))
-    reviewer = console.create_account(username='reviewer', password='fixture-only', roles=('reviewer',))
+    reviewer = console.create_account(username='reviewer', password='fixture-only', roles=('reviewer', 'publisher'))
     actor = researcher['account_id']
     sid = console.receive_source(actor_id=actor, filename=source.name, data=data,
         content_type='text/html', ingest_kind='new', title='Synthetische Smetten-proef',
@@ -78,6 +78,7 @@ def test_smetten_exception_survives_human_annotation_build_and_review(tmp_path, 
     execute_build(console, actor, sid)
 
     obj = candidate(console, sid)
+    oid = obj['object_id']
     assert obj['content']['clean_text'] == recommendation
     context = obj['metadata']['source_bound_context']['entries']
     entry, = [item for item in context if item['role'] == 'exception']
@@ -88,7 +89,12 @@ def test_smetten_exception_survives_human_annotation_build_and_review(tmp_path, 
         login = client.post('/login', data={'username': 'reviewer', 'password': 'fixture-only'},
                             follow_redirects=False)
         assert login.status_code == 303
-        review = client.get('/review', params={'document': sid, 'object': obj['object_id']})
+        review = client.get('/review', params={'document': sid, 'object': oid})
+        inventory = client.get('/review', params={'document': sid, 'task': 'inventory'})
+        assert f'data-passage-id="{oid}"' in inventory.text
+        publish = client.get('/publish', params={'document': sid})
+        assert publish.status_code == 200 and f'data-publish-object="{oid}"' not in publish.text
+        assert f'href="/review?document={sid}&amp;object={oid}"' in publish.text
     assert review.status_code == 200
     # The literal can also occur in the expandable source. Require it in the
     # existing object summary under the specific exception label.
@@ -103,3 +109,22 @@ def test_smetten_exception_survives_human_annotation_build_and_review(tmp_path, 
         assert f'<dt>{label}</dt><dd>{text}' in receipt
         assert receipt.count(text) == 1
     assert 'Niet expliciet vermeld' not in card + receipt
+
+    from tests.ko_review_fixture_support import affirmative_assessment
+    from tests.production_support import restart_production
+
+    console.review_object(actor_id=reviewer['account_id'], snapshot_id=sid, object_id=oid,
+                          decision='approve', confirmed_object_type='recommendation',
+                          assessment=affirmative_assessment(), evidence_not_applicable=True)
+    reopened = restart_production(console)
+    stored = candidate(reopened, sid)
+    with TestClient(application_for(reopened)) as client:
+        assert client.post('/login', data={'username': 'reviewer', 'password': 'fixture-only'},
+                           follow_redirects=False).status_code == 303
+        inventory = client.get('/review', params={'document': sid, 'task': 'inventory'})
+        assert inventory.status_code == 200 and f'data-passage-id="{oid}"' not in inventory.text
+        for _ in range(2):
+            publish = client.get('/publish', params={'document': sid})
+            assert publish.status_code == 200
+            assert f'data-publish-object="{oid}" data-object-version="{stored["object_version"]}"' in publish.text
+            assert publish.text.count(f'data-publish-object="{oid}"') == 1
