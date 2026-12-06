@@ -867,9 +867,6 @@ mark.broncontext-marked {
 .review-source-path { margin: 10px 0; overflow-wrap: anywhere; }
 .review-source-path > summary { cursor: pointer; color: var(--paars); }
 .normal-risk-batch fieldset { border: 0; padding: 0; min-width: 0; }
-.publication-bundle-selection { border: 0; padding: 0; margin: 0; min-width: 0; }
-.publication-bundle-selection ul { list-style: none; padding: 0; }
-
 .normal-risk-batch legend { font-weight: 700; color: var(--paars); overflow-wrap: anywhere; }
 .normal-risk-row { padding: 14px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .normal-risk-row a { display: inline-block; margin: 8px 16px 0 0; }
@@ -2572,3 +2569,7 @@ html[data-theme="dark"] mark.broncontext-marked { color: #1f2933; }
   [data-session-warning]:not([hidden]) { animation-name: metis-reveal-down; animation-duration: 200ms; }
   .publication-room .banner.ok { animation-name: metis-reveal-banner; animation-duration: 240ms; }
 }
+
+/* Publish: document bundle selection. */
+.publication-bundle-selection { border: 0; padding: 0; margin: 0; min-width: 0; }
+.publication-bundle-selection ul { list-style: none; padding: 0; }
