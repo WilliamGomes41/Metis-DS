@@ -298,10 +298,12 @@ def _object_release_confirmation(view: dict[str, Any]) -> str:
     if predecessor:
         current = (
             f'<h4>Actieve voorganger · KO-versie {_esc(predecessor["object_version"])}</h4>'
-            f'<p>Bronversie {_esc(predecessor["source_version"])}</p>'
+            f'<p>{_esc(_object_type_label(predecessor["object_type"]))} · '
+            f'Bronversie {_esc(predecessor["source_version"])}</p>'
             f'<p class="publication-passage-text">{_esc(predecessor["text"])}</p>'
             '<h4>Goedgekeurde opvolger</h4>'
-            f'<p>Bronversie {_esc(preview["source_version"])}</p>'
+            f'<p>{_esc(_object_type_label(preview["object_type"]))} · '
+            f'Bronversie {_esc(preview["source_version"])}</p>'
         )
     return (
         f'<section id="ko-publicatie" class="section"><h3>{heading}</h3>{current}'

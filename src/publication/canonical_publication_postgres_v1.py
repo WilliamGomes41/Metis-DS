@@ -362,6 +362,7 @@ class PostgresCanonicalPublicationStore:
             """
             SELECT r.release_id, r.object_id, r.object_version, i.content_hash, r.published_at,
                    c.canonical_json->'content'->>'clean_text' AS text,
+                   c.canonical_json->>'confirmed_object_type' AS object_type,
                    e.details->>'snapshot_id' AS snapshot_id,
                    e.details#>>'{object_release,object_lineage_id}' AS object_lineage_id
             FROM publication_registry r

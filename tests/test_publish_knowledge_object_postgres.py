@@ -561,12 +561,6 @@ def test_publisher_selects_predecessor_after_review_of_new_source_version(produc
     assert choice["object_id"] != prior["object_id"]
 
     store = console.canonical_publication_store
-    response = _post(client, choice)
-    assert response.status_code == 200 and "Kennisobject vervangen" in response.text, response.text
-    release = re.search(r'data-ko-release="([^"]+)"', response.text).group(1)
-    assert set(store.active_object_releases(sid, channel="production").values()) == {b_release}
-    assert set(store.active_object_releases(next_sid, channel="production").values()) == {release}
-
     scopes = [CHECK_SCOPE, "knowledge:read"]
     documents = [a["document_id"], successor["document_id"]]
     access = PostgresApiAccessStore(store.config)
@@ -581,6 +575,16 @@ def test_publisher_selects_predecessor_after_review_of_new_source_version(produc
     api = TestClient(create_product_app("real", paths=_paths(tmp_path), api_access_mode="postgres",
                       api_access_store=access, canonical_publication_store=store,
                       immutable_source_store=console.immutable_source_store))
+    peer_url = "/v1/knowledge/" + b["object_id"]
+    peer_before = api.get(peer_url, headers=headers)
+    assert peer_before.status_code == 200
+    response = _post(client, choice)
+    assert response.status_code == 200 and "Kennisobject vervangen" in response.text, response.text
+    release = re.search(r'data-ko-release="([^"]+)"', response.text).group(1)
+    assert set(store.active_object_releases(sid, channel="production").values()) == {b_release}
+    assert set(store.active_object_releases(next_sid, channel="production").values()) == {release}
+    peer_after = api.get(peer_url, headers=headers)
+    assert peer_after.status_code == 200 and peer_after.content == peer_before.content
     assert api.get("/v1/knowledge/" + a["object_id"], headers=headers).status_code == 404
     assert api.get("/v1/knowledge/" + successor["object_id"], headers=headers).status_code == 200
     references = [{"origin": "knowledge", "release_id": rid, "knowledge_object_id": item["object_id"],

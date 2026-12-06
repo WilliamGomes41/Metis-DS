@@ -231,10 +231,12 @@ def preview(console, *, actor_id: str, snapshot_id: str, object_id: str,
     except CanonicalPublicationStoreError as exc:
         raise ConsoleError(str(exc)) from exc
     if predecessor:
-        predecessor = {"text": predecessor["text"], **package["predecessor"],
+        predecessor = {"text": predecessor["text"], "object_type": predecessor["object_type"],
+                       **package["predecessor"],
                        "source_version": console._envelope(predecessor["snapshot_id"])["version"]}
     return {"selection": {**_selection(envelope, obj, package, channel=console.object_release_channel), "confirmation_id": str(uuid4())},
             "source": package["source"], "source_version": envelope["version"], "text": obj["content"]["clean_text"],
+            "object_type": obj["confirmed_object_type"],
             "release_context": package["context"], "dependencies": package["dependencies"],
             **({"predecessor": predecessor} if predecessor else {})}
 
