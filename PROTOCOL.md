@@ -205,13 +205,6 @@ Een snapshot mag uitsluitend worden gepubliceerd wanneer alle volgende voorwaard
 
 Een app-setting, locator-achtige string, UI-status, reviewflag in een envelope of opslagrecht op zichzelf creëert nooit G2 `PASS`.
 
-Binnen de afgeschermde Metis-proef mag een publisher één actuele, definitief
-goedgekeurde kennisobjectversie met volledig, versiegebonden bewijs vrijgeven.
-De G2-voorwaarden blijven gelden voor haar bronsnapshot. De werkrevisie blijft
-open voor onafhankelijk werk. De publicatieautoriteit staat per logisch document
-uitsluitend documentvrijgaven of kennisobjectvrijgaven tegelijk toe.
-Zie [het proefcontract](docs/change-contracts/1293-publiceren-per-kennisobject.md).
-
 ### 7.2 Succesvolle cutover
 
 Een succesvolle publicatie:
