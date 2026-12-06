@@ -829,10 +829,11 @@ room.addEventListener('submit', event => {
             'Content-Disposition': 'attachment; filename=processing-trace.json'})
 
     @app.get('/inzicht/document/publicatiebewijs')
-    def publication_evidence_get(request: Request, document: str = ''):
+    def publication_evidence_get(request: Request, document: str = '', release: str = ''):
         from src.publication.publication_evidence_v1 import collect_publication
         actor = require(request)
-        return JSONResponse(collect_publication(console, actor_id=actor['account_id'], snapshot_id=document),
+        return JSONResponse(collect_publication(console, actor_id=actor['account_id'], snapshot_id=document,
+                                               object_release_id=release),
             headers={'Cache-Control':'no-store',
                      'Content-Disposition':'attachment; filename=publication-evidence.json'})
 

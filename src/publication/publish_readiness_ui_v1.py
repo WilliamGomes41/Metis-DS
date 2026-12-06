@@ -203,18 +203,94 @@ def _object_readiness_list(view: dict[str, Any], *, can_review: bool) -> str:
             '<ul class="stack">' + "".join(rows) + '</ul></section>')
 
 
+_OBJECT_RELEASE_ERRORS = {
+    "object_release_selection_changed": "De versie of het vrijgavepakket is veranderd. Open de bevestiging opnieuw.",
+    "object_release_readiness_failed": "De actuele review is nog niet rond. Laat de toegewezen reviewer het kennisobject controleren.",
+    "object_release_source_integrity_failed": "Metis kon de originele bron niet verifiëren. Controleer de bronopslag in Inzicht.",
+    "object_release_source_package_missing": "De testbron mist herkomst of gebruiksrechten. Laat de beheerder de bronregistratie aanvullen.",
+    "object_release_reviewed_context_missing": "Er ontbreekt beoordeelde context of een vastgelegde keuze over onderbouwing. Ga terug naar Review.",
+    "object_release_dependency_unavailable": "Een gekoppelde kennisobjectversie is niet actief in het interne testkanaal.",
+    "object_release_package_incomplete": "Voor deze passage ontbreekt een zelfstandig vrijgavepakket.",
+    "canonical_active_release_scope_conflict": "Dit document heeft al een actieve publicatie in de andere publicatievorm.",
+    "canonical_object_release_already_exists": "Dit kennisobject is al vrijgegeven. Bekijk de actuele stand in Publiceren.",
+    "canonical_confirmation_conflict": "Deze bevestiging is al gebruikt voor een andere selectie.",
+}
+
+
+def _object_release_href(snapshot_id: str, object_id: str = "") -> str:
+    href = f"/publish?document={quote(snapshot_id, safe='')}"
+    return href + (f"&confirm_object={quote(object_id, safe='')}" if object_id else "")
+
+
+def _object_release_form(selection: dict[str, str], label: str) -> str:
+    fields = "".join(
+        f'<input type="hidden" name="{_esc(name)}" value="{_esc(value)}">'
+        for name, value in selection.items()
+    )
+    return (f'<form method="post" action="/publish/knowledge-object">{fields}'
+            f'<button type="submit" class="btn-primary">{_esc(label)}</button></form>')
+
+
+def _object_release_confirmation(view: dict[str, Any]) -> str:
+    preview = view.get("object_release_preview")
+    if preview is None:
+        return ""
+    if preview.get("error"):
+        message = _OBJECT_RELEASE_ERRORS.get(
+            preview["error"], "Controleer de actuele review, gekoppelde context en herkomstgegevens."
+        )
+        return ('<section id="ko-publicatie" class="section"><h3>Vrijgave niet beschikbaar</h3>'
+                f'<p role="status">{_esc(message)}</p></section>')
+    selection, source = preview["selection"], preview["source"]
+    context = preview["release_context"]
+    evidence = ("Onderbouwing is tijdens Review als niet van toepassing vastgelegd."
+                if context["supporting_evidence_not_applicable"]
+                else "De vrijgave bevat de beoordeelde context en onderbouwing.")
+    cancel = _object_release_href(selection["snapshot_id"])
+    excerpts = [*context["literal"], *context["source_bound"].get("entries", [])]
+    excerpts_html = "".join(f'<li>{_esc(entry["text"])}</li>' for entry in excerpts if entry.get("text"))
+    details = (
+        '<details class="section"><summary>Bron en context</summary>'
+        f'<p>Bronhash <span style="overflow-wrap:anywhere">{_esc(source["source_sha256"])}</span></p>'
+        + (f"<ul>{excerpts_html}</ul>" if excerpts_html else "")
+        + '</details>'
+    )
+    return (
+        '<section id="ko-publicatie" class="section"><h3>Vrijgave bevestigen</h3>'
+        f'<p class="publication-passage-text">{_esc(preview["text"])}</p>'
+        f'<p>KO-versie {_esc(selection["object_version"])} · Intern testkanaal</p>'
+        f'<p>Bronregistratie {_esc(source["persistent_id"])} · {_esc(source["author"])}'
+        f' · {_esc(source["license"])}</p><p>{evidence}</p>{details}'
+        + _object_release_form(selection, "Geef dit kennisobject vrij")
+        + f'<p><a href="{_esc(cancel)}">Annuleren</a></p></section>'
+    )
+
+
 def _approved_objects(view: dict[str, Any]) -> str:
     approved = view.get("approved_objects")
     if approved is None or view["overall_state"] not in {"ready", "blocked"}:
+        return ""
+    confirmation = view.get("object_release_preview") or {}
+    if len(approved) == 1 and confirmation.get("selection"):
         return ""
     rows = []
     for row in approved:
         text = row["text"] or "Kennisobject zonder afzonderlijke tekst"
         kind = _object_type_label(row["object_type"])
+        active = view.get("object_releases", {}).get((row["object_id"], row["object_version"]))
+        action = ""
+        if active:
+            proof = "/inzicht/document/publicatiebewijs?" + urlencode({"document": view["snapshot_id"], "release": active})
+            action = ('<p class="publication-passage-state" data-ko-release-active>'
+                      'Vrijgegeven · Intern testkanaal</p>'
+                      f'<p><a href="{_esc(proof)}">Publicatiebewijs (JSON)</a></p>')
+        elif view.get("object_release_enabled"):
+            href = _object_release_href(view["snapshot_id"], row["object_id"])
+            action = f'<p><a href="{_esc(href)}" aria-label="Controleer vrijgave van {_esc(text)}">Controleer vrijgave</a></p>'
         rows.append(f'<li data-publish-object="{_esc(row["object_id"])}" '
                     f'data-object-version="{_esc(row["object_version"])}">'
                     f'<p class="publication-passage-text">{_esc(text)}</p>'
-                    f'<p class="publication-passage-state">{_esc(kind)} · KO-versie {_esc(row["object_version"])}</p></li>')
+                    f'<p class="publication-passage-state">{_esc(kind)} · KO-versie {_esc(row["object_version"])}</p>{action}</li>')
     body = '<ul>' + "".join(rows) + '</ul>' if rows else '<p>Voor deze documentversie zijn er nog geen definitief goedgekeurde kennisobjecten.</p>'
     return '<section class="section" data-approved-objects><h3>Goedgekeurde kennisobjecten</h3>' + body + '</section>'
 
@@ -307,6 +383,9 @@ def _render_publish_state(view: dict[str, Any], *, can_review: bool = False) -> 
           </form>
         '''
 
+    if view.get("object_releases"):
+        return ('<p data-publication-state="object-released">'
+                'De vrijgegeven kennisobjecten zijn beschikbaar in het interne testkanaal.</p>')
     if view["publish_form_allowed"]:
         count = int(view["publishable_object_count"])
         noun = "kennisobject" if count == 1 else "kennisobjecten"
@@ -357,9 +436,13 @@ def _render_publish_state(view: dict[str, Any], *, can_review: bool = False) -> 
         for item in view["curation_blockers"] + view["technical_blockers"]
         + [row["reason"] for row in view.get("object_readiness") or []]
     )
+    blocked_message = (
+        "Publicatie van het hele document wacht op de onderstaande punten."
+        if view.get("object_release_enabled")
+        else "Publicatie is nog geblokkeerd. Rond onderstaande punten af."
+    )
     return (
-        '<div class="banner warn" data-publication-state="blocked">'
-        "Publicatie is nog geblokkeerd. Rond onderstaande punten af.</div>"
+        f'<div class="banner warn" data-publication-state="blocked">{blocked_message}</div>'
         + _object_readiness_list(view, can_review=can_review)
         + f'<div class="sections" data-publication-readiness>{"".join(sections)}</div>'
         + ('<p class="muted">Taak voor een toegewezen reviewer.</p>' if delegated else '')
@@ -418,15 +501,20 @@ def _apply_release_state(console: OperationsConsole, envelope: dict[str, Any], v
 
 
 def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str, *, can_review: bool = False) -> str:
+    proof = ""
+    if not view.get("object_releases"):
+        snapshot = quote(str(envelope["snapshot_id"]), safe="")
+        proof = f'<p id="bewijs"><a href="/inzicht/document/publicatiebewijs?document={snapshot}">Publicatiebewijs (JSON)</a></p>'
     return f'''
                 <article class="doc-card" data-publish-document="{_esc(envelope['snapshot_id'])}">
                   {_document_card_heading({**envelope, "status": display_status, "meaningful_status": display_status,
                                            # The state line below already names it and carries the action.
                                            "status_shown_below": view["overall_state"] == UNCHECKED_STATE})}
+                  {_object_release_confirmation(view)}
                   {_approved_objects(view)}
                   {_render_publish_state(view, can_review=can_review)}
                   {_render_four_eyes_advice(view)}
-                  <p id="bewijs"><a href="/inzicht/document/publicatiebewijs?document={quote(str(envelope['snapshot_id']), safe='')}">Publicatiebewijs (JSON)</a></p>
+                  {proof}
                 </article>
                 '''
 
@@ -524,11 +612,11 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
         raise RuntimeError("publish_get_route_already_registered")
 
     @app.get("/publish", response_class=HTMLResponse)
-    def publish_get(request: Request, document: str = "") -> str:
+    def publish_get(request: Request, document: str = "", confirm_object: str = "") -> str:
         with diagnostic_phase("publish_document" if document else "publish_overview"):
-            return publish_page(request, document)
+            return publish_page(request, document, confirm_object)
 
-    def publish_page(request: Request, document: str) -> str:
+    def publish_page(request: Request, document: str, confirm_object: str) -> str:
         account = _publisher_account(console, request)
         rows: list[str] = []
         other_rows: list[str] = []
@@ -568,6 +656,21 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
                 decision_tree=envelope["class"] == "beslisboom",
             )
             _apply_release_state(console, envelope, view)
+            if getattr(console, "object_release_sources", None):
+                from src.publication import object_release_v1
+                try:
+                    view["object_releases"] = console.canonical_publication_store.active_object_releases(document)
+                    view["object_release_enabled"] = view["overall_state"] in {"ready", "blocked"}
+                    approved_ids = {row["object_id"] for row in view["approved_objects"] or []}
+                    if confirm_object in approved_ids and view["object_release_enabled"]:
+                        if not any(key[0] == confirm_object for key in view["object_releases"]):
+                            view["object_release_preview"] = object_release_v1.preview(
+                                console, actor_id=account["account_id"], snapshot_id=document,
+                                object_id=confirm_object,
+                            )
+                except (ConsoleError, CanonicalPublicationStoreError) as exc:
+                    if confirm_object:
+                        view["object_release_preview"] = {"error": getattr(exc, "code", str(exc))}
             display_status = _RELEASE_DISPLAY.get(view["overall_state"]) or derive_lifecycle_status(
                 release_status="none", serving_status="inactive", readiness=considered,
             )["presentation_status"]
@@ -601,6 +704,59 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
             </section>
             '''
         )
+
+    def publish_object_post(
+        request: Request,
+        snapshot_id: str = Form(""),
+        working_revision_id: str = Form(""),
+        object_id: str = Form(""),
+        object_version: str = Form(""),
+        content_hash: str = Form(""),
+        package_hash: str = Form(""),
+        channel: str = Form(""),
+        confirmation_id: str = Form(""),
+    ) -> HTMLResponse:
+        from src.publication import object_release_v1
+
+        account = _publisher_account(console, request)
+        if request.headers.get("origin", "").rstrip("/") != str(request.base_url).rstrip("/"):
+            return HTMLResponse("Deze bevestiging moet vanuit Publiceren worden verstuurd.", status_code=403)
+        selection = {
+            "snapshot_id": snapshot_id, "working_revision_id": working_revision_id,
+            "object_id": object_id, "object_version": object_version, "content_hash": content_hash,
+            "package_hash": package_hash, "channel": channel, "confirmation_id": confirmation_id,
+        }
+        back = _object_release_href(snapshot_id)
+        try:
+            release_id = object_release_v1.publish(console, actor_id=account["account_id"], selection=selection)
+        except ConsoleError as exc:
+            if exc.code == "object_release_disabled":
+                return HTMLResponse("Deze publicatieactie is hier niet beschikbaar.", status_code=404)
+            if exc.code in {"canonical_postgres_read_failed", "canonical_postgres_write_failed"}:
+                title = "Uitkomst niet bevestigd"
+                detail = "Controleer Publiceren of verstuur dezelfde bevestiging opnieuw."
+                retry = _object_release_form(selection, "Verstuur dezelfde bevestiging")
+                status = 503
+            else:
+                title = "Kennisobject niet vrijgegeven"
+                detail = _OBJECT_RELEASE_ERRORS.get(
+                    exc.code, "Open Publiceren opnieuw en controleer de actuele versie en het vrijgavepakket."
+                )
+                retry = ""
+                status = 409
+            return HTMLResponse(_page(
+                f'{_nav(account, "publish")}<section class="room"><h1>{title}</h1>'
+                f'<p role="alert">{_esc(detail)}</p>{retry}<p><a href="{_esc(back)}">Naar Publiceren</a></p></section>'
+            ), status_code=status)
+        return HTMLResponse(_page(
+            f'{_nav(account, "publish")}<section class="room"><h1>Kennisobject vrijgegeven</h1>'
+            f'<p class="banner ok" data-ko-release="{_esc(release_id)}">Beschikbaar in het interne testkanaal.</p>'
+            f'<p><a href="{_esc(back)}">Naar Publiceren</a></p></section>'
+        ))
+
+    if getattr(console, "object_release_sources", None):
+        app.add_api_route("/publish/knowledge-object", publish_object_post,
+                          methods=["POST"], response_class=HTMLResponse)
 
     @app.post("/publish/withdraw", response_class=HTMLResponse)
     def withdraw_post(

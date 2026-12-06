@@ -106,6 +106,7 @@ class DurablePublicationConsole(DocumentStatusReadinessMixin, ReviewClosureConso
                     JOIN publication_releases rel ON rel.release_id=ev.entity_id
                     WHERE ev.entity_type='release'
                       AND ev.event_type='release_published'
+                      AND COALESCE(ev.details->>'release_scope','document')='document'
                       AND ev.details->>'snapshot_id'=%s
                     ORDER BY rel.published_at DESC
                     LIMIT 1
@@ -157,6 +158,7 @@ class DurablePublicationConsole(DocumentStatusReadinessMixin, ReviewClosureConso
                         JOIN publication_releases rel ON rel.release_id=ev.entity_id
                         WHERE ev.entity_type='release'
                           AND ev.event_type='release_published'
+                          AND COALESCE(ev.details->>'release_scope','document')='document'
                           AND rel.release_id<>%s
                           AND ev.details->>'logical_document_id'=%s
                           AND rel.published_at>%s

@@ -450,16 +450,33 @@ class ProductState:
         except Exception as exc:
             raise ProductCorpusError("canonical_publication_store_unavailable") from exc
 
+        selectors = {(row["publication"]["release_id"], row["snapshot_id"]) for row in authority_rows}
+        try:
+            proofs = store.publication_source_proofs(selectors) if selectors else {}
+        except Exception as exc:
+            raise ProductCorpusError("product_source_lineage_unavailable") from exc
         try:
             verify_active_publication_sources(
                 authority_rows,
                 canonical_store=store,
                 source_store=self.immutable_source_store,
+                release_proofs=proofs,
             )
         except ProductSourceAuthorityError as exc:
             raise ProductCorpusError(str(exc)) from exc
 
-        envelopes = [{"knowledge_object": dict(row["knowledge_object"]), "publication": dict(row["publication"])} for row in authority_rows]
+        envelopes = []
+        for row in authority_rows:
+            publication = dict(row["publication"])
+            proof = proofs[(publication["release_id"], row["snapshot_id"])]
+            if proof.get("release_scope") == "knowledge_object":
+                package = proof["object_release"]["package"]
+                publication["object_release"] = {
+                    "channel": proof["object_release"]["selection"]["channel"],
+                    "source": package["source"],
+                    "supporting_evidence_not_applicable": package["context"]["supporting_evidence_not_applicable"],
+                }
+            envelopes.append({"knowledge_object": row["knowledge_object"], "publication": publication})
         object_document_ids = {
             str(envelope["knowledge_object"].get("object_id") or ""):
                 str(envelope["knowledge_object"].get("document_id") or "")
@@ -725,6 +742,11 @@ class ProductState:
         if blocked:
             raise HTTPException(status_code=404, detail={"code": "knowledge_object_not_servable", "reason": blocked, "status": "abstain", "answerability": "insufficient_evidence", "abstain_sentence": sentence_for(blocked)})
         payload = {"api_version": API_VERSION, "synthetic_fixture": self.synthetic, "knowledge_object_id": object_id, "object_version": md.get("object_version"), "document_id": md.get("document_id"), "object_type": md.get("confirmed_object_type") or md.get("object_type"), "content": record.get("retrieval_text"), "structured_logic": record.get("structured_logic"), "source": {"title": md.get("source_title"), "url": md.get("source_url"), "page": md.get("source_page"), "version": md.get("source_version"), "publication_date": md.get("source_publication_date")}, **_applicability_context(md), "release": {"release_id": md.get("release_id"), "release_version": md.get("release_version"), "published_at": md.get("published_at")}, "content_hash": md.get("content_hash"), "projection_hash": record.get("projection_hash"), "chunk_readiness": md.get("chunk_readiness")}
+        object_release = md.get("object_release")
+        if object_release:
+            payload["source"].update(object_release["source"])
+            payload["release"]["channel"] = object_release["channel"]
+            payload["supporting_evidence_not_applicable"] = object_release["supporting_evidence_not_applicable"]
         semantics = self._confirmed_recommendation_semantics(record)
         if semantics is not None:
             payload["recommendation_semantics"] = semantics

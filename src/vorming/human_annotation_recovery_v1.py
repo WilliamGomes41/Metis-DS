@@ -339,7 +339,7 @@ def handoff(console, *, actor_id, snapshot_id, attempt_id, kind, target, recipie
                 return False
             if not _managed_action(con, actor_id, snapshot_id, attempt_id, kind, target):
                 return False
-            if console.workflow_document_store._release_history_locked(con, snapshot_id):
+            if console.workflow_document_store._release_history_locked(con, snapshot_id, include_objects=True):
                 return False
             role = 'researcher' if 'researcher' in new['roles'] else 'reviewer'
             if role == 'reviewer' and ('reviewer' not in new['roles'] or not new['named']):

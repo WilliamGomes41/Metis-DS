@@ -603,6 +603,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
         objects: list[dict[str, Any]] | None = None,
         bindings: list[dict[str, Any]] | None = None,
         fragments: list[dict[str, Any]] | None = None,
+        object_id: str | None = None,
     ) -> dict[str, Any]:
         considered = super().technical_publication_readiness(
             snapshot_id=snapshot_id,
@@ -610,6 +611,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             objects=objects,
             bindings=bindings,
             fragments=fragments,
+            object_id=object_id,
         )
         try:
             conflicts = self._disposition_conflicts(
@@ -621,6 +623,8 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             if "unexpected keyword argument" not in str(exc):
                 raise
             conflicts = self._disposition_conflicts(snapshot_id)
+        if object_id is not None:
+            conflicts = [conflict for conflict in conflicts if conflict == object_id]
         considered["disposition_consistent"] = not conflicts
         if conflicts:
             blockers = list(considered.get("blockers") or [])

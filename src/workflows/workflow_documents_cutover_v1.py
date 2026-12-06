@@ -880,6 +880,39 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         except Exception as exc:
             raise WorkflowDocumentStoreError("workflow_document_bundle_write_failed") from exc
 
+    @staticmethod
+    def _release_history_locked(con: Any, snapshot_id: str, *, include_objects: bool = False) -> Mapping[str, Any] | None:
+        """Read immutable publication history from canonical PostgreSQL authority.
+
+        Local/test workflow databases may exist without canonical tables. In that
+        topology there is no durable publication authority to seal against.
+        """
+        tables = con.execute(
+            "SELECT to_regclass('publication_releases') AS releases, "
+            "to_regclass('audit_events') AS events"
+        ).fetchone()
+        if not tables or tables["releases"] is None or tables["events"] is None:
+            return None
+        return con.execute(
+            """
+            SELECT rel.release_id,
+                   rel.release_version,
+                   rel.release_owner,
+                   rel.status,
+                   rel.published_at
+            FROM audit_events ev
+            JOIN publication_releases rel ON rel.release_id=ev.entity_id
+            WHERE ev.entity_type='release'
+              AND ev.event_type='release_published'
+              AND (%s OR COALESCE(ev.details->>'release_scope','document')='document')
+              AND ev.details->>'snapshot_id'=%s
+              AND rel.status IN ('published','withdrawn')
+            ORDER BY rel.published_at DESC NULLS LAST
+            LIMIT 1
+            """,
+            (include_objects, snapshot_id),
+        ).fetchone()
+
     def delete_document(self, snapshot_id: str) -> None:
         """Delete one mutable workflow document while preserving review-ledger history."""
         try:
@@ -891,6 +924,8 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                     ).fetchone()
                     if row is None:
                         raise WorkflowDocumentStoreError("workflow_document_delete_missing")
+                    if self._release_history_locked(con, snapshot_id, include_objects=True) is not None:
+                        raise WorkflowDocumentStoreError("published_projection_must_not_be_deleted")
                     successor = con.execute(
                         "SELECT snapshot_id FROM workflow.documents WHERE replaces_snapshot_id=%s LIMIT 1",
                         (snapshot_id,),
@@ -1170,6 +1205,8 @@ class _PostgresWorkflowDocumentsMixin:
         try:
             self.workflow_document_store.delete_document(snapshot_id)
         except WorkflowDocumentStoreError as exc:
+            if str(exc) == "published_projection_must_not_be_deleted":
+                raise ConsoleError(str(exc)) from exc
             raise ConsoleError("workflow_document_delete_failed", str(exc)) from exc
         self._envelopes.pop(snapshot_id, None)
         self._objects_expected_revs().pop(snapshot_id, None)

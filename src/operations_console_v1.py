@@ -4622,6 +4622,7 @@ class OperationsConsole:
         objects: list[dict[str, Any]] | None = None,
         bindings: list[dict[str, Any]] | None = None,
         fragments: list[dict[str, Any]] | None = None,
+        object_id: str | None = None,
     ) -> dict[str, Any]:
         """Read the existing technical gates without action authorization."""
         context_supplied = objects is not None
@@ -4669,6 +4670,7 @@ class OperationsConsole:
             row
             for row in all_bindings
             if row.get("valid") and row.get("decision") == "approve"
+            and (object_id is None or row.get("object_id") == object_id)
         ]
         from src.review.knowledge_path_v1 import is_structural_projection
         review_path = review_path_for_klasse(envelope["class"])
@@ -4749,7 +4751,9 @@ class OperationsConsole:
                 counted = set() if duty_fragments is None and review_path != "boom" else {
                     str(obj.get("object_id") or "") for obj in publishable} | {
                     duty["object_id"] for duty in review_duties(
-                        objects, review_path=review_path, bindings=all_bindings, fragments=duty_fragments)}
+                        objects, review_path=review_path, bindings=all_bindings, fragments=duty_fragments)
+                    if object_id is None or duty["object_id"] == object_id
+                }
                 independence = bool(counted) and all(
                     configured_approval(effective, {str(row.get("reviewer_id") or "") for row in
                                                     eligible_tuple_reviewers(all_bindings, object_id=object_id,
@@ -4766,7 +4770,8 @@ class OperationsConsole:
         except (ValueError, OSError):
             blockers.append("decision_graph_source_evidence_mismatch")
         from src.review.source_context_review_v1 import context_issues
-        if context_issues(objects):
+        context_blockers = context_issues(objects)
+        if context_blockers if object_id is None else object_id in context_blockers:
             blockers.append("source_context_review_incomplete")
         if not independence:
             blockers.append("second_named_reviewer_required")
