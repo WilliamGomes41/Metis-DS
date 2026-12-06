@@ -17,7 +17,6 @@ from src.vorming.source_bound_fields_v2 import (
 
 VERSION = "source-bound-fields-v3"
 MODE = "semantic-source-bound-v3"
-ADMISSION_VERSION = "recommendation-core-admission-v3"
 FIELDS = tuple(f for f in V2_FIELDS if f != "actor_of_scope") + (
     "actor_span", "target_group_span", "scope_span",
 )

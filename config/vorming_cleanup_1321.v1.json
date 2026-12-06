@@ -13,8 +13,7 @@
       "anchor": {
         "symbol": "DUTCH_STATUS_LABELS"
       },
-      "status": "open",
-      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken.",
+      "status": "removed",
       "unique_name": true
     },
     {
@@ -28,8 +27,7 @@
       "anchor": {
         "symbol": "coverage_panel_rows"
       },
-      "status": "open",
-      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken.",
+      "status": "removed",
       "unique_name": true
     },
     {
@@ -43,8 +41,7 @@
       "anchor": {
         "text": "if not with_graph:\nreturn fields"
       },
-      "status": "open",
-      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken."
+      "status": "removed"
     },
     {
       "id": "1321-004",
@@ -57,8 +54,7 @@
       "anchor": {
         "text": "if attempt[\"state\"] == \"running\":\ndispatcher.notify(sid, attempt)\nreturn RedirectResponse('/source-selection?' + urlencode({'document': sid}), status_code=303)"
       },
-      "status": "open",
-      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken."
+      "status": "removed"
     },
     {
       "id": "1321-005",
@@ -71,8 +67,7 @@
       "anchor": {
         "text": "'annotation_prose_required':'Open de beslisboom in Vorming.',"
       },
-      "status": "open",
-      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken."
+      "status": "removed"
     },
     {
       "id": "1321-006",
@@ -85,8 +80,7 @@
       "anchor": {
         "text": ".#annotation-source-work{margin:0 0 1rem;border-block-end:1px solid var(--line);padding:.5rem 0}"
       },
-      "status": "open",
-      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken."
+      "status": "removed"
     },
     {
       "id": "1321-007",
@@ -99,8 +93,7 @@
       "anchor": {
         "symbol": "STOP_REASONS"
       },
-      "status": "open",
-      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken.",
+      "status": "removed",
       "unique_name": true
     },
     {
@@ -114,8 +107,7 @@
       "anchor": {
         "symbol": "ADMISSION_VERSION"
       },
-      "status": "open",
-      "reason": "Bevestig op de opruimcommit dat aanroepers en het oorspronkelijke gebruik ontbreken.",
+      "status": "removed",
       "unique_name": true
     },
     {

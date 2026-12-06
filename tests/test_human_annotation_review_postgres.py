@@ -597,7 +597,7 @@ def test_structural_dependency_does_not_revoke_an_unchanged_claim_review(product
 
 
 @pytest.mark.parametrize('klasse,target', [('beslisboom','/annotations'), *[(klasse, '/annotations') for klasse in ('richtlijn', 'handreiking', 'artikel', 'transcript', 'podcast')]])
-def test_upload_entry_follows_source_class(production_console, tmp_path, klasse, target):
+def test_upload_entry_follows_source_class(production_console, tmp_path, monkeypatch, klasse, target):
     import fitz
     from starlette.testclient import TestClient
     from tests.production_support import application_for
@@ -627,10 +627,14 @@ def test_upload_entry_follows_source_class(production_console, tmp_path, klasse,
         sid = parse_qs(urlsplit(response.headers['location']).query)['document'][0]
         command = {'document':sid, 'expected_revision':console.objects_revision(sid), 'command_id':'direct-start'}
         if klasse == 'beslisboom':
+            from unittest.mock import Mock
+            reservation = Mock(wraps=console.reserve_source_selection)
+            monkeypatch.setattr(console, 'reserve_source_selection', reservation)
             for _ in range(2):
                 redirected = client.post('/source-selection/start', data=command, follow_redirects=False)
                 assert redirected.status_code == 303
                 assert redirected.headers['location'] == f'/annotations?document={sid}'
+            reservation.assert_not_called()
             assert not console._processing_history_envelope(sid).get('processing_attempts')
         else:
             before = console.workflow_document_store.get_envelope(sid)

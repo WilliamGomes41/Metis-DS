@@ -867,15 +867,6 @@ room.addEventListener('submit', event => {
         return HTMLResponse(page(nav(actor, 'settings') + '<section class="room" id="blockage-report" style="overflow-wrap:anywhere">' + insight_tabs('documenten') +
             '<p><a href="/tree?' + esc(urlencode(query)) + '#bewijs">← Bewijs en downloads</a></p>' + _blockage_html(report, esc) + selector + links + '</section>'), headers={'Cache-Control':'no-store'})
 
-    def reserve_tree(actor, sid, command, revision):
-        from src.vorming.source_selection_v1 import authorize_account
-        envelope = console._envelope(sid)
-        authorize_account(actor, envelope)
-        # Changing to or from a tree requires a separate successor snapshot.
-        require_decision_tree(envelope)
-        return console.reserve_source_selection(actor_id=actor['account_id'], snapshot_id=sid,
-                                                command_id=command, expected_revision=revision)
-
     @app.post('/source-selection/annotation-successor')
     async def annotation_successor(request: Request):
         actor = await asyncio.to_thread(require, request)
@@ -890,24 +881,26 @@ room.addEventListener('submit', event => {
             reason='Menselijke annotatie na afsluiting van de AI-poging.', receive_only=True)
         return RedirectResponse('/annotations?' + urlencode({'document': receipt['snapshot_id']}), status_code=303)
 
+    def check_tree_start(actor, sid):
+        from src.vorming.source_selection_v1 import authorize, authorize_account, require_model_selection_allowed
+        envelope = console._envelope(sid)
+        authorize_account(actor, envelope)
+        require_decision_tree(envelope)
+        with console._reprocessing_transaction(sid):
+            envelope = console._processing_command_envelope(sid)
+            authorize(console, actor['account_id'], envelope)
+            require_model_selection_allowed(console, sid, envelope)
+
     @app.post('/source-selection/start')
     async def selection_start(request: Request):
         actor = await asyncio.to_thread(require, request)
         form = await request.form()
         sid = str(form.get('document') or '')
         try:
-            attempt, fresh = await asyncio.to_thread(reserve_tree, actor, sid,
-                str(form.get('command_id') or ''), str(form.get('expected_revision') or ''))
+            await asyncio.to_thread(check_tree_start, actor, sid)
         except ConsoleError as exc:
-            if exc.code == 'decision_tree_annotation_required':
-                return RedirectResponse('/annotations?' + urlencode({'document': sid}), status_code=303)
-            if exc.code != 'processing_attempt_in_progress':
+            if exc.code != 'decision_tree_annotation_required':
                 raise
-            return RedirectResponse('/source-selection?' + urlencode({'document': sid}), status_code=303)
-        # A wake is only a hint. The kernel recovers durable pending attempts
-        # at startup and on its bounded poll, even if this request disappears.
-        if attempt["state"] == "running":
-            dispatcher.notify(sid, attempt)
-        return RedirectResponse('/source-selection?' + urlencode({'document': sid}), status_code=303)
+        return RedirectResponse('/annotations?' + urlencode({'document': sid}), status_code=303)
 
     return dispatcher

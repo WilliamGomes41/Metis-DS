@@ -178,9 +178,6 @@ def assert_active(envelope: dict, attempt_id: str, clock: datetime) -> dict:
     return attempt
 
 
-STOP_REASONS = frozenset({"done", "budget_exhausted", "error"})
-
-
 def _formation_budget_exhausted(provider: dict) -> bool:
     """Current formation is incomplete AND stopped on the bounded task budget."""
     if provider.get("formation_incomplete") is not True:

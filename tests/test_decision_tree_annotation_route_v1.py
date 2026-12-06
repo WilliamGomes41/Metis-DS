@@ -200,6 +200,9 @@ def test_open_tree_attempt_closes_once_and_successor_can_annotate(production_con
     from tests.test_formation_repair_workplace import form_data
     with TestClient(application_for(console)) as client:
         client.post('/login', data={'username':'researcher.anne', 'password':'anne-secret'})
+        refused = client.post('/source-selection/start', data={'document': sid}, follow_redirects=False)
+        assert refused.status_code == 400
+        assert console._processing_history_envelope(sid)['processing_attempts'] == [attempt]
         page = client.get('/source-selection', params={'document':sid})
         assert 'De AI-poging is afgesloten' in page.text
         action = '/source-selection/annotation-successor'
@@ -209,7 +212,10 @@ def test_open_tree_attempt_closes_once_and_successor_can_annotate(production_con
         assert urlsplit(response.headers['location']).path == '/annotations'
         child = parse_qs(urlsplit(response.headers['location']).query)['document'][0]
         assert client.get(response.headers['location']).status_code == 200
-    assert child != sid and console._envelope(child)['replaces_snapshot_id'] == sid
-    assert console._envelope(child)['sha256'] == console._envelope(sid)['sha256']
-    assert annotation.prepare(console, actor_id=actor, snapshot_id=child,
-                              expected_revision=console.objects_revision(child))['blocks']
+        assert child != sid and console._envelope(child)['replaces_snapshot_id'] == sid
+        assert console._envelope(child)['sha256'] == console._envelope(sid)['sha256']
+        assert annotation.prepare(console, actor_id=actor, snapshot_id=child,
+                                  expected_revision=console.objects_revision(child))['blocks']
+        refused = client.post('/source-selection/start', data={'document': child}, follow_redirects=False)
+        assert refused.status_code == 400
+        assert not console._processing_history_envelope(child).get('processing_attempts')
