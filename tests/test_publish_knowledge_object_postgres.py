@@ -49,8 +49,11 @@ def _post(client, selection):
     return client.post("/publish/knowledge-object", data=selection)
 
 
-def _selection(publisher, sid, oid, *, label="Intern testkanaal"):
-    result = publisher.get("/publish", params={"document": sid, "confirm_object": oid})
+def _selection(publisher, sid, oid, *, label="Intern testkanaal", expected_release_id=""):
+    params = {"document": sid, "confirm_object": oid}
+    if expected_release_id:
+        params["expected_release_id"] = expected_release_id
+    result = publisher.get("/publish", params=params)
     assert result.status_code == 200, result.text
     class ConfirmationForm(HTMLParser):
         active = False
@@ -68,7 +71,12 @@ def _selection(publisher, sid, oid, *, label="Intern testkanaal"):
 
     selection = {}
     ConfirmationForm().feed(result.text)
-    assert set(selection) == set(pilot.SELECTION_FIELDS), result.text
+    fields = set(pilot.SELECTION_FIELDS)
+    if expected_release_id:
+        fields.add("expected_release_id")
+        assert "Vervanging bevestigen" in result.text
+        assert "Actieve voorganger" in result.text and "Goedgekeurde opvolger" in result.text
+    assert set(selection) == fields, result.text
     assert label in result.text
     return selection
 
@@ -440,3 +448,199 @@ def test_object_withdrawal_refuses_an_exact_registered_dependency(case, monkeypa
     })
     assert response.status_code == 409 and b_release in response.text
     assert set(store.active_object_releases(sid).values()) == {a_release, b_release}
+
+
+@pytest.mark.parametrize("azure", [False, True])
+def test_successor_replaces_only_expected_version(production_console, tmp_path, monkeypatch, azure):
+    console, sid, a, b, actor_id, reviewer, settings, _ = _build_case(production_console, tmp_path, azure=azure)
+    origin = AZURE_ORIGIN if azure else ORIGIN
+    label = "Productie" if azure else "Intern testkanaal"
+    client = _session(console, "publisher", "test-publisher-pass", origin=origin)
+    prior = _selection(client, sid, a["object_id"], label=label)
+    a_release = pilot.publish(console, actor_id=actor_id, selection=prior)
+    approve(console, sid, b["object_id"], reviewer)
+    peer = _selection(client, sid, b["object_id"], label=label)
+    b_release = pilot.publish(console, actor_id=actor_id, selection=peer)
+    _approve_successor_version(console, sid, a["object_id"], reviewer)
+    overview = client.get("/publish", params={"document": sid})
+    assert "Controleer vervanging" in overview.text
+    choice = _selection(client, sid, a["object_id"], label=label, expected_release_id=a_release)
+    assert choice["object_version"] != prior["object_version"]
+    store = console.canonical_publication_store
+    original_audit = store._audit
+    old_active = store.active_object_releases(sid, channel=choice["channel"])
+
+    def fail_replacement_audit(connection, **event):
+        if event["event_type"] == "release_published":
+            raise RuntimeError("interrupted replacement")
+        return original_audit(connection, **event)
+
+    with monkeypatch.context() as failed:
+        failed.setattr(store, "_audit", fail_replacement_audit)
+        assert _post(client, choice).status_code == 503
+        assert store.active_object_releases(sid, channel=choice["channel"]) == old_active
+
+    assert _post(client, {**choice, "expected_release_id": b_release}).status_code == 409
+    assert client.post("/publish/knowledge-object", data=choice,
+                       headers={"Origin": "https://other.invalid"}).status_code == 403
+    response = _post(client, choice)
+    assert response.status_code == 200 and "Kennisobject vervangen" in response.text, response.text
+    successor = re.search(r'data-ko-release="([^"]+)"', response.text).group(1)
+    resumed = production_application(
+        console.root, console.workflow_document_store.config, environment=settings, azure=azure,
+        processing_binder=console._metis_test_processing_binder, immutable_source_store=console.immutable_source_store,
+    ).state.operations_kernel
+    replay = _session(resumed, "publisher", "test-publisher-pass", origin=origin)
+    assert successor in _post(replay, choice).text
+    assert _post(replay, {**choice, "confirmation_id": str(uuid4())}).status_code == 409
+    assert _post(replay, {**choice, "object_version": prior["object_version"]}).status_code == 409
+
+    assert resumed.canonical_publication_store.active_object_releases(sid, channel=choice["channel"]) == {
+        (a["object_id"], choice["object_version"]): successor,
+        (b["object_id"], peer["object_version"]): b_release,
+    }
+    proof = replay.get("/inzicht/document/publicatiebewijs", params={"document": sid, "release": successor})
+    assert proof.status_code == 200
+    assert proof.json()["release"]["predecessor"] == {
+        "release_id": a_release, "snapshot_id": sid, **{key: prior[key] for key in ("object_id", "object_version", "content_hash")},
+    }
+    bindings = [(choice, successor), (prior, a_release), (peer, b_release)]
+    selectors = [(release, item["object_id"], item["object_version"], item["content_hash"])
+                 for item, release in bindings]
+    observation = resumed.canonical_publication_store.publication_reference_observation(selectors)
+    assert [observation.states[key] for key in selectors] == ["active", "superseded", "active"]
+
+
+def _approve_successor_version(console, sid, oid, reviewer):
+    from tests.ko_review_fixture_support import affirmative_assessment
+
+    console.confirm_object_type(
+        actor_id=reviewer, snapshot_id=sid, object_id=oid, confirmed_object_type="definition",
+        expected_revision=console.objects_revision(sid),
+    )
+    console.review_object(
+        actor_id=reviewer, snapshot_id=sid, object_id=oid, decision="approve",
+        confirmed_object_type="definition", assessment=affirmative_assessment(),
+        evidence_not_applicable=False, expected_revision=console.objects_revision(sid),
+    )
+
+
+def test_publisher_selects_predecessor_after_review_of_new_source_version(production_console, tmp_path):
+    from src.vorming import human_annotation_v1 as annotation
+
+    console, sid, a, b, actor_id, reviewer, _, _ = _build_case(production_console, tmp_path, azure=True)
+    client = _session(console, "publisher", "test-publisher-pass", origin=AZURE_ORIGIN)
+    prior = _selection(client, sid, a["object_id"], label="Productie")
+    a_release = pilot.publish(console, actor_id=actor_id, selection=prior)
+    approve(console, sid, b["object_id"], reviewer)
+    peer = _selection(client, sid, b["object_id"], label="Productie")
+    b_release = pilot.publish(console, actor_id=actor_id, selection=peer)
+    envelope = console._envelope(sid)
+    researcher = envelope["uploader_account_id"]
+    next_sid = console.receive_source(
+        actor_id=researcher, filename="updated.html", content_type="text/html",
+        data=b"<html><body><p>Onderzoek beschrijft dit verband.</p><p>De beoordeling betreft volwassenen.</p></body></html>",
+        ingest_kind="new_version", replaces_snapshot_id=sid, revision_reason="Nieuwe richtlijntekst",
+        title=envelope["title"], version="2.0", date="2026-12-06", live_url="",
+        class_=envelope["class"], family=envelope["family"], named_reviewers=[reviewer],
+    )["snapshot_id"]
+    annotation.prepare(console, actor_id=researcher, snapshot_id=next_sid,
+                       expected_revision=console.objects_revision(next_sid))
+    save_second_claim(console, researcher, next_sid)
+    execute_build(console, researcher, next_sid)
+    successor = next(obj for obj in console.snapshot_objects(next_sid)
+                     if obj.get("metadata", {}).get("human_annotation"))
+    approve(console, next_sid, successor["object_id"], reviewer)
+
+    new_envelope = console._envelope(next_sid)
+    console.object_release_sources[new_envelope["sha256"]] = SOURCE
+    params = {"document": next_sid, "confirm_object": successor["object_id"]}
+    page = client.get("/publish", params=params)
+    assert 'name="expected_release_id"' in page.text and a_release in page.text and b_release in page.text
+    choice = _selection(client, next_sid, successor["object_id"], label="Productie", expected_release_id=a_release)
+    assert choice["object_id"] != prior["object_id"]
+
+    store = console.canonical_publication_store
+    response = _post(client, choice)
+    assert response.status_code == 200 and "Kennisobject vervangen" in response.text, response.text
+    release = re.search(r'data-ko-release="([^"]+)"', response.text).group(1)
+    assert set(store.active_object_releases(sid, channel="production").values()) == {b_release}
+    assert set(store.active_object_releases(next_sid, channel="production").values()) == {release}
+
+    scopes = [CHECK_SCOPE, "knowledge:read"]
+    documents = [a["document_id"], successor["document_id"]]
+    access = PostgresApiAccessStore(store.config)
+    credential = access.provision_consumer(
+        actor_id=actor_id, tenant_name="Test", tenant_content_scope="RESOURCE_SET",
+        tenant_document_ids=documents, tenant_scopes=scopes, tenant_requests_per_minute=30,
+        tenant_max_top_k=5, application_name="Test", environment="TEST", application_content_scope="RESOURCE_SET",
+        application_document_ids=documents, application_scopes=scopes,
+        application_requests_per_minute=30, application_max_top_k=5,
+    )
+    headers = {"Authorization": f"Bearer {credential.credential}"}
+    api = TestClient(create_product_app("real", paths=_paths(tmp_path), api_access_mode="postgres",
+                      api_access_store=access, canonical_publication_store=store,
+                      immutable_source_store=console.immutable_source_store))
+    assert api.get("/v1/knowledge/" + a["object_id"], headers=headers).status_code == 404
+    assert api.get("/v1/knowledge/" + successor["object_id"], headers=headers).status_code == 200
+    references = [{"origin": "knowledge", "release_id": rid, "knowledge_object_id": item["object_id"],
+                   "object_version": item["object_version"], "content_hash": item["content_hash"]}
+                  for rid, item in [(a_release, prior), (release, choice), (b_release, peer)]]
+    checked = api.post("/v1/publication-references/check", headers=headers, json={"references": references})
+    assert checked.status_code == 200
+    assert [row["state"] for row in checked.json()["results"]] == ["superseded", "active", "active"]
+
+
+def test_replacement_and_withdrawal_compete_for_one_expected_release(case):
+    console, sid, a, _, actor_id, reviewer, settings, _ = case
+    client = _session(console, "publisher", "test-publisher-pass")
+    prior = _selection(client, sid, a["object_id"])
+    predecessor = pilot.publish(console, actor_id=actor_id, selection=prior)
+    _approve_successor_version(console, sid, a["object_id"], reviewer)
+    choice = _selection(client, sid, a["object_id"], expected_release_id=predecessor)
+    other = production_application(
+        console.root, console.workflow_document_store.config, environment=settings,
+        processing_binder=console._metis_test_processing_binder, immutable_source_store=console.immutable_source_store,
+    ).state.operations_kernel
+    console.create_account("publisher-two", "test-publisher-pass", roles=("publisher",))
+    other_client = _session(other, "publisher-two", "test-publisher-pass")
+    withdrawal = {"snapshot_id": sid, "object_id": a["object_id"], "object_version": prior["object_version"],
+                  "release_id": predecessor, "reason": "Verouderd bronadvies", "confirmed": "yes"}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replacing = pool.submit(_post, client, choice)
+        withdrawing = pool.submit(other_client.post, "/publish/knowledge-object/withdraw", data=withdrawal)
+        replacement, withdrawal_result = replacing.result(), withdrawing.result()
+    assert sorted([replacement.status_code, withdrawal_result.status_code]) == [200, 409]
+    active = console.canonical_publication_store.active_object_releases(sid, channel=choice["channel"])
+    if replacement.status_code == 200:
+        assert set(active) == {(a["object_id"], choice["object_version"])}
+        assert other_client.post("/publish/knowledge-object/withdraw", data=withdrawal).status_code == 409
+    else:
+        assert active == {}
+        assert _post(client, choice).status_code == 409
+
+
+def test_replacement_refuses_a_dependency_registered_after_confirmation(case, monkeypatch):
+    console, sid, a, b, actor_id, reviewer, _, _ = case
+    client = _session(console, "publisher", "test-publisher-pass")
+    prior = _selection(client, sid, a["object_id"])
+    predecessor = pilot.publish(console, actor_id=actor_id, selection=prior)
+    _approve_successor_version(console, sid, a["object_id"], reviewer)
+    choice = _selection(client, sid, a["object_id"], expected_release_id=predecessor)
+
+    approve(console, sid, b["object_id"], reviewer)
+    store = console.canonical_publication_store
+    dependencies = store.active_object_release_dependencies({(a["object_id"], prior["object_version"])})
+    with monkeypatch.context() as native_package:
+        # Seed the registered dependency of B on the exact historical A version.
+        native_package.setattr(pilot, "_dependency_package", lambda *args, **kwargs: list(dependencies.values()))
+        selection = _selection(client, sid, b["object_id"])
+        dependent = pilot.publish(console, actor_id=actor_id, selection=selection)
+
+    preview = client.get("/publish", params={
+        "document": sid, "confirm_object": a["object_id"], "expected_release_id": predecessor,
+    })
+    assert "Vervanging is geblokkeerd" in preview.text and dependent in preview.text
+    result = _post(client, choice)
+    assert result.status_code == 409 and dependent in result.text
+    assert set(store.active_object_releases(sid, channel=prior["channel"]).values()) == {predecessor, dependent}

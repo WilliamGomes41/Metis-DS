@@ -1,4 +1,4 @@
-"""First, explicitly confirmed release of an exact knowledge-object version."""
+"""Explicit release and replacement of exact knowledge-object versions."""
 from __future__ import annotations
 
 import json
@@ -19,6 +19,7 @@ from src.publication.publication_readiness_v1 import PublicationReadinessMixin, 
 from src.retrieval.retrieval_projection_v2 import build_projection
 from src.review.knowledge_object_state_v1 import is_definitively_approved
 from src.review.ko_transitions_v1 import recorded_not_applicable
+from src.review.revision_workflow import current_revisions, lineage_evidence
 from src.review.review_duty_v1 import review_duties, review_repair_duties
 from src.review.source_context_review_v1 import links_of
 from src.vorming.knowledge_materialisation_v1 import source_reconstruction_scope
@@ -97,7 +98,7 @@ def _dependency_package(store, obj: dict, *, channel: str) -> list[dict]:
 
 
 @source_reconstruction_scope(reuse_existing=True)
-def _prepare(console, snapshot_id: str, object_id: str) -> tuple[dict, dict, dict]:
+def _prepare(console, snapshot_id: str, object_id: str, *, expected_release_id: str = "") -> tuple[dict, dict, dict, dict | None]:
     inputs = PublicationReadinessMixin._publication_readiness_inputs(console, snapshot_id)
     envelope = inputs["envelope"]
     objects, bindings = inputs["objects"], inputs["bindings"]
@@ -153,7 +154,59 @@ def _prepare(console, snapshot_id: str, object_id: str) -> tuple[dict, dict, dic
         "dependencies": [dependency["binding"] for dependency in dependencies],
         "approvals": sorted(exact, key=stable_hash),
     }
-    return envelope, obj, package
+    predecessor = None
+    if expected_release_id:
+        predecessor = console.canonical_publication_store.object_replacement_predecessor(
+            logical_document_id=envelope["logical_document_id"], release_id=expected_release_id,
+            channel=console.object_release_channel,
+        )
+        if predecessor["snapshot_id"] == snapshot_id:
+            _require_reviewed_successor(console, snapshot_id, obj, predecessor)
+        elif predecessor["snapshot_id"] not in predecessor_snapshots(console, envelope):
+            raise ConsoleError("object_replacement_lineage_missing")
+        if any(dependency["release_id"] == expected_release_id for dependency in package["dependencies"]):
+            raise ConsoleError("object_replacement_depends_on_predecessor")
+        package["predecessor"] = {key: predecessor[key] for key in
+                                  ("release_id", "object_id", "object_version", "content_hash",
+                                   "snapshot_id", "object_lineage_id")}
+    return envelope, obj, package, predecessor
+
+
+def predecessor_snapshots(console, envelope) -> dict[str, str]:
+    """Follow the registered source-version chain, never text or object similarity."""
+    logical_id = envelope["logical_document_id"]
+    seen = {envelope["snapshot_id"]}
+    ancestors = {}
+    while parent := envelope.get("replaces_snapshot_id"):
+        if parent in seen:
+            break
+        seen.add(parent)
+        envelope = console._envelope(parent)
+        if envelope["logical_document_id"] != logical_id:
+            break
+        ancestors[parent] = envelope["version"]
+    return ancestors
+
+
+def _require_reviewed_successor(console, snapshot_id, obj, predecessor):
+    if predecessor["object_id"] != obj["object_id"]:
+        raise ConsoleError("object_replacement_lineage_missing")
+    history = [row for row in console.workflow_document_store.list_document_objects(snapshot_id)
+               if row["object_id"] == obj["object_id"]]
+    try:
+        current = current_revisions(history, snapshot_id=snapshot_id)
+    except ValueError as exc:
+        raise ConsoleError("object_replacement_lineage_missing") from exc
+    if current and compute_canonical_object_hash(current[0]) == compute_canonical_object_hash(obj):
+        for row in reversed(history):
+            edge = lineage_evidence(row)
+            if not edge:
+                break
+            if (edge["previous_object_version"], edge["previous_canonical_object_hash"]) == (
+                predecessor["object_version"], predecessor["content_hash"],
+            ):
+                return
+    raise ConsoleError("object_replacement_lineage_missing")
 
 
 def _selection(envelope: dict, obj: dict, package: dict, *, channel: str) -> dict[str, str]:
@@ -162,26 +215,37 @@ def _selection(envelope: dict, obj: dict, package: dict, *, channel: str) -> dic
         "object_id": obj["object_id"], "object_version": obj["object_version"],
         "content_hash": compute_canonical_object_hash(obj), "package_hash": stable_hash(package),
         "channel": channel,
+        **({"expected_release_id": package["predecessor"]["release_id"]} if "predecessor" in package else {}),
     }
 
 
-def preview(console, *, actor_id: str, snapshot_id: str, object_id: str) -> dict[str, Any]:
+def preview(console, *, actor_id: str, snapshot_id: str, object_id: str,
+            expected_release_id: str = "") -> dict[str, Any]:
     console._require_role(actor_id, "publisher", current=True)
     if not getattr(console, "object_release_sources", None):
         raise ConsoleError("object_release_disabled")
     try:
-        envelope, obj, package = _prepare(console, snapshot_id, object_id)
+        envelope, obj, package, predecessor = _prepare(
+            console, snapshot_id, object_id, expected_release_id=expected_release_id,
+        )
     except CanonicalPublicationStoreError as exc:
         raise ConsoleError(str(exc)) from exc
+    if predecessor:
+        predecessor = {"text": predecessor["text"], **package["predecessor"],
+                       "source_version": console._envelope(predecessor["snapshot_id"])["version"]}
     return {"selection": {**_selection(envelope, obj, package, channel=console.object_release_channel), "confirmation_id": str(uuid4())},
-            "source": package["source"], "text": obj["content"]["clean_text"],
-            "release_context": package["context"], "dependencies": package["dependencies"]}
+            "source": package["source"], "source_version": envelope["version"], "text": obj["content"]["clean_text"],
+            "release_context": package["context"], "dependencies": package["dependencies"],
+            **({"predecessor": predecessor} if predecessor else {})}
 
 
 def publish(console, *, actor_id: str, selection: dict[str, str]) -> str:
     if not getattr(console, "object_release_sources", None):
         raise ConsoleError("object_release_disabled")
-    if (set(selection) != set(SELECTION_FIELDS) or any(not value or len(value) > 160 for value in selection.values())
+    fields = {*SELECTION_FIELDS}
+    if "expected_release_id" in selection:
+        fields.add("expected_release_id")
+    if (set(selection) != fields or any(not value or len(value) > 160 for value in selection.values())
             or selection["channel"] != console.object_release_channel or not _HEX.fullmatch(selection["content_hash"])
             or not _HEX.fullmatch(selection["package_hash"])):
         raise ConsoleError("object_release_confirmation_invalid")
@@ -211,9 +275,13 @@ def publish(console, *, actor_id: str, selection: dict[str, str]) -> str:
             if document is None:
                 raise ConsoleError("object_release_selection_changed")
             console._reload_store_locked()
-            envelope, obj, package = _prepare(console, snapshot_id, selection["object_id"])
-            if _selection(envelope, obj, package, channel=console.object_release_channel) != {key: selection[key] for key in SELECTION_FIELDS
-                                                      if key != "confirmation_id"}:
+            envelope, obj, package, _ = _prepare(
+                console, snapshot_id, selection["object_id"],
+                expected_release_id=selection.get("expected_release_id", ""),
+            )
+            if _selection(envelope, obj, package, channel=console.object_release_channel) != {
+                key: value for key, value in selection.items() if key != "confirmation_id"
+            }:
                 raise ConsoleError("object_release_selection_changed")
             store.persist_published_release(
                 logical_document_id=envelope["logical_document_id"],
@@ -223,7 +291,9 @@ def publish(console, *, actor_id: str, selection: dict[str, str]) -> str:
                 published_at=datetime.now(timezone.utc).isoformat(timespec="microseconds"),
                 source_sha256=envelope["sha256"], source_locator=envelope["immutable_storage_locator"],
                 object_release={"selection": evidence_selection, "package": package,
-                                "object_lineage_id": obj["object_id"]},
+                                "object_lineage_id": (package.get("predecessor") or {}).get(
+                                    "object_lineage_id", obj["object_id"],
+                                )},
             )
             return release_id
     except CanonicalPublicationStoreError as exc:

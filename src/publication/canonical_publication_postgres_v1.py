@@ -254,26 +254,34 @@ class PostgresCanonicalPublicationStore:
         except Exception as exc:
             raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
 
-    def active_object_release_cards(self, snapshot_id: str, *, channel: str) -> list[dict[str, Any]]:
+    def _object_release_cards(self, *, channel: str, where: str, scope: str) -> list[dict[str, Any]]:
         try:
             with self._connect() as con:
-                rows = con.execute(
+                return con.execute(
                     """
                     SELECT r.object_id, r.object_version, r.release_id,
+                           e.details->>'snapshot_id' AS snapshot_id,
                            c.canonical_json->'content'->>'clean_text' AS text
                     FROM publication_registry r
                     JOIN canonical_object_versions c USING (object_id,object_version)
                     JOIN audit_events e ON e.entity_type='release' AND e.entity_id=r.release_id
                         AND e.event_type='release_published'
-                    WHERE r.state='active' AND e.details->>'snapshot_id'=%s
+                    WHERE r.state='active' AND """ + where + """
                         AND e.details->>'release_scope'='knowledge_object'
                         AND e.details->'object_release'->'selection'->>'channel'=%s
                     ORDER BY r.object_id
-                    """, (snapshot_id, channel),
+                    """, (scope, channel),
                 ).fetchall()
         except Exception as exc:
             raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
-        return rows
+
+    def active_object_release_cards(self, snapshot_id: str, *, channel: str) -> list[dict[str, Any]]:
+        return self._object_release_cards(channel=channel, where="e.details->>'snapshot_id'=%s", scope=snapshot_id)
+
+    def active_object_release_line(self, logical_document_id: str, *, channel: str) -> list[dict[str, Any]]:
+        return self._object_release_cards(
+            channel=channel, where="e.details->>'logical_document_id'=%s", scope=logical_document_id,
+        )
 
     def active_object_releases(self, snapshot_id: str, *, channel: str = INTERNAL_OBJECT_CHANNEL) -> dict[tuple[str, str], str]:
         rows = self.active_object_release_cards(snapshot_id, channel=channel)
@@ -348,6 +356,77 @@ class PostgresCanonicalPublicationStore:
         ).fetchone():
             raise CanonicalPublicationStoreError("canonical_active_release_scope_conflict")
 
+    @staticmethod
+    def _active_object_predecessor(con, *, logical_document_id, release_id, channel, lock=False):
+        return con.execute(
+            """
+            SELECT r.release_id, r.object_id, r.object_version, i.content_hash, r.published_at,
+                   c.canonical_json->'content'->>'clean_text' AS text,
+                   e.details->>'snapshot_id' AS snapshot_id,
+                   e.details#>>'{object_release,object_lineage_id}' AS object_lineage_id
+            FROM publication_registry r
+            JOIN publication_release_items i USING (release_id, object_id, object_version)
+            JOIN canonical_object_versions c USING (object_id, object_version)
+            JOIN audit_events e ON e.entity_type='release' AND e.entity_id=r.release_id
+                AND e.event_type='release_published'
+            WHERE r.state='active' AND r.release_id=%s
+                AND e.details->>'logical_document_id'=%s AND e.details->>'release_scope'='knowledge_object'
+                AND e.details->'object_release'->'selection'->>'channel'=%s
+                AND c.content_hash=i.content_hash
+            """ + (" FOR UPDATE OF r" if lock else ""),
+            (release_id, logical_document_id, channel),
+        ).fetchone()
+
+    @staticmethod
+    def _active_object_dependent(con, *, release_id, object_id, object_version):
+        return con.execute(
+            """
+            SELECT r.release_id FROM publication_registry r
+            JOIN audit_events e ON e.entity_type='release' AND e.entity_id=r.release_id
+                AND e.event_type='release_published'
+            WHERE r.state='active' AND r.release_id<>%s
+                AND (e.details->'object_release'->'package'->'dependencies') @> %s::jsonb
+            ORDER BY r.release_id LIMIT 1
+            """, (release_id, json.dumps([{"release_id": release_id, "object_id": object_id,
+                                           "object_version": object_version}])),
+        ).fetchone()
+
+    def object_replacement_predecessor(self, *, logical_document_id, release_id, channel):
+        try:
+            with self._connect() as con:
+                row = self._active_object_predecessor(
+                    con, logical_document_id=logical_document_id, release_id=release_id, channel=channel,
+                )
+                if row is None:
+                    raise CanonicalPublicationStoreError("canonical_expected_release_changed")
+                dependent = self._active_object_dependent(con, release_id=release_id, object_id=row["object_id"],
+                                                          object_version=row["object_version"])
+                if dependent:
+                    raise CanonicalPublicationStoreError("canonical_object_replacement_dependency:" + dependent["release_id"])
+                return row
+        except CanonicalPublicationStoreError:
+            raise
+        except Exception as exc:
+            raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
+
+    def _retire_object_predecessor(self, con, *, selection, predecessor, logical_document_id, published_at):
+        row = self._active_object_predecessor(
+            con, logical_document_id=logical_document_id,
+            release_id=selection["expected_release_id"], channel=selection["channel"], lock=True,
+        )
+        if (row is None or any(row[key] != value for key, value in predecessor.items())
+                or _timestamp(row["published_at"]) >= _timestamp(published_at)):
+            raise CanonicalPublicationStoreError("canonical_expected_release_changed")
+        dependent = self._active_object_dependent(
+            con, release_id=row["release_id"], object_id=row["object_id"], object_version=row["object_version"],
+        )
+        if dependent:
+            raise CanonicalPublicationStoreError("canonical_object_replacement_dependency:" + dependent["release_id"])
+        con.execute(
+            "DELETE FROM publication_registry WHERE (release_id,object_id,object_version)=(%s,%s,%s)",
+            (row["release_id"], row["object_id"], row["object_version"]),
+        )
+
     def persist_published_release(
         self,
         *,
@@ -381,15 +460,25 @@ class PostgresCanonicalPublicationStore:
         if len(incoming_items) != len(objects):
             raise CanonicalPublicationStoreError("canonical_release_duplicate_object_version")
 
+        predecessor = None
         if object_release is not None:
             selection = object_release["selection"]
             package = object_release["package"]
-            if (not logical_document_id or preserve_newer_registry or decision_graph_release
+            predecessor = package.get("predecessor")
+            if (bool(predecessor) != bool(selection.get("expected_release_id"))
+                    or predecessor and (predecessor["release_id"] != selection["expected_release_id"]
+                                        or (predecessor["object_id"], predecessor["object_version"])
+                                           == (selection["object_id"], selection["object_version"])
+                                        or any(item["release_id"] == predecessor["release_id"]
+                                               for item in package["dependencies"]))
+                    or not logical_document_id or preserve_newer_registry or decision_graph_release
                     or incoming_items != {(selection["object_id"], selection["object_version"],
                                           selection["content_hash"])}
                     or selection["channel"] not in OBJECT_RELEASE_CHANNELS
                     or selection["package_hash"] != stable_hash(package)
-                    or object_release["object_lineage_id"] != selection["object_id"]
+                    or object_release["object_lineage_id"] != (
+                        predecessor["object_lineage_id"] if predecessor else selection["object_id"]
+                    )
                     or release_id != "release-ko-" + selection["confirmation_id"].replace("-", "")
                     or package["source"].get("source_sha256") != source_sha256
                     or package["source"].get("source_locator") != source_locator
@@ -411,10 +500,16 @@ class PostgresCanonicalPublicationStore:
                         con, logical_document_id=logical_document_id, snapshot_id=snapshot_id,
                         scope="knowledge_object" if object_release is not None else "document",
                     )
-                    if object_release is not None and con.execute(
+                    if predecessor:
+                        self._retire_object_predecessor(
+                            con, selection=selection, predecessor=predecessor,
+                            logical_document_id=logical_document_id, published_at=published_at,
+                        )
+                    if (object_release is not None and (not predecessor or predecessor["object_id"] != selection["object_id"])
+                            and con.execute(
                         "SELECT 1 FROM publication_release_items WHERE object_id=%s LIMIT 1",
                         (selection["object_id"],),
-                    ).fetchone():
+                    ).fetchone()):
                         raise CanonicalPublicationStoreError("canonical_object_release_already_exists")
                     if object_release is not None:
                         dependencies = object_release["package"]["dependencies"]
@@ -597,10 +692,11 @@ class PostgresCanonicalPublicationStore:
                         if not existing_release:
                             action = (
                                 "supersede"
-                                if current and str(current["release_id"]) != release_id and advance
+                                if predecessor or current and str(current["release_id"]) != release_id and advance
                                 else "publish"
                             )
-                            replaces = str(current["object_version"]) if action == "supersede" else None
+                            prior = predecessor or current
+                            replaces = str(prior["object_version"]) if action == "supersede" else None
                             con.execute(
                                 "INSERT INTO publication_release_items(release_id,object_id,object_version,action,replaces_object_version,content_hash) VALUES(%s,%s,%s,%s,%s,%s)",
                                 (release_id, object_id, object_version, action, replaces, content_hash),
@@ -609,12 +705,16 @@ class PostgresCanonicalPublicationStore:
                                 self._audit(
                                     con,
                                     entity_type="object",
-                                    entity_id=object_id,
-                                    entity_version=str(current["object_version"]),
+                                    entity_id=prior.get("object_id", object_id),
+                                    entity_version=replaces,
                                     event_type="superseded",
                                     actor=release_owner,
                                     event_at=published_at,
-                                    details={"superseded_by_version": object_version, "release_id": release_id},
+                                    details={
+                                        "superseded_by_version": object_version, "release_id": release_id,
+                                        **({"previous_release_id": predecessor["release_id"],
+                                            "logical_document_id": logical_document_id} if predecessor else {}),
+                                    },
                                 )
 
                         if advance:
@@ -757,17 +857,9 @@ class PostgresCanonicalPublicationStore:
                     """, (object_id, object_version, release_id),
                 ).fetchone():
                     raise CanonicalPublicationStoreError("canonical_expected_release_changed")
-                dependent = con.execute(
-                    """
-                    SELECT r.release_id FROM publication_registry r
-                    JOIN audit_events e ON e.entity_type='release' AND e.entity_id=r.release_id
-                        AND e.event_type='release_published'
-                    WHERE r.state='active' AND r.release_id<>%s
-                        AND (e.details->'object_release'->'package'->'dependencies') @> %s::jsonb
-                    ORDER BY r.release_id LIMIT 1
-                    """, (release_id, json.dumps([{"release_id": release_id, "object_id": object_id,
-                                                   "object_version": object_version}])),
-                ).fetchone()
+                dependent = self._active_object_dependent(
+                    con, release_id=release_id, object_id=object_id, object_version=object_version,
+                )
                 if dependent:
                     raise CanonicalPublicationStoreError("canonical_object_withdrawal_dependency:" + dependent["release_id"])
                 if _timestamp(withdrawn_at) < _timestamp(release["published_at"]):
@@ -1039,6 +1131,8 @@ class PostgresCanonicalPublicationStore:
                         WHERE ev.entity_type='object' AND ev.entity_id=chosen.object_id
                           AND ev.entity_version=chosen.object_version AND ev.event_type='superseded'
                           AND target.published_at>history.published_at
+                          AND (history.release_scope='document'
+                               OR ev.details->>'previous_release_id'=history.release_id)
                           AND (COALESCE(ev.details->>'logical_document_id','')=''
                                OR ev.details->>'logical_document_id'=history.logical_document_id)
                         ORDER BY ev.event_at DESC,ev.event_id DESC LIMIT 1
@@ -1321,6 +1415,7 @@ class PostgresCanonicalPublicationStore:
             )
         if not objects:
             raise CanonicalPublicationStoreError("canonical_release_items_missing")
+        predecessor = ((details.get("object_release") or {}).get("package") or {}).get("predecessor")
         return {
             "release_id": str(release["release_id"]),
             "release_version": str(release["release_version"]),
@@ -1332,6 +1427,7 @@ class PostgresCanonicalPublicationStore:
             "logical_document_id": str(details.get("logical_document_id") or ""),
             "working_revision_id": str(details.get("working_revision_id") or ""),
             "objects": objects,
+            **({"predecessor": predecessor} if predecessor else {}),
             **({"withdrawal": {"withdrawn_at": _timestamp_text(withdrawal["event_at"]),
                               "reason": withdrawal["reason"]}} if withdrawal else {}),
             **({"decision_graph_release": details["decision_graph_release"]} if "decision_graph_release" in details else {}),
