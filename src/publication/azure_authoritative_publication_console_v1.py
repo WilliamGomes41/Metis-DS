@@ -48,21 +48,24 @@ class AzureAuthoritativePublicationConsole(DurablePublicationConsole):
         except CanonicalPublicationStoreError as exc:
             raise ConsoleError("durable_publication_projection_read_failed", str(exc)) from exc
 
-        verified: set[str] = set()
-        for row in rows:
-            snapshot_id = str(row.get("snapshot_id") or "").strip()
-            if not snapshot_id:
-                raise ConsoleError("azure_blob_source_lineage_missing")
-            if snapshot_id in verified:
-                continue
-            try:
-                release = store.release_for_snapshot(snapshot_id)
-            except CanonicalPublicationStoreError as exc:
-                raise ConsoleError("durable_publication_lookup_failed", str(exc)) from exc
-            if release is None:
-                raise ConsoleError("azure_blob_source_lineage_missing")
-            self._verify_release_source(release)
-            verified.add(snapshot_id)
+        selectors = {(row["publication"]["release_id"], row["snapshot_id"]) for row in rows}
+        if not selectors:
+            return 0
+        try:
+            proofs = store.publication_source_proofs(selectors)
+        except CanonicalPublicationStoreError as exc:
+            raise ConsoleError("durable_publication_lookup_failed", str(exc)) from exc
+
+        if set(proofs) != selectors:
+            raise ConsoleError("azure_blob_source_lineage_missing")
+
+        verified: set[tuple[str, str, str]] = set()
+        for key in sorted(selectors):
+            proof = proofs[key]
+            source = (key[1], proof["source_locator"], proof["source_sha256"])
+            if source not in verified:
+                self._verify_release_source(proof)
+                verified.add(source)
         return len(verified)
 
     def _verify_publication_sources(self) -> None:
