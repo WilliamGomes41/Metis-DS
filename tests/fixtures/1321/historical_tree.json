@@ -1,0 +1,275 @@
+{
+  "contract": "decision-unit-construction-v1",
+  "expected": [
+    {
+      "issues": [],
+      "role": "action",
+      "source": [
+        {
+          "locator_type": "page_bbox",
+          "locator_value": "page:1;bbox:80.000000,188.175003,212.054962,203.289001"
+        }
+      ],
+      "text": "Maak een vervolgafspraak."
+    },
+    {
+      "issues": [],
+      "role": "action",
+      "source": [
+        {
+          "locator_type": "page_bbox",
+          "locator_value": "page:1;bbox:80.000000,68.175003,182.717972,83.289001"
+        }
+      ],
+      "text": "Bespreek de situatie."
+    }
+  ],
+  "fragments": [
+    {
+      "_decision_layout": {
+        "container": null,
+        "styles": [
+          [
+            "Helvetica",
+            11.0
+          ]
+        ]
+      },
+      "_decision_lines": [
+        {
+          "bbox": [
+            80.0,
+            68.17500305175781,
+            182.7179718017578,
+            83.28900146484375
+          ],
+          "styles": [
+            [
+              "Helvetica",
+              11.0
+            ]
+          ],
+          "text": "Bespreek de situatie."
+        }
+      ],
+      "bbox": [
+        80.0,
+        68.17500305175781,
+        182.7179718017578,
+        83.28900146484375
+      ],
+      "boom_id": "console-valrisico-valrisico-boom-1-0-54891611-p001-f001",
+      "boom_kind": "node",
+      "clean_text": "Bespreek de situatie.",
+      "document_id": "console-valrisico-valrisico-boom-1-0-54891611",
+      "fragment_hash": "30fe138db28b2d8a0d7af72e2b0705fafdb3143ac1ad47ff07df5cf211854332",
+      "fragment_id": "console-valrisico-valrisico-boom-1-0-54891611-p001-f001",
+      "heading": null,
+      "parser_version": "pdf-fragments-v2.3.2",
+      "raw_text": "Bespreek de situatie.",
+      "section_path": [],
+      "sequence": 1,
+      "source_id": "src-54891611a349134a",
+      "source_locator": {
+        "locator_type": "page_bbox",
+        "locator_value": "page:1;bbox:80.000000,68.175003,182.717972,83.289001"
+      },
+      "source_page": 1
+    },
+    {
+      "_decision_layout": {
+        "container": null,
+        "styles": [
+          [
+            "Helvetica",
+            11.0
+          ]
+        ]
+      },
+      "_decision_lines": [
+        {
+          "bbox": [
+            80.0,
+            188.1750030517578,
+            212.05496215820312,
+            203.28900146484375
+          ],
+          "styles": [
+            [
+              "Helvetica",
+              11.0
+            ]
+          ],
+          "text": "Maak een vervolgafspraak."
+        }
+      ],
+      "bbox": [
+        80.0,
+        188.1750030517578,
+        212.05496215820312,
+        203.28900146484375
+      ],
+      "boom_id": "console-valrisico-valrisico-boom-1-0-54891611-p001-f002",
+      "boom_kind": "node",
+      "clean_text": "Maak een vervolgafspraak.",
+      "document_id": "console-valrisico-valrisico-boom-1-0-54891611",
+      "fragment_hash": "b50d2de035ba42a1b8836d88bd91ae52dfc45fa8a80571abd5b63ebf51559316",
+      "fragment_id": "console-valrisico-valrisico-boom-1-0-54891611-p001-f002",
+      "heading": null,
+      "parser_version": "pdf-fragments-v2.3.2",
+      "raw_text": "Maak een vervolgafspraak.",
+      "section_path": [],
+      "sequence": 2,
+      "source_id": "src-54891611a349134a",
+      "source_locator": {
+        "locator_type": "page_bbox",
+        "locator_value": "page:1;bbox:80.000000,188.175003,212.054962,203.289001"
+      },
+      "source_page": 1
+    }
+  ],
+  "objects": [
+    {
+      "content": {
+        "care_setting": [],
+        "clean_text": "Maak een vervolgafspraak.",
+        "context_text": null,
+        "raw_text": "Maak een vervolgafspraak.",
+        "target_group": [],
+        "topic": [
+          "valrisico",
+          "class:beslisboom",
+          "source-kind:pdf"
+        ]
+      },
+      "metadata": {
+        "decision_unit_construction": {
+          "contract": "decision-unit-construction-v1",
+          "grouping_evidence": [],
+          "literal_hash": "1125954037d06fea6df8d0f3e1aae2950249e4cf5b1b1c0cf175fc1aa26f5279",
+          "reason_codes": [],
+          "role": "action",
+          "separator": "\n",
+          "spans": [
+            {
+              "end": 25,
+              "fragment_id": "console-valrisico-valrisico-boom-1-0-54891611-p001-f002",
+              "fragment_text_hash": "1125954037d06fea6df8d0f3e1aae2950249e4cf5b1b1c0cf175fc1aa26f5279",
+              "locator": {
+                "locator_type": "page_bbox",
+                "locator_value": "page:1;bbox:80.000000,188.175003,212.054962,203.289001"
+              },
+              "source_fragment_hash": "b50d2de035ba42a1b8836d88bd91ae52dfc45fa8a80571abd5b63ebf51559316",
+              "start": 0,
+              "text_sha256": "1125954037d06fea6df8d0f3e1aae2950249e4cf5b1b1c0cf175fc1aa26f5279"
+            }
+          ]
+        }
+      },
+      "proposed_object_type": "outcome",
+      "provenance": {
+        "canonical_object_hash": "5ebcb49c90b4828ed876999e2ad5cd483939dc3cde6243417c6025571d497e8b",
+        "content_hash": "5ebcb49c90b4828ed876999e2ad5cd483939dc3cde6243417c6025571d497e8b",
+        "created_by": "system:semantic-generic-v1.1.0",
+        "previous_object_version": null,
+        "proposal_id": null,
+        "revision_patch_hash": null,
+        "revision_reason": null,
+        "semantic_spec_hash": "8741691124e7c96c82934c1f4d542b595aa0089cca8a0ea63200514dfdc75fae",
+        "semantic_spec_version": "console-ingest-1.0",
+        "source_extract_hash": "d373b7e0bd3f8b6362d867ce20588707760b197aa61171e716f67f6ea0606bb3",
+        "source_fragments": [
+          {
+            "bbox": [
+              80.0,
+              188.1750030517578,
+              212.05496215820312,
+              203.28900146484375
+            ],
+            "coordinate_status": "available",
+            "page": 1,
+            "raw_content_hash": "b50d2de035ba42a1b8836d88bd91ae52dfc45fa8a80571abd5b63ebf51559316",
+            "raw_object_id": "console-valrisico-valrisico-boom-1-0-54891611-p001-f002",
+            "source_locator": {
+              "locator_type": "page_bbox",
+              "locator_value": "page:1;bbox:80.000000,188.175003,212.054962,203.289001"
+            }
+          }
+        ],
+        "transform_version": "semantic-generic-v1.1.0",
+        "transformation_mode": "deterministic"
+      }
+    },
+    {
+      "content": {
+        "care_setting": [],
+        "clean_text": "Bespreek de situatie.",
+        "context_text": null,
+        "raw_text": "Bespreek de situatie.",
+        "target_group": [],
+        "topic": [
+          "valrisico",
+          "class:beslisboom",
+          "source-kind:pdf"
+        ]
+      },
+      "metadata": {
+        "decision_unit_construction": {
+          "contract": "decision-unit-construction-v1",
+          "grouping_evidence": [],
+          "literal_hash": "59cb8a8dcd944bb8f6de8d8353dcd8ec29b3ebcd97fa027ce0f3de237f50f817",
+          "reason_codes": [],
+          "role": "action",
+          "separator": "\n",
+          "spans": [
+            {
+              "end": 21,
+              "fragment_id": "console-valrisico-valrisico-boom-1-0-54891611-p001-f001",
+              "fragment_text_hash": "59cb8a8dcd944bb8f6de8d8353dcd8ec29b3ebcd97fa027ce0f3de237f50f817",
+              "locator": {
+                "locator_type": "page_bbox",
+                "locator_value": "page:1;bbox:80.000000,68.175003,182.717972,83.289001"
+              },
+              "source_fragment_hash": "30fe138db28b2d8a0d7af72e2b0705fafdb3143ac1ad47ff07df5cf211854332",
+              "start": 0,
+              "text_sha256": "59cb8a8dcd944bb8f6de8d8353dcd8ec29b3ebcd97fa027ce0f3de237f50f817"
+            }
+          ]
+        }
+      },
+      "proposed_object_type": "node",
+      "provenance": {
+        "canonical_object_hash": "f629d341fafb20ef277e2f6a7f48e3a402f9f26d44dd91b85baec1abe40a933c",
+        "content_hash": "f629d341fafb20ef277e2f6a7f48e3a402f9f26d44dd91b85baec1abe40a933c",
+        "created_by": "system:semantic-generic-v1.1.0",
+        "previous_object_version": null,
+        "proposal_id": null,
+        "revision_patch_hash": null,
+        "revision_reason": null,
+        "semantic_spec_hash": "8741691124e7c96c82934c1f4d542b595aa0089cca8a0ea63200514dfdc75fae",
+        "semantic_spec_version": "console-ingest-1.0",
+        "source_extract_hash": "d373b7e0bd3f8b6362d867ce20588707760b197aa61171e716f67f6ea0606bb3",
+        "source_fragments": [
+          {
+            "bbox": [
+              80.0,
+              68.17500305175781,
+              182.7179718017578,
+              83.28900146484375
+            ],
+            "coordinate_status": "available",
+            "page": 1,
+            "raw_content_hash": "30fe138db28b2d8a0d7af72e2b0705fafdb3143ac1ad47ff07df5cf211854332",
+            "raw_object_id": "console-valrisico-valrisico-boom-1-0-54891611-p001-f001",
+            "source_locator": {
+              "locator_type": "page_bbox",
+              "locator_value": "page:1;bbox:80.000000,68.175003,182.717972,83.289001"
+            }
+          }
+        ],
+        "transform_version": "semantic-generic-v1.1.0",
+        "transformation_mode": "deterministic"
+      }
+    }
+  ]
+}

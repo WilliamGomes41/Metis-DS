@@ -376,9 +376,11 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v4
+        if: ${{ !cancelled() }}
         with:
           fetch-depth: 0
       - uses: actions/setup-python@v5
+        if: ${{ !cancelled() }}
         with:
           python-version: '3.13'
       - name: Install dependencies for conditional historical reproduction
@@ -387,6 +389,27 @@ jobs:
       - name: D6a baseline on the unchanged main base
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'codex/d6a')
         run: python scripts/measure_test_suite.py --ref 9fa2004 --output output/d6a-before.json
+      - name: Count changed lines by Vorming route (#1321)
+        if: ${{ !cancelled() }}
+        env:
+          DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DIFF_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          base="$DIFF_BASE"
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then base=$(git rev-parse "$DIFF_HEAD^"); fi
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then base=$(git merge-base "$base" "$DIFF_HEAD"); fi
+          baseline=$(python -c 'import json; print(json.load(open("config/vorming_cleanup_1321.v1.json"))["baseline"])')
+          python scripts/vorming_cleanup_linecount.py --base "$baseline" --head "$baseline" --output output/vorming-cleanup/baseline.json
+          python scripts/vorming_cleanup_linecount.py --base "$base" --head "$DIFF_HEAD" --output output/vorming-cleanup/change.json
+          python scripts/vorming_cleanup_linecount.py --base "$baseline" --head "$DIFF_HEAD" --output output/vorming-cleanup/since-baseline.json
+      - name: Upload Vorming cleanup line counts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: vorming-cleanup-lines-1321
+          path: output/vorming-cleanup/
+          if-no-files-found: error
       - name: Download all executed suite shards
         uses: actions/download-artifact@v4
         with:

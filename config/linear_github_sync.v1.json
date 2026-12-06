@@ -582,6 +582,10 @@
     {
       "github_issue": 1308,
       "linear_issue": "MET-202"
+    },
+    {
+      "github_issue": 1322,
+      "linear_issue": "MET-203"
     }
   ]
 }
