@@ -184,6 +184,7 @@ class _PostgresBadgeCountsMixin:
                         JOIN publication_releases rel ON rel.release_id=ev.entity_id
                         WHERE ev.entity_type='release'
                           AND ev.event_type='release_published'
+                          AND COALESCE(ev.details->>'release_scope','document')='document'
                           AND ev.details->>'snapshot_id'=ANY(%s)
                         ORDER BY ev.details->>'snapshot_id',
                                  rel.published_at DESC NULLS LAST,
@@ -224,6 +225,7 @@ class _PostgresBadgeCountsMixin:
                                  ON later_rel.release_id=later_ev.entity_id
                                WHERE later_ev.entity_type='release'
                                  AND later_ev.event_type='release_published'
+                                 AND COALESCE(later_ev.details->>'release_scope','document')='document'
                                  AND later_rel.release_id<>rc.release_id
                                  AND rc.logical_document_id<>''
                                  AND later_ev.details->>'logical_document_id'=
@@ -615,6 +617,7 @@ class _PostgresBadgeCountsMixin:
                     FROM audit_events ev
                     WHERE ev.entity_type='release'
                       AND ev.event_type='release_published'
+                      AND COALESCE(ev.details->>'release_scope','document')='document'
                       AND ev.details->>'snapshot_id'=ANY(%s)
                     """,
                     (snapshot_ids,),

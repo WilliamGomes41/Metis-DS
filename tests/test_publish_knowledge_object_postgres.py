@@ -1,0 +1,290 @@
+"""One knowledge-object release through PostgreSQL, Review, console and Product API.
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale recovery
+# release-control-evidence: toegang
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
+"""
+from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
+import json
+import re
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.operations_console_v1 import ConsoleError
+from src.product_api_v1 import create_product_app
+from src.publication import object_release_v1 as pilot
+from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError
+from src.settings.api_access_v1 import CHECK_SCOPE, PostgresApiAccessStore
+from tests.production_support import application_for, production_application, restart_production
+from tests.test_human_annotation_review_postgres import (
+    approve, correction_request, execute_build, save_second_claim, saved_source,
+)
+from tests.test_product_api_postgres_authority_v1 import _paths
+from tests.test_vsa_publish_readiness_ui_v1 import MemorySourceStore
+
+pytestmark = [
+    pytest.mark.release_control_scope_belofte, pytest.mark.release_control_opslag,
+    pytest.mark.release_control_toegang, pytest.mark.release_control_kwaliteit,
+    pytest.mark.release_control_slop, pytest.mark.release_control_releasebewijs,
+]
+ORIGIN = "https://testserver"
+SOURCE = {"license": "Synthetic test data", "author": "Metis test team", "persistent_id": "urn:metis:test:annotation"}
+
+
+def _session(console, username, password):
+    client = TestClient(application_for(console))
+    response = client.post("/login", data={"username": username, "password": password}, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    return client
+
+
+def _post(client, selection):
+    return client.post("/publish/knowledge-object", data=selection, headers={"Origin": ORIGIN})
+
+
+def _selection(publisher, sid, oid):
+    result = publisher.get("/publish", params={"document": sid, "confirm_object": oid})
+    assert result.status_code == 200, result.text
+    class ConfirmationForm(HTMLParser):
+        active = False
+
+        def handle_starttag(self, tag, attributes):
+            fields = dict(attributes)
+            if tag == "form" and fields.get("action") == "/publish/knowledge-object":
+                self.active = True
+            if self.active and tag == "input" and fields.get("type") == "hidden":
+                selection[fields["name"]] = fields["value"]
+
+        def handle_endtag(self, tag):
+            if tag == "form":
+                self.active = False
+
+    selection = {}
+    ConfirmationForm().feed(result.text)
+    assert set(selection) == set(pilot.SELECTION_FIELDS), result.text
+    assert "Intern testkanaal" in result.text
+    return selection
+
+
+def _build_case(production_console, tmp_path, *, approve_first=True):
+    blob = MemorySourceStore()
+    console, actor, sid, original = saved_source(
+        production_console, tmp_path, context_function="supported_by", for_build=False,
+        immutable_source_store=blob,
+    )
+    save_second_claim(console, actor, sid)
+    execute_build(console, actor, sid)
+    reviewer = console._envelope(sid)["named_reviewers"][0]
+    candidates = [obj for obj in console.snapshot_objects(sid) if obj.get("metadata", {}).get("human_annotation")]
+    a, b = sorted(candidates, key=lambda row: row["content"]["clean_text"], reverse=True)
+    assert a["content"]["clean_text"].startswith("De kwetsbare huid")
+    if approve_first:
+        approve(console, sid, a["object_id"], reviewer)
+    publisher = console.create_account("publisher", "test-publisher-pass", roles=("publisher",))
+    digest = console._envelope(sid)["sha256"]
+    settings = {"CONSOLE_TEST_KO_RELEASE_SOURCES": json.dumps({digest: SOURCE})}
+    restored = production_application(
+        console.root, console.workflow_document_store.config, environment=settings,
+        processing_binder=console._metis_test_processing_binder, immutable_source_store=blob,
+    ).state.operations_kernel
+    return restored, sid, a, b, publisher["account_id"], reviewer, settings, original
+
+
+@pytest.fixture
+def case(production_console, tmp_path):
+    return _build_case(production_console, tmp_path)
+
+
+def test_publish_exact_ko_in_open_workflow_and_replay_through_restart(case, tmp_path):
+    console, sid, a, b, actor_id, reviewer, settings, _ = case
+    aid, bid = a["object_id"], b["object_id"]
+    assert bid in console.consider_publish(actor_id=actor_id, snapshot_id=sid)["unresolved_review_object_ids"]
+    client = _session(console, "publisher", "test-publisher-pass")
+    selection = _selection(client, sid, aid)
+
+    bad = _post(client, {**selection, "content_hash": "0" * 64})
+    assert bad.status_code == 409, bad.text
+    assert client.post("/publish/knowledge-object", data=selection, headers={"Origin": "https://other.invalid"}).status_code == 403
+    no_publisher = _session(console, "reviewer", "human-build-secret")
+    assert _post(no_publisher, selection).status_code >= 400
+
+    store = console.canonical_publication_store
+    assert store.active_publication_rows() == []
+    with store._connect() as con:
+        build_count = con.execute(
+            "SELECT count(*) AS n FROM workflow.annotation_build_commands WHERE snapshot_id=%s", (sid,)
+        ).fetchone()["n"]
+    with ThreadPoolExecutor(2) as concurrent:
+        responses = list(concurrent.map(lambda _: _post(client, selection), range(2)))
+    assert all(result.status_code == 200 for result in responses), [result.text for result in responses]
+    releases = [re.search(r'data-ko-release="([^"]+)"', result.text).group(1) for result in responses]
+    release_id = releases[0]
+    assert releases == [release_id] * 2
+    assert _post(client, {**selection, "package_hash": "0" * 64}).status_code == 409
+    assert store.active_object_releases(sid) == {(aid, selection["object_version"]): release_id}
+    assert store.active_object_release_dependencies({(aid, a["object_version"])}) == {}
+    dependency = store.active_object_release_dependencies({(aid, selection["object_version"])})
+    assert dependency[(aid, selection["object_version"])]["binding"] == {
+        "object_id": aid, "object_version": selection["object_version"],
+        "content_hash": selection["content_hash"], "release_id": release_id, "snapshot_id": sid,
+        "source_checksum": console._envelope(sid)["sha256"],
+    }
+    assert not console.snapshot_is_published(sid)
+    assert store.release_for_snapshot(sid) is None
+    status = console.consider_publish(actor_id=actor_id, snapshot_id=sid)
+    assert bid in status["unresolved_review_object_ids"]
+    assert console._envelope(sid)["state"] not in {"published", "superseded", "withdrawn"}
+    assert "data-ko-release-active" in client.get("/publish", params={"document": sid}).text
+    evidence = client.get("/inzicht/document/publicatiebewijs", params={"document": sid, "release": release_id})
+    assert evidence.status_code == 200 and evidence.json()["release"]["release_id"] == release_id
+    assert evidence.json()["consistent"] is True
+    with store._connect() as con:
+        assert con.execute(
+            "SELECT count(*) AS n FROM workflow.annotation_build_commands WHERE snapshot_id=%s", (sid,)
+        ).fetchone()["n"] == build_count
+        assert con.execute(
+            "SELECT count(*) AS n FROM audit_events WHERE entity_id=%s AND event_type='release_published'", (release_id,)
+        ).fetchone()["n"] == 1
+
+    def product_client(config, source):
+        access = PostgresApiAccessStore(config)
+        api = create_product_app("real", paths=_paths(tmp_path), api_access_mode="postgres",
+                                 api_access_store=access, canonical_publication_store=store,
+                                 immutable_source_store=source)
+        return TestClient(api), access
+
+    prod, access = product_client(store.config, console.immutable_source_store)
+    scopes = ["knowledge:read", CHECK_SCOPE]
+    credential = access.provision_consumer(
+        actor_id=actor_id, tenant_name="Test", tenant_content_scope="RESOURCE_SET",
+        tenant_document_ids=[a["document_id"]], tenant_scopes=scopes, tenant_requests_per_minute=30,
+        tenant_max_top_k=5, application_name="Test", environment="TEST", application_content_scope="RESOURCE_SET",
+        application_document_ids=[a["document_id"]], application_scopes=scopes,
+        application_requests_per_minute=30, application_max_top_k=5,
+    )
+    headers = {"Authorization": f"Bearer {credential.credential}"}
+    for api in (prod, product_client(store.config, console.immutable_source_store)[0]):
+        response = api.get("/v1/knowledge/" + aid, headers=headers)
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["object_version"] == selection["object_version"]
+        assert result["content_hash"] == selection["content_hash"]
+        assert result["release"]["release_id"] == release_id
+        assert result["source"]["persistent_id"] == SOURCE["persistent_id"]
+        assert api.get("/v1/knowledge/" + bid, headers=headers).status_code == 404
+        reference = {"origin": "knowledge", "release_id": release_id,
+                     **{key: result[key] for key in ("knowledge_object_id", "object_version", "content_hash")}}
+        checked = api.post("/v1/publication-references/check", headers=headers, json={"references": [reference]})
+        assert checked.status_code == 200, checked.text
+        assert checked.json()["results"][0]["state"] == "active"
+
+    resumed = production_application(
+        console.root, console.workflow_document_store.config, environment=settings,
+        processing_binder=console._metis_test_processing_binder, immutable_source_store=console.immutable_source_store,
+    ).state.operations_kernel
+    assert _post(_session(resumed, "publisher", "test-publisher-pass"), selection).status_code == 200
+    assert not resumed.snapshot_is_published(sid)
+    assert bid in resumed.consider_publish(actor_id=actor_id, snapshot_id=sid)["unresolved_review_object_ids"]
+    approve(resumed, sid, bid, reviewer)
+    assert store.active_object_releases(sid) == {(aid, selection["object_version"]): release_id}
+    disabled = restart_production(console)
+    assert _post(_session(disabled, "publisher", "test-publisher-pass"), selection).status_code == 404
+
+
+def test_precommit_failure_and_document_scope_guard(case, monkeypatch):
+    console, sid, a, _, actor_id, _, _, _ = case
+    client = _session(console, "publisher", "test-publisher-pass")
+    selection = _selection(client, sid, a["object_id"])
+    store = console.canonical_publication_store
+    audit = store._audit
+
+    def fail_before_commit(connection, **event):
+        if event["event_type"] == "release_published":
+            raise RuntimeError("interrupted publication commit")
+        return audit(connection, **event)
+
+    monkeypatch.setattr(store, "_audit", fail_before_commit)
+    assert _post(client, selection).status_code == 503
+    assert store.active_publication_rows() == []
+    monkeypatch.setattr(store, "_audit", audit)
+    assert _post(client, selection).status_code == 200
+    with pytest.raises(ConsoleError, match="canonical_object_release_already_exists"):
+        pilot.publish(console, actor_id=actor_id, selection={**selection, "confirmation_id": str(uuid4())})
+
+    published = store.active_publication_rows()[0]
+    envelope = console._envelope(sid)
+    with pytest.raises(CanonicalPublicationStoreError, match="canonical_active_release_scope_conflict"):
+        store.persist_published_release(snapshot_id=sid, logical_document_id=envelope["logical_document_id"],
+            working_revision_id=envelope["working_revision_id"], source_sha256=envelope["sha256"],
+            source_locator=envelope["immutable_storage_locator"], release_id="legacy-attempt",
+            release_version="1.0", release_owner="test", published_at="2026-12-06T16:00:00+00:00",
+            objects=[published["knowledge_object"]])
+    with pytest.raises(CanonicalPublicationStoreError, match="canonical_active_release_scope_conflict"):
+        store.withdraw_logical_document(logical_document_id=envelope["logical_document_id"],
+            expected_release_id=published["publication"]["release_id"], actor="test", reason="scope test",
+            withdrawn_at="2026-12-06T16:00:00+00:00")
+
+
+def test_missing_source_package_failed_integrity_and_stale_review_refuse_release(case, monkeypatch):
+    from src.vorming import human_annotation_v1 as annotation
+
+    console, sid, a, _, actor_id, reviewer, _, original = case
+    client = _session(console, "publisher", "test-publisher-pass")
+    selection = _selection(client, sid, a["object_id"])
+    envelope = console._envelope(sid)
+    with monkeypatch.context() as missing_package:
+        missing_package.setattr(console, "object_release_sources", {"1" * 64: SOURCE})
+        assert "mist herkomst of gebruiksrechten" in _post(client, selection).text
+    with monkeypatch.context() as corrupt_source:
+        corrupt_source.setitem(console.immutable_source_store.blobs, envelope["immutable_storage_locator"], b"bad")
+        assert "originele bron niet verifiëren" in _post(client, selection).text
+    command = correction_request(console, sid, original)
+    next(row for row in command["selection"]["ranges"] if row["role"] == "evidence")["evidence_function"] = "explains"
+    annotation.save(console, actor_id=reviewer, **command)
+    assert not any(binding["valid"] for binding in console.object_review_bindings(sid)
+                   if binding["object_id"] == a["object_id"])
+    with pytest.raises(ConsoleError, match="object_release_readiness_failed"):
+        pilot.publish(console, actor_id=actor_id, selection=selection)
+    assert console.canonical_publication_store.active_publication_rows() == []
+
+
+def test_object_release_refuses_active_document_release(case):
+    console, sid, a, _, actor_id, _, _, _ = case
+    selection = pilot.preview(console, actor_id=actor_id, snapshot_id=sid, object_id=a["object_id"])["selection"]
+    store = console.canonical_publication_store
+    source = console._envelope(sid)
+    approved = next(obj for obj in console.snapshot_objects(sid) if obj["object_id"] == a["object_id"])
+    # Persist a previous document version for the same logical document.
+    older_id = "legacy-snapshot"
+    store.persist_published_release(
+        snapshot_id=older_id, logical_document_id=source["logical_document_id"], working_revision_id="legacy-work",
+        source_sha256=source["sha256"], source_locator=source["immutable_storage_locator"],
+        release_id="legacy-document-release", release_version="0.9", release_owner="test",
+        published_at="2026-12-05T16:00:00+00:00", objects=[approved],
+    )
+    with pytest.raises(ConsoleError, match="canonical_active_release_scope_conflict"):
+        pilot.publish(console, actor_id=actor_id, selection=selection)
+    assert [row["publication"]["release_id"] for row in store.active_publication_rows()] == ["legacy-document-release"]
+
+
+def test_reviewed_relation_requires_exact_active_target(production_console, tmp_path, monkeypatch):
+    from src.review.knowledge_relation_review_v1 import relation_choice_value
+    from tests.test_relation_rebuild_e2e_1067 import _approve_with_relation, _propose_a_to_b
+
+    _propose_a_to_b(monkeypatch)
+    console, sid, a, b, actor_id, reviewer, _, _ = _build_case(
+        production_console, tmp_path, approve_first=False,
+    )
+    [proposal] = b["proposed_knowledge_relations"]
+    assert proposal["target_object_id"] == a["object_id"]
+    _approve_with_relation(console, sid, b["object_id"], reviewer, [relation_choice_value(proposal)])
+
+    with pytest.raises(ConsoleError, match="object_release_dependency_unavailable"):
+        pilot.preview(console, actor_id=actor_id, snapshot_id=sid, object_id=b["object_id"])
+    assert console.canonical_publication_store.active_publication_rows() == []

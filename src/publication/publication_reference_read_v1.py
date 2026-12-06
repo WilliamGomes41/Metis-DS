@@ -60,12 +60,15 @@ def observe(store, selectors: list[tuple[str, str, str, str]]) -> PublicationObs
                        JOIN publication_releases successor ON successor.release_id=next.entity_id
                        WHERE a.entity_type='object' AND a.entity_id=i.object_id
                          AND a.entity_version=i.object_version AND a.event_type='superseded'
+                         AND COALESCE(pub.details->>'release_scope','document')='document'
+                         AND COALESCE(next.details->>'release_scope','document')='document'
                          AND next.details->>'logical_document_id'=pub.details->>'logical_document_id'
                          AND successor.published_at=(
                              SELECT min(later.published_at) FROM publication_releases later
                              JOIN audit_events event ON event.entity_type='release'
                                AND event.entity_id=later.release_id AND event.event_type='release_published'
                              WHERE later.published_at>rel.published_at
+                               AND COALESCE(event.details->>'release_scope','document')='document'
                                AND event.details->>'logical_document_id'=pub.details->>'logical_document_id'
                                AND EXISTS (SELECT 1 FROM audit_events activation
                                    WHERE activation.entity_type='object' AND activation.event_type='published'

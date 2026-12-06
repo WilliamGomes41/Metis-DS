@@ -102,7 +102,7 @@ class TaskCheckpointWriter:
                 document["named_reviewers"] = [r["account_id"] for r in con.execute(
                     "SELECT account_id FROM workflow.document_reviewers WHERE snapshot_id=%s",(self.snapshot_id,)).fetchall()]
                 authorize_account(account, document)
-                if self.store.documents._release_history_locked(con, self.snapshot_id):
+                if self.store.documents._release_history_locked(con, self.snapshot_id, include_objects=True):
                     raise ConsoleError("published_objects_must_not_be_rewritten")
                 yield con, active
                 # Expiry may occur while waiting for another actor's row lock.

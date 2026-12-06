@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.g2_source_store import G2SourceStoreError, is_g2_locator
-from src.integrity_kernel import sha256_bytes
+from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes, stable_hash
 
 
 class ProductSourceAuthorityError(RuntimeError):
@@ -44,6 +44,37 @@ def verify_active_publication_sources(
             release_proofs = canonical_store.publication_source_proofs(selectors)
         except Exception as exc:
             raise ProductSourceAuthorityError("product_source_lineage_unavailable") from exc
+
+    active_by_release = {(row["publication"]["release_id"], row.get("knowledge_object", {}).get("object_id")): row
+                         for row in authority_rows}
+    for row in authority_rows:
+        pub = row["publication"]
+        release = release_proofs.get((pub["release_id"], row["snapshot_id"])) or {}
+        if release.get("release_scope") != "knowledge_object":
+            if pub["release_id"].startswith("release-ko-"):
+                raise ProductSourceAuthorityError("product_object_release_proof_missing")
+            continue
+        proof = release.get("object_release") or {}
+        selection = proof.get("selection") or {}
+        package = proof.get("package") or {}
+        obj = row.get("knowledge_object") or {}
+        source = package.get("source") or {}
+        if (selection.get("channel") != "internal_test" or selection.get("snapshot_id") != row["snapshot_id"]
+                or selection.get("object_id") != obj.get("object_id")
+                or selection.get("object_version") != obj.get("object_version")
+                or selection.get("content_hash") != compute_canonical_object_hash(obj)
+                or selection.get("package_hash") != stable_hash(package)
+                or source.get("source_sha256") != release.get("source_sha256")
+                or source.get("source_locator") != release.get("source_locator")
+                or not all(source.get(key) for key in ("license", "author", "persistent_id"))):
+            raise ProductSourceAuthorityError("product_object_release_proof_invalid")
+        for dependency in package.get("dependencies") or []:
+            target = active_by_release.get((dependency["release_id"], dependency["object_id"]))
+            if (not target or target["snapshot_id"] != dependency["snapshot_id"]
+                    or target["knowledge_object"]["object_version"] != dependency["object_version"]
+                    or compute_canonical_object_hash(target["knowledge_object"]) != dependency["content_hash"]
+                    or (target["knowledge_object"].get("source") or {}).get("source_checksum") != dependency["source_checksum"]):
+                raise ProductSourceAuthorityError("product_object_release_dependency_invalid")
 
     verified: set[tuple[str, str, str]] = set()
     for selector in sorted(selectors):

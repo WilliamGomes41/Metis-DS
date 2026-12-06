@@ -36,7 +36,7 @@ def _ordered(first, second, *, strict=False):
     return delta.total_seconds() > 0 if strict else delta.total_seconds() >= 0
 
 
-def collect_publication(console, *, actor_id, snapshot_id):
+def collect_publication(console, *, actor_id, snapshot_id, object_release_id=""):
     """Bounded document observation: no source reconstruction, gate or mutation."""
     from src.operations_console_v1 import ConsoleError
     account = console._require_role(actor_id, 'publisher', current=True)
@@ -60,8 +60,9 @@ def collect_publication(console, *, actor_id, snapshot_id):
         result['errors']['release'] = 'canonical_publication_store_unavailable'
         result['finished_at'] = datetime.now(timezone.utc).isoformat()
         return result
+    selector = {"object_release_id": object_release_id} if object_release_id else {}
     try:
-        release = store.release_for_snapshot(snapshot_id)
+        release = store.release_for_snapshot(snapshot_id, **selector)
         if release is not None:
             # Only compact exact tuples leave the secured authority. No content,
             # source locator, account name or exception message is exported.
@@ -84,10 +85,10 @@ def collect_publication(console, *, actor_id, snapshot_id):
             except Exception as error:
                 result['errors']['registry'] = token(getattr(error, 'code', None), r'[a-z][a-z0-9_]{0,95}') or 'publication_registry_read_unavailable'
             # Bracket independent reads; equality is not an atomic snapshot claim.
-            again = store.release_for_snapshot(snapshot_id)
+            again = store.release_for_snapshot(snapshot_id, **selector)
             result['consistent'] = release == again
         else:
-            result['consistent'] = store.release_for_snapshot(snapshot_id) is None
+            result['consistent'] = store.release_for_snapshot(snapshot_id, **selector) is None
     except Exception as error:
         result['errors']['release'] = token(getattr(error, 'code', None), r'[a-z][a-z0-9_]{0,95}') or 'publication_authority_read_unavailable'
     after = console._envelope(snapshot_id)
