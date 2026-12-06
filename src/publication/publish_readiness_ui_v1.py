@@ -219,7 +219,7 @@ _OBJECT_RELEASE_ERRORS = {
 
 def _object_release_href(snapshot_id: str, object_id: str = "") -> str:
     href = f"/publish?document={quote(snapshot_id, safe='')}"
-    return href + (f"&confirm_object={quote(object_id, safe='')}#ko-publicatie" if object_id else "")
+    return href + (f"&confirm_object={quote(object_id, safe='')}" if object_id else "")
 
 
 def _object_release_form(selection: dict[str, str], label: str) -> str:
@@ -510,8 +510,8 @@ def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str, *
                   {_document_card_heading({**envelope, "status": display_status, "meaningful_status": display_status,
                                            # The state line below already names it and carries the action.
                                            "status_shown_below": view["overall_state"] == UNCHECKED_STATE})}
-                  {_approved_objects(view)}
                   {_object_release_confirmation(view)}
+                  {_approved_objects(view)}
                   {_render_publish_state(view, can_review=can_review)}
                   {_render_four_eyes_advice(view)}
                   {proof}
