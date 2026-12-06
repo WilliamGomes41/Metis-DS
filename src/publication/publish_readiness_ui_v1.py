@@ -7,6 +7,7 @@ therefore re-checks all publication gates through ``publish()``.
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -321,9 +322,49 @@ def _channel_label(channel: str) -> str:
     return "Productie" if channel == PRODUCTION_OBJECT_CHANNEL else "Intern testkanaal"
 
 
+def _bundle_setup(view: dict[str, Any]) -> str:
+    if not view.get("object_release_enabled"):
+        return ""
+    snapshot_id = view["snapshot_id"]
+    active_ids = {row["object_id"] for row in view.get("active_object_cards", [])}
+    blocked_ids = {row["object_id"] for row in view.get("object_readiness", [])}
+    unavailable = active_ids | blocked_ids | view.get("bundle_conflicts", set())
+    candidates = [row for row in view.get("approved_objects") or [] if row["object_id"] not in unavailable]
+    if not view.get("bundle_setup"):
+        if not candidates or view.get("object_release_preview"):
+            return ""
+        href = "/publish?" + urlencode({"document": snapshot_id, "bundle": "1"})
+        return f'<p><a class="btn-secondary" href="{_esc(href)}">Documentbundel samenstellen</a></p>'
+    options = "".join(
+        '<li><label class="check">'
+        f'<input type="checkbox" name="object_ids" value="{_esc(row["object_id"])}">'
+        f'<span>{_esc(row["text"] or row["object_id"])}<br>'
+        f'<small>KO-versie {_esc(row["object_version"])}</small></span></label></li>'
+        for row in candidates
+    )
+    form = (
+        '<form method="post" action="/publish/knowledge-object/bundle" class="stack">'
+        f'<input type="hidden" name="snapshot_id" value="{_esc(snapshot_id)}">'
+        '<fieldset class="publication-bundle-selection"><legend>Kies de kennisobjecten</legend><ul class="stack">'
+        f'{options}</ul></fieldset>'
+        '<button type="submit" class="btn-primary">Controleer de bundel</button></form>'
+        if options else '<p>Er zijn geen kennisobjecten beschikbaar voor deze bundel.</p>'
+    )
+    return ('<section class="section"><h3>Documentbundel samenstellen</h3>' + form
+            + f'<p><a href="{_esc(_object_release_href(snapshot_id))}">Terug naar losse vrijgave</a></p></section>')
+
+
+def _bundle_confirm_form(selection: str, label: str) -> str:
+    return (
+        '<form method="post" action="/publish/knowledge-object/bundle">'
+        f'<input type="hidden" name="confirmation" value="{_esc(selection)}">'
+        f'<button type="submit" class="btn-primary">{_esc(label)}</button></form>'
+    )
+
+
 def _approved_objects(view: dict[str, Any]) -> str:
     approved = view.get("approved_objects")
-    if approved is None or view["overall_state"] not in {"ready", "blocked"}:
+    if approved is None or view.get("bundle_setup") or view["overall_state"] not in {"ready", "blocked"}:
         return ""
     confirmation = view.get("object_release_preview") or {}
     if len(approved) == 1 and confirmation.get("selection"):
@@ -358,17 +399,24 @@ def _active_objects(view: dict[str, Any]) -> str:
         return ""
     snapshot_id = view["snapshot_id"]
     rows = []
+    shown_bundles = set()
     for row in cards:
         fields = {"snapshot_id": snapshot_id, "object_id": row["object_id"],
                   "object_version": row["object_version"], "release_id": row["release_id"]}
         hidden = "".join(f'<input type="hidden" name="{key}" value="{_esc(value)}">'
                          for key, value in fields.items())
         proof = "/inzicht/document/publicatiebewijs?" + urlencode({"document": snapshot_id, "release": row["release_id"]})
+        bundle_id = row.get("bundle_id")
+        bundle_link = ""
+        if bundle_id and bundle_id not in shown_bundles:
+            shown_bundles.add(bundle_id)
+            href = "/inzicht/document/publicatiebewijs?" + urlencode({"document": snapshot_id, "bundle": bundle_id})
+            bundle_link = f'<p><a href="{_esc(href)}">Bundelbewijs (JSON)</a></p>'
         rows.append(
             '<li data-ko-release-active>'
             f'<p class="publication-passage-text">{_esc(row["text"] or row["object_id"])}</p>'
             f'<p>KO-versie {_esc(row["object_version"])} · {_channel_label(view["object_release_channel"])}</p>'
-            f'<p><a href="{_esc(proof)}">Publicatiebewijs (JSON)</a></p>'
+            f'<p><a href="{_esc(proof)}">Publicatiebewijs (JSON)</a></p>{bundle_link}'
             '<details><summary>Kennisobject intrekken</summary>'
             f'<form class="stack" method="post" action="/publish/knowledge-object/withdraw">{hidden}'
             '<label>Reden voor intrekking <textarea name="reason" maxlength="2048" required></textarea></label>'
@@ -468,9 +516,14 @@ def _render_publish_state(view: dict[str, Any], *, can_review: bool = False) -> 
         '''
 
     if view.get("object_releases"):
-        return ('<p data-publication-state="object-released">'
-                'De vrijgegeven kennisobjecten zijn beschikbaar via de Product API.</p>')
+        active = ('<p data-publication-state="object-released">'
+                  'De vrijgegeven kennisobjecten zijn beschikbaar via de Product API.</p>')
+        if view.get("bundle_setup"):
+            active += _object_readiness_list(view, can_review=can_review)
+        return active
     if view["publish_form_allowed"]:
+        if view.get("bundle_setup"):
+            return ""
         count = int(view["publishable_object_count"])
         noun = "kennisobject" if count == 1 else "kennisobjecten"
         reviewed = "gereviewd" if count == 1 else "gereviewde"
@@ -586,7 +639,7 @@ def _apply_release_state(console: OperationsConsole, envelope: dict[str, Any], v
 
 def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str, *, can_review: bool = False) -> str:
     proof = ""
-    if not view.get("object_releases"):
+    if not view.get("object_releases") and not view.get("bundle_setup"):
         snapshot = quote(str(envelope["snapshot_id"]), safe="")
         proof = f'<p id="bewijs"><a href="/inzicht/document/publicatiebewijs?document={snapshot}">Publicatiebewijs (JSON)</a></p>'
     return f'''
@@ -595,6 +648,7 @@ def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str, *
                                            # The state line below already names it and carries the action.
                                            "status_shown_below": view["overall_state"] == UNCHECKED_STATE})}
                   {_object_release_confirmation(view)}
+                  {_bundle_setup(view)}
                   {_approved_objects(view)}
                   {_active_objects(view)}
                   {_render_publish_state(view, can_review=can_review)}
@@ -697,11 +751,13 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
         raise RuntimeError("publish_get_route_already_registered")
 
     @app.get("/publish", response_class=HTMLResponse)
-    def publish_get(request: Request, document: str = "", confirm_object: str = "", expected_release_id: str = "") -> str:
+    def publish_get(request: Request, document: str = "", confirm_object: str = "", expected_release_id: str = "",
+                    bundle: bool = False) -> str:
         with diagnostic_phase("publish_document" if document else "publish_overview"):
-            return publish_page(request, document, confirm_object, expected_release_id)
+            return publish_page(request, document, confirm_object, expected_release_id, bundle)
 
-    def publish_page(request: Request, document: str, confirm_object: str, expected_release_id: str) -> str:
+    def publish_page(request: Request, document: str, confirm_object: str, expected_release_id: str,
+                     bundle: bool) -> str:
         account = _publisher_account(console, request)
         rows: list[str] = []
         other_rows: list[str] = []
@@ -753,8 +809,13 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
                         (row["object_id"], row["object_version"]): row["release_id"] for row in cards
                     }
                     view["object_release_enabled"] = view["overall_state"] in {"ready", "blocked"}
+                    view["bundle_setup"] = bundle
+                    if bundle:
+                        view["bundle_conflicts"] = console.canonical_publication_store.object_release_conflicts(
+                            [row["object_id"] for row in view["approved_objects"] or []],
+                        )
                     approved_ids = {row["object_id"] for row in view["approved_objects"] or []}
-                    if confirm_object in approved_ids and view["object_release_enabled"]:
+                    if not bundle and confirm_object in approved_ids and view["object_release_enabled"]:
                         if expected_release_id or not any(key[0] == confirm_object for key in view["object_releases"]):
                             view["object_release_preview"] = object_release_v1.preview(
                                 console, actor_id=account["account_id"], snapshot_id=document,
@@ -865,6 +926,72 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
             f'<p><a href="{_esc(back)}">Naar Publiceren</a></p></section>'
         ))
 
+    def bundle_post(
+        request: Request,
+        snapshot_id: str = Form(""),
+        object_ids: list[str] | None = Form(None),
+        confirmation: str | None = Form(None),
+    ) -> HTMLResponse:
+        from src.publication import object_bundle_v1
+
+        account = _publisher_account(console, request)
+        if not same_origin(request):
+            return HTMLResponse("Open Publiceren om een documentbundel vrij te geven.", status_code=403)
+        actor_id = account["account_id"]
+        selection = None
+        try:
+            if confirmation is not None:
+                try:
+                    selection = json.loads(confirmation)
+                except (ValueError, RecursionError) as exc:
+                    raise ConsoleError("object_bundle_selection_invalid") from exc
+                bundle_id = object_bundle_v1.publish(console, actor_id=actor_id, selection=selection)
+                snapshot_id = selection["snapshot_id"]
+                proof = "/inzicht/document/publicatiebewijs?" + urlencode({"document": snapshot_id, "bundle": bundle_id})
+                content = (
+                    f'<h1>Documentbundel vrijgegeven</h1><p class="banner ok" data-ko-bundle="{_esc(bundle_id)}">'
+                    f'{len(selection["members"])} kennisobjecten zijn beschikbaar via de Product API.</p>'
+                    f'<p><a href="{_esc(proof)}">Bundelbewijs downloaden (JSON)</a></p>'
+                    f'<p><a href="{_esc(_object_release_href(snapshot_id))}">Naar Publiceren</a></p>'
+                )
+            else:
+                preview = object_bundle_v1.preview(console, actor_id=actor_id, snapshot_id=snapshot_id,
+                                                   object_ids=object_ids or [])
+                selection = preview["selection"]
+                rows = "".join(
+                    f'<li><p class="publication-passage-text">{_esc(item["text"])}</p>'
+                    f'<p>KO-versie {_esc(item["object_version"])}</p></li>'
+                    for item in preview["items"]
+                )
+                back = "/publish?" + urlencode({"document": snapshot_id, "bundle": "1"})
+                content = (
+                    f'<h1>Documentbundel bevestigen</h1><p><strong>{_esc(preview["title"])}</strong><br>'
+                    f'Bronversie {_esc(preview["source_version"])} · '
+                    f'{_channel_label(selection["channel"])}</p><ul>{rows}</ul>'
+                    + _bundle_confirm_form(json.dumps(selection), "Geef deze documentbundel vrij")
+                    + f'<p><a href="{_esc(back)}">Selectie aanpassen</a></p>'
+                )
+            status = 200
+        except ConsoleError as exc:
+            if exc.code == "object_release_disabled":
+                return HTMLResponse("Bundelvrijgave is hier niet beschikbaar.", status_code=404)
+            if confirmation and isinstance(selection, dict):
+                snapshot_id = str(selection.get("snapshot_id", ""))
+            back = "/publish?" + urlencode({"document": snapshot_id, "bundle": "1"})
+            status = 503 if exc.code.startswith("canonical_postgres_") else 409
+            detail = _object_release_error(exc.code, "Selecteer de actuele vrijgaveklare kennisobjecten opnieuw.")
+            retry = _bundle_confirm_form(confirmation, "Verstuur dezelfde bevestiging") if confirmation and status == 503 else ""
+            member = getattr(exc, "object_id", "")
+            item = ""
+            if member and status == 409:
+                obj = next((row for row in console.snapshot_objects(snapshot_id) if row["object_id"] == member), None)
+                label = (obj or {}).get("content", {}).get("clean_text") or member
+                item = f'<p data-bundle-blocked-object="{_esc(member)}"><strong>{_esc(label)}</strong></p>'
+            content = (f'<h1>Bundelvrijgave niet bevestigd</h1>{item}<p role="alert">{_esc(detail)}</p>'
+                       f'{retry}<p><a href="{_esc(back)}">Terug naar bundelselectie</a></p>')
+        return HTMLResponse(_page(f'{_nav(account, "publish")}<section class="room">{content}</section>'),
+                            status_code=status)
+
     def withdraw_object_post(
         request: Request,
         snapshot_id: str = Form(""),
@@ -922,6 +1049,8 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
 
     if getattr(console, "object_release_sources", None):
         app.add_api_route("/publish/knowledge-object", publish_object_post,
+                          methods=["POST"], response_class=HTMLResponse)
+        app.add_api_route("/publish/knowledge-object/bundle", bundle_post,
                           methods=["POST"], response_class=HTMLResponse)
         app.add_api_route("/publish/knowledge-object/withdraw", withdraw_object_post,
                           methods=["POST"], response_class=HTMLResponse)

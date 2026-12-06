@@ -36,12 +36,29 @@ def _ordered(first, second, *, strict=False):
     return delta.total_seconds() > 0 if strict else delta.total_seconds() >= 0
 
 
-def collect_publication(console, *, actor_id, snapshot_id, object_release_id=""):
+def collect_publication(console, *, actor_id, snapshot_id, object_release_id="", bundle_id=""):
     """Bounded document observation: no source reconstruction, gate or mutation."""
     from src.operations_console_v1 import ConsoleError
     account = console._require_role(actor_id, 'publisher', current=True)
     if account.get('retirement'):
         raise ConsoleError('not_authenticated')
+    if bundle_id:
+        if object_release_id or not _identity(bundle_id):
+            raise ConsoleError('publication_bundle_not_found')
+        store = getattr(console, "canonical_publication_store", None)
+        receipt = store.object_bundle_receipt(bundle_id) if hasattr(store, "object_bundle_receipt") else None
+        if not receipt or receipt["selection"]["snapshot_id"] != snapshot_id:
+            raise ConsoleError('publication_bundle_not_found')
+        selection = receipt["selection"]
+        identities = ("object_id", "object_version", "content_hash")
+        return {
+            "schema": VERSION, "snapshot_id": snapshot_id,
+            "bundle": {"bundle_id": bundle_id, "published_at": receipt["published_at"],
+                       "source_hash": sha(receipt["source_sha256"]), "channel": selection["channel"],
+                       "working_revision_id": selection["working_revision_id"],
+                       "members": [{**dict(zip(identities, item)), "release_id": receipt["releases"][item[0]]}
+                                   for item in _items(selection["members"])]},
+        }
     envelope = console._envelope(snapshot_id)
     source = sha(envelope.get('sha256'))
     errors = {}
