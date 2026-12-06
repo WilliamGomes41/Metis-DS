@@ -13,7 +13,9 @@ from urllib.parse import quote, urlencode
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse
 
-from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError, PostgresCanonicalPublicationStore
+from src.publication.canonical_publication_postgres_v1 import (
+    PRODUCTION_OBJECT_CHANNEL, CanonicalPublicationStoreError, PostgresCanonicalPublicationStore,
+)
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
 from src.publication.publication_readiness_v1 import READINESS_AUTHORITY_UNAVAILABLE
 from src.review.knowledge_object_state_v1 import is_definitively_approved
@@ -207,9 +209,9 @@ _OBJECT_RELEASE_ERRORS = {
     "object_release_selection_changed": "De versie of het vrijgavepakket is veranderd. Open de bevestiging opnieuw.",
     "object_release_readiness_failed": "De actuele review is nog niet rond. Laat de toegewezen reviewer het kennisobject controleren.",
     "object_release_source_integrity_failed": "Metis kon de originele bron niet verifiëren. Controleer de bronopslag in Inzicht.",
-    "object_release_source_package_missing": "De testbron mist herkomst of gebruiksrechten. Laat de beheerder de bronregistratie aanvullen.",
+    "object_release_source_package_missing": "De bron mist herkomst of gebruiksrechten. Laat de beheerder de bronregistratie aanvullen.",
     "object_release_reviewed_context_missing": "Er ontbreekt beoordeelde context of een vastgelegde keuze over onderbouwing. Ga terug naar Review.",
-    "object_release_dependency_unavailable": "Een gekoppelde kennisobjectversie is niet actief in het interne testkanaal.",
+    "object_release_dependency_unavailable": "Een gekoppelde kennisobjectversie is niet actief in het gekozen kanaal.",
     "object_release_package_incomplete": "Voor deze passage ontbreekt een zelfstandig vrijgavepakket.",
     "canonical_active_release_scope_conflict": "Dit document heeft al een actieve publicatie in de andere publicatievorm.",
     "canonical_object_release_already_exists": "Dit kennisobject is al vrijgegeven. Bekijk de actuele stand in Publiceren.",
@@ -258,12 +260,16 @@ def _object_release_confirmation(view: dict[str, Any]) -> str:
     return (
         '<section id="ko-publicatie" class="section"><h3>Vrijgave bevestigen</h3>'
         f'<p class="publication-passage-text">{_esc(preview["text"])}</p>'
-        f'<p>KO-versie {_esc(selection["object_version"])} · Intern testkanaal</p>'
+        f'<p>KO-versie {_esc(selection["object_version"])} · {_channel_label(selection["channel"])}</p>'
         f'<p>Bronregistratie {_esc(source["persistent_id"])} · {_esc(source["author"])}'
         f' · {_esc(source["license"])}</p><p>{evidence}</p>{details}'
         + _object_release_form(selection, "Geef dit kennisobject vrij")
         + f'<p><a href="{_esc(cancel)}">Annuleren</a></p></section>'
     )
+
+
+def _channel_label(channel: str) -> str:
+    return "Productie" if channel == PRODUCTION_OBJECT_CHANNEL else "Intern testkanaal"
 
 
 def _approved_objects(view: dict[str, Any]) -> str:
@@ -282,7 +288,7 @@ def _approved_objects(view: dict[str, Any]) -> str:
         if active:
             proof = "/inzicht/document/publicatiebewijs?" + urlencode({"document": view["snapshot_id"], "release": active})
             action = ('<p class="publication-passage-state" data-ko-release-active>'
-                      'Vrijgegeven · Intern testkanaal</p>'
+                      f'Vrijgegeven · {_channel_label(view["object_release_channel"])}</p>'
                       f'<p><a href="{_esc(proof)}">Publicatiebewijs (JSON)</a></p>')
         elif view.get("object_release_enabled"):
             href = _object_release_href(view["snapshot_id"], row["object_id"])
@@ -385,7 +391,7 @@ def _render_publish_state(view: dict[str, Any], *, can_review: bool = False) -> 
 
     if view.get("object_releases"):
         return ('<p data-publication-state="object-released">'
-                'De vrijgegeven kennisobjecten zijn beschikbaar in het interne testkanaal.</p>')
+                'De vrijgegeven kennisobjecten zijn beschikbaar via de Product API.</p>')
     if view["publish_form_allowed"]:
         count = int(view["publishable_object_count"])
         noun = "kennisobject" if count == 1 else "kennisobjecten"
@@ -602,7 +608,7 @@ def active_publications_page(console, account):
     ), status_code=status, headers=headers)
 
 
-def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> None:
+def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, trusted_origin=None) -> None:
     """Present readiness and explicit withdrawal; keep publication POST unchanged."""
     if getattr(app.state, "publish_readiness_ui_v1", False):
         return
@@ -659,7 +665,10 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
             if getattr(console, "object_release_sources", None):
                 from src.publication import object_release_v1
                 try:
-                    view["object_releases"] = console.canonical_publication_store.active_object_releases(document)
+                    view["object_release_channel"] = console.object_release_channel
+                    view["object_releases"] = console.canonical_publication_store.active_object_releases(
+                        document, channel=console.object_release_channel,
+                    )
                     view["object_release_enabled"] = view["overall_state"] in {"ready", "blocked"}
                     approved_ids = {row["object_id"] for row in view["approved_objects"] or []}
                     if confirm_object in approved_ids and view["object_release_enabled"]:
@@ -719,7 +728,8 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
         from src.publication import object_release_v1
 
         account = _publisher_account(console, request)
-        if request.headers.get("origin", "").rstrip("/") != str(request.base_url).rstrip("/"):
+        allowed_origin = trusted_origin or str(request.base_url)
+        if request.headers.get("origin", "").lower().rstrip("/") != str(allowed_origin).strip().lower().rstrip("/"):
             return HTMLResponse("Deze bevestiging moet vanuit Publiceren worden verstuurd.", status_code=403)
         selection = {
             "snapshot_id": snapshot_id, "working_revision_id": working_revision_id,
@@ -750,7 +760,7 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
             ), status_code=status)
         return HTMLResponse(_page(
             f'{_nav(account, "publish")}<section class="room"><h1>Kennisobject vrijgegeven</h1>'
-            f'<p class="banner ok" data-ko-release="{_esc(release_id)}">Beschikbaar in het interne testkanaal.</p>'
+            f'<p class="banner ok" data-ko-release="{_esc(release_id)}">Beschikbaar via de Product API.</p>'
             f'<p><a href="{_esc(back)}">Naar Publiceren</a></p></section>'
         ))
 
