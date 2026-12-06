@@ -228,8 +228,10 @@ def install_decision_review_routes(app, console, require, page):
     @app.post("/review/policy")
     @app.post("/review/successor")
     async def policy_post(request: Request):
+        return await asyncio.to_thread(policy_command, request, await request.form())
+
+    def policy_command(request, form):
         from src.review.review_policy_v1 import CONTRACT as POLICY_CONTRACT
-        form = await request.form()
         sid = str(form.get("document") or "")
         actor, _ = authorized(request, sid, graph_required=False)
         ids, participation = form.getlist("reviewer"), form.getlist("participation")
@@ -247,7 +249,7 @@ def install_decision_review_routes(app, console, require, page):
             command_id=str(form.get("command_id") or ""), expected_revision=str(form.get("expected_revision") or ""),
             reason=str(form.get("reason") or ""))
         if request.url.path == "/review/successor":
-            receipt = await asyncio.to_thread(console.create_review_successor, **command,
+            receipt = console.create_review_successor(**command,
                 class_=str(form.get("new_class") or ""), receive_only=True)
             sid = receipt["snapshot_id"]
             return RedirectResponse(f"/source-selection?document={sid}", status_code=303)
@@ -261,7 +263,9 @@ def install_decision_review_routes(app, console, require, page):
 
     @app.post("/review/decision-passage")
     async def passage_post(request: Request):
-        form = await request.form()
+        return await asyncio.to_thread(passage_command, request, await request.form())
+
+    def passage_command(request, form):
         sid = str(form.get("document") or "")
         actor, _ = authorized(request, sid)
         revision = str(form.get("expected_revision") or "")
@@ -277,7 +281,9 @@ def install_decision_review_routes(app, console, require, page):
 
     @app.post("/review/decision-graph")
     async def graph_post(request: Request):
-        form = await request.form()
+        return await asyncio.to_thread(graph_command, request, await request.form())
+
+    def graph_command(request, form):
         sid = str(form.get("document") or "")
         actor, env = authorized(request, sid)
         command = dict(actor_id=actor["account_id"], snapshot_id=sid,
@@ -294,7 +300,7 @@ def install_decision_review_routes(app, console, require, page):
             console.update_decision_graph(**command, graph=graph)
         elif form.get("action") == "classification":
             object_id = str(form.get("object_id") or "")
-            await asyncio.to_thread(_change_passage_type, console, actor["account_id"], sid,
+            _change_passage_type(console, actor["account_id"], sid,
                 object_id, str(form.get("confirmed_object_type") or ""), command["expected_revision"], command["reason"])
             location = "/review/decision-graph?" + urlencode({"document": sid}) + "#passage-" + quote(object_id, safe="")
             return RedirectResponse(location, status_code=303)

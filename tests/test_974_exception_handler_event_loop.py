@@ -162,3 +162,25 @@ def test_incomplete_repair_returns_a_correlated_readonly_error(tmp_path, product
     assert re.fullmatch(r"[0-9a-f]{32}", request_id)
     assert finished[-1]["request_id"] == request_id
     assert finished[-1]["error"] == {"type": "ConsoleError", "code": "structured_repair_required", "handled": True}
+
+
+@pytest.mark.parametrize("path", ["/annotations/api", "/review/participants", "/review/decision-graph"])
+def test_async_command_routes_keep_session_and_store_reads_off_the_event_loop(
+        tmp_path, production_app, production_console, path):
+    """Async handlers may await the body; every synchronous store read runs in a worker thread."""
+    console, _sid, _obj = _console(tmp_path, production_console)
+    app = production_app(console)
+    entered = threading.Event()
+    original = console.session_account
+
+    def slow_once(*args, **kwargs):
+        if not entered.is_set():
+            entered.set()
+            time.sleep(SLOW)
+        return original(*args, **kwargs)
+
+    with _serve(app) as base, httpx.Client(base_url=base, timeout=30) as client:
+        client.post("/login", data={"username": "bert", "password": "bert-secret"})
+        console.session_account = slow_once
+        _response, elapsed = _concurrent(base, lambda: client.post(path, json={}), entered)
+    assert elapsed < RESPONSIVE, f"GET /login waited {elapsed:.2f}s behind {path}"

@@ -339,7 +339,7 @@ def install(app, state, require, render_page, nav):
 
     @app.post('/inzicht/document/weergavecontrole')
     async def request_check(request: Request):
-        account = require(request)
+        account = await asyncio.to_thread(require, request)
         form = await request.form()
         # These commands require the same origin even in a local console.
         origin_header = request.headers.get('origin', '')
