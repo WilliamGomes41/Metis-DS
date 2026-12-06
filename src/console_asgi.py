@@ -19,7 +19,6 @@ from typing import Any
 from src.azure_postgres_credential_v1 import CachedAzurePostgresCredential
 from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
 from src.review.closed_review_loop_v1 import install_closed_review_routes
-from src.console_navigation_simplify_v1 import install_navigation_simplification
 from src.review.deterministic_review_repair_v1 import install_deterministic_review_repair_routes
 from src.documents.document_status_ui_v1 import install_document_status_ui
 from src.g2_source_store import AzureBlobSourceStore
@@ -242,7 +241,6 @@ def build_console_app(console: OperationsConsole, *, trusted_origin=None, topolo
     install_proportionate_review_routes(app, console)
     install_deterministic_review_repair_routes(app, console)
     install_closed_review_routes(app, console)
-    install_navigation_simplification(app)
     app.state.operations_kernel = console
     app.state.console_topology = topology
     from src.console_read_operations_v1 import install_console_read_operations
