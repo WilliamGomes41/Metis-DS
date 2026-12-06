@@ -81,7 +81,11 @@ def document_evidence_panel(app, state, account, envelope, *, attempt=None, orig
     # Reuse the blocker and page evidence from the existing processing history.
     attempts = envelope.get("processing_attempts") or []
     diagnostic = (attempts[-1].get("diagnostic") or {}) if attempts else {}
-    pages = _source_pages_html(envelope, diagnostic, document)
+    # The blocker message points here for the pages without usable source text.
+    unverified = [str(page) for page in diagnostic.get("unverified_pages") or [] if type(page) is int]
+    pages = (f'<p>Pagina’s zonder verwerkbare brontekst: {escape(", ".join(unverified))}</p>'
+             if unverified else "")
+    pages += _source_pages_html(envelope, diagnostic, document)
     attempt_query = escape(urlencode(params), quote=True)
     blockage_query = escape(urlencode({key: value for key, value in params.items() if key != "origin_request"}), quote=True)
     exports = [
