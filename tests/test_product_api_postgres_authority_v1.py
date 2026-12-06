@@ -38,10 +38,9 @@ class Authority:
             raise RuntimeError("postgres unavailable")
         return self.rows
 
-    def release_for_snapshot(self, snapshot_id: str) -> dict | None:
-        if snapshot_id != "snap-authority":
-            return None
-        return {"source_sha256": SOURCE_SHA, "source_locator": LOCATOR}
+    def publication_source_proofs(self, releases):
+        return {key: {"source_sha256": SOURCE_SHA, "source_locator": LOCATOR}
+                for key in releases if key == ("release-postgres-1", "snap-authority")}
 
 
 class BlobAuthority:
@@ -115,3 +114,15 @@ def test_real_mode_requires_authority_instead_of_accepting_legacy_files(tmp_path
     with pytest.raises(ProductCorpusError, match="canonical_publication_store_required"):
         from src.product_api_v1 import ProductState
         ProductState("real", paths, _registry(), canonical_publication_store=None, immutable_source_store=BlobAuthority(), usage_ledger=UsageLedger(paths.usage_db))
+
+
+def test_real_mode_cannot_borrow_source_proof_from_another_release_of_same_snapshot(tmp_path):
+    paths = _paths(tmp_path)
+    authority = _authority()
+    authority.rows[0]["publication"]["release_id"] = "release-without-source-proof"
+    blob = BlobAuthority()
+    with pytest.raises(ProductCorpusError, match="product_source_lineage_missing"):
+        create_product_app("real", paths=paths, tenant_registry=_registry(),
+                           canonical_publication_store=authority, immutable_source_store=blob,
+                           usage_ledger=UsageLedger(paths.usage_db))
+    assert blob.reads == 0

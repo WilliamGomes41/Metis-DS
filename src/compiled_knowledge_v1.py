@@ -33,15 +33,6 @@ def compiled_knowledge_inputs(
     except Exception as exc:
         raise CompiledKnowledgeInputError("compiled_knowledge_publication_authority_unavailable") from exc
 
-    try:
-        verify_active_publication_sources(
-            authority_rows,
-            canonical_store=canonical_store,
-            source_store=source_store,
-        )
-    except ProductSourceAuthorityError as exc:
-        raise CompiledKnowledgeInputError(str(exc)) from exc
-
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for row in authority_rows:
@@ -63,4 +54,13 @@ def compiled_knowledge_inputs(
                 "publication": deepcopy(publication),
             }
         )
+
+    try:
+        verify_active_publication_sources(
+            authority_rows,
+            canonical_store=canonical_store,
+            source_store=source_store,
+        )
+    except ProductSourceAuthorityError as exc:
+        raise CompiledKnowledgeInputError(str(exc)) from exc
     return out
