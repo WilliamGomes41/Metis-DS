@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.g2_source_store import G2SourceStoreError, is_g2_locator
+from src.publication.canonical_publication_postgres_v1 import OBJECT_RELEASE_CHANNELS
 from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes, stable_hash
 
 
@@ -59,7 +60,7 @@ def verify_active_publication_sources(
         package = proof.get("package") or {}
         obj = row.get("knowledge_object") or {}
         source = package.get("source") or {}
-        if (selection.get("channel") != "internal_test" or selection.get("snapshot_id") != row["snapshot_id"]
+        if (selection.get("channel") not in OBJECT_RELEASE_CHANNELS or selection.get("snapshot_id") != row["snapshot_id"]
                 or selection.get("object_id") != obj.get("object_id")
                 or selection.get("object_version") != obj.get("object_version")
                 or selection.get("content_hash") != compute_canonical_object_hash(obj)
@@ -70,7 +71,10 @@ def verify_active_publication_sources(
             raise ProductSourceAuthorityError("product_object_release_proof_invalid")
         for dependency in package.get("dependencies") or []:
             target = active_by_release.get((dependency["release_id"], dependency["object_id"]))
-            if (not target or target["snapshot_id"] != dependency["snapshot_id"]
+            target_proof = release_proofs.get((dependency["release_id"], dependency["snapshot_id"])) or {}
+            target_selection = (target_proof.get("object_release") or {}).get("selection") or {}
+            if (not target or target_selection.get("channel") != selection["channel"]
+                    or target["snapshot_id"] != dependency["snapshot_id"]
                     or target["knowledge_object"]["object_version"] != dependency["object_version"]
                     or compute_canonical_object_hash(target["knowledge_object"]) != dependency["content_hash"]
                     or (target["knowledge_object"].get("source") or {}).get("source_checksum") != dependency["source_checksum"]):

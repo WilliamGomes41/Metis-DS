@@ -40,6 +40,11 @@ REQUIRED_TABLES = frozenset(
 )
 
 
+INTERNAL_OBJECT_CHANNEL = "internal_test"
+PRODUCTION_OBJECT_CHANNEL = "production"
+OBJECT_RELEASE_CHANNELS = frozenset({INTERNAL_OBJECT_CHANNEL, PRODUCTION_OBJECT_CHANNEL})
+
+
 class CanonicalPublicationStoreError(RuntimeError):
     """Fail-closed durable publication error."""
 
@@ -249,7 +254,7 @@ class PostgresCanonicalPublicationStore:
         except Exception as exc:
             raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
 
-    def active_object_releases(self, snapshot_id: str) -> dict[tuple[str, str], str]:
+    def active_object_releases(self, snapshot_id: str, *, channel: str = INTERNAL_OBJECT_CHANNEL) -> dict[tuple[str, str], str]:
         try:
             with self._connect() as con:
                 rows = con.execute(
@@ -260,14 +265,15 @@ class PostgresCanonicalPublicationStore:
                         AND e.event_type='release_published'
                     WHERE r.state='active' AND e.details->>'snapshot_id'=%s
                         AND e.details->>'release_scope'='knowledge_object'
-                    """, (snapshot_id,),
+                        AND e.details->'object_release'->'selection'->>'channel'=%s
+                    """, (snapshot_id, channel),
                 ).fetchall()
         except Exception as exc:
             raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
         return {(row["object_id"], row["object_version"]): row["release_id"] for row in rows}
 
     def _active_object_dependencies(self, con: Any, selectors: set[tuple[str, str]], *,
-                                    lock: bool = False) -> dict[tuple[str, str], dict[str, Any]]:
+                                    channel: str, lock: bool = False) -> dict[tuple[str, str], dict[str, Any]]:
         if not selectors:
             return {}
         ids, versions = map(list, zip(*sorted(selectors), strict=True))
@@ -283,7 +289,7 @@ class PostgresCanonicalPublicationStore:
             JOIN audit_events e ON e.entity_type='release' AND e.entity_id=r.release_id
                 AND e.event_type='release_published'
             WHERE r.state='active' AND rel.status='published'
-                AND e.details->'object_release'->'selection'->>'channel'='internal_test'
+                AND e.details->'object_release'->'selection'->>'channel'=%s
                 AND e.details->>'snapshot_id'=source.snapshot_id
                 AND e.details->>'source_sha256'=source.source_checksum
                 AND e.details->>'source_locator'=source.source_locator
@@ -292,7 +298,7 @@ class PostgresCanonicalPublicationStore:
         if lock:
             query += " FOR SHARE OF r"
         result = {}
-        for row in con.execute(query, (ids, versions)).fetchall():
+        for row in con.execute(query, (ids, versions, channel)).fetchall():
             obj = _json_mapping(row["canonical_json"])
             if compute_canonical_object_hash(obj) != row["content_hash"]:
                 raise CanonicalPublicationStoreError("canonical_authority_hash_mismatch")
@@ -307,12 +313,13 @@ class PostgresCanonicalPublicationStore:
             }
         return result
 
-    def active_object_release_dependencies(self, selectors: set[tuple[str, str]]) -> dict[tuple[str, str], dict]:
+    def active_object_release_dependencies(self, selectors: set[tuple[str, str]], *,
+                                           channel: str = INTERNAL_OBJECT_CHANNEL) -> dict[tuple[str, str], dict]:
         if not selectors:
             return {}
         try:
             with self._connect() as con:
-                return self._active_object_dependencies(con, selectors)
+                return self._active_object_dependencies(con, selectors, channel=channel)
         except CanonicalPublicationStoreError:
             raise
         except Exception as exc:
@@ -373,7 +380,7 @@ class PostgresCanonicalPublicationStore:
             if (not logical_document_id or preserve_newer_registry or decision_graph_release
                     or incoming_items != {(selection["object_id"], selection["object_version"],
                                           selection["content_hash"])}
-                    or selection["channel"] != "internal_test"
+                    or selection["channel"] not in OBJECT_RELEASE_CHANNELS
                     or selection["package_hash"] != stable_hash(package)
                     or object_release["object_lineage_id"] != selection["object_id"]
                     or release_id != "release-ko-" + selection["confirmation_id"].replace("-", "")
@@ -405,7 +412,7 @@ class PostgresCanonicalPublicationStore:
                     if object_release is not None:
                         dependencies = object_release["package"]["dependencies"]
                         selectors = {(item["object_id"], item["object_version"]) for item in dependencies}
-                        active = self._active_object_dependencies(con, selectors, lock=True)
+                        active = self._active_object_dependencies(con, selectors, channel=selection["channel"], lock=True)
                         if dependencies != [active[key]["binding"] for key in sorted(active)]:
                             raise CanonicalPublicationStoreError("canonical_object_release_dependencies_changed")
                     existing_source = con.execute(

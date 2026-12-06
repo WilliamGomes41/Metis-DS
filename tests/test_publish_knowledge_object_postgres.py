@@ -34,21 +34,22 @@ pytestmark = [
     pytest.mark.release_control_slop, pytest.mark.release_control_releasebewijs,
 ]
 ORIGIN = "https://testserver"
+AZURE_ORIGIN = "https://console.example.test"
 SOURCE = {"license": "Synthetic test data", "author": "Metis test team", "persistent_id": "urn:metis:test:annotation"}
 
 
-def _session(console, username, password):
-    client = TestClient(application_for(console))
+def _session(console, username, password, *, origin=ORIGIN):
+    client = TestClient(application_for(console), headers={"Origin": origin})
     response = client.post("/login", data={"username": username, "password": password}, follow_redirects=False)
     assert response.status_code == 303, response.text
     return client
 
 
 def _post(client, selection):
-    return client.post("/publish/knowledge-object", data=selection, headers={"Origin": ORIGIN})
+    return client.post("/publish/knowledge-object", data=selection)
 
 
-def _selection(publisher, sid, oid):
+def _selection(publisher, sid, oid, *, label="Intern testkanaal"):
     result = publisher.get("/publish", params={"document": sid, "confirm_object": oid})
     assert result.status_code == 200, result.text
     class ConfirmationForm(HTMLParser):
@@ -68,15 +69,15 @@ def _selection(publisher, sid, oid):
     selection = {}
     ConfirmationForm().feed(result.text)
     assert set(selection) == set(pilot.SELECTION_FIELDS), result.text
-    assert "Intern testkanaal" in result.text
+    assert label in result.text
     return selection
 
 
-def _build_case(production_console, tmp_path, *, approve_first=True):
+def _build_case(production_console, tmp_path, *, approve_first=True, azure=False):
     blob = MemorySourceStore()
     console, actor, sid, original = saved_source(
         production_console, tmp_path, context_function="supported_by", for_build=False,
-        immutable_source_store=blob,
+        immutable_source_store=blob, azure=azure,
     )
     save_second_claim(console, actor, sid)
     execute_build(console, actor, sid)
@@ -88,9 +89,10 @@ def _build_case(production_console, tmp_path, *, approve_first=True):
         approve(console, sid, a["object_id"], reviewer)
     publisher = console.create_account("publisher", "test-publisher-pass", roles=("publisher",))
     digest = console._envelope(sid)["sha256"]
-    settings = {"CONSOLE_TEST_KO_RELEASE_SOURCES": json.dumps({digest: SOURCE})}
+    setting = "METIS_KO_RELEASE_SOURCES" if azure else "CONSOLE_TEST_KO_RELEASE_SOURCES"
+    settings = {setting: json.dumps({digest: SOURCE})}
     restored = production_application(
-        console.root, console.workflow_document_store.config, environment=settings,
+        console.root, console.workflow_document_store.config, environment=settings, azure=azure,
         processing_binder=console._metis_test_processing_binder, immutable_source_store=blob,
     ).state.operations_kernel
     return restored, sid, a, b, publisher["account_id"], reviewer, settings, original
@@ -101,21 +103,44 @@ def case(production_console, tmp_path):
     return _build_case(production_console, tmp_path)
 
 
-def test_publish_exact_ko_in_open_workflow_and_replay_through_restart(case, tmp_path):
-    console, sid, a, b, actor_id, reviewer, settings, _ = case
+@pytest.mark.parametrize("azure", [False, True])
+def test_publish_exact_ko_in_open_workflow_and_replay_through_restart(production_console, tmp_path, azure):
+    console, sid, a, b, actor_id, reviewer, settings, _ = _build_case(production_console, tmp_path, azure=azure)
+    origin = AZURE_ORIGIN if azure else ORIGIN
+    channel = "production" if azure else "internal_test"
     aid, bid = a["object_id"], b["object_id"]
     assert bid in console.consider_publish(actor_id=actor_id, snapshot_id=sid)["unresolved_review_object_ids"]
-    client = _session(console, "publisher", "test-publisher-pass")
-    selection = _selection(client, sid, aid)
+    client = _session(console, "publisher", "test-publisher-pass", origin=origin)
+    selection = _selection(client, sid, aid, label="Productie" if azure else "Intern testkanaal")
+    assert selection["channel"] == channel
 
     bad = _post(client, {**selection, "content_hash": "0" * 64})
     assert bad.status_code == 409, bad.text
     assert client.post("/publish/knowledge-object", data=selection, headers={"Origin": "https://other.invalid"}).status_code == 403
-    no_publisher = _session(console, "reviewer", "human-build-secret")
+    no_publisher = _session(console, "reviewer", "human-build-secret", origin=origin)
     assert _post(no_publisher, selection).status_code >= 400
 
     store = console.canonical_publication_store
     assert store.active_publication_rows() == []
+    if azure:
+        assert _post(client, {**selection, "channel": "internal_test"}).status_code == 409
+        with pytest.raises(ValueError, match="object_release_requires_azure_publication_authority"):
+            pilot.configure_production(console, next(iter(settings.values())), running_in_azure=False)
+        from src.integrity_kernel import stamp_canonical_hashes
+        from tests.test_product_api_postgres_authority_v1 import _object
+
+        envelope = console._envelope(sid)
+        sha, locator = envelope["sha256"], envelope["immutable_storage_locator"]
+        legacy = _object()
+        legacy.update(object_id="legacy-object", document_id="legacy-document")
+        legacy["source"]["source_checksum"] = sha
+        store.persist_published_release(
+            logical_document_id="legacy-logical", working_revision_id="legacy-working",
+            snapshot_id="legacy-source", release_id="legacy-release", release_version="1",
+            release_owner="test", source_sha256=sha, source_locator=locator,
+            published_at="2026-10-20T12:00:00+00:00",
+            objects=[stamp_canonical_hashes(legacy)],
+        )
     with store._connect() as con:
         build_count = con.execute(
             "SELECT count(*) AS n FROM workflow.annotation_build_commands WHERE snapshot_id=%s", (sid,)
@@ -127,9 +152,9 @@ def test_publish_exact_ko_in_open_workflow_and_replay_through_restart(case, tmp_
     release_id = releases[0]
     assert releases == [release_id] * 2
     assert _post(client, {**selection, "package_hash": "0" * 64}).status_code == 409
-    assert store.active_object_releases(sid) == {(aid, selection["object_version"]): release_id}
-    assert store.active_object_release_dependencies({(aid, a["object_version"])}) == {}
-    dependency = store.active_object_release_dependencies({(aid, selection["object_version"])})
+    assert store.active_object_releases(sid, channel=channel) == {(aid, selection["object_version"]): release_id}
+    assert store.active_object_release_dependencies({(aid, a["object_version"])}, channel=channel) == {}
+    dependency = store.active_object_release_dependencies({(aid, selection["object_version"])}, channel=channel)
     assert dependency[(aid, selection["object_version"])]["binding"] == {
         "object_id": aid, "object_version": selection["object_version"],
         "content_hash": selection["content_hash"], "release_id": release_id, "snapshot_id": sid,
@@ -176,6 +201,7 @@ def test_publish_exact_ko_in_open_workflow_and_replay_through_restart(case, tmp_
         assert result["object_version"] == selection["object_version"]
         assert result["content_hash"] == selection["content_hash"]
         assert result["release"]["release_id"] == release_id
+        assert result["release"]["channel"] == channel
         assert result["source"]["persistent_id"] == SOURCE["persistent_id"]
         assert api.get("/v1/knowledge/" + bid, headers=headers).status_code == 404
         reference = {"origin": "knowledge", "release_id": release_id,
@@ -185,16 +211,21 @@ def test_publish_exact_ko_in_open_workflow_and_replay_through_restart(case, tmp_
         assert checked.json()["results"][0]["state"] == "active"
 
     resumed = production_application(
-        console.root, console.workflow_document_store.config, environment=settings,
+        console.root, console.workflow_document_store.config, environment=settings, azure=azure,
         processing_binder=console._metis_test_processing_binder, immutable_source_store=console.immutable_source_store,
     ).state.operations_kernel
-    assert _post(_session(resumed, "publisher", "test-publisher-pass"), selection).status_code == 200
+    assert _post(_session(resumed, "publisher", "test-publisher-pass", origin=origin), selection).status_code == 200
+    if azure:
+        assert resumed._verify_active_authority_sources() == 2
+        assert {row["publication"]["release_id"] for row in store.active_publication_rows()} == {
+            release_id, "legacy-release",
+        }
     assert not resumed.snapshot_is_published(sid)
     assert bid in resumed.consider_publish(actor_id=actor_id, snapshot_id=sid)["unresolved_review_object_ids"]
     approve(resumed, sid, bid, reviewer)
-    assert store.active_object_releases(sid) == {(aid, selection["object_version"]): release_id}
+    assert store.active_object_releases(sid, channel=channel) == {(aid, selection["object_version"]): release_id}
     disabled = restart_production(console)
-    assert _post(_session(disabled, "publisher", "test-publisher-pass"), selection).status_code == 404
+    assert _post(_session(disabled, "publisher", "test-publisher-pass", origin=origin), selection).status_code == 404
 
 
 def test_ordinary_deletion_preserves_open_review_and_released_source(case, monkeypatch):

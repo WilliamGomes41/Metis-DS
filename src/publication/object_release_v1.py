@@ -1,4 +1,4 @@
-"""First, explicitly confirmed knowledge-object release in the isolated pilot."""
+"""First, explicitly confirmed release of an exact knowledge-object version."""
 from __future__ import annotations
 
 import json
@@ -12,7 +12,9 @@ from psycopg.conninfo import conninfo_to_dict
 from src.integrity_kernel import compute_canonical_object_hash, stable_hash
 from src.knowledge_relations_v1 import confirmed_semantic_relations_for_serving
 from src.operations_console_v1 import ConsoleError
-from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError
+from src.publication.canonical_publication_postgres_v1 import (
+    CanonicalPublicationStoreError, INTERNAL_OBJECT_CHANNEL, PRODUCTION_OBJECT_CHANNEL,
+)
 from src.publication.publication_readiness_v1 import PublicationReadinessMixin, _publication_object_rows
 from src.retrieval.retrieval_projection_v2 import build_projection
 from src.review.knowledge_object_state_v1 import is_definitively_approved
@@ -24,7 +26,6 @@ from src.vorming.source_bound_fields_v2 import CONTEXT_KEY
 from src.vorming.source_containers_v1 import source_accountability
 from src.workflows.workflow_transaction_v1 import workflow_transaction
 
-CHANNEL = "internal_test"
 SOURCE_FIELDS = ("license", "author", "persistent_id")
 SELECTION_FIELDS = ("snapshot_id", "working_revision_id", "object_id", "object_version",
                     "content_hash", "package_hash", "channel", "confirmation_id")
@@ -50,6 +51,20 @@ def configure_pilot(console, raw: str, *, running_in_azure: bool) -> None:
     if (identity["address"] not in ({None} if unix_socket else {"127.0.0.1", "::1"})
             or not re.fullmatch(r"metis_(?:test_[a-z0-9_]+|718_[0-9a-f]{32})", identity["database"])):
         raise ValueError("object_release_requires_isolated_postgres")
+    _configure_sources(console, raw, channel=INTERNAL_OBJECT_CHANNEL)
+
+
+def configure_production(console, raw: str, *, running_in_azure: bool) -> None:
+    canonical = console.canonical_publication_store.config
+    workflow = console.workflow_document_store.config
+    coordinates = ("host", "database", "user", "dsn")
+    if (not running_in_azure or console.immutable_source_store is None
+            or any(getattr(canonical, key, "") != getattr(workflow, key, "") for key in coordinates)):
+        raise ValueError("object_release_requires_azure_publication_authority")
+    _configure_sources(console, raw, channel=PRODUCTION_OBJECT_CHANNEL)
+
+
+def _configure_sources(console, raw: str, *, channel: str) -> None:
     sources = json.loads(raw)
     if not isinstance(sources, dict) or not sources or any(
         not _HEX.fullmatch(digest) or not isinstance(package, dict)
@@ -59,6 +74,7 @@ def configure_pilot(console, raw: str, *, running_in_azure: bool) -> None:
     ):
         raise ValueError("object_release_source_catalog_invalid")
     console.object_release_sources = sources
+    console.object_release_channel = channel
 
 
 def _dependency_selectors(obj: dict) -> set[tuple[str, str]]:
@@ -66,11 +82,11 @@ def _dependency_selectors(obj: dict) -> set[tuple[str, str]]:
             for row in confirmed_semantic_relations_for_serving(obj)}
 
 
-def _dependency_package(store, obj: dict) -> list[dict]:
+def _dependency_package(store, obj: dict, *, channel: str) -> list[dict]:
     pending = _dependency_selectors(obj)
     resolved: dict[tuple[str, str], dict] = {}
     while pending:
-        batch = store.active_object_release_dependencies(pending)
+        batch = store.active_object_release_dependencies(pending, channel=channel)
         if set(batch) != pending:
             raise ConsoleError("object_release_dependency_unavailable")
         resolved.update(batch)
@@ -120,7 +136,7 @@ def _prepare(console, snapshot_id: str, object_id: str) -> tuple[dict, dict, dic
     if not (relations or literal or source_bound.get("entries") or evidence_absent):
         raise ConsoleError("object_release_reviewed_context_missing")
 
-    dependencies = _dependency_package(console.canonical_publication_store, obj)
+    dependencies = _dependency_package(console.canonical_publication_store, obj, channel=console.object_release_channel)
     candidate_publication = {"release_id": "preview", "release_version": "preview",
                              "published_at": "2000-01-01T00:00:00+00:00"}
     projected, blocked = build_projection([
@@ -140,12 +156,12 @@ def _prepare(console, snapshot_id: str, object_id: str) -> tuple[dict, dict, dic
     return envelope, obj, package
 
 
-def _selection(envelope: dict, obj: dict, package: dict) -> dict[str, str]:
+def _selection(envelope: dict, obj: dict, package: dict, *, channel: str) -> dict[str, str]:
     return {
         "snapshot_id": envelope["snapshot_id"], "working_revision_id": envelope["working_revision_id"],
         "object_id": obj["object_id"], "object_version": obj["object_version"],
         "content_hash": compute_canonical_object_hash(obj), "package_hash": stable_hash(package),
-        "channel": CHANNEL,
+        "channel": channel,
     }
 
 
@@ -157,7 +173,7 @@ def preview(console, *, actor_id: str, snapshot_id: str, object_id: str) -> dict
         envelope, obj, package = _prepare(console, snapshot_id, object_id)
     except CanonicalPublicationStoreError as exc:
         raise ConsoleError(str(exc)) from exc
-    return {"selection": {**_selection(envelope, obj, package), "confirmation_id": str(uuid4())},
+    return {"selection": {**_selection(envelope, obj, package, channel=console.object_release_channel), "confirmation_id": str(uuid4())},
             "source": package["source"], "text": obj["content"]["clean_text"],
             "release_context": package["context"], "dependencies": package["dependencies"]}
 
@@ -166,7 +182,7 @@ def publish(console, *, actor_id: str, selection: dict[str, str]) -> str:
     if not getattr(console, "object_release_sources", None):
         raise ConsoleError("object_release_disabled")
     if (set(selection) != set(SELECTION_FIELDS) or any(not value or len(value) > 160 for value in selection.values())
-            or selection["channel"] != CHANNEL or not _HEX.fullmatch(selection["content_hash"])
+            or selection["channel"] != console.object_release_channel or not _HEX.fullmatch(selection["content_hash"])
             or not _HEX.fullmatch(selection["package_hash"])):
         raise ConsoleError("object_release_confirmation_invalid")
     try:
@@ -196,7 +212,7 @@ def publish(console, *, actor_id: str, selection: dict[str, str]) -> str:
                 raise ConsoleError("object_release_selection_changed")
             console._reload_store_locked()
             envelope, obj, package = _prepare(console, snapshot_id, selection["object_id"])
-            if _selection(envelope, obj, package) != {key: selection[key] for key in SELECTION_FIELDS
+            if _selection(envelope, obj, package, channel=console.object_release_channel) != {key: selection[key] for key in SELECTION_FIELDS
                                                       if key != "confirmation_id"}:
                 raise ConsoleError("object_release_selection_changed")
             store.persist_published_release(
