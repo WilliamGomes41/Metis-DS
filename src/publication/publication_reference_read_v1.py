@@ -60,9 +60,25 @@ def observe(store, selectors: list[tuple[str, str, str, str]]) -> PublicationObs
                        JOIN publication_releases successor ON successor.release_id=next.entity_id
                        WHERE a.entity_type='object' AND a.entity_id=i.object_id
                          AND a.entity_version=i.object_version AND a.event_type='superseded'
-                         AND COALESCE(pub.details->>'release_scope','document')='document'
-                         AND COALESCE(next.details->>'release_scope','document')='document'
                          AND next.details->>'logical_document_id'=pub.details->>'logical_document_id'
+                         AND a.event_at=successor.published_at
+                         AND (
+                         (pub.details->>'release_scope'='knowledge_object'
+                          AND next.details->>'release_scope'='knowledge_object'
+                          AND a.details->>'previous_release_id'=i.release_id
+                          AND (next.details#>>'{object_release,package,predecessor,release_id}',
+                               next.details#>>'{object_release,package,predecessor,object_id}',
+                               next.details#>>'{object_release,package,predecessor,object_version}',
+                               next.details#>>'{object_release,package,predecessor,content_hash}')
+                            =(i.release_id,i.object_id,i.object_version,i.content_hash)
+                          AND next.details#>>'{object_release,selection,channel}'
+                              =pub.details#>>'{object_release,selection,channel}'
+                          AND next.details#>>'{object_release,object_lineage_id}'
+                              =pub.details#>>'{object_release,object_lineage_id}'
+                          AND next.details#>>'{object_release,package,predecessor,snapshot_id}'
+                              =pub.details->>'snapshot_id')
+                         OR (COALESCE(pub.details->>'release_scope','document')='document'
+                         AND COALESCE(next.details->>'release_scope','document')='document'
                          AND successor.published_at=(
                              SELECT min(later.published_at) FROM publication_releases later
                              JOIN audit_events event ON event.entity_type='release'
@@ -75,7 +91,7 @@ def observe(store, selectors: list[tuple[str, str, str, str]]) -> PublicationObs
                                      AND activation.details->>'release_id'=later.release_id
                                      AND COALESCE(activation.details->>'historical_recovery','false')='false'
                                      AND COALESCE(activation.details->>'registry_preserved','false')='false')
-                         ) AND a.event_at=successor.published_at
+                         )))
                    ) AS supersession
               FROM matching m JOIN publication_release_items i USING (release_id)
               JOIN publication_releases rel USING (release_id)

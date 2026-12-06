@@ -71,6 +71,14 @@ def collect_publication(console, *, actor_id, snapshot_id, object_release_id="")
                 'source_hash': sha(release.get('source_sha256')),
                 'published_at': timestamp(release.get('published_at')),
                 'items': _items(release.get('objects'))}
+            if object_release_id and (predecessor := release.get("predecessor")):
+                result['release']['predecessor'] = {
+                    "release_id": _identity(predecessor.get("release_id")),
+                    "snapshot_id": _identity(predecessor.get("snapshot_id")),
+                    **dict(zip(("object_id", "object_version", "content_hash"), _items([predecessor])[0])),
+                }
+            if object_release_id and release.get("withdrawal"):
+                result['release']['withdrawal'] = release["withdrawal"]
             try:
                 if hasattr(store, 'active_release_items'):
                     result['registry_items'] = _items(store.active_release_items(release['release_id']))

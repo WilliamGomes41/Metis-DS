@@ -219,9 +219,15 @@ def compose_console() -> tuple[OperationsConsole, bool]:
         workflow_remaining_store=workflow_remaining_store,
     )
     pilot_sources = os.environ.get("CONSOLE_TEST_KO_RELEASE_SOURCES", "").strip()
-    if pilot_sources:
-        from src.publication.object_release_v1 import configure_pilot
-        configure_pilot(console, pilot_sources, running_in_azure=running_in_azure)
+    production_sources = os.environ.get("METIS_KO_RELEASE_SOURCES", "").strip()
+    if pilot_sources and production_sources:
+        raise ValueError("object_release_channel_configuration_conflict")
+    if pilot_sources or production_sources:
+        from src.publication.object_release_v1 import configure_pilot, configure_production
+        if production_sources:
+            configure_production(console, production_sources, running_in_azure=running_in_azure)
+        else:
+            configure_pilot(console, pilot_sources, running_in_azure=running_in_azure)
     card_mode = os.environ.get('CONSOLE_REVIEW_CARD_READS', 'legacy')
     if card_mode not in {'legacy', 'compact'}:
         raise ValueError('review_card_read_mode_invalid')
@@ -239,7 +245,7 @@ def compose_console() -> tuple[OperationsConsole, bool]:
 def build_console_app(console: OperationsConsole, *, trusted_origin=None, topology=None):
     """Install the production routes for both ASGI startup and console tests."""
     app = create_console_app(console, trusted_origin=trusted_origin)
-    install_publish_readiness_ui(app, console)
+    install_publish_readiness_ui(app, console, trusted_origin=trusted_origin)
     install_document_status_ui(app, console)
     install_review_workboard(app, console)
     install_proportionate_review_routes(app, console)
