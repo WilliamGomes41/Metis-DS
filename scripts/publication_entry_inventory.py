@@ -11,8 +11,9 @@ same command for the baseline (a git ref) and the treatment (the work tree):
     python scripts/publication_entry_inventory.py --compare output/inventory-baseline.json output/inventory-treatment.json
 
 ``--retired NAME`` fails when an entry still has callers in ``src/``; use it
-only after the slice that retires that entry. ``--kept NAME`` fails when a
-supported evidence route has disappeared. The script never runs Metis code.
+only after the slice that retires that entry. ``--limit NAME=N`` fails when an
+entry has more than N callers in ``src/``, for a deliberately kept compatibility
+caller. ``--kept NAME`` fails when a supported evidence route has disappeared. The script never runs Metis code.
 
 # release-control-evidence: scope/belofte
 # release-control-evidence: releasebewijs
@@ -118,9 +119,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--compare', nargs=2, type=Path, metavar=('BASELINE', 'TREATMENT'))
     parser.add_argument('--retired', action='append', default=[], choices=sorted(ENTRIES),
                         help='require zero callers in src/ for this entry')
+    parser.add_argument('--limit', action='append', default=[], metavar='NAME=N',
+                        help='require at most N callers in src/ for this entry')
     parser.add_argument('--kept', action='append', default=[], choices=sorted(ENTRIES),
                         help='require at least one caller in src/ for this entry')
     args = parser.parse_args(argv)
+    limits = {}
+    for item in args.limit:
+        name, _, maximum = item.partition('=')
+        if name not in ENTRIES or not maximum.isdigit():
+            parser.error(f'--limit expects NAME=N with NAME in {sorted(ENTRIES)}: {item}')
+        limits[name] = int(maximum)
 
     if args.compare:
         baseline, treatment = (json.loads(path.read_text(encoding='utf-8')) for path in args.compare)
@@ -137,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
 
     failures = [f'{name}: {current["entries"][name]["counts"]["src"]} caller(s) remain in src/'
                 for name in args.retired if current['entries'][name]['counts']['src']]
+    failures += [f'{name}: {current["entries"][name]["counts"]["src"]} caller(s) in src/, limit {maximum}'
+                 for name, maximum in limits.items() if current['entries'][name]['counts']['src'] > maximum]
     failures += [f'{name}: no caller left in src/' for name in args.kept
                  if not current['entries'][name]['counts']['src']]
     for failure in failures:

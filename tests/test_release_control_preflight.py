@@ -423,6 +423,7 @@ def test_ci_reuses_full_suite_for_native_proof_artifacts() -> None:
         "output/pg-without-mirrors.xml", "output/reprocessing-708.xml", "output/blockage-diagnostics.xml",
         "output/refusal-postgres.xml", "output/a10-native.xml", "output/a08-native.xml",
         "output/processing-trace.xml", "output/publication-references.xml",
+        "output/1293-native.xml",
     }
     reference_command = proof_commands[outputs.index("output/publication-references.xml")]
     assert reference_command.endswith(" tests/test_publication_references_v1.py")

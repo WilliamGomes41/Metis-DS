@@ -1,0 +1,1195 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="28" skipped="2" tests="75" time="81.245" timestamp="2026-12-06T10:48:18.042922+00:00" hostname="vm"><testcase classname="tests.test_human_annotation_smetten_regression" name="test_smetten_exception_survives_human_annotation_build_and_review" time="3.709"><failure message="assert (200 == 200 and 'data-passag...6e54f6c3d62&quot;' not in '&lt;!doctype h...&gt;\n&lt;/html&gt;\n'&#10; +  where 200 = &lt;Response [200 OK]&gt;.status_code&#10;  &#10;  'data-passage-id=&quot;c...m-1733c6e54f6c3d62&quot;' is contained here:&#10;  ?           ^^^^^^^^^^^^^^^^^^^^^ ^^^^^^^^^^^^^&#10;    tory&quot;&gt;&lt;li data-passage-id=&quot;console-test-synthetische-smetten-proef-1-e3d0a522-sem-1733c6e54f6c3d62&quot; data-passage-category=&quot;handled&quot;&gt;&lt;a class=&quot;review-row-title&quot; href=&quot;/review?document=snap-e3d0a522ebf9dde0-ad05ee90&amp;amp;object=console-test-synthetische-smetten-proef-1-e3d0a522-sem-1733c6e54f6c3d62&amp;amp;task=inventory&quot;&gt;Controleer bij iedere patiënt dagelijks de huid. Leg de waarneming vast.&lt;/a&gt;&lt;p&gt;Afgehandeld · Goedgekeurd&lt;/p&gt;&lt;p class=&quot;review-next-action&quot;&gt;Bekijk de b...&#10;  &#10;  ...Full output truncated (287 lines hidden), use '-vv' to show)">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_smetten_exception_survive0')
+production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e6dcb0d60&gt;
+
+    def test_smetten_exception_survives_human_annotation_build_and_review(tmp_path, production_console):
+        source = Path(__file__).parent / 'fixtures/smetten-documenttoets.html'
+        original = 'Controleer dagelijks de huid. Leg de waarneming vast.'
+        recommendation = 'Controleer bij iedere patiënt dagelijks de huid. Leg de waarneming vast.'
+        population = 'iedere patiënt'
+        situation = 'Bij zorg thuis.'
+        additional_context = 'Met huid wordt hier de intacte huid bedoeld.'
+        data = (source.read_text().replace(original, recommendation)
+                .replace('&lt;/body&gt;', f'&lt;p&gt;{situation}&lt;/p&gt;&lt;p&gt;{additional_context}&lt;/p&gt;&lt;/body&gt;')).encode()
+        exception = 'Sla de dagelijkse huidcontrole over als de patiënt de controle weigert.'
+        console = production_console(root=tmp_path)
+        researcher = console.create_account(username='annotator', password='fixture-only', roles=('researcher',))
+        reviewer = console.create_account(username='reviewer', password='fixture-only', roles=('reviewer', 'publisher'))
+        actor = researcher['account_id']
+        sid = console.receive_source(actor_id=actor, filename=source.name, data=data,
+            content_type='text/html', ingest_kind='new', title='Synthetische Smetten-proef',
+            version='1', date='2026-11-18', live_url='', class_='richtlijn', family='test',
+            named_reviewers=[reviewer['account_id']])['snapshot_id']
+        view = annotation.prepare(console, actor_id=actor, snapshot_id=sid,
+                                  expected_revision=console.objects_revision(sid))
+        core = anchor(view, recommendation)
+        condition = anchor(view, 'Pas deze aanbeveling toe', role='condition')
+        exception_range = anchor(view, exception, role='exception')
+        assert exception_range['block_id'] != core['block_id']
+        exception_span = {key: exception_range[key] for key in ('block_id', 'start', 'end')}
+    
+        fields = {key: {'span': None, 'missing_reason': 'not_applicable'} for key in FIELDS}
+        for field, text in [('predicate_span', 'Controleer'), ('recommended_action', 'Controleer bij iedere patiënt dagelijks de huid'),
+                            ('action_object_or_goal', 'de huid')]:
+            start = recommendation.index(text)
+            fields[field] = {'span': {'block_id': core['block_id'], 'start': start, 'end': start + len(text)},
+                             'quote': text, 'missing_reason': None}
+        fields['target_group_span'] = {'span': None, 'missing_reason': 'not_stated'}
+        fields.update(type_evidence_spans={'core': True}, recommendation_evidence_span={'core': True})
+        start = recommendation.index(population)
+        population_range = anchor(view, population, role='population', start=start, end=start + len(population))
+        assert population_range['block_id'] == core['block_id']
+        assert core['start'] &lt; population_range['start'] &lt; population_range['end'] &lt; core['end']
+        request = command(view, ranges=[core, population_range, condition,
+            anchor(view, situation, role='scope'), anchor(view, additional_context, role='context')], status='ready')
+        request['selection'].update(evidence_not_applicable=True, field_evidence=fields)
+        saved = annotation.save(console, actor_id=actor, **request)
+    
+        overview = build.overview(console, actor_id=actor, snapshot_id=sid)
+        pending = annotation.overview(console, actor_id=actor, snapshot_id=sid, include_source_work=True)
+        assert any({**exception_span, 'quote': exception}.items() &lt;= gap.items()
+                   for gap in pending['source_work']['ranges'])
+        assert not overview['can_finalize']
+    
+        request.update(command_id=str(uuid4()), expected_revision=saved['revision'],
+                       expected_generation=saved['generation'])
+        request['selection']['ranges'].append(exception_range)
+        annotation.save(console, actor_id=actor, **request)
+        from tests.test_human_annotation_build_postgres import open_document_check
+        open_document_check(console, actor, sid)
+        overview = build.overview(console, actor_id=actor, snapshot_id=sid)
+        assert overview['can_finalize'], overview['inspection']
+        execute_build(console, actor, sid)
+    
+        obj = candidate(console, sid)
+        oid = obj['object_id']
+        assert obj['content']['clean_text'] == recommendation
+        context = obj['metadata']['source_bound_context']['entries']
+        entry, = [item for item in context if item['role'] == 'exception']
+        assert entry['span'] == exception_span and entry['text'] == exception
+        assert entry['source_mapping']
+    
+        with TestClient(application_for(console)) as client:
+            login = client.post('/login', data={'username': 'reviewer', 'password': 'fixture-only'},
+                                follow_redirects=False)
+            assert login.status_code == 303
+            review = client.get('/review', params={'document': sid, 'object': oid})
+            inventory = client.get('/review', params={'document': sid, 'task': 'inventory'})
+            assert f'data-passage-id="{oid}"' in inventory.text
+            publish = client.get('/publish', params={'document': sid})
+            assert publish.status_code == 200 and f'data-publish-object="{oid}"' not in publish.text
+            assert f'href="/review?document={sid}&amp;amp;object={oid}"' in publish.text
+        assert review.status_code == 200
+        # The literal can also occur in the expandable source. Require it in the
+        # existing object summary under the specific exception label.
+        assert f'&lt;th scope="row"&gt;Uitzondering&lt;/th&gt;&lt;td&gt;&lt;p&gt;{exception}' in review.text
+    
+        card = review.text.split('class="ko-meaning-table"', 1)[1].split('&lt;/table&gt;', 1)[0]
+        assert '&lt;th colspan="2"&gt;Toepassing&lt;/th&gt;' in card
+        receipt = knowledge_connections_html(obj, [obj])
+        for label, text in [('Doelgroep', population), ('Situatie', situation),
+                            ('Voorwaarde', 'Pas deze aanbeveling toe als de huid zichtbaar is.'), ('Aanvullende context', additional_context)]:
+            assert f'&lt;th scope="row"&gt;{label}&lt;/th&gt;&lt;td&gt;&lt;p&gt;{text}' in card
+            assert f'&lt;dt&gt;{label}&lt;/dt&gt;&lt;dd&gt;{text}' in receipt
+            assert receipt.count(text) == 1
+        assert 'Niet expliciet vermeld' not in card + receipt
+    
+        from tests.ko_review_fixture_support import affirmative_assessment
+        from tests.production_support import restart_production
+    
+        console.review_object(actor_id=reviewer['account_id'], snapshot_id=sid, object_id=oid,
+                              decision='approve', confirmed_object_type='recommendation',
+                              assessment=affirmative_assessment(), evidence_not_applicable=True)
+        reopened = restart_production(console)
+        stored = candidate(reopened, sid)
+        with TestClient(application_for(reopened)) as client:
+            assert client.post('/login', data={'username': 'reviewer', 'password': 'fixture-only'},
+                               follow_redirects=False).status_code == 303
+            inventory = client.get('/review', params={'document': sid, 'task': 'inventory'})
+&gt;           assert inventory.status_code == 200 and f'data-passage-id="{oid}"' not in inventory.text
+E           assert (200 == 200 and 'data-passag...6e54f6c3d62"' not in '&lt;!doctype h...&gt;\n&lt;/html&gt;\n'
+E            +  where 200 = &lt;Response [200 OK]&gt;.status_code
+E             
+E             'data-passage-id="c...m-1733c6e54f6c3d62"' is contained here:
+E             ?           ^^^^^^^^^^^^^^^^^^^^^ ^^^^^^^^^^^^^
+E               tory"&gt;&lt;li data-passage-id="console-test-synthetische-smetten-proef-1-e3d0a522-sem-1733c6e54f6c3d62" data-passage-category="handled"&gt;&lt;a class="review-row-title" href="/review?document=snap-e3d0a522ebf9dde0-ad05ee90&amp;amp;object=console-test-synthetische-smetten-proef-1-e3d0a522-sem-1733c6e54f6c3d62&amp;amp;task=inventory"&gt;Controleer bij iedere patiënt dagelijks de huid. Leg de waarneming vast.&lt;/a&gt;&lt;p&gt;Afgehandeld · Goedgekeurd&lt;/p&gt;&lt;p class="review-next-action"&gt;Bekijk de b...
+E             
+E             ...Full output truncated (287 lines hidden), use '-vv' to show)
+
+tests/test_human_annotation_smetten_regression.py:125: AssertionError</failure></testcase><testcase classname="tests.test_human_annotation_review_postgres" name="test_correction_preserves_required_independent_ingest_reviewers[two_others]" time="2.360"><failure message="AssertionError: assert False&#10; +  where False = &lt;function test_correction_preserves_required_independent_ingest_reviewers.&lt;locals&gt;.published_rows at 0x7f1e53e427a0&gt;('console-test-menselijke-opbouw-1-0-1ce78dd5-sem-bc69475c81389004')">production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e6af32f20&gt;
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_correction_preserves_requ0')
+option = 'two_others'
+
+    @pytest.mark.parametrize('option', ['two_others', 'uploader_and_other'])
+    def test_correction_preserves_required_independent_ingest_reviewers(production_console, tmp_path, option):
+        from src.review.review_duty_v1 import review_stage, SECOND_REVIEW
+        console, actor, sid, original = saved_source(production_console, tmp_path, review_option=option,
+            four_eyes=True, context_function='supported_by')
+        chosen = deepcopy(console._envelope(sid)['review_configuration'])
+        policy = deepcopy(console._envelope(sid)['review_policy'])
+        first = policy['primary']
+        second = policy['assignments'][0]['reviewer_id']
+        execute_build(console, actor, sid)
+        from fastapi.testclient import TestClient
+        from tests.production_support import application_for
+    
+        console.create_account(username='publisher', password='publish-fixture', roles=('publisher',))
+        publisher = TestClient(application_for(console))
+        assert publisher.post('/login', data={'username': 'publisher', 'password': 'publish-fixture'},
+                              follow_redirects=False).status_code == 303
+    
+        def published_rows(oid):
+            response = publisher.get('/publish', params={'document': sid})
+            assert response.status_code == 200
+            return f'data-publish-object="{oid}"' in response.text
+    
+        for cycle in range(2):
+            obj = candidate(console, sid)
+            approve(console, sid, obj['object_id'], first)
+            obj = candidate(console, sid)
+            assert review_stage(obj, review_path='richtlijn', bindings=console.object_review_bindings(sid),
+                                fragments=console.review_source_fragments(sid)) == SECOND_REVIEW
+            assert not published_rows(obj['object_id'])
+            # The existing owner treats the same person's already exact judgment
+            # as a replay. It must never count it as an independent second vote.
+            console.approve_second_review(actor_id=first, snapshot_id=sid, object_id=obj['object_id'],
+                assessment=affirmative_assessment())
+            assert {b['reviewer_id'] for b in console.object_review_bindings(sid) if b['valid']} == {first}
+            assert review_stage(candidate(console, sid), review_path='richtlijn', bindings=console.object_review_bindings(sid),
+                                fragments=console.review_source_fragments(sid)) == SECOND_REVIEW
+            console.approve_second_review(actor_id=second, snapshot_id=sid, object_id=obj['object_id'],
+                assessment=affirmative_assessment())
+            assert len({b['reviewer_id'] for b in console.object_review_bindings(sid) if b['valid']}) == 2
+&gt;           assert published_rows(obj['object_id'])
+E           AssertionError: assert False
+E            +  where False = &lt;function test_correction_preserves_required_independent_ingest_reviewers.&lt;locals&gt;.published_rows at 0x7f1e53e427a0&gt;('console-test-menselijke-opbouw-1-0-1ce78dd5-sem-bc69475c81389004')
+
+tests/test_human_annotation_review_postgres.py:446: AssertionError</failure></testcase><testcase classname="tests.test_human_annotation_review_postgres" name="test_correction_preserves_required_independent_ingest_reviewers[uploader_and_other]" time="2.265"><failure message="AssertionError: assert False&#10; +  where False = &lt;function test_correction_preserves_required_independent_ingest_reviewers.&lt;locals&gt;.published_rows at 0x7f1e53c22de0&gt;('console-test-menselijke-opbouw-1-0-1ce78dd5-sem-bc69475c81389004')">production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e6af32700&gt;
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_correction_preserves_requ1')
+option = 'uploader_and_other'
+
+    @pytest.mark.parametrize('option', ['two_others', 'uploader_and_other'])
+    def test_correction_preserves_required_independent_ingest_reviewers(production_console, tmp_path, option):
+        from src.review.review_duty_v1 import review_stage, SECOND_REVIEW
+        console, actor, sid, original = saved_source(production_console, tmp_path, review_option=option,
+            four_eyes=True, context_function='supported_by')
+        chosen = deepcopy(console._envelope(sid)['review_configuration'])
+        policy = deepcopy(console._envelope(sid)['review_policy'])
+        first = policy['primary']
+        second = policy['assignments'][0]['reviewer_id']
+        execute_build(console, actor, sid)
+        from fastapi.testclient import TestClient
+        from tests.production_support import application_for
+    
+        console.create_account(username='publisher', password='publish-fixture', roles=('publisher',))
+        publisher = TestClient(application_for(console))
+        assert publisher.post('/login', data={'username': 'publisher', 'password': 'publish-fixture'},
+                              follow_redirects=False).status_code == 303
+    
+        def published_rows(oid):
+            response = publisher.get('/publish', params={'document': sid})
+            assert response.status_code == 200
+            return f'data-publish-object="{oid}"' in response.text
+    
+        for cycle in range(2):
+            obj = candidate(console, sid)
+            approve(console, sid, obj['object_id'], first)
+            obj = candidate(console, sid)
+            assert review_stage(obj, review_path='richtlijn', bindings=console.object_review_bindings(sid),
+                                fragments=console.review_source_fragments(sid)) == SECOND_REVIEW
+            assert not published_rows(obj['object_id'])
+            # The existing owner treats the same person's already exact judgment
+            # as a replay. It must never count it as an independent second vote.
+            console.approve_second_review(actor_id=first, snapshot_id=sid, object_id=obj['object_id'],
+                assessment=affirmative_assessment())
+            assert {b['reviewer_id'] for b in console.object_review_bindings(sid) if b['valid']} == {first}
+            assert review_stage(candidate(console, sid), review_path='richtlijn', bindings=console.object_review_bindings(sid),
+                                fragments=console.review_source_fragments(sid)) == SECOND_REVIEW
+            console.approve_second_review(actor_id=second, snapshot_id=sid, object_id=obj['object_id'],
+                assessment=affirmative_assessment())
+            assert len({b['reviewer_id'] for b in console.object_review_bindings(sid) if b['valid']}) == 2
+&gt;           assert published_rows(obj['object_id'])
+E           AssertionError: assert False
+E            +  where False = &lt;function test_correction_preserves_required_independent_ingest_reviewers.&lt;locals&gt;.published_rows at 0x7f1e53c22de0&gt;('console-test-menselijke-opbouw-1-0-1ce78dd5-sem-bc69475c81389004')
+
+tests/test_human_annotation_review_postgres.py:446: AssertionError</failure></testcase><testcase classname="tests.test_ko_publication_readiness_postgres" name="test_selected_publish_page_explains_open_objects_without_changing_work" time="1.280"><failure message="assert 'data-approved-objects' in '&lt;!doctype html&gt;\n&lt;html lang=&quot;nl&quot;&gt;\n&lt;head&gt;\n&lt;meta charset=&quot;utf-8&quot;&gt;\n&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,...ate);\n  if (decision) decision.addEventListener(\'change\', update);\n  update();\n});\n&lt;/script&gt;\n&lt;/body&gt;\n&lt;/html&gt;\n'&#10; +  where '&lt;!doctype html&gt;\n&lt;html lang=&quot;nl&quot;&gt;\n&lt;head&gt;\n&lt;meta charset=&quot;utf-8&quot;&gt;\n&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,...ate);\n  if (decision) decision.addEventListener(\'change\', update);\n  update();\n});\n&lt;/script&gt;\n&lt;/body&gt;\n&lt;/html&gt;\n' = &lt;Response [200 OK]&gt;.text">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_selected_publish_page_exp0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f1e6c3033e0&gt;
+
+    def test_selected_publish_page_explains_open_objects_without_changing_work(tmp_path, monkeypatch, *, production_console, production_app):
+        from fastapi.testclient import TestClient
+    
+        console, sid = _console(tmp_path, production_console=production_console)
+        console.create_account(username='publisher', password='test-publisher', roles=('publisher',))
+        candidate = next(obj for obj in console.snapshot_objects(sid) if content_reviewable(obj))
+        before = _durable(console, sid)
+        client = TestClient(production_app(console), base_url='https://testserver')
+        assert client.post('/login', data={'username': 'publisher', 'password': 'test-publisher'},
+                           follow_redirects=False).status_code == 303
+    
+        from src.request_diagnostics_v1 import RequestDiagnostics
+    
+        requests = []
+        emit = RequestDiagnostics.emit
+    
+        def capture(self, event):
+            if event.get('event') == 'request_finished' and event['route'] == '/publish':
+                requests.append(event)
+            return emit(self, event)
+    
+        monkeypatch.setattr(RequestDiagnostics, 'emit', capture)
+        considered = []
+        original = console.consider_publish
+    
+        def record_consider_publish(*, actor_id, snapshot_id):
+            considered.append(snapshot_id)
+            return original(actor_id=actor_id, snapshot_id=snapshot_id)
+    
+        monkeypatch.setattr(console, 'consider_publish', record_consider_publish)
+        overview = client.get('/publish')
+        missing_id = 'stale-publish-snapshot&lt;&amp;&gt;'
+        missing = client.get('/publish', params={'document': missing_id, 'published': 'yes'})
+        selected = client.get('/publish', params={'document': sid})
+    
+        assert overview.status_code == missing.status_code == selected.status_code == 200
+        assert 'Dit document is niet beschikbaar.' in missing.text
+        assert '&lt;a href="/publish"&gt;Terug naar Publicatieoverzicht&lt;/a&gt;' in missing.text
+        assert 'stale-publish-snapshot' not in missing.text
+        assert 'Publicatie voltooid' not in missing.text
+        assert f'data-publish-document="{sid}"' in missing.text
+        assert 'data-approved-objects' not in missing.text and 'data-publish-form' not in missing.text
+        assert 'Dit document is niet beschikbaar.' not in overview.text
+        assert 'Dit document is niet beschikbaar.' not in selected.text
+        assert considered == [sid]
+        overview_trace, missing_trace, detail_trace = requests
+        assert 'publish_overview' in overview_trace['phases']
+        assert 'publish_check' not in overview_trace['phases']
+        assert 'publish_document' in missing_trace['phases'] and 'publish_check' not in missing_trace['phases']
+        assert detail_trace['phase_tree']['publish_document/publish_check']['calls'] == 1
+        assert missing_id not in str(missing_trace)
+        assert 'data-approved-objects' not in overview.text
+        assert 'data-publish-form' not in overview.text
+&gt;       assert 'data-approved-objects' in selected.text
+E       assert 'data-approved-objects' in '&lt;!doctype html&gt;\n&lt;html lang="nl"&gt;\n&lt;head&gt;\n&lt;meta charset="utf-8"&gt;\n&lt;meta name="viewport" content="width=device-width,...ate);\n  if (decision) decision.addEventListener(\'change\', update);\n  update();\n});\n&lt;/script&gt;\n&lt;/body&gt;\n&lt;/html&gt;\n'
+E        +  where '&lt;!doctype html&gt;\n&lt;html lang="nl"&gt;\n&lt;head&gt;\n&lt;meta charset="utf-8"&gt;\n&lt;meta name="viewport" content="width=device-width,...ate);\n  if (decision) decision.addEventListener(\'change\', update);\n  update();\n});\n&lt;/script&gt;\n&lt;/body&gt;\n&lt;/html&gt;\n' = &lt;Response [200 OK]&gt;.text
+
+tests/test_ko_publication_readiness_postgres.py:236: AssertionError</failure></testcase><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_view_model_preserves_codes_order_categories_and_recovery" time="0.002" /><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_open_source_action_keeps_the_existing_recovery_destination[source_disposition-/tree?document=snap-test]" time="0.003"><failure message="AssertionError: assert '/inzicht/doc...ent=snap-test' == '/tree?document=snap-test'&#10;  &#10;  - /tree?document=snap-test&#10;  + /inzicht/document?document=snap-test">source_action = 'source_disposition', path = '/tree?document=snap-test'
+
+    @pytest.mark.parametrize("source_action,path", [
+        # Source work opens the document evidence on Documenten (Slice 1); the retired
+        # repair task is never linked from Publiceren.
+        ("source_disposition", "/tree?document=snap-test"),
+        ("technical_repair", "/tree?document=snap-test"),
+        ("none", "/tree?document=snap-test"),
+    ])
+    def test_open_source_action_keeps_the_existing_recovery_destination(source_action, path):
+        code = "source_passage_review_incomplete"
+        raw = {"curation_blockers": [code], "blockers": [code], "object_readiness": [
+            {"object_id": "waiting", "source_action": "none", "blockers": [code]},
+            {"object_id": "source", "source_action": source_action, "blockers": [code]},
+        ]}
+        view = publish_readiness_view(snapshot_id="snap-test", envelope_state="in_review", considered=raw)
+&gt;       assert view["curation_blockers"][0]["recovery_href"] == path
+E       AssertionError: assert '/inzicht/doc...ent=snap-test' == '/tree?document=snap-test'
+E         
+E         - /tree?document=snap-test
+E         + /inzicht/document?document=snap-test
+
+tests/test_vsa_publish_readiness_ui_v1.py:238: AssertionError</failure></testcase><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_open_source_action_keeps_the_existing_recovery_destination[technical_repair-/tree?document=snap-test]" time="0.003"><failure message="AssertionError: assert '/inzicht/doc...ent=snap-test' == '/tree?document=snap-test'&#10;  &#10;  - /tree?document=snap-test&#10;  + /inzicht/document?document=snap-test">source_action = 'technical_repair', path = '/tree?document=snap-test'
+
+    @pytest.mark.parametrize("source_action,path", [
+        # Source work opens the document evidence on Documenten (Slice 1); the retired
+        # repair task is never linked from Publiceren.
+        ("source_disposition", "/tree?document=snap-test"),
+        ("technical_repair", "/tree?document=snap-test"),
+        ("none", "/tree?document=snap-test"),
+    ])
+    def test_open_source_action_keeps_the_existing_recovery_destination(source_action, path):
+        code = "source_passage_review_incomplete"
+        raw = {"curation_blockers": [code], "blockers": [code], "object_readiness": [
+            {"object_id": "waiting", "source_action": "none", "blockers": [code]},
+            {"object_id": "source", "source_action": source_action, "blockers": [code]},
+        ]}
+        view = publish_readiness_view(snapshot_id="snap-test", envelope_state="in_review", considered=raw)
+&gt;       assert view["curation_blockers"][0]["recovery_href"] == path
+E       AssertionError: assert '/inzicht/doc...ent=snap-test' == '/tree?document=snap-test'
+E         
+E         - /tree?document=snap-test
+E         + /inzicht/document?document=snap-test
+
+tests/test_vsa_publish_readiness_ui_v1.py:238: AssertionError</failure></testcase><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_open_source_action_keeps_the_existing_recovery_destination[none-/tree?document=snap-test]" time="0.005"><failure message="AssertionError: assert '/inzicht/doc...ent=snap-test' == '/tree?document=snap-test'&#10;  &#10;  - /tree?document=snap-test&#10;  + /inzicht/document?document=snap-test">source_action = 'none', path = '/tree?document=snap-test'
+
+    @pytest.mark.parametrize("source_action,path", [
+        # Source work opens the document evidence on Documenten (Slice 1); the retired
+        # repair task is never linked from Publiceren.
+        ("source_disposition", "/tree?document=snap-test"),
+        ("technical_repair", "/tree?document=snap-test"),
+        ("none", "/tree?document=snap-test"),
+    ])
+    def test_open_source_action_keeps_the_existing_recovery_destination(source_action, path):
+        code = "source_passage_review_incomplete"
+        raw = {"curation_blockers": [code], "blockers": [code], "object_readiness": [
+            {"object_id": "waiting", "source_action": "none", "blockers": [code]},
+            {"object_id": "source", "source_action": source_action, "blockers": [code]},
+        ]}
+        view = publish_readiness_view(snapshot_id="snap-test", envelope_state="in_review", considered=raw)
+&gt;       assert view["curation_blockers"][0]["recovery_href"] == path
+E       AssertionError: assert '/inzicht/doc...ent=snap-test' == '/tree?document=snap-test'
+E         
+E         - /tree?document=snap-test
+E         + /inzicht/document?document=snap-test
+
+tests/test_vsa_publish_readiness_ui_v1.py:238: AssertionError</failure></testcase><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_open_graph_review_keeps_the_graph_in_its_review_workplace" time="0.004"><failure message="KeyError: 'approved_objects'">def test_open_graph_review_keeps_the_graph_in_its_review_workplace():
+        code = "decision_graph_review_incomplete"
+        row = {"state": "Goedgekeurd", "invalid": [], "blockers": []}
+        raw = {"curation_blockers": [code], "blockers": [code], "object_readiness": [row]}
+        view = publish_readiness_view(snapshot_id="snap-test", envelope_state="in_review",
+                                      decision_tree=True, considered=raw)
+&gt;       assert view["approved_objects"] == []
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'approved_objects'
+
+tests/test_vsa_publish_readiness_ui_v1.py:248: KeyError</failure></testcase><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_publisher_keeps_review_policy_recovery_but_not_assigned_review_work" time="0.003"><failure message="TypeError: _render_publish_state() got an unexpected keyword argument 'can_review'">def test_publisher_keeps_review_policy_recovery_but_not_assigned_review_work():
+        from src.publication.publish_readiness_ui_v1 import _render_publish_state
+    
+        codes = ["archived_required_review_unfilled", "decision_graph_review_incomplete"]
+        raw = {"curation_blockers": codes, "blockers": codes, "object_readiness": []}
+        view = publish_readiness_view(snapshot_id="snap-test", envelope_state="in_review",
+                                      decision_tree=True, considered=raw)
+&gt;       html = _render_publish_state(view, can_review=False)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: _render_publish_state() got an unexpected keyword argument 'can_review'
+
+tests/test_vsa_publish_readiness_ui_v1.py:259: TypeError</failure></testcase><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_invalid_approval_does_not_enter_the_publication_workspace" time="0.003"><failure message="KeyError: 'approved_objects'">def test_invalid_approval_does_not_enter_the_publication_workspace():
+        valid = {"state": "Goedgekeurd", "invalid": [], "blockers": []}
+        stale = {**valid, "invalid": ["approved_without_current_binding"]}
+        raw = {"object_readiness": [valid, stale]}
+        view = publish_readiness_view(snapshot_id="snap-test", envelope_state="in_review", considered=raw)
+&gt;       assert view["approved_objects"] == [valid]
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'approved_objects'
+
+tests/test_vsa_publish_readiness_ui_v1.py:271: KeyError</failure></testcase><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_publish_page_separates_curation_and_technical_blockers" time="1.180" /><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_publish_form_is_only_rendered_for_publication_ready" time="1.223" /><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_published_document_has_no_publish_form" time="1.404" /><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_publish_room_requires_publisher_role" time="1.317" /><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_direct_post_cannot_bypass_backend_readiness" time="1.482" /><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_stale_ready_page_is_rechecked_on_publish_post" time="1.907" /><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_superseded_review_passage_is_terminal_for_source_closure" time="0.002" /><testcase classname="tests.test_vsa_publish_readiness_ui_v1" name="test_dashboard_publication_follows_active_releases_and_current_readiness" time="6.167" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_exact_approved_strength_label_closes_the_same_source_record[full-same-block]" time="0.096"><failure message="AssertionError: assert 'doc-semcov-a6b7c2cc884389f7' not in ['doc-semcov-a6b7c2cc884389f7']">separate = False, compact = False
+
+    @pytest.mark.parametrize('separate', [False, True], ids=['same-block', 'separate-block'])
+    @pytest.mark.parametrize('compact', [False, True], ids=['full', 'compact-review'])
+    def test_exact_approved_strength_label_closes_the_same_source_record(separate, compact):
+        rows, target, label, fragments = smetten_source(separate=separate)
+        bindings = _approve_bindings(target)
+        oid = label['object_id']
+        if compact:
+            rows, fragments = _compact(rows, fragments)
+        closure = source_passage_closure(rows, bindings=bindings, fragments=fragments)
+&gt;       assert oid not in closure['unresolved_source_passage_ids']
+E       AssertionError: assert 'doc-semcov-a6b7c2cc884389f7' not in ['doc-semcov-a6b7c2cc884389f7']
+
+tests/test_t10_strength_label_accountability.py:66: AssertionError</failure></testcase><testcase classname="tests.test_t10_strength_label_accountability" name="test_exact_approved_strength_label_closes_the_same_source_record[full-separate-block]" time="0.029"><failure message="AssertionError: assert 'doc-semcov-f8e56c12136240a5' not in ['doc-semcov-f8e56c12136240a5']">separate = True, compact = False
+
+    @pytest.mark.parametrize('separate', [False, True], ids=['same-block', 'separate-block'])
+    @pytest.mark.parametrize('compact', [False, True], ids=['full', 'compact-review'])
+    def test_exact_approved_strength_label_closes_the_same_source_record(separate, compact):
+        rows, target, label, fragments = smetten_source(separate=separate)
+        bindings = _approve_bindings(target)
+        oid = label['object_id']
+        if compact:
+            rows, fragments = _compact(rows, fragments)
+        closure = source_passage_closure(rows, bindings=bindings, fragments=fragments)
+&gt;       assert oid not in closure['unresolved_source_passage_ids']
+E       AssertionError: assert 'doc-semcov-f8e56c12136240a5' not in ['doc-semcov-f8e56c12136240a5']
+
+tests/test_t10_strength_label_accountability.py:66: AssertionError</failure></testcase><testcase classname="tests.test_t10_strength_label_accountability" name="test_exact_approved_strength_label_closes_the_same_source_record[compact-review-same-block]" time="0.025"><failure message="AssertionError: assert 'doc-semcov-a6b7c2cc884389f7' not in ['doc-semcov-a6b7c2cc884389f7']">separate = False, compact = True
+
+    @pytest.mark.parametrize('separate', [False, True], ids=['same-block', 'separate-block'])
+    @pytest.mark.parametrize('compact', [False, True], ids=['full', 'compact-review'])
+    def test_exact_approved_strength_label_closes_the_same_source_record(separate, compact):
+        rows, target, label, fragments = smetten_source(separate=separate)
+        bindings = _approve_bindings(target)
+        oid = label['object_id']
+        if compact:
+            rows, fragments = _compact(rows, fragments)
+        closure = source_passage_closure(rows, bindings=bindings, fragments=fragments)
+&gt;       assert oid not in closure['unresolved_source_passage_ids']
+E       AssertionError: assert 'doc-semcov-a6b7c2cc884389f7' not in ['doc-semcov-a6b7c2cc884389f7']
+
+tests/test_t10_strength_label_accountability.py:66: AssertionError</failure></testcase><testcase classname="tests.test_t10_strength_label_accountability" name="test_exact_approved_strength_label_closes_the_same_source_record[compact-review-separate-block]" time="0.024"><failure message="AssertionError: assert 'doc-semcov-f8e56c12136240a5' not in ['doc-semcov-f8e56c12136240a5']">separate = True, compact = True
+
+    @pytest.mark.parametrize('separate', [False, True], ids=['same-block', 'separate-block'])
+    @pytest.mark.parametrize('compact', [False, True], ids=['full', 'compact-review'])
+    def test_exact_approved_strength_label_closes_the_same_source_record(separate, compact):
+        rows, target, label, fragments = smetten_source(separate=separate)
+        bindings = _approve_bindings(target)
+        oid = label['object_id']
+        if compact:
+            rows, fragments = _compact(rows, fragments)
+        closure = source_passage_closure(rows, bindings=bindings, fragments=fragments)
+&gt;       assert oid not in closure['unresolved_source_passage_ids']
+E       AssertionError: assert 'doc-semcov-f8e56c12136240a5' not in ['doc-semcov-f8e56c12136240a5']
+
+tests/test_t10_strength_label_accountability.py:66: AssertionError</failure></testcase><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[no-confirmation]" time="0.024" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[no-proof]" time="0.024" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[legacy-proof]" time="0.024" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[wrong-range]" time="0.024" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[other-source-version]" time="0.025" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[different-strength]" time="0.023" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[stale-approval]" time="0.024" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[changed-version]" time="0.024" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[missing-second-review]" time="0.022" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[retired-target]" time="0.022" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[explicit-source-role]" time="0.023" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_unproven_label_remains_open_in_both_projections[extra-prose]" time="0.023" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_identical_label_in_another_range_stays_open" time="0.029"><failure message="AssertionError: assert 'doc-semcov-f8e56c12136240a5' not in ['doc-semcov-f8e56c12136240a5', 'doc-semcov-e58d6370d1da2df2']">def test_identical_label_in_another_range_stays_open():
+        from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
+        from src.vorming.document_spec_v1 import document_spec
+        from src.vorming.semantic_passage_v1 import _coverage_remainders
+        from src.vorming.semantic_transform_generic_v1 import transform
+    
+        rows, target, label, fragments = smetten_source(separate=True, decoy=True)
+        other_block, = [pair for pair in _read_source_blocks(fragments, include_headings=True).values()
+                        if pair[0]['source_fragment_ids'] == ['other']]
+        (_, unit), = _coverage_remainders([other_block], document_id='doc', selected_ranges_by_block={},
+                                         source_version='source-accountability-v2')
+        spec = document_spec(document_id='doc', title='Test', family='test', class_='richtlijn',
+                             content_kind='html', units=[unit])
+        other = next(obj for obj in transform(spec, {'canonical_source': label['source']}, fragments)
+                     if obj['object_id'] == unit['object_id'])
+        rows.append(other)
+        bindings = _approve_bindings(target)
+        for objects, sources in [(rows, fragments), _compact(rows, fragments)]:
+            unresolved = source_passage_closure(objects, bindings=bindings, fragments=sources)['unresolved_source_passage_ids']
+&gt;           assert label['object_id'] not in unresolved
+E           AssertionError: assert 'doc-semcov-f8e56c12136240a5' not in ['doc-semcov-f8e56c12136240a5', 'doc-semcov-e58d6370d1da2df2']
+
+tests/test_t10_strength_label_accountability.py:130: AssertionError</failure></testcase><testcase classname="tests.test_t10_strength_label_accountability" name="test_missing_retained_source_preserves_the_open_label" time="0.022" /><testcase classname="tests.test_t10_strength_label_accountability" name="test_saved_approval_closes_the_label_in_review_and_publication_after_restart" time="2.008"><failure message="AssertionError: assert ('console-test-smetten-bronbewijs-1-1127865d-semcov-30c734bac84f10f8' in ['console-test-smetten-bronbewijs-1-1127865d-semcov-30c734bac84f10f8']) is False">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_saved_approval_closes_the0')
+production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e53750ea0&gt;
+
+    def test_saved_approval_closes_the_label_in_review_and_publication_after_restart(tmp_path, production_console):
+        import json
+        from fastapi.testclient import TestClient
+    
+        from src.vorming.llm_provider_v1 import LLM_API_KEY_ENV, LLM_MODEL_ENV
+        from src.vorming.pre_review_semantic_v1 import PASSAGE_FORMATION_MODE_ENV, bind_pre_review_semantic_processing
+        from src.vorming.source_bound_fields_v3 import MODE
+        from src.workflows.review_card_inputs_postgres_v1 import capture_review_cards, prepare_review_cards
+        from tests.ko_review_fixture_support import affirmative_assessment
+        from tests.production_support import application_for, restart_production
+        from tests.test_recommendation_context_v3 import response_for
+    
+        def post(_url, _headers, payload, _timeout):
+            inputs = json.loads(payload['input'][1]['content'])
+            if inputs.get('selection_targets'):
+                proposal = {'objects': [], 'relations': [], 'abstain_reason': 'uncertain'}
+            else:
+                proposal = response_for(payload, CORE)
+                stamp = next(b for b in inputs['evidence_blocks'] + inputs['source_blocks'] if LABEL in b['text'])
+                proposal['objects'][0]['recommendation_semantics'].update(
+                    strength='strong', strength_status='explicit',
+                    strength_evidence={'block_id': stamp['block_id'], 'literal': LABEL, 'occurrence': None})
+            return {'status': 'completed', 'output': [{'type': 'message', 'content': [
+                {'type': 'output_text', 'text': json.dumps(proposal)}]}]}
+    
+        console = production_console(root=tmp_path, processing_binder=lambda _: None)
+        bind_pre_review_semantic_processing(console, environ={
+            PASSAGE_FORMATION_MODE_ENV: MODE, LLM_API_KEY_ENV: 'fixture', LLM_MODEL_ENV: 'fixture',
+        }, post_json=post)
+        researcher = console.create_account(username='smetten-researcher', password='fixture-only',
+                                            roles=('researcher',))['account_id']
+        reviewer = console.create_account(username='smetten-reviewer', password='fixture-only',
+                                          roles=('reviewer', 'publisher'))['account_id']
+        sid = console.ingest(actor_id=researcher, filename='smetten-fixture.html', content_type='text/html',
+            data=f'&lt;html&gt;&lt;body&gt;&lt;p&gt;{CORE} {LABEL}&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;'.encode(),
+            ingest_kind='new', title='Smetten bronbewijs', version='1', date='2026-12-01',
+            live_url='', class_='richtlijn', family='test', named_reviewers=[reviewer])['snapshot_id']
+        current = console.snapshot_objects(sid)
+        label = next(obj['object_id'] for obj in current if obj.get('content', {}).get('clean_text') == LABEL)
+        target = next(obj for obj in current if obj.get('proposed_object_type') == 'recommendation')
+    
+        def check(console, *, open_label, request_page=False):
+            readiness = console.publication_readiness(sid)
+            assert (label in readiness['unresolved_source_passage_ids']) is open_label
+            console.review_card_read_mode = 'compact'
+            item = console.review_workboard_summaries(reviewer, sid)[sid]['work_item']
+            assert 'unavailable' not in item
+            assert (label in item['closure_gap_ids']) is open_label
+            if request_page:
+                with TestClient(application_for(console)) as client:
+                    assert client.post('/login', data={'username': 'smetten-reviewer', 'password': 'fixture-only'},
+                                       follow_redirects=False).status_code == 303
+                    page = client.get('/publish', params={'document': sid})
+                    assert page.status_code == 200
+                    assert ('data-blocker-code="source_passage_review_incomplete"' in page.text) is open_label
+    
+        check(console, open_label=True, request_page=True)
+        console.review_object(actor_id=reviewer, snapshot_id=sid, object_id=target['object_id'],
+                              decision='approve', confirmed_object_type='recommendation',
+                              recommendation_direction='for', recommendation_strength_level='strong',
+                              assessment=affirmative_assessment(), evidence_not_applicable=True)
+        console = restart_production(console)
+&gt;       check(console, open_label=False, request_page=True)
+
+tests/test_t10_strength_label_accountability.py:202: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+console = &lt;src.workflows.workflow_badge_counts_postgres_v1.FastBadgePostgresCompleteWorkflowDurablePublicationConsole object at 0x7f1e6bff9f90&gt;
+
+    def check(console, *, open_label, request_page=False):
+        readiness = console.publication_readiness(sid)
+&gt;       assert (label in readiness['unresolved_source_passage_ids']) is open_label
+E       AssertionError: assert ('console-test-smetten-bronbewijs-1-1127865d-semcov-30c734bac84f10f8' in ['console-test-smetten-bronbewijs-1-1127865d-semcov-30c734bac84f10f8']) is False
+
+tests/test_t10_strength_label_accountability.py:183: AssertionError</failure></testcase><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_survives_annotation_build_admission_and_review[automatic-same]" time="2.474"><failure message="KeyError: 'confirmed_strength_anchor'">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_pdf_strength_label_surviv0')
+production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e6c7f3e20&gt;
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f1e53d3e200&gt;
+layout = 'same', manual = False, label = 'Sterk – voor'
+extractor = 'legacy-comparison'
+
+    @pytest.mark.parametrize('layout,manual,label,extractor', [
+        ('same', False, LABEL, 'legacy-comparison'),
+        ('following', False, LABEL, 'legacy-comparison'),
+        ('same', True, LABEL, 'legacy-comparison'),
+        ('following', True, LABEL, 'legacy-comparison'),
+        ('following', True, 'Sterke aanbeveling', 'legacy-comparison'),
+        ('same', True, LABEL, 'docling'),
+    ], ids=['automatic-same', 'automatic-following', 'manual-same', 'manual-following',
+            'manual-no-direction', 'docling'])
+    def test_pdf_strength_label_survives_annotation_build_admission_and_review(
+            tmp_path, production_console, monkeypatch, layout, manual, label, extractor):
+        monkeypatch.setenv('METIS_PDF_EXTRACTOR', extractor)
+        if extractor == 'docling':
+            _use_docling_strength_fixture(monkeypatch)
+        console = production_console(root=tmp_path, immutable_source_store=MemorySourceStore())
+        actor, sid, view, selection = prepare_recommendation_pdf(console, layout, labels=(label,))
+        witness = label_anchor(view, label)
+        complete_proposal = manual and label == LABEL
+        core = selection['selection']['ranges'][0]
+        assert (witness['block_id'] == core['block_id']) is (layout == 'same')
+        if manual:
+            selection['selection']['recommendation_strength_label'] = witness
+        annotation.save(console, actor_id=actor, **selection)
+        if manual:
+            saved, = annotation.overview(restart_production(console), actor_id=actor, snapshot_id=sid)['entries']
+            assert saved['recommendation_strength_label']['quote'] == label
+        execute_build(console, actor, sid)
+        console = restart_production(console)
+        obj = candidate(console, sid)
+        assert obj['content']['clean_text'] == STATEMENT
+        proof = obj['metadata'][STRENGTH_LABEL_EVIDENCE]
+        assert proof['selection'] == ('manual' if manual else 'automatic')
+        assert proof['text'] == label
+        assert proof['label']['source_fragment_ids']
+        assert proof['direction_anchor']['block_id'] == core['block_id']
+        assert proof['direction_anchor']['end'] == core['end']
+        assert admission_of(obj)['gate_result'] == 'allowed'
+        assert bool(obj.get('proposed_recommendation_semantics')) is complete_proposal
+        assert not obj.get('confirmed_recommendation_semantics')
+        fragments = console.review_source_fragments(sid)
+        validate_bound_recommendation_semantics(obj, fragments=fragments)
+        tampered = deepcopy(obj)
+        tampered['metadata'][STRENGTH_LABEL_EVIDENCE]['text'] = 'Zwak – voor'
+        assert compute_canonical_object_hash(tampered) != compute_canonical_object_hash(obj)
+        with pytest.raises(ValueError, match='recommendation_strength_label_binding_mismatch'):
+            validate_bound_recommendation_semantics(tampered, fragments=fragments)
+    
+        blocked, = apply_admission_gate([tampered], klasse='richtlijn', fragments=fragments,
+                                        document_version=obj['source']['version'],
+                                        source_hash=obj['source']['source_checksum'])
+        assert 'recommendation_strength_label_binding_mismatch' in admission_of(blocked)['reason_codes']
+    
+        with TestClient(application_for(console)) as client:
+            client.post('/login', data={'username': 'sterkte', 'password': 'fixture-only'})
+            page = client.get('/review', params={'document': sid, 'object': obj['object_id']})
+            assert f'Sterktelabel uit de bron: {label}' in page.text
+            form = page.text.split('&lt;form method="post" action="/review"', 1)[1].split('&lt;/form&gt;', 1)[0]
+            fields = dict(re.findall(r'&lt;input type="hidden" name="([^"]+)" value="([^"]*)"', form))
+            fields.update(applicable='yes', complete='yes', placed_correctly='yes',
+                          review_action='approve', evidence_not_applicable='yes')
+            if complete_proposal:
+                fields['recommendation_review_action'] = 'accept'
+            else:
+                fields.update(recommendation_review_action='decline', recommendation_direction='for',
+                              recommendation_strength_level='strong')
+            result = client.post('/review', data=fields, follow_redirects=False)
+            assert result.status_code == 303, result.text
+        console = restart_production(console)
+        stored = candidate(console, sid)
+        assert stored['object_id'] == obj['object_id']
+        assert stored['confirmed_recommendation_semantics']['strength'] == 'strong'
+        assert stored['confirmed_recommendation_semantics']['strength_evidence_span'] == label
+        approvals = [binding for binding in console.object_review_bindings(sid)
+                     if binding['object_id'] == stored['object_id'] and binding['valid']]
+        approval, = approvals
+        assert approval['decision'] == 'approve'
+        assert approval['object_version'] == stored['object_version']
+        assert approval['canonical_object_hash'] == compute_canonical_object_hash(stored)
+        from src.workflows.review_card_inputs_postgres_v1 import capture_review_cards
+        with console.workflow_document_store._connect() as con:
+            capture = capture_review_cards(console.workflow_document_store, con, [sid])[sid]
+        facts = next(o for o in capture['objects'] if o['object_id'] == stored['object_id'])
+&gt;       assert facts.proof['confirmed_strength_anchor'] == [witness[key] for key in ('block_id', 'start', 'end')]
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'confirmed_strength_anchor'
+
+tests/test_annotation_strength_label_pdf.py:180: KeyError</failure></testcase><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_survives_annotation_build_admission_and_review[automatic-following]" time="2.352"><failure message="KeyError: 'confirmed_strength_anchor'">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_pdf_strength_label_surviv1')
+production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e532345e0&gt;
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f1e53ed5a90&gt;
+layout = 'following', manual = False, label = 'Sterk – voor'
+extractor = 'legacy-comparison'
+
+    @pytest.mark.parametrize('layout,manual,label,extractor', [
+        ('same', False, LABEL, 'legacy-comparison'),
+        ('following', False, LABEL, 'legacy-comparison'),
+        ('same', True, LABEL, 'legacy-comparison'),
+        ('following', True, LABEL, 'legacy-comparison'),
+        ('following', True, 'Sterke aanbeveling', 'legacy-comparison'),
+        ('same', True, LABEL, 'docling'),
+    ], ids=['automatic-same', 'automatic-following', 'manual-same', 'manual-following',
+            'manual-no-direction', 'docling'])
+    def test_pdf_strength_label_survives_annotation_build_admission_and_review(
+            tmp_path, production_console, monkeypatch, layout, manual, label, extractor):
+        monkeypatch.setenv('METIS_PDF_EXTRACTOR', extractor)
+        if extractor == 'docling':
+            _use_docling_strength_fixture(monkeypatch)
+        console = production_console(root=tmp_path, immutable_source_store=MemorySourceStore())
+        actor, sid, view, selection = prepare_recommendation_pdf(console, layout, labels=(label,))
+        witness = label_anchor(view, label)
+        complete_proposal = manual and label == LABEL
+        core = selection['selection']['ranges'][0]
+        assert (witness['block_id'] == core['block_id']) is (layout == 'same')
+        if manual:
+            selection['selection']['recommendation_strength_label'] = witness
+        annotation.save(console, actor_id=actor, **selection)
+        if manual:
+            saved, = annotation.overview(restart_production(console), actor_id=actor, snapshot_id=sid)['entries']
+            assert saved['recommendation_strength_label']['quote'] == label
+        execute_build(console, actor, sid)
+        console = restart_production(console)
+        obj = candidate(console, sid)
+        assert obj['content']['clean_text'] == STATEMENT
+        proof = obj['metadata'][STRENGTH_LABEL_EVIDENCE]
+        assert proof['selection'] == ('manual' if manual else 'automatic')
+        assert proof['text'] == label
+        assert proof['label']['source_fragment_ids']
+        assert proof['direction_anchor']['block_id'] == core['block_id']
+        assert proof['direction_anchor']['end'] == core['end']
+        assert admission_of(obj)['gate_result'] == 'allowed'
+        assert bool(obj.get('proposed_recommendation_semantics')) is complete_proposal
+        assert not obj.get('confirmed_recommendation_semantics')
+        fragments = console.review_source_fragments(sid)
+        validate_bound_recommendation_semantics(obj, fragments=fragments)
+        tampered = deepcopy(obj)
+        tampered['metadata'][STRENGTH_LABEL_EVIDENCE]['text'] = 'Zwak – voor'
+        assert compute_canonical_object_hash(tampered) != compute_canonical_object_hash(obj)
+        with pytest.raises(ValueError, match='recommendation_strength_label_binding_mismatch'):
+            validate_bound_recommendation_semantics(tampered, fragments=fragments)
+    
+        blocked, = apply_admission_gate([tampered], klasse='richtlijn', fragments=fragments,
+                                        document_version=obj['source']['version'],
+                                        source_hash=obj['source']['source_checksum'])
+        assert 'recommendation_strength_label_binding_mismatch' in admission_of(blocked)['reason_codes']
+    
+        with TestClient(application_for(console)) as client:
+            client.post('/login', data={'username': 'sterkte', 'password': 'fixture-only'})
+            page = client.get('/review', params={'document': sid, 'object': obj['object_id']})
+            assert f'Sterktelabel uit de bron: {label}' in page.text
+            form = page.text.split('&lt;form method="post" action="/review"', 1)[1].split('&lt;/form&gt;', 1)[0]
+            fields = dict(re.findall(r'&lt;input type="hidden" name="([^"]+)" value="([^"]*)"', form))
+            fields.update(applicable='yes', complete='yes', placed_correctly='yes',
+                          review_action='approve', evidence_not_applicable='yes')
+            if complete_proposal:
+                fields['recommendation_review_action'] = 'accept'
+            else:
+                fields.update(recommendation_review_action='decline', recommendation_direction='for',
+                              recommendation_strength_level='strong')
+            result = client.post('/review', data=fields, follow_redirects=False)
+            assert result.status_code == 303, result.text
+        console = restart_production(console)
+        stored = candidate(console, sid)
+        assert stored['object_id'] == obj['object_id']
+        assert stored['confirmed_recommendation_semantics']['strength'] == 'strong'
+        assert stored['confirmed_recommendation_semantics']['strength_evidence_span'] == label
+        approvals = [binding for binding in console.object_review_bindings(sid)
+                     if binding['object_id'] == stored['object_id'] and binding['valid']]
+        approval, = approvals
+        assert approval['decision'] == 'approve'
+        assert approval['object_version'] == stored['object_version']
+        assert approval['canonical_object_hash'] == compute_canonical_object_hash(stored)
+        from src.workflows.review_card_inputs_postgres_v1 import capture_review_cards
+        with console.workflow_document_store._connect() as con:
+            capture = capture_review_cards(console.workflow_document_store, con, [sid])[sid]
+        facts = next(o for o in capture['objects'] if o['object_id'] == stored['object_id'])
+&gt;       assert facts.proof['confirmed_strength_anchor'] == [witness[key] for key in ('block_id', 'start', 'end')]
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'confirmed_strength_anchor'
+
+tests/test_annotation_strength_label_pdf.py:180: KeyError</failure></testcase><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_survives_annotation_build_admission_and_review[manual-same]" time="2.807"><failure message="KeyError: 'confirmed_strength_anchor'">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_pdf_strength_label_surviv2')
+production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e531eb420&gt;
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f1e53bb3e70&gt;
+layout = 'same', manual = True, label = 'Sterk – voor'
+extractor = 'legacy-comparison'
+
+    @pytest.mark.parametrize('layout,manual,label,extractor', [
+        ('same', False, LABEL, 'legacy-comparison'),
+        ('following', False, LABEL, 'legacy-comparison'),
+        ('same', True, LABEL, 'legacy-comparison'),
+        ('following', True, LABEL, 'legacy-comparison'),
+        ('following', True, 'Sterke aanbeveling', 'legacy-comparison'),
+        ('same', True, LABEL, 'docling'),
+    ], ids=['automatic-same', 'automatic-following', 'manual-same', 'manual-following',
+            'manual-no-direction', 'docling'])
+    def test_pdf_strength_label_survives_annotation_build_admission_and_review(
+            tmp_path, production_console, monkeypatch, layout, manual, label, extractor):
+        monkeypatch.setenv('METIS_PDF_EXTRACTOR', extractor)
+        if extractor == 'docling':
+            _use_docling_strength_fixture(monkeypatch)
+        console = production_console(root=tmp_path, immutable_source_store=MemorySourceStore())
+        actor, sid, view, selection = prepare_recommendation_pdf(console, layout, labels=(label,))
+        witness = label_anchor(view, label)
+        complete_proposal = manual and label == LABEL
+        core = selection['selection']['ranges'][0]
+        assert (witness['block_id'] == core['block_id']) is (layout == 'same')
+        if manual:
+            selection['selection']['recommendation_strength_label'] = witness
+        annotation.save(console, actor_id=actor, **selection)
+        if manual:
+            saved, = annotation.overview(restart_production(console), actor_id=actor, snapshot_id=sid)['entries']
+            assert saved['recommendation_strength_label']['quote'] == label
+        execute_build(console, actor, sid)
+        console = restart_production(console)
+        obj = candidate(console, sid)
+        assert obj['content']['clean_text'] == STATEMENT
+        proof = obj['metadata'][STRENGTH_LABEL_EVIDENCE]
+        assert proof['selection'] == ('manual' if manual else 'automatic')
+        assert proof['text'] == label
+        assert proof['label']['source_fragment_ids']
+        assert proof['direction_anchor']['block_id'] == core['block_id']
+        assert proof['direction_anchor']['end'] == core['end']
+        assert admission_of(obj)['gate_result'] == 'allowed'
+        assert bool(obj.get('proposed_recommendation_semantics')) is complete_proposal
+        assert not obj.get('confirmed_recommendation_semantics')
+        fragments = console.review_source_fragments(sid)
+        validate_bound_recommendation_semantics(obj, fragments=fragments)
+        tampered = deepcopy(obj)
+        tampered['metadata'][STRENGTH_LABEL_EVIDENCE]['text'] = 'Zwak – voor'
+        assert compute_canonical_object_hash(tampered) != compute_canonical_object_hash(obj)
+        with pytest.raises(ValueError, match='recommendation_strength_label_binding_mismatch'):
+            validate_bound_recommendation_semantics(tampered, fragments=fragments)
+    
+        blocked, = apply_admission_gate([tampered], klasse='richtlijn', fragments=fragments,
+                                        document_version=obj['source']['version'],
+                                        source_hash=obj['source']['source_checksum'])
+        assert 'recommendation_strength_label_binding_mismatch' in admission_of(blocked)['reason_codes']
+    
+        with TestClient(application_for(console)) as client:
+            client.post('/login', data={'username': 'sterkte', 'password': 'fixture-only'})
+            page = client.get('/review', params={'document': sid, 'object': obj['object_id']})
+            assert f'Sterktelabel uit de bron: {label}' in page.text
+            form = page.text.split('&lt;form method="post" action="/review"', 1)[1].split('&lt;/form&gt;', 1)[0]
+            fields = dict(re.findall(r'&lt;input type="hidden" name="([^"]+)" value="([^"]*)"', form))
+            fields.update(applicable='yes', complete='yes', placed_correctly='yes',
+                          review_action='approve', evidence_not_applicable='yes')
+            if complete_proposal:
+                fields['recommendation_review_action'] = 'accept'
+            else:
+                fields.update(recommendation_review_action='decline', recommendation_direction='for',
+                              recommendation_strength_level='strong')
+            result = client.post('/review', data=fields, follow_redirects=False)
+            assert result.status_code == 303, result.text
+        console = restart_production(console)
+        stored = candidate(console, sid)
+        assert stored['object_id'] == obj['object_id']
+        assert stored['confirmed_recommendation_semantics']['strength'] == 'strong'
+        assert stored['confirmed_recommendation_semantics']['strength_evidence_span'] == label
+        approvals = [binding for binding in console.object_review_bindings(sid)
+                     if binding['object_id'] == stored['object_id'] and binding['valid']]
+        approval, = approvals
+        assert approval['decision'] == 'approve'
+        assert approval['object_version'] == stored['object_version']
+        assert approval['canonical_object_hash'] == compute_canonical_object_hash(stored)
+        from src.workflows.review_card_inputs_postgres_v1 import capture_review_cards
+        with console.workflow_document_store._connect() as con:
+            capture = capture_review_cards(console.workflow_document_store, con, [sid])[sid]
+        facts = next(o for o in capture['objects'] if o['object_id'] == stored['object_id'])
+&gt;       assert facts.proof['confirmed_strength_anchor'] == [witness[key] for key in ('block_id', 'start', 'end')]
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'confirmed_strength_anchor'
+
+tests/test_annotation_strength_label_pdf.py:180: KeyError</failure></testcase><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_survives_annotation_build_admission_and_review[manual-following]" time="3.321"><failure message="KeyError: 'confirmed_strength_anchor'">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_pdf_strength_label_surviv3')
+production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e52ab3b00&gt;
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f1e53c4ca60&gt;
+layout = 'following', manual = True, label = 'Sterk – voor'
+extractor = 'legacy-comparison'
+
+    @pytest.mark.parametrize('layout,manual,label,extractor', [
+        ('same', False, LABEL, 'legacy-comparison'),
+        ('following', False, LABEL, 'legacy-comparison'),
+        ('same', True, LABEL, 'legacy-comparison'),
+        ('following', True, LABEL, 'legacy-comparison'),
+        ('following', True, 'Sterke aanbeveling', 'legacy-comparison'),
+        ('same', True, LABEL, 'docling'),
+    ], ids=['automatic-same', 'automatic-following', 'manual-same', 'manual-following',
+            'manual-no-direction', 'docling'])
+    def test_pdf_strength_label_survives_annotation_build_admission_and_review(
+            tmp_path, production_console, monkeypatch, layout, manual, label, extractor):
+        monkeypatch.setenv('METIS_PDF_EXTRACTOR', extractor)
+        if extractor == 'docling':
+            _use_docling_strength_fixture(monkeypatch)
+        console = production_console(root=tmp_path, immutable_source_store=MemorySourceStore())
+        actor, sid, view, selection = prepare_recommendation_pdf(console, layout, labels=(label,))
+        witness = label_anchor(view, label)
+        complete_proposal = manual and label == LABEL
+        core = selection['selection']['ranges'][0]
+        assert (witness['block_id'] == core['block_id']) is (layout == 'same')
+        if manual:
+            selection['selection']['recommendation_strength_label'] = witness
+        annotation.save(console, actor_id=actor, **selection)
+        if manual:
+            saved, = annotation.overview(restart_production(console), actor_id=actor, snapshot_id=sid)['entries']
+            assert saved['recommendation_strength_label']['quote'] == label
+        execute_build(console, actor, sid)
+        console = restart_production(console)
+        obj = candidate(console, sid)
+        assert obj['content']['clean_text'] == STATEMENT
+        proof = obj['metadata'][STRENGTH_LABEL_EVIDENCE]
+        assert proof['selection'] == ('manual' if manual else 'automatic')
+        assert proof['text'] == label
+        assert proof['label']['source_fragment_ids']
+        assert proof['direction_anchor']['block_id'] == core['block_id']
+        assert proof['direction_anchor']['end'] == core['end']
+        assert admission_of(obj)['gate_result'] == 'allowed'
+        assert bool(obj.get('proposed_recommendation_semantics')) is complete_proposal
+        assert not obj.get('confirmed_recommendation_semantics')
+        fragments = console.review_source_fragments(sid)
+        validate_bound_recommendation_semantics(obj, fragments=fragments)
+        tampered = deepcopy(obj)
+        tampered['metadata'][STRENGTH_LABEL_EVIDENCE]['text'] = 'Zwak – voor'
+        assert compute_canonical_object_hash(tampered) != compute_canonical_object_hash(obj)
+        with pytest.raises(ValueError, match='recommendation_strength_label_binding_mismatch'):
+            validate_bound_recommendation_semantics(tampered, fragments=fragments)
+    
+        blocked, = apply_admission_gate([tampered], klasse='richtlijn', fragments=fragments,
+                                        document_version=obj['source']['version'],
+                                        source_hash=obj['source']['source_checksum'])
+        assert 'recommendation_strength_label_binding_mismatch' in admission_of(blocked)['reason_codes']
+    
+        with TestClient(application_for(console)) as client:
+            client.post('/login', data={'username': 'sterkte', 'password': 'fixture-only'})
+            page = client.get('/review', params={'document': sid, 'object': obj['object_id']})
+            assert f'Sterktelabel uit de bron: {label}' in page.text
+            form = page.text.split('&lt;form method="post" action="/review"', 1)[1].split('&lt;/form&gt;', 1)[0]
+            fields = dict(re.findall(r'&lt;input type="hidden" name="([^"]+)" value="([^"]*)"', form))
+            fields.update(applicable='yes', complete='yes', placed_correctly='yes',
+                          review_action='approve', evidence_not_applicable='yes')
+            if complete_proposal:
+                fields['recommendation_review_action'] = 'accept'
+            else:
+                fields.update(recommendation_review_action='decline', recommendation_direction='for',
+                              recommendation_strength_level='strong')
+            result = client.post('/review', data=fields, follow_redirects=False)
+            assert result.status_code == 303, result.text
+        console = restart_production(console)
+        stored = candidate(console, sid)
+        assert stored['object_id'] == obj['object_id']
+        assert stored['confirmed_recommendation_semantics']['strength'] == 'strong'
+        assert stored['confirmed_recommendation_semantics']['strength_evidence_span'] == label
+        approvals = [binding for binding in console.object_review_bindings(sid)
+                     if binding['object_id'] == stored['object_id'] and binding['valid']]
+        approval, = approvals
+        assert approval['decision'] == 'approve'
+        assert approval['object_version'] == stored['object_version']
+        assert approval['canonical_object_hash'] == compute_canonical_object_hash(stored)
+        from src.workflows.review_card_inputs_postgres_v1 import capture_review_cards
+        with console.workflow_document_store._connect() as con:
+            capture = capture_review_cards(console.workflow_document_store, con, [sid])[sid]
+        facts = next(o for o in capture['objects'] if o['object_id'] == stored['object_id'])
+&gt;       assert facts.proof['confirmed_strength_anchor'] == [witness[key] for key in ('block_id', 'start', 'end')]
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'confirmed_strength_anchor'
+
+tests/test_annotation_strength_label_pdf.py:180: KeyError</failure></testcase><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_survives_annotation_build_admission_and_review[manual-no-direction]" time="2.847"><failure message="KeyError: 'confirmed_strength_anchor'">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_pdf_strength_label_surviv4')
+production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e6c3f0ea0&gt;
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f1e6b79f8c0&gt;
+layout = 'following', manual = True, label = 'Sterke aanbeveling'
+extractor = 'legacy-comparison'
+
+    @pytest.mark.parametrize('layout,manual,label,extractor', [
+        ('same', False, LABEL, 'legacy-comparison'),
+        ('following', False, LABEL, 'legacy-comparison'),
+        ('same', True, LABEL, 'legacy-comparison'),
+        ('following', True, LABEL, 'legacy-comparison'),
+        ('following', True, 'Sterke aanbeveling', 'legacy-comparison'),
+        ('same', True, LABEL, 'docling'),
+    ], ids=['automatic-same', 'automatic-following', 'manual-same', 'manual-following',
+            'manual-no-direction', 'docling'])
+    def test_pdf_strength_label_survives_annotation_build_admission_and_review(
+            tmp_path, production_console, monkeypatch, layout, manual, label, extractor):
+        monkeypatch.setenv('METIS_PDF_EXTRACTOR', extractor)
+        if extractor == 'docling':
+            _use_docling_strength_fixture(monkeypatch)
+        console = production_console(root=tmp_path, immutable_source_store=MemorySourceStore())
+        actor, sid, view, selection = prepare_recommendation_pdf(console, layout, labels=(label,))
+        witness = label_anchor(view, label)
+        complete_proposal = manual and label == LABEL
+        core = selection['selection']['ranges'][0]
+        assert (witness['block_id'] == core['block_id']) is (layout == 'same')
+        if manual:
+            selection['selection']['recommendation_strength_label'] = witness
+        annotation.save(console, actor_id=actor, **selection)
+        if manual:
+            saved, = annotation.overview(restart_production(console), actor_id=actor, snapshot_id=sid)['entries']
+            assert saved['recommendation_strength_label']['quote'] == label
+        execute_build(console, actor, sid)
+        console = restart_production(console)
+        obj = candidate(console, sid)
+        assert obj['content']['clean_text'] == STATEMENT
+        proof = obj['metadata'][STRENGTH_LABEL_EVIDENCE]
+        assert proof['selection'] == ('manual' if manual else 'automatic')
+        assert proof['text'] == label
+        assert proof['label']['source_fragment_ids']
+        assert proof['direction_anchor']['block_id'] == core['block_id']
+        assert proof['direction_anchor']['end'] == core['end']
+        assert admission_of(obj)['gate_result'] == 'allowed'
+        assert bool(obj.get('proposed_recommendation_semantics')) is complete_proposal
+        assert not obj.get('confirmed_recommendation_semantics')
+        fragments = console.review_source_fragments(sid)
+        validate_bound_recommendation_semantics(obj, fragments=fragments)
+        tampered = deepcopy(obj)
+        tampered['metadata'][STRENGTH_LABEL_EVIDENCE]['text'] = 'Zwak – voor'
+        assert compute_canonical_object_hash(tampered) != compute_canonical_object_hash(obj)
+        with pytest.raises(ValueError, match='recommendation_strength_label_binding_mismatch'):
+            validate_bound_recommendation_semantics(tampered, fragments=fragments)
+    
+        blocked, = apply_admission_gate([tampered], klasse='richtlijn', fragments=fragments,
+                                        document_version=obj['source']['version'],
+                                        source_hash=obj['source']['source_checksum'])
+        assert 'recommendation_strength_label_binding_mismatch' in admission_of(blocked)['reason_codes']
+    
+        with TestClient(application_for(console)) as client:
+            client.post('/login', data={'username': 'sterkte', 'password': 'fixture-only'})
+            page = client.get('/review', params={'document': sid, 'object': obj['object_id']})
+            assert f'Sterktelabel uit de bron: {label}' in page.text
+            form = page.text.split('&lt;form method="post" action="/review"', 1)[1].split('&lt;/form&gt;', 1)[0]
+            fields = dict(re.findall(r'&lt;input type="hidden" name="([^"]+)" value="([^"]*)"', form))
+            fields.update(applicable='yes', complete='yes', placed_correctly='yes',
+                          review_action='approve', evidence_not_applicable='yes')
+            if complete_proposal:
+                fields['recommendation_review_action'] = 'accept'
+            else:
+                fields.update(recommendation_review_action='decline', recommendation_direction='for',
+                              recommendation_strength_level='strong')
+            result = client.post('/review', data=fields, follow_redirects=False)
+            assert result.status_code == 303, result.text
+        console = restart_production(console)
+        stored = candidate(console, sid)
+        assert stored['object_id'] == obj['object_id']
+        assert stored['confirmed_recommendation_semantics']['strength'] == 'strong'
+        assert stored['confirmed_recommendation_semantics']['strength_evidence_span'] == label
+        approvals = [binding for binding in console.object_review_bindings(sid)
+                     if binding['object_id'] == stored['object_id'] and binding['valid']]
+        approval, = approvals
+        assert approval['decision'] == 'approve'
+        assert approval['object_version'] == stored['object_version']
+        assert approval['canonical_object_hash'] == compute_canonical_object_hash(stored)
+        from src.workflows.review_card_inputs_postgres_v1 import capture_review_cards
+        with console.workflow_document_store._connect() as con:
+            capture = capture_review_cards(console.workflow_document_store, con, [sid])[sid]
+        facts = next(o for o in capture['objects'] if o['object_id'] == stored['object_id'])
+&gt;       assert facts.proof['confirmed_strength_anchor'] == [witness[key] for key in ('block_id', 'start', 'end')]
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'confirmed_strength_anchor'
+
+tests/test_annotation_strength_label_pdf.py:180: KeyError</failure></testcase><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_survives_annotation_build_admission_and_review[docling]" time="3.436"><failure message="KeyError: 'confirmed_strength_anchor'">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_pdf_strength_label_surviv5')
+production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e53df3ec0&gt;
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f1e53c4c910&gt;
+layout = 'same', manual = True, label = 'Sterk – voor', extractor = 'docling'
+
+    @pytest.mark.parametrize('layout,manual,label,extractor', [
+        ('same', False, LABEL, 'legacy-comparison'),
+        ('following', False, LABEL, 'legacy-comparison'),
+        ('same', True, LABEL, 'legacy-comparison'),
+        ('following', True, LABEL, 'legacy-comparison'),
+        ('following', True, 'Sterke aanbeveling', 'legacy-comparison'),
+        ('same', True, LABEL, 'docling'),
+    ], ids=['automatic-same', 'automatic-following', 'manual-same', 'manual-following',
+            'manual-no-direction', 'docling'])
+    def test_pdf_strength_label_survives_annotation_build_admission_and_review(
+            tmp_path, production_console, monkeypatch, layout, manual, label, extractor):
+        monkeypatch.setenv('METIS_PDF_EXTRACTOR', extractor)
+        if extractor == 'docling':
+            _use_docling_strength_fixture(monkeypatch)
+        console = production_console(root=tmp_path, immutable_source_store=MemorySourceStore())
+        actor, sid, view, selection = prepare_recommendation_pdf(console, layout, labels=(label,))
+        witness = label_anchor(view, label)
+        complete_proposal = manual and label == LABEL
+        core = selection['selection']['ranges'][0]
+        assert (witness['block_id'] == core['block_id']) is (layout == 'same')
+        if manual:
+            selection['selection']['recommendation_strength_label'] = witness
+        annotation.save(console, actor_id=actor, **selection)
+        if manual:
+            saved, = annotation.overview(restart_production(console), actor_id=actor, snapshot_id=sid)['entries']
+            assert saved['recommendation_strength_label']['quote'] == label
+        execute_build(console, actor, sid)
+        console = restart_production(console)
+        obj = candidate(console, sid)
+        assert obj['content']['clean_text'] == STATEMENT
+        proof = obj['metadata'][STRENGTH_LABEL_EVIDENCE]
+        assert proof['selection'] == ('manual' if manual else 'automatic')
+        assert proof['text'] == label
+        assert proof['label']['source_fragment_ids']
+        assert proof['direction_anchor']['block_id'] == core['block_id']
+        assert proof['direction_anchor']['end'] == core['end']
+        assert admission_of(obj)['gate_result'] == 'allowed'
+        assert bool(obj.get('proposed_recommendation_semantics')) is complete_proposal
+        assert not obj.get('confirmed_recommendation_semantics')
+        fragments = console.review_source_fragments(sid)
+        validate_bound_recommendation_semantics(obj, fragments=fragments)
+        tampered = deepcopy(obj)
+        tampered['metadata'][STRENGTH_LABEL_EVIDENCE]['text'] = 'Zwak – voor'
+        assert compute_canonical_object_hash(tampered) != compute_canonical_object_hash(obj)
+        with pytest.raises(ValueError, match='recommendation_strength_label_binding_mismatch'):
+            validate_bound_recommendation_semantics(tampered, fragments=fragments)
+    
+        blocked, = apply_admission_gate([tampered], klasse='richtlijn', fragments=fragments,
+                                        document_version=obj['source']['version'],
+                                        source_hash=obj['source']['source_checksum'])
+        assert 'recommendation_strength_label_binding_mismatch' in admission_of(blocked)['reason_codes']
+    
+        with TestClient(application_for(console)) as client:
+            client.post('/login', data={'username': 'sterkte', 'password': 'fixture-only'})
+            page = client.get('/review', params={'document': sid, 'object': obj['object_id']})
+            assert f'Sterktelabel uit de bron: {label}' in page.text
+            form = page.text.split('&lt;form method="post" action="/review"', 1)[1].split('&lt;/form&gt;', 1)[0]
+            fields = dict(re.findall(r'&lt;input type="hidden" name="([^"]+)" value="([^"]*)"', form))
+            fields.update(applicable='yes', complete='yes', placed_correctly='yes',
+                          review_action='approve', evidence_not_applicable='yes')
+            if complete_proposal:
+                fields['recommendation_review_action'] = 'accept'
+            else:
+                fields.update(recommendation_review_action='decline', recommendation_direction='for',
+                              recommendation_strength_level='strong')
+            result = client.post('/review', data=fields, follow_redirects=False)
+            assert result.status_code == 303, result.text
+        console = restart_production(console)
+        stored = candidate(console, sid)
+        assert stored['object_id'] == obj['object_id']
+        assert stored['confirmed_recommendation_semantics']['strength'] == 'strong'
+        assert stored['confirmed_recommendation_semantics']['strength_evidence_span'] == label
+        approvals = [binding for binding in console.object_review_bindings(sid)
+                     if binding['object_id'] == stored['object_id'] and binding['valid']]
+        approval, = approvals
+        assert approval['decision'] == 'approve'
+        assert approval['object_version'] == stored['object_version']
+        assert approval['canonical_object_hash'] == compute_canonical_object_hash(stored)
+        from src.workflows.review_card_inputs_postgres_v1 import capture_review_cards
+        with console.workflow_document_store._connect() as con:
+            capture = capture_review_cards(console.workflow_document_store, con, [sid])[sid]
+        facts = next(o for o in capture['objects'] if o['object_id'] == stored['object_id'])
+&gt;       assert facts.proof['confirmed_strength_anchor'] == [witness[key] for key in ('block_id', 'start', 'end')]
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'confirmed_strength_anchor'
+
+tests/test_annotation_strength_label_pdf.py:180: KeyError</failure></testcase><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_with_punctuation_leaves_no_unaccounted_source[same]" time="1.784" /><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_with_punctuation_leaves_no_unaccounted_source[following]" time="1.609" /><testcase classname="tests.test_annotation_strength_label_pdf" name="test_rejected_derived_proposal_keeps_the_manual_label" time="1.645" /><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_does_not_bind_when_missing_distant_or_conflicting[labels0-None]" time="1.315" /><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_does_not_bind_when_missing_distant_or_conflicting[labels1-recommendation_strength_label_not_applicable]" time="0.762" /><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_does_not_bind_when_missing_distant_or_conflicting[labels2-recommendation_strength_evidence_conflict]" time="0.696" /><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_requires_a_non_table_source_binding[None-True]" time="0.040" /><testcase classname="tests.test_annotation_strength_label_pdf" name="test_pdf_strength_label_requires_a_non_table_source_binding[0-False]" time="0.033" /><testcase classname="tests.test_annotation_strength_label_pdf" name="test_original_smetten_pdf_strength_label_reaches_review[automatic]" time="0.000"><skipped type="pytest.skip" message="Provide the original Smetten PDF locally">/tmp/claude-0/s/823414703962/scratchpad/base/tests/test_annotation_strength_label_pdf.py:281: Provide the original Smetten PDF locally</skipped></testcase><testcase classname="tests.test_annotation_strength_label_pdf" name="test_original_smetten_pdf_strength_label_reaches_review[manual]" time="0.000"><skipped type="pytest.skip" message="Provide the original Smetten PDF locally">/tmp/claude-0/s/823414703962/scratchpad/base/tests/test_annotation_strength_label_pdf.py:281: Provide the original Smetten PDF locally</skipped></testcase><testcase classname="tests.test_insight_diagnostics_navigation_v1" name="test_installed_work_pages_lead_to_one_document_diagnosis_without_writes" time="2.004"><failure message="assert 0 == 1&#10; +  where 0 = len([])">installed = (&lt;starlette.testclient.TestClient object at 0x7f1e6c7a05a0&gt;, &lt;src.workflows.workflow_badge_counts_postgres_v1.FastBadg...sche waarneming van gedrag.', ...}, 'decision_graph': None, 'document_id': 'console-zorg-zorg-1-0-36525926', ...}, ...)
+
+    def test_installed_work_pages_lead_to_one_document_diagnosis_without_writes(installed):
+        client, state, _, _, _, _, command = installed
+        sid = command['snapshot_id']
+        before = deepcopy(state.snapshot_objects(sid)), state.objects_revision(sid), read_events(state._ledger_path)
+        source = client.get('/source-selection', params={'document': sid})
+        assert source.status_code == 200
+        assert 'Bekijk status bouwopdrachten' in source.text
+        documents = client.get('/tree')
+        assert documents.status_code == 200
+        links = Links(documents.text).hrefs
+        diagnosis = [url for url in links if urlsplit(url).path == '/tree' and urlsplit(url).query]
+&gt;       assert len(diagnosis) == 1
+E       assert 0 == 1
+E        +  where 0 = len([])
+
+tests/test_insight_diagnostics_navigation_v1.py:49: AssertionError</failure></testcase><testcase classname="tests.test_insight_diagnostics_navigation_v1" name="test_diagnosis_roles_keep_processing_passages_and_publication_evidence_separate" time="1.244"><failure message="AssertionError: assert 200 == 400&#10; +  where 200 = &lt;Response [200 OK]&gt;.status_code&#10; +    where &lt;Response [200 OK]&gt; = get('/tree', params={'document': 'snap-4f3bc20e53fbfb71-8f7d78b0'})&#10; +      where get = &lt;starlette.testclient.TestClient object at 0x7f1e52705ae0&gt;.get">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_diagnosis_roles_keep_proc0')
+
+    def test_diagnosis_roles_keep_processing_passages_and_publication_evidence_separate(tmp_path, *, production_app, production_console):
+        state, users, sid, _ = _system(tmp_path, production_console=production_console)
+        outsider = state.create_account(username='outsider.diagnosis', password=PASSWORD, roles=('reviewer',))
+        publisher = state.create_account(username='publisher.diagnosis', password=PASSWORD, roles=('publisher',))
+        app = production_app(state)
+        assert TestClient(app).get('/inzicht/document', params={'document': sid}).status_code == 401
+        other = login(app, outsider['username'])
+        assert other.get('/inzicht/document', params={'document': sid}).status_code == 400
+&gt;       assert other.get('/tree', params={'document': sid}).status_code == 400
+E       AssertionError: assert 200 == 400
+E        +  where 200 = &lt;Response [200 OK]&gt;.status_code
+E        +    where &lt;Response [200 OK]&gt; = get('/tree', params={'document': 'snap-4f3bc20e53fbfb71-8f7d78b0'})
+E        +      where get = &lt;starlette.testclient.TestClient object at 0x7f1e52705ae0&gt;.get
+
+tests/test_insight_diagnostics_navigation_v1.py:75: AssertionError</failure></testcase><testcase classname="tests.test_insight_diagnostics_navigation_v1" name="test_removed_insight_addresses_return_404" time="1.519" /><testcase classname="tests.test_insight_diagnostics_navigation_v1" name="test_document_diagnosis_links_to_the_hand_annotated_build_attempt" time="1.521"><failure message="StopIteration">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_document_diagnosis_links_0')
+production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e6c706b60&gt;
+production_app = &lt;function production_app.&lt;locals&gt;.factory at 0x7f1e53add6c0&gt;
+
+    def test_document_diagnosis_links_to_the_hand_annotated_build_attempt(tmp_path, production_console, production_app):
+        from tests.test_human_annotation_build_postgres import saved_source
+        from tests.test_human_annotation_review_postgres import execute_build
+    
+        state, actor, sid, _ = saved_source(production_console, tmp_path, for_build=False)
+        attempt = execute_build(state, actor, sid)['attempt_id']
+        with TestClient(production_app(state), base_url='https://testserver') as reviewer:
+            login_response = reviewer.post('/login', data={'username': 'reviewer', 'password': 'human-build-secret'},
+                                           follow_redirects=False)
+            assert login_response.status_code == 303
+            page = reviewer.get('/inzicht/document', params={'document': sid, 'attempt': attempt})
+            assert page.status_code == 200
+            links = {urlsplit(url).path: url for url in Links(page.text).hrefs}
+            trace = reviewer.get(links['/inzicht/document/verwerkingsspoor']).json()
+            assert trace['selection'] == {'status': 'selected', 'attempt_id': attempt}
+            report = reviewer.get(links['/inzicht/document/blokkade'] + '&amp;download=1').json()
+            assert report['selected_attempt_id'] == attempt
+            blockage = reviewer.get(links['/inzicht/document/blokkade'])
+&gt;           back = next(url for url in Links(blockage.text).hrefs if urlsplit(url).fragment == 'bewijs')
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           StopIteration
+
+tests/test_insight_diagnostics_navigation_v1.py:154: StopIteration</failure></testcase><testcase classname="tests.test_insight_diagnostics_navigation_v1" name="test_quality_table_history_and_graphs_stay_in_one_tab_and_same_report" time="1.390" /><testcase classname="tests.test_insight_diagnostics_navigation_v1" name="test_configuration_has_no_diagnostics_and_controls_use_insight_addresses" time="1.163" /><testcase classname="tests.test_insight_diagnostics_navigation_v1" name="test_installed_review_signals_keep_researcher_access_after_bookmark_removal" time="1.544" /><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_export_matches_pure_projection_and_does_not_mutate_state" time="1.481" /><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_detail_export_preserves_candidate_combinations_and_does_not_mutate_state" time="1.944" /><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_export_requires_authentication_reviewer_role_and_assignment" time="1.923" /><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_export_unknown_snapshot_fails_and_control_page_links_to_export" time="1.574" /><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_all_passages_export_includes_every_current_passage_and_evidence" time="1.579"><failure message="assert ('Bronpassages (CSV)' in '&lt;!doctype html&gt;\n&lt;html lang=&quot;nl&quot;&gt;\n&lt;head&gt;\n&lt;meta charset=&quot;utf-8&quot;&gt;\n&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,...ate);\n  if (decision) decision.addEventListener(\'change\', update);\n  update();\n});\n&lt;/script&gt;\n&lt;/body&gt;\n&lt;/html&gt;\n')&#10; +  where '&lt;!doctype html&gt;\n&lt;html lang=&quot;nl&quot;&gt;\n&lt;head&gt;\n&lt;meta charset=&quot;utf-8&quot;&gt;\n&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,...ate);\n  if (decision) decision.addEventListener(\'change\', update);\n  update();\n});\n&lt;/script&gt;\n&lt;/body&gt;\n&lt;/html&gt;\n' = &lt;Response [200 OK]&gt;.text">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_all_passages_export_inclu0')
+
+    def test_all_passages_export_includes_every_current_passage_and_evidence(tmp_path, *, production_app, production_console):
+        console, _, _, _, snapshot_id = _system(tmp_path, production_console=production_console)
+        client = _client(console, production_app=production_app)
+        _login(client, "reviewer.d2a1")
+        objects = deepcopy(console.snapshot_objects(snapshot_id))
+        envelope = deepcopy(console._envelope(snapshot_id))
+        bindings = deepcopy(console.object_review_bindings(snapshot_id))
+        expected = [obj for obj in objects if obj["object_type"] != "document"]
+        url = f"/inzicht/document/passages?document={snapshot_id}"
+        response = client.get(url)
+        assert response.status_code == 200
+        assert "attachment;" in response.headers["content-disposition"]
+        assert response.headers["cache-control"] == "no-store"
+        payload = response.json()
+        assert payload["passage_count"] == len(expected)
+        assert [row["object_id"] for row in payload["rows"]] == [obj["object_id"] for obj in expected]
+        assert any(row["object_type"] == "heading" for row in payload["rows"])
+        assert any(row["gate_result"] == "blocked" for row in payload["rows"])
+        for row, obj in zip(payload["rows"], expected):
+            assert row["admission"] == obj.get("metadata", {}).get("admission", {})
+            assert row["source"] == obj.get("source", {})
+        csv_response = client.get(url + "&amp;format=csv")
+        assert csv_response.status_code == 200
+        assert csv_response.content.startswith(b"\xef\xbb\xbf")
+        exported = list(csv.DictReader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
+        assert len(exported) == len(expected)
+        assert [row["candidate_text"] for row in exported] == [row["candidate_text"] for row in payload["rows"]]
+        assert json.loads(exported[0]["admission"]) == payload["rows"][0]["admission"]
+        assert client.get(url + "&amp;format=xml").status_code == 400
+        page = client.get(f"/inzicht/document?document={snapshot_id}")
+&gt;       assert "Bronpassages (CSV)" in page.text and "Bronpassages (JSON)" in page.text
+E       assert ('Bronpassages (CSV)' in '&lt;!doctype html&gt;\n&lt;html lang="nl"&gt;\n&lt;head&gt;\n&lt;meta charset="utf-8"&gt;\n&lt;meta name="viewport" content="width=device-width,...ate);\n  if (decision) decision.addEventListener(\'change\', update);\n  update();\n});\n&lt;/script&gt;\n&lt;/body&gt;\n&lt;/html&gt;\n')
+E        +  where '&lt;!doctype html&gt;\n&lt;html lang="nl"&gt;\n&lt;head&gt;\n&lt;meta charset="utf-8"&gt;\n&lt;meta name="viewport" content="width=device-width,...ate);\n  if (decision) decision.addEventListener(\'change\', update);\n  update();\n});\n&lt;/script&gt;\n&lt;/body&gt;\n&lt;/html&gt;\n' = &lt;Response [200 OK]&gt;.text
+
+tests/test_processing_diagnostics_export_v1.py:306: AssertionError</failure></testcase><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_source_label_guidance_http_and_export_preserve_review_state" time="1.633" /><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_label_shape_is_only_a_hint_and_not_a_short_text_filter" time="0.002" /><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_csv_preserves_quotes_newlines_unicode_and_neutralizes_formulas" time="0.002" /><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_processing_evidence_download_preserves_recorded_and_missing_evidence" time="1.731" /><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_processing_evidence_empty_history_has_headers_and_honest_availability" time="0.008" /><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_long_revision_is_stored_once_and_resolvable_for_every_dataset" time="0.021" /><testcase classname="tests.test_processing_diagnostics_export_v1" name="test_configuration_excludes_diagnostics_and_review_links_to_insight" time="1.498" /><testcase classname="tests.test_document_diagnosis_redesign_v1" name="test_old_diagnosis_address_redirects_to_evidence_without_a_second_screen" time="1.342"><failure message="assert 200 == 303&#10; +  where 200 = &lt;Response [200 OK]&gt;.status_code">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_old_diagnosis_address_red0')
+production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e52ab2520&gt;
+production_app = &lt;function production_app.&lt;locals&gt;.factory at 0x7f1e52ab1440&gt;
+
+    def test_old_diagnosis_address_redirects_to_evidence_without_a_second_screen(tmp_path, production_console, production_app):
+        console, sid = _system(tmp_path, production_console=production_console)
+        client = _client(console, production_app, "reviewer.854")
+        response = client.get("/inzicht/document", params={"document": sid}, follow_redirects=False)
+&gt;       assert response.status_code == 303
+E       assert 200 == 303
+E        +  where 200 = &lt;Response [200 OK]&gt;.status_code
+
+tests/test_document_diagnosis_redesign_v1.py:68: AssertionError</failure></testcase><testcase classname="tests.test_document_diagnosis_redesign_v1" name="test_publisher_bookmark_opens_publication_and_keeps_processing_evidence_private" time="1.583"><failure message="assert 200 == 303&#10; +  where 200 = &lt;Response [200 OK]&gt;.status_code">tmp_path = PosixPath('/tmp/pytest-of-root/pytest-10/test_publisher_bookmark_opens_0')
+production_console = &lt;function production_console.&lt;locals&gt;.factory at 0x7f1e52b2fc40&gt;
+production_app = &lt;function production_app.&lt;locals&gt;.factory at 0x7f1e52b2c7c0&gt;
+
+    def test_publisher_bookmark_opens_publication_and_keeps_processing_evidence_private(tmp_path, production_console, production_app):
+        console, sid = _system(tmp_path, production_console=production_console)
+        client = _client(console, production_app, "publisher.854")
+        response = client.get("/inzicht/document", params={"document": sid}, follow_redirects=False)
+&gt;       assert response.status_code == 303
+E       assert 200 == 303
+E        +  where 200 = &lt;Response [200 OK]&gt;.status_code
+
+tests/test_document_diagnosis_redesign_v1.py:83: AssertionError</failure></testcase></testsuite></testsuites>
