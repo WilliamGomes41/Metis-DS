@@ -47,6 +47,9 @@ def line_routes(root, inv, path, source_path, rev, fallback):
             start, end = entry["lines"]
             for line in range(start, end + 1):
                 owners[line] = entry["category"]
+        if original == current:
+            mapped.update(owners)
+            continue
         for tag, a, b, x, y in SequenceMatcher(None, original, current, autojunk=False).get_opcodes():
             if tag == "equal":
                 for pos in range(y - x):
@@ -99,7 +102,12 @@ def report(root, inventory, base, head):
         row["routes"] = [{"route": route, "kind": group, **values} for (route, group), values in sorted(counts.items())]
     added = sum(v["added"] for v in totals.values())
     deleted = sum(v["deleted"] for v in totals.values())
-    return {"base": base, "head": head, "added": added, "deleted": deleted, "net": added - deleted,
+    by_kind = {}
+    for group in ("productcode", "tests", "overig"):
+        values = [v for (_, k), v in totals.items() if k == group]
+        plus, minus = (sum(v[side] for v in values) for side in ("added", "deleted"))
+        by_kind[group] = {"added": plus, "deleted": minus, "net": plus - minus}
+    return {"base": base, "head": head, "added": added, "deleted": deleted, "net": added - deleted, "by_kind": by_kind,
             "routes": [{"route": route, "kind": group, **v, "net": v["added"] - v["deleted"]}
                        for (route, group), v in sorted(totals.items())], "renames": moves, "files": files}
 

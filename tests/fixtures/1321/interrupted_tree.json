@@ -1,6 +1,64 @@
 {
-  "command_id": "legacy-tree",
-  "kind": "ingest",
-  "state": "failed",
-  "error_code": "decision_tree_model_route_retired"
+  "recovered": {
+    "command_id": "legacy-tree",
+    "error_code": "decision_tree_model_route_retired",
+    "kind": "ingest",
+    "state": "failed"
+  },
+  "running": {
+    "actor_id": "$actor",
+    "attempt_id": "pa_125ea33fda8b42058fc829dd8b9aee2e",
+    "command_id": "legacy-tree",
+    "diagnostic": {
+      "actor_id": "$actor",
+      "checkpoints": [
+        {
+          "at": "2026-12-06T22:30:43.159932+00:00",
+          "bytes": 430,
+          "phase": "reserved"
+        }
+      ],
+      "deployed_commit": null,
+      "expected_revision": "m2.eyJvYmplY3RzIjpbXSwic25hcHNob3QiOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0",
+      "origin_request_id": null,
+      "origin_runtime": {
+        "instance": "local",
+        "pid": 24533,
+        "runtime_id": "cf288375fc354ea69ce70fbcff343365",
+        "version": null
+      },
+      "phase": "reserved",
+      "processing_reference": "87c1b0c6ed4647debb266ab35f1b143f",
+      "source_hash": "efdb919f9e42eab768f8241ddd7985903d57a2b39211a48b10060759d40be165",
+      "source_version": "1",
+      "version": "attempt-diagnostics-v1"
+    },
+    "error_code": null,
+    "expected_revision": "m2.eyJvYmplY3RzIjpbXSwic25hcHNob3QiOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0",
+    "expires_at": "2026-12-06T23:00:43.159459+00:00",
+    "finished_at": null,
+    "kind": "ingest",
+    "limits": {
+      "attempt": 1800.0,
+      "automatic_retries": 0,
+      "cleanup": 2.0,
+      "connect": 10.0,
+      "idle": 600.0,
+      "max_attempts": 4,
+      "total": 900.0,
+      "version": "bounded-model-call-v1"
+    },
+    "phase": "source_and_validation",
+    "processing_reference": "87c1b0c6ed4647debb266ab35f1b143f",
+    "reserved_semantic_contract_version": null,
+    "retry_not_before": null,
+    "retry_of": null,
+    "source_hash": "efdb919f9e42eab768f8241ddd7985903d57a2b39211a48b10060759d40be165",
+    "source_version": "1",
+    "started_at": "2026-12-06T22:30:43.159459+00:00",
+    "state": "running",
+    "transport": null,
+    "validation_code": null,
+    "version": "source-reprocessing-v3"
+  }
 }

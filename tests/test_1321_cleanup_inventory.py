@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = "config/vorming_cleanup_1321.v1.json"
 SEARCH_ROOTS = ("src", "tests", "scripts", "config")
-BASELINE_DIGEST = "83653da089d0c8aaf33aa220760a8f6d8e893c5565e5ca3b4e18e80603ccb2f7"
+BASELINE_DIGEST = "cef6385f8fc2c2a8cd7b82d2b43fe1ee54a4222b962aa70fdbf462b5ffa79c78"
 BASELINE = "1422e4772e98f18c0dce74beff3f958ea1a40a89"
 
 
@@ -84,8 +84,9 @@ def references(path, row):
     if path.suffix != ".py":
         return bool(re.search(rf"\b{re.escape(module.split('.')[-1])}\.{re.escape(symbol)}\b", text))
     definitions, imports = python_names(path)
-    if path.as_posix().endswith("/" + row["path"]) and name in definitions:
-        return True
+    if path == ROOT / row["path"]:
+        return name in definitions or any(isinstance(n, ast.Name) and n.id == name
+                                          for n in ast.walk(ast.parse(text)))
     for local, origins in imports.items():
         for origin in origins:
             if origin == target or (origin == module and not symbol):
@@ -93,6 +94,10 @@ def references(path, row):
             if target.startswith(origin + "."):
                 suffix = target[len(origin):]
                 if re.search(rf"\b{re.escape(local + suffix)}\b", text):
+                    return True
+                if origin == module and re.search(
+                    rf"""\b(?:getattr|hasattr|setattr)\(\s*{re.escape(local)}\s*,\s*["']{re.escape(name)}["']""", text
+                ):
                     return True
     return False
 
@@ -172,7 +177,8 @@ def test_cleanup_inventory():
     original = [e for e in entries if e["id"] in initial_ids]
     assert len(original) == 92
     # Keep the original issue ranges auditable while allowing later discoveries and dispositions.
-    key = [(e["id"], e["path"], e["lines"], e["category"], e["anchor"]) for e in sorted(original, key=lambda e: e["id"])]
+    immutable = ("id", "path", "lines", "category", "anchor", "unique_name", "route")
+    key = [[e.get(k) for k in immutable] for e in sorted(original, key=lambda e: e["id"])]
     assert hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest() == BASELINE_DIGEST
     # Once both retirement probes are ordinary tests, the removal phase must close every decision.
     probes = ast.parse((ROOT / "tests/test_1321_retired_routes_failfirst.py").read_text())

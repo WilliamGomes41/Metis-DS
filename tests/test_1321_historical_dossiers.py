@@ -9,7 +9,6 @@ from src.integrity_kernel import stable_hash
 from src.operations_console_v1 import ConsoleError
 from src.vorming import human_annotation_v1 as annotation, human_annotation_preview_v1 as preview
 from src.vorming import decision_unit_construction_v1 as units
-from src.vorming.processing_retry_v1 import now, reserve
 from src.vorming.source_processing_dispatch_v1 import retire_open_tree_attempts
 from tests.production_support import restart_production
 from tests.test_decision_graph_chain import _accounts, policy
@@ -53,16 +52,21 @@ def test_restart_recovers_interrupted_tree_once(production_console):
         content_type="application/json", ingest_kind="new", title="Historische boom", version="1", date="2026-11-01",
         live_url="", class_="beslisboom", family="1321", named_reviewers=[], review_policy=policy(accounts))["snapshot_id"]
     revision = console.objects_revision(sid)
+    fixture = snapshot("interrupted_tree")
+    interrupted = fixture["running"]
+    assert interrupted["state"] == "running" and interrupted["expected_revision"] == revision
+    interrupted["actor_id"] = interrupted["diagnostic"]["actor_id"] = actor
     with console._reprocessing_transaction(sid):
         env = console._processing_command_envelope(sid)
         del env["received_source"]["formation_route"]
-        reserve(env, command_id="legacy-tree", actor_id=actor, revision=revision, clock=now(),
-                limits=console._processing_limits(), kind="ingest")
+        assert interrupted["source_hash"] == env["sha256"]
+        env["processing_attempts"] = [interrupted]
         console._commit_prepared_store(envelopes={sid: env}, snapshot_id=sid)
     resumed = restart_production(console)
     retire_open_tree_attempts(resumed)
     attempt, = resumed._processing_history_envelope(sid)["processing_attempts"]
-    expected = snapshot("interrupted_tree")
+    expected = fixture["recovered"]
+    assert attempt["attempt_id"] == interrupted["attempt_id"]
     assert {key: attempt[key] for key in expected} == expected
     again = restart_production(resumed)
     retire_open_tree_attempts(again)

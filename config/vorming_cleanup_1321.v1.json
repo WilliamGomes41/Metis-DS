@@ -190,8 +190,7 @@
         "symbol": "correction_state"
       },
       "status": "open",
-      "reason": "Controleer of de testvoorbereiding of het contract deze functie nog vereist.",
-      "unique_name": true
+      "reason": "Controleer of de testvoorbereiding of het contract deze functie nog vereist."
     },
     {
       "id": "1321-014",
@@ -323,8 +322,7 @@
         "symbol": "_request_payload"
       },
       "status": "open",
-      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
-      "unique_name": true
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies."
     },
     {
       "id": "1321-023",
@@ -383,8 +381,7 @@
         "symbol": "_replay_identity"
       },
       "status": "open",
-      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
-      "unique_name": true
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies."
     },
     {
       "id": "1321-027",
@@ -545,8 +542,7 @@
         "symbol": "remaining_tasks"
       },
       "status": "open",
-      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
-      "unique_name": true
+      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies."
     },
     {
       "id": "1321-038",
@@ -561,8 +557,7 @@
       },
       "status": "open",
       "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver.",
-      "route": "/annotations/source-role",
-      "unique_name": true
+      "route": "/annotations/source-role"
     },
     {
       "id": "1321-039",
@@ -633,8 +628,7 @@
         "symbol": "source_work"
       },
       "status": "open",
-      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver.",
-      "unique_name": true
+      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver."
     },
     {
       "id": "1321-044",
@@ -835,8 +829,7 @@
         "symbol": "historical_finding"
       },
       "status": "open",
-      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben.",
-      "unique_name": true
+      "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
     },
     {
       "id": "1321-058",
@@ -1114,8 +1107,7 @@
         "symbol": "export_types"
       },
       "status": "open",
-      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
-      "unique_name": true
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
     },
     {
       "id": "1321-077",
@@ -1202,8 +1194,7 @@
         "symbol": "export_branches"
       },
       "status": "open",
-      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
-      "unique_name": true
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
     },
     {
       "id": "1321-083",
@@ -1217,8 +1208,7 @@
         "symbol": "export_entries"
       },
       "status": "open",
-      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit.",
-      "unique_name": true
+      "reason": "Bevestig de productieaanroeper met de exportketen op de eindcommit."
     },
     {
       "id": "1321-084",
