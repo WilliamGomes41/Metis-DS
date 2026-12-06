@@ -584,7 +584,10 @@ def test_publisher_selects_predecessor_after_review_of_new_source_version(produc
     assert set(store.active_object_releases(sid, channel="production").values()) == {b_release}
     assert set(store.active_object_releases(next_sid, channel="production").values()) == {release}
     peer_after = api.get(peer_url, headers=headers)
-    assert peer_after.status_code == 200 and peer_after.content == peer_before.content
+    assert peer_after.status_code == 200
+    before_payload, after_payload = peer_before.json(), peer_after.json()
+    del before_payload["request_id"], after_payload["request_id"]
+    assert before_payload == after_payload
     assert api.get("/v1/knowledge/" + a["object_id"], headers=headers).status_code == 404
     assert api.get("/v1/knowledge/" + successor["object_id"], headers=headers).status_code == 200
     references = [{"origin": "knowledge", "release_id": rid, "knowledge_object_id": item["object_id"],
