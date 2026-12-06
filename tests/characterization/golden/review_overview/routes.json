@@ -448,13 +448,13 @@
       ]
     ],
     [
-      "/publish",
+      "/publish/document-release",
       [
         "POST"
       ]
     ],
     [
-      "/publish/withdraw",
+      "/publish/document-release/withdraw",
       [
         "POST"
       ]
