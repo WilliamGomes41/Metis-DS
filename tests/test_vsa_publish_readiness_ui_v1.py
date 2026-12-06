@@ -249,6 +249,20 @@ def test_open_graph_review_keeps_the_graph_in_its_review_workplace():
     assert view["curation_blockers"][0]["recovery_href"] == "/review/decision-graph?document=snap-test"
 
 
+def test_publisher_keeps_review_policy_recovery_but_not_assigned_review_work():
+    from src.publication.publish_readiness_ui_v1 import _render_publish_state
+
+    codes = ["archived_required_review_unfilled", "decision_graph_review_incomplete"]
+    raw = {"curation_blockers": codes, "blockers": codes, "object_readiness": []}
+    view = publish_readiness_view(snapshot_id="snap-test", envelope_state="in_review",
+                                  decision_tree=True, considered=raw)
+    html = _render_publish_state(view, can_review=False)
+    # The policy route sends a publisher to reviewer replacement, which only a publisher may do.
+    assert 'href="/review/policy?document=snap-test"' in html
+    assert "/review/decision-graph?" not in html
+    assert "Taak voor een toegewezen reviewer." in html
+
+
 def test_invalid_approval_does_not_enter_the_publication_workspace():
     valid = {"state": "Goedgekeurd", "invalid": [], "blockers": []}
     stale = {**valid, "invalid": ["approved_without_current_binding"]}

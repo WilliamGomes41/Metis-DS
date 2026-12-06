@@ -178,13 +178,18 @@ def _object_readiness_view(row: dict[str, Any], snapshot_id: str, *, decision_tr
     return {**row, "reason": reason}
 
 
+def _assigned_review_href(href: str) -> bool:
+    """Review routes for a named reviewer; the policy route redirects publishers to reviewer replacement."""
+    return href.startswith(("/review?", "/review/")) and not href.startswith("/review/policy?")
+
+
 def _object_readiness_list(view: dict[str, Any], *, can_review: bool) -> str:
     rows: list[str] = []
     for row in view.get("object_readiness") or []:
         reason = row["reason"]
         href = reason.get("recovery_href")
         recovery = (f' <a class="btn-secondary" href="{_esc(href)}">{_esc(reason["recovery_label"])}</a>'
-                    if href and (can_review or not href.startswith(("/review?", "/review/"))) else "")
+                    if href and (can_review or not _assigned_review_href(href)) else "")
         state = row.get("state") or "Bronpassage"
         text = row.get("text") or "Passage zonder afzonderlijke tekst"
         rows.append(f'<li data-readiness-object="{_esc(row["object_id"])}" '
@@ -219,7 +224,7 @@ def _blocker_list(items: list[dict[str, Any]], *, can_review: bool) -> str:
     for item in items:
         recovery = ""
         href = item.get("recovery_href")
-        if href and (can_review or not href.startswith(("/review?", "/review/"))):
+        if href and (can_review or not _assigned_review_href(href)):
             recovery = f' <a class="btn-secondary" href="{_esc(href)}">{_esc(item["recovery_label"])}</a>'
         rows.append(
             f'<li data-blocker-code="{_esc(item["code"])}">'
@@ -348,7 +353,7 @@ def _render_publish_state(view: dict[str, Any], *, can_review: bool = False) -> 
         )
 
     delegated = not can_review and any(
-        (item.get("recovery_href") or "").startswith(("/review?", "/review/"))
+        _assigned_review_href(item.get("recovery_href") or "")
         for item in view["curation_blockers"] + view["technical_blockers"]
         + [row["reason"] for row in view.get("object_readiness") or []]
     )
