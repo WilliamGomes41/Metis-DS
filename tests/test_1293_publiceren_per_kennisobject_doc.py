@@ -26,7 +26,8 @@ def _text() -> str:
 
 
 def _claims() -> dict[str, list[str]]:
-    rows = re.findall(r'^\| (V\d\d) \|(.*)\|$', _text(), re.MULTILINE)
+    section_b = _text().split('## B.', 1)[1].split('## C.', 1)[0]
+    rows = re.findall(r'^\| (V\d\d) \|(.*)\|$', section_b, re.MULTILINE)
     return {claim: [cell.strip() for cell in body.split('|')] for claim, body in rows}
 
 
@@ -77,12 +78,20 @@ def test_inventory_compare_reports_removed_and_added_callers():
     assert (entry['delta'], entry['removed'], entry['added']) == (-1, ['src/x.py:1'], [])
 
 
-def test_change_contract_is_valid_once_it_exists():
-    """V01: required from slice 0; until then the verification list stands alone."""
-    if not CONTRACT.exists():
-        assert 'nog op te stellen change contract' in _text()
-        return
+def test_change_contract_is_valid_and_holds_the_four_examples():
+    """V01: the contract exists since slice 0 and must stay valid."""
     text = CONTRACT.read_text(encoding='utf-8')
     assert validate_change_contract(text) == []
     cited = set(re.findall(r'\bV\d\d\b', text))
     assert cited and cited <= set(_claims())
+    examples = text.split('## Voorbeelden', 1)[1]
+    for example in ('Eén KO', 'Selectie A en C', 'opvolger A2', 'hangen af van exact C'):
+        assert example in examples, example
+
+
+def test_recorded_verdicts_name_tests_that_exist():
+    stand = _text().split('## E.', 1)[1]
+    rows = re.findall(r'^\| (V\d\d) \| (VERIFIED|NOT VERIFIED|INCONCLUSIVE|open) \|(.*)\|$', stand, re.MULTILINE)
+    assert [claim for claim, *_ in rows] == list(_claims())
+    for path in re.findall(r'`(tests/[\w/.-]+\.py)', stand):
+        assert (ROOT / path).exists(), path

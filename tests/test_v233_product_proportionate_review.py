@@ -294,6 +294,7 @@ def test_rendered_batch_panel_splits_large_groups_by_type_and_maximum(batch_cons
     assert f"Definitie ({NORMAL_RISK_BATCH_MAX})" in html
     assert "Voorstel van Metis: Definitie" in html
     assert "Voorstel van Metis: Toelichting" in html
+    assert ">Bronpassage<" not in html  # the row's own review link already opens the source context
     assert 'value="r1"' not in html
     assert 'value="u1"' not in html
 

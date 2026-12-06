@@ -9,7 +9,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from src.console_navigation_simplify_v1 import simplify_console_html
 from src.operations_console_v1 import ConsoleError
 from src.review.review_workboard_v1 import _workboard_card, _workboard_page
 from tests.test_review_workboard_queue_links_v1 import _item
@@ -30,7 +29,7 @@ def test_personal_card_escapes_document_and_search_without_an_extra_workplace():
     item = _item()
     item['snapshot_id'] = 'snapshot&1'
     item['envelope']['title'] = 'Document <voorbeeld>'
-    html = simplify_console_html('/review', _workboard_card(item, q='"><script>bad</script>', page=2))
+    html = _workboard_card(item, q='"><script>bad</script>', page=2)
     hrefs = [href for href in Links(html).hrefs if urlsplit(href).path == "/review"]
     assert len(hrefs) == 2
     assert 'Verklaring en bewijs in Inzicht' in html

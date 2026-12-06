@@ -82,7 +82,6 @@
     "tests/test_console_list_reads_postgres_v1.py": 1.357,
     "tests/test_console_metis_dictionary.py": 0.153,
     "tests/test_console_navigation_performance.py": 1.076,
-    "tests/test_console_navigation_simplify_v1.py": 0.005,
     "tests/test_console_performance.py": 0.017,
     "tests/test_console_publication_c5.py": 1.455,
     "tests/test_console_read_architecture.py": 45.489,

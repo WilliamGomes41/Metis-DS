@@ -1,6 +1,6 @@
 # Verificatielijst: Publiceren per kennisobject (#1293)
 
-Issue: [#1293](https://github.com/WilliamGomes41/Metis-DS/issues/1293) · Linear MET-199 · contractbron [#991](https://github.com/WilliamGomes41/Metis-DS/issues/991). Werkwijze: de skill [`verify-this`](../../.agents/skills/verify-this/SKILL.md). Hoort bij het nog op te stellen change contract `docs/change-contracts/1293-publiceren-per-kennisobject.md` (oplevering #1293, laatste vinkje). **Class A · Rewrite risk: high.**
+Issue: [#1293](https://github.com/WilliamGomes41/Metis-DS/issues/1293) · Linear MET-199 · contractbron [#991](https://github.com/WilliamGomes41/Metis-DS/issues/991). Werkwijze: de skill [`verify-this`](../../.agents/skills/verify-this/SKILL.md). Hoort bij het change contract [`1293-publiceren-per-kennisobject.md`](1293-publiceren-per-kennisobject.md). De stand per claim staat in §E. **Class A · Rewrite risk: high.**
 
 Elke claim is toetsbaar geformuleerd: conditie → maatstaf → drempel. De baseline draait op main `ef579dd52d` (of op de laatste commit van de vorige slice). De treatment draait op de branch van de slice. Baseline en treatment gebruiken hetzelfde commando, dezelfde fixture en dezelfde omgeving. Per claim geldt precies één uitkomst: `VERIFIED`, `NOT VERIFIED` of `INCONCLUSIVE`. Een ontbrekende of mislukte claim is geen PASS (AGENTS.md, "Done means evidence"). PostgreSQL-skips tellen niet als bewijs.
 
@@ -96,18 +96,55 @@ De stappen sluiten aan op de bestaande jobs in `.github/workflows/ci.yml`. Ieder
    python scripts/publication_entry_inventory.py --compare output/1293-inventory-baseline.json output/1293-inventory-treatment.json --output output/1293-inventory-diff.json
    ```
 
-   Voeg `--retired <naam>` aan de tweede regel toe in de slice die die ingang opheft: `diagnosis_html` en `diagnosis_label` na slice 1/7, `document_publish` en `document_withdraw` na slice 7. Upload `output/1293-inventory-*.json` als artifact `publiceren-per-ko-inventory` met `if-no-files-found: error`.
-3. **PostgreSQL-claims, job `test`.** Volg het bestaande patroon van A10 en A08: haal de uitgevoerde tests uit de suitevoering en eis dat ze echt draaiden.
+   Na slice 1 draait de tweede regel met `--retired diagnosis_label --limit diagnosis_html=1`: het label is weg en alleen de route-registratie van de oude HTML-ingang blijft, als redirect. Slice 7 zet `--retired` voor `diagnosis_html` (als de redirect vervalt), `document_publish` en `document_withdraw`. Upload `output/1293-inventory-*.json` als artifact `publiceren-per-ko-inventory` met `if-no-files-found: error`.
+3. **PostgreSQL-claims, job `test`.** Actief voor slices 1–3 sinds deze stap (artifact `publiceren-per-ko-native-3.13`). Volg het bestaande patroon van A10 en A08: haal de uitgevoerde tests uit de suitevoering en eis dat ze echt draaiden.
 
    ```sh
    python scripts/export_test_evidence.py --source output/d6a-after.xml --output output/1293-native.xml \
-     tests/test_publiceren_ko_overview_postgres.py tests/test_publish_knowledge_object_postgres.py \
-     tests/test_replace_withdraw_knowledge_object_postgres.py tests/test_publish_document_bundle_postgres.py \
-     tests/test_publiceren_chain_postgres.py tests/test_human_annotation_smetten_regression.py \
-     tests/test_evidence_downloads_relocation_v1.py tests/test_retired_document_publication_routes.py
+     tests/test_human_annotation_smetten_regression.py tests/test_human_annotation_review_postgres.py \
+     tests/test_ko_publication_readiness_postgres.py tests/test_t10_strength_label_accountability.py \
+     tests/test_document_diagnosis_redesign_v1.py tests/test_insight_diagnostics_navigation_v1.py \
+     tests/test_vsa_publish_readiness_ui_v1.py tests/test_processing_diagnostics_export_v1.py
    ```
 
-   Gevolgd door een assert, zoals bij A10: testcases aanwezig, geen `skipped`, geen `failure` of `error`. Noem per slice alleen de bestanden die bestaan. Upload als `publiceren-per-ko-native-3.13`.
+   Gevolgd door een assert, zoals bij A10: testcases aanwezig, geen `skipped`, geen `failure` of `error`, en de kerntests van V02, V03, V09, V10 en V22 aanwezig. `tests/test_annotation_strength_label_pdf.py` staat er bewust niet in: twee tests daarin vragen de originele Smetten-PDF, die niet in de repository staat. Slices 4–7 voegen hun eigen testbestanden toe zodra die bestaan.
 4. **Browserclaims (V26, R11), job `browser`.** Voeg `tests/test_publiceren_browser.py` toe aan de bestaande pytest-regel. De bestaande assert (geen `skipped`) en de upload `review-browser-desktop-mobile` gelden dan ook voor deze proef.
 5. **Verdicts.** Schrijf per claim `output/verify-this/1293/<claim>/verdict.md` en upload `output/verify-this/1293/**` als `publiceren-per-ko-verify` met `if-no-files-found: error`. Neem in de PR-body een tabel op met per claim de verdict en de geteste commit.
 6. **Mergepoort.** Ongewijzigd: de vereiste CI-checks, het controlerapport van Forge en de letterlijke GO van William. De gezamenlijke release van #1293 vereist dat V01–V27 `VERIFIED` zijn op één commit.
+
+## E. Stand per claim
+
+Gemeten op 6 december 2026. Baseline: code van main `ef579dd52d` met de tests van `9a7057e`. Treatment: main `9a7057e`. Zelfde lokale PostgreSQL-server en hetzelfde commando. Per claim staat de uitkomst in `output/verify-this/1293/<claim>/verdict.md` en de junit-uitvoer in `baseline/` en `treatment/`. `open` betekent: de slice is nog niet gebouwd.
+
+| Claim | Uitkomst | Bewijs |
+| --- | --- | --- |
+| V01 | VERIFIED | Contract valideert (exit 0) en bevat 4/4 voorbeelden; `tests/test_1293_publiceren_per_kennisobject_doc.py` |
+| V02 | VERIFIED | `tests/test_human_annotation_smetten_regression.py::test_smetten_exception_survives_human_annotation_build_and_review`: baseline FAILED, treatment PASSED (Review 0, Publiceren 1, ook na herstart) |
+| V03 | VERIFIED | `tests/test_human_annotation_review_postgres.py::test_correction_preserves_required_independent_ingest_reviewers`: 2/2 varianten, baseline FAILED, treatment PASSED |
+| V04 | open | slice 4 |
+| V05 | open | slice 4 |
+| V06 | open | slice 4 |
+| V07 | open | slice 4 |
+| V08 | open | slice 4 |
+| V09 | VERIFIED | `tests/test_t10_strength_label_accountability.py`: 5/5 sluitende varianten, baseline FAILED, treatment PASSED. De tests met de originele Smetten-PDF slaan over en tellen niet mee |
+| V10 | INCONCLUSIVE | `tests/test_t10_strength_label_accountability.py::test_unproven_label_remains_open_in_both_projections`: 13/13 defecten blijven open, aan beide kanten. Reden per defect en de variant met een bestaande werkrevisie zijn niet afzonderlijk gemeten |
+| V11 | open | slice 5 |
+| V12 | open | slice 5 |
+| V13 | open | slice 5 |
+| V14 | open | slice 5 |
+| V15 | open | slice 5 |
+| V16 | open | slice 6 |
+| V17 | open | slice 6 |
+| V18 | open | slice 6 |
+| V19 | open | slice 6 |
+| V20 | open | slice 6 |
+| V21 | INCONCLUSIVE | Rechten- en formaattests van alle downloads: baseline 78 + 2 FAILED (alleen verplaatste pagina en import), treatment 80 PASSED. De hash-matrix per download en rol is niet gemeten |
+| V22 | VERIFIED | Inventaris `diagnosis_html` 20 → 1 (route-registratie met redirect), `diagnosis_label` 7 → 0; `tests/test_document_diagnosis_redesign_v1.py` redirect- en bookmarktests: baseline FAILED, treatment PASSED |
+| V23 | open | slice 7 |
+| V24 | open | slice 7 |
+| V25 | open | slices 3–7, ketentest |
+| V26 | open | slices 3–6, browserproef Publiceren |
+| V27 | open | auditbewijs bij de vrijgaveslices |
+
+Om V10 en V21 op `VERIFIED` te krijgen: meet de reden en bestemming per defect op een nieuwe én een bestaande werkrevisie (V10), en leg per download en rol statuscode, content-type en hash vast op baseline en treatment (V21).
+

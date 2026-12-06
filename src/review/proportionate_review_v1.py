@@ -232,7 +232,6 @@ def render_normal_risk_batch_panel(
                 f'<strong>{type_origin}: {type_label}</strong> — {text}'
                 '</label>'
                 f' <a href="/review?document={safe_snapshot}&amp;object={object_id}&amp;task=batch#classification-{object_id}">Type of gebruik controleren</a>'
-                f' <a href="/review/bronpassage?document={safe_snapshot}&amp;object={object_id}">Bronpassage</a>'
                 '</div>'
             )
         panels.append(
