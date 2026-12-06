@@ -83,11 +83,12 @@ def _dependency_selectors(obj: dict) -> set[tuple[str, str]]:
             for row in confirmed_semantic_relations_for_serving(obj)}
 
 
-def _dependency_package(store, obj: dict, *, channel: str) -> list[dict]:
+def _dependency_package(store, obj: dict, *, channel: str, planned=None) -> list[dict]:
     pending = _dependency_selectors(obj)
     resolved: dict[tuple[str, str], dict] = {}
     while pending:
-        batch = store.active_object_release_dependencies(pending, channel=channel)
+        batch = {key: planned[key] for key in pending if planned and key in planned}
+        batch.update(store.active_object_release_dependencies(pending - batch.keys(), channel=channel))
         if set(batch) != pending:
             raise ConsoleError("object_release_dependency_unavailable")
         resolved.update(batch)
@@ -98,8 +99,10 @@ def _dependency_package(store, obj: dict, *, channel: str) -> list[dict]:
 
 
 @source_reconstruction_scope(reuse_existing=True)
-def _prepare(console, snapshot_id: str, object_id: str, *, expected_release_id: str = "") -> tuple[dict, dict, dict, dict | None]:
-    inputs = PublicationReadinessMixin._publication_readiness_inputs(console, snapshot_id)
+def _prepare(console, snapshot_id: str, object_id: str, *, expected_release_id: str = "",
+             inputs=None, planned=None) -> tuple[dict, dict, dict, dict | None]:
+    if inputs is None:
+        inputs = PublicationReadinessMixin._publication_readiness_inputs(console, snapshot_id)
     envelope = inputs["envelope"]
     objects, bindings = inputs["objects"], inputs["bindings"]
     review_path, fragments = inputs["review_path"], inputs["fragments"]
@@ -137,7 +140,9 @@ def _prepare(console, snapshot_id: str, object_id: str, *, expected_release_id: 
     if not (relations or literal or source_bound.get("entries") or evidence_absent):
         raise ConsoleError("object_release_reviewed_context_missing")
 
-    dependencies = _dependency_package(console.canonical_publication_store, obj, channel=console.object_release_channel)
+    dependency_options = {"planned": planned} if planned else {}
+    dependencies = _dependency_package(console.canonical_publication_store, obj,
+                                       channel=console.object_release_channel, **dependency_options)
     candidate_publication = {"release_id": "preview", "release_version": "preview",
                              "published_at": "2000-01-01T00:00:00+00:00"}
     projected, blocked = build_projection([

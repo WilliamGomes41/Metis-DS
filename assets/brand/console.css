@@ -2542,6 +2542,10 @@ html[data-theme="dark"] mark.broncontext-marked { color: #1f2933; }
   margin-block: var(--space-2);
 }
 
+/* Publish: document bundle selection. */
+.publication-bundle-selection { border: 0; padding: 0; margin: 0; min-width: 0; }
+.publication-bundle-selection ul { list-style: none; padding: 0; }
+
 /* Reveal motion for occasional and rare state changes
    (docs/change-contracts/console-reveal-motion.md). One-shot, under 250ms, transform and opacity
    only. Review cards, the annotation editor and navigation deliberately stay still. */

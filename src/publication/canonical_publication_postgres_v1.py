@@ -210,7 +210,7 @@ class PostgresCanonicalPublicationStore:
         *,
         entity_type: str,
         entity_id: str,
-        entity_version: str,
+        entity_version: str | None,
         event_type: str,
         actor: str,
         event_at: str,
@@ -261,6 +261,7 @@ class PostgresCanonicalPublicationStore:
                     """
                     SELECT r.object_id, r.object_version, r.release_id,
                            e.details->>'snapshot_id' AS snapshot_id,
+                           e.details#>>'{object_release,bundle_id}' AS bundle_id,
                            c.canonical_json->'content'->>'clean_text' AS text
                     FROM publication_registry r
                     JOIN canonical_object_versions c USING (object_id,object_version)
@@ -439,6 +440,32 @@ class PostgresCanonicalPublicationStore:
             (row["release_id"], row["object_id"], row["object_version"]),
         )
 
+    def object_release_conflicts(self, object_ids: list[str]) -> set[str]:
+        try:
+            with self._connect() as con:
+                return {row["object_id"] for row in con.execute(
+                    "SELECT DISTINCT object_id FROM publication_release_items WHERE object_id=ANY(%s)",
+                    (object_ids,),
+                ).fetchall()}
+        except Exception as exc:
+            raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
+
+    def object_bundle_receipt(self, bundle_id, *, connection=None):
+        with (self._connect() if connection is None else nullcontext(connection)) as con:
+            row = con.execute(
+                """
+                SELECT details, event_at FROM audit_events
+                WHERE entity_type='release' AND entity_id=%s AND event_type='object_bundle_published'
+                """, (bundle_id,),
+            ).fetchone()
+            if row:
+                return {**_json_mapping(row["details"]), "published_at": _timestamp_text(row["event_at"])}
+        return None
+
+    def record_object_bundle(self, con, *, bundle_id, actor, published_at, details):
+        self._audit(con, entity_type="release", entity_id=bundle_id, entity_version=None,
+                    event_type="object_bundle_published", actor=actor, event_at=published_at, details=details)
+
     def persist_published_release(
         self,
         *,
@@ -455,6 +482,7 @@ class PostgresCanonicalPublicationStore:
         preserve_newer_registry: bool = False,
         decision_graph_release: dict[str, Any] | None = None,
         object_release: dict[str, Any] | None = None,
+        connection: Any = None,
     ) -> None:
         """Atomically persist one authorized publication and its Azure lineage."""
         if not objects:
@@ -499,7 +527,7 @@ class PostgresCanonicalPublicationStore:
                 raise CanonicalPublicationStoreError("canonical_object_release_incomplete")
 
         try:
-            with self._connect() as con:
+            with (self._connect() if connection is None else nullcontext(connection)) as con:
                 with con.transaction():
                     if object_release is not None:
                         con.execute("SELECT pg_advisory_xact_lock(2110024, hashtext(%s))", (release_id,))
