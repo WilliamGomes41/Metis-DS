@@ -449,6 +449,23 @@ def test_object_withdrawal_refuses_an_exact_registered_dependency(case, monkeypa
     assert response.status_code == 409 and b_release in response.text
     assert set(store.active_object_releases(sid).values()) == {a_release, b_release}
 
+    # The page names the dependent release from the registry, not from exception text.
+    real_withdraw = pilot.withdraw
+
+    def leaky_withdraw(*args, **kwargs):
+        try:
+            return real_withdraw(*args, **kwargs)
+        except ConsoleError as exc:
+            raise ConsoleError(exc.code, "internal-exception-detail") from exc
+
+    monkeypatch.setattr(pilot, "withdraw", leaky_withdraw)
+    leaked = _session(console, "publisher", "test-publisher-pass").post("/publish/knowledge-object/withdraw", data={
+        "snapshot_id": sid, "object_id": a["object_id"], "object_version": a_selection["object_version"],
+        "release_id": a_release, "reason": "Verouderd bronadvies", "confirmed": "yes",
+    })
+    assert leaked.status_code == 409 and b_release in leaked.text
+    assert "internal-exception-detail" not in leaked.text
+
 
 @pytest.mark.parametrize("azure", [False, True])
 def test_successor_replaces_only_expected_version(production_console, tmp_path, monkeypatch, azure):

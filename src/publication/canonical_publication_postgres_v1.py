@@ -392,6 +392,17 @@ class PostgresCanonicalPublicationStore:
                                            "object_version": object_version}])),
         ).fetchone()
 
+    def active_object_dependent_release(self, *, release_id: str, object_id: str, object_version: str) -> str | None:
+        """Return the active release that still needs this exact object version, if any."""
+        try:
+            with self._connect() as con:
+                row = self._active_object_dependent(
+                    con, release_id=release_id, object_id=object_id, object_version=object_version,
+                )
+        except Exception as exc:
+            raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
+        return str(row["release_id"]) if row else None
+
     def object_replacement_predecessor(self, *, logical_document_id, release_id, channel):
         try:
             with self._connect() as con:

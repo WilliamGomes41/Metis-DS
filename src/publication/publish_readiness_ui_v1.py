@@ -892,7 +892,14 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
             status = 409
             retry = ""
             if exc.code == "canonical_object_withdrawal_dependency":
-                detail = f"De actieve vrijgave {exc} heeft dit kennisobject nodig."
+                # Name the dependent release from the registry, never from exception text.
+                try:
+                    dependent = console.canonical_publication_store.active_object_dependent_release(
+                        release_id=release_id, object_id=object_id, object_version=object_version)
+                except CanonicalPublicationStoreError:
+                    dependent = None
+                detail = (f"De actieve vrijgave {dependent} heeft dit kennisobject nodig." if dependent
+                          else "Een andere actieve vrijgave heeft dit kennisobject nodig.")
             elif exc.code == "canonical_postgres_write_failed":
                 detail = "Controleer Publiceren of verstuur dezelfde intrekking opnieuw."
                 status = 503
