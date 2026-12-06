@@ -514,7 +514,7 @@ class ProductState:
                 observation = store.publication_reference_observation(selectors)
                 verify_active_publication_sources(observation.active, canonical_store=store,
                                                   source_store=self.immutable_source_store,
-                                                  snapshot_proofs=observation.sources)
+                                                  release_proofs=observation.sources)
                 results = evaluate(observation, batch, principal,
                                    lambda record, docs: self._record_is_entitled(principal, record, docs))
                 current = self.access_authenticator.authenticate(credential)

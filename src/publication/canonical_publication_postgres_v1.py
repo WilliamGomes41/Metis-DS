@@ -894,6 +894,36 @@ class PostgresCanonicalPublicationStore:
             )
         return out
 
+    def publication_source_proofs(self, releases: set[tuple[str, str]], *,
+                                  connection: Any = None) -> dict[tuple[str, str], dict[str, Any]]:
+        """Read immutable source proof by exact release and snapshot."""
+        if not releases:
+            return {}
+        release_ids, snapshot_ids = map(list, zip(*sorted(releases), strict=True))
+        try:
+            with (nullcontext(connection) if connection is not None else self._connect()) as con:
+                rows = con.execute(
+                    """
+                    SELECT DISTINCT q.release_id, s.snapshot_id, s.source_locator,
+                                    s.source_checksum AS source_sha256
+                    FROM unnest(%s::text[], %s::text[]) AS q(release_id, snapshot_id)
+                    JOIN source_snapshots s ON s.snapshot_id=q.snapshot_id
+                    JOIN publication_releases r ON r.release_id=q.release_id
+                    JOIN audit_events e ON e.entity_type='release'
+                        AND e.entity_id=q.release_id
+                        AND e.event_type='release_published'
+                        AND e.details->>'snapshot_id'=s.snapshot_id
+                        AND e.details->>'source_locator'=s.source_locator
+                        AND e.details->>'source_sha256'=s.source_checksum
+                    """,
+                    (release_ids, snapshot_ids),
+                ).fetchall()
+        except CanonicalPublicationStoreError:
+            raise
+        except Exception as exc:
+            raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
+        return {(row["release_id"], row["snapshot_id"]): row for row in rows}
+
     def active_publication_catalog(self) -> list[dict[str, Any]]:
         """Group the serving view by exact source and release without loading content."""
         try:
