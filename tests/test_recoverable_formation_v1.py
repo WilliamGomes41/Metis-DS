@@ -127,7 +127,7 @@ def test_review_points_to_problems_with_or_without_candidate(tmp_path, *, produc
     client.cookies.set(COOKIE, state.authenticate('reviewer', 'strong-test-password')['token'])
     page = client.get('/review', params={'document': sid, 'task': 'contextual'}).text
     assert 'data-formation-incomplete' in page and 'Kennisvorming onvolledig' in page
-    assert f'/inzicht/document?document={sid}' in page
+    assert f'/tree?document={sid}' in page
     # The current-state projection decides, not the stored flag alone.
     real_status = state.processing_status
     for change in ({'formation_incomplete': False},):
@@ -177,8 +177,9 @@ def test_http_recovery_and_export_are_authorized_and_explicit(tmp_path, *, produ
     assert len(calls) == 2
     client.cookies.set(COOKIE, state.authenticate('author', 'strong-test-password')['token'])
     page = client.get('/inzicht/document', params={'document': sid})
-    assert 'Naar Vorming voor Starten of Hervatten' not in page.text and 'publicatie is geblokkeerd' in page.text
-    assert 'Vormingstaken:' in page.text and 'nog open' in page.text
+    assert 'Bewijs en downloads' in page.text
+    assert 'Verwerkingsspoor (JSON)' in page.text
+    assert 'action="/tree/resume-formation"' not in page.text
     mode['broken'] = False
     response = client.post('/tree/resume-formation', data=command, follow_redirects=False)
     assert response.status_code == 404

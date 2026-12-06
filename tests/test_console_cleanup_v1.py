@@ -121,8 +121,9 @@ def test_exports_and_technical_repair_preserve_document_authorization(tmp_path, 
     assert client.get("/inzicht/document", params={"document": second["snapshot_id"]}).status_code == 400
     technical = client.get("/inzicht/document", params={"document": snapshot})
     assert technical.status_code == 200
-    assert "Documentdiagnose" in technical.text
-    assert "Reviewinteracties" in technical.text
+    assert technical.url.path == "/tree"
+    assert "Bewijs en downloads" in technical.text
+    assert "Documentdiagnose" not in technical.text
     redirect = client.get("/review", params={"document": snapshot, "task": "repair"}, follow_redirects=False)
     assert redirect.status_code == 404
     assert "location" not in redirect.headers

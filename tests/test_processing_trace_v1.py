@@ -512,7 +512,7 @@ def test_cleaned_trace_keeps_planned_tasks_and_timings():
 
 @pytest.mark.pure_function
 def test_attempt_selection_uses_only_retained_document_evidence():
-    from src.settings.insight_v1 import _attempt_evidence_html
+    from src.settings.document_evidence_v1 import _attempt_evidence_html
     from src.vorming.pre_review_semantic_v1 import semantic_contract_version
     from src.vorming.processing_trace_v1 import clean_trace, processing_trace, select_processing_attempt
 

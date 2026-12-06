@@ -581,7 +581,7 @@ def _workboard_card(item: dict[str, Any], *, started: bool = False,
         summary = ('<p class="lead">Voor jou open: <b data-personal-open>' + str(view['opened']) + '</b></p>'
                    '<p>Eerste beoordeling: <b data-personal-first>' + str(view['first']) + '</b> · '
                    'Tweede beoordeling: <b data-personal-second>' + str(view['second']) + '</b></p>')
-    evidence_href = '/inzicht/document?' + urlencode({'document': sid})
+    evidence_href = '/tree?' + urlencode({'document': sid})
     evidence = f'<p><a href="{_esc(evidence_href)}">Verklaring en bewijs in Inzicht</a></p>'
     scope = console_ui.count_scope_label(envelope.get('version'), observed_at=observed_at or _observed_at())
     source_notice = ('<p class="muted" data-card-source-check>Gebaseerd op de geverifieerde extractie. '
