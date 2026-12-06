@@ -254,22 +254,29 @@ class PostgresCanonicalPublicationStore:
         except Exception as exc:
             raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
 
-    def active_object_releases(self, snapshot_id: str, *, channel: str = INTERNAL_OBJECT_CHANNEL) -> dict[tuple[str, str], str]:
+    def active_object_release_cards(self, snapshot_id: str, *, channel: str) -> list[dict[str, Any]]:
         try:
             with self._connect() as con:
                 rows = con.execute(
                     """
-                    SELECT r.object_id, r.object_version, r.release_id
+                    SELECT r.object_id, r.object_version, r.release_id,
+                           c.canonical_json->'content'->>'clean_text' AS text
                     FROM publication_registry r
+                    JOIN canonical_object_versions c USING (object_id,object_version)
                     JOIN audit_events e ON e.entity_type='release' AND e.entity_id=r.release_id
                         AND e.event_type='release_published'
                     WHERE r.state='active' AND e.details->>'snapshot_id'=%s
                         AND e.details->>'release_scope'='knowledge_object'
                         AND e.details->'object_release'->'selection'->>'channel'=%s
+                    ORDER BY r.object_id
                     """, (snapshot_id, channel),
                 ).fetchall()
         except Exception as exc:
             raise CanonicalPublicationStoreError("canonical_postgres_read_failed") from exc
+        return rows
+
+    def active_object_releases(self, snapshot_id: str, *, channel: str = INTERNAL_OBJECT_CHANNEL) -> dict[tuple[str, str], str]:
+        rows = self.active_object_release_cards(snapshot_id, channel=channel)
         return {(row["object_id"], row["object_version"]): row["release_id"] for row in rows}
 
     def _active_object_dependencies(self, con: Any, selectors: set[tuple[str, str]], *,
@@ -694,6 +701,95 @@ class PostgresCanonicalPublicationStore:
                                    if object_release is not None else {}),
                             },
                         )
+        except CanonicalPublicationStoreError:
+            raise
+        except Exception as exc:
+            raise CanonicalPublicationStoreError("canonical_postgres_write_failed") from exc
+
+    def withdraw_object_release(
+        self, *, snapshot_id: str, logical_document_id: str, object_id: str, object_version: str,
+        release_id: str, channel: str, actor: str, actor_id: str, reason: str, withdrawn_at: str,
+    ) -> str:
+        """End precisely one existing serving pointer and retain its exact evidence."""
+        if channel not in OBJECT_RELEASE_CHANNELS or not all(
+            (snapshot_id, logical_document_id, object_id, object_version, release_id, actor, actor_id, reason.strip())
+        ):
+            raise CanonicalPublicationStoreError("canonical_object_withdrawal_incomplete")
+        reason = reason.strip()
+        _timestamp(withdrawn_at)
+        try:
+            with self._connect() as con, con.transaction():
+                con.execute("SELECT pg_advisory_xact_lock(2110023, hashtext(%s))", (logical_document_id,))
+                release = con.execute(
+                    """
+                    SELECT rel.status, rel.published_at, rel.release_version
+                    FROM publication_releases rel
+                    JOIN publication_release_items i USING (release_id)
+                    JOIN audit_events e ON e.entity_type='release' AND e.entity_id=rel.release_id
+                        AND e.event_type='release_published'
+                    WHERE rel.release_id=%s AND i.object_id=%s AND i.object_version=%s
+                        AND e.details->>'logical_document_id'=%s AND e.details->>'snapshot_id'=%s
+                        AND e.details->>'item_count'='1'
+                        AND e.details->>'release_scope'='knowledge_object'
+                        AND e.details->'object_release'->'selection'->>'channel'=%s
+                    """, (release_id, object_id, object_version, logical_document_id, snapshot_id, channel),
+                ).fetchone()
+                if release is None:
+                    raise CanonicalPublicationStoreError("canonical_expected_release_changed")
+                receipt = {"snapshot_id": snapshot_id, "logical_document_id": logical_document_id,
+                           "channel": channel, "actor_id": actor_id, "reason": reason,
+                           "object_id": object_id, "object_version": object_version}
+                if release["status"] == "withdrawn":
+                    previous = con.execute(
+                        """
+                        SELECT details FROM audit_events WHERE entity_type='release' AND entity_id=%s
+                            AND event_type='release_withdrawn'
+                        """, (release_id,),
+                    ).fetchone()
+                    if previous is None or _json_mapping(previous["details"]) != receipt:
+                        raise CanonicalPublicationStoreError("canonical_confirmation_conflict")
+                    return release_id
+
+                if release["status"] != "published" or not con.execute(
+                    """
+                    SELECT 1 FROM publication_registry WHERE object_id=%s AND object_version=%s
+                        AND release_id=%s AND state='active' FOR UPDATE
+                    """, (object_id, object_version, release_id),
+                ).fetchone():
+                    raise CanonicalPublicationStoreError("canonical_expected_release_changed")
+                dependent = con.execute(
+                    """
+                    SELECT r.release_id FROM publication_registry r
+                    JOIN audit_events e ON e.entity_type='release' AND e.entity_id=r.release_id
+                        AND e.event_type='release_published'
+                    WHERE r.state='active' AND r.release_id<>%s
+                        AND (e.details->'object_release'->'package'->'dependencies') @> %s::jsonb
+                    ORDER BY r.release_id LIMIT 1
+                    """, (release_id, json.dumps([{"release_id": release_id, "object_id": object_id,
+                                                   "object_version": object_version}])),
+                ).fetchone()
+                if dependent:
+                    raise CanonicalPublicationStoreError("canonical_object_withdrawal_dependency:" + dependent["release_id"])
+                if _timestamp(withdrawn_at) < _timestamp(release["published_at"]):
+                    raise CanonicalPublicationStoreError("canonical_withdrawal_timestamp_invalid")
+
+                con.execute(
+                    """
+                    UPDATE publication_registry SET state='emergency_unpublished', unpublished_at=%s,
+                        unpublish_reason=%s WHERE object_id=%s AND object_version=%s AND release_id=%s
+                    """, (withdrawn_at, reason, object_id, object_version, release_id),
+                )
+                con.execute(
+                    "UPDATE publication_releases SET status='withdrawn', withdrawn_at=%s WHERE release_id=%s",
+                    (withdrawn_at, release_id),
+                )
+                self._audit(con, entity_type="object", entity_id=object_id, entity_version=object_version,
+                            event_type="release_withdrawal_unpublished", actor=actor, event_at=withdrawn_at,
+                            details={**receipt, "release_id": release_id})
+                self._audit(con, entity_type="release", entity_id=release_id,
+                            entity_version=release["release_version"], event_type="release_withdrawn",
+                            actor=actor, event_at=withdrawn_at, details=receipt)
+                return release_id
         except CanonicalPublicationStoreError:
             raise
         except Exception as exc:
@@ -1179,6 +1275,14 @@ class PostgresCanonicalPublicationStore:
                 ).fetchone()
                 if not release:
                     return None
+                withdrawal = None
+                if object_release_id:
+                    withdrawal = con.execute(
+                        """
+                        SELECT event_at, details->>'reason' AS reason FROM audit_events
+                        WHERE entity_type='release' AND entity_id=%s AND event_type='release_withdrawn'
+                        """, (object_release_id,),
+                    ).fetchone()
                 items = con.execute(
                     """
                     SELECT i.object_id,
@@ -1228,5 +1332,7 @@ class PostgresCanonicalPublicationStore:
             "logical_document_id": str(details.get("logical_document_id") or ""),
             "working_revision_id": str(details.get("working_revision_id") or ""),
             "objects": objects,
+            **({"withdrawal": {"withdrawn_at": _timestamp_text(withdrawal["event_at"]),
+                              "reason": withdrawal["reason"]}} if withdrawal else {}),
             **({"decision_graph_release": details["decision_graph_release"]} if "decision_graph_release" in details else {}),
         }

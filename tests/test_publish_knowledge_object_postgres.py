@@ -342,3 +342,76 @@ def test_reviewed_relation_requires_exact_active_target(production_console, tmp_
     with pytest.raises(ConsoleError, match="object_release_dependency_unavailable"):
         pilot.preview(console, actor_id=actor_id, snapshot_id=sid, object_id=b["object_id"])
     assert console.canonical_publication_store.active_publication_rows() == []
+
+
+def test_object_withdrawal_is_exact_replayable_and_keeps_independent_serving(case, tmp_path, monkeypatch):
+    console, sid, a, b, actor_id, reviewer, settings, _ = case
+    client = _session(console, "publisher", "test-publisher-pass")
+    a_selection = _selection(client, sid, a["object_id"])
+    a_release = pilot.publish(console, actor_id=actor_id, selection=a_selection)
+    approve(console, sid, b["object_id"], reviewer)
+    b_selection = _selection(client, sid, b["object_id"])
+    b_release = pilot.publish(console, actor_id=actor_id, selection=b_selection)
+
+    page = client.get("/publish", params={"document": sid})
+    assert "Kennisobject intrekken" in page.text and a_release in page.text
+    data = {"snapshot_id": sid, "object_id": a["object_id"], "object_version": a_selection["object_version"],
+            "release_id": a_release, "reason": "Verouderd bronadvies", "confirmed": "yes"}
+    url = "/publish/knowledge-object/withdraw"
+    assert client.post(url, data={**data, "object_version": "retired"}).status_code == 409
+    assert client.post(url, data={**data, "reason": ""}).status_code == 409
+    assert _session(console, "reviewer", "human-build-secret").post(url, data=data).status_code >= 400
+    assert client.post(url, data=data, headers={"Origin": "https://other.invalid"}).status_code == 403
+    store = console.canonical_publication_store
+    original_audit = store._audit
+
+    def fail_withdrawal_audit(connection, **event):
+        if event["event_type"] == "release_withdrawn":
+            raise RuntimeError("interrupted withdrawal commit")
+        return original_audit(connection, **event)
+
+    with monkeypatch.context() as failed:
+        failed.setattr(store, "_audit", fail_withdrawal_audit)
+        assert client.post(url, data=data).status_code == 503
+        assert set(store.active_object_releases(sid).values()) == {a_release, b_release}
+    response = client.post(url, data=data)
+    assert response.status_code == 200 and "Kennisobject ingetrokken" in response.text
+
+    resumed = production_application(
+        console.root, console.workflow_document_store.config, environment=settings,
+        processing_binder=console._metis_test_processing_binder, immutable_source_store=console.immutable_source_store,
+    ).state.operations_kernel
+    replay = _session(resumed, "publisher", "test-publisher-pass")
+    assert replay.post(url, data=data).status_code == 200
+    assert replay.post(url, data={**data, "reason": "Andere reden"}).status_code == 409
+    assert store.active_object_releases(sid) == {(b["object_id"], b_selection["object_version"]): b_release}
+    evidence = replay.get("/inzicht/document/publicatiebewijs", params={"document": sid, "release": a_release})
+    assert evidence.status_code == 200 and evidence.json()["release"]["release_id"] == a_release
+    assert evidence.json()["release"]["withdrawal"]["reason"] == data["reason"]
+    with store._connect() as con:
+        assert con.execute(
+            "SELECT count(*) AS n FROM audit_events WHERE entity_id=%s AND event_type='release_withdrawn'",
+            (a_release,),
+        ).fetchone()["n"] == 1
+
+    scopes = [CHECK_SCOPE, "knowledge:read"]
+    access = PostgresApiAccessStore(store.config)
+    credential = access.provision_consumer(
+        actor_id=actor_id, tenant_name="Test", tenant_content_scope="RESOURCE_SET",
+        tenant_document_ids=[a["document_id"]], tenant_scopes=scopes, tenant_requests_per_minute=30,
+        tenant_max_top_k=5, application_name="Test", environment="TEST", application_content_scope="RESOURCE_SET",
+        application_document_ids=[a["document_id"]], application_scopes=scopes,
+        application_requests_per_minute=30, application_max_top_k=5,
+    )
+    headers = {"Authorization": f"Bearer {credential.credential}"}
+    api = TestClient(create_product_app("real", paths=_paths(tmp_path), api_access_mode="postgres",
+                      api_access_store=access, canonical_publication_store=store,
+                      immutable_source_store=console.immutable_source_store))
+    assert api.get("/v1/knowledge/" + a["object_id"], headers=headers).status_code == 404
+    assert api.get("/v1/knowledge/" + b["object_id"], headers=headers).status_code == 200
+    references = [{"origin": "knowledge", "release_id": release, "knowledge_object_id": choice["object_id"],
+                   "object_version": choice["object_version"], "content_hash": choice["content_hash"]}
+                  for release, choice in [(a_release, a_selection), (b_release, b_selection)]]
+    checked = api.post("/v1/publication-references/check", headers=headers, json={"references": references})
+    assert checked.status_code == 200
+    assert [row["state"] for row in checked.json()["results"]] == ["withdrawn", "active"]
