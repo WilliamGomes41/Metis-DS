@@ -172,12 +172,12 @@ jobs:
       - name: Product API v1 backward compatibility
         run: python scripts/product_api_contract.py --check --base-ref origin/main
       - name: '#1293 caller inventory of old publication and diagnosis entries'
-        # Same command on main (baseline) and this commit (treatment). Add
-        # --retired <entry> in the slice that retires that entry; see
+        # Same command on main (baseline) and this commit (treatment). Slice 1
+        # retired the label and kept only the legacy redirect route; see
         # docs/change-contracts/1293-publiceren-per-kennisobject-verification.md §D.
         run: |
           python scripts/publication_entry_inventory.py --ref origin/main --output output/1293-inventory-baseline.json
-          python scripts/publication_entry_inventory.py --kept evidence_routes --output output/1293-inventory-treatment.json
+          python scripts/publication_entry_inventory.py --kept evidence_routes --retired diagnosis_label --limit diagnosis_html=1 --output output/1293-inventory-treatment.json
           python scripts/publication_entry_inventory.py --compare output/1293-inventory-baseline.json output/1293-inventory-treatment.json --output output/1293-inventory-diff.json
       - name: 'Upload #1293 caller inventory'
         if: always()
@@ -424,6 +424,39 @@ jobs:
           name: publication-references-3.13
           path: output/publication-references.xml
           overwrite: true
+          if-no-files-found: error
+      - name: '#1293 slices 1-3 against native PostgreSQL (V02, V03, V09, V10, V21, V22)'
+        if: ${{ !cancelled() }}
+        run: |
+          python scripts/export_test_evidence.py --source output/d6a-after.xml --output output/1293-native.xml \
+            tests/test_human_annotation_smetten_regression.py tests/test_human_annotation_review_postgres.py \
+            tests/test_ko_publication_readiness_postgres.py tests/test_t10_strength_label_accountability.py \
+            tests/test_document_diagnosis_redesign_v1.py tests/test_insight_diagnostics_navigation_v1.py \
+            tests/test_vsa_publish_readiness_ui_v1.py tests/test_processing_diagnostics_export_v1.py
+          python - <<'PYCODE'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("output/1293-native.xml").getroot()
+          cases = list(root.iter("testcase"))
+          assert cases, "#1293 evidence is empty"
+          assert not list(root.iter("skipped")), "#1293 proof skipped required cases"
+          assert not list(root.iter("failure")) and not list(root.iter("error")), "#1293 proof failed"
+          names = {case.get("name", "").split("[")[0] for case in cases}
+          for required in ("test_smetten_exception_survives_human_annotation_build_and_review",
+                           "test_correction_preserves_required_independent_ingest_reviewers",
+                           "test_saved_approval_closes_the_label_in_review_and_publication_after_restart",
+                           "test_unproven_label_remains_open_in_both_projections",
+                           "test_old_diagnosis_address_redirects_to_evidence_without_a_second_screen",
+                           "test_publisher_bookmark_opens_publication_and_keeps_processing_evidence_private"):
+              assert required in names, f"Missing #1293 claim test {required}"
+          print(f"#1293 slices 1-3: {len(cases)} executed, zero skipped, zero failures/errors")
+          PYCODE
+      - name: 'Upload #1293 native evidence'
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: publiceren-per-ko-native-3.13
+          path: output/1293-native.xml
           if-no-files-found: error
       - name: D5 PostgreSQL lifecycle without disk mirrors
         if: ${{ !cancelled() }}
