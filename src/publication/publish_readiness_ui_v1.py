@@ -705,7 +705,6 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
             '''
         )
 
-    @app.post("/publish/knowledge-object", response_class=HTMLResponse)
     def publish_object_post(
         request: Request,
         snapshot_id: str = Form(""),
@@ -754,6 +753,10 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> No
             f'<p class="banner ok" data-ko-release="{_esc(release_id)}">Beschikbaar in het interne testkanaal.</p>'
             f'<p><a href="{_esc(back)}">Naar Publiceren</a></p></section>'
         ))
+
+    if getattr(console, "object_release_sources", None):
+        app.add_api_route("/publish/knowledge-object", publish_object_post,
+                          methods=["POST"], response_class=HTMLResponse)
 
     @app.post("/publish/withdraw", response_class=HTMLResponse)
     def withdraw_post(
