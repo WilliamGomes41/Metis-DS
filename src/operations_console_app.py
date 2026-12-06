@@ -4681,7 +4681,7 @@ def create_console_app(
         command_id: str = Form(""),
         file: UploadFile | None = File(None),
     ) -> str:
-        account = _require(request)
+        account = await asyncio.to_thread(_require, request)
         filename = None
         data = None
         content_type = None

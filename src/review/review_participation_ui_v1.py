@@ -1,4 +1,5 @@
 """Read-only team projections and thin forms over participation commands."""
+import asyncio
 from collections import Counter
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -230,8 +231,10 @@ def install_routes(app, console, require, page):
 
     @app.post('/review/participants')
     async def change(request: Request):
+        return await asyncio.to_thread(change_command, request, await request.form())
+
+    def change_command(request, form):
         actor = require(request)
-        form = await request.form()
         command = {k: str(form.get(k) or '') for k in ('action','command_id','expected_revision','reason','reviewer_id','replacement_id')}
         sid = str(form.get('document') or '')
         request.state.review_participation_document = sid
