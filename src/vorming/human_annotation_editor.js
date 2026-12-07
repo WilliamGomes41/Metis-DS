@@ -1938,9 +1938,12 @@ import {bindRange} from '/annotations/binding.mjs';
   function load(id) {
     confirmingDiscard=false;discarding=false;clearApplicationProposals();
     const saved = state.entries.find(e => e.annotation_id === id);
-    if (saved?.historical_finding === 'annotation_historical_read_only' && !historicalOnly) {
-      document.getElementById('historisch-'+id)?.focus();
-      return false;
+    // A history-only card shows the read-only version itself instead of sending focus back to the list.
+    if (!historicalOnly) {
+      if (saved?.historical_finding === 'annotation_historical_read_only') {
+        document.getElementById('historisch-'+id)?.focus();
+        return false;
+      }
     }
     entry = saved ? clone(saved) : {annotation_id:crypto.randomUUID(),revision:0,status:'draft',object_type:null,ranges:[],evidence_not_applicable:false};
     for(const a of entry.ranges) if(a.role!=='core') a.relationship_id=linkId(a);

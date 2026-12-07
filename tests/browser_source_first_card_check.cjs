@@ -385,8 +385,11 @@ const tasks=require('./browser_annotation_tasks.cjs');
  // The card no longer offers that route: a selection is the statement.
  await page.locator('#annotation-editor-inputs:enabled').waitFor();
  await page.getByRole('button',{name:'Opslaan',exact:true}).click();
- await page.getByRole('heading',{name:'Selecteer de uitspraak in de bron',exact:true}).waitFor();
+ // In Documentcontrole a saved card closes; the next card appears beside the source once a selection opens it.
+ await page.locator('#annotation-controls:not([data-card-open])').waitFor({state:'attached'});
+ assert.equal(await page.locator('#annotation-controls').isVisible(),false);
  await tasks.selectText(page,block(support),support);
+ await page.locator('#annotation-controls[data-card-open]').waitFor();
  await row('core').getByText(support,{exact:true}).waitFor();
  assert.equal(await page.locator('#annotation-simple').getByText(/geen uitspraak/i).count(),0);
  assert.equal(await page.locator('#annotation-steps').isVisible(),false);

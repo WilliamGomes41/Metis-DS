@@ -45,6 +45,9 @@ const assert = require('node:assert/strict');
     await finish.waitFor();
     assert.equal(await finish.count(), 1);
     assert.equal(await page.locator('.annotation-workspace-intro .ko-route').getAttribute('data-route'),'check');
+    // Documentcontrole keeps the saved annotations under the contents, behind one disclosure.
+    const saved = page.locator('details.annotation-check-saved');
+    if (!await saved.evaluate(node => node.open)) await saved.locator('summary').click();
     await page.locator('#annotation-saved-list').getByText('Aanpassing opgeslagen', {exact:true}).waitFor();
     assert.equal(await page.getByRole('link',{name:/Opbouw bekijken|Opgeslagen bouwopdracht bekijken/}).count(),0);
   }
