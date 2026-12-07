@@ -216,7 +216,8 @@ def source_contents_html(entries, *, coverage=None, document='', editable=True, 
         hidden = ''.join(f'<input type="hidden" name="{key}" value="{escape(value, quote=True)}">'
                          for key, value in params.items())
         target_label = f' aria-label="{escape(label + ": " + target, quote=True)}"' if target else ''
-        return ('<form method="post" action="/annotations/coverage" data-coverage-form>'
+        kind = 'section' if 'section' in fields else fields['scope']
+        return (f'<form method="post" action="/annotations/coverage" data-coverage-form data-coverage-kind="{kind}">'
                 + hidden + f'<button type="submit"{target_label}>{label}</button></form>')
 
     items = []
@@ -243,6 +244,9 @@ def source_contents_html(entries, *, coverage=None, document='', editable=True, 
         if full and 'status' in row:
             status = {'checked': 'Nagekeken', 'stale': 'Opnieuw nakijken', 'open': 'Nog te controleren'}[row['status']]
             detail = f'<span class="annotation-section-status" data-section-status="{row["status"]}">{status}</span>'
+            if row['status'] != 'checked':
+                detail += ('<p class="annotation-section-finding" hidden>'
+                           + escape(FINDINGS['annotation_document_coverage_required']) + '</p>')
             if editable and row['status'] != 'checked':
                 detail += coverage_form({'section': row['block_id'], 'fingerprint': row['fingerprint']},
                                         'Markeer als nagekeken', target=row['title'])
@@ -560,8 +564,13 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         reasons = dict.fromkeys(FINDINGS.get(code, fallback) for code in codes)
         return ''.join(f'<p>{esc(reason)}</p>' for reason in reasons)
 
+    def document_check_heading(document, source_position=None):
+        resume = annotation_passage_url(document, source_position)
+        return ('<h2 id="annotation-document-check-title" tabindex="-1">Documentcontrole</h2>'
+                f'<a data-resume-annotations href="{esc(resume)}">Terug naar annoteren</a>')
+
     def document_check_panel(state, document, annotation=None, *, actor=None, published=None, source_position=None,
-                             recovery_notice=''):
+                             recovery_notice='', include_heading=True):
         if console.snapshot_is_published(document) if published is None else published:
             return ''
         if (state.get('document_round') or {}).get('phase') != 'checking':
@@ -576,10 +585,50 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             return f'<a class="btn-secondary" data-open-document-check href="{esc(url)}">Open Documentcontrole</a>'
         findings = state['inspection']['findings']
         body = '<section class="annotation-document-check" aria-labelledby="annotation-document-check-title">'
-        body += '<h2 id="annotation-document-check-title" tabindex="-1">Documentcontrole</h2>'
-        body += recovery_notice
-        resume = annotation_passage_url(document, source_position)
-        body += f'<a class="btn-secondary" data-resume-annotations href="{esc(resume)}">Terug naar annoteren</a>'
+        if include_heading:
+            body += document_check_heading(document, source_position)
+        document_findings = [finding for finding in findings if not finding.get('section')]
+        body += '<div data-document-annotation-findings>'
+        if document_findings:
+            body += '<ul>'
+            for finding in document_findings:
+                message = FINDINGS.get(finding['code'], 'Controleer de opgeslagen annotatie en het bronbewijs.')
+                action = ''
+                if finding.get('annotation_id'):
+                    destination = 'finding-' + finding['annotation_id'] + '-' + finding['code']
+                    back = '/annotations?' + urlencode({'document': document, 'overview': 'true'}) + '#' + quote(destination, safe='')
+                    url = '/annotations?' + urlencode({'document': document, 'overview': 'true',
+                                                       'annotation': finding['annotation_id'], 'back': back}) + '#annotation-controls'
+                    label = 'Bekijk de eerdere annotatie' if finding['code'] in {domain.HISTORICAL_NEUTRAL, domain.HISTORICAL_DECISION} else 'Open annotatie'
+                    action = f' <a data-open-card id="{esc(destination)}" href="{esc(url)}">{label}</a>'
+                body += f'<li>{esc(message)}{action}</li>'
+            body += '</ul>'
+        elif state['can_finalize']:
+            body += '<p>De opgeslagen annotaties zijn klaar voor de bouw.</p>'
+        body += '</div>'
+        historic = [entry for entry in state['entries'] if entry.get('historical_finding')]
+        if historic:
+            body += '<ul data-check-history>'
+            for entry in historic:
+                key = 'history-' + entry['annotation_id']
+                back = '/annotations?' + urlencode({'document': document, 'overview': 'true'}) + '#' + quote(key, safe='')
+                url = '/annotations?' + urlencode({'document': document, 'overview': 'true',
+                                                   'annotation': entry['annotation_id'], 'back': back}) + '#annotation-controls'
+                label = 'Eerdere annotatieversie (teruggenomen)' if entry['status'] == 'withdrawn' else 'Eerdere annotatieversie'
+                body += f'<li><a data-open-card id="{esc(key)}" href="{esc(url)}">{label}</a></li>'
+            body += '</ul>'
+        signals = [entry for entry in state['inspection']['entries'] if entry.get('signals')]
+        if signals:
+            body += '<details><summary>Signalen voor Review</summary><ul>'
+            for entry in signals:
+                destination = 'signal-' + entry['annotation_id']
+                back = '/annotations?' + urlencode({'document': document, 'overview': 'true'}) + '#' + quote(destination, safe='')
+                url = '/annotations?' + urlencode({'document': document, 'overview': 'true',
+                                                   'annotation': entry['annotation_id'], 'back': back}) + '#annotation-controls'
+                messages = [SIGNALS.get(code, 'Een onderdeel is niet vastgesteld.') for code in entry['signals']]
+                body += f'<li>{esc(" ".join(messages))} <a data-open-card id="{esc(destination)}" href="{esc(url)}">Open annotatie</a></li>'
+            body += '</ul></details>'
+        body += '<div data-document-check-build>' + recovery_notice
         active = state['current_build']
         grant_required = False
         if active and active['state'] == 'running':
@@ -603,40 +652,13 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                                  f'<input type="hidden" name="attempt" value="{esc(active["attempt_id"])}">'
                                  '<label>Reden voor eenmalig herstel <input name="reason" required maxlength="1000"></label>'
                                  '<p><button class="btn-primary" type="submit">Sta eenmalig herstel toe</button></p></form>')
-        if findings:
-            body += '<ul>'
-            for finding in findings:
-                message = FINDINGS.get(finding['code'], 'Controleer de opgeslagen annotatie en het bronbewijs.')
-                action = ''
-                if finding.get('section'):
-                    action = f' <a href="#{quote(finding["section"], safe="")}">{esc(finding["title"])}</a>'
-                elif finding.get('annotation_id'):
-                    destination = 'finding-' + finding['annotation_id'] + '-' + finding['code']
-                    back = '/annotations?' + urlencode({'document': document, 'overview': 'true'}) + '#' + quote(destination, safe='')
-                    url = '/annotations?' + urlencode({'document': document, 'annotation': finding['annotation_id'], 'back': back})
-                    label = 'Bekijk de eerdere annotatie' if finding['code'] in {domain.HISTORICAL_NEUTRAL, domain.HISTORICAL_DECISION} else 'Open annotatie'
-                    action = f' <a data-open-card id="{esc(destination)}" href="{esc(url)}">{label}</a>'
-                body += f'<li>{esc(message)}{action}</li>'
-            body += '</ul>'
-        elif state['can_finalize']:
-            body += '<p>De opgeslagen annotaties zijn klaar voor de bouw.</p>'
-        signals = [entry for entry in state['inspection']['entries'] if entry.get('signals')]
-        if signals:
-            body += '<details><summary>Signalen voor Review</summary><ul>'
-            for entry in signals:
-                destination = 'signal-' + entry['annotation_id']
-                back = '/annotations?' + urlencode({'document': document, 'overview': 'true'}) + '#' + quote(destination, safe='')
-                url = '/annotations?' + urlencode({'document': document, 'annotation': entry['annotation_id'], 'back': back})
-                messages = [SIGNALS.get(code, 'Een onderdeel is niet vastgesteld.') for code in entry['signals']]
-                body += f'<li>{esc(" ".join(messages))} <a data-open-card id="{esc(destination)}" href="{esc(url)}">Open annotatie</a></li>'
-            body += '</ul></details>'
         if state['can_finalize'] and not grant_required:
             fields = {'document': document, 'command_id': str(uuid4()), 'overview_hash': state['overview_hash'],
                       'expected_generation': str(state['generation']), 'expected_revision': state['objects_revision']}
             hidden = ''.join(f'<input type="hidden" name="{key}" value="{esc(value)}">' for key, value in fields.items())
             body += ('<form method="post" action="/annotations/finalize" data-confirmed-document-build>'
                      + hidden + '<button class="btn-primary" type="submit">Afronden en bouwen</button></form>')
-        return body + '</section>'
+        return body + '</div></section>'
 
     @app.get('/annotations/source-status', response_class=JSONResponse)
     def preparation_status(request: Request, document: str):
@@ -752,6 +774,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             'type_fields':TYPE_FIELDS,
             'context_bindings':{role:field for role,field in CONTEXT_BINDING_FIELDS.items() if ROLE_MAP[role] in CONTEXT_FIELDS[field]},
             'source_roles':{role:[{'value':reason,'label':SOURCE_LABELS[reason]} for reason in reasons] for role,reasons in SOURCE_ROLES.items()}}
+        active_history = next((entry for entry in state['entries'] if entry['annotation_id'] == requested), None)
+        history_only = bool(active_history and active_history.get('historical_finding') == domain.HISTORICAL_DECISION)
         version = esc(state['source_identity']['version'])
         back = '/annotations?' + urlencode({'document':document})
         intro = '<h1>Bron aanwijzen</h1><h2>'+esc(state['title'])+'</h2><p data-working-revision="'+esc(state['working_revision_id'])+'">Bronversie '+version+'</p>'
@@ -811,9 +835,21 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                     card_notice = notice
                 elif finding['kind'] == 'technical' or (finding['kind'] == 'section' and finding['target'] == block):
                     section_notice = notice
-        panel = document_check_panel(state, document, requested, actor=actor, published=published,
-                                     source_position=source_position, recovery_notice=section_notice)
         view = 'controle' if 'inspection' in state else 'annoteren'
+        panel = document_check_panel(state, document, requested, actor=actor, published=published,
+                                     source_position=source_position, recovery_notice=section_notice,
+                                     include_heading=view != 'controle')
+        page_heading = (document_check_heading(document, source_position)
+                        if view == 'controle' and not published else '')
+        visibility = '' if page_heading else ' hidden'
+        intro += f'<div id="annotation-document-check-heading"{visibility}>{page_heading}</div>'
+        if view == 'controle':
+            back += '&overview=true'
+        history_state = state
+        if view == 'controle':
+            history_state = {**state, 'entries': [active_history] if active_history else []}
+        history = historical_annotations_html(history_state, back, esc)
+        history_attrs = ' data-annotation-history-only' if history_only else ''
         for key in ('inspection', 'materialization_context', 'contents_positions'):
             state.pop(key, None)
         # Visible source text already travels in accessible HTML. The active card can also
@@ -841,8 +877,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         body = '<header class="annotation-workspace-intro">' + intro + '''</header><details class="annotation-instruction"><summary>Hulp bij annoteren</summary><p>Wijs een eigen uitspraak aan: iets wat de bron stelt, definieert, verklaart of aanbeveelt. Selecteer tekst in de bron en kies naast de selectie welke rol de tekst in het kennisobject heeft.</p></details>
 <nav class="annotation-mobile-nav" aria-label="Wisselen tussen bron en annotatie"><a id="annotation-to-controls" href="#annotation-controls">Naar huidige annotatie</a><a id="annotation-to-source" href="#'''+esc(state['blocks'][0]['block_id'] if state['blocks'] else '')+'''">Terug naar bron</a></nav>
 <p id="annotation-coverage-status" role="status"></p>
-'''+contents_setup+'''<div class="annotation-workplace" data-annotation-mode="'''+view+'''">'''+contents+'''<div class="annotation-document" tabindex="-1" aria-label="Document in leesvolgorde"><div class="annotation-document-tools"><strong>Documenttekst</strong><span id="annotation-keyboard-hint" class="sr-only">Selecteer rechtstreeks in de bron. Met toetsenbord: focus een passage en gebruik Shift met de pijltoetsen naar links of rechts. Home en End gaan naar begin en einde van de passage.</span>'''+('<label for="annotation-page-nav">Ga naar pagina</label><select id="annotation-page-nav">'+page_options+'</select>' if pages else '')+source_tools+'''</div>'''+before+'''<div id="annotation-source-windows">'''+blocks+'''</div>'''+after+'''<p id="annotation-window-status" role="status"></p></div>
-<aside id="annotation-controls" tabindex="-1" aria-label="Huidige annotatie"><h2>Kennisobject voorbereiden</h2>'''+card_notice+'''
+'''+contents_setup+'''<div class="annotation-workplace" data-annotation-mode="'''+view+'''">'''+contents+'''<div id="annotation-document-check-sidebar" hidden></div><div class="annotation-document" tabindex="-1" aria-label="Document in leesvolgorde"><div class="annotation-document-tools"><strong>Documenttekst</strong><span id="annotation-keyboard-hint" class="sr-only">Selecteer rechtstreeks in de bron. Met toetsenbord: focus een passage en gebruik Shift met de pijltoetsen naar links of rechts. Home en End gaan naar begin en einde van de passage.</span>'''+('<label for="annotation-page-nav">Ga naar pagina</label><select id="annotation-page-nav">'+page_options+'</select>' if pages else '')+source_tools+'''</div>'''+before+'''<div id="annotation-source-windows">'''+blocks+'''</div>'''+after+'''<p id="annotation-window-status" role="status"></p></div>
+<aside id="annotation-controls" tabindex="-1" aria-label="Huidige annotatie"'''+history_attrs+'''><h2>Kennisobject voorbereiden</h2>'''+card_notice+'''
 <p id="annotation-initializing" role="status">De annotatiewerkplek wordt klaargezet.</p>
 <fieldset id="annotation-editor-inputs" aria-label="Annotatie bewerken" disabled>
 <p id="annotation-status" role="status" aria-live="polite"></p>
@@ -863,7 +899,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 <button type="button" id="annotation-saved-more" hidden>Meer opgeslagen annotaties</button>
 <p id="annotation-saved-feedback" role="status"></p>
 </section>
-'''+historical_annotations_html(state, back, esc)+'''
+'''+history+'''
 <div id="annotation-document-check-host">'''+panel+'''</div>
 <p id="annotation-document-check-feedback" role="alert"></p>
 </aside></div>
@@ -1392,7 +1428,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 if before != after or any(after[k] != state[k] for k in ('working_revision_id', 'extraction_hash', 'generation')):
                     return JSONResponse({'error': 'annotation_overview_stale'}, status_code=409, headers={'Cache-Control': 'no-store'})
                 output['objects_revision'] = after['objects_revision']
-            output['document_check_html'] = document_check_panel(state, document)
+            output['document_check_html'] = document_check_panel(state, document, actor=actor)
             output['workplace_route_html'] = workplace_route(state, console._envelope(document))
             if section_coverage.KEY in state:
                 output['contents'] = confirmed_contents(state, document)

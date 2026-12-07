@@ -104,8 +104,10 @@ def test_same_workspace_check_build_review_and_publication(
     assert 'data-route="annotate"' in editor.text and 'data-open-document-check' in editor.text
     assert overview(resumed)['document_round'] == prior_round
     assert_no_build()
-    assert panel.text.index('Opgeslagen annotaties') < panel.text.index('id="annotation-document-check-title"')
+    assert panel.text.index('id="annotation-document-check-title"') < panel.text.index('Opgeslagen annotaties')
     assert 'data-confirmed-document-build' in panel.text
+    assert 'data-annotation-mode="controle"' in panel.text
+    assert panel.text.index('data-document-check-build') < panel.text.index('data-confirmed-document-build')
     section_view = state()[coverage.KEY]
     if scope == 'full':
         coverage.write(console, actor_id=actor, snapshot_id=sid, basis=section_view['basis'], scope='full')

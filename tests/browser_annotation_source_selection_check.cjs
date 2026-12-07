@@ -47,6 +47,7 @@ const fs=require('node:fs');
     await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
     await contents.getByRole('button',{name:'Dekking hele richtlijn controleren',exact:true}).click();
     const firstSection=contents.locator('li').filter({has:page.getByRole('link',{name:'Herhaalde kop',exact:true})}).first();
+    await firstSection.getByRole('link',{name:'Herhaalde kop',exact:true}).click();
     await firstSection.getByRole('button',{name:'Markeer als nagekeken: Herhaalde kop',exact:true}).click();
     await firstSection.locator('[data-section-status="checked"]').waitFor();
   }
