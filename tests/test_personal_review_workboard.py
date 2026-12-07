@@ -105,47 +105,70 @@ def test_real_review_changes_only_own_current_work_and_label(mixed, production_a
     assert 'data-personal-state="waiting"' in card(_workboard_page(fresh, account=accounts['b']), sid)
 
 
-def test_metadata_page_bounds_existing_enrichment_and_history_reads(mixed, monkeypatch):
+def test_actionable_document_before_other_pages_and_filters(mixed, monkeypatch, production_app):
     console, accounts, docs = mixed
     actor = accounts['a']
     real = console.review_workboard_summaries(actor['account_id'], metadata_only=True)
-    # 25 no-current-work cards followed by an open card; never infer global empty from page one.
     source = real[docs['Bronwerk']['snapshot_id']]
-    metadata = {f'page-{i}': {**deepcopy(source), 'envelope': {**deepcopy(source['envelope']),
-        'snapshot_id': f'page-{i}', 'title': f'Bron {i}'}} for i in range(25)}
+    metadata = {
+        f'page-{i:02}': {**deepcopy(source), 'envelope': {**deepcopy(source['envelope']),
+            'snapshot_id': f'page-{i:02}', 'title': f'Bron {i}', 'acquired_at': '2026-01-01T00:00:00Z'}}
+        for i in range(26)
+    }
     open_sid = docs['Gemengd']['snapshot_id']
     metadata[open_sid] = real[open_sid]
     calls = Counter()
     monkeypatch.setattr(console, 'review_workboard_summaries', lambda *args, **kwargs: deepcopy(metadata))
+    monkeypatch.setattr('src.review.review_workboard_v1._observed_at', lambda: '2026-10-21T12:34:59Z')
     real_enrich = console._enrich_review_workboard_summaries
     base_item = review_work_item(console, account=actor, envelope=source['envelope'])
+
     def enrich(account_id, selected):
         calls['enrich'] += 1
-        calls['visible'] += len(selected)
+        assert list(selected) == list(metadata)
         for sid, summary in selected.items():
             if sid.startswith('page-'):
-                summary['work_item'] = {**deepcopy(base_item), 'snapshot_id': sid, 'envelope': summary['envelope']}
+                summary['work_item'] = {**base_item, 'snapshot_id': sid, 'envelope': summary['envelope']}
             else:
                 real_enrich(account_id, {sid: summary})
+        selected['page-25']['work_item']['unavailable'] = 'fixture'
+
     monkeypatch.setattr(console, '_enrich_review_workboard_summaries', enrich)
     reader = console.workflow_review_store.read_review_participation_events
-    history_pages = []
+
     def history(ids):
         calls['history'] += 1
-        assert len(ids) <= 25
-        history_pages.append(list(ids))
+        assert ids == [open_sid]
         return reader(ids)
+
     monkeypatch.setattr(console.workflow_review_store, 'read_review_participation_events', history)
     monkeypatch.setattr(console.workflow_review_store, 'read_events_for_snapshots',
         lambda *args, **kwargs: pytest.fail('Personal participation must not read full audit archives'))
     monkeypatch.setattr(console, 'list_accounts', lambda: pytest.fail('No participant roster reader on personal landing'))
-    first = _workboard_page(console, account=actor, theme='personal')
-    assert calls == Counter(enrich=1, visible=25, history=1)
-    assert history_pages == [[f'page-{i}' for i in range(25)]]
-    assert 'Op deze pagina heb je geen uitvoerbare beoordelingen.' in first
-    assert open_sid not in first
-    assert 'theme=personal' in first and 'page=2' in first
-    second = _workboard_page(console, account=actor, page=2)
-    assert calls == Counter(enrich=2, visible=26, history=2)
-    assert history_pages[1] == [open_sid]
-    assert 'data-personal-open>2<' in card(second, open_sid)
+    client = TestClient(production_app(console), base_url='https://testserver')
+    assert client.post('/login', data={'username': actor['username'], 'password': PASSWORD},
+                       follow_redirects=False).status_code == 303
+    for params, titles_present, titles_absent in [
+        ({}, ['page-00', 'page-24'], ['page-25']),
+        ({'page': 2, 'theme': 'personal'}, ['page-25'], ['page-00', 'page-24']),
+        ({'q': 'Bron 25'}, ['page-25'], ['page-00']),
+        ({'theme': 'ander-thema'}, [], ['page-00', 'page-25']),
+    ]:
+        response = client.get('/review', params=params)
+        assert response.status_code == 200
+        html = response.text
+        assert 'Nu voor jou · 1 document' in html
+        assert html.index(open_sid) < html.index('Overige documenten')
+        assert html.count('data-personal-review-action') == 1
+        assert 'data-personal-open>2<' in card(html, open_sid)
+        assert '>Verder beoordelen</a>' in card(html, open_sid)
+        assert html.count('Peiltijd') == 1
+        assert '21-10-2026 14:34 (Amsterdam)' in html
+        assert 'data-count-scope' not in html and 'Verklaring en bewijs' not in html
+        for sid in titles_present:
+            assert '>Alle passages</a>' in card(html, sid)
+        for sid in titles_absent:
+            assert f'data-workboard-document="{sid}"' not in html
+        if 'page-25' in titles_present:
+            assert 'Kaartgegevens niet beschikbaar' in card(html, 'page-25')
+    assert calls == Counter(enrich=4, history=4)

@@ -252,30 +252,6 @@ def test_workboard_projects_each_current_duty_once(review_client, monkeypatch):
     assert candidates and {calls[oid] for oid in candidates} == {1}
 
 
-def test_workboard_pages_metadata_before_native_enrichment(review_client, monkeypatch):
-    console, client, sid = review_client
-    reviewer_id = console._envelope(sid)['named_reviewers'][0]
-    actual = console.review_workboard_summaries(reviewer_id, metadata_only=True)[sid]
-    # An adapter fixture expands only the metadata list. The visible card still
-    # goes through the native PG reader and real duty/source projection.
-    summaries = {f'hidden-{i}': {'envelope': {**actual['envelope'],
-        'snapshot_id': f'hidden-{i}', 'title': f'Ander document {i}'}, '_metadata_only': True}
-        for i in range(25)}
-    summaries[sid] = actual
-    monkeypatch.setattr(console, 'review_workboard_summaries', lambda *a, **kw: deepcopy(summaries))
-    enrich = console._enrich_review_workboard_summaries
-    seen = []
-    def visible_only(account_id, selected):
-        seen.extend(selected)
-        assert list(selected) == [sid]
-        return enrich(account_id, selected)
-    monkeypatch.setattr(console, '_enrich_review_workboard_summaries', visible_only)
-    page = client.get('/review', params={'page': 2})
-    assert page.status_code == 200
-    assert '26 documenten' in page.text and 'pagina 2 van 2' in page.text
-    assert seen == [sid]
-
-
 def test_workboard_does_not_read_global_event_history(review_client, monkeypatch):
     import src.review.review_workboard_v1 as workboard
     _console, client, _sid = review_client

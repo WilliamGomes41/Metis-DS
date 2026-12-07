@@ -100,7 +100,7 @@ def test_single_document_has_visible_personal_action_and_is_read_only():
     before = deepcopy(console.documents)
     response = client(console).get('/review')
     assert response.status_code == 200
-    assert 'Jouw open beoordelingen' in response.text
+    assert 'Nu voor jou · 1 document' in response.text
     assert 'Document A' in response.text
     assert '>Beginnen</a>' in response.text
     assert 'data-personal-open>8<' in response.text
@@ -120,7 +120,7 @@ def test_multiple_documents_group_personal_work_without_leaking_assignments():
     assert response.text.count('data-workboard-document=') == 2
     assert 'Active &lt;safe&gt;' in response.text
     assert 'review-document-card" open' not in response.text
-    assert 'Wachten op een andere reviewer.' in response.text
+    assert 'Wachten op anderen' in response.text
     assert 'Private' not in response.text
     waiting = browser.get('/review?document=wait')
     assert waiting.status_code == 200
@@ -133,10 +133,12 @@ def test_multiple_documents_group_personal_work_without_leaking_assignments():
 
 
 def test_closed_document_with_stale_duties_has_inventory_not_continuation():
-    response = client(Console(documents=[('old', document('Old', closed=True))])).get('/review')
+    browser = client(Console(documents=[('old', document('Old', closed=True))]))
+    response = browser.get('/review')
     assert response.status_code == 200
-    assert 'data-workflow-status="closed"' in response.text
-    assert 'Geen open beoordeling voor jou.' in response.text
+    assert 'data-personal-state="complete"' in response.text
+    assert 'Geen open werk voor jou' in response.text
+    assert 'data-workflow-status="closed"' in browser.get('/review?document=old').text
     assert 'task=inventory' in response.text and 'task=history' not in response.text
     assert 'Ga verder' not in response.text
     assert 'task=structure' not in response.text
@@ -263,21 +265,25 @@ def test_boom_structure_retains_its_existing_review_workplace(monkeypatch):
     assert response.status_code == 200 and response.text == 'Existing boom structure'
 
 
-def test_hundreds_of_documents_are_paged_searchable_and_have_unique_workspace_ids():
+def test_large_workboard_pages_only_other_documents():
     import re
-    docs = [(f'snap-{i}', document(f'Document {i:03}')) for i in range(103)]
+    docs = [(f'snap-{i:03}', document(f'Document {i:03}', waiting=i >= 26)) for i in range(103)]
     docs.append(('private', document('Private', reviewers=('other',))))
     console = Console(documents=docs)
     browser = client(console)
     response = browser.get('/review?page=2')
     assert response.status_code == 200
-    assert response.text.count('data-workboard-document=') == 25
-    assert '103 documenten' in response.text and 'pagina 2 van 5' in response.text
-    assert 'Document 025' in response.text and 'Document 000' not in response.text
+    assert response.text.count('data-personal-review-action') == 26
+    assert response.text.count('data-review-inventory') == 25
+    assert 'Nu voor jou · 26 documenten' in response.text
+    assert '77 documenten · pagina 2 van 4' in response.text
+    assert 'Document 051' in response.text and 'Document 026' not in response.text
     ids = re.findall(r'\bid="([^"]+)"', response.text)
     assert len(ids) == len(set(ids))
     found = browser.get('/review?q=Document+102')
-    assert 'Document 102' in found.text and 'Document 025' not in found.text
+    assert found.text.count('data-personal-review-action') == 26
+    assert found.text.count('data-review-inventory') == 1
+    assert 'Document 102' in found.text and 'Document 051' not in found.text
     assert 'Private' not in response.text and 'Private' not in found.text
     assert not hasattr(console, 'snapshot_objects')  # Projection-only rendering.
 

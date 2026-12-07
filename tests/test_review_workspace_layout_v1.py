@@ -32,7 +32,7 @@ def test_personal_card_escapes_document_and_search_without_an_extra_workplace():
     html = _workboard_card(item, q='"><script>bad</script>', page=2)
     hrefs = [href for href in Links(html).hrefs if urlsplit(href).path == "/review"]
     assert len(hrefs) == 2
-    assert 'Verklaring en bewijs in Inzicht' in html
+    assert 'Verklaring en bewijs in Documenten' in html
     assert 'Document &lt;voorbeeld&gt;' in html and '<script>bad</script>' not in html
     target = urlsplit(hrefs[0])
     assert target.path == '/review'

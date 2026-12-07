@@ -21,74 +21,54 @@ const {writeFile} = require('node:fs/promises');
     await page.screenshot({path:`${process.env.METIS_BROWSER_OUTPUT}/${stage}-${width}.png`, fullPage:true});
   }
   async function checkWorkboardLayout(width) {
-    const filter = page.locator('form.review-filters');
-    const group = page.locator('[data-personal-group="review"]');
-    const firstAction = group.locator('[data-personal-review-action]').first();
-    const layout = await page.evaluate(() => ({
-      viewport: innerHeight,
-      scroll: scrollY,
-      firstActionBottom: document.querySelector('[data-personal-review-action]').getBoundingClientRect().bottom,
-    }));
-    await writeFile(`${process.env.METIS_BROWSER_OUTPUT}/personal-layout-${width}.json`, JSON.stringify(layout));
-    assert.equal(await filter.count(), 1, 'one shared filter form');
+    const now = page.getByRole('region', {name: 'Nu voor jou · 3 documenten'});
+    const others = page.getByRole('region', {name: 'Overige documenten'});
+    const filter = others.getByRole('form', {name: 'Reviewfilters'});
+    const actions = now.locator('[data-personal-review-action]');
+    const actionIds = () => actions.evaluateAll(links => links.map(
+      link => link.closest('[data-workboard-document]').dataset.workboardDocument));
+    const expected = await actionIds();
+    assert.equal(expected.length, 3);
+    assert.ok(expected.includes(m.documents.Gemengd.snapshot_id));
+    assert.ok(expected.includes(m.documents.Gemengd2.snapshot_id));
+    assert.equal(await now.locator('a').count(), expected.length);
+    assert.equal(await now.getByRole('navigation').count(), 0);
+    assert.equal(await now.locator('time').count(), 1);
+    assert.match(await now.locator('time').innerText(), /Amsterdam/);
+    assert.ok((await now.boundingBox()).y < (await filter.boundingBox()).y);
+    assert.equal(await page.locator('.review-workboard .doc-card').count(), 0);
+    assert.equal(await actions.first().evaluate(link => getComputedStyle(link).transitionDuration), '0s');
+    assert.equal(await now.evaluate(node => node.getAnimations({subtree:true}).length), 0);
+    assert.equal(await others.locator('[data-workboard-document]').count(), 25);
+    assert.ok((await actions.first().boundingBox()).y < await page.evaluate(() => innerHeight));
     if (width === 1440) {
-      assert.ok((await filter.boundingBox()).y < (await group.boundingBox()).y, 'filters precede cards on desktop');
       assert.equal(new Set(await filter.locator('select, input, button').evaluateAll(
         fields => fields.map(field => Math.round(field.getBoundingClientRect().bottom)))).size, 1,
       'desktop filter controls share a row');
-      return;
     }
-    assert.equal(layout.scroll, 0);
-    assert.ok(layout.firstActionBottom <= layout.viewport,
-      `The first review action is below the viewport: ${JSON.stringify(layout)}`);
-    assert.ok(await firstAction.isVisible());
-    assert.ok((await group.boundingBox()).y < (await filter.boundingBox()).y, 'open work precedes filters on mobile');
-    const edit = page.getByRole('link', {name: 'Filters wijzigen', exact: true});
-    await edit.focus();
-    await page.keyboard.press('Enter');
-    assert.ok(await filter.evaluate(form => form === document.activeElement), 'filter link focuses the form');
+
+    await others.getByRole('link', {name:'Volgende', exact:true}).click();
+    assert.deepEqual(await actionIds(), expected);
+    assert.match(await others.getByRole('navigation').innerText(), /pagina 2 van 2/);
+    assert.equal(await others.locator('[data-personal-state="waiting"]').count(), 1);
+    assert.ok(await others.getByRole('link', {name:'Alle passages — Wachten', exact:true}).isVisible());
+
     await filter.locator('[name=theme]').selectOption('personal');
     const query = filter.locator('[name=q]');
-    await query.fill('Gemengd2');
-    await Promise.all([
-      page.waitForURL(url => url.searchParams.get('q') === 'Gemengd2'),
-      filter.getByRole('button', {name:'Filteren', exact:true}).click(),
-    ]);
-    const active = edit.locator('..');
-    assert.match(await active.innerText(), /Thema: personal/);
-    assert.match(await active.innerText(), /Zoekterm: Gemengd2/);
-    assert.equal(await page.locator('[data-workboard-document]').count(), 1);
-    assert.equal(await query.inputValue(), 'Gemengd2');
+    await query.fill('Bronwerk 26');
+    await filter.getByRole('button', {name:'Filteren', exact:true}).click();
+    assert.deepEqual(await actionIds(), expected);
+    assert.equal(await others.locator('[data-workboard-document]').count(), 1);
+    assert.ok(await others.getByRole('link', {name:'Alle passages — Bronwerk 26', exact:true}).isVisible());
+    assert.equal(await query.inputValue(), 'Bronwerk 26');
     assert.equal(await filter.locator('[name=theme]').inputValue(), 'personal');
-    await proof('personal-filtered',width);
+    if (width === 390) await proof('personal-filtered',width);
 
-    await query.focus();
     await query.fill('geen-passend-reviewdocument');
-    await page.setViewportSize({width:1440,height:1000});
-    await page.waitForFunction(() => !document.querySelector('#review-filters-link').getClientRects().length);
-    assert.equal(await query.inputValue(), 'geen-passend-reviewdocument');
-    assert.ok(await query.evaluate(input => input === document.activeElement), 'resize keeps the focused filter field');
-    await page.setViewportSize({width,height:844});
-    await edit.waitFor();
-    await Promise.all([
-      page.waitForURL(url => url.searchParams.get('q') === 'geen-passend-reviewdocument'),
-      filter.getByRole('button', {name:'Filteren', exact:true}).click(),
-    ]);
-    assert.equal(await page.locator('[data-personal-empty]').innerText(), 'Geen documenten gevonden.');
-    assert.equal(await edit.isVisible(), true);
+    await filter.getByRole('button', {name:'Filteren', exact:true}).click();
+    assert.equal(await others.locator('[data-personal-empty]').innerText(), 'Geen documenten gevonden.');
+    assert.deepEqual(await actionIds(), expected);
     await page.goto(base + '/review');
-
-    const fallback = await browser.newContext({
-      javaScriptEnabled: false, viewport: {width, height: 844}, storageState: await page.context().storageState(),
-    });
-    try {
-      const noScript = await fallback.newPage();
-      await noScript.goto(base + '/review');
-      await noScript.getByRole('link', {name: 'Filters wijzigen'}).press('Enter');
-      assert.ok(await noScript.getByRole('form', {name: 'Reviewfilters'}).evaluate(form => form === document.activeElement));
-    } finally {
-      await fallback.close();
-    }
   }
   for (const [index,width] of [1440,390].entries()) {
     await page.setViewportSize({width,height:width === 390 ? 844 : 1000});
@@ -102,8 +82,6 @@ const {writeFile} = require('node:fs/promises');
     assert.equal(await action.count(), 1);
     assert.equal(await action.isVisible(), true);
     assert.equal(await card.locator('details, form, progress').count(), 0);
-    assert.equal(await page.locator('[data-personal-group="waiting"]').count(), 1);
-    assert.equal(await page.locator('[data-personal-group="complete"]').count(), 1);
     await proof('personal-landing',width);
     await checkWorkboardLayout(width);
     await page.goto(base + '/review?document=' + encodeURIComponent(d.snapshot_id));
