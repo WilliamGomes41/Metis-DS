@@ -184,22 +184,22 @@ def test_source_summary_does_not_reread_toasted_diagnostics(
     original = psycopg.Connection.execute
 
     def observed(connection, query, *args, **kwargs):
-        if isinstance(query, str) and 'SELECT d.snapshot_id,d.title' in query:
-            queries.append(query)
+        queries.append(str(query))
         return original(connection, query, *args, **kwargs)
 
-    monkeypatch.setattr(psycopg.Connection, 'execute', observed)
-    summaries = console.source_selection_documents(actor_id=users['researcher']['account_id'])
+    with monkeypatch.context() as spy:
+        spy.setattr(psycopg.Connection, 'execute', observed)
+        summaries = console.source_selection_documents(actor_id=users['researcher']['account_id'])
     assert [row['snapshot_id'] for row in summaries] == [sid]
     assert 'validator_input' not in json.dumps(summaries)
-    assert len(queries) == 1
-    assert 'envelope_payload' not in queries[0]
-    assert 'processing_attempts' not in queries[0]
+    assert all('envelope_payload' not in q.lower() for q in queries)
+    summary_query, = [q for q in queries if 'SELECT d.snapshot_id,d.title' in q]
+    assert 'processing_attempts' not in summary_query
     with store._connect() as con:
         size = con.execute(
             'SELECT pg_column_size(envelope_payload) AS n FROM workflow.documents WHERE snapshot_id=%s', (sid,)
         ).fetchone()['n']
-        plan = con.execute('EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) ' + queries[0]).fetchone()['QUERY PLAN'][0]
+        plan = con.execute('EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) ' + summary_query).fetchone()['QUERY PLAN'][0]
     blocks = plan['Plan'].get('Shared Hit Blocks', 0) + plan['Plan'].get('Shared Read Blocks', 0)
     budget = 20 + 4 * math.ceil(size / 8192)
     print('SOURCE_SUMMARY_IO', {'stored_bytes': size, 'buffer_accesses': blocks,
@@ -218,6 +218,46 @@ def test_source_summary_does_not_reread_toasted_diagnostics(
         assert con.execute(
             'SELECT md5(envelope_payload::text) AS digest FROM workflow.documents WHERE snapshot_id=%s', (sid,)
         ).fetchone()['digest'] == before
+
+
+@pytest.mark.parametrize('has_replay', [False, True])
+def test_received_source_reads_only_compact_inputs_in_both_layouts(
+    tmp_path, production_console, monkeypatch, has_replay
+):
+    from src.vorming.semantic_replay_v1 import validated_inference_record
+    from src.vorming.source_selection_v1 import annotation_follow_up
+    from tests.test_review_formation_problems import received
+
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'legacy')
+    console, sid, *_ = received(tmp_path, production_console, monkeypatch)
+    store = console.workflow_document_store
+    envelope = store.get_envelope(sid)
+    envelope['semantic_replay'] = validated_inference_record(
+        identity={'snapshot_id': sid}, proposal={'objects': []}
+    ) if has_replay else {}
+    store.write_bundle(envelope=envelope)
+
+    queries = []
+    original = psycopg.Connection.execute
+
+    def observed(connection, query, *args, **kwargs):
+        queries.append(str(query).lower())
+        return original(connection, query, *args, **kwargs)
+
+    for layout in (0, 1):
+        if layout == 1:
+            store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+        with monkeypatch.context() as spy:
+            spy.setattr(psycopg.Connection, 'execute', observed)
+            row, = store.list_source_selection_summaries(snapshot_ids=[sid])
+        assert row['annotation_has_formed_work'] is has_replay
+        assert annotation_follow_up(row, [], None)[0] == ('new_version' if has_replay else 'fresh')
+
+    assert queries
+    for sql in queries:
+        assert 'envelope_payload' not in sql
+        assert 'workflow.document_inputs' not in sql
+        assert 'workflow.processing_archives' not in sql
 
 
 @pytest.mark.parametrize('reviewers', [None, ['not-the-assigned-reviewer']])
@@ -331,18 +371,21 @@ def test_summary_write_rolls_back_with_envelope(tmp_path, production_console):
     assert console.source_selection_documents(actor_id=users['researcher']['account_id']) == summaries
 
 
+@pytest.mark.parametrize('old_summary', [None, 'pre_049'])
 def test_missing_projection_requires_explicit_resumable_backfill(
-    tmp_path, production_console
+    tmp_path, production_console, old_summary
 ):
     from scripts.backfill_source_selection_summary import backfill
     from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
     before = store.get_envelope(sid)
-    # Emulate the expand phase: an old row predates the newly added column.
+    # Model both the original missing projection and a complete pre-049 summary.
     with store._connect() as con:
         con.execute('ALTER TABLE workflow.documents DISABLE TRIGGER refresh_source_selection_summary')
-        con.execute('UPDATE workflow.documents SET source_selection_summary=NULL WHERE snapshot_id=%s', (sid,))
+        con.execute("""UPDATE workflow.documents SET source_selection_summary=
+            CASE WHEN %s THEN NULL ELSE source_selection_summary - 'has_semantic_replay' END
+            WHERE snapshot_id=%s""", (old_summary is None, sid))
         con.execute('SET CONSTRAINTS ALL IMMEDIATE')
         con.execute('ALTER TABLE workflow.documents ENABLE TRIGGER refresh_source_selection_summary')
     with pytest.raises(WorkflowDocumentStoreError):

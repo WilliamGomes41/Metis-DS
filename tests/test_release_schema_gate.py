@@ -36,8 +36,9 @@ def test_catalog_detects_sequence_table_and_collation_drift():
                                  check=True, capture_output=True, text=True)
             return [line.split("|") for line in run.stdout.splitlines()]
         clean = audit()
-        assert len(clean) == 49
-        assert clean[-1] == ['048', 'annotation_editor_lookup', '2', '0', 'KOMT OVEREEN', '0']
+        assert len(clean) == 50
+        assert clean[-2] == ['048', 'annotation_editor_lookup', '2', '0', 'KOMT OVEREEN', '0']
+        assert clean[-1] == ['049', 'source_summary_replay', '1', '0', 'KOMT OVEREEN', '0']
         assert all(row[3:6] == ["0", "KOMT OVEREEN", "0"] for row in clean)
         # The built-in view rules already matched above. A separately defined
         # rule must be reported even when its firing mode is disabled.
@@ -57,5 +58,5 @@ def test_catalog_detects_sequence_table_and_collation_drift():
         drift = audit()
         assert sum(int(row[3]) for row in drift) == 5
         assert next(row for row in drift if row[0] == "010")[3] == "1"
-        assert drift[-1][3:5] == ['2', 'ONDERZOEK']
+        assert drift[-2][3:5] == ['2', 'ONDERZOEK']
         assert all(row[5] != "0" for row in drift)

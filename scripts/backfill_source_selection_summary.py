@@ -8,6 +8,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDocumentRuntimeStore
 
 
+# NULL, incomplete pre-049 summaries and invalid values all need rebuilding.
+INCOMPLETE = "jsonb_typeof(source_selection_summary->'has_semantic_replay') IS DISTINCT FROM 'boolean'"
+
+
 def backfill(store, *, apply=False, batch_size=32):
     if not 1 <= batch_size <= 1000:
         raise ValueError('source_summary_batch_size_invalid')
@@ -15,21 +19,24 @@ def backfill(store, *, apply=False, batch_size=32):
     if apply:
         while True:
             with store._connect() as connection:
-                rows = connection.execute("""
+                rows = connection.execute(f"""
                     WITH pending AS (
                         SELECT snapshot_id FROM workflow.documents
-                        WHERE source_selection_summary IS NULL
+                        WHERE {INCOMPLETE}
                         ORDER BY snapshot_id LIMIT %s FOR UPDATE SKIP LOCKED
                     )
                     UPDATE workflow.documents AS d SET source_selection_summary=NULL
-                    FROM pending WHERE d.snapshot_id=pending.snapshot_id RETURNING d.snapshot_id
+                    FROM pending WHERE d.snapshot_id=pending.snapshot_id
+                    RETURNING d.source_selection_summary->'has_semantic_replay' AS has_replay
                 """, (batch_size,)).fetchall()
+                if any(type(row['has_replay']) is not bool for row in rows):
+                    raise RuntimeError('source_summary_replay_migration_required')
             processed += len(rows)
             if not rows:
                 break
     with store._connect() as connection:
         remaining = connection.execute(
-            'SELECT count(*) AS n FROM workflow.documents WHERE source_selection_summary IS NULL'
+            f'SELECT count(*) AS n FROM workflow.documents WHERE {INCOMPLETE}'
         ).fetchone()['n']
     return {'applied': apply, 'processed': processed, 'remaining': remaining}
 
