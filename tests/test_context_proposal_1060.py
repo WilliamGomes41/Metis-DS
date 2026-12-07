@@ -154,40 +154,7 @@ def test_a_selection_not_yet_committed_already_gets_its_proposal(smetten):
     assert proposal['quote'] == intro['quote']
 
 
-def test_text_that_is_no_statement_is_accounted_for_in_the_document(smetten):
-    from starlette.testclient import TestClient
-    from tests.production_support import application_for
-    annotation, _, _, intro, env = smetten
-    with TestClient(application_for(env['console'])) as client:
-        client.post('/login', data={'username': 'voorstel', 'password': 'human-proposal-secret'})
-        page = client.get('/annotations', params={'document': env['sid'], 'overview': 'true'}).text
-        assert 'Inhoudsopgave bevestigen' in page and '/annotations/source-role' not in page
-        view = annotation.overview(env['console'], actor_id=env['actor'], snapshot_id=env['sid'], include_source_work=True)
-        gap = next(gap for gap in view['source_work']['ranges'] if gap['block_id'] == intro['block_id'])
-        form = {'document': env['sid'], 'command_id': 'gap-1', 'expected_generation': str(view['generation']),
-                'expected_objects_revision': view['objects_revision'], 'member': gap['key'],
-                'extraction_hash': view['extraction_hash']}
-        refused = client.post('/annotations/source-role', data={**form, 'reason': 'structure:unknown'}, follow_redirects=False)
-        assert refused.status_code == 409 and 'Kies een bronfunctie' in refused.text
-        saved = client.post('/annotations/source-role', data={**form, 'command_id': 'gap-2', 'reason': 'structure:document_structure'},
-                            follow_redirects=False)
-        assert saved.status_code == 303 and saved.headers['location'].endswith('#annotation-controls')
-        # Repeating the same command is the same receipt, not a second annotation.
-        again = client.post('/annotations/source-role', data={**form, 'command_id': 'gap-2', 'reason': 'structure:document_structure'},
-                            follow_redirects=False)
-        assert again.status_code == 303
-        stale = client.post('/annotations/source-role', data={**form, 'command_id': 'gap-3', 'reason': 'metadata:document_metadata'},
-                            follow_redirects=False)
-        assert stale.status_code == 409
-    entries = annotation.overview(env['console'], actor_id=env['actor'], snapshot_id=env['sid'])['entries']
-    [entry] = [e for e in entries if e.get('disposition')]
-    assert entry['status'] == 'ready' and entry['disposition'] == {'role': 'structure', 'reason': 'document_structure'}
-    assert [a['quote'] for a in entry['ranges']] == [gap['quote']]
-
-
-def test_source_group_confirmation_saves_only_current_selected_members(tmp_path, production_console):
-    from concurrent.futures import ThreadPoolExecutor
-
+def test_unconfirmed_source_structure_still_refuses_build(tmp_path, production_console):
     from starlette.testclient import TestClient
 
     from src.vorming import human_annotation_build_v1 as build
@@ -210,14 +177,9 @@ def test_source_group_confirmation_saves_only_current_selected_members(tmp_path,
                        expected_revision=console.objects_revision(sid))
 
     def view():
-        return annotation.overview(console, actor_id=actor, snapshot_id=sid, include_source_work=True)
+        return annotation.overview(console, actor_id=actor, snapshot_id=sid, include_coverage=True)
 
     opened = view()
-    [group] = opened['source_work']['groups']
-    assert group['proposal'] == 'metadata:document_metadata'
-    assert len(group['members']) == 3
-    [clinical] = [item for item in opened['source_work']['ranges'] if not item['proposal']]
-    assert clinical['quote'].startswith('Controleer de huid')
     assert not opened['entries']
     with TestClient(application_for(console)) as client:
         client.post('/login', data={'username': 'bronrestjes', 'password': 'fixture-only'})
@@ -233,32 +195,3 @@ def test_source_group_confirmation_saves_only_current_selected_members(tmp_path,
         assert refused.status_code == 409
         assert build.overview(console, actor_id=actor, snapshot_id=sid)['current_build'] is None
         assert not console.publication_readiness(sid)['publication_ready']
-
-        form = {'document': sid, 'command_id': 'confirm-source-group', 'group': group['key'],
-                'reason': group['proposal'], 'expected_generation': str(opened['generation']),
-                'expected_objects_revision': opened['objects_revision'], 'extraction_hash': opened['extraction_hash'],
-                'member': group['members'][:2]}
-        headers = {'Accept': 'application/json'}
-        invalid = client.post('/annotations/source-role', data={**form, 'member': [*form['member'], clinical['key']]},
-                              headers=headers)
-        assert invalid.status_code == 409 and invalid.json()['error'] == 'annotation_source_role_stale'
-        assert view()['entries'] == []
-
-        other_tab = {**form, 'command_id': 'second-tab'}
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            attempts = [(submission, executor.submit(client.post, '/annotations/source-role', data=submission, headers=headers))
-                        for submission in (form, other_tab)]
-        results = sorted(((submission, attempt.result()) for submission, attempt in attempts), key=lambda pair: pair[1].status_code)
-        (original, confirmed), (_, stale) = results
-        assert confirmed.status_code == 200, confirmed.text
-        assert stale.status_code == 409 and stale.json()['error'] == 'annotation_write_conflict'
-        assert client.post('/annotations/source-role', data=original, headers=headers).json() == confirmed.json()
-
-        after = view()
-        [saved] = after['entries']
-        assert saved['author_id'] == actor
-        assert saved['disposition'] == {'role': 'metadata', 'reason': 'document_metadata'}
-        assert [span['quote'] for span in saved['ranges']] == ['Versie: 2.4', 'Datum: november 2026']
-        assert [item['key'] for item in after['source_work']['ranges']] == [group['members'][2], clinical['key']]
-        overview = client.get('/annotations', params={'document': sid, 'overview': 'true'}).text
-        assert '/annotations/source-role' not in overview

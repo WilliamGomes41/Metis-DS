@@ -36,7 +36,7 @@ def test_scope_and_exact_sections_survive_edits_and_recovery(tmp_path, monkeypat
     build_hash = build.overview(console, actor_id=actor, snapshot_id=sid)['overview_hash']
 
     def view(kernel=console):
-        return annotations.overview(kernel, actor_id=actor, snapshot_id=sid, include_source_work=True)[coverage.KEY]
+        return annotations.overview(kernel, actor_id=actor, snapshot_id=sid, include_coverage=True)[coverage.KEY]
 
     initial = view()
     assert initial['scope'] == 'selection'

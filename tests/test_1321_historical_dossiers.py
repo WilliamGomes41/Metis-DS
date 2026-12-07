@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from starlette.testclient import TestClient
 
 from src.integrity_kernel import stable_hash
 from src.operations_console_v1 import ConsoleError
@@ -11,6 +12,7 @@ from src.vorming import human_annotation_v1 as annotation, human_annotation_prev
 from src.vorming import decision_unit_construction_v1 as units
 from src.vorming.source_processing_dispatch_v1 import retire_open_tree_attempts
 from tests.production_support import restart_production
+from tests.test_context_proposal_1060 import smetten
 from tests.test_decision_graph_chain import _accounts, policy
 from tests.test_v225_beslisboom_path import _boom_freeze_bytes
 
@@ -73,3 +75,29 @@ def test_restart_recovers_interrupted_tree_once(production_console):
     assert again._processing_history_envelope(sid)["processing_attempts"] == [attempt]
     with pytest.raises(ConsoleError, match=expected["error_code"]):
         annotation.prepare(again, actor_id=actor, snapshot_id=sid, expected_revision=revision)
+
+
+def test_retired_post_decision_reopens_with_its_source(smetten, production_app):
+    _, _, _, _, env = smetten
+    console, sid, actor = env['console'], env['sid'], env['actor']
+    dossier = snapshot('historical_source_role')
+    entry = dossier['entry']
+    with console.workflow_document_store._connect() as con:
+        con.execute(
+            'INSERT INTO workflow.annotation_versions(snapshot_id,annotation_id,revision,status,author_id,payload,payload_hash) '
+            'VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s)',
+            (sid, entry['annotation_id'], entry['revision'], entry['payload']['status'], actor,
+             json.dumps(entry['payload']), entry['payload_hash']),
+        )
+        con.execute('INSERT INTO workflow.annotation_heads(snapshot_id,annotation_id,revision,position) VALUES(%s,%s,%s,1)',
+                    (sid, entry['annotation_id'], entry['revision']))
+        con.execute('UPDATE workflow.annotation_sets SET generation=1 WHERE snapshot_id=%s', (sid,))
+    with TestClient(production_app(restart_production(console))) as client:
+        assert client.post('/login', data={'username': 'voorstel', 'password': 'human-proposal-secret'},
+                           follow_redirects=False).status_code == 303
+        response = client.get('/annotations/api', params={'document': sid})
+        assert response.status_code == 200
+        head, = response.json()['entries']
+    assert (head['annotation_id'], head['revision']) == (entry['annotation_id'], entry['revision'])
+    assert head['disposition'] == entry['payload']['disposition']
+    assert head['ranges'] == [dict(entry['payload']['ranges'][0], quote=dossier['quote'])]

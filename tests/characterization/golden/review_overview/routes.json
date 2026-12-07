@@ -175,12 +175,6 @@
       ]
     ],
     [
-      "/annotations/source-role",
-      [
-        "POST"
-      ]
-    ],
-    [
       "/annotations/source-search",
       [
         "GET"

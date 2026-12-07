@@ -1,0 +1,30 @@
+{
+  "baseline": "67bee48db659f57fa50379d4f73dafba8b76d7ed",
+  "entry": {
+    "annotation_id": "85eefba0-1d31-582c-8a29-ddc379c5603f",
+    "revision": 1,
+    "payload": {
+      "ranges": [
+        {
+          "end": 74,
+          "role": "core",
+          "start": 0,
+          "block_id": "semblock-6e0a6c2b765a8b95eaae",
+          "quote_sha256": "5e5e462c013ea191951dc000e4efa53113cbad9388446bebf144d3385ce4a433",
+          "evidence_function": null
+        }
+      ],
+      "status": "ready",
+      "disposition": {
+        "role": "structure",
+        "reason": "document_structure"
+      },
+      "object_type": null,
+      "pending_range": null,
+      "selection_version": "human-annotation-input-v2",
+      "evidence_not_applicable": false
+    },
+    "payload_hash": "c87292a7ab3952bbc7811b05624dd96e1aa375b0bcd8d78333bea2ee43bb69d2"
+  },
+  "quote": "De volgende mechanismen spelen mogelijk een rol bij het risico op smetten:"
+}
