@@ -116,8 +116,13 @@ def test_new_receipt_admission_then_native_formation_and_flag_rollback(tmp_path,
     execute(console,sid,author,'after-admission-off')
     assert not console.processing_status(sid)['formation_incomplete']
     with store._connect() as con:
-        row=con.execute("SELECT envelope_payload->'semantic_replay' AS replay,document_storage_version FROM workflow.documents WHERE snapshot_id=%s",(sid,)).fetchone()
-    assert row['document_storage_version']==1 and row['replay'] is None
+        row = con.execute("""
+            SELECT envelope_payload->'semantic_replay' AS replay, document_storage_version,
+                   source_selection_summary->'has_semantic_replay' AS summary_has_replay
+            FROM workflow.documents WHERE snapshot_id=%s
+        """, (sid,)).fetchone()
+    assert row['document_storage_version'] == 1 and row['replay'] is None
+    assert row['summary_has_replay'] is True
 
 
 def test_preparation_is_cas_and_typed_attempt_projection_cannot_be_forged(incomplete_document):

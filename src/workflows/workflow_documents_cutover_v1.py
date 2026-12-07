@@ -570,7 +570,8 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 """, parameters).fetchall()
             if any(not isinstance(row['summary'], dict)
                    or type(row['summary'].get('schema_version')) is not int
-                   or row['summary'].get('schema_version') != 1 for row in rows):
+                   or row['summary'].get('schema_version') != 1
+                   or type(row['summary'].get('has_semantic_replay')) is not bool for row in rows):
                 raise WorkflowDocumentStoreError('workflow_source_summary_backfill_required')
             if any(not row['reviewers_consistent'] for row in rows):
                 raise WorkflowDocumentStoreError('workflow_document_reviewers_authority_mismatch')
@@ -578,33 +579,24 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                           **{k: v for k, v in row['summary'].items() if k != 'schema_version' and k not in row}}
                          for row in rows]
             from src.vorming.human_annotation_source_v1 import received_for_annotation
-            candidates = [
-                row for row in documents
-                if not row['annotation_source_prepared'] and received_for_annotation(row)
-                and not row['annotation_has_formed_work']
-            ]
+            candidates = []
+            for row in documents:
+                has_replay = row.pop('has_semantic_replay')
+                if (not row['annotation_source_prepared'] and received_for_annotation(row)
+                        and not row['annotation_has_formed_work']):
+                    row['annotation_has_formed_work'] = has_replay
+                    candidates.append(row)
             if candidates:
-                # Confirm absence of replay only for received sources without
-                # formed objects. Formed documents keep the compact read above.
                 with self._connect() as con:
-                    flags = con.execute("""
-                        SELECT d.snapshot_id,
-                               EXISTS(SELECT 1 FROM workflow.processing_attempts a
-                                      WHERE a.snapshot_id=d.snapshot_id
+                    attempts = con.execute("""
+                        SELECT candidate.snapshot_id FROM unnest(%s::text[]) AS candidate(snapshot_id)
+                        WHERE EXISTS (SELECT 1 FROM workflow.processing_attempts a
+                                      WHERE a.snapshot_id=candidate.snapshot_id
                                         AND a.payload->>'kind'='human_annotation_source')
-                                   AS annotation_source_started,
-                               CASE WHEN d.document_storage_version=1 THEN
-                                   COALESCE(i.refs->'replay' NOT IN ('{}'::jsonb,'null'::jsonb),false)
-                               ELSE
-                                   COALESCE(d.envelope_payload->'semantic_replay' NOT IN ('{}'::jsonb,'null'::jsonb),false)
-                               END AS annotation_has_formed_work
-                        FROM workflow.documents d
-                        LEFT JOIN workflow.document_inputs i ON i.snapshot_id=d.snapshot_id
-                        WHERE d.snapshot_id=ANY(%s)
                     """, ([row['snapshot_id'] for row in candidates],)).fetchall()
-                by_snapshot = {row['snapshot_id']: row for row in flags}
+                started = {attempt['snapshot_id'] for attempt in attempts}
                 for row in candidates:
-                    row.update(by_snapshot[row['snapshot_id']])
+                    row['annotation_source_started'] = row['snapshot_id'] in started
             return documents
         except Exception as exc:
             raise WorkflowDocumentStoreError("workflow_source_summaries_read_failed") from exc

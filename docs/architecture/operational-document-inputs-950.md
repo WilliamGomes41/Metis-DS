@@ -22,6 +22,9 @@ flowchart TD
     HREF -->|Bevoegde behandelaar, zelfde kaart of sectie| A
     V -->|beslisboom| G[Beslisstructuur vastleggen]
     G -->|beslisroutes beoordelen| R
+    V -->|Eerdere vormingsuitvoer per bronversie| SS[Compacte Vormingssamenvatting]
+    ROW -->|Opslagvorm 0 bij schrijven| SS
+    INPUTS -->|Opslagvorm 1 bij schrijven| SS
     V --> UI
     R --> UI
     PUB --> UI

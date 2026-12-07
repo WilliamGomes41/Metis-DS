@@ -56,6 +56,7 @@ MIGRATION_NAMES = (
     "046_decision_tree_annotation_seals.sql",
     "047_document_input_human_formation_pin.sql",
     "048_annotation_editor_lookup.sql",
+    "049_source_summary_replay.sql",
 )
 REQUIRED_TRIGGERS = frozenset({
     ("annotation_round_events", "guard_annotation_round_history"),
