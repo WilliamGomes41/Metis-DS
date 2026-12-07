@@ -252,7 +252,8 @@ def test_review_post_requires_explicit_decision_and_comment_when_needed(tmp_path
         )
 
 
-def test_blocked_passages_offer_correction_without_technical_diagnostics() -> None:
+def test_blocked_passages_stay_out_of_review_without_technical_diagnostics() -> None:
+    # A blocked passage is corrected in Vorming; Review neither lists it nor leaks its diagnostics.
     blocked = {
         "object_id": "obj-incomplete",
         "object_type": "unclassified",
@@ -268,8 +269,8 @@ def test_blocked_passages_offer_correction_without_technical_diagnostics() -> No
 
     html = _render_review_index("snap-1", [blocked], "richtlijn", task="inventory")
 
-    assert 'data-passage-category="repair"' in html
-    assert "object=obj-incomplete&amp;task=inventory" in html
+    assert 'data-passage-category="repair"' not in html
+    assert "obj-incomplete" not in html and "Deze bronzin is afgebroken" not in html
     assert "incomplete_sentence" not in html
     assert "processing-diagnostics" not in html
 

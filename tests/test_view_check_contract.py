@@ -20,6 +20,13 @@ from src.settings.view_check import CHECK_IDS, allowed_request, validate_checks
     ('GET', '/review', 'document=two&task=inventory'),
     ('GET', '/review', 'document=one&task=inventory&document=two'),
     ('GET', '/review', 'document=one&task=history'),
+    ('GET', '/review', 'document=one&task=repair'),
+    ('GET', '/review', 'document=one&task=inventory&queue_page=0'),
+    ('GET', '/review', 'document=one&task=inventory&queue_page=01'),
+    ('GET', '/review', 'document=one&task=disposition&queue_page=41'),
+    ('GET', '/review', 'document=one&task=disposition&queue_page=x'),
+    ('GET', '/review', 'document=one&task=disposition&worklist=abc'),
+    ('GET', '/review', 'document=one&task=disposition&object=a'),
     ('GET', '/inzicht/document/passages', 'document=one&format=csv'),
     ('GET', '/inzicht/document/blokkade', 'document=one&checks=1'),
     ('GET', '/tree', 'document=one'),
@@ -34,6 +41,10 @@ def test_capability_does_not_authorize_mutations_other_documents_or_diagnostics(
 
 def test_capability_allows_only_the_fixed_read_scenario():
     assert allowed_request('GET', '/review', QueryParams('document=one&task=inventory'), 'one')
+    # Review shows open work and source handling as two paged lists; the check reads both.
+    assert allowed_request('GET', '/review', QueryParams('document=one&task=disposition'), 'one')
+    assert allowed_request('GET', '/review', QueryParams('document=one&task=inventory&queue_page=2'), 'one')
+    assert allowed_request('GET', '/review', QueryParams('document=one&task=disposition&queue_page=40'), 'one')
     assert allowed_request('GET', '/source-selection', QueryParams('document=one'), 'one')
     assert not allowed_request('GET', '/formation-problems', QueryParams('document=one'), 'one')
     assert allowed_request('GET', '/inzicht/document/passages', QueryParams('document=one'), 'one')

@@ -327,9 +327,10 @@ def test_source_label_guidance_http_and_export_preserve_review_state(tmp_path, *
     before = deepcopy(console.snapshot_objects(sid, include_blocked=True))
     revision = console.objects_revision(sid)
     target = next(o for o in before if (o.get('content') or {}).get('clean_text') == 'DOEN')
+    # A blocked passage is correction work in Vorming, not one of the reviewer's open knowledge objects.
     page = client.get(f'/review?document={sid}&task=inventory')
     assert page.status_code == 200
-    assert 'Mogelijk bronlabel' in page.text
+    assert target['object_id'] not in page.text
     detail = client.get(f'/review?document={sid}&object={target["object_id"]}&task=inventory')
     assert detail.status_code == 200
     assert target['content']['clean_text'] in detail.text

@@ -449,7 +449,8 @@ def test_review_list_title_is_source_snippet_not_unclassified(tmp_path: Path, *,
             detail = client.get("/review", params={"document": receipt["snapshot_id"], "object": obj["object_id"]})
             assert detail.status_code == 200 and snippet[:40] in detail.text
             assert 'task=structure' not in detail.text
-        else:
+        elif f"object={obj['object_id']}" in html.replace("&amp;", "&"):
+            # Review lists only open work for this reviewer; every listed passage is titled by its source text.
             assert any(snippet[:40] in title or title[:40] in snippet for title in titles)
     unclassified = [obj for obj in objects if obj["object_type"] == "unclassified"]
     assert unclassified

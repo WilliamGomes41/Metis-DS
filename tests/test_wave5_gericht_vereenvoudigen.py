@@ -365,9 +365,9 @@ def test_blocked_candidates_stay_out_of_ordinary_review_lane(tmp_path: Path, *, 
     assert DJG not in slow
     assert "recente fractuur" not in slow
     assert "review-passage-inventory" in control
-    blocked = ' '.join(re.findall(r'<li[^>]+data-passage-category="repair".*?</li>', control, re.S))
-    assert DJG not in blocked
-    assert "recente fractuur" in blocked
+    # The blocked candidate is corrected in Vorming; the personal Review list does not show it either.
+    assert 'data-passage-category="repair"' not in control
+    assert "recente fractuur" not in control
 
 
 # ---------------------------------------------------------------------------

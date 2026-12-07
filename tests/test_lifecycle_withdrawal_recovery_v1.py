@@ -171,7 +171,7 @@ def _assert_review_projection(console, client, snapshot_id):
     assert f'data-workboard-document="{snapshot_id}"' in dashboard.text
     assert 'data-personal-state=' in dashboard.text
     assert 'document-disclosure' not in dashboard.text
-    assert f'href="/tree?document={snapshot_id}"' in dashboard.text
+    assert f'href="/tree?document={snapshot_id}#bewijs"' in dashboard.text
     repair = client.get("/inzicht/document", params={"document": snapshot_id})
     assert repair.status_code == 200
     assert "Bewijs en downloads" in repair.text
@@ -183,14 +183,13 @@ def _assert_review_projection(console, client, snapshot_id):
     current = {obj["object_id"] for obj in before if obj.get("object_type") != "document"}
     listed = {oid for oid, _ in rows}
     assert len(rows) == len(listed) and listed <= current
-    # Definitively approved knowledge objects leave the inventory for Publish (#1301);
-    # open review work never does. After release the object view shows its
-    # publication lifecycle (published, superseded or withdrawn).
+    # The personal list holds exactly the reviewer's open knowledge-object work: an object it
+    # leaves out offers this reviewer no review action (approved, released or someone else's turn).
     for oid in current - listed:
-        approved = client.get("/review", params={"document": snapshot_id, "object": oid, "task": "inventory"})
-        assert approved.status_code == 200
-        assert re.search(r"data-ko-state>(Goedgekeurd|Gepubliceerd|Vervangen|Ingetrokken)<", approved.text)
-    assert all(category in {"structure", "contextual", "batch", "second_review", "waiting", "repair", "disposition", "handled"} for _, category in rows)
+        other = client.get("/review", params={"document": snapshot_id, "object": oid, "task": "inventory"})
+        assert other.status_code == 200
+        assert "Dit kennisobject beoordelen" not in other.text
+    assert all(category in {"contextual", "batch", "second_review"} for _, category in rows)
     assert console.snapshot_objects(snapshot_id) == before
     assert console.object_review_bindings(snapshot_id) == bindings
     return sorted(rows)
