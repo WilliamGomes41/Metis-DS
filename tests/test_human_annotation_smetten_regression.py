@@ -62,9 +62,10 @@ def test_smetten_exception_survives_human_annotation_build_and_review(tmp_path, 
     saved = annotation.save(console, actor_id=actor, **request)
 
     overview = build.overview(console, actor_id=actor, snapshot_id=sid)
-    pending = annotation.overview(console, actor_id=actor, snapshot_id=sid, include_source_work=True)
-    assert any({**exception_span, 'quote': exception}.items() <= gap.items()
-               for gap in pending['source_work']['ranges'])
+    entry, = overview['entries']
+    assert all(span['block_id'] != exception_span['block_id'] or
+               span['end'] <= exception_span['start'] or span['start'] >= exception_span['end']
+               for span in entry['ranges'])
     assert not overview['can_finalize']
 
     request.update(command_id=str(uuid4()), expected_revision=saved['revision'],
