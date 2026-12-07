@@ -577,23 +577,30 @@ def require_decision_tree(envelope):
 
 def install(app, console, require, page, nav, esc):
     from src.vorming.source_processing_dispatch_v1 import install_dispatcher
-    from src.vorming.source_selection_v1 import uses_annotation_card
+    from src.vorming.source_selection_v1 import annotation_follow_up, assigned_annotation_recoveries, attempt_state
     dispatcher = install_dispatcher(app, console)
 
-    def render_card(envelope, actor, observations, *, selected, detail, offset):
+    def render_card(envelope, actor, observations, *, selected, detail, offset, recoveries=()):
         sid = envelope['snapshot_id']
-        if uses_annotation_card(envelope):
+        latest = next(reversed(envelope.get('processing_attempts') or []), {})
+        kind, actions = annotation_follow_up(envelope, recoveries, attempt_state(latest))
+        if kind != 'legacy':
             query = esc(urlencode({'document': sid}))
-            latest = next(reversed(envelope.get('processing_attempts') or []), {})
-            if envelope['annotation_source_prepared'] or envelope.get('annotation_source_started'):
-                readiness = 'prepared' if envelope['annotation_source_prepared'] else 'preparing'
-                annotate = f'<a class="btn-primary" data-open-annotation="{readiness}" href="/annotations?{query}">Annoteren</a>'
-            elif not envelope.get('received_source') or envelope['annotation_has_formed_work']:
+            if kind in {'prepared', 'preparing', 'correction', 'recovery', 'read'}:
+                links = []
+                readiness = 'preparing' if kind == 'preparing' else 'prepared'
+                for action in actions:
+                    links.append(f'<a class="btn-primary" data-open-annotation="{readiness}" '
+                                 f'href="{esc(action["href"])}">{esc(action["label"])}</a>')
+                annotate = ''.join(links)
+            elif kind == 'new_version':
                 annotate = '<p>Lever een nieuwe bronversie in om deze tekst te annoteren.</p>'
                 if 'researcher' in actor['roles']:
                     annotate += '<a class="btn-primary" href="/ingest">Nieuwe bronversie inleveren</a>'
-            elif latest.get('state') == 'running':
+            elif kind == 'waiting':
                 annotate = '<p>Bronvoorbereiding voor annotatie is beschikbaar zodra de lopende verwerking is beëindigd.</p>'
+            elif kind == 'closed':
+                annotate = '<p>Nieuwe bronvoorbereiding is tijdelijk gepauzeerd.</p>'
             else:
                 from src.vorming.human_annotation_ui_v1 import source_preparation_form
 
@@ -730,9 +737,11 @@ def install(app, console, require, page, nav, esc):
         running_visible = False
         # Eén keer per verzoek (PR-b): vergelijkbare metingen over alle documenten.
         observations = comparable_observations([row for row in documents if row['class'] == 'beslisboom'])
+        recoveries = assigned_annotation_recoveries(console, actor, visible)
         for envelope in visible:
             markup, _ = render_card(envelope, actor, observations, selected=selected,
-                detail=bool(document) and envelope['snapshot_id'] == document, offset=offset)
+                detail=bool(document) and envelope['snapshot_id'] == document, offset=offset,
+                recoveries=recoveries.get(envelope['snapshot_id'], ()))
             cards.append(markup)
             running_visible |= 'data-source-attempt=' in markup
         notice = '<div class="banner ok">Document veilig ontvangen. Start de bronverwerking wanneer je wilt.</div>' if request.query_params.get('received') == 'yes' else ''
@@ -800,7 +809,7 @@ room.addEventListener('submit', event => {
                        'running': running}
                 if sid == detail and attempt and attempt == row['attempt'] and not running:
                     card, current = render_card(envelope, actor, {}, selected=sid, detail=True, offset=offset)
-                    if (attempt in (current['attempt_key'], current['attempt_started_at'])
+                    if (current and attempt in (current['attempt_key'], current['attempt_started_at'])
                             and current['state'] not in ACTIVE_PROGRESS):
                         row['detail'] = card
                 rows.append(row)

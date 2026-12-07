@@ -4,6 +4,7 @@ from src.request_diagnostics_v1 import diagnostic_phase
 from copy import deepcopy
 from datetime import datetime
 from statistics import median
+from urllib.parse import urlencode
 
 from src.operations_console_v1 import ConsoleError, PRE_REVIEW_BLOCKED, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.vorming.processing_retry_v1 import reserve, now, status
@@ -276,18 +277,11 @@ def uses_annotation_card(envelope):
                 and not envelope.get('processing_attempts')))
 
 
-def dashboard_formation_actions(console, account):
-    """Continue confirmed work through its existing authorization and command routes."""
-    from urllib.parse import urlencode
-
+def assigned_annotation_recoveries(console, account, documents):
     from src.vorming import human_annotation_recovery_v1 as recovery
-    from src.vorming.human_annotation_source_v1 import progress
-    from src.vorming.processing_retry_v1 import admission_closed
     from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 
     actor_id = account['account_id']
-    actions = []
-    documents = console.source_selection_documents(actor_id=actor_id)
     annotation_documents = [doc['snapshot_id'] for doc in documents if doc.get('annotation_source_prepared')]
     recoveries = {}
     if annotation_documents:
@@ -297,31 +291,65 @@ def dashboard_formation_actions(console, account):
                     recoveries.setdefault(row['snapshot_id'], []).append(recovery.action(row))
     for sid in console.published_snapshot_ids(list(recoveries)) if recoveries else ():
         del recoveries[sid]
+    return recoveries
+
+
+def attempt_state(attempt):
+    state = attempt.get('state')
+    if state == 'running' and attempt.get('expires_at') and datetime.fromisoformat(attempt['expires_at']) <= now():
+        return 'expired'
+    return state
+
+
+def annotation_follow_up(envelope, recoveries, state):
+    """Choose the action for this source version from the authorized overview."""
+    from src.vorming.processing_retry_v1 import admission_closed
+
+    started = envelope.get('annotation_source_started')
+    if not uses_annotation_card(envelope) and (not started or state == 'running'):
+        # The existing tree progress card follows the active preparation attempt.
+        return 'legacy', []
+    query = urlencode({'document': envelope['snapshot_id']})
+    href = '/annotations?' + query
+    running = state == 'running'
+    if recoveries and not running:
+        return 'recovery', recoveries
+    if envelope.get('annotation_source_prepared'):
+        kind = 'prepared'
+        if envelope.get('annotation_has_formed_work'):
+            if envelope.get('annotation_unsealed'):
+                return 'correction', [{'label': 'Aanpassing afronden', 'href': href + '&overview=true'}]
+            kind = 'read'
+        return kind, [{'label': 'Annoteren', 'href': href}]
+    if started:
+        return 'preparing', [{'label': 'Annoteren', 'href': href}]
+    if envelope.get('annotation_has_formed_work') or not envelope.get('received_source'):
+        return 'new_version', []
+    if running:
+        return 'waiting', []
+    if admission_closed():
+        return 'closed', []
+    return 'fresh', [{'label': 'Bron openen voor annotatie', 'href': href}]
+
+
+def dashboard_formation_actions(console, account):
+    """Personal, executable work for the current account and source version."""
+    from src.vorming.human_annotation_source_v1 import progress
+
+    actor_id = account['account_id']
+    actions = []
+    documents = console.source_selection_documents(actor_id=actor_id)
+    recoveries = assigned_annotation_recoveries(console, account, documents)
     for envelope in documents:
         sid = envelope['snapshot_id']
-        latest = next(reversed(envelope.get('processing_attempts') or []), {})
-        query = urlencode({'document': sid})
-        state = latest.get('state')
-        # A dead worker can leave an attempt running past its deadline; like
-        # processing_status, treat it as expired so recovery stays visible.
-        if state == 'running' and latest.get('expires_at') and datetime.fromisoformat(latest['expires_at']) <= now():
-            state = 'expired'
+        state = attempt_state(next(reversed(envelope.get('processing_attempts') or []), {}))
         if state == 'running':
             continue
-        if sid in recoveries:
-            actions.extend({'title': envelope['title'], 'version': envelope['version'], **action}
-                           for action in recoveries[sid])
-            continue
-        if uses_annotation_card(envelope) or envelope.get('annotation_source_started'):
-            if envelope.get('annotation_has_formed_work'):
-                if not envelope.get('annotation_unsealed'):
-                    continue
-                label, href = 'Aanpassing afronden', '/annotations?' + query + '&overview=true'
-            elif envelope.get('annotation_source_prepared'):
-                label, href = 'Annoteren', '/annotations?' + query
-            elif not envelope.get('received_source') or admission_closed():
+        kind, links = annotation_follow_up(envelope, recoveries.get(sid, []), state)
+        if kind != 'legacy':
+            if kind == 'read':
                 continue
-            elif envelope.get('annotation_source_started'):
+            if kind == 'preparing':
                 try:
                     current = progress(console, actor_id=actor_id, snapshot_id=sid)
                 except ConsoleError as exc:
@@ -330,18 +358,15 @@ def dashboard_formation_actions(console, account):
                     raise
                 if not current or not current.get('retry_allowed'):
                     continue
-                label, href = 'Bronvoorbereiding opnieuw proberen', '/annotations?' + query
-            else:
-                label, href = 'Bron openen voor annotatie', '/annotations?' + query
+                links = [{**links[0], 'label': 'Bronvoorbereiding opnieuw proberen'}]
+            actions.extend({'title': envelope['title'], 'version': envelope['version'], **link} for link in links)
         elif state in {'failed', 'expired', 'interrupted', 'incomplete_budget', 'succeeded'}:
             current = console.processing_status(sid, actor_id=actor_id)
             if (not (current['retry_allowed'] or current['resume_allowed'])
                     or state == 'succeeded' and not current.get('formation_checked')):
                 continue
-            label, href = 'Vorming hervatten', '/source-selection?' + query
-        else:
-            continue
-        actions.append({'title': envelope['title'], 'version': envelope['version'], 'href': href, 'label': label})
+            actions.append({'title': envelope['title'], 'version': envelope['version'],
+                            'label': 'Vorming hervatten', 'href': '/source-selection?' + urlencode({'document': sid})})
     return actions
 
 
@@ -349,9 +374,7 @@ def summary_projection(console, *, envelope, observations):
     """Stored progress only. Counts, review availability and start rights need detail."""
     from pathlib import Path
     attempt = next(reversed(envelope.get("processing_attempts") or []), {})
-    current = attempt.get("state", "not_recorded")
-    if current == "running" and attempt.get("expires_at") and datetime.fromisoformat(attempt["expires_at"]) <= now():
-        current = "expired"
+    current = attempt_state(attempt) or "not_recorded"
     succeeded = current == "succeeded" or (not attempt and envelope.get("source_fragment_count") is not None)
     waiting = current == "running" and (attempt.get("dispatch") or {}).get("state") == "pending"
     state = ("wacht op uitvoering" if waiting else "bezig" if current == "running"

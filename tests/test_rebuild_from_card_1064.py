@@ -10,7 +10,7 @@
 """
 from html import escape, unescape
 import re
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 import pytest
 from starlette.testclient import TestClient
@@ -115,6 +115,10 @@ def test_named_reviewer_uses_documentcontrole_and_preserves_the_other_approval(
         blocked(console)
         assert not any(item['valid'] for item in console.object_review_bindings(sid) if item['object_id'] == oid)
         assert 'Rond Documentcontrole af' in client.get(review_url).text
+        destination = escape('/annotations?' + urlencode({'document': sid, 'overview': 'true'}), quote=True)
+        for page in (client.get('/'), client.get('/source-selection', params={'selected_document': sid})):
+            assert f'href="{destination}"' in page.text and 'Aanpassing afronden' in page.text
+
         scope = annotation.overview(console, **actor, include_coverage=True)[coverage.KEY]
         assert [(row['title'], row['status']) for row in scope['sections']] == [
             ('Diagnostiek', 'stale'), ('Doelgroep', 'checked'),
@@ -190,6 +194,11 @@ def test_named_reviewer_uses_documentcontrole_and_preserves_the_other_approval(
             assert 'data-build-recovery' in assignee.get(recover).text
             assert escape(recover, quote=True) in assignee.get('/').text
             assert escape(recover, quote=True) not in observer.get('/').text
+            for user, visible in ((assignee, True), (observer, False)):
+                card = user.get('/source-selection', params={'selected_document': sid})
+                assert card.status_code == 200
+                assert (escape(recover, quote=True) in card.text) is visible
+
             assert escape(recover, quote=True) not in observer.get(attempt_url).text
             # A stale delivery after the stop cannot replace the stored finding.
             resumed._record_processing_failure(sid, pending, ConsoleError('processing_timeout'), claim_token='stale')
