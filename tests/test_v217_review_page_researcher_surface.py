@@ -432,7 +432,7 @@ def test_extract_does_not_emit_kennisplatform_chrome_as_objects_or_koppen(tmp_pa
     review_body = html.split("</nav>", 1)[-1] if "</nav>" in html else html
     for label in CHROME_LABELS:
         assert f">{label}<" not in review_body
-    assert "Inleiding" in titles
+    assert "Inleiding" not in titles
     assert is_kennisplatform_chrome_text("Tools") is True
     assert is_kennisplatform_chrome_text("Home") is True
     assert is_kennisplatform_chrome_text("Inleiding") is False
@@ -672,7 +672,7 @@ def test_hiding_fragments_without_extract_is_forbidden(tmp_path: Path, *, produc
     html = _client(console, production_app=production_app).get(
         f"/review?document={receipt['snapshot_id']}&task=inventory"
     ).text
-    assert "Passages en bronafhandeling" in html
+    assert "Jouw open kennisobjecten" in html
     assert "unclassified" not in html.casefold()
     card = _client(console, production_app=production_app).get(
         f"/review?document={receipt['snapshot_id']}&object={planted['object_id']}"

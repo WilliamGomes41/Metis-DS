@@ -415,7 +415,7 @@ def test_researchers_are_not_required_to_open_thousands_of_inhoud_cards(tmp_path
     leftover_snips = [_text_of(obj)[:40] for obj in leftover]
     for snip in leftover_snips:
         assert not any(snip in title for title in duty_titles)
-    assert "Passages en bronafhandeling" in visible
+    assert "Jouw open kennisobjecten" in visible
     assert "unclassified" not in visible.casefold()
     assert "Beoordeel elk kennisobject afzonderlijk." not in html
     for obj in leftover:
@@ -569,7 +569,7 @@ def test_console_inhoud_lists_only_slow_duty_cards(tmp_path: Path, *, production
     assert 'href="/help/review"' in html
     assert leftover
     control = client.get(f"/review?document={receipt['snapshot_id']}&task=inventory").text
-    assert "Passages en bronafhandeling" in _visible_text(control)
+    assert "Jouw open kennisobjecten" in _visible_text(control)
 
 
 # ---------------------------------------------------------------------------
@@ -864,7 +864,7 @@ def test_hiding_fragments_without_extract_is_forbidden(tmp_path: Path, *, produc
         f"/review?document={receipt['snapshot_id']}&task=inventory"
     ).text
     visible = _visible_text(html)
-    assert "Passages en bronafhandeling" in visible
+    assert "Jouw open kennisobjecten" in visible
     assert "unclassified" not in visible.casefold()
     slow = _section(html, "review-lane-slow")
     assert planted["object_id"] not in slow

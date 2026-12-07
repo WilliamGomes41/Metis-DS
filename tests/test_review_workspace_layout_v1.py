@@ -38,8 +38,10 @@ def test_personal_card_escapes_document_and_search_without_an_extra_workplace():
     assert target.path == '/review'
     assert parse_qs(target.query) == {'document': ['snapshot&1'], 'task': ['contextual'],
                                      'q': ['"><script>bad</script>'], 'page': ['2']}
+    # The personal list keeps the workboard search, so its way back lands on the same page.
     assert parse_qs(urlsplit(hrefs[1]).query) == {
         'document': ['snapshot&1'], 'task': ['inventory'],
+        'q': ['"><script>bad</script>'], 'page': ['2'],
     }
     assert 'data-open-work-ratio' not in html
 

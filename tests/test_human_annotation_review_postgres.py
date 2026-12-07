@@ -844,8 +844,10 @@ def test_confirmed_heading_and_explicit_source_use_after_build(tmp_path, product
     assert record['object_id'] in source_passage_closure(objects)['unresolved_source_passage_ids']
     with TestClient(production_app(console), base_url='https://testserver') as client:
         assert client.post('/login', data={'username': 'reviewer', 'password': 'human-build-secret'}).status_code == 200
-        for task in ('inventory', 'disposition'):
-            page = client.get('/review', params={'document': sid, 'task': task}, follow_redirects=False)
-            assert page.status_code == 200 and record['object_id'] in page.text and 'Uitgever Metis.' in page.text
+        # The open source row belongs to source handling, not to the reviewer's knowledge objects.
+        page = client.get('/review', params={'document': sid, 'task': 'disposition'}, follow_redirects=False)
+        assert page.status_code == 200 and record['object_id'] in page.text and 'Uitgever Metis.' in page.text
+        page = client.get('/review', params={'document': sid, 'task': 'inventory'}, follow_redirects=False)
+        assert page.status_code == 200 and record['object_id'] not in page.text
         assert client.get('/review', params={'document': sid, 'task': 'structure'}, follow_redirects=False).status_code == 404
     assert console.snapshot_objects(sid, include_blocked=True) == objects

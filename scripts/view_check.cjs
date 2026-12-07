@@ -116,28 +116,43 @@ async function run(input) {
       coverage.formation_problems='not_applicable';
     }
     step='review_inventory'; expectedState='visible_inventory_with_stored_text';
-    const review = await page.goto(origin+'/review?'+query+'&task=inventory');
-    if (review.status() !== 200 || new URL(page.url()).pathname !== '/review') throw Error('review_unavailable');
-    await page.locator('.review-passage-inventory').first().waitFor();
-    // Disclosures contain source rows too. Open them before observing/capturing.
-    await page.locator('details').evaluateAll(nodes => nodes.forEach(node => {node.open=true;}));
+    // Review shows the reviewer's open knowledge objects and, separately, source handling.
+    // The server names every page and row of both; each page must show exactly its share.
+    const observed = [];
+    const seen = new Set();
+    for (const {task, queue_page} of input.pages) {
+      const params = new URLSearchParams({document:input.document, task});
+      if (queue_page > 1) params.set('queue_page', String(queue_page));
+      const review = await page.goto(origin+'/review?'+params);
+      if (review.status() !== 200 || new URL(page.url()).pathname !== '/review') throw Error('review_unavailable');
+      await page.locator('.review-passage-inventory').first().waitFor();
+      // Disclosures contain source rows too. Open them before observing/capturing.
+      await page.locator('details').evaluateAll(nodes => nodes.forEach(node => {node.open=true;}));
+      step='rendered_content'; expectedState='visible_stored_fields';
+      const rows = await page.locator('[data-passage-id], [data-source-record]').evaluateAll((nodes, documentId) => {
+        const renderedText = node => node && node.getClientRects().length && !node.closest('[hidden]') &&
+          getComputedStyle(node).visibility !== 'hidden' ? node.innerText : null;
+        return nodes.map(node => ({id:node.dataset.passageId || node.dataset.sourceRecord,
+          source:!!node.dataset.sourceRecord,
+          sourceLabel:renderedText(node.querySelector('[data-source-label-hint]')),
+          text:renderedText(node.dataset.sourceRecord ? node.querySelector('p') : node.querySelector('.review-row-title')),
+          linked:[...node.querySelectorAll('a[href]')].some(a => {
+            const url = new URL(a.href); return url.searchParams.get('document')===documentId &&
+              url.searchParams.get('object')===(node.dataset.passageId || node.dataset.sourceRecord);
+          })}));
+      }, input.document);
+      // Handled source rows repeat on every source-handling page; a row counts once.
+      for (const row of rows) if (!seen.has(row.id)) { seen.add(row.id); observed.push(row); }
+      step='review_inventory'; expectedState='visible_inventory_with_stored_text';
+    }
     step='rendered_content'; expectedState='visible_stored_fields';
-    const observed = await page.locator('[data-passage-id], [data-source-record]').evaluateAll((nodes, documentId) => {
-      const renderedText = node => node && node.getClientRects().length && !node.closest('[hidden]') &&
-        getComputedStyle(node).visibility !== 'hidden' ? node.innerText : null;
-      return nodes.map(node => ({id:node.dataset.passageId || node.dataset.sourceRecord,
-        source:!!node.dataset.sourceRecord,
-        sourceLabel:renderedText(node.querySelector('[data-source-label-hint]')),
-        text:renderedText(node.dataset.sourceRecord ? node.querySelector('p') : node.querySelector('.review-row-title')),
-        linked:[...node.querySelectorAll('a[href]')].some(a => {
-          const url = new URL(a.href); return url.searchParams.get('document')===documentId &&
-            url.searchParams.get('object')===(node.dataset.passageId || node.dataset.sourceRecord);
-        })}));
-    }, input.document);
-    const checks = [...compareInventory(exported.rows, observed, input.source_ids), ...compareContent(exported.rows, observed, input.source_ids)];
-    coverage = {...coverage, objects_checked:exported.rows.filter(row => typeof row.content?.clean_text === 'string' && row.content.clean_text.length > 0).map(row => row.object_id),
-      objects_unchecked:exported.rows.filter(row => typeof row.content?.clean_text !== 'string' || !row.content.clean_text.length).map(row => row.object_id),
-      object_order:'knowledge_rows_only_source_groups_not_checked', inventory:'all_rows'};
+    const byExport = new Map(exported.rows.map(row => [row.object_id, row]));
+    const expectedRows = input.expected_ids.map(id => byExport.get(id) || {object_id:id});
+    const checks = [...compareInventory(expectedRows, observed, input.source_ids), ...compareContent(expectedRows, observed, input.source_ids)];
+    const shown = new Set(input.expected_ids);
+    coverage = {...coverage, objects_checked:expectedRows.filter(row => typeof row.content?.clean_text === 'string' && row.content.clean_text.length > 0).map(row => row.object_id),
+      objects_unchecked:exported.rows.filter(row => !shown.has(row.object_id) || typeof row.content?.clean_text !== 'string' || !row.content.clean_text.length).map(row => row.object_id),
+      object_order:'knowledge_rows_only_source_groups_not_checked', inventory:'open_work_and_source_handling'};
     checks.push({id:'source_selection', verdict:selected===input.document && selectedValue===input.document?'pass':'fail',
       expected:1, observed:Number(selected===input.document && selectedValue===input.document)});
     checks.push({id:'browser_errors',verdict:pageErrors?'fail':'pass',expected:0,observed:pageErrors});

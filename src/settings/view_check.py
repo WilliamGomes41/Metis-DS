@@ -29,7 +29,7 @@ from src.operations_console_v1 import ConsoleError
 from src.settings.view_check_store import ViewCheckConflict, ViewCheckStore
 
 COOKIE = 'metis_view_check'
-SCENARIO = 'selection-review-inventory-v2'
+SCENARIO = 'selection-review-open-work-v3'
 HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -118,7 +118,7 @@ def allowed_request(method, path, params, document):
         return False
     if path.startswith('/brand/'):
         return '..' not in path and len(path) < 200
-    permitted = {'/source-selection': {'document'}, '/review': {'document', 'task'},
+    permitted = {'/source-selection': {'document'}, '/review': {'document', 'task', 'queue_page'},
                  '/inzicht/document/passages': {'document', 'format'}}
     if path not in permitted or set(params) - permitted[path]:
         return False
@@ -126,8 +126,13 @@ def allowed_request(method, path, params, document):
     if hasattr(params, 'multi_items') and len(list(params.multi_items())) != len(params):
         return False
     return (params.get('document') == document
-            and (path != '/review' or params.get('task') == 'inventory')
+            and (path != '/review' or (params.get('task') in {'inventory', 'disposition'}
+                                       and _queue_page(params.get('queue_page', '1'))))
             and (path != '/inzicht/document/passages' or params.get('format', 'json') == 'json'))
+
+
+def _queue_page(value):
+    return value.isdigit() and not value.startswith('0') and int(value) <= 40
 
 
 class ViewChecks:
@@ -159,9 +164,10 @@ class ViewChecks:
                 raise ValueError('context_changed')
             payload = {'origin': self.config.origin, 'token': token, 'document': job['snapshot_id'],
                        'revision': pinned['revision']}
-            from src.vorming.source_accountability_v1 import is_source_record
-            payload['source_ids'] = [obj['object_id'] for obj in
-                self.state.snapshot_objects(job['snapshot_id']) if is_source_record(obj)]
+            # The server names the pages and rows of the reviewer's open work and source handling;
+            # the browser proves those are exactly what is visible, faithful to the stored export.
+            from src.operations_console_app import review_check_rows
+            payload.update(review_check_rows(self.state, job['snapshot_id'], reviewer_id=job['owner_account_id']))
             env = {key: value for key, value in os.environ.items() if key in {'PATH', 'HOME', 'TMPDIR', 'SYSTEMROOT'}}
             env.update(METIS_PLAYWRIGHT_MODULE=self.config.module, METIS_BROWSER_EXECUTABLE=self.config.browser)
             # Node subprocess has no DB/Azure credentials or user's login session.
@@ -176,7 +182,7 @@ class ViewChecks:
             result['scenario_sha256'] = sha256((ROOT / 'scripts/view_check.cjs').read_bytes()).hexdigest()
             result['diagnosis'] = validate_diagnosis(raw.get('diagnosis'))
             result['coverage'] = {
-                'inventory': 'all_rows' if not raw.get('incomplete') else 'not_established',
+                'inventory': 'open_work_and_source_handling' if not raw.get('incomplete') else 'not_established',
                 'normalization': 'HTML_ASCII_whitespace', 'fields': ['content.clean_text', 'source_label_hint.label'],
                 'unchecked_fields': ['structured_conditions', 'structured_exceptions', 'source_locators', 'source_context'],
                 'object_order': 'knowledge_rows_only_source_groups_not_checked',

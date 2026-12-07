@@ -183,7 +183,8 @@ def test_pdf_review_index_uses_human_labels_and_working_object_links(upload):
 
 
 @pytest.mark.pure_function
-def test_other_blocked_candidates_are_readable_and_remain_accessible():
+def test_other_blocked_candidates_stay_out_of_personal_review():
+    # Blocked candidates are corrected in Vorming; Review lists only the reviewer's open knowledge objects.
     objects = [
         {"object_id": f"console-eenzaamheid-p001-f{index:03d}-u01", "object_type": "unclassified", "proposed_object_type": "unclassified", "content": {"clean_text": text}, "metadata": {"admission": {"gate_result": GATE_BLOCKED}}}
         for index, text in enumerate(["Een passage over sociale contacten.", "Een passage over het netwerk van de oudere."], 1)
@@ -191,8 +192,8 @@ def test_other_blocked_candidates_are_readable_and_remain_accessible():
     rendered = _render_review_index("snap-test", objects, "richtlijn", task="inventory")
     visible = VisibleRows()
     visible.feed(rendered)
-    assert rendered.count('data-passage-category="repair"') == 2
-    assert len(visible.rows) == 2
-    for obj, (_, label) in zip(objects, visible.rows):
-        assert label == obj["content"]["clean_text"]
-        assert obj["object_id"] not in " ".join(visible.text)
+    assert 'data-passage-category="repair"' not in rendered
+    assert visible.rows == []
+    assert "Er zijn geen kennisobjecten die jij nu kunt beoordelen." in rendered
+    for obj in objects:
+        assert obj["object_id"] not in rendered and obj["content"]["clean_text"] not in rendered

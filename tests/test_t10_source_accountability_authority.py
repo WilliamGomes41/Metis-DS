@@ -147,9 +147,11 @@ def test_projection_wrappers_ui_and_t9_duties_share_one_snapshot():
     for name, action in (("repair", "technical_repair"), ("disposition", "source_disposition")):
         assert {o["object_id"] for o in queues[name]} == {oid for oid, r in projection.items() if r["human_action"] == action}
     assert source_passage_closure(rows, projection=projection) == source_closure(projection)
-    page = _render_review_index("snapshot", rows, "richtlijn", bindings=[], fragments=fragments, task="inventory")
-    assert f'data-source-record="{source["object_id"]}"' in page
-    assert "Technisch herstel nodig" in page
+    # Technical repair is correction work in Vorming: neither Review list shows it.
+    for task in ("inventory", "disposition"):
+        page = _render_review_index("snapshot", rows, "richtlijn", bindings=[], fragments=fragments, task=task)
+        assert f'data-source-record="{source["object_id"]}"' not in page
+        assert "Technisch herstel nodig" not in page
     assert rows == before
     assert review_duties(rows, review_path="richtlijn", bindings=[], fragments=fragments) == duties
 
@@ -297,7 +299,7 @@ def test_machine_context_target_repair_has_inventory_priority_over_review_duty()
     state = source_accountability(rows, bindings=[], fragments=fragments)
     assert state[target["object_id"]]["human_action"] == "technical_repair"
     page = _render_review_index("snapshot", rows, "richtlijn", bindings=[], fragments=fragments, task="inventory")
-    assert f'data-passage-id="{target["object_id"]}" data-passage-category="repair"' in page
+    assert f'data-passage-id="{target["object_id"]}"' not in page
     panel = _source_context_panel(target, rows, "snapshot", projection=state)
     assert "data-source-repair" in panel and '<form' not in panel
 

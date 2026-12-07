@@ -246,13 +246,15 @@ const { withBrowserEvidence } = require('./browser_evidence.cjs');
     await page.setViewportSize({width, height: 1000});
     await viewport(page, 'saved-workboard-' + width);
   }
-  await savedDocument.locator('[data-review-inventory]').click();
-  // A definitively approved KO leaves the Review inventory for Publish (#1301);
-  // its object view stays reachable without writing.
-  assert.equal(await page.locator(`[data-passage-id="${na.object_id}"]`).count(), 0);
-  const inventoryUrl = new URL(page.url());
-  inventoryUrl.searchParams.set('object', na.object_id);
+  // Without open work for this reviewer the card leads only to Documenten; a definitively
+  // approved KO leaves Review for Publish (#1301) and its object view stays reachable without writing.
+  assert.equal(await savedDocument.locator('[data-review-inventory]').count(), 0);
+  const inventoryUrl = new URL('/review', page.url());
+  inventoryUrl.searchParams.set('document', na.snapshot_id);
   inventoryUrl.searchParams.set('task', 'inventory');
+  await page.goto(inventoryUrl.toString());
+  assert.equal(await page.locator(`[data-passage-id="${na.object_id}"]`).count(), 0);
+  inventoryUrl.searchParams.set('object', na.object_id);
   await page.goto(inventoryUrl.toString());
   assert.equal(new URL(page.url()).pathname, '/review');
   assert.equal(new URL(page.url()).searchParams.get('object'), na.object_id);

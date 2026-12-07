@@ -132,7 +132,7 @@ def review_queue_page(rows, snapshot_id, task, page, *, page_size=25, label='pas
             query = urlencode({'document': snapshot_id, 'task': task, 'queue_page': number,
                                **({'worklist': worklist} if worklist else {})})
             links.append(f'<a href="/review?{escape(query, quote=True)}">{text}</a>')
-    navigation = (f'<nav aria-label="Reviewpassages">{total} {label} · pagina {page} van {pages}'
+    navigation = (f'<nav aria-label="Paginering">{total} {label} · pagina {page} van {pages}'
                   f' · {" · ".join(links)}</nav>')
     return rows[start:start + page_size], navigation
 

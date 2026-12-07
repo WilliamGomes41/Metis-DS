@@ -114,11 +114,8 @@ def test_own_saved_first_review_remains_readable_while_waiting_for_another_revie
                        follow_redirects=False).status_code == 303
     before = physical_state(console, sid)
     inventory = client.get('/review', params={'document': sid, 'task': 'inventory'})
-    row = re.search(r'<li data-passage-id="' + re.escape(oid) + r'".*?</li>', inventory.text, re.S)
-    assert row
-    target = html.unescape(re.search(r'<a class="review-row-title" href="([^"]+)"', row[0])[1])
-    assert parse_qs(urlsplit(target).query)['task'] == ['inventory']
-    opened = client.get(target)
+    assert f'data-passage-id="{oid}"' not in inventory.text
+    opened = client.get('/review', params={'document': sid, 'object': oid, 'task': 'inventory'})
     assert opened.status_code == 200
     assert 'data-ko-object-view' in opened.text
     assert 'data-ko-state>Tweede review<' in opened.text

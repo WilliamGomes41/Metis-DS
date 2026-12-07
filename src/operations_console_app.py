@@ -2418,6 +2418,94 @@ def _source_category_tiles(source_usage: dict[str, dict[str, Any]]) -> str:
             + '</ul>')
 
 
+def _review_inventory_selection(objects, *, review_path, bindings, reviewer_id, task, fragments,
+                                source_only=False, followup_tasks=None):
+    """Classify the rows one Review list shows; the page and the view check share this selection."""
+    from src.vorming.source_accountability_v1 import is_source_record, evidence_of
+    from src.review.knowledge_object_state_v1 import derive_ko_state, is_definitively_approved, is_knowledge_object
+    if followup_tasks is None:
+        from src.vorming.source_containers_v1 import source_accountability
+        projection = source_accountability(objects, review_path=review_path, bindings=bindings, fragments=fragments)
+        followup_tasks = {str(obj["object_id"]): name for name, rows in
+                          review_followup_queues(objects, review_path=review_path, projection=projection).items()
+                          for obj in rows}
+    personal_knowledge = task == "inventory" and not source_only
+    selected = []
+    disposition_ids = []
+    # Source handling keeps already handled source rows visible (collapsed) as accountability;
+    # they are no open work, so they stay out of the worklist, its count and its pages.
+    handled_sources = []
+    bindings_by_object = {}
+    for binding in bindings or ():
+        bindings_by_object.setdefault(binding.get("object_id"), []).append(binding)
+    for obj in objects:
+        if obj.get("object_type") == "document":
+            continue
+        if source_only and not is_source_record(obj):
+            continue
+        if bindings is None:
+            duty = review_duty_for(obj, review_path=review_path, bindings=None, fragments=fragments)
+            route_task = ""
+            if duty:
+                route_task = "second_review" if duty["stage"] == "second_review" else str(duty["lane"])
+        else:
+            route = reviewer_route_for(obj, review_path=review_path, bindings=bindings, reviewer_id=reviewer_id, fragments=fragments)
+            route_task = ""
+            if route:
+                route_task = str(route["canonical_task"]) if route["actionable"] else "waiting"
+        object_id = str(obj.get("object_id") or "")
+        disposition = definitive_review_disposition(obj)
+        category = ("repair" if followup_tasks.get(object_id) == "repair" else
+                    route_task or followup_tasks.get(object_id) or "handled")
+        if followup_tasks.get(object_id) == "disposition":
+            disposition_ids.append(object_id)
+            if task == "disposition":
+                category = "disposition"
+        if personal_knowledge and (
+            route_task not in {"batch", "contextual", "second_review"}
+            or category != route_task or is_source_record(obj) or not is_knowledge_object(obj, review_path)
+        ):
+            continue
+        if (task == "disposition" and not source_only and category == "handled" and is_source_record(obj)
+                and (evidence_of(obj).get("version") == "source-accountability-v2" or role_of(obj))):
+            handled_sources.append((obj, category, disposition))
+            continue
+        if task != "inventory" and category != task:
+            continue
+        if category == "handled" and disposition["outcome"] == "approved":
+            state = derive_ko_state(obj, review_path=review_path,
+                                    bindings=bindings_by_object.get(object_id, ()), fragments=fragments)
+            if is_definitively_approved(state):
+                continue
+        selected.append((obj, category, disposition))
+    return selected, handled_sources, disposition_ids
+
+
+def review_check_rows(console, snapshot_id: str, *, reviewer_id: str) -> dict[str, Any]:
+    """Pages and rows the view check must see: the personal list and source handling."""
+    from src.review.proportionate_review_v1 import review_queue_page
+    from src.vorming.source_accountability_v1 import is_source_record
+    envelope = console._envelope(snapshot_id)
+    review_path = review_path_for_klasse(envelope["class"])
+    objects, _revision = console.snapshot_objects_and_revision(snapshot_id)
+    bindings, fragments = _review_document_source_inputs(console, snapshot_id, objects, None)
+    pages, expected, sources = [], [], []
+    for task in ("inventory", "disposition"):
+        selected, handled, _ids = _review_inventory_selection(
+            objects, review_path=review_path, bindings=bindings, reviewer_id=reviewer_id, task=task,
+            fragments=fragments)
+        first, navigation = review_queue_page(selected, snapshot_id, task, 1)
+        count = -(-len(selected) // len(first)) if navigation else 1
+        pages += [{"task": task, "queue_page": number} for number in range(1, count + 1)]
+        for obj, _category, _disposition in [*selected, *handled]:
+            object_id = str(obj["object_id"])
+            if object_id not in expected:
+                expected.append(object_id)
+                if is_source_record(obj):
+                    sources.append(object_id)
+    return {"pages": pages, "expected_ids": expected, "source_ids": sources}
+
+
 def _review_inventory(
     snapshot_id: str,
     objects: list[dict[str, Any]],
@@ -2466,63 +2554,37 @@ def _review_inventory(
     containers = partition(objects, projection=projection)
     source_usage = {row["record"]["object_id"]: row["usage"] for row in containers["source"]}
     from src.vorming.source_accountability_v1 import is_source_record, evidence_of
-    selected = []
-    disposition_ids = []
-    bindings_by_object = {}
-    for binding in bindings or ():
-        bindings_by_object.setdefault(binding.get("object_id"), []).append(binding)
-    for obj in objects:
-        if obj.get("object_type") == "document":
-            continue
-        if source_only and not is_source_record(obj):
-            continue
-        if bindings is None:
-            duty = review_duty_for(obj, review_path=review_path, bindings=None, fragments=fragments)
-            route_task = ""
-            if duty:
-                route_task = "second_review" if duty["stage"] == "second_review" else str(duty["lane"])
-        else:
-            route = reviewer_route_for(obj, review_path=review_path, bindings=bindings, reviewer_id=reviewer_id, fragments=fragments)
-            route_task = ""
-            if route:
-                route_task = str(route["canonical_task"]) if route["actionable"] else "waiting"
-        object_id = str(obj.get("object_id") or "")
-        disposition = definitive_review_disposition(obj)
-        category = ("repair" if followup_tasks.get(object_id) == "repair" else
-                    route_task or followup_tasks.get(object_id) or "handled")
-        if followup_tasks.get(object_id) == "disposition":
-            disposition_ids.append(object_id)
-            if task == "disposition":
-                category = "disposition"
-        if task != "inventory" and category != task:
-            continue
-        if category == "handled" and disposition["outcome"] == "approved":
-            state = derive_ko_state(obj, review_path=review_path,
-                                    bindings=bindings_by_object.get(object_id, ()), fragments=fragments)
-            if is_definitively_approved(state):
-                continue
-        selected.append((obj, category, disposition))
+    personal_knowledge = task == "inventory" and not source_only
+    selected, handled_sources, disposition_ids = _review_inventory_selection(
+        objects, review_path=review_path, bindings=bindings, reviewer_id=reviewer_id, task=task,
+        fragments=fragments, source_only=source_only, followup_tasks=followup_tasks)
     # Source-selection owns its existing complete exclusion form. Review pages
     # render only visible rows after exact source/actor classification.
     source_list = ''
     source_count = ''
-    if task in {'inventory', 'disposition'} and not source_only:
+    if task == 'disposition' and not source_only:
         from src.integrity_kernel import stable_hash
         source_list = stable_hash([snapshot_id, reviewer_id, snapshot_revision, disposition_ids])
         source_count = f' ({len(disposition_ids)})'
-        if task == 'disposition' and expected_source_list and expected_source_list != source_list:
+        if expected_source_list and expected_source_list != source_list:
             href = _esc(urlencode({'document':snapshot_id,'worklist':source_list,'task':'disposition'}))
             return ('<section><h2>Bronpassages afhandelen</h2><p>De werklijst is sinds de getoonde telling gewijzigd.</p>'
                     f'<a href="/review?{href}">Open de actuele werklijst{source_count}</a></section>')
     visible, navigation = ((selected, '') if source_only else
                            _review_queue_page(selected, snapshot_id, task, page,
+                                              label='kennisobjecten' if personal_knowledge else 'passages',
                                               worklist=source_list if task == 'disposition' else ''))
-    for obj, category, disposition in visible:
+    handled_ids = {str(obj.get('object_id') or '') for obj, _category, _disposition in handled_sources}
+    for obj, category, disposition in [*visible, *handled_sources]:
         object_id = str(obj.get('object_id') or '')
         if is_source_record(obj) and (evidence_of(obj).get("version") == "source-accountability-v2" or role_of(obj) or projection[object_id]["human_action"] == "technical_repair"):
             usage = source_usage[object_id]
             kind = usage["kind"]
             label = _SOURCE_KIND_LABELS[kind]
+            # The collapsed history shows only rows whose source handling is done;
+            # linked context still waiting on knowledge review is neither open nor handled here.
+            if object_id in handled_ids and not (usage["accounted"] or kind in {"reviewed", "document_information"}):
+                continue
             # Group by the raw path, so "A / B" and ["A", "B"] stay separate forms.
             path = tuple(str(p) for p in ((obj.get("structure") or {}).get("section_path") or
                                          (obj.get("metadata") or {}).get("section_path") or []))
@@ -2619,11 +2681,14 @@ def _review_inventory(
             target_task = "inventory"
         workplace = ("/review/bronpassage" if category == "handled" and not is_knowledge_object(obj, review_path) else
                      "/review")
+        row_status = f"{labels[category]} · {outcome}"
+        if personal_knowledge:
+            row_status = "Tweede beoordeling" if category == "second_review" else "Eerste beoordeling"
         items.append(
             f'<li data-passage-id="{_esc(object_id)}" data-passage-category="{_esc(category)}">'
             f'<a class="review-row-title" href="{workplace}?document={_esc(snapshot_id)}&amp;object={_esc(object_id)}&amp;task={_esc(target_task)}">{_esc(review_card_sentence(obj))}</a>'
             f'{hint_html}'
-            f'<p>{_esc(labels[category])} · {_esc(outcome)}</p>'
+            f'<p>{_esc(row_status)}</p>'
             f'<p class="review-next-action">{_esc(next_action)}</p>'
             f'<a href="/review/bronpassage?document={_esc(snapshot_id)}&amp;object={_esc(object_id)}&amp;task={_esc(target_task)}">Bekijk bronpassage</a>'
             f'<p class="muted">{_esc(origin)}</p></li>'
@@ -2687,7 +2752,9 @@ def _review_inventory(
                     + '<label>Reden om dit groepsbesluit te heropenen<input name="reason" required maxlength="4000"></label>'
                     + '<button type="submit">Groepsbesluit terugdraaien</button></form>')
             handled = all('data-source-state="handled"' in html for _kind, _obj, html in group)
-            source_html += (f'<details data-source-group data-source-state="{"handled" if handled else "open"}">'
+            open_work = any(str(row.get('object_id') or '') in disposition_ids for _kind, row, _html in group)
+            expanded = ' open' if task == 'disposition' and open_work else ''
+            source_html += (f'<details data-source-group data-source-state="{"handled" if handled else "open"}"{expanded}>'
                             f'<summary>{_esc(label)} · {_esc(section)} ({len(group)} bronregels)'
                             + ('<span class="source-handled-mark"> · afgehandeld</span>' if handled else '')
                             + '</summary>' + body + '</details>')
@@ -2715,23 +2782,20 @@ def _review_inventory(
         source_html += '</section>'
     if source_only:
         return source_html or '<p class="review-task-empty">Er zijn geen bronregels om af te handelen.</p>'
-    title = ("Kennisvoorstellen en bronverantwoording" if source_groups else "Passages en bronafhandeling") if task == "inventory" else labels[task]
-    source_filter = _esc(urlencode({'document': snapshot_id, **({'worklist':source_list} if source_list else {}),
-                                    'task':'disposition'}))
+    if personal_knowledge:
+        title = "Jouw open kennisobjecten"
+        empty = "Er zijn geen kennisobjecten die jij nu kunt beoordelen."
+    else:
+        title = labels[task]
+        empty = "Er staat geen werk open in deze lijst."
+    worklist = f' data-source-worklist="{_esc(source_list)}"' if source_list else ''
     return (
-        '<section class="review-passage-inventory">'
-        + _review_task_header(snapshot_id, title, "Beoordelingswerk en bronafhandeling zijn afzonderlijke controles; de aantallen mogen overlappen")
-        + f'<p>{"Op deze pagina: " if navigation else ""}{len(items)} overige passages; {len(metadata_items) + len(source_items) + sum(len(g) for g in source_groups.values())} bronregels.</p>'
-        + f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Bekijk passages en bronafhandeling</a></p>'
-        + (f'<nav class="review-filter" data-review-filter aria-label="Filter bronafhandeling">'
-           f'<a{" aria-current=\"page\"" if task == "disposition" else ""} '
-           f'href="/review?{source_filter}">Onbeslist{source_count}</a> · '
-           f'<a{" aria-current=\"page\"" if task == "inventory" else ""} '
-           f'href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Alles</a></nav>'
-           if task in {"inventory", "disposition"} else '')
+        f'<section class="review-passage-inventory"{worklist}>'
+        + _review_task_header(snapshot_id, title, "")
         + navigation
-        + '<ol data-knowledge-proposals class="object-index review-passage-inventory">' + "".join(items) + '</ol>' + source_html
-        + ('<p class="review-task-empty">Deze lijst is leeg. Controleer het volledige passage-overzicht voor ander werk.</p>' if not items and not source_html else '')
+        + ('<ol data-knowledge-proposals class="object-index review-passage-inventory">' + "".join(items) + '</ol>' if items else '')
+        + source_html
+        + (f'<p class="review-task-empty">{empty}</p>' if not selected else '')
         + '</section>'
     )
 
@@ -2834,7 +2898,7 @@ def _render_review_index(
         content = ''.join(panels) or '<p class="review-task-empty">Geen inhoudelijke beoordeling voor jou beschikbaar. Je eigen werk is klaar of wacht op een andere reviewer.</p>'
         return (_review_task_header(snapshot_id, "Kennisvoorstellen beoordelen", "") +
             '<section data-content-review-workplace>' + content +
-            f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Bekijk passages en bronafhandeling</a></p></section>')
+            f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Bekijk jouw open kennisobjecten</a></p></section>')
     if task == "structure" and review_path == "boom":
         paths = _review_route_objects(snapshot_objects, review_path=review_path, bindings=bindings,
             reviewer_id=reviewer_id, canonical_task="structure", fragments=fragments)

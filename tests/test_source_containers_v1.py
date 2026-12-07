@@ -115,10 +115,13 @@ def test_kernel_ui_export_and_manual_reset_survive_restart(tmp_path, make_consol
     assert info['usage']['accounted']
     source_id = info['record']['object_id']
     rows = state.snapshot_objects(sid)
-    page = _render_review_index(sid, rows, 'richtlijn', task='inventory')
-    assert 'data-source-group' in page and 'Documentinformatie' in page
+    # Source handling keeps a handled source row visible as accountability, collapsed and outside the worklist.
+    page = _render_review_index(sid, rows, 'richtlijn', task='disposition')
+    assert 'data-source-group data-source-state="handled">' in page and 'Documentinformatie' in page
     assert f'data-passage-id="{source_id}"' not in page
     assert f'data-source-record="{source_id}"' in page
+    assert 'Er staat geen werk open in deze lijst.' in page
+    assert f'data-source-record="{source_id}"' not in _render_review_index(sid, rows, 'richtlijn', task='inventory')
     tables, _ = processing_evidence_tables(snapshot_id=sid, revision=state.objects_revision(sid), envelope=state._envelope(sid), objects=rows)
     assert tables['source_usage'][0]['accounted'] and tables['formation_tasks'][0]['status'] == 'completed'
     command = dict(actor_id=reviewer['account_id'], snapshot_id=sid, source_object_id=source_id,

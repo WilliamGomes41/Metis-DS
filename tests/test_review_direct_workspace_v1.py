@@ -126,20 +126,20 @@ def test_multiple_documents_group_personal_work_without_leaking_assignments():
     assert waiting.status_code == 200
     assert 'Wachten op anderen' in waiting.text
     assert 'data-personal-state="waiting"' in waiting.text
-    assert 'task=inventory' in waiting.text and 'task=history' not in waiting.text
+    assert '/tree?document=wait' in waiting.text and 'task=inventory' not in waiting.text
     readonly = browser.get('/review?document=private', follow_redirects=False)
     assert readonly.status_code == 303
     assert readonly.headers['location'] == '/review/trajectory?document=private'
 
 
-def test_closed_document_with_stale_duties_has_inventory_not_continuation():
+def test_closed_document_with_stale_duties_has_evidence_not_continuation():
     browser = client(Console(documents=[('old', document('Old', closed=True))]))
     response = browser.get('/review')
     assert response.status_code == 200
     assert 'data-personal-state="complete"' in response.text
     assert 'Geen open werk voor jou' in response.text
     assert 'data-workflow-status="closed"' in browser.get('/review?document=old').text
-    assert 'task=inventory' in response.text and 'task=history' not in response.text
+    assert '/tree?document=old#bewijs' in response.text and 'task=inventory' not in response.text
     assert 'Ga verder' not in response.text
     assert 'task=structure' not in response.text
 
@@ -274,19 +274,19 @@ def test_large_workboard_pages_all_assigned_documents():
     first = browser.get('/review')
     assert first.status_code == 200
     assert first.text.count('data-personal-review-action') == 25
-    assert first.text.count('data-review-inventory') == 0
+    assert first.text.count('data-review-evidence') == 0
     assert '103 documenten · pagina 1 van 5' in first.text
     response = browser.get('/review?page=2')
     assert response.status_code == 200
     assert response.text.count('data-personal-review-action') == 1
-    assert response.text.count('data-review-inventory') == 24
+    assert response.text.count('data-review-evidence') == 24
     assert 'Nu voor jou · 1 document' in response.text
     assert 'Document 025' in response.text and 'Document 024' not in response.text
     ids = re.findall(r'\bid="([^"]+)"', response.text)
     assert len(ids) == len(set(ids))
     found = browser.get('/review?q=Document+102')
     assert found.text.count('data-personal-review-action') == 0
-    assert found.text.count('data-review-inventory') == 1
+    assert found.text.count('data-review-evidence') == 1
     assert 'Document 102' in found.text and 'Document 051' not in found.text
     assert 'Private' not in response.text and 'Private' not in found.text
     assert not hasattr(console, 'snapshot_objects')  # Projection-only rendering.

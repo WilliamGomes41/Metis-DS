@@ -171,7 +171,7 @@ def test_workboard_reads_one_bounded_page_and_splits_it_by_action(mixed, monkeyp
         assert '21-10-2026 14:34 (Amsterdam)' in html
         assert 'data-count-scope' not in html and 'Verklaring en bewijs' not in html
         for sid in present:
-            assert '>Alle passages</a>' in card(html, sid)
+            assert '>Bewijs in Documenten</a>' in card(html, sid)
         for sid in absent:
             assert f'data-workboard-document="{sid}"' not in html
         if 'page-25' in present:

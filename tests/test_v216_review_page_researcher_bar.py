@@ -598,12 +598,11 @@ def test_unpublished_continentie_new_extract_keeps_source_hash(tmp_path: Path, *
     assert objects
     assert all(not is_tiny_confirmable_text(_text_of(obj)) for obj in objects)
     client = _client(console, production_app=production_app)
-    html = "".join(
-        client.get(f"/review?document={receipt['snapshot_id']}&task={task}").text
-        for task in ("inventory", "contextual", "batch", "repair")
+    response = client.get(
+        "/inzicht/document/passages", params={"document": receipt["snapshot_id"]},
     )
-    for obj in objects:
-        assert _text_of(obj)[:40] in html or obj["object_id"] in html
+    assert response.status_code == 200
+    assert {row["object_id"] for row in response.json()["rows"]} == {obj["object_id"] for obj in objects}
 
 
 def test_ui_must_not_hide_stored_fragments_without_extract(tmp_path: Path, *, production_app, production_console) -> None:
@@ -640,12 +639,16 @@ def test_ui_must_not_hide_stored_fragments_without_extract(tmp_path: Path, *, pr
         _non_document(console.snapshot_objects(receipt["snapshot_id"]))
     )
     assert any(obj["object_id"] == planted["object_id"] for obj in leftover)
-    html = _client(console, production_app=production_app).get(
+    client = _client(console, production_app=production_app)
+    html = client.get(
         f"/review?document={receipt['snapshot_id']}&task=inventory"
     ).text
-    assert "Passages en bronafhandeling" in html
-    assert "Nog niet afgehandeld" in html
-    card = _client(console, production_app=production_app).get(
+    assert "Jouw open kennisobjecten" in html
+    assert planted['object_id'] not in html
+    evidence = client.get("/inzicht/document/passages", params={"document": receipt["snapshot_id"]})
+    assert evidence.status_code == 200
+    assert any(row["object_id"] == planted["object_id"] for row in evidence.json()["rows"])
+    card = client.get(
         f"/review?document={receipt['snapshot_id']}&object={planted['object_id']}"
     ).text
     assert planted_text in card

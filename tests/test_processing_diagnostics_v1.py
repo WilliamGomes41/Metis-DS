@@ -248,6 +248,6 @@ def test_control_diagnostics_stay_on_the_existing_read_path() -> None:
 
     assert objects == before
     assert 'class="processing-diagnostics"' not in html
-    assert 'object=a&amp;task=inventory' in html
-    assert 'data-passage-id="a" data-passage-category="repair"' in html
-    assert "source_fidelity_failure" not in html
+    # Blocked passages are correction work in Vorming and are not listed in Review.
+    assert 'data-passage-id="a"' not in html
+    assert "source_fidelity_failure" not in html and "<form" not in html

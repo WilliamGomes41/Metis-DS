@@ -553,19 +553,21 @@ def dashboard_review(console: OperationsConsole, account: dict[str, Any]) -> tup
 def _workboard_card(item: dict[str, Any], *, started: bool = False,
                     observed_at: str = '', q: str = '', page: int = 1, theme: str = '') -> str:
     """One visible personal action over one existing actor-specific work item."""
+    sid = str(item['snapshot_id'])
+    evidence_href = '/tree?' + urlencode({'document': sid}) + '#bewijs'
+    evidence = f'<p><a href="{_esc(evidence_href)}">Verklaring en bewijs in Documenten</a></p>'
     if 'unavailable' in item:
         envelope = item['envelope']
         return ('<article class="doc-card" data-workboard-document="' + _esc(item['snapshot_id']) +
                 '" data-personal-state="unavailable"><h2>' + _esc(envelope.get('title') or 'Document') +
                 '</h2><p>De actuele kaartgegevens zijn niet beschikbaar. Het aantal open beoordelingen is onbekend.</p>'
-                '<p><a href="/review?' + _esc(urlencode({'document':item['snapshot_id'],'task':'inventory'})) +
-                '">Alle passages bekijken</a></p></article>')
+                + evidence + '</article>')
     envelope, lifecycle = item['envelope'], item['lifecycle_status']
     view = _personal_review_view(item)
-    sid = str(item['snapshot_id'])
     inventory = ('<a data-review-inventory href="/review?' +
-                 _esc(urlencode({'document': sid, 'task': 'inventory'})) +
-                 '">Alle passages en beoordelingen bekijken</a>')
+                 _esc(urlencode({'document': sid, 'task': 'inventory',
+                                 **_workboard_return_params(q=q, page=page, theme=theme)})) +
+                 '">Bekijk jouw open kennisobjecten</a>')
     if view['href']:
         params = {'q': q, 'page': page}
         if theme:
@@ -575,7 +577,7 @@ def _workboard_card(item: dict[str, Any], *, started: bool = False,
         action = (f'<a class="btn-primary" data-personal-review-action href="{_esc(href)}">{title}</a>'
                   + '<p>' + inventory + '</p>')
     else:
-        action = inventory
+        action = ''
     if view['state'] == 'waiting':
         summary = '<p class="lead">Wachten op een andere reviewer.</p>'
     elif view['state'] == 'complete':
@@ -586,16 +588,17 @@ def _workboard_card(item: dict[str, Any], *, started: bool = False,
         summary = ('<p class="lead">Voor jou open: <b data-personal-open>' + str(view['opened']) + '</b></p>'
                    '<p>Eerste beoordeling: <b data-personal-first>' + str(view['first']) + '</b> · '
                    'Tweede beoordeling: <b data-personal-second>' + str(view['second']) + '</b></p>')
-    evidence_href = '/tree?' + urlencode({'document': sid})
-    evidence = f'<p><a href="{_esc(evidence_href)}">Verklaring en bewijs in Documenten</a></p>'
-    scope = console_ui.count_scope_label(envelope.get('version'), observed_at=observed_at or _observed_at())
+    scope = ''
+    if view['opened']:
+        count_scope = console_ui.count_scope_label(envelope.get('version'), observed_at=observed_at or _observed_at())
+        scope = f'<p class="muted" data-count-scope>{_esc(count_scope)}</p>'
     source_notice = ('<p class="muted" data-card-source-check>Gebaseerd op de geverifieerde extractie. '
                      'De oorspronkelijke bron wordt bij openen en beoordelen gecontroleerd.</p>'
                      if envelope.get('_compact_review_card') else '')
     return ('<article class="doc-card" data-workboard-document="' + _esc(sid) +
             '" data-personal-state="' + view['state'] + '" data-workflow-status="' + _esc(lifecycle['workflow_status']) + '">'
             '<h2>' + _esc(str(envelope.get('title') or 'Document')) + '</h2>'
-            '<p class="muted" data-count-scope>' + _esc(scope) + '</p>' + summary + action + source_notice + evidence + '</article>')
+            + scope + summary + action + source_notice + evidence + '</article>')
 
 
 def _started_reviews(console: OperationsConsole, account: dict[str, Any], snapshot_ids: list[str]) -> set[str]:
@@ -728,15 +731,15 @@ def _personal_review_row(item: dict[str, Any], view: dict[str, Any], *, started:
     )
 
 
-def _other_review_row(item: dict[str, Any], state: str, return_params: dict[str, str | int]) -> str:
+def _other_review_row(item: dict[str, Any], state: str) -> str:
     sid = item['snapshot_id']
     title = _esc(item['envelope'].get('title') or 'Document')
-    href = '/review?' + urlencode({'document': sid, 'task': 'inventory', **return_params})
+    href = '/tree?' + urlencode({'document': sid}) + '#bewijs'
     return (
         f'<article class="review-workboard-row" data-workboard-document="{_esc(sid)}" '
         f'data-personal-state="{state}"><h3>{title}</h3>'
         f'<p>{_OTHER_REVIEW_STATUSES[state]}</p>'
-        f'<a data-review-inventory href="{_esc(href)}" aria-label="Alle passages — {title}">Alle passages</a></article>'
+        f'<a data-review-evidence href="{_esc(href)}" aria-label="Bewijs in Documenten — {title}">Bewijs in Documenten</a></article>'
     )
 
 
@@ -775,7 +778,7 @@ def _personal_workboard_landing(console: OperationsConsole, account: dict[str, A
     pagination = controls[controls.index('<nav '):].replace(
         '/review?', '/review?' + _esc(urlencode({'work': 'mine', 'theme': theme})) + '&amp;',
     )
-    other_rows = ''.join(_other_review_row(item, state, return_params) for item, state in other)
+    other_rows = ''.join(_other_review_row(item, state) for item, state in other)
     if not items:
         if q.strip() or theme:
             empty = 'Geen documenten gevonden.'

@@ -69,8 +69,8 @@ def test_control_information_is_secondary_to_review_tasks():
     assert 'class="review-management"' not in dashboard
     assert 'class="review-blocked-notice"' not in dashboard
     assert "Passages en bronafhandeling" not in dashboard
-    assert "Passages en bronafhandeling" in control
-    assert "Passages en bronafhandeling" in control
+    assert "Jouw open kennisobjecten" in control
+    assert "Bronverantwoording" not in control
 
 
 def test_control_card_highlights_blocked_passages_as_work():
@@ -180,18 +180,19 @@ def test_dashboard_accounts_for_every_passage_without_hiding_followup_work():
     followup = _render_review_index('snap-430', rows, 'richtlijn', task='disposition', fragments=fragments, bindings=approved_bindings(rows))
     assert 'bronpassages afgehandeld' not in dashboard
     assert 'Kennisvoorstellen beoordelen' in dashboard
-    assert inventory.count('data-passage-id=') == 25
+    assert inventory.count('data-passage-id=') == 13
+    assert "Onbeslist" not in inventory and "bronregels" not in inventory
     assert followup.count('data-passage-id=') == 25
-    basis = re.search(r'worklist=([0-9a-f]{64})&amp;task=disposition', inventory)[1]
+    basis = re.search(r'data-source-worklist="([0-9a-f]{64})"', followup)[1]
     pinned = _render_review_index('snap-430', rows, 'richtlijn', task='disposition', expected_source_list=basis,
                                   fragments=fragments, bindings=approved_bindings(rows))
-    assert 'Onbeslist (338)' in pinned and 'worklist=' + basis in pinned
+    assert 'Gebruik van bronpassage bepalen' in pinned and 'worklist=' + basis in pinned
     remaining = [r for r in rows if r['object_id'] != 'u0']
     changed = _render_review_index('snap-430', remaining, 'richtlijn', task='disposition', expected_source_list=basis,
                                    fragments=fragments, bindings=approved_bindings(remaining))
     assert 'sinds de getoonde telling gewijzigd' in changed and 'data-passage-id=' not in changed
 
-    for task, expected in (('inventory', {row['object_id'] for row in rows}),
+    for task, expected in (('inventory', {f'r{i}' for i in range(5)} | {f'd{i}' for i in range(8)}),
                            ('disposition', {f'u{i}' for i in range(338)})):
         seen = set()
         for page in range(1, (len(expected) + 24) // 25 + 1):
@@ -217,7 +218,6 @@ def test_dashboard_counts_passages_without_implying_semantic_or_selected_groups(
 
 
 def test_workboard_source_filter_pins_actual_members_and_rechecks_delivery_rights(tmp_path, production_console, production_app):
-    from html import unescape
     import re
     from urllib.parse import urlencode
     from fastapi.testclient import TestClient
@@ -231,23 +231,28 @@ def test_workboard_source_filter_pins_actual_members_and_rechecks_delivery_right
     board = client.get('/review').text
     assert f'data-workboard-document="{sid}"' in board
     inventory = '/review?' + urlencode({'document': sid, 'task': 'inventory'})
-    def pill():
-        html = client.get(inventory).text
-        link, count = re.search(r'href="([^"]*worklist=[^"]+)">Onbeslist \((\d+)\)',html).groups()
-        return unescape(link), int(count)
+    assert 'data-source-worklist' not in client.get(inventory).text
+    disposition = '/review?' + urlencode({'document': sid, 'task': 'disposition'})
+
+    def pinned_url():
+        page = client.get(disposition)
+        assert page.status_code == 200
+        token = re.search(r'data-source-worklist="([0-9a-f]{64})"', page.text)[1]
+        return disposition + '&' + urlencode({'worklist': token})
     def ids(path):
         page = client.get(path)
         assert page.status_code == 200
-        return set(re.findall(r'data-(?:passage-id|source-record)="([^"]+)"', page.text))
-    before, count = pill()
+        handled = set(re.findall(r'data-source-record="([^"]+)" data-source-state="handled"', page.text))
+        return set(re.findall(r'data-(?:passage-id|source-record)="([^"]+)"', page.text)) - handled
+    before = pinned_url()
     expected = set(review_work_item(state, account=reviewer, envelope=state._envelope(sid))['closure_gap_ids'])
-    assert count == len(expected) and expected and ids(before) == expected
+    assert expected and ids(before) == expected
     state.confirm_source_context(**command)
     changed = client.get(before)
     assert 'sinds de getoonde telling gewijzigd' in changed.text and 'data-source-record=' not in changed.text and 'data-passage-id=' not in changed.text
-    after, count_after = pill()
+    after = pinned_url()
     actual = set(review_work_item(state, account=reviewer, envelope=state._envelope(sid))['closure_gap_ids'])
-    assert after != before and count_after == len(actual) and ids(after) == actual
+    assert after != before and ids(after) == actual
     envelope = state.workflow_document_store.get_envelope(sid)
     envelope['named_reviewers'] = []
     state.workflow_document_store.write_bundle(envelope=envelope)

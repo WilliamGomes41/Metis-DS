@@ -50,7 +50,7 @@ def test_343_to_5_keeps_all_338_missing_admission_passages_reachable():
     from src.vorming.prepared_source_views_v1 import prepare
     fragments = prepare(_allowed_source()).fragments
     for task, expected in (("disposition", {f"missing-{i}" for i in range(338)}),
-                           ("inventory", {obj['object_id'] for obj in objects})):
+                           ("inventory", {f"allowed-{i}" for i in range(5)})):
         seen = set()
         for page in range(1, (len(expected) + 24) // 25 + 1):
             body = _render_review_index("snap-test", objects, "tekst", task=task,
@@ -84,8 +84,8 @@ def test_followup_counts_lists_and_final_blocked_history_are_disjoint():
     assert 'task=inventory' in dashboard
     assert 'task=disposition' not in dashboard and 'task=repair' not in dashboard
     inventory = _render_review_index("snap", objects, "tekst", task="inventory", bindings=[], fragments=_allowed_source())
-    assert set(_inventory_ids(inventory)) == {"blocked", "excluded", "unknown"}
-    assert '/review/bronpassage?document=snap&amp;object=excluded&amp;task=inventory' in inventory
+    assert _inventory_ids(inventory) == []
+    assert 'Er zijn geen kennisobjecten die jij nu kunt beoordelen.' in inventory
     assert 'task=history' not in inventory
 
 
@@ -125,7 +125,7 @@ def test_http_followup_is_reachable_and_can_be_resolved_without_losing_history(t
     _login(client, accounts["reviewer_a"]["username"])
     response = client.get(f"/review?document={sid}&task={task}")
     assert response.status_code == 200
-    assert target["object_id"] in _inventory_ids(response.text)
+    assert (target["object_id"] in _inventory_ids(response.text)) == (task == "disposition")
     detail = client.get(f"/review?document={sid}&task={task}&object={target['object_id']}")
     assert detail.status_code == 200
     approval = re.search(r'<button[^>]+value="approve"[^>]*>', detail.text)
@@ -150,9 +150,10 @@ def test_http_followup_is_reachable_and_can_be_resolved_without_losing_history(t
     assert saved.status_code == 303, saved.text
     assert f"task={task}" in saved.headers["location"]
     remaining = client.get(saved.headers["location"])
-    assert (target["object_id"] in _inventory_ids(remaining.text)) == (task == "inventory")
+    assert target["object_id"] not in _inventory_ids(remaining.text)
     inventory = client.get(f"/review?document={sid}&task=inventory")
-    assert target["object_id"] in _inventory_ids(inventory.text)
-    assert "Gemotiveerd uitgesloten" in inventory.text
+    assert target["object_id"] not in _inventory_ids(inventory.text)
+    saved_object = next(row for row in console.snapshot_objects(sid) if row["object_id"] == target["object_id"])
+    assert saved_object["metadata"]["passage_register"]["status"] == "excluded_with_reason"
     duplicate = client.post("/review", data=submission, follow_redirects=False)
     assert duplicate.status_code == 409
