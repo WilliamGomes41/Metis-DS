@@ -53,6 +53,13 @@ def test_source_open_returns_progress_before_extractor_finishes(production_conso
         assert 'Bekijk diagnose in Inzicht' not in page.text and 'data-source-attempt=' not in page.text
         assert client.get('/annotations/build', params={'document': sid}).status_code == 200
         assert client.get('/annotations/source', params={'document': sid}).status_code == 405
+        with monkeypatch.context() as paused:
+            paused.setenv('METIS_PROCESSING_ADMISSION', 'closed')
+            closed = client.get('/source-selection', params={'selected_document': sid})
+            assert 'Nieuwe bronvoorbereiding is tijdelijk gepauzeerd.' in closed.text
+            assert not any(tag == 'form' and attrs.get('action') == '/annotations/source'
+                           for tag, attrs in Surface(closed.text).tags)
+            assert sid not in client.get('/mijn-werk/status').json()['actions_html']
         fields = form_data(page, '/annotations/source')
         missing = client.post('/annotations/source', data={k: v for k, v in fields.items() if k != 'command_id'},
                               follow_redirects=False)

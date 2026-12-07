@@ -37,6 +37,13 @@ const fs = require('fs');
   if (await manualCard.getByRole('link',{name:'Bekijk bewijs en downloads',exact:true}).count()) {
     throw Error('manual card still shows the diagnosis entry');
   }
+  const cardDocument = await manualCard.locator('form[action="/annotations/source"] [name=document]').inputValue();
+  await page.goto(base+'/');
+  const personalLink = page.locator('[data-my-work-actions] a[href="/annotations?document='+encodeURIComponent(prose)+'"]');
+  if (!await personalLink.isVisible()) await page.getByRole('button', {name: /^Zie meer/}).click();
+  await personalLink.click();
+  const personalDocument = await page.locator('form[action="/annotations/source"] [name=document]').inputValue();
+  if (personalDocument !== cardDocument || cardDocument !== prose) throw Error('Vorming en Mijn werk openen een andere bron');
   await page.goto(base+'/inzicht/document?document='+encodeURIComponent(prose));
   await page.getByRole('heading',{name:'Bewijs en downloads',exact:true}).waitFor();
   const diagnosisURL = new URL(page.url());

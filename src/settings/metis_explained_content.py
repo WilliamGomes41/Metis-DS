@@ -64,6 +64,7 @@ MODELS = (
         (Reference("Compositie van documentopslag", "docs/architecture/operational-document-inputs-950.md"),
          Reference("Documenttelling in Mijn werk", "docs/change-contracts/1245-mijn-werk.md"),
          Reference("Review en Vorming op Mijn werk", "docs/change-contracts/1246-mijn-werk-review.md"),
+         Reference("Dezelfde kaart en herstelactie vanuit Mijn werk en Vorming", "docs/change-contracts/1326-vervolgactie-vorming.md"),
          Reference("Actieve publicaties op Mijn werk", "docs/change-contracts/1247-mijn-werk-publicatie.md"),
          Reference("Bronvoorbereiding voor annotatie", "docs/architecture/annotation-source-preparation.md"),
          Reference("Bestaande bronrolbesluiten na uitfasering van de losse schrijfroute", "docs/change-contracts/1321-bronrol-post.md"),
