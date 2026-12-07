@@ -219,6 +219,7 @@ def test_dashboard_counts_passages_without_implying_semantic_or_selected_groups(
 def test_workboard_source_filter_pins_actual_members_and_rechecks_delivery_rights(tmp_path, production_console, production_app):
     from html import unescape
     import re
+    from urllib.parse import urlencode
     from fastapi.testclient import TestClient
     from tests.test_source_context_review_v1 import _system
     from src.review.review_workboard_v1 import review_work_item
@@ -228,8 +229,8 @@ def test_workboard_source_filter_pins_actual_members_and_rechecks_delivery_right
     client = TestClient(production_app(state), base_url='https://testserver')
     assert client.post('/login',data={'username':'bert','password':'bert-secret'}, follow_redirects=False).status_code == 303
     board = client.get('/review').text
-    inventory = unescape(re.search(r'data-review-inventory[^>]*?href="([^"]+)"',board)[1])
-    assert sid in inventory
+    assert f'data-workboard-document="{sid}"' in board
+    inventory = '/review?' + urlencode({'document': sid, 'task': 'inventory'})
     def pill():
         html = client.get(inventory).text
         link, count = re.search(r'href="([^"]*worklist=[^"]+)">Onbeslist \((\d+)\)',html).groups()
