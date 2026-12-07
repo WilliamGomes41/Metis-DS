@@ -870,7 +870,6 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 </aside></div>
 <script type="application/json" id="annotation-data">'''+data+'''</script><script type="module" src="'''+script_urls['editor.js']+'''"></script>'''
         css = '''<style>
-.#annotation-source-work{margin:0 0 1rem;border-block-end:1px solid var(--line);padding:.5rem 0}
 .annotation-workspace-intro{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.25rem 1.5rem;align-items:center}
 .annotation-workspace-intro h1{font-size:1.5rem;margin:0;grid-column:1;grid-row:1}
 .annotation-workspace-intro h2{color:var(--text);font-size:1.125rem;margin:0;grid-column:1;grid-row:2;overflow-wrap:anywhere}
@@ -1417,7 +1416,6 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         except ConsoleError as exc:
             messages = {
                 'annotation_source_not_received':'Deze bron valt onder een andere vormingsroute.',
-                'annotation_prose_required':'Open de beslisboom in Vorming.',
                 'annotation_source_storage_not_ready':'De bronvoorbereiding is nog niet beschikbaar. Laat de beheerder de opslag bijwerken.',
                 'annotation_processing_in_progress':'Er loopt al een andere verwerking voor dit document. Open Documenten om de voortgang te bekijken.',
                 'annotation_objects_stale':'Het document is gewijzigd. Open de bronpagina opnieuw voordat je verdergaat.',

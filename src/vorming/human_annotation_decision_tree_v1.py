@@ -160,6 +160,5 @@ def build_graph(seal, entries, fragments):
     for obj in objects:
         if obj["object_type"] != "document":
             obj["metadata"]["human_annotation"] = {key: entry[key] for key in ("annotation_id", "revision", "payload_hash")}
-    fields = route.finalize(record, objects, fragments, context["sha256"], actor=entry["author_id"],
-                            with_graph=True)
+    fields = route.finalize(record, objects, fragments, context["sha256"], actor=entry["author_id"])
     return objects, fields

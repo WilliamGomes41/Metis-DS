@@ -135,12 +135,8 @@ def source_fragments(kind: str, path: Path, data: bytes, *, document_id: str, so
 
 
 def finalize(record: dict[str, Any], objects: list[dict[str, Any]], fragments: list[dict[str, Any]],
-             source_hash: str, *, actor: str, with_graph: bool) -> dict[str, Any]:
-    """Record the route; with a review policy also bind the reviewable graph.
-
-    Without a review policy no graph review exists, so no graph is stored and
-    no graph-based admission is derived (unchanged from the export behaviour).
-    """
+             source_hash: str, *, actor: str) -> dict[str, Any]:
+    """Bind the reviewable graph and its source evidence to the formed objects."""
     from src.vorming.decision_bundles_v1 import stamp_bundles
     from src.vorming.decision_unit_construction_v1 import apply_gate
     from src.vorming.passage_register_v1 import apply_passage_register
@@ -149,8 +145,6 @@ def finalize(record: dict[str, Any], objects: list[dict[str, Any]], fragments: l
               "decision_tree_construction": {k: deepcopy(construction[k]) for k in (
                   "proposal_hash", "references", "context_bindings", "result_bundles", "result_bundle_issues",
                   "relation_findings", "unassigned_fragment_ids")}}
-    if not with_graph:
-        return fields
     stamp_bundles(fragments, objects)
     for obj in objects:
         obj.setdefault("metadata", {})["decision_graph_contract"] = "source-decision-graph-v1"

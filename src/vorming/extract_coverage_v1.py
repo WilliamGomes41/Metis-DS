@@ -16,15 +16,6 @@ from src.vorming.passage_register_v1 import (
 )
 
 
-DUTCH_STATUS_LABELS = {
-    "selected_as_candidate": "Geselecteerd",
-    "used_as_context": "Als context gebruikt",
-    "linked_as_support": "Als onderbouwing gekoppeld",
-    "excluded_with_reason": "Uitgesloten (met reden)",
-    "not_yet_assessed": "Nog niet beoordeeld",
-}
-
-
 def _section_key(obj: dict[str, Any]) -> str:
     path = section_path_of(obj)
     if path:
@@ -94,21 +85,3 @@ def coverage_by_section_role(objects: list[dict[str, Any]]) -> dict[str, Any]:
         "content_passages": content_passages,
         "roles": roles,
     }
-
-
-def coverage_panel_rows(objects: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    report = coverage_by_section(objects)
-    rows: list[dict[str, Any]] = []
-    for key, section in report["sections"].items():
-        counts = section.get("counts") or {}
-        rows.append(
-            {
-                "section": key,
-                "passages": int(section.get("passages") or 0),
-                "labels": {
-                    DUTCH_STATUS_LABELS[status]: int(counts.get(status) or 0)
-                    for status in PASSAGE_REGISTER_STATUSES
-                },
-            }
-        )
-    return rows
