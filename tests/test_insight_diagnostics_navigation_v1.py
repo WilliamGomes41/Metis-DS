@@ -8,7 +8,7 @@
 """
 from copy import deepcopy
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi.testclient import TestClient
 
@@ -56,7 +56,8 @@ def test_installed_work_pages_lead_to_one_document_diagnosis_without_writes(inst
     assert '/inzicht/document/verwerkingsspoor?' in page.text
     assert '/inzicht/document/verwerkingsbewijs?' in page.text
     assert '/inzicht/document/publicatiebewijs?' not in page.text  # reviewer is not publisher
-    for path in ('/review', '/tree'):
+    # Since #1331 the review list stays compact; the single-document review view carries the link.
+    for path in ('/review?' + urlencode({'document': sid}), '/tree'):
         work = client.get(path)
         assert work.status_code == 200
         assert '/tree?document=' in work.text

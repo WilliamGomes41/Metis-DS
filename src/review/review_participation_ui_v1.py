@@ -108,9 +108,11 @@ def filters(console, *, work, theme, q='', rows=None, form_id=''):
     rows = console.list_document_cards() if rows is None else rows
     themes = sorted({str(e.get('family') or '') for e in rows} - {''})
     target = f' id="{esc(form_id)}" tabindex="-1" aria-label="Reviewfilters"' if form_id else ''
-    return (f'<form method="get" action="/review" class="review-filters"{target}><label>Werk<select name="work">' +
-            options([('mine', 'Mijn werk'), ('all', 'Alle reviewtrajecten')], work) +
-            '</select></label><label>Thema<select name="theme">' +
+    work_control = ('<label>Werk<select name="work">' +
+                    options([('mine', 'Mijn werk'), ('all', 'Alle reviewtrajecten')], work) +
+                    '</select></label>') if work is not None else ''
+    return (f'<form method="get" action="/review" class="review-filters"{target}>' + work_control +
+            '<label>Thema<select name="theme">' +
             options([('', 'Alle thema’s'), *[(t, t) for t in themes]], theme) +
             f'</select></label><label>Zoeken<input name="q" value="{esc(q)}"></label><button class="btn-secondary">Filteren</button></form>')
 

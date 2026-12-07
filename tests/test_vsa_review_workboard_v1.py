@@ -281,7 +281,7 @@ def test_review_landing_is_assignment_scoped_workboard(tmp_path: Path, *, produc
 
     assert page.status_code == 200
     assert "data-review-workboard" not in page.text
-    assert "Jouw open beoordelingen" in page.text
+    assert "Nu voor jou · 1 document" in page.text
     assert "Document A" in page.text
     assert str(first["snapshot_id"]) in page.text
     assert "Document B" not in page.text

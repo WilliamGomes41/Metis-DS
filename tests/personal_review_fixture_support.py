@@ -19,16 +19,17 @@ def bind(console):
         (REJECTED, 'explanation'), (SUPERSEDED, 'explanation'), (REPAIR, 'explanation')])
 
 
-def prepare(console, *, mixed_copies=1):
+def prepare(console, *, mixed_copies=1, completed_copies=0):
     accounts = {name: console.create_account(username='personal.'+name, password=PASSWORD,
         roles=('researcher', 'reviewer') if name == 'a' else ('reviewer',)) for name in ('a', 'b', 'outsider')}
     a, b = [accounts[name]['account_id'] for name in ('a', 'b')]
     policy = {'contract': 'explicit-review-v1', 'revision': 1, 'primary': a,
               'assignments': [{'reviewer_id': b, 'participation': 'required'}]}
     docs = {}
-    for name in (['Gemengd' + (str(i + 1) if i else '') for i in range(mixed_copies)]
-                 + ['Wachten', 'Klaar', 'Bronwerk', 'Vergelijkbaar']):
-        texts = [BATCH, SOURCE] if name in ('Bronwerk', 'Vergelijkbaar') else [CONTEXT, BATCH, SOURCE]
+    padding = [f'Bronwerk {i + 1:02}' for i in range(completed_copies)]
+    mixed = ['Gemengd' + (str(i + 1) if i else '') for i in range(mixed_copies)]
+    for name in padding + mixed + ['Wachten', 'Klaar', 'Bronwerk', 'Vergelijkbaar']:
+        texts = [BATCH, SOURCE] if name.startswith('Bronwerk') or name == 'Vergelijkbaar' else [CONTEXT, BATCH, SOURCE]
         if name.startswith('Gemengd'):
             texts += [REJECTED, SUPERSEDED, REPAIR]
         sid = console.ingest(actor_id=a, filename=name+'.html',
@@ -37,15 +38,16 @@ def prepare(console, *, mixed_copies=1):
             live_url='', class_='richtlijn', family='personal', named_reviewers=[], review_policy=({**policy, 'assignments': [{'reviewer_id': b, 'participation': 'optional'}]}
                 if name == 'Vergelijkbaar' else policy))['snapshot_id']
         ids = {row['content']['clean_text']: row['object_id'] for row in console.snapshot_objects(sid)}
-        docs[name] = {'snapshot_id': sid, 'context': ids.get(CONTEXT), 'batch': ids.get(BATCH)}
-        if name in ('Wachten', 'Klaar', 'Bronwerk'):
-            for literal in ((BATCH,) if name in ('Bronwerk', 'Vergelijkbaar') else (CONTEXT, BATCH)):
+        if name not in padding:
+            docs[name] = {'snapshot_id': sid, 'context': ids.get(CONTEXT), 'batch': ids.get(BATCH)}
+        if name in ('Wachten', 'Klaar') or name.startswith('Bronwerk'):
+            for literal in ((BATCH,) if name.startswith('Bronwerk') else (CONTEXT, BATCH)):
                 target = next(row for row in console.snapshot_objects(sid) if row['object_id'] == ids[literal])
                 assert target['metadata']['admission']['gate_result'] == 'allowed', (literal, target['metadata']['admission'])
                 console.review_object(actor_id=a, snapshot_id=sid, object_id=ids[literal], decision='approve',
                                       confirmed_object_type='recommendation' if literal == CONTEXT else 'definition',
                                       recommendation_direction='for', recommendation_strength_level='not_stated', assessment=affirmative_assessment(), evidence_not_applicable=True)
-                if name in ('Klaar', 'Bronwerk'):
+                if name != 'Wachten':
                     console.approve_second_review(actor_id=b, snapshot_id=sid, object_id=ids[literal], assessment=affirmative_assessment(), evidence_not_applicable=True)
         if name.startswith('Gemengd'):
             console.review_object(actor_id=a, snapshot_id=sid, object_id=ids[REJECTED], decision='reject',

@@ -71,7 +71,9 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                                    '--host', '127.0.0.1', '--port', str(address)], cwd=root, env=env,
                                   stdout=log, stderr=log)
         try:
-            for _ in range(200):
+            # The personal board seeds a real second page of completed documents.
+            startup_attempts = 600 if fixture == 'tests.browser_personal_review_fixture' else 200
+            for _ in range(startup_attempts):
                 try:
                     with urllib.request.urlopen(base+'/browser-manifest') as response:
                         json.load(response)

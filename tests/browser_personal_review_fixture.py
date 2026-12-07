@@ -8,7 +8,11 @@ from tests.personal_review_fixture_support import PASSWORD, bind, prepare, snaps
 
 app = browser_application('personal-review', processing_binder=bind)
 state = app.state.operations_kernel
-accounts, docs = prepare(state, mixed_copies=2)
+accounts, docs = prepare(state, mixed_copies=2, completed_copies=26)
+assigned = [row['snapshot_id'] for row in state.list_document_cards()
+            if accounts['a']['account_id'] in row['named_reviewers']]
+assert assigned.index(docs['Gemengd']['snapshot_id']) >= 25
+assert assigned.index(docs['Gemengd2']['snapshot_id']) >= 25
 review_gate = asyncio.Event()
 review_gate.set()
 
