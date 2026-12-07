@@ -14,7 +14,6 @@ class LegacyWriterAccepted(AssertionError):
     """Only the verified pre-cleanup behavior is an expected failure."""
 
 
-@pytest.mark.xfail(strict=True, raises=LegacyWriterAccepted, reason="#1321 direct source-role writer is still active")
 def test_retired_source_role_refuses_both_requests_without_writing(smetten):
     _, _, _, intro, env = smetten
     console, sid, actor = env["console"], env["sid"], env["actor"]
@@ -25,22 +24,22 @@ def test_retired_source_role_refuses_both_requests_without_writing(smetten):
                 expected_objects_revision=view["objects_revision"], member=member,
                 extraction_hash=view["extraction_hash"], reason="structure:document_structure")
 
-    def count():
+    def counts():
         with console.workflow_document_store._connect() as con:
-            return con.execute("SELECT count(*) AS n FROM workflow.annotation_versions WHERE snapshot_id=%s",
-                               (sid,)).fetchone()["n"]
+            return con.execute(
+                "SELECT (SELECT count(*) FROM workflow.annotation_versions WHERE snapshot_id=%s) AS versions, "
+                "(SELECT count(*) FROM workflow.annotation_commands WHERE snapshot_id=%s) AS commands",
+                (sid, sid),
+            ).fetchone()
 
     with TestClient(application_for(console)) as client:
         assert client.post("/login", data={"username": "voorstel", "password": "human-proposal-secret"},
                            follow_redirects=False).status_code == 303
-        before = count()
-        observations = []
+        before = counts()
         for _ in range(2):
             response = client.post("/annotations/source-role", data=form, follow_redirects=False)
-            observations.append((response.status_code, count() - before))
-    if observations == [(303, 1), (303, 1)]:
-        raise LegacyWriterAccepted(observations)
-    assert all(status in {404, 405} and writes == 0 for status, writes in observations), observations
+            assert response.status_code in {404, 405}
+            assert counts() == before
 
 
 @pytest.mark.xfail(strict=True, raises=LegacyWriterAccepted, reason="#1321 semantische proza-ingang accepteert nieuw werk")

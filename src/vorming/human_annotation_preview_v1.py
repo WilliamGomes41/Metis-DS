@@ -5,7 +5,6 @@ is an input check, not Admission, source-role confirmation or review approval.
 The build still has to validate the sole materialiser's actual output.
 """
 from copy import deepcopy
-import json
 
 from src.integrity_kernel import stable_hash
 from src.vorming.admission_gate_v1 import literal_field_codes
@@ -22,39 +21,6 @@ _LABEL_PUNCTUATION = frozenset(' \t\r\n.!?:;,')
 
 def _span(anchor):
     return {key: anchor[key] for key in ('block_id', 'start', 'end')}
-
-
-def source_range_key(span):
-    return json.dumps([span['block_id'], span['start'], span['end']], separators=(',', ':'))
-
-
-def source_work(inspection, blocks):
-    """Project exact open ranges and conservative B6 proposals without accounting for them."""
-    from src.review.source_context_review_v1 import GROUP_MAX
-    from src.vorming.source_containers_v1 import accounting_reason
-
-    roles = {reason: role for role in ('metadata', 'structure') for reason in ROLES[role]}
-    by_id = {block['block_id']: block for block in blocks}
-    ranges, grouped = [], {}
-    for gap in inspection['unaccounted_ranges']:
-        block = by_id[gap['block_id']]
-        reason = None
-        # A remnant detached from a mixed block can look like metadata by itself.
-        if gap['quote'].strip() == block['text'].strip():
-            reason = accounting_reason(gap['quote'], require_known_navigation=True)
-        proposal = f'{roles[reason]}:{reason}' if reason in roles else None
-        member = {**gap, 'key': source_range_key(gap), 'proposal': proposal}
-        ranges.append(member)
-        if proposal:
-            section = tuple(block.get('section_path') or ())
-            grouped.setdefault((section, proposal), []).append(member['key'])
-    groups = []
-    for (section, proposal), members in grouped.items():
-        for start in range(0, len(members), GROUP_MAX):
-            batch = members[start:start + GROUP_MAX]
-            groups.append({'key': stable_hash([section, proposal, batch]), 'section': section,
-                           'proposal': proposal, 'members': batch})
-    return {'ranges': ranges, 'groups': groups}
 
 
 def usable_annotation_semantics(payload, *, fragments):

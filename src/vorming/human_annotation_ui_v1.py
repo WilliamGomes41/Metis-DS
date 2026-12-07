@@ -3,7 +3,7 @@ from html import escape
 import json
 from pathlib import Path
 import re
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import uuid4
 import asyncio
 from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
 
@@ -74,7 +74,6 @@ ERRORS = {
     'annotation_client_contract_stale':'Dit formulier mist nieuw opgeslagen onderdelen. Open de opgeslagen annotatie opnieuw; er is niets overschreven.',
     'annotation_source_disposition_invalid':'Kies een bronfunctie voor dit bronstuk. Voor een uitspraak gebruik je een eigen annotatie met het passende type.',
     'annotation_source_disposition_unresolved':'Dit bronstuk is nog niet afgehandeld. Kies een vastgestelde bronfunctie en wijs de bijbehorende bronbereiken aan.',
-    'annotation_source_role_stale':'De open brontekst of het voorstel is gewijzigd. Controleer de actuele tekst in het document.',
     'source_bound_fields_invalid':'De onderdelen van de uitspraak zijn niet volledig aangeleverd. Open de annotatie opnieuw.',
     'source_bound_field_invalid':'Wijs voor dit onderdeel de exacte brontekst aan.',
     'recommendation_strength_label_not_applicable':'Dit sterktelabel hoort niet bij deze uitspraak. Haal het label weg of wijs het bijbehorende label aan.',
@@ -1086,63 +1085,6 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
     def binding_script(request: Request):
         require(request)
         return Response(Path(__file__).with_name('human_annotation_binding.mjs').read_text(),media_type='text/javascript',headers={'Cache-Control':'no-store'})
-
-    @app.post('/annotations/source-role')
-    async def source_role(request: Request):
-        actor = await asyncio.to_thread(require, request)
-        form = await request.form()
-        document = str(form.get('document') or '')
-        document_url = '/annotations?'+urlencode({'document': document})
-        wants_json = request.headers.get('accept') == 'application/json'
-        try:
-            role, _, reason = str(form.get('reason') or '').partition(':')
-            generation = int(str(form.get('expected_generation') or ''))
-            command_id = str(form.get('command_id') or '')
-            group = str(form.get('group') or '')
-            members = form.getlist('member')
-            if not members and not group and form.get('block_id'):
-                members = [json.dumps([str(form['block_id']), int(str(form['start'])), int(str(form['end']))])]
-            from src.review.source_context_review_v1 import GROUP_MAX
-            if not command_id or not 1 <= len(members) <= (GROUP_MAX if group else 1):
-                raise ConsoleError('annotation_command_invalid')
-            view = await asyncio.to_thread(domain.overview, console, actor_id=actor['account_id'], snapshot_id=document)
-            by_id = {block['block_id']: block['text'] for block in view['blocks']}
-            ranges = []
-            for member_key in members:
-                block_id, start, end = json.loads(member_key)
-                if not isinstance(block_id, str) or type(start) is not int or type(end) is not int:
-                    raise ConsoleError('annotation_command_invalid')
-                text = by_id.get(block_id)
-                if text is None or not 0 <= start < end <= len(text):
-                    raise ConsoleError('annotation_source_role_stale')
-                ranges.append({'block_id': block_id, 'start': start, 'end': end, 'quote': text[start:end],
-                               'role': 'core', 'evidence_function': None})
-            selection = {'status': 'ready', 'object_type': None, 'evidence_not_applicable': False,
-                         'disposition': {'role': role, 'reason': reason}, 'ranges': ranges}
-            result = await asyncio.to_thread(domain.save, console, actor_id=actor['account_id'], snapshot_id=document,
-                command_id=command_id, annotation_id=str(uuid5(NAMESPACE_URL, 'metis-source-role:'+document+':'+command_id)),
-                expected_revision=0, expected_generation=generation,
-                extraction_hash=str(form.get('extraction_hash') or view['extraction_hash']),
-                normalization=view['normalization'], selection=selection,
-                expected_objects_revision=str(form.get('expected_objects_revision') or ''),
-                source_role_group=group)
-        except ConsoleError as exc:
-            if exc.code in {'not_authenticated', 'researcher_role_required', 'reviewer_not_named_on_snapshot'}:
-                raise
-            error = exc
-        except (ValueError, TypeError, KeyError):
-            error = ConsoleError('annotation_command_invalid')
-        else:
-            if wants_json:
-                return JSONResponse(result, headers={'Cache-Control': 'no-store'})
-            return RedirectResponse(document_url+'#annotation-controls', status_code=303)
-        message = ERRORS.get(error.code, 'Vastleggen is niet gelukt. Controleer de tekst en probeer opnieuw.')
-        if wants_json:
-            return JSONResponse({'error': error.code, 'message': message}, status_code=409)
-        body = '<h1>Niet vastgelegd</h1><p role="alert">'+esc(message)+'</p>'
-        body += '<p><a href="'+esc(document_url)+'">Terug naar de bron</a></p>'
-        return HTMLResponse(page(nav(actor,'selection')+'<section class="room">'+body+'</section>', title='Bron aanwijzen'),
-                            status_code=409, headers={'Cache-Control':'no-store'})
 
     @app.post('/annotations/finalize')
     async def finalize_document(request: Request):

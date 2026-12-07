@@ -67,6 +67,7 @@ MODELS = (
          Reference("Dezelfde kaart en herstelactie vanuit Mijn werk en Vorming", "docs/change-contracts/1326-vervolgactie-vorming.md"),
          Reference("Actieve publicaties op Mijn werk", "docs/change-contracts/1247-mijn-werk-publicatie.md"),
          Reference("Bronvoorbereiding voor annotatie", "docs/architecture/annotation-source-preparation.md"),
+         Reference("Bestaande bronrolbesluiten na uitfasering van de losse schrijfroute", "docs/change-contracts/1321-bronrol-post.md"),
          Reference("Begeleide annotatiewerkplek", "docs/architecture/annotation-workplace-guided.md"),
          Reference("Bronvensters en voortgang van uitspraken", "docs/change-contracts/1239-annoteren-en-werkproces.md"),
          Reference("Bevestigde sectie-indeling", "docs/change-contracts/1152-confirmed-document-structure.md"),

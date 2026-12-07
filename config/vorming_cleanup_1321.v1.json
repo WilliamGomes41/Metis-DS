@@ -547,8 +547,7 @@
       "anchor": {
         "symbol": "source_role"
       },
-      "status": "open",
-      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver.",
+      "status": "removed",
       "route": "/annotations/source-role"
     },
     {
@@ -562,8 +561,7 @@
       "anchor": {
         "text": "if source_role_group:\nrequest_hash = stable_hash({'request': request_hash, 'source_role_group': source_role_group})"
       },
-      "status": "open",
-      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver."
+      "status": "removed"
     },
     {
       "id": "1321-040",
@@ -576,8 +574,7 @@
       "anchor": {
         "text": "if source_role_group is not None:\nfrom src.vorming.human_annotation_preview_v1 import inspect_for_overview, source_range_key, source_work\nif frontier != expected_objects_revision:"
       },
-      "status": "open",
-      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver."
+      "status": "removed"
     },
     {
       "id": "1321-041",
@@ -590,8 +587,7 @@
       "anchor": {
         "text": "if include_source_work and envelope[\"class\"] != \"beslisboom\":\nfrom src.vorming.human_annotation_preview_v1 import inspect_for_overview, source_work\ninspection = inspect_for_overview(entries, fragments=fragments, confirmed_headings=structure.anchors(confirmation))"
       },
-      "status": "open",
-      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver."
+      "status": "removed"
     },
     {
       "id": "1321-042",
@@ -604,8 +600,7 @@
       "anchor": {
         "symbol": "source_range_key"
       },
-      "status": "open",
-      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver.",
+      "status": "removed",
       "unique_name": true
     },
     {
@@ -619,8 +614,7 @@
       "anchor": {
         "symbol": "source_work"
       },
-      "status": "open",
-      "reason": "Verifieer directe aanroepers en het besluit over uitfasering van de schrijver."
+      "status": "removed"
     },
     {
       "id": "1321-044",

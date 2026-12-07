@@ -389,8 +389,7 @@ def _validate_relationship_id(key, role, annotation_id):
 
 
 def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_revision,
-         expected_generation, extraction_hash, normalization, selection, expected_objects_revision=None,
-         source_role_group=None):
+         expected_generation, extraction_hash, normalization, selection, expected_objects_revision=None):
     if not isinstance(snapshot_id,str) or not 1<=len(snapshot_id)<=512 or '\x00' in snapshot_id:
         fail('annotation_command_invalid')
     authorize(console, actor_id, console._envelope(snapshot_id))
@@ -407,7 +406,7 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
     from src.vorming.annotation_editor_read_v1 import source_for_anchors
     from src.vorming.human_annotation_contract_v1 import selection_block_ids
     selected_source = None
-    if source_role_group is None and isinstance(selection, dict):
+    if isinstance(selection, dict):
         # A valid multi-core command lists the cores in original reading order.
         ranges = selection.get('ranges')
         first_core = None
@@ -433,8 +432,6 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
         from src.vorming.human_annotation_decision_tree_v1 import INPUT_CONTRACT, proposal_from_entries, validate_export_choices
         from src.vorming.decision_tree_proposal_v1 import DecisionTreeProposalError
         from src.vorming.knowledge_materialisation_v1 import MaterialisationError
-        if source_role_group is not None:
-            fail('annotation_command_invalid')
         try:
             proposal_from_entries(selection, fragments=fragments, inventory=tree_source['inventory'])
             if 'branches' in tree_source:
@@ -461,8 +458,6 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
         'expected_generation':expected_generation,'extraction_hash':extraction_hash,'normalization':normalization,'selection':payload})
     if expected_objects_revision is not None:
         request_hash = stable_hash({'request': request_hash, 'objects_revision': expected_objects_revision})
-    if source_role_group:
-        request_hash = stable_hash({'request': request_hash, 'source_role_group': source_role_group})
     with console._store_write_lock(), workflow_transaction(console.workflow_document_store) as con:
         current = _locked(console, con, actor_id, snapshot_id)
         active = con.execute('SELECT * FROM workflow.annotation_sets WHERE snapshot_id=%s FOR UPDATE', (snapshot_id,)).fetchone()
@@ -494,23 +489,6 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
             fail('annotation_write_conflict')
         if tree_source and not head and active['generation']:
             fail('annotation_write_conflict')
-        if source_role_group is not None:
-            from src.vorming.human_annotation_preview_v1 import inspect_for_overview, source_range_key, source_work
-            if frontier != expected_objects_revision:
-                fail('annotation_objects_stale')
-            from src.vorming import confirmed_document_structure_v1 as structure
-            inspection = inspect_for_overview(_annotation_heads(con, snapshot_id)['entries'], fragments=fragments,
-                                              confirmed_headings=structure.anchors(structure.read(con, snapshot_id)))
-            work = source_work(inspection, source_blocks)
-            chosen = {source_range_key(span) for span in core}
-            if source_role_group:
-                disposition = payload['disposition']
-                proposal = f"{disposition['role']}:{disposition['reason']}"
-                if not any(group['key'] == source_role_group and group['proposal'] == proposal
-                           and chosen <= set(group['members']) for group in work['groups']):
-                    fail('annotation_source_role_stale')
-            elif len(chosen) != 1 or not chosen <= {gap['key'] for gap in work['ranges']}:
-                fail('annotation_source_role_stale')
         historical = historical_finding(head['payload']) if head else None
         if historical:
             if stable_hash(head['payload']) != head['payload_hash']:
@@ -719,17 +697,17 @@ def validate_stored_selection(payload, *, fragments, annotation_id=None):
         resolve_source_selection(core, fragments=fragments)
 
 
-def overview(console, *, actor_id, snapshot_id, include_source_work=False, include_coverage=False):
+def overview(console, *, actor_id, snapshot_id, include_coverage=False):
     envelope = console._envelope(snapshot_id)
     authorize(console, actor_id, envelope)
     row, fragments = _read_set(console, snapshot_id)
-    capture, history, pending = _capture_heads(console, snapshot_id, include_coverage=include_source_work or include_coverage)
+    capture, history, pending = _capture_heads(console, snapshot_id, include_coverage=include_coverage)
     return project_overview(console, envelope, row, fragments, capture, history, pending,
-                            include_source_work=include_source_work, include_coverage=include_coverage)
+                            include_coverage=include_coverage)
 
 
 def project_overview(console, envelope, row, fragments, capture, history, pending, *,
-                     include_source_work=False, include_coverage=False):
+                     include_coverage=False):
     snapshot_id = row['snapshot_id']
     if _identity(envelope) != row['source_identity'] or envelope['working_revision_id'] != row['working_revision_id']:
         fail('annotation_representation_stale')
@@ -743,11 +721,7 @@ def project_overview(console, envelope, row, fragments, capture, history, pendin
     from src.vorming import confirmed_document_structure_v1 as structure
     confirmation = capture[structure.KEY]
     coverage = {structure.KEY: confirmation} if confirmation is not None else {}
-    if include_source_work and envelope["class"] != "beslisboom":
-        from src.vorming.human_annotation_preview_v1 import inspect_for_overview, source_work
-        inspection = inspect_for_overview(entries, fragments=fragments, confirmed_headings=structure.anchors(confirmation))
-        coverage['source_work'] = source_work(inspection, blocks)
-    if (include_source_work or include_coverage) and confirmation is not None:
+    if include_coverage and confirmation is not None:
         from src.vorming import annotation_section_coverage_v1 as section_coverage
         coverage[section_coverage.KEY] = section_coverage.project(confirmation, blocks, entries, capture.get(section_coverage.KEY))
     for entry in entries:

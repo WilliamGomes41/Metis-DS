@@ -41,7 +41,7 @@ def test_same_workspace_check_build_review_and_publication(
         heading='<h1>Algemeen</h1><p>Overige begeleidende tekst.</p><h1>Diagnostiek</h1>')
 
     def state(kernel=console):
-        return annotation.overview(kernel, actor_id=actor, snapshot_id=sid, include_source_work=True)
+        return annotation.overview(kernel, actor_id=actor, snapshot_id=sid, include_coverage=True)
 
     initial = state()
     structure.confirm(console, actor_id=actor, snapshot_id=sid,
