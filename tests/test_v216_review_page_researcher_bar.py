@@ -294,7 +294,8 @@ def test_first_review_screen_names_document_task_and_why(tmp_path: Path, *, prod
     _ingest(console, accounts, title="Continentie fixture")
     html = _client(console, production_app=production_app).get("/review").text
     assert "Continentie fixture" in html
-    assert "Tellers voor versie" in html
+    # One observation time covers the whole list since #1331; versions stay per row.
+    assert "Peiltijd" in html and " · Versie " in html
     assert "continentie" in html.lower()
     assert 'data-personal-state=' in html
     assert "Dit wordt wat een EPD MAG zeggen." not in html

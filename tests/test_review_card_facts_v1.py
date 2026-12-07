@@ -206,7 +206,8 @@ def test_native_http_compact_overview_does_not_load_source_or_history(tmp_path, 
     monkeypatch.setattr('src.vorming.prepared_source_views_v1.prepare',forbidden)
     page = client.get('/review')
     assert page.status_code == 200 and f'data-personal-open>{expected["actionable_review_duties"]}<' in page.text
-    assert 'data-card-source-check' in page.text and sid in page.text
+    assert sid in page.text
+    assert 'data-card-source-check' in client.get('/review', params={'document': sid}).text
     with console.workflow_document_store._connect() as con:
         assert con.execute('SELECT * FROM workflow.review_fact_state WHERE snapshot_id=%s',(sid,)).fetchone() == before
 
@@ -220,7 +221,7 @@ def test_native_http_missing_facts_are_visible_and_never_zero(tmp_path, producti
     page = client.get('/review')
     assert page.status_code == 200
     assert 'data-personal-state="unavailable"' in page.text
-    assert 'Het aantal open beoordelingen is onbekend' in page.text
+    assert 'Kaartgegevens niet beschikbaar' in page.text
     assert 'Geen open beoordeling voor jou' not in page.text
     assert 'data-personal-open' not in page.text and 'data-personal-review-action' not in page.text
 
@@ -244,7 +245,7 @@ def test_card_uses_retained_extraction_but_corrupt_original_still_blocks_review(
         source.write_bytes(b'x'*len(original))
         after = client.get('/review')
         assert after.status_code==200 and 'data-personal-open>1<' in after.text
-        assert 'data-card-source-check' in after.text
+        assert 'data-card-source-check' in client.get('/review', params={'document': sid}).text
         with pytest.raises(ConsoleError):
             console.review_object(actor_id=users['reviewer_a']['account_id'],snapshot_id=sid,
                 object_id=oid,decision='approve',confirmed_object_type='definition')

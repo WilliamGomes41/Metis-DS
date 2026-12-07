@@ -11,8 +11,10 @@ from src.request_diagnostics_v1 import diagnostic_count, diagnostic_phase
 import html
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote, urlencode
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -549,7 +551,7 @@ def dashboard_review(console: OperationsConsole, account: dict[str, Any]) -> tup
 
 
 def _workboard_card(item: dict[str, Any], *, started: bool = False,
-                    observed_at: str = '', q: str = '', page: int = 1) -> str:
+                    observed_at: str = '', q: str = '', page: int = 1, theme: str = '') -> str:
     """One visible personal action over one existing actor-specific work item."""
     if 'unavailable' in item:
         envelope = item['envelope']
@@ -565,7 +567,10 @@ def _workboard_card(item: dict[str, Any], *, started: bool = False,
                  _esc(urlencode({'document': sid, 'task': 'inventory'})) +
                  '">Alle passages en beoordelingen bekijken</a>')
     if view['href']:
-        href = view['href'] + '&' + urlencode({'q': q, 'page': page})
+        params = {'q': q, 'page': page}
+        if theme:
+            params['theme'] = theme
+        href = view['href'] + '&' + urlencode(params)
         title = 'Verder beoordelen' if started else 'Beginnen'
         action = (f'<a class="btn-primary" data-personal-review-action href="{_esc(href)}">{title}</a>'
                   + '<p>' + inventory + '</p>')
@@ -582,7 +587,7 @@ def _workboard_card(item: dict[str, Any], *, started: bool = False,
                    '<p>Eerste beoordeling: <b data-personal-first>' + str(view['first']) + '</b> · '
                    'Tweede beoordeling: <b data-personal-second>' + str(view['second']) + '</b></p>')
     evidence_href = '/tree?' + urlencode({'document': sid})
-    evidence = f'<p><a href="{_esc(evidence_href)}">Verklaring en bewijs in Inzicht</a></p>'
+    evidence = f'<p><a href="{_esc(evidence_href)}">Verklaring en bewijs in Documenten</a></p>'
     scope = console_ui.count_scope_label(envelope.get('version'), observed_at=observed_at or _observed_at())
     source_notice = ('<p class="muted" data-card-source-check>Gebaseerd op de geverifieerde extractie. '
                      'De oorspronkelijke bron wordt bij openen en beoordelen gecontroleerd.</p>'
@@ -593,30 +598,34 @@ def _workboard_card(item: dict[str, Any], *, started: bool = False,
             '<p class="muted" data-count-scope>' + _esc(scope) + '</p>' + summary + action + source_notice + evidence + '</article>')
 
 
-_WORKBOARD_FILTER_LAYOUT = """<script>
-(() => {
-  const form = document.getElementById('review-filters');
-  const summary = document.getElementById('review-filters-link').parentElement;
-  const mobilePosition = document.currentScript;
-  const wide = matchMedia('(min-width: 861px)');
-  const layout = () => {
-    const focused = document.activeElement;
-    if (wide.matches) summary.before(form);
-    else if (form.nextElementSibling !== mobilePosition) mobilePosition.before(form);
-    summary.hidden = wide.matches;
-    if (form.contains(focused) && focused !== document.activeElement) focused.focus();
-    else if (wide.matches && summary.contains(focused)) form.focus();
-  };
-  wide.addEventListener('change', layout);
-  layout();
-})();
-</script>"""
+def _started_reviews(console: OperationsConsole, account: dict[str, Any], snapshot_ids: list[str]) -> set[str]:
+    if not snapshot_ids:
+        return set()
+    ledger_path = getattr(console, '_ledger_path', None)
+    store = getattr(console, 'workflow_review_store', None)
+    reader = getattr(store, 'read_review_participation_events', None)
+    if not callable(reader):
+        reader = getattr(store, 'read_events_for_snapshots', None)
+    history = (reader(snapshot_ids) if callable(reader) else
+               read_events(ledger_path) if ledger_path is not None else [])
+    started = set()
+    for event in history:
+        if not (_is_decision_event(event) or event.get('event_type') == 'review_audit_evidence'):
+            continue
+        details = event.get('details') or {}
+        reviewer = str(details.get('reviewer_id') or details.get('reviewer_account_id') or '')
+        actor = str(event.get('actor') or '').strip()
+        own = (reviewer == account['account_id'] if reviewer else
+               actor in {account['account_id'], account.get('username')})
+        if own and not is_forbidden_reviewer(actor):
+            started.add(str(details.get('snapshot_id') or ''))
+    return started
 
 
 @diagnostic_phase("review_render")
 def _workboard_page(console: OperationsConsole, *, account: dict[str, Any],
                     snapshot_id: str = '', q: str = '', page: int = 1, theme: str = '') -> str | RedirectResponse:
-    """Personal visible-page inventory over the existing authorized read path."""
+    """Personal document choice over the existing authorized review projection."""
     if 'reviewer' not in set(account.get('roles') or []):
         if snapshot_id and account['account_id'] not in console._envelope(snapshot_id)['named_reviewers']:
             return RedirectResponse('/review/trajectory?' + urlencode({'document': snapshot_id}), status_code=303)
@@ -640,82 +649,153 @@ def _workboard_page(console: OperationsConsole, *, account: dict[str, Any],
         items = review_workboard_items(console, account=account)
         envelopes = [item['envelope'] for item in items]
 
-    if snapshot_id:
-        if not envelopes:
-            # Distinguish an unknown document, a trajectory reader and a blocked assignment.
-            envelope = console._envelope(snapshot_id)
-            if account['account_id'] not in envelope['named_reviewers']:
-                return RedirectResponse('/review/trajectory?' + urlencode({'document': snapshot_id}), status_code=303)
-            raise ConsoleError('reviewer_not_named_on_snapshot')
-        visible = envelopes
-    else:
-        if theme:
-            envelopes = [row for row in envelopes if row.get('family') == theme]
-        visible, pagination = console_ui._document_list_page(envelopes, q=q, page=page, path='/review')
-        pagination = pagination[pagination.index('<nav '):]
-        pagination = pagination.replace('/review?', '/review?' + _esc(urlencode({'work': 'mine', 'theme': theme})) + '&amp;')
-    if summaries is not None:
-        selected = {row['snapshot_id']: summaries[row['snapshot_id']] for row in visible}
-        enrich(account['account_id'], selected)
-        items = review_workboard_items(console, account=account, summaries=selected)
-    by_id = {item['snapshot_id']: item for item in items}
-    visible = [row for row in visible if row['snapshot_id'] in by_id]
-    if snapshot_id and not visible:
+    if snapshot_id and not envelopes:
+        # Distinguish an unknown document, a trajectory reader and a blocked assignment.
+        envelope = console._envelope(snapshot_id)
+        if account['account_id'] not in envelope['named_reviewers']:
+            return RedirectResponse('/review/trajectory?' + urlencode({'document': snapshot_id}), status_code=303)
         raise ConsoleError('reviewer_not_named_on_snapshot')
-    ledger_path = getattr(console, '_ledger_path', None)
-    store = getattr(console, 'workflow_review_store', None)
-    reader = getattr(store, 'read_review_participation_events', None)
-    if not callable(reader):
-        reader = getattr(store, 'read_events_for_snapshots', None)
-    history = (reader([row['snapshot_id'] for row in visible]) if callable(reader) else
-               read_events(ledger_path) if ledger_path is not None else [])
-    started = set()
-    for event in history:
-        if not (_is_decision_event(event) or event.get('event_type') == 'review_audit_evidence'):
-            continue
-        details = event.get('details') or {}
-        reviewer = str(details.get('reviewer_id') or details.get('reviewer_account_id') or '')
-        actor = str(event.get('actor') or '').strip()
-        own = (reviewer == account['account_id'] if reviewer else
-               actor in {account['account_id'], account.get('username')})
-        if own and not is_forbidden_reviewer(actor):
-            started.add(str(details.get('snapshot_id') or ''))
-    groups = {'review': [], 'waiting': [], 'complete': [], 'unavailable': []}
-    observed = _observed_at()
-    for envelope in visible:
-        sid = str(envelope['snapshot_id'])
-        item = by_id[sid]
-        state = _personal_review_view(item)['state']
-        groups[state].append(_workboard_card(item, started=sid in started, observed_at=observed, q=q, page=page))
-    body = ''
-    if visible and not groups['review'] and not groups['unavailable']:
-        body += '<p class="review-empty" data-personal-empty>Op deze pagina heb je geen uitvoerbare beoordelingen.</p>'
-    for state, title in [('review', 'Jouw open beoordelingen'), ('waiting', 'Wachten op anderen'),
-                         ('complete', 'Geen open werk voor jou'), ('unavailable', 'Kaartgegevens niet beschikbaar')]:
-        if groups[state]:
-            body += '<section data-personal-group="' + state + '"><h2>' + title + '</h2><div class="doc-list">' + ''.join(groups[state]) + '</div></section>'
-    if not visible:
-        body += ('<p class="review-empty" data-personal-empty>Geen documenten gevonden.</p>' if q else
-                 '<p class="review-empty" data-personal-empty>Geen aan jou toegewezen reviewdocumenten. Nieuw werk verschijnt hier zodra iemand je als reviewer kiest.</p>')
-    if snapshot_id:
-        back_params = {key: value for key, value in (('q', q), ('page', page if page > 1 else 0), ('theme', theme)) if value}
-        back = '/review' + ('?' + urlencode(back_params) if back_params else '')
-        return _page(_nav(account, 'review') + '<section class="room review-room"><h1>Review</h1>'
-            + console_ui._task_links('review')
-            + f'<p><a href="{_esc(back)}">Terug naar Mijn reviewwerk</a></p>' + body + '</section>',
-            title='Review — Metis', stylesheets=('review-workboard.css',))
+    if not snapshot_id:
+        # One bounded page over all assigned documents: only these are enriched.
+        envelopes.sort(key=lambda row: (row.get('acquired_at') or '', row['snapshot_id']))
+        filtered = [row for row in envelopes if not theme or row.get('family') == theme]
+        visible, controls = console_ui._document_list_page(
+            filtered, q=q, page=page, path='/review', quiet_single_page=True,
+        )
+        if summaries is not None:
+            selected = {row['snapshot_id']: summaries[row['snapshot_id']] for row in visible}
+            enrich(account['account_id'], selected)
+            items = review_workboard_items(console, account=account, summaries=selected)
+        by_id = {item['snapshot_id']: item for item in items}
+        page_items = [by_id[row['snapshot_id']] for row in visible if row['snapshot_id'] in by_id]
+        return _personal_workboard_landing(console, account, page_items, rows=envelopes, controls=controls,
+                                           q=q, page=page, theme=theme)
+    if summaries is not None:
+        enrich(account['account_id'], summaries)
+        items = review_workboard_items(console, account=account, summaries=summaries)
+    if not items:
+        raise ConsoleError('reviewer_not_named_on_snapshot')
 
+    started = _started_reviews(console, account, [snapshot_id])
+    item = items[0]
+    state = _personal_review_view(item)['state']
+    body = ''
+    if state in {'waiting', 'complete'}:
+        body = '<p class="review-empty" data-personal-empty>Op deze pagina heb je geen uitvoerbare beoordelingen.</p>'
+    title = 'Jouw open beoordelingen' if state == 'review' else _OTHER_REVIEW_STATUSES[state]
+    body += (f'<section data-personal-group="{state}"><h2>{title}</h2><div class="doc-list">'
+             + _workboard_card(item, started=snapshot_id in started, observed_at=_observed_at(),
+                               q=q, page=page, theme=theme)
+             + '</div></section>')
+    back_params = _workboard_return_params(q=q, page=page, theme=theme)
+    back = '/review' + ('?' + urlencode(back_params) if back_params else '')
+    return _page(_nav(account, 'review') + '<section class="room review-room"><h1>Review</h1>'
+        + console_ui._task_links('review')
+        + f'<p><a href="{_esc(back)}">Terug naar Mijn reviewwerk</a></p>' + body + '</section>',
+        title='Review — Metis', stylesheets=('review-workboard.css',))
+
+
+_OTHER_REVIEW_STATUSES = {
+    'waiting': 'Wachten op anderen',
+    'complete': 'Geen open werk voor jou',
+    'unavailable': 'Kaartgegevens niet beschikbaar',
+}
+
+
+def _workboard_return_params(*, q: str, page: int, theme: str) -> dict[str, str | int]:
+    return {key: value for key, value in (('q', q), ('page', page if page > 1 else 0), ('theme', theme)) if value}
+
+
+def _personal_review_row(item: dict[str, Any], view: dict[str, Any], *, started: bool,
+                         return_params: dict[str, str | int]) -> str:
+    envelope = item['envelope']
+    title = _esc(envelope.get('title') or 'Document')
+    if view['graph'] and not view['opened']:
+        summary = 'De beslisroutes vragen jouw beoordeling.'
+    else:
+        summary = (f'<span data-personal-open>{view["opened"]}</span> open · '
+                   f'<span data-personal-first>{view["first"]}</span> eerste · '
+                   f'<span data-personal-second>{view["second"]}</span> tweede')
+    href = view['href'] + ('&' + urlencode(return_params) if return_params else '')
+    action = 'Verder beoordelen' if started else 'Beginnen'
+    return (
+        f'<article class="review-workboard-row" data-workboard-document="{_esc(item["snapshot_id"])}" '
+        f'data-personal-state="review"><div><h3>{title}</h3>'
+        f'<span> · Versie {_esc(envelope["version"])}</span>'
+        f'<p>{summary}</p></div>'
+        f'<a class="btn-primary" data-personal-review-action href="{_esc(href)}" '
+        f'aria-label="{action} — {title}">{action}</a></article>'
+    )
+
+
+def _other_review_row(item: dict[str, Any], state: str, return_params: dict[str, str | int]) -> str:
+    sid = item['snapshot_id']
+    title = _esc(item['envelope'].get('title') or 'Document')
+    href = '/review?' + urlencode({'document': sid, 'task': 'inventory', **return_params})
+    return (
+        f'<article class="review-workboard-row" data-workboard-document="{_esc(sid)}" '
+        f'data-personal-state="{state}"><h3>{title}</h3>'
+        f'<p>{_OTHER_REVIEW_STATUSES[state]}</p>'
+        f'<a data-review-inventory href="{_esc(href)}" aria-label="Alle passages — {title}">Alle passages</a></article>'
+    )
+
+
+def _personal_workboard_landing(console: OperationsConsole, account: dict[str, Any],
+                                items: list[dict[str, Any]], *, rows: list[dict[str, Any]], controls: str,
+                                q: str, page: int, theme: str) -> str:
+    """Split one bounded page of assigned documents into actionable and other work."""
     from src.review.review_participation_ui_v1 import filters
-    active_filters = ' · '.join(f'{label}: {_esc(value)}'
-                                for label, value in (('Thema', theme), ('Zoekterm', q.strip())) if value)
-    filter_summary = ('<div class="review-workboard-filter-summary">'
-                      + (f'<p class="muted">{active_filters}</p>' if active_filters else '')
-                      + '<a id="review-filters-link" href="#review-filters">Filters wijzigen</a></div>')
-    filter_form = filters(console, work='mine', theme=theme, q=q, rows=envelopes, form_id='review-filters')
+
+    actionable = []
+    other = []
+    for item in items:
+        view = _personal_review_view(item)
+        if view['href']:
+            actionable.append((item, view))
+        else:
+            other.append((item, view['state']))
+
+    return_params = _workboard_return_params(q=q, page=page, theme=theme)
+    started = _started_reviews(console, account, [item['snapshot_id'] for item, _ in actionable])
+    open_rows = ''.join(
+        _personal_review_row(item, view, started=item['snapshot_id'] in started, return_params=return_params)
+        for item, view in actionable
+    )
+    count = len(actionable)
+    count_label = 'document' if count == 1 else 'documenten'
+    local_time = datetime.fromisoformat(_observed_at()).astimezone(ZoneInfo('Europe/Amsterdam'))
+    now_zone = (
+        '<section class="review-workboard-now" data-personal-group="review" aria-labelledby="review-now-heading">'
+        f'<h2 id="review-now-heading">Nu voor jou · {count} {count_label}</h2>'
+        f'<p class="review-workboard-time">Peiltijd <time datetime="{local_time.isoformat()}">'
+        f'{local_time:%d-%m-%Y %H:%M} (Amsterdam)</time></p>'
+        + (open_rows or '<p>Geen uitvoerbare beoordelingen op deze pagina.</p>') + '</section>'
+    )
+
+    pagination = controls[controls.index('<nav '):].replace(
+        '/review?', '/review?' + _esc(urlencode({'work': 'mine', 'theme': theme})) + '&amp;',
+    )
+    other_rows = ''.join(_other_review_row(item, state, return_params) for item, state in other)
+    if not items:
+        if q.strip() or theme:
+            empty = 'Geen documenten gevonden.'
+        else:
+            empty = 'Geen aan jou toegewezen reviewdocumenten.'
+        other_rows = f'<p class="review-empty" data-personal-empty>{empty}</p>'
+    elif not other_rows:
+        other_rows = '<p class="review-empty" data-personal-empty>Geen overige documenten op deze pagina.</p>'
+    filter_form = filters(console, work=None, theme=theme, q=q, rows=rows, form_id='review-filters')
+    overview_href = '/review?' + urlencode({'work': 'all', 'theme': theme, 'q': q})
+    controls_zone = '<div class="review-workboard-controls">' + filter_form + pagination + '</div>'
+    other_zone = ('<section class="review-workboard-other" aria-labelledby="review-other-heading">'
+                  '<h2 id="review-other-heading">Overige documenten</h2>'
+                  + other_rows
+                  + f'<p class="review-workboard-overview"><a href="{_esc(overview_href)}">Alle reviewtrajecten</a></p>'
+                  + '</section>')
     return _page(
         _nav(account, 'review') + '<section class="room review-room"><h1>Review</h1>'
-        + console_ui._task_links('review') + filter_summary + pagination + body + filter_form
-        + _WORKBOARD_FILTER_LAYOUT + '</section>',
+        + console_ui._task_links('review')
+        + '<div class="review-workboard">' + controls_zone + now_zone + other_zone + '</div></section>',
         title='Review — Metis', stylesheets=('review-workboard.css',),
     )
 
