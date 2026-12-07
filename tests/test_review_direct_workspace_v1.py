@@ -265,23 +265,27 @@ def test_boom_structure_retains_its_existing_review_workplace(monkeypatch):
     assert response.status_code == 200 and response.text == 'Existing boom structure'
 
 
-def test_large_workboard_pages_only_other_documents():
+def test_large_workboard_pages_all_assigned_documents():
     import re
     docs = [(f'snap-{i:03}', document(f'Document {i:03}', waiting=i >= 26)) for i in range(103)]
     docs.append(('private', document('Private', reviewers=('other',))))
     console = Console(documents=docs)
     browser = client(console)
+    first = browser.get('/review')
+    assert first.status_code == 200
+    assert first.text.count('data-personal-review-action') == 25
+    assert first.text.count('data-review-inventory') == 0
+    assert '103 documenten · pagina 1 van 5' in first.text
     response = browser.get('/review?page=2')
     assert response.status_code == 200
-    assert response.text.count('data-personal-review-action') == 26
-    assert response.text.count('data-review-inventory') == 25
-    assert 'Nu voor jou · 26 documenten' in response.text
-    assert '77 documenten · pagina 2 van 4' in response.text
-    assert 'Document 051' in response.text and 'Document 026' not in response.text
+    assert response.text.count('data-personal-review-action') == 1
+    assert response.text.count('data-review-inventory') == 24
+    assert 'Nu voor jou · 1 document' in response.text
+    assert 'Document 025' in response.text and 'Document 024' not in response.text
     ids = re.findall(r'\bid="([^"]+)"', response.text)
     assert len(ids) == len(set(ids))
     found = browser.get('/review?q=Document+102')
-    assert found.text.count('data-personal-review-action') == 26
+    assert found.text.count('data-personal-review-action') == 0
     assert found.text.count('data-review-inventory') == 1
     assert 'Document 102' in found.text and 'Document 051' not in found.text
     assert 'Private' not in response.text and 'Private' not in found.text

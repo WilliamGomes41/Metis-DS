@@ -655,11 +655,24 @@ def _workboard_page(console: OperationsConsole, *, account: dict[str, Any],
         if account['account_id'] not in envelope['named_reviewers']:
             return RedirectResponse('/review/trajectory?' + urlencode({'document': snapshot_id}), status_code=303)
         raise ConsoleError('reviewer_not_named_on_snapshot')
+    if not snapshot_id:
+        # One bounded page over all assigned documents: only these are enriched.
+        envelopes.sort(key=lambda row: (row.get('acquired_at') or '', row['snapshot_id']))
+        filtered = [row for row in envelopes if not theme or row.get('family') == theme]
+        visible, controls = console_ui._document_list_page(
+            filtered, q=q, page=page, path='/review', quiet_single_page=True,
+        )
+        if summaries is not None:
+            selected = {row['snapshot_id']: summaries[row['snapshot_id']] for row in visible}
+            enrich(account['account_id'], selected)
+            items = review_workboard_items(console, account=account, summaries=selected)
+        by_id = {item['snapshot_id']: item for item in items}
+        page_items = [by_id[row['snapshot_id']] for row in visible if row['snapshot_id'] in by_id]
+        return _personal_workboard_landing(console, account, page_items, rows=envelopes, controls=controls,
+                                           q=q, page=page, theme=theme)
     if summaries is not None:
         enrich(account['account_id'], summaries)
         items = review_workboard_items(console, account=account, summaries=summaries)
-    if not snapshot_id:
-        return _personal_workboard_landing(console, account, items, q=q, page=page, theme=theme)
     if not items:
         raise ConsoleError('reviewer_not_named_on_snapshot')
 
@@ -728,18 +741,19 @@ def _other_review_row(item: dict[str, Any], state: str, return_params: dict[str,
 
 
 def _personal_workboard_landing(console: OperationsConsole, account: dict[str, Any],
-                                items: list[dict[str, Any]], *, q: str, page: int, theme: str) -> str:
+                                items: list[dict[str, Any]], *, rows: list[dict[str, Any]], controls: str,
+                                q: str, page: int, theme: str) -> str:
+    """Split one bounded page of assigned documents into actionable and other work."""
     from src.review.review_participation_ui_v1 import filters
 
-    items.sort(key=lambda item: (item['envelope'].get('acquired_at') or '', item['snapshot_id']))
     actionable = []
-    other_items = {}
+    other = []
     for item in items:
         view = _personal_review_view(item)
         if view['href']:
             actionable.append((item, view))
         else:
-            other_items[item['snapshot_id']] = (item, view['state'])
+            other.append((item, view['state']))
 
     return_params = _workboard_return_params(q=q, page=page, theme=theme)
     started = _started_reviews(console, account, [item['snapshot_id'] for item, _ in actionable])
@@ -755,40 +769,33 @@ def _personal_workboard_landing(console: OperationsConsole, account: dict[str, A
         f'<h2 id="review-now-heading">Nu voor jou · {count} {count_label}</h2>'
         f'<p class="review-workboard-time">Peiltijd <time datetime="{local_time.isoformat()}">'
         f'{local_time:%d-%m-%Y %H:%M} (Amsterdam)</time></p>'
-        + (open_rows or '<p>Geen uitvoerbare beoordelingen gevonden.</p>') + '</section>'
+        + (open_rows or '<p>Geen uitvoerbare beoordelingen op deze pagina.</p>') + '</section>'
     )
 
-    other_envelopes = [item['envelope'] for item, _ in other_items.values()]
-    filtered = [row for row in other_envelopes if not theme or row.get('family') == theme]
-    visible, controls = console_ui._document_list_page(
-        filtered, q=q, page=page, path='/review', quiet_single_page=True,
-    )
     pagination = controls[controls.index('<nav '):].replace(
         '/review?', '/review?' + _esc(urlencode({'work': 'mine', 'theme': theme})) + '&amp;',
     )
-    other_rows = ''.join(
-        _other_review_row(*other_items[row['snapshot_id']], return_params) for row in visible
-    )
-    if not other_rows:
+    other_rows = ''.join(_other_review_row(item, state, return_params) for item, state in other)
+    if not items:
         if q.strip() or theme:
             empty = 'Geen documenten gevonden.'
-        elif items:
-            empty = 'Geen overige documenten.'
         else:
             empty = 'Geen aan jou toegewezen reviewdocumenten.'
         other_rows = f'<p class="review-empty" data-personal-empty>{empty}</p>'
-    filter_form = filters(console, work=None, theme=theme, q=q, rows=other_envelopes,
-                          form_id='review-filters')
+    elif not other_rows:
+        other_rows = '<p class="review-empty" data-personal-empty>Geen overige documenten op deze pagina.</p>'
+    filter_form = filters(console, work=None, theme=theme, q=q, rows=rows, form_id='review-filters')
     overview_href = '/review?' + urlencode({'work': 'all', 'theme': theme, 'q': q})
+    controls_zone = '<div class="review-workboard-controls">' + filter_form + pagination + '</div>'
     other_zone = ('<section class="review-workboard-other" aria-labelledby="review-other-heading">'
                   '<h2 id="review-other-heading">Overige documenten</h2>'
-                  + filter_form + pagination + other_rows
+                  + other_rows
                   + f'<p class="review-workboard-overview"><a href="{_esc(overview_href)}">Alle reviewtrajecten</a></p>'
                   + '</section>')
     return _page(
         _nav(account, 'review') + '<section class="room review-room"><h1>Review</h1>'
         + console_ui._task_links('review')
-        + '<div class="review-workboard">' + now_zone + other_zone + '</div></section>',
+        + '<div class="review-workboard">' + controls_zone + now_zone + other_zone + '</div></section>',
         title='Review — Metis', stylesheets=('review-workboard.css',),
     )
 

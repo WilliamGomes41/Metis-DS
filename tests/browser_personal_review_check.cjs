@@ -21,9 +21,12 @@ const {writeFile} = require('node:fs/promises');
     await page.screenshot({path:`${process.env.METIS_BROWSER_OUTPUT}/${stage}-${width}.png`, fullPage:true});
   }
   async function checkWorkboardLayout(width) {
-    const now = page.getByRole('region', {name: 'Nu voor jou · 3 documenten'});
+    // One bounded page covers all assigned documents; the fixture's work is on page 2.
+    const now = page.getByRole('region', {name: /^Nu voor jou · /});
     const others = page.getByRole('region', {name: 'Overige documenten'});
-    const filter = others.getByRole('form', {name: 'Reviewfilters'});
+    const controls = page.locator('.review-workboard-controls');
+    const filter = controls.getByRole('form', {name: 'Reviewfilters'});
+    const pages = controls.getByRole('navigation');
     const actions = now.locator('[data-personal-review-action]');
     const actionIds = () => actions.evaluateAll(links => links.map(
       link => link.closest('[data-workboard-document]').dataset.workboardDocument));
@@ -31,51 +34,58 @@ const {writeFile} = require('node:fs/promises');
     assert.equal(expected.length, 3);
     assert.ok(expected.includes(m.documents.Gemengd.snapshot_id));
     assert.ok(expected.includes(m.documents.Gemengd2.snapshot_id));
+    assert.match(await now.locator('h2').innerText(), /Nu voor jou · 3 documenten/);
     assert.equal(await now.locator('a').count(), expected.length);
     assert.equal(await now.getByRole('navigation').count(), 0);
     assert.equal(await now.locator('time').count(), 1);
     assert.match(await now.locator('time').innerText(), /Amsterdam/);
-    assert.ok((await now.boundingBox()).y < (await filter.boundingBox()).y);
+    assert.ok((await filter.boundingBox()).y < (await now.boundingBox()).y);
+    assert.ok((await now.boundingBox()).y < (await others.boundingBox()).y);
     assert.equal(await page.locator('.review-workboard .doc-card').count(), 0);
     assert.equal(await actions.first().evaluate(link => getComputedStyle(link).transitionDuration), '0s');
     assert.equal(await now.evaluate(node => node.getAnimations({subtree:true}).length), 0);
-    assert.equal(await others.locator('[data-workboard-document]').count(), 25);
-    assert.ok((await actions.first().boundingBox()).y < await page.evaluate(() => innerHeight));
+    assert.match(await pages.innerText(), /pagina 2 van 2/);
+    assert.equal(await others.locator('[data-personal-state="waiting"]').count(), 1);
+    assert.ok(await others.getByRole('link', {name:'Alle passages — Wachten', exact:true}).isVisible());
     if (width === 1440) {
       assert.equal(new Set(await filter.locator('select, input, button').evaluateAll(
         fields => fields.map(field => Math.round(field.getBoundingClientRect().bottom)))).size, 1,
       'desktop filter controls share a row');
     }
 
-    await others.getByRole('link', {name:'Volgende', exact:true}).click();
-    assert.deepEqual(await actionIds(), expected);
-    assert.match(await others.getByRole('navigation').innerText(), /pagina 2 van 2/);
-    assert.equal(await others.locator('[data-personal-state="waiting"]').count(), 1);
-    assert.ok(await others.getByRole('link', {name:'Alle passages — Wachten', exact:true}).isVisible());
+    await pages.getByRole('link', {name:'Vorige', exact:true}).click();
+    assert.deepEqual(await actionIds(), []);
+    assert.match(await now.locator('h2').innerText(), /Nu voor jou · 0 documenten/);
+    assert.match(await pages.innerText(), /pagina 1 van 2/);
+    assert.equal(await others.locator('[data-workboard-document]').count(), 25);
 
     await filter.locator('[name=theme]').selectOption('personal');
     const query = filter.locator('[name=q]');
     await query.fill('Bronwerk 26');
     await filter.getByRole('button', {name:'Filteren', exact:true}).click();
-    assert.deepEqual(await actionIds(), expected);
+    assert.deepEqual(await actionIds(), []);
     assert.equal(await others.locator('[data-workboard-document]').count(), 1);
     assert.ok(await others.getByRole('link', {name:'Alle passages — Bronwerk 26', exact:true}).isVisible());
     assert.equal(await query.inputValue(), 'Bronwerk 26');
     assert.equal(await filter.locator('[name=theme]').inputValue(), 'personal');
     if (width === 390) await proof('personal-filtered',width);
 
+    await query.fill('Gemengd');
+    await filter.getByRole('button', {name:'Filteren', exact:true}).click();
+    assert.equal((await actionIds()).length, 2, 'search narrows the actionable work too');
+
     await query.fill('geen-passend-reviewdocument');
     await filter.getByRole('button', {name:'Filteren', exact:true}).click();
     assert.equal(await others.locator('[data-personal-empty]').innerText(), 'Geen documenten gevonden.');
-    assert.deepEqual(await actionIds(), expected);
-    await page.goto(base + '/review');
+    assert.deepEqual(await actionIds(), []);
+    await page.goto(base + '/review?page=2');
   }
   for (const [index,width] of [1440,390].entries()) {
     await page.setViewportSize({width,height:width === 390 ? 844 : 1000});
     await login(m.username);
     const d = m.documents[index ? 'Gemengd2' : 'Gemengd'];
     const before = await state();
-    await page.goto(base + '/review');
+    await page.goto(base + '/review?page=2');
     const card = page.locator(`[data-workboard-document="${d.snapshot_id}"]`);
     const action = card.locator('[data-personal-review-action]');
     assert.equal(await card.locator('[data-personal-open]').innerText(), '2');
@@ -92,6 +102,7 @@ const {writeFile} = require('node:fs/promises');
     await back.focus();
     await Promise.all([page.waitForURL(url => !url.search), page.keyboard.press('Enter')]);
     assert.ok(await page.locator('[data-workboard-document]').count() > 1);
+    await page.goto(base + '/review?page=2');
     await action.focus();
     await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.keyboard.press('Enter')]);
     assert.equal(new URL(page.url()).searchParams.get('task'), 'contextual');
@@ -246,7 +257,7 @@ const {writeFile} = require('node:fs/promises');
     await proof('personal-after-review',width);
     await page.goto(base + '/logout');
     await login(m.other);
-    await page.goto(base + '/review');
+    await page.goto(base + '/review?page=2');
     assert.equal(await card.locator('[data-personal-open]').innerText(),'1');
     assert.equal(await card.locator('[data-personal-second]').innerText(),'1');
     assert.equal(await action.innerText(),'Beginnen','Another reviewer’s activity must not start my work');

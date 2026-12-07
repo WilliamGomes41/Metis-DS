@@ -1,3 +1,7 @@
+.review-workboard-controls {
+  margin-block-end: var(--space-4);
+}
+
 .review-workboard-now {
   background: var(--water-light);
   border-radius: var(--edge);
@@ -63,15 +67,19 @@
 }
 
 .review-workboard-other a,
-.review-workboard-other .btn-secondary {
+.review-workboard-other .btn-secondary,
+.review-workboard-controls a,
+.review-workboard-controls .btn-secondary {
   color: var(--brand-ink);
 }
 
-.review-workboard-other .btn-secondary {
+.review-workboard-other .btn-secondary,
+.review-workboard-controls .btn-secondary {
   border-color: var(--line);
 }
 
-.review-workboard-other .btn-secondary:not(:disabled):hover {
+.review-workboard-other .btn-secondary:not(:disabled):hover,
+.review-workboard-controls .btn-secondary:not(:disabled):hover {
   box-shadow: 0 0 0 2px var(--line);
 }
 
