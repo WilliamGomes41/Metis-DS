@@ -2574,12 +2574,17 @@ def _review_inventory(
                            _review_queue_page(selected, snapshot_id, task, page,
                                               label='kennisobjecten' if personal_knowledge else 'passages',
                                               worklist=source_list if task == 'disposition' else ''))
+    handled_ids = {str(obj.get('object_id') or '') for obj, _category, _disposition in handled_sources}
     for obj, category, disposition in [*visible, *handled_sources]:
         object_id = str(obj.get('object_id') or '')
         if is_source_record(obj) and (evidence_of(obj).get("version") == "source-accountability-v2" or role_of(obj) or projection[object_id]["human_action"] == "technical_repair"):
             usage = source_usage[object_id]
             kind = usage["kind"]
             label = _SOURCE_KIND_LABELS[kind]
+            # The collapsed history shows only rows whose source handling is done;
+            # linked context still waiting on knowledge review is neither open nor handled here.
+            if object_id in handled_ids and not (usage["accounted"] or kind in {"reviewed", "document_information"}):
+                continue
             # Group by the raw path, so "A / B" and ["A", "B"] stay separate forms.
             path = tuple(str(p) for p in ((obj.get("structure") or {}).get("section_path") or
                                          (obj.get("metadata") or {}).get("section_path") or []))

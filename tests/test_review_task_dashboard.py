@@ -242,7 +242,8 @@ def test_workboard_source_filter_pins_actual_members_and_rechecks_delivery_right
     def ids(path):
         page = client.get(path)
         assert page.status_code == 200
-        return set(re.findall(r'data-(?:passage-id|source-record)="([^"]+)"', page.text))
+        handled = set(re.findall(r'data-source-record="([^"]+)" data-source-state="handled"', page.text))
+        return set(re.findall(r'data-(?:passage-id|source-record)="([^"]+)"', page.text)) - handled
     before = pinned_url()
     expected = set(review_work_item(state, account=reviewer, envelope=state._envelope(sid))['closure_gap_ids'])
     assert expected and ids(before) == expected
