@@ -46,7 +46,7 @@ const {writeFile} = require('node:fs/promises');
     assert.equal(await now.evaluate(node => node.getAnimations({subtree:true}).length), 0);
     assert.match(await pages.innerText(), /pagina 2 van 2/);
     assert.equal(await others.locator('[data-personal-state="waiting"]').count(), 1);
-    assert.ok(await others.getByRole('link', {name:'Alle passages — Wachten', exact:true}).isVisible());
+    assert.ok(await others.getByRole('link', {name:'Bewijs in Documenten — Wachten', exact:true}).isVisible());
     if (width === 1440) {
       assert.equal(new Set(await filter.locator('select, input, button').evaluateAll(
         fields => fields.map(field => Math.round(field.getBoundingClientRect().bottom)))).size, 1,
@@ -65,7 +65,24 @@ const {writeFile} = require('node:fs/promises');
     await filter.getByRole('button', {name:'Filteren', exact:true}).click();
     assert.deepEqual(await actionIds(), []);
     assert.equal(await others.locator('[data-workboard-document]').count(), 1);
-    assert.ok(await others.getByRole('link', {name:'Alle passages — Bronwerk 26', exact:true}).isVisible());
+    const evidence = others.getByRole('link', {name:'Bewijs in Documenten — Bronwerk 26', exact:true});
+    const evidenceUrl = new URL(await evidence.getAttribute('href'), base);
+    assert.equal(evidenceUrl.pathname, '/tree');
+    assert.equal(evidenceUrl.hash, '#bewijs');
+    if (width === 390) {
+      const inventory = new URL('/review', base);
+      inventory.searchParams.set('document', evidenceUrl.searchParams.get('document'));
+      inventory.searchParams.set('task', 'inventory');
+      const filtered = page.url();
+      assert.equal((await page.goto(inventory.href)).status(), 200);
+      assert.ok(await page.getByText('Er zijn geen kennisobjecten die jij nu kunt beoordelen.', {exact:true}).isVisible());
+      assert.equal(await page.locator('[data-source-accountability]').count(), 0);
+      assert.equal(await page.getByText(/Onbeslist/).count(), 0);
+      assert.equal((await page.goto(evidenceUrl.href)).status(), 200);
+      await page.locator('#bewijs').getByRole('link', {name:'Bekijk bronafhandeling'}).click();
+      assert.equal(new URL(page.url()).searchParams.get('task'), 'disposition');
+      await page.goto(filtered);
+    }
     assert.equal(await query.inputValue(), 'Bronwerk 26');
     assert.equal(await filter.locator('[name=theme]').inputValue(), 'personal');
     if (width === 390) await proof('personal-filtered',width);

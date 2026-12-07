@@ -2466,6 +2466,7 @@ def _review_inventory(
     containers = partition(objects, projection=projection)
     source_usage = {row["record"]["object_id"]: row["usage"] for row in containers["source"]}
     from src.vorming.source_accountability_v1 import is_source_record, evidence_of
+    personal_knowledge = task == "inventory" and not source_only
     selected = []
     disposition_ids = []
     bindings_by_object = {}
@@ -2494,6 +2495,11 @@ def _review_inventory(
             disposition_ids.append(object_id)
             if task == "disposition":
                 category = "disposition"
+        if personal_knowledge and (
+            route_task not in {"batch", "contextual", "second_review"}
+            or category != route_task or is_source_record(obj) or not is_knowledge_object(obj, review_path)
+        ):
+            continue
         if task != "inventory" and category != task:
             continue
         if category == "handled" and disposition["outcome"] == "approved":
@@ -2506,16 +2512,17 @@ def _review_inventory(
     # render only visible rows after exact source/actor classification.
     source_list = ''
     source_count = ''
-    if task in {'inventory', 'disposition'} and not source_only:
+    if task == 'disposition' and not source_only:
         from src.integrity_kernel import stable_hash
         source_list = stable_hash([snapshot_id, reviewer_id, snapshot_revision, disposition_ids])
         source_count = f' ({len(disposition_ids)})'
-        if task == 'disposition' and expected_source_list and expected_source_list != source_list:
+        if expected_source_list and expected_source_list != source_list:
             href = _esc(urlencode({'document':snapshot_id,'worklist':source_list,'task':'disposition'}))
             return ('<section><h2>Bronpassages afhandelen</h2><p>De werklijst is sinds de getoonde telling gewijzigd.</p>'
                     f'<a href="/review?{href}">Open de actuele werklijst{source_count}</a></section>')
     visible, navigation = ((selected, '') if source_only else
                            _review_queue_page(selected, snapshot_id, task, page,
+                                              label='kennisobjecten' if personal_knowledge else 'passages',
                                               worklist=source_list if task == 'disposition' else ''))
     for obj, category, disposition in visible:
         object_id = str(obj.get('object_id') or '')
@@ -2619,11 +2626,14 @@ def _review_inventory(
             target_task = "inventory"
         workplace = ("/review/bronpassage" if category == "handled" and not is_knowledge_object(obj, review_path) else
                      "/review")
+        row_status = f"{labels[category]} · {outcome}"
+        if personal_knowledge:
+            row_status = "Tweede beoordeling" if category == "second_review" else "Eerste beoordeling"
         items.append(
             f'<li data-passage-id="{_esc(object_id)}" data-passage-category="{_esc(category)}">'
             f'<a class="review-row-title" href="{workplace}?document={_esc(snapshot_id)}&amp;object={_esc(object_id)}&amp;task={_esc(target_task)}">{_esc(review_card_sentence(obj))}</a>'
             f'{hint_html}'
-            f'<p>{_esc(labels[category])} · {_esc(outcome)}</p>'
+            f'<p>{_esc(row_status)}</p>'
             f'<p class="review-next-action">{_esc(next_action)}</p>'
             f'<a href="/review/bronpassage?document={_esc(snapshot_id)}&amp;object={_esc(object_id)}&amp;task={_esc(target_task)}">Bekijk bronpassage</a>'
             f'<p class="muted">{_esc(origin)}</p></li>'
@@ -2687,7 +2697,8 @@ def _review_inventory(
                     + '<label>Reden om dit groepsbesluit te heropenen<input name="reason" required maxlength="4000"></label>'
                     + '<button type="submit">Groepsbesluit terugdraaien</button></form>')
             handled = all('data-source-state="handled"' in html for _kind, _obj, html in group)
-            source_html += (f'<details data-source-group data-source-state="{"handled" if handled else "open"}">'
+            expanded = ' open' if task == 'disposition' and not handled else ''
+            source_html += (f'<details data-source-group data-source-state="{"handled" if handled else "open"}"{expanded}>'
                             f'<summary>{_esc(label)} · {_esc(section)} ({len(group)} bronregels)'
                             + ('<span class="source-handled-mark"> · afgehandeld</span>' if handled else '')
                             + '</summary>' + body + '</details>')
@@ -2715,23 +2726,20 @@ def _review_inventory(
         source_html += '</section>'
     if source_only:
         return source_html or '<p class="review-task-empty">Er zijn geen bronregels om af te handelen.</p>'
-    title = ("Kennisvoorstellen en bronverantwoording" if source_groups else "Passages en bronafhandeling") if task == "inventory" else labels[task]
-    source_filter = _esc(urlencode({'document': snapshot_id, **({'worklist':source_list} if source_list else {}),
-                                    'task':'disposition'}))
+    if personal_knowledge:
+        title = "Jouw open kennisobjecten"
+        empty = "Er zijn geen kennisobjecten die jij nu kunt beoordelen."
+    else:
+        title = labels[task]
+        empty = "Er staat geen werk open in deze lijst."
+    worklist = f' data-source-worklist="{_esc(source_list)}"' if source_list else ''
     return (
-        '<section class="review-passage-inventory">'
-        + _review_task_header(snapshot_id, title, "Beoordelingswerk en bronafhandeling zijn afzonderlijke controles; de aantallen mogen overlappen")
-        + f'<p>{"Op deze pagina: " if navigation else ""}{len(items)} overige passages; {len(metadata_items) + len(source_items) + sum(len(g) for g in source_groups.values())} bronregels.</p>'
-        + f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Bekijk passages en bronafhandeling</a></p>'
-        + (f'<nav class="review-filter" data-review-filter aria-label="Filter bronafhandeling">'
-           f'<a{" aria-current=\"page\"" if task == "disposition" else ""} '
-           f'href="/review?{source_filter}">Onbeslist{source_count}</a> · '
-           f'<a{" aria-current=\"page\"" if task == "inventory" else ""} '
-           f'href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Alles</a></nav>'
-           if task in {"inventory", "disposition"} else '')
+        f'<section class="review-passage-inventory"{worklist}>'
+        + _review_task_header(snapshot_id, title, "")
         + navigation
-        + '<ol data-knowledge-proposals class="object-index review-passage-inventory">' + "".join(items) + '</ol>' + source_html
-        + ('<p class="review-task-empty">Deze lijst is leeg. Controleer het volledige passage-overzicht voor ander werk.</p>' if not items and not source_html else '')
+        + ('<ol data-knowledge-proposals class="object-index review-passage-inventory">' + "".join(items) + '</ol>' if items else '')
+        + source_html
+        + (f'<p class="review-task-empty">{empty}</p>' if not items and not source_html else '')
         + '</section>'
     )
 
@@ -2834,7 +2842,7 @@ def _render_review_index(
         content = ''.join(panels) or '<p class="review-task-empty">Geen inhoudelijke beoordeling voor jou beschikbaar. Je eigen werk is klaar of wacht op een andere reviewer.</p>'
         return (_review_task_header(snapshot_id, "Kennisvoorstellen beoordelen", "") +
             '<section data-content-review-workplace>' + content +
-            f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Bekijk passages en bronafhandeling</a></p></section>')
+            f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Bekijk jouw open kennisobjecten</a></p></section>')
     if task == "structure" and review_path == "boom":
         paths = _review_route_objects(snapshot_objects, review_path=review_path, bindings=bindings,
             reviewer_id=reviewer_id, canonical_task="structure", fragments=fragments)

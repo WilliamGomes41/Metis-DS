@@ -449,7 +449,7 @@ def test_hiding_fragments_without_extract_is_forbidden(tmp_path: Path, *, produc
     html = _client(console, production_app=production_app).get(
         f"/review?document={receipt['snapshot_id']}&task=inventory"
     ).text
-    assert "Passages en bronafhandeling" in html
+    assert "Jouw open kennisobjecten" in html
     assert "unclassified" not in html.casefold()
     card = _client(console, production_app=production_app).get(
         f"/review?document={receipt['snapshot_id']}&object={planted['object_id']}"

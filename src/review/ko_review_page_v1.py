@@ -399,7 +399,7 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
             + '<details class="ko-evidence"><summary>Bekijk gekoppelde onderbouwing, broncontext en bronbewijs</summary>'
             + context_html + _additional_relations(descriptor) + _source_bound_fields_html(obj)
             + '</details></section></div><div class="ko-result-actions">'
-            + '<a href="' + escape(inventory, quote=True) + '">Alle passages en beoordelingen bekijken</a>'
+            + '<a href="' + escape(inventory, quote=True) + '">Bekijk jouw open kennisobjecten</a>'
             + (correction_link if not published else '')
             + ('<a href="' + escape(review, quote=True) + '">Dit kennisobject beoordelen</a>'
                if not published and route and route.get('actionable') else '') + '</div></div>')

@@ -90,15 +90,17 @@ def test_bulk_exclusion_only_for_v1_metadata_and_category_tiles(tmp_path, *, pro
     owner = render_source_accountability(console, account, sid)
     form = owner[owner.index('action="/review/source-exclusions"'):owner.index('</form>', owner.index('action="/review/source-exclusions"'))]
     assert f'value="{legacy}"' in form and unresolved not in form
-    for task in ("inventory", "disposition"):
-        html = _room(console, account, sid, task=task)
-        assert 'action="/review/source-exclusions"' not in html
-        assert 'name="source_object_ids"' not in html
-        assert 'Bronregels gemotiveerd uitsluiten in Vorming' not in html
-        assert 'data-review-filter' in html and f'task=disposition">Onbeslist' in html
-        tiles = re.findall(r'data-source-category="(\w+)"[^>]*><b>(\d+)</b>', html)
-        assert dict(tiles) == {"unresolved": "2", "invalid_evidence": "0", "linked_context": "0",
-                               "document_information": "0", "reviewed": "0"}
+    inventory = _room(console, account, sid, task="inventory")
+    assert "Jouw open kennisobjecten" in inventory
+    assert "Onbeslist" not in inventory and 'data-source-accountability' not in inventory
+    html = _room(console, account, sid, task="disposition")
+    assert 'action="/review/source-exclusions"' not in html
+    assert 'name="source_object_ids"' not in html
+    assert 'Bronregels gemotiveerd uitsluiten in Vorming' not in html
+    assert 'data-source-group data-source-state="open" open' in html
+    tiles = re.findall(r'data-source-category="(\w+)"[^>]*><b>(\d+)</b>', html)
+    assert dict(tiles) == {"unresolved": "2", "invalid_evidence": "0", "linked_context": "0",
+                           "document_information": "0", "reviewed": "0"}
 
 
 def _assert_tree_overview(html):

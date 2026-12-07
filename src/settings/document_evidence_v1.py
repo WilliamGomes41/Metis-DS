@@ -95,9 +95,12 @@ def document_evidence_panel(app, state, account, envelope, *, attempt=None, orig
     reviewer = "reviewer" in account["roles"] and account["account_id"] in envelope.get("named_reviewers", [])
     checks = ""
     findings = ""
+    source_work = ""
     if reviewer:
         from src.vorming.processing_diagnostics_v1 import processing_diagnostic_rows
 
+        source_path = '/source-selection' if envelope['class'] == 'beslisboom' else '/review'
+        source_work = f'<p><a href="{source_path}?{query}&amp;task=disposition">Bekijk bronafhandeling</a></p>'
         rows = processing_diagnostic_rows(
             obj for obj in state._read_current_objects(document) if obj.get("object_id")
         )
@@ -126,4 +129,4 @@ def document_evidence_panel(app, state, account, envelope, *, attempt=None, orig
     if envelope["class"] == "beslisboom" and reasons:
         recovery = f'<p><a href="/source-selection?{query}#processing-recovery">Open verwerking in Vorming</a></p>'
     return ('<section id="bewijs" class="document-evidence"><h3>Bewijs en downloads</h3>'
-            f'<ul>{links}</ul>{attempt_html}{details}{recovery}{findings}{pages}</section>{checks}')
+            f'<ul>{links}</ul>{attempt_html}{details}{recovery}{source_work}{findings}{pages}</section>{checks}')
