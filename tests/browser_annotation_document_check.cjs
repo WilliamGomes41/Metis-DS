@@ -1,5 +1,6 @@
 const {chromium} = require(process.env.METIS_PLAYWRIGHT_MODULE || 'playwright');
 const assert = require('node:assert/strict');
+const {selectText} = require('./browser_annotation_tasks.cjs');
 
 (async () => {
   const base = process.env.METIS_BROWSER_BASE;
@@ -28,8 +29,25 @@ const assert = require('node:assert/strict');
     assert.ok(await done.evaluate(button => Boolean(button.closest('aside').querySelector('#annotation-saved + #annotation-document-check-host'))));
     assert.equal(await page.getByRole('link', {name: 'Bronselectie beëindigen en document controleren'}).count(), 0);
     assert.equal(await final.count(), 0);
+    const previousSourceWidth = (await page.locator('.annotation-document').boundingBox()).width;
     await done.click();
     await panelHeading.waitFor();
+    await page.locator('#annotation-document-check-sidebar:not([hidden])').waitFor();
+    for (const width of [1440, 1081, 1080]) {
+      await page.setViewportSize({width, height: 1000});
+      const geometry = await page.locator('.annotation-workplace').evaluate(node => ({
+        columns: getComputedStyle(node).gridTemplateColumns.split(' ').length,
+        source: node.querySelector('.annotation-document').getBoundingClientRect().width,
+      }));
+      assert.equal(geometry.columns, width >= 1081 ? 2 : 1);
+      assert.ok(geometry.source > 450);
+      if (width === 1440) assert.ok(geometry.source > previousSourceWidth);
+    }
+    await page.setViewportSize({width: 1440, height: 1000});
+    assert.equal(await page.locator('#annotation-controls').isVisible(), false);
+    assert.ok(await page.locator('#annotation-document-check-heading [data-resume-annotations]:not(.btn-secondary)').isVisible());
+    assert.equal(await page.locator('.annotation-check-saved').evaluate(node => node.open), false);
+    assert.equal(await page.locator('.annotation-workplace').evaluate(node => node.getAnimations({subtree:true}).length), 0);
     await page.waitForFunction(() => document.activeElement.id === 'annotation-document-check-title');
     assert.equal(new URL(page.url()).pathname, '/annotations');
     // A second tab saves while Documentcontrole is opening on the original card.
@@ -68,9 +86,12 @@ const assert = require('node:assert/strict');
     await finding.waitFor();
     const findingId=await finding.getAttribute('id');
     await finding.click();
+    await other.locator('.annotation-document #annotation-controls[data-card-open]').waitFor();
+    assert.equal(new URL(other.url()).searchParams.get('overview'), 'true');
     await other.getByRole('link',{name:'Sluit kaart',exact:true}).click();
     await other.waitForURL(url=>url.searchParams.get('overview')==='true' && !url.searchParams.has('annotation'));
     await other.waitForFunction(id=>document.activeElement?.id===id,findingId);
+    assert.equal(await other.locator('#annotation-controls').isVisible(), false);
     assert.equal(await saveFromOtherTab('ready'), 200);
     await other.close();
     await page.unroute(sourceWork);
@@ -120,10 +141,16 @@ const assert = require('node:assert/strict');
     assert.deepEqual(navWrites,[], 'a round is resumed, without starting a new round or build');
     assert.equal(await done.count(), 0);
     assert.equal(await page.locator('#annotation-editor-inputs').isEnabled(), true);
+    await toc.getByRole('link', {name: 'Algemeen', exact: true}).click();
+    assert.equal(await toc.getByRole('button', {name: /Markeer als nagekeken/}).count(), 1);
+    assert.ok(await toc.locator('li[data-check-section-current] .annotation-section-finding').isVisible());
     await toc.getByRole('button', {name: 'Markeer als nagekeken: Algemeen', exact: true}).click();
     await toc.locator('[data-section-status="checked"]').first().waitFor();
+    assert.equal(await toc.getByRole('button', {name: /Markeer als nagekeken/}).count(), 0);
+    await toc.getByRole('link', {name: 'Diagnostiek', exact: true}).click();
     await toc.getByRole('button', {name: 'Markeer als nagekeken: Diagnostiek', exact: true}).click();
     await final.waitFor();
+    assert.ok(await final.evaluate(button => button.closest('#annotation-document-check-sidebar')));
 
     await page.setViewportSize({width: 390, height: 844});
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -146,6 +173,14 @@ const assert = require('node:assert/strict');
       const box = heading.getBoundingClientRect();
       return heading.id === 'annotation-document-check-title' && box.top >= 0 && box.bottom <= innerHeight;
     });
+    const passage = page.locator('.annotation-paragraph [data-source-block]').first();
+    await selectText(page, passage, (await passage.textContent()).slice(0, 20));
+    await page.locator('.annotation-document #annotation-controls[data-card-open]').waitFor();
+    await page.getByRole('link', {name:'Sluit kaart', exact:true}).click();
+    await page.locator('#annotation-controls').waitFor({state:'hidden'});
+    await page.locator('#annotation-editor-inputs:enabled').waitFor({state:'attached'});
+    assert.equal(await page.locator('#annotation-controls').isVisible(), false);
+    assert.equal(new URL(page.url()).searchParams.get('overview'), 'true');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

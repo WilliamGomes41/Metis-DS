@@ -190,7 +190,13 @@ def test_ready_annotation_across_042_uses_original_review_and_build_boundaries(
     console, actor, sid, request = upgraded_ready_document(production_console, tmp_path, monkeypatch, essential)
     with TestClient(production_app(console), base_url='https://testserver') as client:
         assert client.post('/login', data={'username':'builder','password':'human-build-secret'}, follow_redirects=False).status_code == 303
-        page = client.get('/annotations', params={'document':sid, 'overview':'true'})
+        overview = client.get('/annotations', params={'document':sid, 'overview':'true'})
+        assert overview.status_code == 200
+        # Documentcontrole lists an earlier version as a link; its details open in the card beside the source.
+        assert 'Eerdere annotatieversie' in overview.text
+        assert 'Als essentieel aangemerkt' not in overview.text
+        page = client.get('/annotations', params={'document':sid, 'overview':'true',
+                                                  'annotation':request['annotation_id']})
         assert page.status_code == 200
         assert ('Als essentieel aangemerkt: Alleen bij klachten.' in page.text) == (essential is True)
         if essential == 'withdrawal':

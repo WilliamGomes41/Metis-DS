@@ -51,6 +51,9 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   const fieldContract = state.field_contract;
   const documentCheckHost = el('document-check-host');
+  const controls = el('controls');
+  const historicalOnly = controls.hasAttribute('data-annotation-history-only');
+  const inDocumentCheck = () => workplace.dataset.annotationMode === 'controle';
   function focusDocumentCheck() {
     const heading=el('document-check-title');
     if(!heading) return;
@@ -184,12 +187,15 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   function cardReturn() {
     if(entry?.annotation_id===requested && state.card_return) return new URL(state.card_return,location.origin);
-    return readerUrl();
+    const url=readerUrl();
+    if(inDocumentCheck()) url.searchParams.set('overview','true');
+    return url;
   }
   function cardUrl(id,back,focus) {
     const url=new URL('/annotations',location.origin);
     url.searchParams.set('document',state.snapshot_id);
     url.searchParams.set('annotation',id);
+    if(back.searchParams.get('overview')==='true') url.searchParams.set('overview','true');
     place(url,focus);
     url.searchParams.set('back',back.pathname+back.search+back.hash);
     url.hash='annotation-controls';
@@ -545,7 +551,7 @@ import {bindRange} from '/annotations/binding.mjs';
       el('ready').disabled=busy || !(provisional || complete);
     }
     const close=el('close-card');
-    close.hidden=!entry.revision || confirmingDiscard;
+    close.hidden=(!entry.revision && !(inDocumentCheck() && selected)) || confirmingDiscard;
     if(!close.hidden) close.href=cardReturn();
     // #1256: a built object keeps its card (the kernel refuses to withdraw it); an empty card has nothing to delete.
     const discardable=!object && !finalizing && (entry.revision>0 || hasCore() || !!selected);
@@ -558,6 +564,7 @@ import {bindRange} from '/annotations/binding.mjs';
     // #1258: requested proposals are answered (+, −, or in one go) before the card is finished.
     if(appProposals.length || appRequest) el('ready').disabled=true;
     renderRows();
+    if(inDocumentCheck()) placeDocumentCheckCard();
     renderMenu();
     renderSavedAnnotations();
   }
@@ -926,6 +933,7 @@ import {bindRange} from '/annotations/binding.mjs';
       Math.hypot(point.clientX-pressedMark.x,point.clientY-pressedMark.y)<4;
   }
   function rememberSelection(event) {
+    if(historicalOnly) return;
     // Sidebar clicks must never replace an explicitly chosen block with the
     // browser's older, still-visible selection.
     if (event.type==='mouseup' || event.type==='touchend') {
@@ -1023,6 +1031,50 @@ import {bindRange} from '/annotations/binding.mjs';
     });
   }
   const workplace = sourcePane.closest('.annotation-workplace');
+  const checkSidebar = el('document-check-sidebar');
+  const checkHeading = el('document-check-heading');
+  let chosenSection = parameters.get('block') || anchorId(location.hash);
+  let savedDisclosure;
+
+  function placeDocumentCheckCard() {
+    const anchor = selected || entry.ranges.find(range=>range.role==='core') || entry.pending_range;
+    const source = sourceElements.get(anchor?.block_id);
+    const target = source?.isConnected ? source.parentElement : sourceToolbar;
+    if(target.nextElementSibling!==controls) target.after(controls);
+    controls.toggleAttribute('data-card-open',Boolean(selected || entry.revision));
+    el('to-controls').hidden=!controls.hasAttribute('data-card-open');
+  }
+
+  function mountDocumentCheck() {
+    const contents=workplace.querySelector('.annotation-contents');
+    if(contents && contents.parentElement!==checkSidebar) checkSidebar.prepend(contents);
+    const panel=documentCheckHost.querySelector('.annotation-document-check');
+    if(!panel) {
+      checkSidebar.hidden=!contents;
+      return;
+    }
+    if(!savedDisclosure) {
+      const summary=document.createElement('summary');
+      summary.textContent='Opgeslagen annotaties';
+      savedDisclosure=document.createElement('details');
+      savedDisclosure.className='annotation-check-saved';
+      savedDisclosure.append(summary,el('saved'));
+    }
+    savedDisclosure.querySelector('[data-check-history]')?.remove();
+    const history=panel.querySelector('[data-check-history]');
+    if(history) savedDisclosure.append(history);
+    if(documentCheckHost.parentElement!==checkSidebar) checkSidebar.append(documentCheckHost,el('document-check-feedback'));
+    panel.querySelector('[data-document-annotation-findings]').after(savedDisclosure);
+    const resume=panel.querySelector('[data-resume-annotations]');
+    const heading=panel.querySelector('#annotation-document-check-title');
+    if(heading && resume) {
+      resume.href=readerUrl();
+      checkHeading.replaceChildren(heading,resume);
+      checkHeading.hidden=false;
+    }
+    checkSidebar.hidden=false;
+    el('to-controls').hidden=!controls.hasAttribute('data-card-open');
+  }
   const contentsMode = document.documentElement.dataset;
   const contentsPreference = 'metis-annotation-contents:annoteren';
   const contentsToggle = () => workplace.querySelector('.annotation-contents-toggle');
@@ -1040,7 +1092,17 @@ import {bindRange} from '/annotations/binding.mjs';
     if (!contents) return;
     const node = visibleSourceNode('[data-source-block]');
     let current = null;
-    if (node && contentsMode.annotationView === 'annoteren') {
+    if (inDocumentCheck()) {
+      const links=[...contents.querySelectorAll('#annotation-contents-list > li > a')];
+      current=links.find(link=>anchorId(link.hash)===chosenSection) || links[0] || null;
+      chosenSection=current ? anchorId(current.hash) : '';
+      for(const link of links) {
+        const active=link===current;
+        link.parentElement.toggleAttribute('data-check-section-current',active);
+        const finding=link.parentElement.querySelector('.annotation-section-finding');
+        if(finding) finding.hidden=!active;
+      }
+    } else if (node && contentsMode.annotationView === 'annoteren') {
       const firstVisible = Number(node.dataset.sourcePosition);
       const headings = contentsMode.annotationContents === 'collapsed'
         ? '[data-contents-top][data-contents-position]'
@@ -1165,6 +1227,7 @@ import {bindRange} from '/annotations/binding.mjs';
     const prepend=direction==='before' && next.end===displayed.start;
     const adjacent=append || prepend;
     if(!adjacent) {
+      if(inDocumentCheck() && sourceHost.contains(controls)) sourceToolbar.after(controls);
       sourceElements.clear();
       sourceHost.replaceChildren();
       state.marks=[];
@@ -1199,6 +1262,7 @@ import {bindRange} from '/annotations/binding.mjs';
       previous_start:append?displayed.previous_start:next.previous_start};
     state.marks=[...(state.marks || []),...(data.marks || []).filter(mark=>added.has(mark.block_id))];
     renderSourceHighlights();
+    if(inDocumentCheck()) placeDocumentCheckCard();
     if(original?.isConnected) sourcePane.scrollTop+=original.getBoundingClientRect().top-top;
     if(!adjacent) sourcePane.scrollTop=0;
     syncReadingPage();
@@ -1454,8 +1518,14 @@ import {bindRange} from '/annotations/binding.mjs';
     if(!coverageSaving && contentsRequest===coverageRequest && next.contents) replaceContents(next.contents);
     if(next.document_check_html!==undefined) {
       const headingFocused=document.activeElement === el('document-check-title');
+      const currentLink=documentCheckHost.contains(document.activeElement) ? document.activeElement.id : '';
+      const recoveryNotice=documentCheckHost.querySelector('[data-build-recovery]');
+      savedDisclosure?.remove();
       documentCheckHost.innerHTML=next.document_check_html;
+      if(recoveryNotice) documentCheckHost.querySelector('[data-document-check-build]')?.prepend(recoveryNotice);
+      if(inDocumentCheck()) mountDocumentCheck();
       if(headingFocused) el('document-check-title')?.focus({preventScroll:true});
+      else if(currentLink) document.getElementById(currentLink)?.focus({preventScroll:true});
     }
     if(next.workplace_route_html!==undefined) {
       document.querySelector('.annotation-workspace-intro .ko-route').outerHTML=next.workplace_route_html;
@@ -1470,6 +1540,8 @@ import {bindRange} from '/annotations/binding.mjs';
       contentsMode.annotationView = 'controle';
       delete contentsMode.annotationContents;
       workplace.dataset.annotationMode = 'controle';
+      mountDocumentCheck();
+      renderCard();
       syncContentsToggle();
       fitSourcePane();
       syncReadingPage();
@@ -1519,6 +1591,12 @@ import {bindRange} from '/annotations/binding.mjs';
         history.pushState({sourceBlock:destination.id},'',destination.url);
       }
       lastSource={block_id:destination.id};
+      if(destination.link.closest('.annotation-contents')) {
+        chosenSection=destination.id;
+        syncCurrentContents();
+        const resume=checkHeading.querySelector('[data-resume-annotations]');
+        if(resume) resume.href=readerUrl();
+      }
       followSource(destination.id);
       return;
     }
@@ -1541,7 +1619,9 @@ import {bindRange} from '/annotations/binding.mjs';
         prefix.selectNodeContents(block);prefix.setEndBefore(mark);
         const start=Array.from(prefix.toString()).length;
         const focus={block_id:block.dataset.sourceBlock,start,end:start+Array.from(mark.textContent).length};
-        leaveFor(cardUrl(mark.dataset.annotation,readerUrl(focus),focus));
+        const back=readerUrl(focus);
+        if(inDocumentCheck()) back.searchParams.set('overview','true');
+        leaveFor(cardUrl(mark.dataset.annotation,back,focus));
       }
     }
     const nav=event.target.closest?.('[data-open-card],[data-resume-annotations],#annotation-close-card');
@@ -1569,7 +1649,9 @@ import {bindRange} from '/annotations/binding.mjs';
       location.reload();return;
     }
     const target=anchorId(location.hash) || params.get('block') || event.state?.sourceBlock;
-    if(target?.startsWith('semblock-')) {lastSource={block_id:target};followSource(target);}
+    if(target?.startsWith('semblock-')) {
+      lastSource={block_id:target};chosenSection=target;syncCurrentContents();followSource(target);
+    }
   });
   window.addEventListener('pagehide',event=>{if(event.persisted) document.body.hidden=true;});
   window.addEventListener('pageshow',event=>{if(event.persisted) location.reload();});
@@ -1856,21 +1938,24 @@ import {bindRange} from '/annotations/binding.mjs';
   function load(id) {
     confirmingDiscard=false;discarding=false;clearApplicationProposals();
     const saved = state.entries.find(e => e.annotation_id === id);
-    if (saved?.historical_finding === 'annotation_historical_read_only') {
-      document.getElementById('historisch-'+id)?.focus();
-      return false;
+    // A history-only card shows the read-only version itself instead of sending focus back to the list.
+    if (!historicalOnly) {
+      if (saved?.historical_finding === 'annotation_historical_read_only') {
+        document.getElementById('historisch-'+id)?.focus();
+        return false;
+      }
     }
     entry = saved ? clone(saved) : {annotation_id:crypto.randomUUID(),revision:0,status:'draft',object_type:null,ranges:[],evidence_not_applicable:false};
     for(const a of entry.ranges) if(a.role!=='core') a.relationship_id=linkId(a);
     if(!entry.field_evidence) resetFields();
     check=null;deriving=false;queued=null;asked=false;lostSelection='';menuClosed=false;
     el('suggestion-note').textContent='';
-    selected = entry.pending_range ? clone(entry.pending_range) : null;
+    selected = entry.pending_range && !historicalOnly ? clone(entry.pending_range) : null;
     if (selected) el('to-source').href='#'+selected.block_id;
     dirty = committed = 0;setEntryUrl(saved?.annotation_id);
     el('conflict').hidden = true;
     render();
-    if(hasCore()) {
+    if(hasCore() && !historicalOnly) {
       const loadedId=entry.annotation_id;
       requestAnimationFrame(()=>requestAnimationFrame(()=>{
         if(entry.annotation_id===loadedId && dirty===committed && !checking) runCheck();
@@ -1881,6 +1966,7 @@ import {bindRange} from '/annotations/binding.mjs';
   window.addEventListener('beforeunload',event => { if (dirty !== committed || running) { event.preventDefault(); event.returnValue = ''; } });
   // #1067: a browser that remembered the retired step form forgets it.
   try {localStorage.removeItem('metis-annotation-form');} catch(_) { /* nothing remembered */ }
+  if(inDocumentCheck()) mountDocumentCheck();
   if (!load(requested)) load('');
   if(location.hash.startsWith('#historisch-')) document.getElementById(location.hash.slice(1))?.focus();
   el('editor-inputs').disabled=false;
@@ -1889,7 +1975,7 @@ import {bindRange} from '/annotations/binding.mjs';
   status(loadedStatus());
   async function restorePlace() {
     const target=anchorId(location.hash);
-    if(/^(saved-|finding-|signal-)/.test(target)) {
+    if(/^(saved-|finding-|signal-|history-)/.test(target)) {
       const focusLink=()=>{
         const link=document.getElementById(target);
         if(!link) return false;
@@ -1910,6 +1996,18 @@ import {bindRange} from '/annotations/binding.mjs';
       } else {
         focusDocumentCheck();
       }
+      return;
+    }
+    if(inDocumentCheck() && requested && controls.hasAttribute('data-card-open')) {
+      const anchor=entry.ranges.find(range=>range.role==='core') || entry.pending_range;
+      if(anchor) await revealSource(anchor.block_id);
+      placeDocumentCheckCard();
+      controls.focus({preventScroll:true});
+      controls.scrollIntoView({block:'nearest',behavior:'instant'});
+      return;
+    }
+    if(inDocumentCheck()) {
+      if(parameters.has('block')) await followSource(parameters.get('block'));
       return;
     }
     if(parameters.get('overview')==='true' || (parameters.get('view')!=='source' &&

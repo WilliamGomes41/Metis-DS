@@ -49,7 +49,9 @@ const assert = require('node:assert/strict');
   }
   await page.setViewportSize({width:1440,height:1000});
   // A person selects in a card that is ready; a selection made while the page still loads is no card behaviour.
-  await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  // In Documentcontrole that card stays closed until the selection opens it beside the source.
+  await page.locator('#annotation-editor-inputs:enabled').waitFor({state:'attached'});
+  assert.equal(await page.locator('#annotation-controls').isVisible(),false);
   const core = page.locator('[data-source-block]').first();
   const points = await core.evaluate(node => {
     const text = node.firstChild, range = document.createRange();
@@ -67,7 +69,7 @@ const assert = require('node:assert/strict');
   await page.locator('#annotation-simple-type').waitFor();
   await page.locator('#annotation-simple-type-select').selectOption('explanation');
   await page.locator('#annotation-ready:enabled').click();
-  await page.getByRole('heading',{name:'Selecteer de uitspraak in de bron'}).waitFor();
+  await page.locator('#annotation-controls:not([data-card-open])').waitFor({state:'attached'});
   await context.close();
   context = await browser.newContext({viewport:{width:1440,height:1000}});
   page = await context.newPage(); globalThis.metisProofPage=page; await login();

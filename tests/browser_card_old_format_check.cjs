@@ -39,6 +39,16 @@ const tasks=require('./browser_annotation_tasks.cjs');
     const old=await page.evaluate(async body=>(await fetch('/browser-test/old-format',{method:'POST',
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json(),{snapshot_id:sid,annotation_id:card.annotation_id});
     assert.equal(old.revision,card.revision+1);
+    await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
+    const archived=page.locator('.annotation-check-saved');
+    await archived.locator('summary').click();
+    const earlier=archived.getByRole('link',{name:'Eerdere annotatieversie',exact:true});
+    await earlier.click();
+    await page.locator('.annotation-document #annotation-controls .annotation-historical').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('overview'),'true');
+    await page.getByRole('link',{name:'Sluit kaart',exact:true}).click();
+    await earlier.waitFor();
+    assert.equal(await page.locator('#annotation-controls').isVisible(),false);
     await page.goto(base+'/annotations?'+new URLSearchParams({document:sid,annotation:card.annotation_id}));
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     await page.getByText('Deze annotatie heeft een oud opslagformaat.',{exact:false}).first().waitFor();
