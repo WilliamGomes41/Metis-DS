@@ -36,9 +36,7 @@ nodig. De worker bevat geen issueUpdate-/projectmutaties.
    repositorysecret `LINEAR_API_KEY` in GitHub **Settings → Secrets and variables
    → Actions**. Niet in chat, issues, bestanden of workflowlogs plakken.
 3. Controleer GitHub Actions-toegang. Het ingebouwde `GITHUB_TOKEN` heeft alleen
-   `contents: read`, `issues: read` en `pull-requests: read`. Eén uitzondering:
-   job `request-sync` krijgt alleen `actions: write` om de sync op main te
-   starten; die job checkt geen code uit. Andere GitHub-write of
+   `contents: read`, `issues: read` en `pull-requests: read`. Twee jobs mogen een Actions-run starten. `request-sync` gebruikt `actions: write` om de sync op main te starten zonder checkout. `recheck-handoff` gebruikt dit recht uitsluitend voor de handoff-run van betrokken open PR’s en leest de uitvoering van main. Andere GitHub-write of
    productiesleutels zijn niet nodig. Het token voor ChatGPT's connector is niet
    beschikbaar in GitHub Actions en wordt niet geëxporteerd.
 4. Open **Actions → GitHub Linear sync → Run workflow**, op main. Bij ontbrekende
@@ -69,15 +67,13 @@ runhistorie voor falen of uitgeschakelde schedules.
 
 ## Nieuwe koppeling en overdracht
 
-Voeg uitsluitend een unieke eigen GitHub-opdracht en het bestaande Linear-ID toe
-aan `config/linear_github_sync.v1.json`. De configuratie bevat alleen identiteit;
-geen prioriteit, status of volgende stap. `--check-config` weigert dubbele en
-vreemde team-/repositorykoppelingen. De aanvankelijke 37 koppelingen zijn op het
-bestaande bord gegrond. MET-9/10/11/12 delen register #877, MET-37 heeft een
-D2-trigger zonder unieke eigen GitHub-opdracht, en MET-38 is een incident naast
-de bestaande uitvoeringsissues: zij worden niet als tweede owner voor dezelfde
-GitHub-opdracht gekoppeld. Maak daarvoor geen duplicaatwerk alleen om een lijst
-volledig te laten lijken.
+Zoek het bestaande werkpakket in team MET. De repository-eigenaar of een GitHub-beheerder kent de opdracht bij de start precies één label toe, bijvoorbeeld `linear:MET-212` op #1337. Maak het label eenmaal aan als het ontbreekt. De PR noemt hetzelfde werkpakket. Het label hoort bij één GitHub-issue, ook als dat issue gesloten is. De PR-controle leest de huidige registratie en controleert de auteur van de labelhandeling. De synchronisatie controleert of het doel bestaat in team MET voordat zij in Linear schrijft.
+
+Bij een correctie verwijdert de beheerder het oude label en kent het juiste label toe. De bestaande sync-workflow vraagt voor de betrokken open PR's de korte handoff-run op hun huidige commit opnieuw aan. De controle leest de actuele PR-tekst en de issuegegevens. Ontbrekende, onbevoegde of dubbele registraties blokkeren de controle. Een beheerder kan een onbevoegd gezet label verwijderen en opnieuw toekennen. Een repositorybrede hernoeming of verwijdering van een registratielabel hercontroleert alle open PR's met een werkpakket.
+
+De eerdere koppelingen in `config/linear_github_sync.v1.json` blijven bij de overgang leesbaar. De PR leest de historische lijst op de basiscommit. Na invoering van een label op een bestaande opdracht bepaalt de registratie op het issue de koppeling. Verwijderen van het label laat de opdracht ongekoppeld. De synchronisatie leest de registratie nogmaals vlak vóór een gewijzigde Linear-comment.
+
+Een herstart gebruikt de workflowversie van de oorspronkelijke run. Voor een PR die vóór invoering openstond, of als GitHub de run niet meer kan herstarten, bewerkt de beheerder uitsluitend de PR-beschrijving. GitHub maakt dan via `pull_request.edited` een nieuwe handoff-run op dezelfde head. De volledige suite volgt de eigen triggers in `ci.yml`. Het uitvoeren van Actions en het publiceren van de nieuwe uitslag zijn asynchroon.
 
 Gebruik het compacte PR-blok uit de canonieke
 [handoff-afspraken](linear-github-handoff.md). Een repositorycollaborator kan een

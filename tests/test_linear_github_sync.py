@@ -1,6 +1,7 @@
 """Proof for #963: repository-owned projection, never completion authority."""
 import copy
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -69,12 +70,22 @@ def test_pr_template_sync_fix_has_closing_work_package_binding():
     ("Resolves #729\nCloses MET-36", False, "feat/met-36-finish", None),
     ("Fix: WilliamGomes41/Metis-DS#729\nFixes met-36", False, "feat/729-finish", None),
 ])
-def test_event_gate_checks_closing_and_partial_semantics(tmp_path, capsys, body, remaining_work, branch, error):
+def test_event_gate_checks_closing_and_partial_semantics(tmp_path, capsys, monkeypatch, body, remaining_work, branch, error):
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"pull_request": {
+        "number": 123, "base": {"sha": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=sync.CONFIG.parents[1], text=True).strip()},
         "body": body + "\n" + handoff(remaining_work=remaining_work),
         "head": {"sha": SHA, "ref": branch},
     }}), encoding="utf-8")
+    def read(_api, path):
+        if path.endswith("/pulls/123"):
+            return json.loads(event.read_text())["pull_request"]
+        if path.endswith("/issues/729"):
+            return {"number": 729, "labels": []}
+        assert "?" in path
+        return []
+    monkeypatch.setenv("GITHUB_TOKEN", "offline")
+    monkeypatch.setattr(sync.Api, "github", read)
     assert sync.main(["--validate-event", str(event)]) == (1 if error else 0)
     result = capsys.readouterr()
     assert error in result.err if error else "exacte head" in result.out
@@ -294,7 +305,7 @@ def test_repository_workflow_uses_only_main_with_credentials_and_has_no_chat_hos
     root = Path(__file__).resolve().parents[1]
     workflow = yaml.safe_load((root / ".github/workflows/linear-github-sync.yml").read_text())
     events = workflow.get("on", workflow.get(True))
-    assert set(events) == {"schedule", "pull_request", "issues", "issue_comment", "workflow_dispatch"}
+    assert set(events) == {"schedule", "pull_request", "issues", "issue_comment", "workflow_dispatch", "label"}
     job = workflow["jobs"]["reconcile"]
     checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["ref"] == "refs/heads/main"
