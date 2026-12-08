@@ -1,4 +1,7 @@
 """The existing suite enforces the import graph through its public CLI."""
+# release-control-evidence: scope/belofte
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 import json
 import os
 from pathlib import Path
