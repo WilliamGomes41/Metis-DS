@@ -987,7 +987,6 @@
   "src.vorming.source_processing_dispatch_v1 -> src.vorming.worker_handover_v1",
   "src.vorming.source_reconstruction_v1 -> src.vorming.docling_contract_v1",
   "src.vorming.source_reconstruction_v1 -> src.vorming.prepared_source_views_v1",
-  "src.vorming.source_reconstruction_v1 -> src.vorming.semantic_passage_v1",
   "src.vorming.source_selection_ui_v1 -> src.operations_console_app",
   "src.vorming.source_selection_ui_v1 -> src.operations_console_v1",
   "src.vorming.source_selection_ui_v1 -> src.publication.publication_evidence_v1",

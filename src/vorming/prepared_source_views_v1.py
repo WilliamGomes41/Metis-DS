@@ -9,6 +9,7 @@ import json
 from typing import Any
 from src.object_taxonomy_v1 import extract_object_type, is_strength_stamp, is_kennisplatform_chrome_text
 from src.vorming.recommendation_semantics_v1 import is_source_strength_label
+from src.vorming.source_block_identity_v1 import source_block_id
 
 from src.integrity_kernel import stable_hash
 from src.request_diagnostics_v1 import diagnostic_phase
@@ -121,7 +122,6 @@ class PreparedSource:
         try:
             if set(payload['views'])!={'full','content','candidate','evidence','evidence_content','headings'}:
                 raise ValueError()
-            from src.vorming.semantic_passage_v1 import _block_id
             raw_by_id={row['fragment_id']:row for row in raw}
             raw_ids=set(raw_by_id)
             if len(raw_by_id)!=len(raw):
@@ -143,7 +143,7 @@ class PreparedSource:
                         if (public['block_id'] in seen or public['text']!=source['clean_text']
                                 or any(fid not in raw_ids for fid in public['source_fragment_ids'])):
                             raise ValueError()
-                        if public['block_id']!=_block_id(source,public['text']):
+                        if public['block_id']!=source_block_id(source,public['text']):
                             raise ValueError()
                         cursor=0
                         for span in source.get('_raw_source_mapping',[]):

@@ -31,6 +31,7 @@ def with_reconstruction_cache(function):
             _RUN_CACHE.reset(token)
     return scoped
 
+from src.vorming.source_block_identity_v1 import source_block_id
 from src.object_taxonomy_v1 import (
     extract_object_type,
     has_terminal_sentence_boundary,
@@ -112,7 +113,6 @@ def review_source_window(fragments, objects):
     from src.vorming.prepared_source_views_v1 import stored_blocks
     if stored_blocks(fragments) is not None:
         return fragments
-    from src.vorming.semantic_passage_v1 import _block_id
     block_ids, raw_ids = set(), set()
 
     def references(value):
@@ -138,16 +138,16 @@ def review_source_window(fragments, objects):
     for index, fragment in enumerate(fragments):
         if fragment.get('fragment_id') in raw_ids:
             positions.add(index)
-            found.add(_block_id(fragment, _fragment_text(fragment)))
+            found.add(source_block_id(fragment, _fragment_text(fragment)))
     if not block_ids <= found:
         for index, fragment in enumerate(fragments):
-            if index not in positions and _block_id(fragment, _fragment_text(fragment)) in block_ids - found:
+            if index not in positions and source_block_id(fragment, _fragment_text(fragment)) in block_ids - found:
                 positions.add(index)
-                found.add(_block_id(fragment, _fragment_text(fragment)))
+                found.add(source_block_id(fragment, _fragment_text(fragment)))
     for index in sorted(positions):
         fragment = fragments[index]
         text = _fragment_text(fragment)
-        block = _block_id(fragment, text)
+        block = source_block_id(fragment, text)
         boundary = _is_boundary(fragment)
         if not boundary and (not has_terminal_sentence_boundary(text)
                 or index and not has_terminal_sentence_boundary(_fragment_text(fragments[index-1]))

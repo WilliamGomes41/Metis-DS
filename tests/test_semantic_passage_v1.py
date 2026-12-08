@@ -49,6 +49,20 @@ def _projection(fragments: list[dict], **kwargs):
     return ordered_source_projection(candidates, decisions, coverage, fragments)
 
 
+@pytest.mark.parametrize(("source_ids", "expected_ids", "expected_block"), [
+    ([], ["f-1"], "semblock-28b969de6e54c9164e65"),
+    (["f-2", "f-1"], ["f-2", "f-1"], "semblock-979a612d3b3e648d6853"),
+    (["f-1", "f-2"], ["f-1", "f-2"], "semblock-eb3b3932472f68288c11"),
+    ([None, "", 0, 17, "f-2", "f-2"], ["17", "f-2", "f-2", "f-1"],
+     "semblock-5f9780443e2e15171acb"),
+])
+def test_existing_source_blocks_keep_their_identity(source_ids, expected_ids, expected_block):
+    fragment = {**_fragment("f-1", "één"), "source_fragment_ids": source_ids}
+    block, = semantic_source_blocks([fragment])
+    assert block["source_fragment_ids"] == expected_ids
+    assert block["block_id"] == expected_block
+
+
 def test_semantic_proposal_reconstructs_only_selected_source_text() -> None:
     fragments = [
         _fragment(
