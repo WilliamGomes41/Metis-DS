@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from psycopg.errors import LockNotAvailable
 
 from src.integrity_kernel import stable_hash
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
 from src.workflows.workflow_transaction_v1 import (
     bind_workflow_stores, workflow_transaction, workflow_transaction_active,

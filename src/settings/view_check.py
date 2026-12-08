@@ -25,7 +25,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from src.integrity_kernel import stable_hash
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.settings.view_check_store import ViewCheckConflict, ViewCheckStore
 
 COOKIE = 'metis_view_check'

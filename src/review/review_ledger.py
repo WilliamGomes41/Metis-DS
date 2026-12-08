@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Protocol
 
+from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
 
 
@@ -91,7 +92,6 @@ def _review_command_events(path: Path, backend: Any) -> list[dict[str, Any]] | N
         return None
     reader = getattr(backend, 'read_review_command_events', None)
     if reader is None:
-        from src.operations_console_v1 import ConsoleError
         raise ConsoleError('review_command_ledger_backend_required')
     return reader(command.snapshot_id, command.object_ids,
                   interaction_id=command.inputs.interaction_id)

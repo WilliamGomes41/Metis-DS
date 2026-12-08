@@ -14,7 +14,7 @@ from src.publication.canonical_publication_postgres_v1 import CanonicalPublicati
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
 from src.g2_source_store import G2SourceStoreError, is_g2_locator
 from src.integrity_kernel import sha256_bytes
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 
 
 class AzureAuthoritativePublicationConsole(DurablePublicationConsole):

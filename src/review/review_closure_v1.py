@@ -23,7 +23,7 @@ from src.review.deterministic_review_repair_v1 import (
     DeterministicRepairReviewConsole,
 )
 from src.integrity_kernel import compute_canonical_object_hash
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.publication.publication_readiness_v1 import PublicationReadinessMixin
 from src.review.review_ledger import append_event
 

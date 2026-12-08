@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.console_error import ConsoleError
+
 
 DOCUMENT_STATUS_LABELS = {
     "processing": "in verwerking",
@@ -95,7 +97,6 @@ class DocumentStatusReadinessMixin:
         envelope: dict[str, Any] | None = None,
     ) -> dict[str, str]:
         """Supported runtimes must use their canonical registry implementation."""
-        from src.operations_console_v1 import ConsoleError
         raise ConsoleError("durable_publication_store_required")
 
     def document_lifecycle_status(self, snapshot_id: str) -> dict[str, str]:

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from src.console_error import ConsoleError
+
 CATEGORIES = {
     "context_ontbreekt": "Context ontbreekt: een voorwaarde, uitzondering, doelgroep of andere begrenzing uit de bron ontbreekt",
     "betekenis_wijkt_af": "Betekenis wijkt af: type, richting of sterkte past niet bij wat de bron zegt",
@@ -40,7 +42,6 @@ def formation_of(obj: dict[str, Any]) -> dict[str, str]:
 
 def normalize(values: Iterable[Any] | None) -> list[str]:
     """Closed categories in canonical order; unknown values are refused."""
-    from src.operations_console_v1 import ConsoleError
     chosen = {str(value or "").strip() for value in values or ()} - {""}
     if chosen - CATEGORIES.keys():
         raise ConsoleError("source_discrepancy_invalid")
@@ -49,6 +50,5 @@ def normalize(values: Iterable[Any] | None) -> list[str]:
 
 def assert_allowed(categories: list[str], decision: str) -> None:
     """A reported discrepancy rules out unchanged approval and deferral."""
-    from src.operations_console_v1 import ConsoleError
     if categories and decision not in {"revise", "reject"}:
         raise ConsoleError("source_discrepancy_requires_correction_or_rejection")

@@ -12,7 +12,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 import uuid
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming import processing_retry_v1 as retry_clock
 from src.vorming.processing_document_budget_v1 import leased, document_scoped, budget as document_budget, worker_expired
 from src.vorming.source_selection_v1 import authorize_account, configuration

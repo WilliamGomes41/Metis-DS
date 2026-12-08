@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from src.vorming.recommendation_coverage_v1 import inventory
 from src.vorming.semantic_replay_v1 import stable_json_hash
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 
 VERSION = 'recommendations-first-plan-v1'
 

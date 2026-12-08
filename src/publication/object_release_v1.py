@@ -11,7 +11,7 @@ from psycopg.conninfo import conninfo_to_dict
 
 from src.integrity_kernel import compute_canonical_object_hash, stable_hash
 from src.knowledge_relations_v1 import confirmed_semantic_relations_for_serving
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.publication.canonical_publication_postgres_v1 import (
     CanonicalPublicationStoreError, INTERNAL_OBJECT_CHANNEL, PRODUCTION_OBJECT_CHANNEL,
 )

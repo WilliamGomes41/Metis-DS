@@ -8,6 +8,7 @@ from dataclasses import replace
 import re
 import time
 
+from src.console_error import ConsoleError
 from src.vorming.semantic_replay_v1 import stable_json_hash
 from src.vorming.semantic_passage_v1 import semantic_units_from_proposal, SemanticPassageError
 from src.vorming.source_accountability_v1 import supplementary_targets
@@ -259,7 +260,6 @@ def execute(*, blocks, evidence_blocks, validator_input, provider, limits,
     Validated earlier selections remain context-only. Every task result must
     pass exact resolution, target restrictions and joint validation before use.
     """
-    from src.operations_console_v1 import ConsoleError
     started = time.monotonic()
     resuming = proposal is not None
     evidence = deepcopy(evidence or {})

@@ -14,7 +14,7 @@ from typing import Any, Callable
 from fastapi import FastAPI, Request
 
 from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming.knowledge_materialisation_v1 import source_reconstruction_scope
 
 

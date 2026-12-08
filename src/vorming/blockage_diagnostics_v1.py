@@ -10,6 +10,7 @@ from pathlib import Path
 from zipfile import ZipFile
 from datetime import datetime, timezone
 
+from src.console_error import ConsoleError
 from src.vorming.processing_trace_v1 import attempt_id, clean_runtime, digest, mapping, project_attempt, runtime_identity, sha, token
 from src.section_incident_v1 import choice, number, timestamp
 from src.vorming.attempt_diagnostics_v1 import VALIDATOR_FILES
@@ -299,7 +300,6 @@ def collect_blockage(console, *, actor_id, snapshot_id, current_checks=False, se
     """One authorized document. Default path reads only envelope/revision metadata."""
     from src.vorming.source_selection_v1 import authorize, assert_resume_configuration
     from src.vorming.processing_evidence_export_v1 import recorded_processing_tables
-    from src.operations_console_v1 import ConsoleError
     envelope = console._envelope(snapshot_id)
     authorize(console, actor_id, envelope)
     revision = console.objects_revision(snapshot_id)

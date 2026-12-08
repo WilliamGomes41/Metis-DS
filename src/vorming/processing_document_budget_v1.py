@@ -7,6 +7,8 @@ or exactly-once provider execution is inferred from these limits.
 import os
 from datetime import datetime, timedelta
 
+from src.console_error import ConsoleError
+
 DISPATCH_VERSION = 'source-dispatch-v3'
 LEASED_VERSIONS = frozenset({'source-dispatch-v2', DISPATCH_VERSION})
 VERSION = 'document-processing-budget-v1'
@@ -19,7 +21,6 @@ ENV = 'METIS_DOCUMENT_PROCESSING_BUDGET'
 
 
 def error(code):
-    from src.operations_console_v1 import ConsoleError
     return ConsoleError(code)
 
 

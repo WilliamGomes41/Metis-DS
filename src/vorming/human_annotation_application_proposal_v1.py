@@ -6,7 +6,7 @@ in the card, and only the ordinary save writes what was accepted. This is never 
 """
 import json
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming import human_annotation_suggestion_v1 as meaning
 
 # The Toepassing rows of the card, in card order.

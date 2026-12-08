@@ -6,7 +6,7 @@ from copy import deepcopy
 from contextlib import nullcontext
 from threading import Event
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming.processing_retry_v1 import assert_active, expire_running, now
 
 LOG = logging.getLogger(__name__)

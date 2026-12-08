@@ -3,7 +3,7 @@ from copy import deepcopy
 from datetime import datetime
 import re
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming import human_annotation_v1 as annotations
 from src.vorming.processing_retry_v1 import admission_closed, reserve as reserve_attempt, now, assert_active, finish, status
 from src.workflows.formation_task_store_v1 import FormationTaskStore

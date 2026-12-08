@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from copy import deepcopy
 
+from src.console_error import ConsoleError
+
 VERSION = "recommendation-coverage-v1"
 KEY = "recommendation_coverage"
 _NUMBER = re.compile(r"(?<!\w)\d{1,3}[.)]\s+(?=[A-ZÀ-Ý])")
@@ -83,7 +85,6 @@ def merge_proposals(primary, supplement):
     relation already refers to source spans, but supplement relations may point
     to an object absent from its own response and are validated after merging.
     """
-    from src.operations_console_v1 import ConsoleError
     result = deepcopy(primary)
     objects = result["objects"]
     for obj in supplement["objects"]:

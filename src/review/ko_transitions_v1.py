@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Iterable
 
+from src.console_error import ConsoleError
 from src.knowledge_relations_v1 import (
     SEMANTIC_RELATION_TYPES, confirmed_knowledge_relations_of, validate_knowledge_relation_set,
 )
@@ -66,7 +67,6 @@ TRANSITIONS = {
 
 
 def _refuse(code: str, message: str = ''):
-    from src.operations_console_v1 import ConsoleError
     raise ConsoleError(code, message or None)
 
 

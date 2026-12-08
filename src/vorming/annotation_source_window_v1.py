@@ -4,7 +4,7 @@ Migration 026 owns immutable, individually hashed canonical blocks. The small
 navigation record contains only headings, page anchors and the matching root.
 """
 from src.integrity_kernel import stable_hash
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming.prepared_source_views_v1 import contract
 from src.vorming.source_preparation_context_v1 import KEY

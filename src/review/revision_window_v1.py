@@ -6,6 +6,7 @@ consume its receipt, after checking the current database frontier and raw head.
 from copy import deepcopy
 from types import MappingProxyType
 
+from src.console_error import ConsoleError
 from src.integrity_kernel import compute_canonical_object_hash
 
 
@@ -50,7 +51,6 @@ class RevisionWindow(list):
 
 class _FrozenRevisionWindow(RevisionWindow):
     def _immutable(self, *args, **kwargs):
-        from src.operations_console_v1 import ConsoleError
         raise ConsoleError('source_views_carrier_immutable')
     __setitem__ = __delitem__ = clear = pop = _immutable
     append = extend = insert = remove = sort = reverse = __iadd__ = __imul__ = _immutable

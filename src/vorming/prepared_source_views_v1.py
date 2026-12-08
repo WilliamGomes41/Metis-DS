@@ -7,6 +7,7 @@ No validation decision, actor permission or candidate is cached here.
 from copy import deepcopy
 import json
 from typing import Any
+from src.console_error import ConsoleError
 from src.object_taxonomy_v1 import extract_object_type, is_strength_stamp, is_kennisplatform_chrome_text
 from src.vorming.recommendation_semantics_v1 import is_source_strength_label
 
@@ -24,7 +25,6 @@ def contract():
 
 
 def fail(code):
-    from src.operations_console_v1 import ConsoleError
     raise ConsoleError(code)
 
 

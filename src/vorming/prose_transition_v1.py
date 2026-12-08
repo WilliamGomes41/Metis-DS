@@ -3,7 +3,7 @@ from copy import deepcopy
 import re
 
 from src.integrity_kernel import stable_hash
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming.source_selection_v1 import authorize
 
 KEY = 'prose_transitions'
