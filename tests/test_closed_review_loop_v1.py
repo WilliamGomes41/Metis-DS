@@ -343,13 +343,41 @@ def test_review_and_audit_write_roll_back_together(tmp_path, monkeypatch, *, pro
     assert read_events(console._ledger_path) == ledger_before
 
 
+@pytest.mark.parametrize(("reader", "context"), [
+    ("snapshot_objects", "envelope"),
+    ("object_review_bindings", "objects"),
+    ("review_source_fragments", "envelope"),
+    ("_disposition_conflicts", "bindings"),
+])
+def test_readiness_retains_failure_from_context_aware_reader(
+    tmp_path, monkeypatch, production_console, reader, context
+):
+    console, _, _, sid, _ = _system(tmp_path, production_console=production_console)
+    original = getattr(console, reader)
+    calls = []
+
+    def read(snapshot_id, **kwargs):
+        calls.append(kwargs)
+        if context in kwargs:
+            raise TypeError("inner reader got an unexpected keyword argument 'option'")
+        return original(snapshot_id, **kwargs)
+
+    monkeypatch.setattr(console, reader, read)
+    result = console.publication_readiness(sid)
+    assert result.get("authority_error") == "TypeError"
+    assert result["publish_allowed"] is False
+    assert result["blockers"] == ["readiness_authority_unavailable"]
+    assert len(calls) == 1
+    assert calls[0][context] is not None
+
+
 def test_publication_fails_closed_when_disposition_conflict_is_found(tmp_path, monkeypatch, *, production_console):
     console, _researcher, _reviewer, sid, ids = _system(tmp_path, production_console=production_console)
     publisher = console.create_account(
         username="piet", password="piet-secret", roles=("publisher",)
     )
     oid = ids[0]
-    monkeypatch.setattr(console, "_disposition_conflicts", lambda _sid: [oid])
+    monkeypatch.setattr(console, "_disposition_conflicts", lambda _sid, *, objects, bindings: [oid])
     considered = console.consider_publish(
         actor_id=publisher["account_id"], snapshot_id=sid
     )

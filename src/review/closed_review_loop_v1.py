@@ -613,16 +613,9 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             fragments=fragments,
             object_id=object_id,
         )
-        try:
-            conflicts = self._disposition_conflicts(
-                snapshot_id,
-                objects=objects,
-                bindings=bindings,
-            )
-        except TypeError as exc:
-            if "unexpected keyword argument" not in str(exc):
-                raise
-            conflicts = self._disposition_conflicts(snapshot_id)
+        conflicts = self._disposition_conflicts(
+            snapshot_id, objects=objects, bindings=bindings
+        )
         if object_id is not None:
             conflicts = [conflict for conflict in conflicts if conflict == object_id]
         considered["disposition_consistent"] = not conflicts

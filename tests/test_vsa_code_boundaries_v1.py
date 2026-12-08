@@ -56,7 +56,7 @@ class _TechnicalGate:
             "g2": "PASS",
         }
 
-    def snapshot_objects(self, _snapshot_id: str) -> list[dict[str, Any]]:
+    def snapshot_objects(self, _snapshot_id: str, *, envelope=None) -> list[dict[str, Any]]:
         return []
 
     def _envelope(self, snapshot_id: str) -> dict[str, Any]:
