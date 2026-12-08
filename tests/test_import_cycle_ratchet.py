@@ -42,6 +42,21 @@ def test_local_import_closes_cycle(tmp_path):
         assert f"{location}: new cycle edge: {edge}" in result.stdout
 
 
+def test_import_runs_parent_package_initializer(tmp_path):
+    project(tmp_path, {
+        "a.py": "import src.pkg.child\nVALUE = 1",
+        "pkg/__init__.py": "from src.a import VALUE",
+        "pkg/child.py": "",
+    })
+    imported = subprocess.run([sys.executable, "-c", "import src.a"], cwd=tmp_path,
+                              capture_output=True, text=True)
+    assert "partially initialized module" in imported.stderr
+    result = check(tmp_path)
+    assert result.returncode == 1, result.stdout
+    assert "src/a.py:1: new cycle edge: src.a -> src.pkg" in result.stdout
+    assert "src/pkg/__init__.py:1: new cycle edge: src.pkg -> src.a" in result.stdout
+
+
 def test_exact_allowlist_and_deduplication(tmp_path):
     project(tmp_path, {"a.py": "import src.b\nimport src.b", "b.py": "import src.a"}, PAIR)
     assert check(tmp_path).returncode == 0

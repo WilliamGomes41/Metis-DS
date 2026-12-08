@@ -101,22 +101,36 @@ def reachable(graph, start):
 
 
 def cycle_edges(files):
-    locations = {}
+    imports = {}
     modules = set()
+    packages = set()
     for path, contents in files:
         module = path.removesuffix(".py").replace("/", ".").removesuffix(".__init__")
         modules.add(module)
+        if path.endswith("/__init__.py"):
+            packages.add(module)
         for line, target in _imports(runtime_tree(contents, path), path):
             if target != module:
-                locations.setdefault((module, target), f"{path}:{line}")
+                imports.setdefault((module, target), f"{path}:{line}")
     if not modules:
         raise ValueError("src/: no Python modules to inspect")
+    locations = {}
+    for (source, target), location in imports.items():
+        if target not in modules:
+            continue
+        locations.setdefault((source, target), location)
+        # Importing a child from outside its package runs the parent
+        # initializers first. The source's enclosing packages are already active.
+        parent = target.rpartition(".")[0]
+        while parent and parent != source and not source.startswith(parent + "."):
+            if parent in packages:
+                locations.setdefault((source, parent), location)
+            parent = parent.rpartition(".")[0]
     graph = defaultdict(set)
     reverse = defaultdict(set)
     for source, target in locations:
-        if target in modules:
-            graph[source].add(target)
-            reverse[target].add(source)
+        graph[source].add(target)
+        reverse[target].add(source)
     edges = {}
     remaining = modules.copy()
     while remaining:
