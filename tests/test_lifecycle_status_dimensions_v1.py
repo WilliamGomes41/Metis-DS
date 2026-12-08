@@ -181,10 +181,10 @@ class _ClosedQueueConsole(ProportionateReviewConsole):
     def __init__(self, objects: list[dict[str, Any]]) -> None:
         self._test_objects = objects
 
-    def snapshot_objects(self, _snapshot_id: str) -> list[dict[str, Any]]:
+    def snapshot_objects(self, _snapshot_id: str, *, envelope=None) -> list[dict[str, Any]]:
         return deepcopy(self._test_objects)
 
-    def object_review_bindings(self, _snapshot_id: str) -> list[dict[str, Any]]:
+    def object_review_bindings(self, _snapshot_id: str, *, objects=None) -> list[dict[str, Any]]:
         return []
 
 

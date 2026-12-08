@@ -33,7 +33,7 @@ class _ExistingPublicationGate:
     def __init__(self, result: dict[str, Any]) -> None:
         self._result = result
 
-    def snapshot_objects(self, _snapshot_id: str) -> list[dict[str, Any]]:
+    def snapshot_objects(self, _snapshot_id: str, *, envelope=None) -> list[dict[str, Any]]:
         return []
 
     def technical_publication_readiness(
