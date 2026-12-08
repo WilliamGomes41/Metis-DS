@@ -851,3 +851,69 @@ def test_confirmed_heading_and_explicit_source_use_after_build(tmp_path, product
         assert page.status_code == 200 and record['object_id'] not in page.text
         assert client.get('/review', params={'document': sid, 'task': 'structure'}, follow_redirects=False).status_code == 404
     assert console.snapshot_objects(sid, include_blocked=True) == objects
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'compact'])
+def test_review_hides_only_object_waiting_for_rebuild(production_app, production_console, tmp_path, monkeypatch, mode):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv('CONSOLE_REVIEW_CARD_READS', mode)
+    console, actor, snapshot, original = saved_source(
+        production_console, tmp_path, review_option='uploader_sole', context_function='supported_by')
+    other = save_second_claim(console, actor, snapshot)
+    execute_build(console, actor, snapshot)
+
+    def built_objects():
+        return {row['metadata']['human_annotation']['annotation_id']: row
+                for row in console.snapshot_objects(snapshot)
+                if (row.get('metadata') or {}).get('human_annotation')}
+
+    before = built_objects()
+    affected = before[original['annotation_id']]
+    untouched = before[other['annotation_id']]
+    client = TestClient(production_app(console), base_url='https://testserver')
+    assert client.post('/login', data={'username': 'builder', 'password': 'human-build-secret'}).status_code == 200
+
+    def inventory():
+        response = client.get('/review', params={'document': snapshot, 'task': 'inventory'})
+        assert response.status_code == 200
+        return response.text
+
+    def marker(obj):
+        return f'data-passage-id="{obj["object_id"]}"'
+
+    initial_review = inventory()
+    assert all(marker(obj) in initial_review for obj in (affected, untouched))
+    assert client.get('/mijn-werk/status').json()['review'] == 2
+
+    correction = correction_request(console, snapshot, original)
+    next(row for row in correction['selection']['ranges'] if row['role'] == 'evidence')['evidence_function'] = 'explains'
+    annotation.save(console, actor_id=actor, **correction)
+
+    dashboard = client.get('/mijn-werk/status').json()
+    assert 'Aanpassing afronden' in dashboard['actions_html']
+    assert f'/review?document={snapshot}' in dashboard['actions_html']
+    assert dashboard['review'] == 1
+    active = inventory()
+    assert marker(untouched) in active and marker(affected) not in active
+    queue = client.get('/review', params={'document': snapshot, 'task': 'contextual'}).text
+    assert f'object={untouched["object_id"]}' in queue
+    assert f'object={affected["object_id"]}' not in queue
+    old_url = {'document': snapshot, 'object': affected['object_id']}
+    stale = client.get('/review', params=old_url).text
+    assert 'Wacht op herbouw in Vorming' in stale
+    assert 'data-can-approve="false"' in stale
+    with pytest.raises(ConsoleError, match='annotation_correction_pending'):
+        approve(console, snapshot, affected['object_id'], actor)
+
+    execute_build(console, actor, snapshot)
+    after = built_objects()
+    assert after[other['annotation_id']] == untouched
+    successor = after[original['annotation_id']]
+    assert successor['object_id'] == affected['object_id']
+    assert successor['object_version'] != affected['object_version']
+    assert client.get('/mijn-werk/status').json()['review'] == 2
+    assert marker(successor) in inventory()
+    fresh = client.get('/review', params=old_url).text
+    assert f'data-reviewed-version="{successor["object_version"]}"' in fresh
+    assert 'data-can-approve="true"' in fresh

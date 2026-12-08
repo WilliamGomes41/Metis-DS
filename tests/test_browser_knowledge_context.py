@@ -85,7 +85,7 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
             subprocess.run([env.get('METIS_BROWSER_NODE', 'node'), str(root/'tests'/script)],
                            env=env, cwd=root, check=True, timeout=90)
             expected_screenshots = {'browser_quality_refresh_check.cjs':4,'browser_annotation_suggestions_check.cjs':7,
-                                    'browser_personal_review_check.cjs':14,
+                                    'browser_personal_review_check.cjs':16,
                                     'browser_saved_annotations_check.cjs':4,
                                     'browser_heading_workplace_check.cjs':2,
                                     'browser_continuation_workplace_check.cjs':2,

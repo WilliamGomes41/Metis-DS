@@ -476,8 +476,11 @@ class _PostgresBadgeCountsMixin:
                     self._tree_publication_batch.reset(token)
             if any(lifecycle.get(sid) is None for sid in ids):
                 raise ConsoleError("durable_lifecycle_status_read_failed")
-            objects = self.workflow_document_store.list_current_objects_batch(ids)
-            bindings = self.workflow_review_store.read_bindings(ids)
+            from src.workflows.workflow_transaction_v1 import workflow_read_transaction
+            with workflow_read_transaction(self.workflow_document_store):
+                objects = self.workflow_document_store.list_current_objects_batch(ids)
+                bindings = self.workflow_review_store.read_bindings(ids)
+                pending = self.workflow_document_store.pending_annotation_review_objects(ids)
             for sid in ids:
                 if summaries[sid].pop('_metadata_only', False):
                     summaries[sid]['envelope'], _generation = self.workflow_document_store.review_document_input(sid)
@@ -492,7 +495,8 @@ class _PostgresBadgeCountsMixin:
                 item = review_work_item(
                     self, account=account, envelope=summaries[sid]["envelope"],
                     inputs=ReviewWorkInputs(objects[sid], checked, status,
-                                           status["release_status"] != "none"),
+                                           status["release_status"] != "none",
+                                           pending_object_ids=frozenset(pending[sid])),
                 )
                 summaries[sid]["work_item"] = item
                 if item:
@@ -517,6 +521,7 @@ class _PostgresBadgeCountsMixin:
         with workflow_read_transaction(self.workflow_document_store) as con:
             captured = capture_review_cards(self.workflow_document_store, con, ids)
             bindings = self.workflow_review_store.read_bindings(ids)
+            pending = self.workflow_document_store.pending_annotation_review_objects(ids)
         # Canonical lifecycle has its own owner; no source/domain calculation
         # or external canonical transaction runs inside the workflow capture.
         available_ids = [sid for sid in ids if 'unavailable' not in captured[sid]]
@@ -546,7 +551,8 @@ class _PostgresBadgeCountsMixin:
             summaries[sid]['work_item'] = review_work_item(self, account=account, envelope=envelope,
                 inputs=ReviewWorkInputs(row['objects'], bindings.get(sid, []), lifecycle[sid],
                     lifecycle[sid]['release_status'] != 'none', row['sources'],
-                    ReviewGraphInventory(inventory) if inventory is not None else None))
+                    ReviewGraphInventory(inventory) if inventory is not None else None,
+                    pending_object_ids=frozenset(pending[sid])))
 
     def _navigation_review_count(self, account: dict[str, Any]) -> int:
         """Use review rules once with call-local batched inputs, not publish gates.
@@ -577,8 +583,11 @@ class _PostgresBadgeCountsMixin:
             summaries = {sid: summary for sid, summary in summaries.items()
                          if lifecycle[sid]["workflow_status"] != "closed"}
             explicit_ids = list(summaries)
-            objects = self.workflow_document_store.list_current_objects_batch(explicit_ids)
-            bindings = self.workflow_review_store.read_bindings(explicit_ids) if explicit_ids else {}
+            from src.workflows.workflow_transaction_v1 import workflow_read_transaction
+            with workflow_read_transaction(self.workflow_document_store):
+                objects = self.workflow_document_store.list_current_objects_batch(explicit_ids)
+                bindings = self.workflow_review_store.read_bindings(explicit_ids) if explicit_ids else {}
+                pending = self.workflow_document_store.pending_annotation_review_objects(explicit_ids)
             for sid in explicit_ids:
                 current = {obj["object_id"]: obj for obj in objects[sid]}
                 checked = []
@@ -590,7 +599,8 @@ class _PostgresBadgeCountsMixin:
                 summaries[sid]["work_item"] = review_work_item(
                     self, account=account, envelope=summaries[sid]["envelope"],
                     inputs=ReviewWorkInputs(objects[sid], checked, lifecycle[sid],
-                                           lifecycle[sid]["release_status"] != "none"),
+                                           lifecycle[sid]["release_status"] != "none",
+                                           pending_object_ids=frozenset(pending[sid])),
                 )
             items = review_workboard_items(self, account=account, summaries=summaries,
                                           lifecycle_statuses=lifecycle)
