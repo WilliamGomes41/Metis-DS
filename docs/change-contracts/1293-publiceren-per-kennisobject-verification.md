@@ -110,7 +110,7 @@ De stappen sluiten aan op de bestaande jobs in `.github/workflows/ci.yml`. Ieder
    Gevolgd door een assert, zoals bij A10: testcases aanwezig, geen `skipped`, geen `failure` of `error`, en de kerntests van V02, V03, V09, V10 en V22 aanwezig. `tests/test_annotation_strength_label_pdf.py` staat er bewust niet in: twee tests daarin vragen de originele Smetten-PDF, die niet in de repository staat. Slices 4–7 voegen hun eigen testbestanden toe zodra die bestaan.
 4. **Browserclaims (V26, R11), job `browser`.** Voeg `tests/test_publiceren_browser.py` toe aan de bestaande pytest-regel. De bestaande assert (geen `skipped`) en de upload `review-browser-desktop-mobile` gelden dan ook voor deze proef.
 5. **Verdicts.** Schrijf per claim `output/verify-this/1293/<claim>/verdict.md` en upload `output/verify-this/1293/**` als `publiceren-per-ko-verify` met `if-no-files-found: error`. Neem in de PR-body een tabel op met per claim de verdict en de geteste commit.
-6. **Mergepoort.** Ongewijzigd: de vereiste CI-checks, het controlerapport van Forge en de letterlijke GO van William. De gezamenlijke release van #1293 vereist dat V01–V27 `VERIFIED` zijn op één commit.
+6. **Mergepoort.** Volg de [actuele afspraken in AGENTS.md](../../AGENTS.md#done-means-evidence). De gezamenlijke release van #1293 vereist dat V01–V27 `VERIFIED` zijn op één commit.
 
 ## E. Stand per claim
 

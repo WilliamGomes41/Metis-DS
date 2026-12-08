@@ -70,4 +70,4 @@ Reasoning:
   - een assert dat de junit-uitvoer testcases bevat en geen `skipped`, zoals bij de bestaande Python 3.12-proef.
 - Upload van `output/decision-tree-annotation.*` en `output/verify-this/**` met `if-no-files-found: error`.
 - V12 en R9 (browser) volgen de bestaande native browserproeven en draaien in dezelfde job als de andere `browser_*`-checks.
-- De mergepoort blijft: de vereiste CI-checks, het controlerapport van Forge en de letterlijke GO van William.
+- Voor de merge gelden de [actuele afspraken in AGENTS.md](../../AGENTS.md#done-means-evidence).
