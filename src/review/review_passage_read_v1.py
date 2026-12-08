@@ -20,6 +20,7 @@ class _ReviewInputs:
     bindings: list
     revision: str
     fragments: object
+    pending_object_ids: frozenset[str] = field(default=frozenset(), kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,7 @@ class ReviewNavigationInputs:
     objects: list
     bindings: list
     fragments: object
+    pending_object_ids: frozenset[str] = frozenset()
 
 
 def read_review_navigation(console, account, snapshot_id):
@@ -83,7 +85,8 @@ def read_review_navigation(console, account, snapshot_id):
                         or account['account_id'] not in envelope.get('named_reviewers', [])):
                     raise ConsoleError('reviewer_not_named_on_snapshot')
                 bindings = console.workflow_review_store.read_bindings([snapshot_id]).get(snapshot_id, [])
-                return ReviewNavigationInputs(envelope, captured['objects'], bindings, captured['sources'])
+                pending_ids = store.pending_annotation_review_objects([snapshot_id])[snapshot_id]
+                return ReviewNavigationInputs(envelope, captured['objects'], bindings, captured['sources'], frozenset(pending_ids))
     except WorkflowDocumentStoreError as exc:
         if str(exc) != 'review_card_schema_unprepared':
             raise ConsoleError('workflow_document_unavailable') from exc
@@ -113,6 +116,7 @@ def _read_review_navigation_fallback(console, account, snapshot_id):
             if rows is None:
                 rows = store.list_document_objects(snapshot_id)
             bindings = console.workflow_review_store.read_bindings([snapshot_id]).get(snapshot_id, [])
+            pending_ids = store.pending_annotation_review_objects([snapshot_id])[snapshot_id]
     except WorkflowDocumentStoreError as exc:
         if str(exc) == 'unknown_snapshot':
             raise ConsoleError('unknown_snapshot') from exc
@@ -127,7 +131,7 @@ def _read_review_navigation_fallback(console, account, snapshot_id):
     if fragments is not None:
         from src.vorming.prepared_source_views_v1 import prepare
         fragments = prepare(fragments).fragments
-    return ReviewNavigationInputs(envelope, objects, bindings, fragments)
+    return ReviewNavigationInputs(envelope, objects, bindings, fragments, frozenset(pending_ids))
 
 
 @diagnostic_phase('review_capture')
@@ -162,6 +166,7 @@ def read_review_document(console, account, snapshot_id, *, current_only=False, p
             if rows is None:
                 rows = store.list_document_objects(snapshot_id)
             bindings = console.workflow_review_store.read_bindings([snapshot_id]).get(snapshot_id, [])
+            pending_ids = store.pending_annotation_review_objects([snapshot_id])[snapshot_id]
         if envelope['_review_check_formation'] and '_document_inputs' in envelope:
             # Immutable references were captured with objects/bindings. Read and
             # validate exactly those members outside the bounded SQL capture.
@@ -194,7 +199,8 @@ def read_review_document(console, account, snapshot_id, *, current_only=False, p
     if fragments is not None and prepare_source_views:
         from src.vorming.prepared_source_views_v1 import prepare
         fragments = prepare(fragments).fragments
-    return ReviewDocumentInputs(envelope, objects, bindings, revision, fragments)
+    return ReviewDocumentInputs(envelope, objects, bindings, revision, fragments,
+                                pending_object_ids=frozenset(pending_ids))
 
 
 def _revision(snapshot_id, generation):
@@ -290,6 +296,7 @@ def read_review_passage(console, account, snapshot_id, object_id, *, context_tar
             if not any(obj['object_id'] == object_id for obj in objects):
                 raise ConsoleError('unknown_object')
             bindings = console.workflow_review_store.read_bindings([snapshot_id], object_ids=sorted(seen)).get(snapshot_id, [])
+            pending_ids = store.pending_annotation_review_objects([snapshot_id])[snapshot_id]
     except WorkflowDocumentStoreError as exc:
         if str(exc) == 'unknown_snapshot':
             raise ConsoleError('unknown_snapshot') from exc
@@ -326,4 +333,4 @@ def read_review_passage(console, account, snapshot_id, object_id, *, context_tar
         available = False
     return ReviewPassageInputs(envelope, objects, bindings, _revision(snapshot_id, generation), fragments,
                               available, choice_page, choice_total, choice_query,
-                              context_choices=context_choices)
+                              context_choices=context_choices, pending_object_ids=frozenset(pending_ids))

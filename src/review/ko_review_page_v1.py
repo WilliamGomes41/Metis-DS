@@ -207,7 +207,7 @@ def _offers_route_type(console, sid, envelope, obj):
 
 def render_review_page(console, account, inputs, obj, *, task='', draft=None, error='', conflict=False,
                        origin_revision='', overview_url='', queue_page=1):
-    from src.operations_console_app import _object_type_label, _source_bound_fields_html, new_review_interaction_id
+    from src.operations_console_app import ERROR_COPY, _object_type_label, _source_bound_fields_html, new_review_interaction_id
     from src.review.review_assessment_v1 import displayed_review_descriptor
     from src.review.knowledge_object_state_v1 import derive_ko_state
     from src.review.review_duty_v1 import reviewer_route_for, exact_current_approver_ids
@@ -236,9 +236,12 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
     # #1064 and #1169: a saved correction needs a successful build before this version can be approved.
     rebuilding = None
     recovery = None
-    if annotation and not published:
+    pending_rebuild = obj['object_id'] in inputs.pending_object_ids
+    if (annotation or pending_rebuild) and not published:
         from src.vorming.human_annotation_build_v1 import correction_status
         rebuilding, recovery = correction_status(console, sid, obj['object_id'])
+        if pending_rebuild and rebuilding is None:
+            rebuilding = 'saved'
     can_approve = bool(not published and inputs.source_available and route and route.get('actionable')
                        and descriptor.can_confirm and not conflict and not rebuilding)
     lineage = (obj.get('metadata') or {}).get('revision_lineage') or {}
@@ -346,7 +349,7 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
     elif rebuilding:
         notice = ('<p class="ko-notice" role="status" data-ko-rebuilding="' + rebuilding + '">'
                   + ('De nieuwe versie wordt opgebouwd. Deze pagina ververst vanzelf.' if rebuilding == 'building' else
-                     'De correctie is opgeslagen. Goedkeuren kan zodra de bouw is geslaagd.')
+                     escape(ERROR_COPY['annotation_correction_pending']))
                   + '</p>' + ('<script>setTimeout(()=>location.reload(),4000)</script>' if rebuilding == 'building' else ''))
     elif not can_approve:
         message = ('De passage kan nu niet worden goedgekeurd. Bekijk de oorspronkelijke bron.'
@@ -395,14 +398,14 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
             '<p class="ko-claim" data-full-knowledge-passage data-reviewed-version="'
             + escape(descriptor.object_version, quote=True) + '">' + escape(descriptor.text)
             + '</p><p class="ko-type">' + escape(_object_type_label(descriptor.object_type)) + '</p>'
-            + advice + semantics + _summary_table(rows) + evidence_note + '<p>' + placement + '</p>'
+            + (notice if rebuilding else '') + advice + semantics + _summary_table(rows) + evidence_note + '<p>' + placement + '</p>'
             + '<details class="ko-evidence"><summary>Bekijk gekoppelde onderbouwing, broncontext en bronbewijs</summary>'
             + context_html + _additional_relations(descriptor) + _source_bound_fields_html(obj)
             + '</details></section></div><div class="ko-result-actions">'
             + '<a href="' + escape(inventory, quote=True) + '">Bekijk jouw open kennisobjecten</a>'
             + (correction_link if not published else '')
             + ('<a href="' + escape(review, quote=True) + '">Dit kennisobject beoordelen</a>'
-               if not published and route and route.get('actionable') else '') + '</div></div>')
+               if not published and not rebuilding and route and route.get('actionable') else '') + '</div></div>')
         return review_page_shell(account, body, title='Kennisobject')
     state = derive_ko_state(obj, review_path=path, bindings=inputs.bindings, fragments=inputs.fragments)['state']
     heading = 'Onafhankelijke tweede review' if second else 'Review'

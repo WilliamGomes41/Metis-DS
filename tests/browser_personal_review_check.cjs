@@ -125,6 +125,8 @@ const {writeFile} = require('node:fs/promises');
     assert.equal(new URL(page.url()).searchParams.get('task'), 'contextual');
     // The existing contextual route may show its inventory before a passage.
     if (!await page.locator('[data-ko-assessment-form]').count()) {
+      assert.ok(await page.getByRole('heading', {name:'Per kennisobject beoordelen', exact:true}).isVisible());
+      await proof('personal-review-routes',width);
       const passage = page.locator(`a[href*="object=${d.context}"]`).first();
       await passage.click();
     }

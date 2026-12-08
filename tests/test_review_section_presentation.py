@@ -16,7 +16,7 @@ def test_sections_keep_same_named_headings_in_separate_source_paths():
     ]
     html = _review_section_groups(objects, "snapshot")
     assert html.count('class="review-section"') == 2
-    assert "2 passages" in html
+    assert "2 kennisobjecten" in html
     for i in range(3):
         assert html.count(f'object={i}&amp;task=contextual"') == 1
     assert "geen inhoudelijke goedkeuring" not in html

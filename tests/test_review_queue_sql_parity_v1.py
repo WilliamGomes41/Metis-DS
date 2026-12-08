@@ -21,7 +21,7 @@ from tests.test_vsa_review_workboard_v1 import _obj
 
 
 @pytest.fixture
-def summary_database():
+def summary_database(monkeypatch):
     dsn = os.environ.get("METIS_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.fail("PostgreSQL was not bootstrapped during collection")
@@ -58,6 +58,9 @@ def summary_database():
     def connect():
         yield SimpleNamespace(execute=execute)
 
+    # The disposable stores below are not transaction participants.
+    from tests.test_console_navigation_performance import detach_read_transaction
+    detach_read_transaction(monkeypatch)
     subject = _PostgresBadgeCountsMixin()
     def objects_batch(ids):
         return {sid: [r["payload"] for r in con.execute(
@@ -71,7 +74,8 @@ def summary_database():
 
     from test_t4_single_knowledge_path_invariants import _allowed_source
     from src.documents.document_status_v1 import derive_lifecycle_status
-    subject.workflow_document_store = SimpleNamespace(_connect=connect, list_current_objects_batch=objects_batch)
+    subject.workflow_document_store = SimpleNamespace(_connect=connect, list_current_objects_batch=objects_batch,
+                                                      pending_annotation_review_objects=lambda ids: {sid: set() for sid in ids})
     subject.workflow_review_store = SimpleNamespace(read_bindings=bindings_batch)
     subject.canonical_publication_store = None
     subject._account = lambda actor: {"account_id": actor, "roles": ["reviewer"]}
