@@ -14,7 +14,7 @@ from tests.test_console_navigation_performance import NavigationProbe
 
 
 @pytest.fixture
-def source_navigation(tmp_path, *, production_console):
+def source_navigation(tmp_path, monkeypatch, *, production_console):
     console = production_console(processing_binder=bind_fixture_selections, root=tmp_path, source_store=tmp_path / "source",
                                    runtime=tmp_path / "runtime")
     author = console.create_account(username="author", password="fixture-only", roles=("researcher",))
@@ -34,6 +34,9 @@ def source_navigation(tmp_path, *, production_console):
     # explicitly detach their rows instead of trying to mutate that carrier.
     fragments = [deepcopy(dict(row)) for row in console.review_source_fragments(sid)]
     probe.review_source_fragments = lambda *args, **kwargs: deepcopy(fragments)
+    # The probe's disposable stores are not transaction participants.
+    from tests.test_console_navigation_performance import detach_read_transaction
+    detach_read_transaction(monkeypatch)
     return probe, fragments
 
 

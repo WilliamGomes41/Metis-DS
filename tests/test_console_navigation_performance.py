@@ -28,6 +28,18 @@ from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
 from tests.test_vsa_review_workboard_v1 import _obj
 
 
+@pytest.fixture(autouse=True)
+def _probe_reads_without_database_transaction(monkeypatch):
+    """The probe's disposable stores have no database; Postgres tests cover the read transaction."""
+    detach_read_transaction(monkeypatch)
+
+
+def detach_read_transaction(monkeypatch):
+    from contextlib import nullcontext
+    import src.workflows.workflow_transaction_v1 as transactions
+    monkeypatch.setattr(transactions, "workflow_read_transaction", lambda *_: nullcontext())
+
+
 class NavigationProbe(_PostgresBadgeCountsMixin, ProportionateReviewConsole):
     """Counting disposable stores, not an alternative implementation of duties."""
 

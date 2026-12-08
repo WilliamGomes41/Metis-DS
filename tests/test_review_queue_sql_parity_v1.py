@@ -21,7 +21,7 @@ from tests.test_vsa_review_workboard_v1 import _obj
 
 
 @pytest.fixture
-def summary_database():
+def summary_database(monkeypatch):
     dsn = os.environ.get("METIS_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.fail("PostgreSQL was not bootstrapped during collection")
@@ -58,6 +58,9 @@ def summary_database():
     def connect():
         yield SimpleNamespace(execute=execute)
 
+    # The disposable stores below are not transaction participants.
+    from tests.test_console_navigation_performance import detach_read_transaction
+    detach_read_transaction(monkeypatch)
     subject = _PostgresBadgeCountsMixin()
     def objects_batch(ids):
         return {sid: [r["payload"] for r in con.execute(
