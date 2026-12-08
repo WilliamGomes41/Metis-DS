@@ -238,6 +238,7 @@ BLOCKER_LABELS = {
     "prepublication_projection_failed": "Metis kon de publicatie niet voorbereiden. Controleer de publicatiestatus en meld dit bij de beheerder voordat je opnieuw probeert.",
 }
 ERROR_COPY = {
+    "annotation_correction_pending": "Wacht op herbouw in Vorming. Daarna kun je de actuele versie beoordelen.",
     "docling_no_source_text": "Er is geen bruikbare brontekst vastgelegd. De verwerking is geblokkeerd. Controleer het bronbestand; lege en gescande pagina’s worden in deze route nog niet automatisch onderscheiden.",
     "docling_pages_unresolved": "Op één of meer pagina’s kon Metis niet vaststellen dat alle inhoud is ingelezen. Er zijn nog geen kennisobjecten gevormd. Per pagina staat hieronder wat er mis is en wat de herstelactie is; daarna kun je opnieuw verwerken.",
     "source_page_accounting_category_invalid": "Kies waarom deze pagina geen kennisinhoud bevat.",
@@ -1996,9 +1997,10 @@ def _review_section_groups(
     for index, (key, rows) in enumerate(groups.values()):
         path = " › ".join(key)
         title = key[-1] if key else "Brononderdeel nog te controleren"
+        count_label = "kennisobject" if len(rows) == 1 else "kennisobjecten"
         panels.append(
             f'<details class="review-section"{" open" if index == 0 else ""}>'
-            f'<summary>{_esc(title)} <span class="review-section-count">{len(rows)} passages</span></summary>'
+            f'<summary>{_esc(title)} <span class="review-section-count">{len(rows)} {count_label}</span></summary>'
             f'<p class="review-source-path">{_esc(path or "Geen bronpad beschikbaar")}</p>'
             '<ol class="object-index">'
             + "".join(
@@ -2419,7 +2421,7 @@ def _source_category_tiles(source_usage: dict[str, dict[str, Any]]) -> str:
 
 
 def _review_inventory_selection(objects, *, review_path, bindings, reviewer_id, task, fragments,
-                                source_only=False, followup_tasks=None):
+                                source_only=False, followup_tasks=None, pending_object_ids=frozenset()):
     """Classify the rows one Review list shows; the page and the view check share this selection."""
     from src.vorming.source_accountability_v1 import is_source_record, evidence_of
     from src.review.knowledge_object_state_v1 import derive_ko_state, is_definitively_approved, is_knowledge_object
@@ -2462,7 +2464,7 @@ def _review_inventory_selection(objects, *, review_path, bindings, reviewer_id, 
             if task == "disposition":
                 category = "disposition"
         if personal_knowledge and (
-            route_task not in {"batch", "contextual", "second_review"}
+            object_id in pending_object_ids or route_task not in {"batch", "contextual", "second_review"}
             or category != route_task or is_source_record(obj) or not is_knowledge_object(obj, review_path)
         ):
             continue
@@ -2487,13 +2489,14 @@ def review_check_rows(console, snapshot_id: str, *, reviewer_id: str) -> dict[st
     from src.vorming.source_accountability_v1 import is_source_record
     envelope = console._envelope(snapshot_id)
     review_path = review_path_for_klasse(envelope["class"])
-    objects, _revision = console.snapshot_objects_and_revision(snapshot_id)
-    bindings, fragments = _review_document_source_inputs(console, snapshot_id, objects, None)
+    from src.review.review_passage_read_v1 import read_review_document
+    inputs = read_review_document(console, console._account(reviewer_id), snapshot_id)
+    objects, bindings, fragments = inputs.objects, inputs.bindings, inputs.fragments
     pages, expected, sources = [], [], []
     for task in ("inventory", "disposition"):
         selected, handled, _ids = _review_inventory_selection(
             objects, review_path=review_path, bindings=bindings, reviewer_id=reviewer_id, task=task,
-            fragments=fragments)
+            fragments=fragments, pending_object_ids=inputs.pending_object_ids)
         first, navigation = review_queue_page(selected, snapshot_id, task, 1)
         count = -(-len(selected) // len(first)) if navigation else 1
         pages += [{"task": task, "queue_page": number} for number in range(1, count + 1)]
@@ -2520,6 +2523,7 @@ def _review_inventory(
     edit_exclusions: bool = False,
     page: int = 1,
     expected_source_list: str = "",
+    pending_object_ids: frozenset[str] = frozenset(),
 ) -> str:
     """Render Review work and source audit rows from the current revision."""
     from src.vorming.source_containers_v1 import source_accountability, partition
@@ -2557,7 +2561,8 @@ def _review_inventory(
     personal_knowledge = task == "inventory" and not source_only
     selected, handled_sources, disposition_ids = _review_inventory_selection(
         objects, review_path=review_path, bindings=bindings, reviewer_id=reviewer_id, task=task,
-        fragments=fragments, source_only=source_only, followup_tasks=followup_tasks)
+        fragments=fragments, source_only=source_only, followup_tasks=followup_tasks,
+        pending_object_ids=pending_object_ids)
     # Source-selection owns its existing complete exclusion form. Review pages
     # render only visible rows after exact source/actor classification.
     source_list = ''
@@ -2858,6 +2863,7 @@ def _render_review_index(
     console: OperationsConsole | None = None,
     batch_selection=None,
     expected_source_list: str = "",
+    pending_object_ids: frozenset[str] = frozenset(),
 ) -> str:
     task = normalize_review_task(task)
     bindings = list(bindings) if bindings is not None else None
@@ -2865,30 +2871,35 @@ def _render_review_index(
         return _review_inventory(snapshot_id, snapshot_objects, review_path=review_path,
                                  bindings=bindings, reviewer_id=reviewer_id, task=task,
                                  snapshot_revision=snapshot_revision, fragments=fragments, page=page,
-                                 expected_source_list=expected_source_list)
+                                 expected_source_list=expected_source_list, pending_object_ids=pending_object_ids)
     if task in {"", "contextual", "batch", "second_review"}:
+        eligible = [obj for obj in snapshot_objects if obj['object_id'] not in pending_object_ids]
         # This existing renderer owns all presentations of the one content task.
         routes = None
         if bindings is not None:
             routes = {str(row['object_id']): reviewer_route_for(row, review_path=review_path,
                 reviewer_id=reviewer_id, bindings=bindings, fragments=fragments)
-                for row in snapshot_objects}
+                for row in eligible}
         normal_content_html = ""
         if isinstance(console, ProportionateReviewConsole):
             normal_content_html = render_normal_risk_batch_panel(console, snapshot_id,
-                snapshot=(_review_route_objects(snapshot_objects, review_path=review_path,
+                snapshot=(_review_route_objects(eligible, review_path=review_path,
                     bindings=bindings, reviewer_id=reviewer_id, canonical_task="batch",
                     fragments=fragments, routes=routes), snapshot_revision),
                 selected_ids=batch_selection or (), include_individual=False,
                 source_inputs=(bindings, fragments), page=page)
+        from src.review.review_task_copy_v1 import REVIEW_TASK_COPY
         panels = []
-        for lane, title in (("contextual", "Voorstellen met een eigen oordeel"),
-                            ("second_review", "Onafhankelijke tweede beoordeling")):
-            queue = _review_route_objects(snapshot_objects, review_path=review_path,
+        for lane in ("contextual", "second_review"):
+            title, guidance = REVIEW_TASK_COPY[lane]
+            if lane == "second_review":
+                title, guidance = "Onafhankelijke tweede beoordeling", ""
+            queue = _review_route_objects(eligible, review_path=review_path,
                 bindings=bindings, reviewer_id=reviewer_id, canonical_task=lane, fragments=fragments, routes=routes)
-            visible, navigation = _review_queue_page(queue, snapshot_id, lane, page)
+            visible, navigation = _review_queue_page(queue, snapshot_id, lane, page, label='kennisobjecten')
             if queue:
-                panels.append('<section class="review-lane-' + ('slow' if lane == 'contextual' else 'second') + '"><h3>' + title + '</h3>' + navigation +
+                panels.append('<section class="review-lane-' + ('slow' if lane == 'contextual' else 'second') + '"><h3>' + title + '</h3>'
+                    + (f'<p>{guidance}</p>' if guidance else '') + navigation +
                     _review_section_groups(visible, snapshot_id, task=lane,
                         priority_ids={str(obj['object_id']) for obj in visible} if lane == 'contextual' else set(),
                         context_objects=snapshot_objects, review_path=review_path,
@@ -2900,7 +2911,8 @@ def _render_review_index(
             '<section data-content-review-workplace>' + content +
             f'<p><a href="/review?document={_esc(snapshot_id)}&amp;task=inventory">Bekijk jouw open kennisobjecten</a></p></section>')
     if task == "structure" and review_path == "boom":
-        paths = _review_route_objects(snapshot_objects, review_path=review_path, bindings=bindings,
+        eligible = [obj for obj in snapshot_objects if obj['object_id'] not in pending_object_ids]
+        paths = _review_route_objects(eligible, review_path=review_path, bindings=bindings,
             reviewer_id=reviewer_id, canonical_task="structure", fragments=fragments)
         header = _review_task_header(snapshot_id, f"Paden controleren ({len(paths)})",
             "Paden helpen bij het plaatsen van onderdelen. Zij veranderen de inhoud niet.")
@@ -3279,6 +3291,12 @@ def _render_review_room(
         if not formation_notice or review_path == "boom":
             evidence_link = _document_evidence_link(account, chosen_row)
         if not chosen_object_id:
+            if read_inputs is not None:
+                pending_object_ids = read_inputs.pending_object_ids
+            else:
+                pending_reader = getattr(getattr(console, 'workflow_document_store', None),
+                                         'pending_annotation_review_objects', None)
+                pending_object_ids = pending_reader([chosen])[chosen] if pending_reader else frozenset()
             objects_html += _render_review_index(
                 chosen,
                 snapshot_objects,
@@ -3289,6 +3307,7 @@ def _render_review_room(
                 bindings=bindings,
                 reviewer_id=reviewer_id, fragments=fragments,
                 page=queue_page, console=console, batch_selection=batch_selection,
+                pending_object_ids=pending_object_ids,
             )
         else:
             obj = next((row for row in snapshot_objects if row["object_id"] == chosen_object_id), None)
@@ -3736,7 +3755,10 @@ def create_console_app(
 
     @app.get("/help/{topic}", response_class=HTMLResponse)
     def task_instructions(request: Request, topic: str) -> str:
+        from src.review.review_task_copy_v1 import REVIEW_TASK_COPY
         account = _require(request)
+        individual_title, individual_help = REVIEW_TASK_COPY["contextual"]
+        batch_title, batch_help = REVIEW_TASK_COPY["batch"]
         topics = {
             "ingest": ("Document inleveren", "/ingest", """
               <h2>Documentgegevens</h2><p>Lever HTML, PDF of een vastgelegde beslisboom aan.
@@ -3747,7 +3769,9 @@ def create_console_app(
               controles blijven gelden. Bij bestaande reviewregels mag de uploader niet de enige reviewer zijn.</p>
               <h2>Verwerking</h2><p>Bij een richtlijn bevestig je de inhoudsopgave en annoteer je de bron. Rond Documentcontrole af en kies ‘Afronden en bouwen’.
               Bij een beslisboom start of hervat je de verwerking op de documentkaart in Vorming. De diagnose staat in Inzicht.</p>"""),
-            "review": ("Beoordelen", "/review", """
+            "review": ("Beoordelen", "/review", f"""
+              <h2>{individual_title}</h2><p>{individual_help}</p>
+              <h2>{batch_title}</h2><p>{batch_help}</p>
               <h2>Bron en betekenis</h2><p>Controleer de passage met de oorspronkelijke bron en de relevante context.
               Metis doet een voorstel; jij bepaalt wat met de passage gebeurt.
               Een zelfstandige passage is begrijpelijk zonder de rest van het document.

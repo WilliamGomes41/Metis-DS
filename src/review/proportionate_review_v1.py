@@ -187,10 +187,12 @@ def render_normal_risk_batch_panel(
             review_queue_page(batches, snapshot_id, 'batch', page, page_size=1, label='groepen'))
     revision = escape(revision, quote=True)
     safe_snapshot = escape(snapshot_id, quote=True)
+    from src.review.review_task_copy_v1 import REVIEW_TASK_COPY
+    title, guidance = REVIEW_TASK_COPY["batch"]
     panels: list[str] = [
         '<section class="review-normal-risk" aria-labelledby="normal-risk-title">',
-        '<h2 id="normal-risk-title">Passages selecteren en bevestigen</h2>',
-        f'<p>Maximaal {NORMAL_RISK_BATCH_MAX} passages per bevestiging.</p>',
+        f'<h2 id="normal-risk-title">{title}</h2>',
+        f'<p>{guidance} Je kunt maximaal {NORMAL_RISK_BATCH_MAX} kennisobjecten per keer bevestigen.</p>',
         navigation,
     ]
     batch_index = 0

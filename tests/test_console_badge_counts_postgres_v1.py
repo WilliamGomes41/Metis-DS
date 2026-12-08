@@ -339,7 +339,9 @@ def test_badges_use_constant_round_trips_and_reflect_next_read() -> None:
         assert second["ingest"] == 0
         assert second["review"] == 1
         assert second["publish"] == 2
-        assert workflow_connects == 4
+        # After a change the review inputs, including objects waiting on a rebuild
+        # after annotation, are read again in one read transaction.
+        assert workflow_connects == 6
         assert canonical.execute_calls == 2
     finally:
         store._connect = original_connect  # type: ignore[method-assign]

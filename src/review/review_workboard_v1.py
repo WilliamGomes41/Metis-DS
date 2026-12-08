@@ -40,28 +40,8 @@ from src.publication.publication_readiness_v1 import source_passage_closure, rev
 from src.review.review_duty_v1 import review_work_projection
 from src.review.review_interaction_v1 import _is_decision_event
 from src.review.review_ledger import read_events
+from src.review.review_task_copy_v1 import REVIEW_TASK_COPY
 from src.vorming.knowledge_materialisation_v1 import source_reconstruction_scope
-
-
-_TASK_COPY = {
-    "structure": ("Paden controleren", "Controleer de paden van de beslisboom"),
-    "contextual": (
-        "In samenhang beoordelen",
-        "Beoordeel passages die inhoudelijke of relationele context nodig hebben",
-    ),
-    "batch": (
-        "Vergelijkbare passages beoordelen",
-        "Beoordeel onafhankelijke vergelijkbare passages in overzichtelijke groepen",
-    ),
-    "second_review": (
-        "Tweede beoordeling",
-        "Beoordeel onafhankelijk exact dezelfde goedgekeurde objectversie",
-    ),
-    "disposition": (
-        "Bronpassages afhandelen",
-        "Bepaal wat met de nog open bronpassages moet gebeuren",
-    ),
-}
 
 
 @diagnostic_phase("authorization")
@@ -166,7 +146,7 @@ def _work_item_from_counts(
     else:
         work_state = "complete"
 
-    next_title, next_description = _TASK_COPY.get(next_task, ("", ""))
+    next_title, next_description = REVIEW_TASK_COPY.get(next_task, ("", ""))
     next_href = (
         f"/review?document={quote(snapshot_id, safe='')}&task={quote(next_task, safe='')}"
         if next_task
@@ -239,6 +219,7 @@ class ReviewWorkInputs:
     published: bool
     sources: Any = None
     graph_inventory: Any = None
+    pending_object_ids: frozenset[str] = frozenset()
 
 
 @source_reconstruction_scope(reuse_existing=True)
@@ -281,13 +262,19 @@ def review_work_item(
     open_headings = [row for row in headings if not _review_is_final(row)]
     heading_pending = len(open_headings)
 
+    pending_object_ids = inputs.pending_object_ids if inputs is not None else frozenset()
+    if inputs is None:
+        reader = getattr(getattr(console, 'workflow_document_store', None), 'pending_annotation_review_objects', None)
+        if reader is not None:
+            pending_object_ids = reader([snapshot_id])[snapshot_id]
+    reviewable = [obj for obj in objects if obj['object_id'] not in pending_object_ids]
     duties, duty_counts, route_counts = review_work_projection(
-        objects, review_path=review_path, reviewer_id=account_id,
+        reviewable, review_path=review_path, reviewer_id=account_id,
         bindings=bindings, fragments=fragments)
     from src.operations_console_v1 import slow_review_kind
     from src.object_taxonomy_v1 import review_priority_rank
     if review_path == 'boom':
-        duty = slow_review_duty(objects, review_path=review_path, bindings=bindings, fragments=fragments)
+        duty = slow_review_duty(reviewable, review_path=review_path, bindings=bindings, fragments=fragments)
         regular_individual = []
     else:
         duty = sorted([obj for obj in objects if obj['object_id'] in duties
@@ -501,9 +488,11 @@ def _personal_review_view(item: dict[str, Any]) -> dict[str, Any]:
     opened = 0 if closed else int(item.get('actionable_review_duties') or 0)
     second = 0 if closed else int(item.get('actionable_second_review_duties') or 0)
     href = ''
+    label = ''
     graph = str(item.get('next_href') or '').startswith('/review/decision-graph?')
     if not closed and graph and item['work_state'] == 'review':
         href = item['next_href']
+        label = item['next_title']
     elif opened:
         # Preserve the existing relative lane order; prose headings belong to Vorming.
         tasks = []
@@ -517,6 +506,7 @@ def _personal_review_view(item: dict[str, Any]) -> dict[str, Any]:
         task = next((name for name, count in tasks if count), '')
         if task:
             href = '/review?' + urlencode({'document': item['snapshot_id'], 'task': task})
+            label = REVIEW_TASK_COPY[task][0]
     if href:
         state = 'review'
     elif not closed and (int(item.get('review_duties') or 0)
@@ -524,7 +514,7 @@ def _personal_review_view(item: dict[str, Any]) -> dict[str, Any]:
         state = 'waiting'
     else:
         state = 'complete'
-    return dict(state=state, opened=opened, first=opened - second, second=second, href=href, graph=graph)
+    return dict(state=state, opened=opened, first=opened - second, second=second, href=href, graph=graph, label=label)
 
 
 def dashboard_review(console: OperationsConsole, account: dict[str, Any]) -> tuple[int | None, list[dict[str, str]]]:
@@ -545,7 +535,7 @@ def dashboard_review(console: OperationsConsole, account: dict[str, Any]) -> tup
             envelope = item['envelope']
             actions.append({
                 'title': envelope['title'], 'version': envelope['version'], 'href': view['href'],
-                'label': item['next_title'] or 'Naar beoordeling',
+                'label': view['label'] or 'Naar beoordeling',
             })
     return total if complete else None, actions
 
@@ -882,7 +872,8 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
             navigation = read_review_navigation(console, account, document)
             if not chosen_task:
                 from src.review.review_cockpit_v1 import ordinary_review_queue
-                queue = ordinary_review_queue(navigation.objects,
+                queue = ordinary_review_queue(
+                    [row for row in navigation.objects if row['object_id'] not in navigation.pending_object_ids],
                     review_path=review_path_for_klasse(navigation.envelope['class']),
                     bindings=navigation.bindings, fragments=navigation.fragments)
                 # A completed passage has left the actionable queue. Locate its
@@ -894,7 +885,8 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
             else:
                 from src.review.review_duty_v1 import reviewer_route_for
                 object = next((str(row['object_id']) for row in navigation.objects
-                    if row['object_id'] != after and (route := reviewer_route_for(row,
+                    if row['object_id'] != after and row['object_id'] not in navigation.pending_object_ids
+                    and (route := reviewer_route_for(row,
                         review_path=review_path_for_klasse(navigation.envelope['class']),
                         reviewer_id=account['account_id'], bindings=navigation.bindings,
                         fragments=navigation.fragments)) and route.get('actionable')
@@ -935,7 +927,8 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
         chosen = document.strip()
         if after_batch and chosen_task == 'batch' and read_inputs is not None:
             from src.review.proportionate_review_v1 import normal_risk_batch_queue
-            remaining = normal_risk_batch_queue(read_inputs.objects,
+            remaining = normal_risk_batch_queue(
+                [row for row in read_inputs.objects if row['object_id'] not in read_inputs.pending_object_ids],
                 review_path=review_path_for_klasse(read_inputs.envelope['class']),
                 bindings=read_inputs.bindings, fragments=read_inputs.fragments)
             if not remaining:

@@ -697,6 +697,24 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         except Exception as exc:
             raise WorkflowDocumentStoreError("workflow_document_objects_read_failed") from exc
 
+    def pending_annotation_review_objects(self, snapshot_ids: list[str]) -> dict[str, set[str]]:
+        """Read the same affected object IDs the approval trigger uses."""
+        if not snapshot_ids:
+            return {}
+        pending = {sid: set() for sid in snapshot_ids}
+        try:
+            with self._connect() as con:
+                rows = con.execute(
+                    "SELECT a.snapshot_id, p.object_id FROM workflow.annotation_sets a "
+                    "CROSS JOIN LATERAL workflow.annotation_pending_objects(a.snapshot_id) p "
+                    "WHERE a.snapshot_id=ANY(%s)", (snapshot_ids,),
+                ).fetchall()
+            for row in rows:
+                pending[row["snapshot_id"]].add(row["object_id"])
+        except Exception as exc:
+            raise WorkflowDocumentStoreError("workflow_pending_annotation_review_read_failed") from exc
+        return pending
+
     def list_object_histories_batch(self, snapshot_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         if not snapshot_ids:
             return {}
