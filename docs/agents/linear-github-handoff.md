@@ -91,6 +91,8 @@ Ongestructureerde teksten worden niet door een taalmodel als sluitingsbewijs
 geïnterpreteerd. Legacy zonder gestructureerde overdracht wordt als onbekend
 zichtbaar; het wordt niet uit een groene CI-run gereconstrueerd.
 
+Bij het klaarzetten van de GitHub-opdracht koppelt een repositorybeheerder het bestaande werkpakket in team MET met het issue-label `linear:MET-…`. De PR-controle en synchronisatie lezen dezelfde registratie. Het bedieningsprotocol beschrijft correcties en de overgang van de historische koppelingen. [GitHub–Linear-bewaking](linear-github-sync.md#nieuwe-koppeling-en-overdracht)
+
 Elke PR noemt precies één primaire koppeling: `Fixes MET-…` (afrondend; `Closes`
 en `Resolves` werken ook) óf `Part of MET-…` (deelslice). Hij bevat de volgende
 overdracht met de **echte head-SHA**. `remaining_work` gaat over het volledige

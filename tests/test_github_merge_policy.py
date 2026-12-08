@@ -222,7 +222,7 @@ def test_required_handoff_has_one_unconditional_pr_job_including_body_edits():
     workflow = workflows[owners[0]]
     events = workflow.get("on", workflow.get(True))
     assert events == {"pull_request": {"types": ["opened", "synchronize", "reopened", "edited"]}}
-    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["permissions"] == {"contents": "read", "issues": "read", "pull-requests": "read"}
     job = workflow["jobs"]["handoff-contract"]
     assert "if" not in job and "permissions" not in job and "continue-on-error" not in job
     assert all("if" not in s and "continue-on-error" not in s for s in job["steps"])

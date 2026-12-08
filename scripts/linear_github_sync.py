@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -19,6 +20,9 @@ REPO_URL = "https://github.com/" + REPOSITORY
 TEAM_ID = "2766ee91-9cc4-449b-92db-12ce6593d76a"
 MARKER = "<!-- metis-github-linear-sync-v1 -->"
 CONFIG = Path(__file__).resolve().parents[1] / "config/linear_github_sync.v1.json"
+LABEL_PREFIX = "linear:"
+BINDING_LABEL = re.compile(r"linear:(MET-[1-9][0-9]*)\Z")
+OWNER_ID = 138479018
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 HANDOFF = re.compile(r"<!--\s*metis-linear-handoff-v1\s*\n(.*?)\n\s*-->", re.S)
 # Closing keywords close the ticket on merge; Part of links a partial slice only.
@@ -43,9 +47,18 @@ class Binding:
     linear_issue: str
 
 
-def load_bindings(path: Path = CONFIG) -> list[Binding]:
+def load_bindings(path: Path = CONFIG, *, base: str | None = None) -> list[Binding]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        if base is None:
+            contents = path.read_bytes()
+        else:
+            if not isinstance(base, str) or not re.fullmatch(r"[a-f0-9]{40}", base):
+                raise SyncError("Ongeldige PR-basis voor de historische koppelingen")
+            contents = subprocess.check_output(
+                ["git", "show", f"{base}:config/linear_github_sync.v1.json"],
+                cwd=CONFIG.parents[1], stderr=subprocess.DEVNULL,
+            )
+        data = json.loads(contents)
         if (data["version"] != 1 or data["repository"] != REPOSITORY
                 or data["team_id"] != TEAM_ID):
             raise SyncError("Configuratie valt buiten repository/team-scope")
@@ -57,7 +70,7 @@ def load_bindings(path: Path = CONFIG) -> list[Binding]:
                 or len({b.github_issue for b in result}) != len(result)):
             raise SyncError("Dubbele identiteitskoppeling")
         return result
-    except (KeyError, TypeError, ValueError, OSError) as exc:
+    except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         raise SyncError("Configuratie ontbreekt of is ongeldig") from exc
 
 
@@ -106,6 +119,9 @@ def validate_pr_handoff(body: str, head: str, bindings: list[Binding], *, branch
         raise SyncError("PR-koppeling en resterend werk spreken elkaar tegen")
     closing_targets = {target.casefold() for target in GITHUB_CLOSING.findall(body)}
     if partial:
+        references = re.findall(r"^\s*Refs\s+#([1-9][0-9]*)\b", body, re.I | re.M)
+        if references and str(binding.github_issue) not in references:
+            raise SyncError(f"Deel-PR verwijst niet naar het gekoppelde GitHub-issue #{binding.github_issue}")
         if closing_targets:
             raise SyncError("Een deel-PR mag geen GitHub-issue sluiten")
         if LINEAR_BRANCH_ISSUE.search(branch):
@@ -119,8 +135,8 @@ def validate_pr_handoff(body: str, head: str, bindings: list[Binding], *, branch
 
 
 class Api:
-    def __init__(self, github_token: str, linear_key: str):
-        if not github_token or not linear_key:
+    def __init__(self, github_token: str, linear_key: str | None = None):
+        if not github_token or linear_key == "":
             raise SyncError("GITHUB_TOKEN of LINEAR_API_KEY ontbreekt; synchronisatie niet actief")
         self.github_token, self.linear_key = github_token, linear_key
 
@@ -132,6 +148,8 @@ class Api:
                               "Accept": "application/vnd.github+json"})
 
     def linear(self, query: str, variables: dict):
+        if not self.linear_key:
+            raise SyncError("Linear-toegang ontbreekt")
         result = self._request("https://api.linear.app/graphql",
                                {"Authorization": self.linear_key}, {"query": query, "variables": variables})
         if not isinstance(result, dict) or result.get("errors") or not isinstance(result.get("data"), dict):
@@ -158,6 +176,7 @@ class Api:
 class GitHub:
     def __init__(self, api: Api):
         self.api = api
+        self.issues = {}
 
     def pages(self, path: str) -> list[dict]:
         result = []
@@ -173,11 +192,83 @@ class GitHub:
     def pulls(self) -> list[dict]:
         return self.pages("pulls?state=all&sort=updated&direction=desc")
 
-    def issue_and_comments(self, number: int):
-        issue = self.api.github(f"/repos/{REPOSITORY}/issues/{number}")
+    def registration_issues(self, identifier):
+        query = {"state": "all"}
+        if identifier is not None:
+            query["labels"] = LABEL_PREFIX + identifier
+        rows = self.pages("issues?" + urllib.parse.urlencode(query))
+        self.issues.update((row["number"], row) for row in rows if "pull_request" not in row)
+        return rows
+
+    def registration_events(self, number):
+        return self.pages(f"issues/{number}/events?")
+
+    def binding_admin(self, actor):
+        if actor.get("id") == OWNER_ID:
+            return True
+        if not actor.get("login") or not actor.get("id"):
+            return False
+        login = urllib.parse.quote(actor["login"], safe="")
+        access = self.api.github(f"/repos/{REPOSITORY}/collaborators/{login}/permission")
+        return access.get("permission") == "admin" and access["user"]["id"] == actor["id"]
+
+    def issue(self, number):
+        issue = self.issues.get(number) or self.api.github(f"/repos/{REPOSITORY}/issues/{number}")
         if issue.get("number") != number or "pull_request" in issue:
             raise SyncError("Koppeling verwijst niet naar de bedoelde GitHub-issue")
-        return issue, self.pages(f"issues/{number}/comments?sort=updated")
+        return issue
+
+    def issue_and_comments(self, number: int):
+        return self.issue(number), self.pages(f"issues/{number}/comments?sort=updated")
+
+
+def registration_labels(issue):
+    return [label["name"] for label in issue["labels"]
+            if label["name"].casefold().startswith(LABEL_PREFIX)]
+
+
+def issue_bindings(legacy, github, identifier=None):
+    """Use the last authorized issue assignment. Never resurrect a removed registration."""
+    seeds = {row.github_issue: row.linear_issue for row in legacy}
+    rows = {row["number"]: row for row in github.registration_issues(identifier)}
+    relevant = {number for number, old in seeds.items() if identifier is None or old == identifier}
+    relevant.update(number for number, row in rows.items() if registration_labels(row))
+    resolved = {}
+    for number in sorted(relevant):
+        row = rows.get(number) or github.issue(number)
+        labels = registration_labels(row)
+        if "pull_request" in row or len(labels) > 1 or any(not BINDING_LABEL.fullmatch(n) for n in labels):
+            raise SyncError(f"Ongeldige of meervoudige Linear-registratie op #{number}")
+        history = [event for event in github.registration_events(number)
+                   if event["event"] in {"labeled", "unlabeled"}
+                   and event["label"]["name"].casefold().startswith(LABEL_PREFIX)]
+        current = seeds.get(number)
+        if history and not github.binding_admin(history[-1]["actor"] or {}):
+            raise SyncError(f"Registratiewijziging op #{number} vereist een repositorybeheerder")
+        if labels:
+            label = labels[0]
+            assignments = [e for e in history if e["label"]["name"] == label]
+            if not assignments or assignments[-1]["event"] != "labeled":
+                raise SyncError(f"Herkomst van {label} op #{number} ontbreekt")
+            if assignments[-1] != history[-1] and not github.binding_admin(assignments[-1]["actor"] or {}):
+                raise SyncError(f"Registratie op #{number} vereist een repositorybeheerder")
+            current = BINDING_LABEL.fullmatch(label)[1]
+        elif history:
+            # Even a removed override must never silently restore the old seed.
+            current = None
+        if current and (identifier is None or current == identifier):
+            if current in resolved:
+                raise SyncError(f"{current} staat op zowel #{resolved[current]} als #{number}")
+            resolved[current] = number
+    return [Binding(number, key) for key, number in resolved.items()]
+
+
+def event_bindings(pr, github):
+    targets = PRIMARY.findall(pr.get("body") or "")
+    if len(targets) != 1:
+        raise SyncError("PR vereist precies één primaire MET-koppeling")
+    seeds = load_bindings(base=pr["base"]["sha"])
+    return issue_bindings(seeds, github, targets[0][1].upper())
 
 
 ISSUE_QUERY = """query SyncIssue($id: String!, $after: String) {
@@ -292,7 +383,7 @@ def owned(comments: list[dict]) -> dict | None:
     return matches[0] if matches else None
 
 
-def reconcile(bindings: list[Binding], github, linear, *, apply: bool) -> dict[str, int]:
+def reconcile(bindings: list[Binding], github, linear, *, apply: bool, verify_binding=None) -> dict[str, int]:
     pulls, prepared, contradictions = github.pulls(), [], []
     # Resolve every source/target before starting writes; an unavailable source is not 'done'.
     for binding in bindings:
@@ -323,6 +414,8 @@ def reconcile(bindings: list[Binding], github, linear, *, apply: bool) -> dict[s
         fresh, comments = linear.read(binding.linear_issue)
         if fresh["updatedAt"] != issue["updatedAt"] or owned(comments) != previous:
             raise SyncError("Linear-doel gewijzigd; geen conflict overschrijven")
+        if verify_binding:
+            verify_binding(binding)
         linear.save_comment(issue["id"], previous["id"] if previous else None, body)
         _, after_comments = linear.read(binding.linear_issue)
         after = owned(after_comments)
@@ -341,17 +434,34 @@ def main(argv=None) -> int:
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:
-        bindings = load_bindings()
         if args.validate_event:
             event = json.loads(args.validate_event.read_text(encoding="utf-8"))
-            pr = event["pull_request"]
+            original = event["pull_request"]
+            api = Api(os.environ.get("GITHUB_TOKEN", ""))
+            number = original["number"]
+            if type(number) is not int or number <= 0:
+                raise SyncError("Ongeldig PR-nummer")
+            pr = api.github(f"/repos/{REPOSITORY}/pulls/{number}")
+            if pr["head"]["sha"] != original["head"]["sha"]:
+                raise SyncError("PR-head is gewijzigd sinds deze run")
+            # A rerun keeps the original event, while PR text and issue labels
+            # can change independently. Only its checked-out base stays pinned.
+            bindings = event_bindings({**pr, "base": original["base"]}, GitHub(api))
             validate_pr_handoff(pr.get("body") or "", pr["head"]["sha"], bindings, branch=pr["head"]["ref"])
             print("PR-overdracht geldig op exacte head")
         elif args.check_config:
-            print(f"Scope en {len(bindings)} unieke koppelingen geldig")
+            print(f"Scope en {len(load_bindings())} unieke historische koppelingen geldig")
         else:
             api = Api(os.environ.get("GITHUB_TOKEN", ""), os.environ.get("LINEAR_API_KEY", ""))
-            result = reconcile(bindings, GitHub(api), Linear(api), apply=args.apply)
+            github = GitHub(api)
+            seeds = load_bindings()
+            bindings = issue_bindings(seeds, github)
+
+            def verify_binding(binding):
+                if issue_bindings(seeds, GitHub(api), binding.linear_issue) != [binding]:
+                    raise SyncError(f"Registratie voor {binding.linear_issue} is gewijzigd tijdens synchronisatie")
+
+            result = reconcile(bindings, github, Linear(api), apply=args.apply, verify_binding=verify_binding)
             print(json.dumps({"mode": "apply" if args.apply else "dry-run", **result}))
         return 0
     except (SyncError, KeyError, TypeError, ValueError, OSError) as exc:
