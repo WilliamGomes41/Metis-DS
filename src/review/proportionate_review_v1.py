@@ -187,7 +187,7 @@ def render_normal_risk_batch_panel(
             review_queue_page(batches, snapshot_id, 'batch', page, page_size=1, label='groepen'))
     revision = escape(revision, quote=True)
     safe_snapshot = escape(snapshot_id, quote=True)
-    from src.review.review_workboard_v1 import REVIEW_TASK_COPY
+    from src.review.review_task_copy_v1 import REVIEW_TASK_COPY
     title, guidance = REVIEW_TASK_COPY["batch"]
     panels: list[str] = [
         '<section class="review-normal-risk" aria-labelledby="normal-risk-title">',

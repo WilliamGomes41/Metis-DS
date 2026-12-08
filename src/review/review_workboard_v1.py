@@ -40,28 +40,8 @@ from src.publication.publication_readiness_v1 import source_passage_closure, rev
 from src.review.review_duty_v1 import review_work_projection
 from src.review.review_interaction_v1 import _is_decision_event
 from src.review.review_ledger import read_events
+from src.review.review_task_copy_v1 import REVIEW_TASK_COPY
 from src.vorming.knowledge_materialisation_v1 import source_reconstruction_scope
-
-
-REVIEW_TASK_COPY = {
-    "structure": ("Paden controleren", "Controleer de paden van de beslisboom"),
-    "contextual": (
-        "Per kennisobject beoordelen",
-        "Controleer ieder kennisobject aan de hand van de bron en de voorwaarden, uitzonderingen of onderbouwing die erbij horen.",
-    ),
-    "batch": (
-        "Vergelijkbare kennisobjecten samen bevestigen",
-        "Controleer elk kennisobject in de groep voordat je je selectie samen bevestigt.",
-    ),
-    "second_review": (
-        "Tweede beoordeling",
-        "Beoordeel onafhankelijk exact dezelfde goedgekeurde objectversie",
-    ),
-    "disposition": (
-        "Bronpassages afhandelen",
-        "Bepaal wat met de nog open bronpassages moet gebeuren",
-    ),
-}
 
 
 @diagnostic_phase("authorization")

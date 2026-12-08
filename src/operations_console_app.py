@@ -2888,7 +2888,7 @@ def _render_review_index(
                     fragments=fragments, routes=routes), snapshot_revision),
                 selected_ids=batch_selection or (), include_individual=False,
                 source_inputs=(bindings, fragments), page=page)
-        from src.review.review_workboard_v1 import REVIEW_TASK_COPY
+        from src.review.review_task_copy_v1 import REVIEW_TASK_COPY
         panels = []
         for lane in ("contextual", "second_review"):
             title, guidance = REVIEW_TASK_COPY[lane]
@@ -3755,7 +3755,7 @@ def create_console_app(
 
     @app.get("/help/{topic}", response_class=HTMLResponse)
     def task_instructions(request: Request, topic: str) -> str:
-        from src.review.review_workboard_v1 import REVIEW_TASK_COPY
+        from src.review.review_task_copy_v1 import REVIEW_TASK_COPY
         account = _require(request)
         individual_title, individual_help = REVIEW_TASK_COPY["contextual"]
         batch_title, batch_help = REVIEW_TASK_COPY["batch"]

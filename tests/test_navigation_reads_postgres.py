@@ -48,8 +48,9 @@ def test_native_navigation_count_matches_workboard_with_six_connections(
     with performance_scope() as metrics:
         counts = console.waiting_task_counts(primary)
     assert counts["review"] == expected == 2
-    # Full production topology also reads the canonical publication authority.
-    assert metrics.connections == 6 and metrics.queries == 6
+    # Full production topology also reads the canonical publication authority and
+    # one batched read of knowledge objects that wait on a rebuild after annotation.
+    assert metrics.connections == 7 and metrics.queries == 7
     for sid, objects in fixture.objects.items():
         obj = objects[0]
         reviews.replace_snapshot_bindings(sid, [tuple_record(

@@ -476,11 +476,9 @@ class _PostgresBadgeCountsMixin:
                     self._tree_publication_batch.reset(token)
             if any(lifecycle.get(sid) is None for sid in ids):
                 raise ConsoleError("durable_lifecycle_status_read_failed")
-            from src.workflows.workflow_transaction_v1 import workflow_read_transaction
-            with workflow_read_transaction(self.workflow_document_store):
-                objects = self.workflow_document_store.list_current_objects_batch(ids)
-                bindings = self.workflow_review_store.read_bindings(ids)
-                pending = self.workflow_document_store.pending_annotation_review_objects(ids)
+            objects = self.workflow_document_store.list_current_objects_batch(ids)
+            bindings = self.workflow_review_store.read_bindings(ids)
+            pending = self.workflow_document_store.pending_annotation_review_objects(ids)
             for sid in ids:
                 if summaries[sid].pop('_metadata_only', False):
                     summaries[sid]['envelope'], _generation = self.workflow_document_store.review_document_input(sid)
@@ -583,11 +581,9 @@ class _PostgresBadgeCountsMixin:
             summaries = {sid: summary for sid, summary in summaries.items()
                          if lifecycle[sid]["workflow_status"] != "closed"}
             explicit_ids = list(summaries)
-            from src.workflows.workflow_transaction_v1 import workflow_read_transaction
-            with workflow_read_transaction(self.workflow_document_store):
-                objects = self.workflow_document_store.list_current_objects_batch(explicit_ids)
-                bindings = self.workflow_review_store.read_bindings(explicit_ids) if explicit_ids else {}
-                pending = self.workflow_document_store.pending_annotation_review_objects(explicit_ids)
+            objects = self.workflow_document_store.list_current_objects_batch(explicit_ids)
+            bindings = self.workflow_review_store.read_bindings(explicit_ids) if explicit_ids else {}
+            pending = self.workflow_document_store.pending_annotation_review_objects(explicit_ids)
             for sid in explicit_ids:
                 current = {obj["object_id"]: obj for obj in objects[sid]}
                 checked = []

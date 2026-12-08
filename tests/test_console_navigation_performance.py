@@ -39,7 +39,8 @@ class NavigationProbe(_PostgresBadgeCountsMixin, ProportionateReviewConsole):
         self.bindings = {}
         self.releases = {}
         self.canonical_publication_store = object()
-        self.workflow_document_store = SimpleNamespace(list_current_objects_batch=self.object_batch)
+        self.workflow_document_store = SimpleNamespace(list_current_objects_batch=self.object_batch,
+                                                       pending_annotation_review_objects=lambda ids: {sid: set() for sid in ids})
         self.workflow_review_store = SimpleNamespace(read_bindings=self.binding_batch)
         self._bindings = {}
         for n in range(documents):
