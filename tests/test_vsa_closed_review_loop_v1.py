@@ -38,7 +38,7 @@ class _ExistingPublicationGate:
         self._objects = objects
         self._blockers = list(blockers or [])
 
-    def snapshot_objects(self, _snapshot_id: str) -> list[dict[str, Any]]:
+    def snapshot_objects(self, _snapshot_id: str, *, envelope=None) -> list[dict[str, Any]]:
         return self._objects
 
     def technical_publication_readiness(

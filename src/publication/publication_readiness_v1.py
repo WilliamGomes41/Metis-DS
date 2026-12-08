@@ -191,30 +191,13 @@ class PublicationReadinessMixin:
         envelope = self._envelope(snapshot_id) if hasattr(self, "_envelope") else {}
         if envelope.get("decision_graph") and hasattr(self,"_tree_envelope"):
             envelope=self._tree_envelope(snapshot_id,envelope=envelope,prepared=tree_input)
-        try:
-            objects = self.snapshot_objects(  # type: ignore[attr-defined]
-                snapshot_id, envelope=envelope
-            )
-        except TypeError as exc:
-            if "unexpected keyword argument" not in str(exc):
-                raise
-            objects = self.snapshot_objects(snapshot_id)  # type: ignore[attr-defined]
+        objects = self.snapshot_objects(snapshot_id, envelope=envelope)  # type: ignore[attr-defined]
         if hasattr(self, "object_review_bindings"):
-            try:
-                bindings = self.object_review_bindings(snapshot_id, objects=objects)
-            except TypeError as exc:
-                if "unexpected keyword argument" not in str(exc):
-                    raise
-                bindings = self.object_review_bindings(snapshot_id)
+            bindings = self.object_review_bindings(snapshot_id, objects=objects)
         else:
             bindings = []
         if hasattr(self, "review_source_fragments"):
-            try:
-                fragments = self.review_source_fragments(snapshot_id, envelope=envelope)
-            except TypeError as exc:
-                if "unexpected keyword argument" not in str(exc):
-                    raise
-                fragments = self.review_source_fragments(snapshot_id)
+            fragments = self.review_source_fragments(snapshot_id, envelope=envelope)
         else:
             fragments = None
         from src.review.beslisboom_path_v1 import review_path_for_klasse

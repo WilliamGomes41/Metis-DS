@@ -40,7 +40,7 @@ class _QueueConsole(ProportionateReviewConsole):
         self._test_objects = objects
         self._test_status = status
 
-    def snapshot_objects(self, _snapshot_id: str) -> list[dict[str, Any]]:
+    def snapshot_objects(self, _snapshot_id: str, *, envelope=None) -> list[dict[str, Any]]:
         return deepcopy(self._test_objects)
 
     def object_review_bindings(self, _snapshot_id: str, **kwargs) -> list[dict[str, Any]]:
