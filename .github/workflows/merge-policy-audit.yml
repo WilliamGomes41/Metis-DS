@@ -1,0 +1,36 @@
+name: Audit main merge policy
+
+on:
+  schedule:
+    - cron: '37 6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - config/github_merge_policy.v1.json
+      - scripts/check_github_merge_policy.py
+      - .github/workflows/merge-policy-audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate active GitHub rules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          policy=config/github_merge_policy.v1.json
+          ruleset_id=$(jq -er '.ruleset_id | numbers' "$policy")
+          snapshot="$RUNNER_TEMP/g1.json"
+          gh api "repos/$GITHUB_REPOSITORY/rulesets/$ruleset_id" > "$snapshot"
+          python3 scripts/check_github_merge_policy.py --ruleset "$snapshot"

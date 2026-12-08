@@ -6,6 +6,7 @@
 """
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -58,6 +59,41 @@ def planned_snapshot():
     snapshot = before_test_cutover()
     snapshot.update(plan_ruleset(snapshot, POLICY, retire_legacy_test_checks=True))
     return snapshot
+
+
+@pytest.mark.parametrize("scenario", ["valid", "stale", "partial", "denied"])
+def test_hosted_audit_checks_the_fetched_snapshot_and_propagates_errors(tmp_path, scenario):
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/merge-policy-audit.yml").read_text()
+    )
+    events = workflow[True]  # PyYAML's YAML 1.1 parser decodes 'on' as True.
+    assert set(events) == {"schedule", "push", "workflow_dispatch"}
+    assert events["push"]["branches"] == ["main"]
+    assert workflow["permissions"] == {"contents": "read"}
+    job = workflow["jobs"]["audit"]
+    assert job["if"] == "github.ref == 'refs/heads/main'"
+    step = job["steps"][-1]
+    snapshot = planned_snapshot()
+    if scenario == "stale":
+        snapshot["rules"][2]["parameters"]["strict_required_status_checks_policy"] = False
+    elif scenario == "partial":
+        del snapshot["bypass_actors"]
+    (tmp_path / "response.json").write_text(json.dumps(snapshot))
+    gh = tmp_path / "gh"
+    gh.write_text(
+        '#!/bin/sh\n'
+        'test "$*" = "api repos/WilliamGomes41/Metis-DS/rulesets/21686159" || exit 2\n'
+        'test "$SCENARIO" != denied || exit 3\n'
+        'cat "$RUNNER_TEMP/response.json"\n'
+    )
+    gh.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-c", step["run"]], cwd=ROOT, capture_output=True, text=True,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
+             "RUNNER_TEMP": str(tmp_path), "GITHUB_REPOSITORY": POLICY["repository"],
+             "SCENARIO": scenario},
+    )
+    assert result.returncode == {"valid": 0, "stale": 1, "partial": 1, "denied": 3}[scenario]
 
 
 def test_earlier_baseline_exposes_missing_consolidated_check_handoff_and_threads():
