@@ -64,15 +64,9 @@ If anything other than `None` applies:
 - **onzekerheid**:
 - **advies**:
 
-## Controlerapport Forge
+## Mergebesluit
 
-Merge-poort = verplichte CI-checks (groen op de exacte head) + dit controlerapport van Forge.
-Mergen pas na William's letterlijke GO.
-
-- **head**:
-- **verplichte CI-checks**:
-- **bevindingen / blockers**:
-- **oordeel Forge**: PASS | FAIL
+William geeft zijn letterlijke GO voor de exacte PR-head zodra de verplichte CI-checks groen zijn en blokkerende reviewpunten zijn afgehandeld.
 
 ## Verification
 

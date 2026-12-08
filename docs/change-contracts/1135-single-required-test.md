@@ -6,7 +6,7 @@ Proof: Gedragstests voor de eindcheck en de omschakeling, versiecontroles over d
 Touches lifecycle invariants: no
 Rewrite risk: none
 
-Werkpakket [GitHub #1135](https://github.com/WilliamGomes41/Metis-DS/issues/1135) · [Linear MET-133](https://linear.app/metis-phoenix/issue/MET-133). De projectlead gaf op 22 november 2026 in de sessie de opdracht **Richt in** voor de afgesproken consolidatie. De PR volgt het bestaande Forge-controlerapport en het afzonderlijke mergebesluit. [Uitvoeringscontract](../agents/execution-contract.md)
+Werkpakket [GitHub #1135](https://github.com/WilliamGomes41/Metis-DS/issues/1135) · [Linear MET-133](https://linear.app/metis-phoenix/issue/MET-133). De projectlead gaf op 22 november 2026 in de sessie de opdracht **Richt in** voor de afgesproken consolidatie. Voor de PR gelden de [actuele mergeafspraken in AGENTS.md](../../AGENTS.md#done-means-evidence). [Uitvoeringscontract](../agents/execution-contract.md)
 
 ## Eén uitslag
 

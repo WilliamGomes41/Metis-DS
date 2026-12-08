@@ -151,7 +151,7 @@ def test_deployment_protocol_is_mandatory_and_keeps_the_container_route() -> Non
     for evidence in (
         "deployment_verified commit=<sha>", "pg_stat_activity", "request_finished",
         "linear-github-handoff.md", "Done = gemerged op main",
-        "Forge zet het label `live`",
+        "De uitvoerder van de deployment zet het label `live`",
     ):
         assert evidence in protocol
     assert "gemerged + gedeployed + geverifieerd" not in protocol
@@ -235,19 +235,22 @@ def test_pr_template_and_agents_use_closing_keywords_and_live_label() -> None:
     assert "al gemergde PR" in sync_doc and "waarschuwing" in sync_doc
 
 
-def test_merge_gate_is_required_ci_plus_forge_report_and_forge_sets_live() -> None:
-    """Besluit William 22-11-2026: Sherlock- en Argos-gate vervallen."""
+def test_merge_gate_requires_green_ci_and_williams_go_for_the_reviewed_head() -> None:
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert "Merge gate = required CI checks + Forge's control report" in agents
-    assert "Forge sets the label `live` after post-deploy proof" in agents
-    assert "only after William's literal GO" in agents
+    assert "required CI checks pass" in agents
+    assert "blocking review findings are resolved" in agents
+    assert "William gives his literal GO for the exact PR head" in agents
+    assert "deployment operator sets the label `live` after post-deploy proof" in agents
+    assert "Do not merge your own PR." in agents
     contract = (ROOT / "docs/agents/linear-github-handoff.md").read_text(encoding="utf-8")
-    assert "Merge-poort = verplichte CI-checks + controlerapport van Forge" in contract
-    assert "Forge zet het label `live`" in contract
-    assert "pas na William's letterlijke GO" in contract
     template = (ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8")
-    assert "## Controlerapport Forge" in template
+    for text in (contract, template):
+        assert "William geeft zijn letterlijke GO voor de exacte PR-head" in text
+        assert "verplichte CI-checks" in text
+        assert "blokkerende reviewpunten zijn afgehandeld" in text
+    assert "De uitvoerder van de deployment zet het label `live` na het post-deploy-bewijs" in contract
     for text in (agents, contract, template):
+        assert "forge" not in text.casefold()
         assert "Argos zet" not in text and "gate-rapport van Argos" not in text
 
 
