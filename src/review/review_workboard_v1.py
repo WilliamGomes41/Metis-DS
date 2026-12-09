@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 import src.operations_console_app as console_ui
 from src.review.beslisboom_path_v1 import review_path_for_klasse
-from src.review.four_eyes_v1 import is_forbidden_reviewer
+from src.review.reviewer_identity_v1 import is_forbidden_reviewer
 from src.documents.document_status_ui_v1 import current_document_lifecycle_status
 from src.operations_console_app import (
     COOKIE,

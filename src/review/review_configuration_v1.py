@@ -80,7 +80,7 @@ def validate_configuration(value: Any, *, uploader_id: str) -> dict[str, Any]:
     if value["source"] == "chosen" and len(reviewers) != MINIMUM_REVIEWERS[option]:
         # Alleen nieuwe uploadkeuzes; een legacy_default of migrated_policy MAG NIET ongeldig worden.
         raise ValueError("review_configuration_reviewer_count_mismatch")
-    from src.review.four_eyes_v1 import is_forbidden_reviewer
+    from src.review.reviewer_identity_v1 import is_forbidden_reviewer
     if any(is_forbidden_reviewer(item) for item in reviewers):
         raise ValueError("forbidden_reviewer_identity")
     if option == "uploader_sole" and is_forbidden_reviewer(uploader_id):

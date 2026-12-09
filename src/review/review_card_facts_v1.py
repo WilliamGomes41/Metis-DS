@@ -169,7 +169,7 @@ def prepare_source_proof(obj, fragments):
 
 
 def prepare_object_facts(obj, *, proof):
-    from src.review.four_eyes_v1 import HIGH_RISK_FIELDS
+    from src.review.review_risk_fields_v1 import HIGH_RISK_FIELDS
     if proof['input_hash'] != stable_hash(source_input(obj)):
         raise ValueError('review_card_source_input_mismatch')
     keys = ('object_id', 'object_version', 'document_id', 'parent_object_id', 'object_type',

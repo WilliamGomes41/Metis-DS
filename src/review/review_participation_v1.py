@@ -31,7 +31,7 @@ def execute(console, **command):
 
 def _reviewer(console, account_id):
     actor = console._require_role(account_id, "reviewer")
-    from src.review.four_eyes_v1 import reviewer_is_agent
+    from src.review.reviewer_identity_v1 import reviewer_is_agent
     if actor.get("retirement") or actor.get("blocked") or actor.get("disabled") or reviewer_is_agent(actor):
         raise ConsoleError("reviewer_unavailable")
     return actor

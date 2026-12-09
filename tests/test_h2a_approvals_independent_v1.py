@@ -105,6 +105,17 @@ def test_record_authorization_accepts_verified_human_reviewer():
     assert rows[0]["valid"] is True
 
 
+def test_record_authorization_rejects_an_agent_alias_in_the_account_display_name():
+    from src.publication.publish_authorization_v1 import ApproverIdentityError, record_authorization
+    from src.review.four_eyes_v1 import reviewer_is_agent
+    from src.review.reviewer_identity_v1 import reviewer_is_agent as shared_reviewer_is_agent
+
+    account = {**HUMAN, "display_name": "  GrOk\tBot  "}
+    assert reviewer_is_agent is shared_reviewer_is_agent
+    with pytest.raises(ApproverIdentityError, match="^forbidden_reviewer_identity$"):
+        record_authorization([], _binding(), account=account)
+
+
 @pytest.mark.parametrize("account,binding", [
     ({**HUMAN, "username": "grok bot", "display_name": "Grok Bot"}, {"reviewer": "grok bot"}),
     ({**HUMAN, "account_id": "acct-other"}, {}),

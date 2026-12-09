@@ -14,7 +14,7 @@ from src.publication.canonical_publication_postgres_v1 import CanonicalPublicati
 from src.documents.document_status_v1 import derive_lifecycle_status
 from src.console_performance_v1 import measure_badges
 from src.publication.publish_authorization_v1 import still_matches
-from src.review.four_eyes_v1 import HIGH_RISK_FIELDS
+from src.review.review_risk_fields_v1 import HIGH_RISK_FIELDS
 from src.review.knowledge_object_state_v1 import FINAL_VALIDATION_STATUSES
 from src.operations_console_v1 import CAPTURED, PRE_REVIEW_BLOCKED, ConsoleError
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError

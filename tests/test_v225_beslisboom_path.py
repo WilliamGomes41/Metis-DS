@@ -4,6 +4,8 @@ Klasse includes beslisboom and selects the review path. Boom types are
 path | node | outcome only. Other Klassen keep the richtlijn stacks.
 publish() stays G2-BLOCKED. Product API boom serving is not activated.
 PROTOCOL.md and docs/PROTOCOL_V2_* are not edited here.
+
+# release-control-evidence: kwaliteit
 """
 from __future__ import annotations
 
@@ -798,6 +800,7 @@ def test_approve_does_not_auto_confirm_proposed_applies_if(tmp_path: Path, *, pr
     assert stored.get("confirmed_relations") in (None, [], {})
 
 
+@pytest.mark.release_control_kwaliteit
 def test_vitamine_d_extract_preserves_high_risk_fields(tmp_path: Path, *, production_console) -> None:
     """Codex P1: four-eyes must fire after boom extract of high-risk advice."""
     freeze = _boom_freeze_bytes()
@@ -815,8 +818,9 @@ def test_vitamine_d_extract_preserves_high_risk_fields(tmp_path: Path, *, produc
     data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
     fragments = extract_boom_fragments(data, document_id="doc-vitd", source_id="src-vitd")
     vit_frag = next(row for row in fragments if "vitamine D" in row.get("clean_text", ""))
-    assert "dosage" in (vit_frag.get("risk_fields") or [])
+    assert {"dosage", "unit"} <= set(vit_frag.get("risk_fields") or [])
     assert (vit_frag.get("risk_metadata") or {}).get("dosage") == "800"
+    assert (vit_frag.get("risk_metadata") or {}).get("unit") == "IE"
 
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
