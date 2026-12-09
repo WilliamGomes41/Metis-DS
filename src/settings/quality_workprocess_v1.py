@@ -7,9 +7,9 @@ from threading import RLock
 from src.settings import workprocess_publication_v1 as publication
 
 from src.integrity_kernel import stable_hash
-from src.settings.quality_metrics_app_v1 import (ASSIGNED_DOCUMENT, REVIEWERS_CONSISTENT, QualityViewError,
-                                                current_quality_scope, quality_store)
-from src.settings.quality_metrics_store_v1 import calculation_key
+from src.settings.quality_metrics_store_v1 import calculation_key, quality_store
+from src.settings.quality_scope_v1 import (ASSIGNED_DOCUMENT, REVIEWERS_CONSISTENT, QualityViewError,
+                                           current_quality_scope)
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 

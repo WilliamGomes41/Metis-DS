@@ -151,7 +151,14 @@ def test_current_and_frozen_dashboard_share_members_scope_and_rights(tmp_path, p
         assert deleted.status_code == 404
     filtered = live(kind='absent')
     assert filtered['counts'] == {'statements':0, 'built':0, 'published':0}
-    assert client.get('/inzicht/api/quality?from=invalid').status_code == 400
+    for path, route_params in (
+        ('/inzicht/api/quality', {}),
+        ('/inzicht/api/quality', {'analysis': 'review'}),
+        ('/inzicht', {'tab': 'kwaliteit', 'view': 'table'}),
+        ('/inzicht', {'tab': 'kwaliteit', 'view': 'table', 'analysis': 'review'}),
+    ):
+        invalid = client.get(path, params={**route_params, 'from': '2026-02-01', 'to': '2026-01-01'})
+        assert invalid.status_code == 400 and 'Ongeldige periode' in invalid.text
     store = console.workflow_document_store
     envelope = store.get_envelope(sid)
     envelope['named_reviewers'] = []

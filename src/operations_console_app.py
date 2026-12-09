@@ -6051,7 +6051,7 @@ def create_console_app(
 
     from src.settings.quality_metrics_app_v1 import install_quality_routes
     from src.settings.insight_v1 import insight_tabs
-    install_quality_routes(app, state, _require, _page, tabs=insight_tabs)
+    install_quality_routes(app, state, _require, _page, nav=_nav, tabs=insight_tabs)
     from src.review.decision_review_ui_v1 import install_decision_review_routes
     install_decision_review_routes(app, state, _require, _page)
     from src.review.review_participation_ui_v1 import install_routes as install_participation_routes
