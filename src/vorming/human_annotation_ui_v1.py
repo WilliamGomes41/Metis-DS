@@ -16,6 +16,7 @@ from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import annotation_section_coverage_v1 as section_coverage
 from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import human_annotation_v1 as domain
+from src.vorming.human_annotation_contract_v1 import HISTORICAL_DECISION, HISTORICAL_NEUTRAL, historical_finding
 from src.vorming import human_annotation_recovery_v1 as recovery
 from src.vorming.source_accountability_v1 import ROLES as SOURCE_ROLES
 
@@ -48,8 +49,8 @@ SOURCE_LABELS={'document_metadata':'Documentgegevens','page_furniture':'Kop- of 
     'navigation':'Navigatie','document_structure':'Kop of documentstructuur',
     'unformed_meaning':'Nog niet tot een uitspraak gevormd','uncertain_source_role':'Bronfunctie nog onzeker'}
 ERRORS = {
-    domain.HISTORICAL_NEUTRAL:'Deze annotatie heeft een oud opslagformaat. Controleer de selectie en sla de kaart op; Metis zet haar dan om.',
-    domain.HISTORICAL_DECISION:'Deze annotatie is opgeslagen in een eerder formaat. Je kunt haar op de annotatiewerkplek bekijken. Omzetten is nodig voordat je haar kunt wijzigen of het document kunt afsluiten.',
+    HISTORICAL_NEUTRAL:'Deze annotatie heeft een oud opslagformaat. Controleer de selectie en sla de kaart op; Metis zet haar dan om.',
+    HISTORICAL_DECISION:'Deze annotatie is opgeslagen in een eerder formaat. Je kunt haar op de annotatiewerkplek bekijken. Omzetten is nodig voordat je haar kunt wijzigen of het document kunt afsluiten.',
     'annotation_core_duplicate':'Deze kernbereiken horen al bij een andere annotatie. Verwijder het dubbele kernbereik of wijs andere kernbereiken aan om dit concept te bewaren. De oorspronkelijke annotatie blijft bewaard.',
     'annotation_objects_stale':'De objectversie of beoordeling is gewijzigd. Open de opgeslagen annotatie opnieuw; je huidige aanwijzingen blijven hier zichtbaar.',
     'annotation_revision_storage_not_ready':'Broncorrecties kunnen nog niet worden opgeslagen. Laat de beheerder de annotatieopslag bijwerken; de huidige versie blijft bewaard.',
@@ -467,7 +468,7 @@ def historical_annotations_html(state, back, esc, *, standalone=False):
                             f'<a href="{esc(href)}">Open in bron</a></li>')
         annotation_id = esc(entry['annotation_id'])
         action = ''
-        if finding == domain.HISTORICAL_NEUTRAL:
+        if finding == HISTORICAL_NEUTRAL:
             action = f'<a href="{esc(back)}&amp;annotation={annotation_id}#annotation-controls">Selectie controleren en opslaan</a>'
         articles.append(f'<article class="annotation-historical" id="historisch-{annotation_id}" tabindex="-1">'
                         f'<h3>{title}</h3>' + ''.join(f'<p>{esc(detail)}</p>' for detail in details)
@@ -518,7 +519,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 view['current_build'] = active
                 view['document_round'] = current_round
             for entry in view.get('entries', ()):
-                finding = domain.historical_finding(entry)
+                finding = historical_finding(entry)
                 if finding:
                     entry['historical_finding'] = finding
             return view
@@ -599,7 +600,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                     back = '/annotations?' + urlencode({'document': document, 'overview': 'true'}) + '#' + quote(destination, safe='')
                     url = '/annotations?' + urlencode({'document': document, 'overview': 'true',
                                                        'annotation': finding['annotation_id'], 'back': back}) + '#annotation-controls'
-                    label = 'Bekijk de eerdere annotatie' if finding['code'] in {domain.HISTORICAL_NEUTRAL, domain.HISTORICAL_DECISION} else 'Open annotatie'
+                    label = 'Bekijk de eerdere annotatie' if finding['code'] in {HISTORICAL_NEUTRAL, HISTORICAL_DECISION} else 'Open annotatie'
                     action = f' <a data-open-card id="{esc(destination)}" href="{esc(url)}">{label}</a>'
                 body += f'<li>{esc(message)}{action}</li>'
             body += '</ul>'
@@ -752,13 +753,13 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         else:
             state = landing['editor']
             for entry in state['entries']:
-                finding = domain.historical_finding(entry)
+                finding = historical_finding(entry)
                 if finding:
                     entry['historical_finding'] = finding
         requested = request.query_params.get('annotation')
         if requested:
             state['card_return'] = card_return_url(document, request.query_params.get('back'))
-            if request.query_params.get('overview') != 'true' and state['entries'][0].get('historical_finding') == domain.HISTORICAL_DECISION:
+            if request.query_params.get('overview') != 'true' and state['entries'][0].get('historical_finding') == HISTORICAL_DECISION:
                 entry = state['entries'][0]
                 anchor = next((a for a in entry['ranges'] if a['role'] == 'core'), entry.get('pending_range'))
                 destination = state['card_return'] or annotation_passage_url(document, anchor)
@@ -775,7 +776,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             'context_bindings':{role:field for role,field in CONTEXT_BINDING_FIELDS.items() if ROLE_MAP[role] in CONTEXT_FIELDS[field]},
             'source_roles':{role:[{'value':reason,'label':SOURCE_LABELS[reason]} for reason in reasons] for role,reasons in SOURCE_ROLES.items()}}
         active_history = next((entry for entry in state['entries'] if entry['annotation_id'] == requested), None)
-        history_only = bool(active_history and active_history.get('historical_finding') == domain.HISTORICAL_DECISION)
+        history_only = bool(active_history and active_history.get('historical_finding') == HISTORICAL_DECISION)
         version = esc(state['source_identity']['version'])
         back = '/annotations?' + urlencode({'document':document})
         intro = '<h1>Bron aanwijzen</h1><h2>'+esc(state['title'])+'</h2><p data-working-revision="'+esc(state['working_revision_id'])+'">Bronversie '+version+'</p>'

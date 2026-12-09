@@ -1,4 +1,10 @@
 """Closed human input/projection vocabulary; no storage or candidate creator."""
+import json
+
+import regex
+
+from src.console_error import ConsoleError
+
 MODE = 'human-annotation-v1'
 FIELDS_VERSION = 'human-source-bound-fields-v1'
 CONTEXT_BINDING_FIELDS = {'population':'target_group_span', 'condition':'condition_span',
@@ -35,3 +41,105 @@ def selection_block_ids(selection):
                 anchors.append(item.get('span', item))
     return {item['block_id'] for item in anchors
             if isinstance(item, dict) and isinstance(item.get('block_id'), str)}
+
+
+NORMALIZATION = 'metis-visible-prose-codepoints-v1'
+ROLES = ('core',*ROLE_MAP)
+EVIDENCE_FUNCTIONS = ('supported_by', 'explains')
+STATUSES = ('draft', 'ready', 'uncertain', 'withdrawn')
+
+
+def fail(code):
+    raise ConsoleError(code)
+
+
+def relationship_id(annotation_id, anchor):
+    return 'link-v1:'+json.dumps([annotation_id,anchor['role'],anchor['block_id'],anchor['start'],anchor['end']],ensure_ascii=False,separators=(',',':'))
+
+
+def _relationship_history(previous, payload, annotation_id):
+    if (previous and previous.get('field_evidence') is not None
+            and payload['status']!='withdrawn' and payload.get('disposition') is None
+            and 'field_evidence' not in payload):
+        fail('annotation_client_contract_stale')
+    def identity(anchor):
+        return anchor.get('relationship_id') or relationship_id(annotation_id,anchor)
+    ranges=[a for a in payload['ranges'] if a['role']!='core']
+    if payload.get('selection_version'):
+        for anchor in ranges:
+            anchor.setdefault('relationship_id',identity(anchor))
+    bound={identity(a):a for a in ranges}
+    if len(bound)!=len(ranges):
+        fail('annotation_relationship_duplicate')
+    identities=list(bound.items())
+    pending=payload.get('pending_range')
+    if pending and 'relationship_id' in pending:
+        identities.append((pending['relationship_id'],pending))
+    for key,link in identities:
+        _validate_relationship_id(key, link['role'], annotation_id)
+
+
+def _validate_relationship_id(key, role, annotation_id):
+    try:
+        parts=json.loads(key.removeprefix('link-v1:'))
+        if (not key.startswith('link-v1:') or not isinstance(parts,list) or len(parts)!=5
+                or parts[0]!=annotation_id or parts[1]!=role or not isinstance(parts[2],str)
+                or type(parts[3]) is not int or type(parts[4]) is not int or not 0<=parts[3]<parts[4]):
+            fail('annotation_relationship_invalid')
+        if key!='link-v1:'+json.dumps(parts,ensure_ascii=False,separators=(',',':')):
+            fail('annotation_relationship_invalid')
+    except (ValueError,TypeError):
+        fail('annotation_relationship_invalid')
+
+
+HISTORICAL_NEUTRAL = 'annotation_historical_format'
+HISTORICAL_DECISION = 'annotation_historical_read_only'
+
+
+def historical_finding(payload):
+    """A neutral pre-042 head can be superseded by an ordinary current save."""
+    anchors = [*payload['ranges'], *([payload['pending_range']] if payload.get('pending_range') else [])]
+    if ('required_links' in payload and payload['required_links'] != []
+            or any(a.get('required_for_meaning', False) is not False for a in anchors)):
+        return HISTORICAL_DECISION
+    if 'required_links' in payload or any('required_for_meaning' in a for a in anchors):
+        return HISTORICAL_NEUTRAL
+    return None
+
+
+def _validate_historical_links(payload, annotation_id, blocks):
+    links = payload['required_links']
+    if (payload.get('selection_version') != 'human-annotation-input-v2'
+            or not isinstance(links, list) or len(links) > 256):
+        fail('annotation_integrity_failed')
+    bound = {a.get('relationship_id') or relationship_id(annotation_id, a): a
+             for a in payload['ranges'] if a['role'] != 'core'}
+    seen = set()
+    for link in links:
+        if not isinstance(link, dict) or set(link) != {
+                'relationship_id', 'role', 'evidence_function', 'required_for_meaning', 'withdrawal_reason'}:
+            fail('annotation_integrity_failed')
+        key, role, essential = link['relationship_id'], link['role'], link['required_for_meaning']
+        if (not isinstance(key, str) or len(key) > 1024 or role not in ROLES[1:] or type(essential) is not bool
+                or (role == 'evidence' and link['evidence_function'] not in EVIDENCE_FUNCTIONS)
+                or (role != 'evidence' and link['evidence_function'] is not None)):
+            fail('annotation_integrity_failed')
+        _validate_relationship_id(key, role, annotation_id)
+        _, _, block_id, start, end = json.loads(key.removeprefix('link-v1:'))
+        block = blocks.get(block_id)
+        if block is None:
+            fail('annotation_representation_stale')
+        if end > len(block['text']):
+            fail('annotation_anchor_invalid')
+        boundaries = {0, *(match.end() for match in regex.finditer(r'\X', block['text']))}
+        if start not in boundaries or end not in boundaries:
+            fail('annotation_grapheme_boundary_invalid')
+        if key in seen or (key in bound and (essential or bound[key].get('required_for_meaning'))):
+            fail('annotation_relationship_duplicate')
+        seen.add(key)
+        reason = link['withdrawal_reason']
+        if essential:
+            if reason is not None or payload['status'] == 'ready':
+                fail('annotation_integrity_failed')
+        elif not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 1000:
+            fail('annotation_integrity_failed')

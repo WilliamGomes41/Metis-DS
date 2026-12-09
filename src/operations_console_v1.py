@@ -2976,7 +2976,7 @@ class OperationsConsole:
     def _fragments_and_spec(self, kind, path, **command):
         """Explicit mutation-only formation boundary, preserving legacy callers."""
         context = command.get("formation_context") or {}
-        from src.vorming.human_annotation_v1 import owns_source
+        from src.vorming.human_annotation_records_v1 import owns_source
         if owns_source(self, context.get('snapshot_id')):
             raise ConsoleError('annotation_source_owned')
         if context.get('snapshot_id'):
