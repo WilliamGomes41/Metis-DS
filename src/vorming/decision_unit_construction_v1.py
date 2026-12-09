@@ -9,6 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 import re
 from src.integrity_kernel import stable_hash
+from src.vorming.decision_tree_contract_v1 import CONTRACT as ROUTE_CONTRACT, FORMATION_MODE
 
 CONTRACT = "decision-unit-construction-v1"
 KEY = "decision_unit_construction"
@@ -116,22 +117,16 @@ def finalized_source_refs(obj, selected_refs, fragments=None):
 
 
 def _formed_by_route(obj) -> bool:
-    from src.vorming.decision_tree_construction_v1 import FORMATION_MODE
     semantic = (obj.get("metadata") or {}).get("semantic_passage") or {}
     return semantic.get("formation_mode") in {FORMATION_MODE, "decision-tree-annotation-v1"}
 
 
-def apply_gate(objects, *, source_hash, graph=None, inventory=None):
+def apply_gate(objects, *, source_hash, graph_reasons=None):
     """Derived admission for decision-tree units, persisted by existing callers.
 
-    Historical units keep their literal-unit checks; units of the current route
-    were already verified by the materialiser and transform.
+    Historical units keep their literal checks; current units were checked by
+    materialisation. When supplied, graph_reasons are the existing tree findings.
     """
-    from src.vorming.decision_tree_construction_v1 import CONTRACT as ROUTE_CONTRACT
-    graph_reasons = []
-    if graph is not None:
-        from src.vorming.decision_graph_v1 import graph_issues
-        graph_reasons = graph_issues(graph, objects, inventory)
     for obj in objects:
         evidence = (obj.get("metadata") or {}).get(KEY)
         current = _formed_by_route(obj)
@@ -142,28 +137,11 @@ def apply_gate(objects, *, source_hash, graph=None, inventory=None):
             reasons.append("decision_unit_source_fidelity_failure")
         if graph_reasons:
             reasons.append("decision_unit_graph_unresolved")
-        elif graph is None and "decision_unit_graph_unresolved" in (obj.get("metadata") or {}).get("admission", {}).get("reason_codes", []):
+        elif graph_reasons is None and "decision_unit_graph_unresolved" in (obj.get("metadata") or {}).get("admission", {}).get("reason_codes", []):
             reasons.append("decision_unit_graph_unresolved")
         obj.setdefault("metadata", {})["admission"] = {
             "admission_version": ROUTE_CONTRACT if current else CONTRACT,
             "gate_result": "blocked" if reasons else "allowed",
             "reason_codes": sorted(set(reasons)), "candidate_text": obj["content"]["clean_text"],
             "document_version": obj["source"]["version"], "source_hash": source_hash}
-        if evidence and graph is not None and not graph_reasons and label_usage(obj, graph):
-            obj["metadata"]["admission"]["source_usage"] = "edge_label"
     return objects
-
-
-def label_usage(obj, graph):
-    """A graph context passage used literally by a branch, never a node approval."""
-    if not (obj.get("metadata") or {}).get(KEY):
-        return False
-    if not branch_label(obj.get("content", {}).get("clean_text", "")):
-        return False
-    if set(unit_issues(obj)) != {"decision_branch_label_not_node"}:
-        return False
-    node = next((n for n in graph["nodes"] if n["object_id"] == obj["object_id"]), {})
-    source_ids = {r["raw_object_id"] for r in obj.get("provenance", {}).get("source_fragments", [])}
-    return node.get("mode") == "context" and any(
-        e["kind"] == "answer" and e["label"] == obj["content"]["clean_text"]
-        and source_ids.intersection(e["evidence_ids"]) for e in graph["edges"])
