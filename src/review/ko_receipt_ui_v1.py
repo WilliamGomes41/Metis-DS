@@ -7,7 +7,7 @@ from src.integrity_kernel import canonical_object_payload, compute_canonical_obj
 from src.knowledge_relations_v1 import confirmed_knowledge_relations_of, proposed_knowledge_relations_of
 from src.review.review_cockpit_v1 import knowledge_review_projection, found_under_path
 from src.review.review_interaction_v1 import _is_decision_event
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 
 
 @dataclass(frozen=True)

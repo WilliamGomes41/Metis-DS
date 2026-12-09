@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.workflows.workflow_identity_postgres_v1 import PostgresWorkflowIdentityStore, _token_hash
 
 ROLE_MAP = {"Metis.Researcher": "researcher", "Metis.Reviewer": "reviewer", "Metis.Publisher": "publisher"}

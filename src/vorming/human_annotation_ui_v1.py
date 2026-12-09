@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
 from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming.human_annotation_scripts import install_annotation_scripts
 from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import annotation_section_coverage_v1 as section_coverage

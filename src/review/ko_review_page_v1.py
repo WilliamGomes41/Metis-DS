@@ -2,6 +2,7 @@
 from html import escape
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
+from src.console_error import ConsoleError
 from src.review.review_cockpit_v1 import found_under_path, knowledge_review_projection
 
 
@@ -539,7 +540,6 @@ def handle_compact_review(console, account, snapshot_id, object_id, revision, in
                           action, values, comment='', *, second=False, evidence_not_applicable=False,
                           recommendation_action='', proposal_token='', semantics_choice=('', '')):
     from fastapi.responses import RedirectResponse
-    from src.operations_console_v1 import ConsoleError
     from src.review.review_assessment_v1 import ReviewAssessment, displayed_review_descriptor, compact_approval_arguments
     from src.review.review_passage_read_v1 import read_review_passage, resolve_review_revision
     from src.review.review_interaction_v1 import build_review_interaction_evidence, REVIEW_INTERACTION_PREFIX

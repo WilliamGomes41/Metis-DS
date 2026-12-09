@@ -15,7 +15,7 @@ from typing import Any
 
 from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError, PostgresCanonicalPublicationStore
 from src.documents.document_status_v1 import DocumentStatusReadinessMixin
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.publication.publication_evidence_v1 import observe_publication
 from src.retrieval.retrieval_projection_v2 import build_projection
 from src.review.review_closure_v1 import ReviewClosureConsole

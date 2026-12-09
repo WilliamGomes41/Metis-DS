@@ -6,7 +6,7 @@ from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from src.documents import test_document_deletion_v1 as domain
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 
 MESSAGES = {
     'publisher_role_required':'Alleen publishers kunnen een heel testdocument verwijderen.',

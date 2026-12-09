@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 import regex
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming import annotation_editor_read_v1 as editor
 from src.vorming.bounded_model_call_v1 import ModelCallLimits, extract_output_text, logged_post_json
 from src.vorming.llm_provider_v1 import OPENAI_RESPONSES_URL, load_llm_provider_config

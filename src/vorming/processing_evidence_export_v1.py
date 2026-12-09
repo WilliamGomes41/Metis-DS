@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from src.console_error import ConsoleError
 from src.forensic_trace_v1 import (
     HUMAN_FORMATION_REF_FILE,
     human_source_basis, project_human_source_blocks,
@@ -324,7 +325,6 @@ def processing_evidence_tables(
     if envelope.get("human_formation_ref"):
         human = human_source_basis(envelope)
         if human is not None and source_reader is not None:
-            from src.operations_console_v1 import ConsoleError
             _, source_ref = human
             try:
                 retained = source_reader({**envelope, "_review_source_ref": source_ref})

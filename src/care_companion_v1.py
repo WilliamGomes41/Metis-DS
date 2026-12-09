@@ -15,7 +15,7 @@ from uuid import uuid4
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 
 SCRIPT = Path(__file__).resolve().parents[1] / "assets" / "brand" / "care-companion.js"
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}

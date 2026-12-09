@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 
+from src.console_error import ConsoleError
 from src.settings.quality_evidence_v1 import instant
 from src.settings.quality_metrics_v1 import REVIEW_DEFINITION, build_report
 from src.settings.quality_metrics_store_v1 import QualityReportStore
@@ -64,7 +65,6 @@ def capture(state, account, *, include_fragments=True):
             envelopes = owner.get_envelopes(ids)
             with diagnostic_phase("objects_read"):
                 histories = owner.list_object_histories_batch(ids)
-            from src.operations_console_v1 import ConsoleError
             from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
             try:
                 bindings = state.workflow_review_store.read_bindings(ids)

@@ -25,6 +25,8 @@ import logging
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPHandler, HTTPSHandler, Request, build_opener
 
+from src.console_error import ConsoleError
+
 VERSION = 'bounded-model-call-v1'
 MAX_RESPONSE_BYTES = 4_000_000
 CLEANUP_SECONDS = 2.0
@@ -57,7 +59,6 @@ def load_limits(environ: Mapping[str, str] | None = None) -> ModelCallLimits:
                 and values['max_attempts'] <= 8):
             raise ValueError()
     except (ValueError, TypeError, OverflowError) as exc:
-        from src.operations_console_v1 import ConsoleError
         raise ConsoleError('pre_review_llm_limits_invalid') from exc
     return ModelCallLimits(**{**values, 'max_attempts':int(values['max_attempts'])})
 
@@ -155,7 +156,6 @@ def _worker(directory: Path, parent_pid: int, request_fd: int, result_fd: int):
 
 
 def post_json(url: str, headers: dict, payload: dict, limits: ModelCallLimits, *, observation: dict | None = None):
-    from src.operations_console_v1 import ConsoleError
     if sys.platform != 'linux':
         raise ConsoleError('pre_review_llm_transport_unsupported')
     started = time.monotonic()
@@ -241,7 +241,6 @@ PROCESSING_REFERENCE: ContextVar[str] = ContextVar("pre_review_processing_refere
 LOGGER = logging.getLogger("metis.provider")
 
 def logged_post_json(url, headers, payload, limits, observation=None, *, transport=None):
-    from src.operations_console_v1 import ConsoleError
     call_id = uuid.uuid4().hex[:12]
     started = time.monotonic()
     LOGGER.info("METIS_PROVIDER start id=%s total=%s reference=%s", call_id, limits.total, PROCESSING_REFERENCE.get())
@@ -258,7 +257,6 @@ def logged_post_json(url, headers, payload, limits, observation=None, *, transpo
     return result
 
 def extract_output_text(response: dict[str, Any]) -> str:
-    from src.operations_console_v1 import ConsoleError
     if response.get("status") not in (None, "completed"):
         raise ConsoleError("pre_review_llm_response_not_completed")
     output = response.get("output")

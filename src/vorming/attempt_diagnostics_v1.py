@@ -1,6 +1,7 @@
 """Attempt-owned evidence. Never an admission or validated replay authority."""
 from __future__ import annotations
 
+from src.console_error import ConsoleError
 from src.vorming.processing_document_budget_v1 import leased, document_scoped
 
 import hashlib
@@ -194,7 +195,6 @@ def replay_diagnostic(attempt, *, input_resolver=None):
     if expected != hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest():
         return {"status": "unavailable", "reason_code": "diagnostic_input_integrity_failed"}
     from src.vorming.semantic_proposal_contract_v1 import validate_provider_proposal
-    from src.operations_console_v1 import ConsoleError
     try:
         validate_provider_proposal(diagnostic["proposal"], field_contract_v2=data.get("field_contract_v2", False),
                                    field_contract_v3=data.get("field_contract_v3", False))

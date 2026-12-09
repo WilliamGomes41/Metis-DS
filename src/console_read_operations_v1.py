@@ -9,7 +9,7 @@ from functools import wraps
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 

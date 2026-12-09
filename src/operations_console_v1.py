@@ -7,6 +7,7 @@ local ``sources/private/`` remains the G0 stand-in for local development.
 """
 from __future__ import annotations
 
+from src.console_error import ConsoleError
 from src.request_diagnostics_v1 import diagnostic_clock, diagnostic_phase, diagnostic_since
 
 import fcntl
@@ -216,19 +217,6 @@ BOOM_MARKERS = (
 PBKDF2_ROUNDS = 80_000
 DEFAULT_SESSION_TTL_SECONDS = 12 * 60 * 60
 SESSION_SAVE_RETRIES = 2
-
-
-class ConsoleError(ValueError):
-    def __init__(
-        self,
-        code: str,
-        message: str | None = None,
-        *,
-        current_revision: str | None = None,
-    ) -> None:
-        self.code = code
-        self.current_revision = current_revision
-        super().__init__(message or code)
 
 
 def docling_console_error(exc):

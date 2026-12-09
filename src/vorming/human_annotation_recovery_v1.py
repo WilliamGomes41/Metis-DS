@@ -3,6 +3,8 @@ import os
 from contextlib import contextmanager
 from urllib.parse import quote, urlencode
 
+from src.console_error import ConsoleError
+
 
 class AnnotationBuildBlocked(ValueError):
     """Preserve the proven target when an input inspection refuses a build."""
@@ -327,7 +329,6 @@ def handoff(console, *, actor_id, snapshot_id, attempt_id, kind, target, recipie
     """Revalidate both parties under the existing document and account locks."""
     if actor_id not in operator_ids():
         return False
-    from src.operations_console_v1 import ConsoleError
     from src.vorming.processing_retry_v1 import now
     from src.vorming.worker_handover_v1 import locked
     try:

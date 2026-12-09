@@ -1,6 +1,7 @@
 """Read-only publication observations; canonical storage remains the authority."""
 from datetime import datetime, timezone
 
+from src.console_error import ConsoleError
 from src.vorming.processing_trace_v1 import clean_runtime, digest, mapping, runtime_identity, sha, token
 from src.section_incident_v1 import timestamp
 from src.integrity_kernel import compute_canonical_object_hash
@@ -38,7 +39,6 @@ def _ordered(first, second, *, strict=False):
 
 def collect_publication(console, *, actor_id, snapshot_id, object_release_id="", bundle_id=""):
     """Bounded document observation: no source reconstruction, gate or mutation."""
-    from src.operations_console_v1 import ConsoleError
     account = console._require_role(actor_id, 'publisher', current=True)
     if account.get('retirement'):
         raise ConsoleError('not_authenticated')

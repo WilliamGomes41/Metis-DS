@@ -1,6 +1,6 @@
 """Read-only semantic contract and proposal validation, independent of execution."""
 from typing import Any
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming.semantic_passage_v1 import ALLOWED_PROPOSED_TYPES, SEMANTIC_PASSAGE_VERSION, STRENGTH_BINDING_VERSION, V3_STRENGTH_VOCABULARY_VERSION
 from src.vorming.source_bound_fields_v2 import MODE as SEMANTIC_V2_MODE, evidence_schema, context_evidence_schema, CONTEXT_VERSION
 from src.vorming.source_bound_fields_v3 import MODE as SEMANTIC_V3_MODE, VERSION as FIELDS_V3_VERSION

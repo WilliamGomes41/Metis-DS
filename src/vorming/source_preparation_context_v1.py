@@ -3,6 +3,7 @@
 Source bytes remain immutable-store truth. This record neither approves objects
 nor replaces the existing attempt/revision/activation authority.
 """
+from src.console_error import ConsoleError
 from src.vorming.processing_document_budget_v1 import leased
 
 from dataclasses import asdict, dataclass
@@ -16,7 +17,6 @@ VERSION = 'prepared-source-extraction-v1'
 
 
 def _error(code):
-    from src.operations_console_v1 import ConsoleError
     return ConsoleError(code)
 
 

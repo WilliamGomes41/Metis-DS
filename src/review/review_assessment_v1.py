@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.review.review_cockpit_v1 import confirmable_proposed_type, found_under_path
 from src.review.knowledge_relation_review_v1 import (
     plan_semantic_relation_review, relation_choice_value,

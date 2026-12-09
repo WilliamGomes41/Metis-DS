@@ -107,6 +107,24 @@ def test_history_scope_revocation_and_immutable_data_boundary(tmp_path):
     assert len(store.history(owner='a', allowed_scope={'private'})) == 1
 
 
+def test_capture_preserves_console_error_when_review_bindings_fail(tmp_path, production_console, monkeypatch):
+    from src.operations_console_v1 import ConsoleError
+    from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
+
+    console, users, _, _ = _system(tmp_path, production_console=production_console)
+    failure = WorkflowReviewStoreError("review store unavailable")
+
+    def fail_read(snapshot_ids):
+        raise failure
+
+    monkeypatch.setattr(console.workflow_review_store, "read_bindings", fail_read)
+    with pytest.raises(ConsoleError) as caught:
+        capture(console, users["researcher"])
+    assert caught.value.code == "workflow_review_unavailable"
+    assert str(caught.value) == str(failure)
+    assert caught.value.__cause__ is failure
+
+
 def test_settings_and_capture_do_not_expand_document_access(tmp_path, *, production_app, production_console):
     console, users, sid, oid = _system(tmp_path, production_console=production_console)
     own = capture(console, users['researcher'])

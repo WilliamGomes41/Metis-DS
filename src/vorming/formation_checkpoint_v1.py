@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 import json
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming.processing_retry_v1 import assert_active
 from src.vorming import processing_retry_v1 as retry_clock
 from src.vorming.source_selection_v1 import authorize_account, configuration

@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from src.console_error import ConsoleError
 from src.vorming.decision_tree_construction_v1 import bind_graph, proposal_inputs
 from src.vorming.decision_tree_proposal_v1 import DecisionTreeProposalError
 from src.integrity_kernel import stamp_canonical_hashes
@@ -18,7 +19,6 @@ def has_recorded_route(envelope):
 
 
 def _error(code: str, detail: str = ""):
-    from src.operations_console_v1 import ConsoleError
     return ConsoleError(code, detail) if detail else ConsoleError(code)
 
 

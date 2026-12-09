@@ -6,7 +6,7 @@ from uuid import UUID, uuid4, uuid5
 from psycopg import Error as PostgresError
 
 from src.integrity_kernel import compute_canonical_object_hash
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.publication import object_release_v1 as objects
 from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError
 from src.publication.publication_evidence_v1 import MAX_ITEMS

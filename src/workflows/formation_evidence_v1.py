@@ -6,6 +6,7 @@ This is historical producer evidence, not current review/publication closure.
 from dataclasses import dataclass
 import json
 
+from src.console_error import ConsoleError
 from src.vorming.semantic_replay_v1 import stable_json_hash, exact_replay_lookup, LOOKUP_HIT
 from src.workflows.processing_archives_v1 import source_binding, encoded
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
@@ -547,7 +548,6 @@ def assert_activation(con, envelope):
             or latest.get('actor_id') != current['actor_id']
             or diagnostic.get('validator_input_ref') != current['input_ref']):
         fail('activation_changed')
-    from src.operations_console_v1 import ConsoleError
     from src.vorming.processing_retry_v1 import assert_active, now
     from src.vorming.source_selection_v1 import authorize_account
     try:

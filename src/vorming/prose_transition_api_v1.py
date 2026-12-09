@@ -4,7 +4,7 @@ import json
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming import prose_transition_v1 as domain
 
 

@@ -6,7 +6,7 @@ from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from src.console_entra_v1 import FLOW_COOKIE, SESSION_SECONDS, MicrosoftLogin
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.product_security_v1 import SlidingWindowRateLimiter
 from src.request_diagnostics_v1 import note_handled_error, note_handled_exception
 

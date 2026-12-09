@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming import human_annotation_recovery_v1 as recovery
 from src.vorming.human_annotation_v1 import authorize
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction

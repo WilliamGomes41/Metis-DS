@@ -5,7 +5,7 @@ import hashlib
 import json
 
 from src.integrity_kernel import stable_hash
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming import annotation_source_window_v1 as source
 from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import annotation_section_coverage_v1 as coverage

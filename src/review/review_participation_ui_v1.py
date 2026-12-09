@@ -8,7 +8,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from src.review.decision_review_ui_v1 import esc, options
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.review.review_policy_v1 import archived_required, participants, required_reviewers
 
 

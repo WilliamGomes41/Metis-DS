@@ -17,6 +17,19 @@ from src.operations_console_v1 import ConsoleError
 from test_vsa_review_workboard_v1 import _client, _login, _system
 
 
+def test_console_error_can_be_caught_via_the_original_import():
+    from src.console_error import ConsoleError as SharedError
+
+    assert SharedError is ConsoleError
+    with pytest.raises(ConsoleError) as caught:
+        raise SharedError("revision_conflict", "Revisie gewijzigd", current_revision="r2")
+    assert (caught.value.code, str(caught.value), caught.value.current_revision) == (
+        "revision_conflict", "Revisie gewijzigd", "r2"
+    )
+    assert str(SharedError("code_only")) == "code_only"
+    assert SharedError("code_only").current_revision is None
+
+
 def test_error_has_safe_fallback_and_ingest_return_link(tmp_path, monkeypatch, *, production_app, production_console):
     console, _, _, _ = _system(tmp_path, production_console=production_console)
     client = _client(console, production_app=production_app)

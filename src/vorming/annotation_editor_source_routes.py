@@ -2,7 +2,7 @@
 from fastapi import Query, Request
 from fastapi.responses import JSONResponse
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
 from src.vorming import annotation_editor_read_v1 as editor_read
 
 
