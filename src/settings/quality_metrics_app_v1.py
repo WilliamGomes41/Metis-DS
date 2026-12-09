@@ -1,6 +1,6 @@
 """Authorized quality table and report history in Inzicht; no workflow authority."""
 from copy import deepcopy
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from html import escape
 import logging
 from urllib.parse import urlencode
@@ -11,7 +11,8 @@ from fastapi.responses import HTMLResponse
 from src.console_error import ConsoleError
 from src.settings.quality_evidence_v1 import instant
 from src.settings.quality_metrics_v1 import REVIEW_DEFINITION, build_report
-from src.settings.quality_metrics_store_v1 import QualityReportStore
+from src.settings.quality_metrics_store_v1 import quality_store
+from src.settings.quality_scope_v1 import QualityViewError, current_quality_scope, quality_documents, validate_filters
 from src.publication.publish_authorization_v1 import current_review_bindings
 from src.request_diagnostics_v1 import diagnostic_phase
 from src.review.review_ledger import read_events
@@ -19,36 +20,6 @@ from src.review.revision_workflow import current_revisions
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 
 LOG = logging.getLogger(__name__)
-
-
-def _quality_documents(cards, account_id):
-    return [row for row in cards if row.get("uploader_account_id") == account_id
-            or account_id in (row.get("named_reviewers") or [])]
-
-
-# Current assignments are owned by workflow.documents + document_reviewers. Check the
-# assigned rows against the transactionally maintained compact reviewer field in both layouts.
-ASSIGNED_DOCUMENT = """(d.uploader_account_id = %(actor)s OR EXISTS (
-    SELECT 1 FROM workflow.document_reviewers rr WHERE rr.snapshot_id=d.snapshot_id AND rr.account_id=%(actor)s))"""
-REVIEWERS_CONSISTENT = """(d.document_storage_version<>1 OR di.snapshot_id IS NOT NULL) AND
-    ARRAY(SELECT r.account_id FROM workflow.document_reviewers r WHERE r.snapshot_id=d.snapshot_id ORDER BY r.account_id)
-    = ARRAY(SELECT a FROM jsonb_array_elements_text(CASE WHEN d.document_storage_version=1
-          THEN COALESCE(di.metadata->'named_reviewers','[]') ELSE
-          COALESCE(d.review_card_envelope->'named_reviewers',d.review_read_envelope->'named_reviewers',
-                   d.envelope_payload->'named_reviewers','[]') END) a ORDER BY a)"""
-
-
-def current_quality_scope(state, account, snapshot_ids=None):
-    """Only IDs and current assignment validity are needed for reauthorization."""
-    if snapshot_ids is not None and not snapshot_ids:
-        return set()
-    where = ' AND d.snapshot_id=ANY(%(ids)s)' if snapshot_ids is not None else ''
-    with workflow_read_transaction(state.workflow_document_store) as con:
-        rows = con.execute(f"""SELECT d.snapshot_id, {REVIEWERS_CONSISTENT} AS valid
-            FROM workflow.documents d LEFT JOIN workflow.document_inputs di
-              ON d.document_storage_version=1 AND di.snapshot_id=d.snapshot_id
-            WHERE {ASSIGNED_DOCUMENT}{where}""", {'actor': account['account_id'], 'ids': list(snapshot_ids or ())}).fetchall()
-    return {row['snapshot_id'] for row in rows if row['valid']}
 
 
 def capture(state, account, *, include_fragments=True):
@@ -61,7 +32,7 @@ def capture(state, account, *, include_fragments=True):
     with state.document_read_operation():
         with workflow_read_transaction(owner):
             cards = state.list_document_cards()
-            ids = [row["snapshot_id"] for row in _quality_documents(cards, account["account_id"])]
+            ids = [row["snapshot_id"] for row in quality_documents(cards, account["account_id"])]
             envelopes = owner.get_envelopes(ids)
             with diagnostic_phase("objects_read"):
                 histories = owner.list_object_histories_batch(ids)
@@ -98,28 +69,6 @@ def capture(state, account, *, include_fragments=True):
         return {"documents": docs, "observed_at": instant()}
 
 
-class QualityViewError(Exception):
-    """A quality view that cannot be shown; ``status`` and a Dutch reason only."""
-
-    def __init__(self, status: int, reason: str) -> None:
-        super().__init__(reason)
-        self.status = status
-        self.reason = reason
-
-
-def validate_filters(query) -> dict:
-    filters = {k: query[k] for k in ("from", "to", "kind", "ingest", "route") if query.get(k)}
-    try:
-        for k in ("from", "to"):
-            if k in filters:
-                date.fromisoformat(filters[k])
-        if filters.get("from", "") > filters.get("to", "9999-12-31"):
-            raise ValueError("date_order")
-    except ValueError as exc:
-        raise QualityViewError(400, "Ongeldige periode") from exc
-    return filters
-
-
 def quality_view(state, store, account, filters, requested_id=None):
     """The one quality measurement for both the table page and Inzicht charts.
 
@@ -149,22 +98,15 @@ def quality_view(state, store, account, filters, requested_id=None):
     return {"record": record, "report": record["report"], "history": history}
 
 
-def quality_store(state):
-    owner = getattr(state, "workflow_document_store", None)
-    connect = getattr(owner, "_metis_workflow_original_connect", None) or (owner._connect if owner else None)
-    return QualityReportStore(state.runtime / "quality_reports", connect=connect)
-
-
-def install_quality_routes(app, state, require, page, *, tabs=lambda current: ""):
+def install_quality_routes(app, state, require, page, *, nav, tabs=lambda current: ""):
     store = quality_store(state)
     app.state.quality_store = store
 
     def quality(request: Request):
-        from src.operations_console_app import _nav
         account = require(request)
         context = {k: v for k, v in request.query_params.items() if k not in {"tab", "view"}}
         graph_url = escape('/inzicht?' + urlencode({**context, 'tab': 'kwaliteit'}), quote=True)
-        body = (_nav(account, "settings") + '<section class="room">' + tabs("kwaliteit") + '<h1>Kwaliteit &amp; werkproces</h1>'
+        body = (nav(account, "settings") + '<section class="room">' + tabs("kwaliteit") + '<h1>Kwaliteit &amp; werkproces</h1>'
                 '<p>Automatisch afgeleid uit bestaande verwerking en review, voor bronnen waarvan je uploader of aangewezen reviewer bent.</p>'
                 f'<nav aria-label="Kwaliteitsweergave"><a href="{graph_url}">Grafieken</a> · <strong aria-current="page">Tabel en rapporthistorie</strong></nav>')
         try:
@@ -232,9 +174,8 @@ def install_quality_routes(app, state, require, page, *, tabs=lambda current: ""
         body += '</ul>'
         return HTMLResponse(page(body + '</section>', title='Kwaliteit & werkproces — Inzicht — Metis'), headers={"Cache-Control": "no-store"})
 
-    from src.operations_console_app import _nav as _quality_nav
     from src.settings.quality_workprocess_ui_v1 import install_workprocess_routes
-    fresh_table = install_workprocess_routes(app, state, require, page, _quality_nav, tabs)
+    fresh_table = install_workprocess_routes(app, state, require, page, nav, tabs)
     app.state.insight_quality_table = lambda request: (
         quality(request) if request.query_params.get('report') or request.query_params.get('analysis') == 'review'
         else fresh_table(request))

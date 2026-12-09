@@ -274,7 +274,8 @@ def quality_projection(view: dict[str, Any]) -> dict[str, Any]:
 
 def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Request], dict],
                            render_page: Callable[..., str], nav: Callable[..., str]) -> None:
-    from src.settings.quality_metrics_app_v1 import QualityViewError, quality_store, quality_view, validate_filters
+    from src.settings.quality_metrics_app_v1 import quality_store, quality_view
+    from src.settings.quality_scope_v1 import QualityViewError, validate_filters
     from src.telemetry.page import insight_body
 
     @app.get("/inzicht", response_class=HTMLResponse)

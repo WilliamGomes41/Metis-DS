@@ -238,3 +238,9 @@ class QualityReportStore:
                        and r.get("status") == "available"
                        and {d["envelope"]["snapshot_id"] for d in r.get("inputs", {}).get("documents", [])} <= allowed_scope],
                       key=lambda r: r["completed_at"], reverse=True)
+
+
+def quality_store(state):
+    owner = getattr(state, "workflow_document_store", None)
+    connect = getattr(owner, "_metis_workflow_original_connect", None) or (owner._connect if owner else None)
+    return QualityReportStore(state.runtime / "quality_reports", connect=connect)
