@@ -76,7 +76,7 @@ def assert_resume_configuration(console, envelope):
 
 
 def require_model_selection_allowed(console, snapshot_id, envelope):
-    from src.vorming.human_annotation_v1 import owns_source
+    from src.vorming.human_annotation_records_v1 import owns_source
     if owns_source(console, snapshot_id):
         raise ConsoleError('annotation_source_owned')
     from src.vorming.human_annotation_decision_tree_v1 import require_annotation_command

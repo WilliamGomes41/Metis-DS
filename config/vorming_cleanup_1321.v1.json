@@ -734,6 +734,7 @@
     {
       "id": "1321-052",
       "path": "src/vorming/decision_unit_construction_v1.py",
+      "moved_to": "src/vorming/decision_graph_v1.py",
       "lines": [
         157,
         169
@@ -791,6 +792,7 @@
     {
       "id": "1321-056",
       "path": "src/vorming/human_annotation_v1.py",
+      "moved_to": "src/vorming/human_annotation_contract_v1.py",
       "lines": [
         599,
         600
@@ -806,6 +808,7 @@
     {
       "id": "1321-057",
       "path": "src/vorming/human_annotation_v1.py",
+      "moved_to": "src/vorming/human_annotation_contract_v1.py",
       "lines": [
         603,
         611
@@ -820,6 +823,7 @@
     {
       "id": "1321-058",
       "path": "src/vorming/human_annotation_v1.py",
+      "moved_to": "src/vorming/human_annotation_contract_v1.py",
       "lines": [
         614,
         649
@@ -835,6 +839,7 @@
     {
       "id": "1321-059",
       "path": "src/vorming/human_annotation_v1.py",
+      "moved_to": "src/vorming/human_annotation_preview_v1.py",
       "lines": [
         652,
         672

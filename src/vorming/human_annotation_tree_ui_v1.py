@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from src.vorming import human_annotation_build_v1 as build
-from src.vorming import human_annotation_v1 as domain
+from src.vorming import human_annotation_records_v1 as records
 from src.vorming.decision_tree_construction_v1 import proposal_inputs
 from src.vorming.human_annotation_decision_tree_v1 import empty_entries, export_entries
 
@@ -14,7 +14,7 @@ def tree_card(console, actor_id, envelope, script_url):
     sid = envelope['snapshot_id']
     scope = {'actor_id': actor_id, 'snapshot_id': sid}
     state = build.overview(console, **scope)
-    row, fragments = domain._read_set(console, sid)
+    row, fragments = records.read_set(console, sid)
     inventory = row['extraction']['tree_source']['inventory']
     export = envelope['content_kind'] == 'boom'
     saved = state['entries'][0] if state['entries'] else None

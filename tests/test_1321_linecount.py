@@ -40,3 +40,18 @@ def test_shifted_ranges_and_renames_do_not_double_count(tmp_path):
     assert {(r["route"], r["kind"]): (r["added"], r["deleted"]) for r in result["routes"]} == {
         ("route A", "productcode"): (0, 1), ("route B", "productcode"): (1, 0),
         ("route B", "tests"): (1, 0), (UNASSIGNED, "overig"): (1, 0)}
+
+
+def test_numstat_uses_the_zero_context_alignment_of_the_hunks(monkeypatch, tmp_path):
+    # Context can slide a moved block; the totals must use the hunks' own alignment.
+    import scripts.vorming_cleanup_linecount as linecount
+
+    calls = []
+
+    def git(root, *args):
+        calls.append(args)
+        return b""
+
+    monkeypatch.setattr(linecount, "git", git)
+    list(linecount.numstat(tmp_path, "base", "head"))
+    assert calls and calls[0][:2] == ("diff", "--numstat") and "--unified=0" in calls[0]

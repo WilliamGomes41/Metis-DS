@@ -337,7 +337,7 @@ def overview(console, *,actor_id,snapshot_id,annotation_id=None,block=None,posit
 def _overview(console, con, row, nav, header, annotation_id, block, position, expected_objects_revision):
     from src.vorming.annotation_document_check_v1 import read as read_round
     from src.vorming.human_annotation_build_v1 import latest_build
-    from src.vorming.human_annotation_v1 import historical_finding
+    from src.vorming.human_annotation_contract_v1 import historical_finding
     snapshot_id = row['snapshot_id']
     entry = _entry(con,snapshot_id,annotation_id)
     anchors = []
@@ -351,7 +351,7 @@ def _overview(console, con, row, nav, header, annotation_id, block, position, ex
     by_id = {b['block_id']:b for b in state['blocks']}
     linked = selection_block_ids(entry)
     if entry and entry.get('required_links'):
-        from src.vorming.human_annotation_v1 import _validate_historical_links, _validate_relationship_id
+        from src.vorming.human_annotation_contract_v1 import _validate_historical_links, _validate_relationship_id
         for relationship in entry['required_links']:
             key = relationship['relationship_id']
             _validate_relationship_id(key,relationship['role'],annotation_id)
@@ -470,7 +470,8 @@ def _source_for_anchors(console, con, row, nav, header, block_ids, core_block, *
 
 def check_input(console, *, actor_id, snapshot_id, annotation_id):
     """Capture one protected card, its original anchors and the edit precondition together."""
-    from src.vorming.human_annotation_v1 import _read_set, historical_finding
+    from src.vorming.human_annotation_contract_v1 import historical_finding
+    from src.vorming.human_annotation_records_v1 import read_set
     for require_index in (False, True):
         with _capture(console, actor_id, snapshot_id, indexed=require_index) as (con, row, nav, header):
             if row['class'] == 'beslisboom':
@@ -480,7 +481,7 @@ def check_input(console, *, actor_id, snapshot_id, annotation_id):
             basis = _basis(console, con, row)
             if historical_finding(payload):
                 # A historical relationship may refer to a removed range.
-                return entry, _read_set(console, snapshot_id)[1], [], basis
+                return entry, read_set(console, snapshot_id)[1], [], basis
             ids = selection_block_ids(payload)
             if not ids:
                 return entry, [], [], basis

@@ -8,11 +8,17 @@ import json
 from copy import deepcopy
 from uuid import UUID
 
-import regex
-
+from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
-from src.operations_console_v1 import ConsoleError
-from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
+from src.vorming.human_annotation_contract_v1 import (
+    CORE_FIELDS, EVIDENCE_FUNCTIONS, HISTORICAL_DECISION, HISTORICAL_NEUTRAL,
+    NORMALIZATION, ROLES, ROLE_MAP, STATUSES, TYPE_CORE_FIELDS, _relationship_history,
+    _validate_historical_links, _validate_relationship_id, fail, historical_finding, relationship_id,
+)
+from src.vorming.human_annotation_preview_v1 import (
+    _field_span, _validate, validate_historical_display, validate_stored_selection,
+)
+from src.vorming.human_annotation_records_v1 import owns_source, read_set as _read_set
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.vorming.source_extraction_record_v1 import SourceIdentity, extraction_record, stored_extraction
 from src.vorming.source_preparation_context_v1 import extractor_contract
@@ -21,29 +27,11 @@ from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import _json_text
 from src.workflows.workflow_transaction_v1 import workflow_transaction
 
-NORMALIZATION = 'metis-visible-prose-codepoints-v1'
-from src.vorming.human_annotation_contract_v1 import CORE_FIELDS,TYPE_CORE_FIELDS,ROLE_MAP
-ROLES = ('core',*ROLE_MAP)
-EVIDENCE_FUNCTIONS = ('supported_by', 'explains')
-STATUSES = ('draft', 'ready', 'uncertain', 'withdrawn')
-
-
 
 class AnnotationCoreConflict(ConsoleError):
     def __init__(self, conflicting_annotation_id):
         super().__init__('annotation_core_duplicate')
         self.conflicting_annotation_id = conflicting_annotation_id
-
-
-def fail(code):
-    raise ConsoleError(code)
-
-
-def owns_source(console, snapshot_id):
-    if not snapshot_id:
-        return False
-    with console.workflow_document_store._connect() as con:
-        return con.execute('SELECT 1 FROM workflow.annotation_sets WHERE snapshot_id=%s', (snapshot_id,)).fetchone() is not None
 
 
 def _identity(envelope):
@@ -104,7 +92,7 @@ def source_record(console, envelope, *, deadline=None):
         except Exception as exc:
             # The same conversion as every extraction route: a code plus page numbers, never text.
             from src.vorming.docling_contract_v1 import DoclingError
-            from src.operations_console_v1 import ConsoleError, docling_console_error
+            from src.operations_console_v1 import docling_console_error
             if isinstance(exc, DoclingError):
                 raise docling_console_error(exc) from exc
             if isinstance(exc, ConsoleError):
@@ -180,213 +168,6 @@ def prepare(console, *, actor_id, snapshot_id, expected_revision):
     pin_source(console, actor_id=actor_id, snapshot_id=snapshot_id, expected_revision=expected_revision,
                envelope=envelope, record=record)
     return overview(console, actor_id=actor_id, snapshot_id=snapshot_id)
-
-
-def _read_set(console, snapshot_id):
-    with console.workflow_document_store._connect() as con:
-        row = con.execute('SELECT s.*,e.payload AS extraction FROM workflow.annotation_sets s '
-            'JOIN workflow.prepared_extraction_versions e ON e.record_hash=s.extraction_hash WHERE s.snapshot_id=%s', (snapshot_id,)).fetchone()
-    if row is None:
-        fail('annotation_source_not_prepared')
-    fragments = stored_extraction({**row['source_identity'], 'prepared_source_extraction': row['extraction']})
-    if row['extraction']['record_hash'] != row['extraction_hash'] or fragments is None:
-        fail('annotation_representation_stale')
-    return row, fragments
-
-
-def _validate(selection, blocks):
-    if not isinstance(selection, dict) or set(selection) - {'status','object_type','ranges','evidence_not_applicable','pending_range','field_evidence','recommendation_semantics','selection_version','disposition','declined_context','recommendation_strength_label'}:
-        fail('annotation_selection_invalid')
-    status, kind = selection.get('status'), selection.get('object_type')
-    disposition=selection.get('disposition')
-    if disposition is not None:
-        from src.vorming.source_accountability_v1 import ROLES as SOURCE_ROLES
-        if not isinstance(disposition,dict) or set(disposition)!={'role','reason'} or kind is not None:
-            fail('annotation_source_disposition_invalid')
-        if any(disposition[key] is not None and not isinstance(disposition[key],str) for key in ('role','reason')):
-            fail('annotation_source_disposition_invalid')
-        if (disposition['role'] is not None and disposition['role'] not in SOURCE_ROLES
-                or disposition['reason'] is not None and disposition['reason'] not in SOURCE_ROLES.get(disposition['role'],())):
-            fail('annotation_source_disposition_invalid')
-        if 'field_evidence' in selection or selection.get('recommendation_semantics') is not None or selection.get('evidence_not_applicable'):
-            fail('annotation_source_disposition_invalid')
-    if status not in STATUSES or (kind is not None and kind not in tuple(t for t in CLOSED_OBJECT_TYPES if t!='heading')):
-        fail('annotation_selection_invalid')
-    ranges = selection.get('ranges', [])
-    if not isinstance(ranges, list) or len(ranges)>256:
-        fail('annotation_selection_invalid')
-    if type(selection.get('evidence_not_applicable', False)) is not bool:
-        fail('annotation_selection_invalid')
-    result, seen = [], set()
-    for anchor in ranges:
-        if not isinstance(anchor, dict) or set(anchor) - {'block_id','start','end','quote','role','evidence_function','relationship_id'}:
-            fail('annotation_anchor_invalid')
-        if not isinstance(anchor.get('block_id'),str):
-            fail('annotation_anchor_invalid')
-        block = blocks.get(anchor['block_id'])
-        start, end, role = anchor.get('start'), anchor.get('end'), anchor.get('role')
-        if block is None or type(start) is not int or type(end) is not int or not 0<=start<end<=len(block['text']):
-            fail('annotation_anchor_invalid')
-        boundaries = {0, *(match.end() for match in regex.finditer(r'\X', block['text']))}
-        if start not in boundaries or end not in boundaries:
-            fail('annotation_grapheme_boundary_invalid')
-        exact = block['text'][start:end]
-        if anchor.get('quote') != exact:
-            fail('annotation_anchor_mismatch')
-        if role not in ROLES:
-            fail('annotation_role_invalid')
-        function = anchor.get('evidence_function')
-        if (role == 'evidence' and function not in EVIDENCE_FUNCTIONS) or (role != 'evidence' and function is not None):
-            fail('annotation_evidence_function_required')
-        key = (block['block_id'],start,end,role)
-        if key in seen:
-            fail('annotation_range_duplicate')
-        seen.add(key)
-        result.append({'block_id':block['block_id'],'start':start,'end':end,'role':role,'evidence_function':function,
-            'quote_sha256':hashlib.sha256(exact.encode('utf-8')).hexdigest()})
-        if 'relationship_id' in anchor:
-            if role=='core' or not isinstance(anchor['relationship_id'],str) or len(anchor['relationship_id'])>1024:
-                fail('annotation_relationship_invalid')
-            result[-1]['relationship_id']=anchor['relationship_id']
-    if status == 'ready':
-        if selection.get('pending_range') is not None:
-            fail('annotation_pending_range')
-        if (kind is None and disposition is None) or not any(a['role']=='core' for a in result):
-            fail('annotation_core_required')
-        evidence = any(a['role']=='evidence' for a in result)
-        # #1060: the worker links evidence when the source has it. Whether a claim
-        # without linked evidence needs none is the reviewer's decision, which the
-        # review transition already demands. Only the contradiction stays refused.
-        if disposition is None and evidence and selection.get('evidence_not_applicable',False):
-            fail('annotation_evidence_required')
-        if disposition is not None and (disposition['role'] not in {'metadata','structure'} or not disposition['reason']
-                or any(a['role']!='core' for a in result)):
-            fail('annotation_source_disposition_unresolved')
-    pending = selection.get('pending_range')
-    if pending is not None:
-        pending = _validate({'status':'draft','ranges':[pending]},blocks)['ranges'][0]
-    payload={'status':status,'object_type':kind,'ranges':result,'pending_range':pending,
-             'evidence_not_applicable':selection.get('evidence_not_applicable',False)}
-    if any(a['role'] in ROLES[7:] or 'relationship_id' in a for a in [*result,*([pending] if pending else [])]):
-        payload['selection_version']='human-annotation-input-v2'
-    if disposition is not None:
-        payload.update(disposition=dict(disposition),selection_version='human-annotation-input-v2')
-    if 'field_evidence' in selection:
-        from src.vorming.source_bound_fields_v3 import FIELDS
-        from src.vorming.source_bound_fields_v3 import MISSING,TARGET_FIELDS,VIA_RELATION
-        raw=selection['field_evidence']
-        if not isinstance(raw,dict) or set(raw)!=set(FIELDS):
-            fail('source_bound_fields_invalid')
-        fields={}
-        for field,evidence in raw.items():
-            if isinstance(evidence,dict) and set(evidence)=={'core'} and evidence['core'] is True:
-                if field not in CORE_FIELDS:
-                    fail('human_field_core_not_allowed')
-                fields[field]={'core':True}
-            elif isinstance(evidence,dict) and set(evidence)<={'span','missing_reason','quote'} and set(evidence)>={'span','missing_reason'}:
-                if evidence['span'] is None:
-                    if evidence['missing_reason'] not in MISSING and not (field in TARGET_FIELDS and evidence['missing_reason']==VIA_RELATION):
-                        fail('source_bound_missing_reason_required')
-                    fields[field]={'span':None,'missing_reason':evidence['missing_reason']}
-                else:
-                    if evidence['missing_reason'] is not None:
-                        fail('source_bound_field_invalid')
-                    fields[field]={'span':_field_span(evidence['span'],evidence.get('quote'),blocks),'missing_reason':None}
-            else:
-                fail('source_bound_field_invalid')
-        payload['selection_version']='human-annotation-input-v2'
-        payload['field_evidence']=fields
-    if 'recommendation_semantics' in selection:
-        raw=selection['recommendation_semantics']
-        if raw is not None:
-            if not isinstance(raw,dict) or set(raw)!={'direction','direction_evidence','strength_status','strength','strength_evidence'}:
-                fail('recommendation_semantics_invalid')
-            if (kind not in {None,'recommendation'} or raw['direction'] not in (None,'for','against')
-                    or raw['strength_status'] not in (None,'explicit','not_stated','unmapped')
-                    or raw['strength'] not in (None,'strong','weak')):
-                fail('recommendation_semantics_invalid')
-            raw=dict(raw)
-            for field in ('direction_evidence','strength_evidence'):
-                if raw[field] is not None:
-                    witness=raw[field]
-                    if not isinstance(witness,dict) or set(witness)!={'span','quote'}:
-                        fail('recommendation_semantics_invalid')
-                    raw[field]=_field_span(witness['span'],witness['quote'],blocks)
-        payload['selection_version']='human-annotation-input-v2'
-        payload['recommendation_semantics']=raw
-    if 'recommendation_strength_label' in selection:
-        label = selection['recommendation_strength_label']
-        if kind != 'recommendation' or disposition is not None or not isinstance(label, dict):
-            fail('recommendation_strength_label_not_applicable')
-        normalized = _validate({'status':'draft', 'ranges':[{**label, 'role':'core'}]}, blocks)['ranges'][0]
-        payload['recommendation_strength_label'] = {
-            key: normalized[key] for key in ('block_id','start','end','quote_sha256')}
-        payload['selection_version'] = 'human-annotation-input-v2'
-    if 'declined_context' in selection:
-        # #1060 slice 4: source text the worker said does not belong. Exact positions only.
-        raw=selection['declined_context']
-        if not isinstance(raw,list) or len(raw)>64 or disposition is not None:
-            fail('annotation_declined_context_invalid')
-        declined=[]
-        for row in raw:
-            if not isinstance(row,dict) or set(row)!={'block_id','start','end','quote'}:
-                fail('annotation_declined_context_invalid')
-            anchor=_validate({'status':'draft','ranges':[{**row,'role':'context'}]},blocks)['ranges'][0]
-            key={k:anchor[k] for k in ('block_id','start','end','quote_sha256')}
-            if key in declined:
-                fail('annotation_declined_context_invalid')
-            declined.append(key)
-        if declined:
-            payload.update(declined_context=declined,selection_version='human-annotation-input-v2')
-    if 'selection_version' in selection and selection['selection_version']!=payload.get('selection_version'):
-        fail('annotation_client_contract_stale')
-    return payload
-
-
-def _field_span(span, quote, blocks):
-    if not isinstance(span,dict) or set(span)!={'block_id','start','end'}:
-        fail('annotation_anchor_invalid')
-    anchor=_validate({'status':'draft','ranges':[{**span,'quote':quote,'role':'core'}]},blocks)['ranges'][0]
-    return {key:anchor[key] for key in ('block_id','start','end')}
-
-
-def relationship_id(annotation_id, anchor):
-    return 'link-v1:'+json.dumps([annotation_id,anchor['role'],anchor['block_id'],anchor['start'],anchor['end']],ensure_ascii=False,separators=(',',':'))
-
-
-def _relationship_history(previous, payload, annotation_id):
-    if (previous and previous.get('field_evidence') is not None
-            and payload['status']!='withdrawn' and payload.get('disposition') is None
-            and 'field_evidence' not in payload):
-        fail('annotation_client_contract_stale')
-    def identity(anchor):
-        return anchor.get('relationship_id') or relationship_id(annotation_id,anchor)
-    ranges=[a for a in payload['ranges'] if a['role']!='core']
-    if payload.get('selection_version'):
-        for anchor in ranges:
-            anchor.setdefault('relationship_id',identity(anchor))
-    bound={identity(a):a for a in ranges}
-    if len(bound)!=len(ranges):
-        fail('annotation_relationship_duplicate')
-    identities=list(bound.items())
-    pending=payload.get('pending_range')
-    if pending and 'relationship_id' in pending:
-        identities.append((pending['relationship_id'],pending))
-    for key,link in identities:
-        _validate_relationship_id(key, link['role'], annotation_id)
-
-
-def _validate_relationship_id(key, role, annotation_id):
-    try:
-        parts=json.loads(key.removeprefix('link-v1:'))
-        if (not key.startswith('link-v1:') or not isinstance(parts,list) or len(parts)!=5
-                or parts[0]!=annotation_id or parts[1]!=role or not isinstance(parts[2],str)
-                or type(parts[3]) is not int or type(parts[4]) is not int or not 0<=parts[3]<parts[4]):
-            fail('annotation_relationship_invalid')
-        if key!='link-v1:'+json.dumps(parts,ensure_ascii=False,separators=(',',':')):
-            fail('annotation_relationship_invalid')
-    except (ValueError,TypeError):
-        fail('annotation_relationship_invalid')
 
 
 def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_revision,
@@ -573,129 +354,6 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
         con.execute('INSERT INTO workflow.annotation_commands(snapshot_id,command_id,actor_id,request_hash,result) VALUES(%s,%s,%s,%s,%s::jsonb)',
             (snapshot_id,command_id,actor_id,request_hash,_json_text(result)))
     return result
-
-
-HISTORICAL_NEUTRAL = 'annotation_historical_format'
-HISTORICAL_DECISION = 'annotation_historical_read_only'
-
-
-def historical_finding(payload):
-    """A neutral pre-042 head can be superseded by an ordinary current save."""
-    anchors = [*payload['ranges'], *([payload['pending_range']] if payload.get('pending_range') else [])]
-    if ('required_links' in payload and payload['required_links'] != []
-            or any(a.get('required_for_meaning', False) is not False for a in anchors)):
-        return HISTORICAL_DECISION
-    if 'required_links' in payload or any('required_for_meaning' in a for a in anchors):
-        return HISTORICAL_NEUTRAL
-    return None
-
-
-def _validate_historical_links(payload, annotation_id, blocks):
-    links = payload['required_links']
-    if (payload.get('selection_version') != 'human-annotation-input-v2'
-            or not isinstance(links, list) or len(links) > 256):
-        fail('annotation_integrity_failed')
-    bound = {a.get('relationship_id') or relationship_id(annotation_id, a): a
-             for a in payload['ranges'] if a['role'] != 'core'}
-    seen = set()
-    for link in links:
-        if not isinstance(link, dict) or set(link) != {
-                'relationship_id', 'role', 'evidence_function', 'required_for_meaning', 'withdrawal_reason'}:
-            fail('annotation_integrity_failed')
-        key, role, essential = link['relationship_id'], link['role'], link['required_for_meaning']
-        if (not isinstance(key, str) or len(key) > 1024 or role not in ROLES[1:] or type(essential) is not bool
-                or (role == 'evidence' and link['evidence_function'] not in EVIDENCE_FUNCTIONS)
-                or (role != 'evidence' and link['evidence_function'] is not None)):
-            fail('annotation_integrity_failed')
-        _validate_relationship_id(key, role, annotation_id)
-        _, _, block_id, start, end = json.loads(key.removeprefix('link-v1:'))
-        block = blocks.get(block_id)
-        if block is None:
-            fail('annotation_representation_stale')
-        if end > len(block['text']):
-            fail('annotation_anchor_invalid')
-        boundaries = {0, *(match.end() for match in regex.finditer(r'\X', block['text']))}
-        if start not in boundaries or end not in boundaries:
-            fail('annotation_grapheme_boundary_invalid')
-        if key in seen or (key in bound and (essential or bound[key].get('required_for_meaning'))):
-            fail('annotation_relationship_duplicate')
-        seen.add(key)
-        reason = link['withdrawal_reason']
-        if essential:
-            if reason is not None or payload['status'] == 'ready':
-                fail('annotation_integrity_failed')
-        elif not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 1000:
-            fail('annotation_integrity_failed')
-
-
-def validate_historical_display(payload, *, fragments, annotation_id):
-    """Validate the source and current-format fields of a read-only historical row."""
-    selection = deepcopy(payload)
-    if 'required_links' in selection:
-        _validate_historical_links(payload, annotation_id, {b['block_id']: b for b in semantic_source_blocks(fragments)})
-        del selection['required_links']
-    anchors = list(selection['ranges'])
-    if selection.get('pending_range'):
-        anchors.append(selection['pending_range'])
-    for anchor in anchors:
-        if type(anchor.pop('required_for_meaning', False)) is not bool:
-            fail('annotation_integrity_failed')
-    try:
-        validate_stored_selection(selection, fragments=fragments, annotation_id=annotation_id)
-    except ConsoleError as exc:
-        # Even an empty list used to set v2. If it was the only v2 field,
-        # the modern validator derives no marker for this temporary copy.
-        if exc.code != 'annotation_client_contract_stale' or 'required_links' not in payload:
-            raise
-        del selection['selection_version']
-        validate_stored_selection(selection, fragments=fragments, annotation_id=annotation_id)
-
-
-def validate_stored_selection(payload, *, fragments, annotation_id=None):
-    """Check imported immutable input with the same source/role rules as save.
-
-    Recovery has no live author decision to repeat. Rebuilding transient quote
-    witnesses only validates the retained exact anchor; it never reanchors it.
-    """
-    blocks = {b['block_id']:b for b in semantic_source_blocks(fragments)}
-    selection = deepcopy(payload)
-    for anchor in [*selection['ranges'], *([selection['pending_range']] if selection.get('pending_range') else [])]:
-        block = blocks.get(anchor['block_id'])
-        if block is None:
-            fail('annotation_representation_stale')
-        anchor['quote'] = block['text'][anchor['start']:anchor['end']]
-        anchor.pop('quote_sha256')
-    for row in selection.get('declined_context') or []:
-        block = blocks.get(row['block_id'])
-        if block is None:
-            fail('annotation_representation_stale')
-        row['quote'] = block['text'][row['start']:row['end']]
-        row.pop('quote_sha256')
-    for field in (selection.get('field_evidence') or {}).values():
-        if field.get('span'):
-            span=field['span'];field['quote']=blocks[span['block_id']]['text'][span['start']:span['end']]
-    if selection.get('recommendation_semantics'):
-        for key in ('direction_evidence','strength_evidence'):
-            span=selection['recommendation_semantics'][key]
-            if span:
-                selection['recommendation_semantics'][key]={'span':span,'quote':blocks[span['block_id']]['text'][span['start']:span['end']]}
-    if label := selection.get('recommendation_strength_label'):
-        block = blocks.get(label['block_id'])
-        if block is None:
-            fail('annotation_representation_stale')
-        label['quote'] = block['text'][label['start']:label['end']]
-        label.pop('quote_sha256')
-    if _validate(selection, blocks) != payload:
-        fail('annotation_integrity_failed')
-    if annotation_id is not None:
-        rebuilt=deepcopy(payload)
-        _relationship_history(None,rebuilt,annotation_id)
-        if rebuilt!=payload:
-            fail('annotation_integrity_failed')
-    core = [{k:a[k] for k in ('block_id','start','end')} for a in payload['ranges'] if a['role']=='core']
-    if core and payload.get('disposition') is None:
-        from src.vorming.knowledge_materialisation_v1 import resolve_source_selection
-        resolve_source_selection(core, fragments=fragments)
 
 
 def overview(console, *, actor_id, snapshot_id, include_coverage=False):

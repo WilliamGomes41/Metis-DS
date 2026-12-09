@@ -709,7 +709,7 @@ def install(app, console, require, page, nav, esc):
             authorize_account(actor, envelope)
             require_decision_tree(envelope)
         if document and not task and not selected_document and not actor.get('_view_document'):
-            from src.vorming.human_annotation_v1 import owns_source
+            from src.vorming.human_annotation_records_v1 import owns_source
             if owns_source(console, document):
                 return RedirectResponse('/annotations?' + urlencode({'document': document}), status_code=303)
         if task == 'graph' and document:

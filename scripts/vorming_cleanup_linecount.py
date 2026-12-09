@@ -16,7 +16,8 @@ def git(root, *args):
 
 
 def numstat(root, base, head):
-    fields = iter(git(root, "diff", "--numstat", "-z", "-M", f"{base}..{head}").decode().split("\0"))
+    # Count with the same zero-context alignment as the hunks below; context can shift moved lines.
+    fields = iter(git(root, "diff", "--numstat", "--unified=0", "-z", "-M", f"{base}..{head}").decode().split("\0"))
     for field in fields:
         if not field:
             break
