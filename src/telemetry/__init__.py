@@ -7,8 +7,3 @@ correlation context, bounded local storage, safe error fingerprints, analysis,
 remediation guidance and the Inzicht system tab. Operational evidence only: never
 domain state, never an authority.
 """
-from src.telemetry.errors import exception_evidence
-from src.telemetry.hub import HUB, record_event
-from src.telemetry.install import install_telemetry
-
-__all__ = ["HUB", "exception_evidence", "install_telemetry", "record_event"]
