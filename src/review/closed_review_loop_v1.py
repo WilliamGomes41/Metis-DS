@@ -672,6 +672,7 @@ def install_closed_review_routes(
     *,
     render_page: Callable[..., str],
     nav: Callable[[dict[str, Any], str], str],
+    insight_tabs: Callable[[str], str],
 ) -> None:
     """Read-only Review evidence in Inzicht."""
 
@@ -688,7 +689,6 @@ def install_closed_review_routes(
 
     @app.get("/inzicht/reviewsignalen", response_class=HTMLResponse)
     def audit_review_signals(request: Request) -> str:
-        from src.settings.insight_v1 import insight_tabs
         account = account_for(request)
         if "researcher" not in set(account.get("roles") or []):
             raise ConsoleError("researcher_role_required")
