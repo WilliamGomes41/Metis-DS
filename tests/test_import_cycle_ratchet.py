@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -150,6 +151,36 @@ def test_paired_removal_is_allowed(tmp_path):
     project(tmp_path, {"b.py": ""})
     result = check(tmp_path, "--base", "HEAD")
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_required_handoff_uses_base_checker_and_allowlist(tmp_path):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/pr-handoff.yml").read_text())
+    steps = workflow["jobs"]["handoff-contract"]["steps"]
+    gate = next(step for step in steps if step.get("name") == "Reject new cyclic imports")
+    assert gate["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
+
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in ("check_import_cycles.py", "check_architecture_boundaries.py"):
+        (scripts / name).write_bytes((ROOT / "scripts" / name).read_bytes())
+    project(tmp_path, {"a.py": "import src.b", "b.py": ""})
+    commit_base(tmp_path)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
+
+    def run_gate():
+        return subprocess.run(
+            ["bash", "-e", "-c", gate["run"]], cwd=tmp_path,
+            env={**os.environ, "BASE_SHA": base, "GITHUB_WORKSPACE": str(tmp_path), "TMPDIR": str(tmp_path)},
+            capture_output=True, text=True,
+        )
+
+    valid = run_gate()
+    assert valid.returncode == 0, valid.stdout + valid.stderr
+    (scripts / "check_import_cycles.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
+    project(tmp_path, {"b.py": "def load():\n    import src.a"}, PAIR)
+    blocked = run_gate()
+    assert blocked.returncode == 1, blocked.stdout + blocked.stderr
+    assert f"new allowance: {PAIR[1]}" in blocked.stdout
 
 
 def test_repository_import_cycles():
