@@ -6,6 +6,7 @@ candidate text. Human-origin is producer provenance, never review approval.
 from copy import deepcopy
 
 from src.integrity_kernel import stable_hash
+from src.verified_source_facts import VerifiedSourceFacts
 from src.vorming.source_bound_fields_v3 import FIELDS, bind_fields as bind_v3
 from src.vorming.semantic_passage_v1 import SELECTION_ORIGIN_HUMAN as ORIGIN
 
@@ -201,8 +202,7 @@ def has_literal_support(obj, fragments=None):
     Commands resolve the actual pinned source. Intrinsic readfacts carry only
     the existing owner's checked primitive, under its producer contract.
     """
-    from src.review.review_card_facts_v1 import ReviewObjectFacts
-    if isinstance(obj, ReviewObjectFacts):
+    if isinstance(obj, VerifiedSourceFacts):
         return obj.proof.get('human_support') is True
     if not (obj.get('metadata') or {}).get(REFERENCE_KEY) or fragments is None:
         return False

@@ -11,6 +11,7 @@ from types import MappingProxyType
 import hashlib
 
 from src.integrity_kernel import exact_review_snapshot_hash, stable_hash
+from src.verified_source_facts import VerifiedSourceFacts
 from src.vorming.prepared_source_views_v1 import freeze, preserve_fragments
 
 CONTRACT = 'review-card-facts-v1'
@@ -27,7 +28,7 @@ def producer_contract():
             'containers': containers, 'bound_context': bound_context, 'unit': unit, 'human_context':human_context}
 
 
-class ReviewObjectFacts(Mapping):
+class ReviewObjectFacts(VerifiedSourceFacts):
     """An immutable, non-JSON-serializable projection, not a KnowledgeObject."""
 
     def __init__(self, record):
