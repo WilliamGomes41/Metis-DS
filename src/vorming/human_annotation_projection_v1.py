@@ -89,7 +89,7 @@ def bind_context(ranges, *, fragments):
 
 
 def context_record(entries, *, obj):
-    from src.review.source_context_review_v1 import literal_identity
+    from src.vorming.source_reference_primitives_v1 import literal_identity
     return {'version':CONTEXT_VERSION,'target_object_id':obj['object_id'],
             'target_object_version_at_binding':obj['object_version'],
             'target_literal_hash':literal_identity(obj),'source':deepcopy(obj['source']),

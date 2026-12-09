@@ -19,6 +19,7 @@ from src.vorming.admission_gate_v1 import apply_admission_gate
 from src.operations_console_app import _source_bound_fields_html
 from src.vorming.processing_evidence_export_v1 import processing_evidence_tables
 
+
 TEXT = "Screening van ouderen is niet zinvol."
 
 
@@ -62,6 +63,25 @@ def prepare(mutate=None):
     rows = transform(spec, manifest, fragments)
     gated = apply_admission_gate(rows, klasse="richtlijn", fragments=fragments, document_version="1", source_hash="a"*64)
     return spec, gated, captured
+
+
+def test_annotation_and_bound_context_keep_historical_literal_identity():
+    from src.review.source_context_review_v1 import literal_identity
+    from src.vorming.human_annotation_projection_v1 import context_record as annotation_context_record
+    from src.vorming.source_bound_fields_v2 import context_record
+
+    obj = {
+        "object_id": "ref",
+        "object_version": "1.0",
+        "content": {"clean_text": "één."},
+        "source": {"version": "1"},
+        "provenance": {"source_fragments": [{"raw_object_id": "f-1"}]},
+        "metadata": {"semantic_passage": {"spans": [{"block_id": "b-1", "start": 0, "end": 4}]}},
+    }
+    expected = "79a0a247d4061f69fc82ea1f6239a0d25b6c72b1ba914b26beb9db45ec288adb"
+    assert literal_identity(obj) == expected
+    assert context_record([], obj=obj)["target_literal_hash"] == expected
+    assert annotation_context_record([], obj=obj)["target_literal_hash"] == expected
 
 
 def test_negative_recommendation_has_exact_fields_without_regex_reinterpretation():

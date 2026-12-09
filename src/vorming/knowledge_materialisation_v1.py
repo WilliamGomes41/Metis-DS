@@ -155,7 +155,7 @@ def resolve_source_selection(
     spans: Any, *, fragments: Iterable[dict[str, Any]], source_blocks=None
 ) -> dict[str, Any]:
     """Rebuild text and provenance from authoritative extracted source only."""
-    from src.review.knowledge_path_v1 import spans_are_exact
+    from src.vorming.source_reference_primitives_v1 import spans_are_exact
     from src.vorming.source_reconstruction_v1 import source_fragment_ids_for_text
     from src.vorming.source_layout_v1 import mapped_raw_spans
 
