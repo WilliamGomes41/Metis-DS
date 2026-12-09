@@ -6,7 +6,7 @@ from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import human_annotation_v1 as annotations
 from src.vorming.human_annotation_contract_v1 import MODE
 from src.vorming.human_annotation_preview_v1 import inspect_for_overview
-from src.vorming.source_preparation_context_v1 import stored_extraction
+from src.vorming.source_extraction_record_v1 import stored_extraction
 from src.workflows.processing_archives_v1 import encoded
 from src.workflows.workflow_transaction_v1 import workflow_transaction
 

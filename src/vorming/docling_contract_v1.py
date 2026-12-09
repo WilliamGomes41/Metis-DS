@@ -10,6 +10,8 @@ from copy import deepcopy
 import math
 from typing import Any
 
+from src.vorming.source_extraction_record_v1 import ExtractedFragments, stored_extraction
+
 CONTRACT = "metis-docling-source-v1"
 DOCLING_VERSION = "2.132.0"
 CORE_VERSION = "2.99.0"
@@ -24,13 +26,6 @@ class DoclingError(RuntimeError):
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
-
-
-class ExtractedFragments(list):
-    """Transient prepared value. The existing envelope commit owns persistence."""
-    def __init__(self, rows, record):
-        super().__init__(rows)
-        self.extraction_record = record
 
 
 def top_left_box(box: dict, size: dict, *, intersect_page: bool = False) -> list[float]:
@@ -348,7 +343,6 @@ def _accounting_for(accounted_pages, page, reasons, source_sha256):
 
 def set_aside_pages(envelope: dict) -> list[dict]:
     """Pages the accepted extraction left out, with their basis; never text."""
-    from src.vorming.source_preparation_context_v1 import stored_extraction
     # A checkpointed extraction governs later attempts, so it is read first.
     prepared = stored_extraction(envelope)
     if prepared is not None:

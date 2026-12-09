@@ -14,7 +14,8 @@ from src.integrity_kernel import stable_hash
 from src.operations_console_v1 import ConsoleError
 from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
-from src.vorming.source_preparation_context_v1 import SourceIdentity, extraction_record, extractor_contract, stored_extraction
+from src.vorming.source_extraction_record_v1 import SourceIdentity, extraction_record, stored_extraction
+from src.vorming.source_preparation_context_v1 import extractor_contract
 from src.vorming.source_selection_v1 import authorize
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import _json_text

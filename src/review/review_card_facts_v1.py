@@ -79,7 +79,7 @@ class ReviewFactSources:
 
 
 def preserve_review_sources(fragments):
-    from src.vorming.docling_contract_v1 import ExtractedFragments
+    from src.vorming.source_extraction_record_v1 import ExtractedFragments
     from src.vorming.prepared_source_views_v1 import freeze_extraction
 
     if isinstance(fragments, ReviewFactSources):

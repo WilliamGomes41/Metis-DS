@@ -124,7 +124,7 @@ class ReviewSourceRecords:
     @diagnostic_phase('source_views_prepare_records')
     def _prepare_source_records(self, input_reference, payload, extraction):
         from src.vorming.prepared_source_views_v1 import VERSION, contract, prepare
-        from src.vorming.source_preparation_context_v1 import KEY, stored_extraction
+        from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
         if extraction is None:
             with self.documents._connect() as con:
                 if 'extraction_hash' in input_reference:
@@ -264,7 +264,7 @@ class ReviewSourceRecords:
     def read_review_document_context(self, envelope, target, *, source):
         """Display only verified original headings and immediate raw-source neighbors."""
         from src.vorming.prepared_source_views_v1 import ReadSource
-        from src.vorming.source_preparation_context_v1 import KEY, SourceIdentity
+        from src.vorming.source_extraction_record_v1 import KEY, SourceIdentity
         from dataclasses import asdict
         root = getattr(source, 'root', None)
         extraction = envelope.get(KEY)
@@ -302,7 +302,7 @@ class ReviewSourceRecords:
 
     def _read_review_source(self, envelope, *, objects=None, con=None, display_target=None):
         from src.vorming.prepared_source_views_v1 import ReadSource, contract
-        from src.vorming.source_preparation_context_v1 import KEY, VERSION, SourceIdentity
+        from src.vorming.source_extraction_record_v1 import KEY, VERSION, SourceIdentity
         from dataclasses import asdict
         extraction = envelope.get(KEY)
         if not extraction:

@@ -26,7 +26,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
         self.documents = document_store
 
     def retained_extraction(self, envelope, record_hash):
-        from src.vorming.source_preparation_context_v1 import stored_extraction
+        from src.vorming.source_extraction_record_v1 import stored_extraction
         with self.documents._connect() as con:
             row = con.execute('SELECT payload FROM workflow.prepared_extraction_versions '
                 'WHERE record_hash=%s AND snapshot_id=%s',(record_hash,envelope['snapshot_id'])).fetchone()
@@ -50,7 +50,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
             raise WorkflowDocumentStoreError("formation_immutable_record_conflict")
 
     def retain_input(self, con, *, envelope, validator_input, semantic_identity, expected_revision):
-        from src.vorming.source_preparation_context_v1 import KEY, stored_extraction
+        from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
         from src.vorming.prepared_source_views_v1 import content_fragments as _content_fragments, evidence_fragments as _evidence_fragments
         extraction = envelope.get(KEY)
         fragments = stored_extraction(envelope)
@@ -107,7 +107,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
         if any(reference.get(k) != payload.get(k) for k in ("snapshot_id","source_hash","source_version")):
             raise WorkflowDocumentStoreError("formation_input_source_mismatch")
         extraction = row["extraction"]
-        from src.vorming.source_preparation_context_v1 import KEY, stored_extraction
+        from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
         from src.vorming.prepared_source_views_v1 import content_fragments as _content_fragments, evidence_fragments as _evidence_fragments
         source = extraction.get("source") or {}
         if (extraction.get("record_hash") != payload["extraction_hash"]

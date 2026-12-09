@@ -45,7 +45,7 @@ def test_prepared_passage_reads_no_unused_payload_and_survives_restart(
     monkeypatch.setattr(FormationTaskStore, 'load_source_views', forbidden)
     monkeypatch.setattr(FormationTaskStore, 'resolve_preparation', forbidden)
     monkeypatch.setattr('src.vorming.source_reconstruction_v1.reconstruct_source_fragments', forbidden)
-    monkeypatch.setattr('src.vorming.source_preparation_context_v1.stored_extraction', forbidden)
+    monkeypatch.setattr('src.vorming.source_extraction_record_v1.stored_extraction', forbidden)
     monkeypatch.setattr(console, '_extract', forbidden)
     original_execute = psycopg.Connection.execute
     from src.request_diagnostics_v1 import RequestDiagnostics
@@ -126,7 +126,7 @@ def test_partial_formation_reads_complete_prepared_evidence_without_rebuild(
     def forbidden(*args, **kwargs):
         raise AssertionError('Partial formation rebuilt committed source')
     monkeypatch.setattr(views, 'prepare', retained_only)
-    monkeypatch.setattr('src.vorming.source_preparation_context_v1.stored_extraction', forbidden)
+    monkeypatch.setattr('src.vorming.source_extraction_record_v1.stored_extraction', forbidden)
     monkeypatch.setattr('src.vorming.source_reconstruction_v1.reconstruct_source_fragments', forbidden)
     assert console.processing_status(sid)['formation_incomplete']
     with TestClient(production_app(console), base_url='https://testserver') as client:

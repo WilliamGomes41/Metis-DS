@@ -212,7 +212,7 @@ def prepare_review_cards(store, sid):
         if not extraction_header.get('record_hash'):
             raise
         extraction = store.review_source_extraction(sid, extraction_header['record_hash'])
-        from src.vorming.source_preparation_context_v1 import stored_extraction
+        from src.vorming.source_extraction_record_v1 import stored_extraction
         raw = stored_extraction({**extraction['source'], 'prepared_source_extraction': extraction})
         preparation = prepare_activation(store, {**envelope, 'prepared_source_extraction': extraction}, histories, raw)
         records = _prepare(store, None, sid, histories, envelope,
