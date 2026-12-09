@@ -244,13 +244,15 @@ def compose_console() -> tuple[OperationsConsole, bool]:
 
 def build_console_app(console: OperationsConsole, *, trusted_origin=None, topology=None):
     """Install the production routes for both ASGI startup and console tests."""
+    from src.settings.insight_v1 import insight_tabs
+
     app = create_console_app(console, trusted_origin=trusted_origin)
     install_publish_readiness_ui(app, console, trusted_origin=trusted_origin)
     install_document_status_ui(app, console, session_cookie_name=COOKIE)
     install_review_workboard(app, console)
     install_proportionate_review_routes(app, console, render_review_room=_render_review_room)
     install_deterministic_review_repair_routes(app, console)
-    install_closed_review_routes(app, console, render_page=_page, nav=_nav)
+    install_closed_review_routes(app, console, render_page=_page, nav=_nav, insight_tabs=insight_tabs)
     app.state.operations_kernel = console
     app.state.console_topology = topology
     from src.console_read_operations_v1 import install_console_read_operations

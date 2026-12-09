@@ -192,3 +192,5 @@ def test_installed_review_signals_keep_researcher_access_after_bookmark_removal(
     assert old.status_code == 404
     page = client.get('/inzicht/reviewsignalen?q=zorg')
     assert page.status_code == 200 and 'Signalen uit Review' in page.text
+    assert 'data-tab="controles" role="tab" aria-selected="true"' in page.text
+    assert "/inzicht?tab=controles'>← Inzicht · Controles</a>" in page.text
