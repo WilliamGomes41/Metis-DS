@@ -1,9 +1,7 @@
 """Shared lifecycle-status presentation for existing workflow room cards.
 
 Lifecycle calculation remains in backend policy. This module supplies the
-current request with one combined derived read model and makes the existing
-shared document-card renderer use its presentation status in Documenten,
-Review and Publiceren.
+current request with one combined derived read model.
 """
 from __future__ import annotations
 
@@ -13,7 +11,6 @@ from typing import Any, Callable
 
 from fastapi import FastAPI, Request
 
-from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
 from src.console_error import ConsoleError
 from src.vorming.knowledge_materialisation_v1 import source_reconstruction_scope
 
@@ -33,39 +30,10 @@ def current_document_lifecycle_status(snapshot_id: str) -> dict[str, str] | None
     return dict(row) if row else None
 
 
-def install_document_status_ui(app: FastAPI, console: Any) -> None:
-    """Use one request-local lifecycle map with the existing shared card renderer."""
+def install_document_status_ui(app: FastAPI, console: Any, *, session_cookie_name: str) -> None:
+    """Make the batched lifecycle statuses available during the request."""
     if getattr(app.state, "document_status_ui_v1", False):
         return
-
-    # Imports stay local to avoid a domain-policy -> HTML dependency direction.
-    import src.operations_console_app as console_ui
-    import src.publication.publish_readiness_ui_v1 as publish_ui
-
-    console_ui.STATUS_LABELS.update(DOCUMENT_STATUS_LABELS)
-
-    current: Callable[[dict[str, Any]], str] = console_ui._document_card_heading
-    if not getattr(current, "_document_status_v1", False):
-        original = current
-
-        def meaningful_document_card_heading(row: dict[str, Any]) -> str:
-            shown = dict(row)
-            snapshot_id = str(shown.get("snapshot_id") or "")
-            lifecycle = _LIFECYCLE_BY_SNAPSHOT.get().get(snapshot_id) or {}
-            meaningful = str(
-                shown.get("meaningful_status")
-                or lifecycle.get("presentation_status")
-                or ""
-            )
-            if meaningful:
-                shown["status"] = meaningful
-            return original(shown)
-
-        meaningful_document_card_heading._document_status_v1 = True  # type: ignore[attr-defined]
-        console_ui._document_card_heading = meaningful_document_card_heading
-
-    # Slice 5 imported the renderer by name. Reuse the exact same wrapper.
-    publish_ui._document_card_heading = console_ui._document_card_heading
 
     def read_status_context(
         session_token: str | None,
@@ -109,7 +77,7 @@ def install_document_status_ui(app: FastAPI, console: Any) -> None:
             account = getattr(request.state, 'view_check_account', None)
             if account is None:
                 try:
-                    account = await asyncio.to_thread(console.session_account, request.cookies.get(console_ui.COOKIE))
+                    account = await asyncio.to_thread(console.session_account, request.cookies.get(session_cookie_name))
                 except ConsoleError:
                     return await call_next(request)
             if 'reviewer' in account.get('roles', []):
@@ -121,7 +89,7 @@ def install_document_status_ui(app: FastAPI, console: Any) -> None:
 
         lifecycle_by_snapshot, publication_batch = await asyncio.to_thread(
             read_status_context,
-            request.cookies.get(console_ui.COOKIE),
+            request.cookies.get(session_cookie_name),
         )
         if lifecycle_by_snapshot is None:
             return await call_next(request)
