@@ -99,7 +99,7 @@ Grafieken over dezelfde meting als de tabelpagina:
 ## Uitbreiden
 
 - Een nieuwe fase: voeg de naam toe aan `PHASES` in `src/request_diagnostics_v1.py` en gebruik `diagnostic_phase(...)` (blok) of `diagnostic_since(...)` (gemeten wachttijd).
-- Een nieuw event: `from src.telemetry import record_event; record_event("naam", kind="...", veld=waarde)`. Alleen begrensde waarden; strings worden geredigeerd en ingekort.
+- Een nieuw event gebruikt `record_event` uit `src.telemetry.hub`. Geef alleen begrensde waarden mee. Strings worden geredigeerd en ingekort.
 - Advies bij een foutcode: voeg een regel toe aan `CODE_ADVICE` of `PHASE_ADVICE` in `src/telemetry/playbook.py`.
 
 ## Grenzen

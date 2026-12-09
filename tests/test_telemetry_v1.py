@@ -11,6 +11,8 @@
 from tests.semantic_fixture_support import bind_fixture_selections
 import json
 import logging
+import subprocess
+import sys
 import time
 
 import pytest
@@ -25,6 +27,27 @@ from src.telemetry import analysis, hub as telemetry_hub
 from src.telemetry.errors import exception_evidence
 from src.telemetry.hub import HUB, JsonlSink, TelemetryHub
 from src.telemetry.logging_bridge import HUB_HANDLER, install_logging_bridge
+
+
+@pytest.mark.parametrize('first,second', [
+    ('src.request_diagnostics_v1', 'src.telemetry.hub'),
+    ('src.telemetry.hub', 'src.request_diagnostics_v1'),
+])
+def test_telemetry_readers_import_without_loading_the_installer(first, second):
+    subprocess.run([sys.executable, '-c', '''
+import importlib
+import sys
+
+import src.telemetry
+assert 'src.telemetry.hub' not in sys.modules
+for module in sys.argv[1:]:
+    importlib.import_module(module)
+    assert 'src.telemetry.install' not in sys.modules
+    assert 'src.telemetry.logging_bridge' not in sys.modules
+    assert 'src.structured_logging_v1' not in sys.modules
+from src.telemetry.install import install_console_observability
+assert callable(install_console_observability)
+''', first, second], check=True, capture_output=True, text=True, timeout=15)
 
 
 @pytest.fixture
