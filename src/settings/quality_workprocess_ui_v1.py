@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from src.settings.quality_metrics_app_v1 import QualityViewError, current_quality_scope, validate_filters
+from src.settings.quality_scope_v1 import QualityViewError, current_quality_scope, validate_filters
 from src.settings.quality_workprocess_v1 import LABELS, VERSION, Workprocess
 
 HEADERS = {'Cache-Control': 'no-store'}
