@@ -89,7 +89,7 @@ def verify_approver_identity(binding: dict[str, Any], account: dict[str, Any] | 
     De binding MOET exact naar dat account wijzen (``reviewer_id`` en
     ``reviewer``). Een agent of verboden identiteit telt NOOIT.
     """
-    from src.review.four_eyes_v1 import reviewer_is_agent
+    from src.review.reviewer_identity_v1 import reviewer_is_agent
     if not isinstance(account, dict) or not account.get("account_id"):
         raise ApproverIdentityError("approver_account_unknown")
     if reviewer_is_agent(account) or reviewer_is_agent(binding):
