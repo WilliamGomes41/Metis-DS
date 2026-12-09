@@ -106,7 +106,7 @@ def test_frozen_source_reuses_its_entry_by_identity(formation_document, monkeypa
 
 def test_extraction_record_survives_freezing():
     from src.operations_console_v1 import ConsoleError
-    from src.vorming.docling_contract_v1 import ExtractedFragments
+    from src.vorming.source_extraction_record_v1 import ExtractedFragments
     from src.vorming.prepared_source_views_v1 import FrozenList, freeze_extraction, preserve_fragments
     rows = [{"fragment_id": "f1", "raw_text": "Tekst.", "source_page": 1}]
     record = {"set_aside_pages": [{"page": 2, "reason": "image_only"}], "pages": 2}

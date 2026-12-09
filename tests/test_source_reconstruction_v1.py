@@ -95,7 +95,7 @@ def test_review_window_never_cuts_a_reconstructed_sentence():
 
 
 def test_review_window_preserves_extractor_evidence():
-    from src.vorming.docling_contract_v1 import ExtractedFragments
+    from src.vorming.source_extraction_record_v1 import ExtractedFragments
     from src.vorming.source_reconstruction_v1 import review_source_window
     fragments = ExtractedFragments([_fragment('first', 'Een afgeronde zin.'),
         _fragment('other', 'Een andere afgeronde zin.')], {'set_aside_pages': [3]})

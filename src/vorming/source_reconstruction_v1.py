@@ -159,7 +159,7 @@ def review_source_window(fragments, objects):
         return fragments
     extraction = getattr(fragments, 'extraction_record', None)
     if extraction is not None:
-        from src.vorming.docling_contract_v1 import ExtractedFragments
+        from src.vorming.source_extraction_record_v1 import ExtractedFragments
         return ExtractedFragments(selected, deepcopy(extraction))
     return selected
 

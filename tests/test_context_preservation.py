@@ -201,7 +201,7 @@ def test_explicit_reextraction_is_fresh_and_legacy_native_read_still_extracts(tm
 
 def test_docling_adapter_keeps_complete_record_and_isolated_return_values():
     from tests.test_docling_contract_v1 import rows
-    from src.vorming.docling_contract_v1 import ExtractedFragments
+    from src.vorming.source_extraction_record_v1 import ExtractedFragments
     from src.vorming import source_extraction_record_v1 as record_contract
     from src.vorming.source_preparation_context_v1 import extraction_record
     fragments = rows()

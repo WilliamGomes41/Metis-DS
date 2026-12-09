@@ -254,7 +254,8 @@ def test_pdf_strength_label_does_not_bind_when_missing_distant_or_conflicting(tm
 
 @pytest.mark.parametrize('table_cell,expect_label', [(None, True), (0, False)])
 def test_pdf_strength_label_requires_a_non_table_source_binding(tmp_path, table_cell, expect_label):
-    from src.vorming.docling_contract_v1 import CONTRACT, ExtractedFragments
+    from src.vorming.docling_contract_v1 import CONTRACT
+    from src.vorming.source_extraction_record_v1 import ExtractedFragments
     from src.vorming.extract_pdf_v2 import extract
     from src.vorming.semantic_passage_v1 import annotation_strength_label, semantic_source_blocks
 
