@@ -26,6 +26,42 @@ def facts_for(objects, fragments):
             for obj in objects]
 
 
+def test_source_fact_readers_require_a_checked_projection():
+    from src.vorming.decision_unit_construction_v1 import unit_issues
+    from src.vorming.human_annotation_projection_v1 import has_literal_support
+    from src.vorming.source_accountability_v1 import evidence_of, record
+    from tests.test_human_annotation_materialisation import canonical, inputs
+
+    fragments, decision = inputs()
+    claim = canonical(fragments, decision)
+    assert has_literal_support(claim, fragments)
+    assert has_literal_support(facts_for([claim], fragments)[0])
+
+    source = deepcopy(claim)
+    text = source['content']['clean_text']
+    spans = source['metadata']['semantic_passage']['spans']
+    source['metadata']['semantic_passage']['selection_origin'] = 'coverage_remainder'
+    source['metadata']['source_accountability'] = record(text=text, spans=spans)
+    source['metadata']['decision_unit_construction'] = {'contract': 'wrong-contract'}
+    expected = evidence_of(source)
+    assert expected['text'] == text
+    projected = facts_for([source], fragments)[0]
+    assert evidence_of(projected) == {
+        key: value for key, value in expected.items() if key not in {'text', 'binding_hash'}
+    }
+    assert unit_issues(projected) == unit_issues(source) == ['decision_unit_evidence_invalid']
+
+    class UncheckedObject(dict):
+        proof = {'evidence': expected, 'unit_issues': [], 'human_support': True}
+
+    forged = UncheckedObject(deepcopy(source))
+    forged['metadata']['source_accountability']['binding_hash'] = 'forged'
+    forged['metadata'].pop('human_annotation')
+    assert evidence_of(forged) == {}
+    assert unit_issues(forged) == ['decision_unit_evidence_invalid']
+    assert not has_literal_support(forged, fragments)
+
+
 def test_mixed_card_facts_preserve_full_oracle_without_source_reads(tmp_path, production_console, monkeypatch):
     console = production_console(root=tmp_path, processing_binder=bind)
     accounts, docs = prepare(console)

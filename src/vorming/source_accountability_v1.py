@@ -6,6 +6,7 @@ Missing classifications mean unknown source use, not proven missing knowledge.
 """
 from copy import deepcopy
 
+from src.verified_source_facts import VerifiedSourceFacts
 from src.vorming.semantic_replay_v1 import stable_json_hash
 
 VERSION = "source-accountability-v1"
@@ -75,8 +76,7 @@ def record(*, text, spans, assessment=None, version=VERSION):
 
 
 def evidence_of(obj):
-    from src.review.review_card_facts_v1 import ReviewObjectFacts
-    if isinstance(obj, ReviewObjectFacts):
+    if isinstance(obj, VerifiedSourceFacts):
         return deepcopy(obj.proof['evidence'])
     md = obj.get("metadata") or {}
     raw = md.get(KEY)
