@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from html import escape
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 from urllib.parse import urlencode
 from src.vorming.prepared_source_views_v1 import preserve_fragments
 
@@ -377,7 +377,12 @@ class ProportionateReviewConsole(OperationsConsole):
         return updated
 
 
-def install_proportionate_review_routes(app: FastAPI, console: ProportionateReviewConsole) -> None:
+def install_proportionate_review_routes(
+    app: FastAPI,
+    console: ProportionateReviewConsole,
+    *,
+    render_review_room: Callable[..., str],
+) -> None:
     """Expose and render the bounded normal-risk batch workflow."""
 
     def batch_confirm(
@@ -428,8 +433,6 @@ def install_proportionate_review_routes(app: FastAPI, console: ProportionateRevi
         except ConsoleError as exc:
             if exc.code != SNAPSHOT_OBJECT_WRITE_CONFLICT:
                 raise
-            from src.operations_console_app import _render_review_room
-
             envelope = console._envelope(snapshot_id)
             review_path = review_path_for_klasse(envelope["class"])
             current = {
@@ -458,7 +461,7 @@ def install_proportionate_review_routes(app: FastAPI, console: ProportionateRevi
                 if object_id in retryable_ids
             ]
             return HTMLResponse(
-                _render_review_room(
+                render_review_room(
                     console,
                     account,
                     snapshot_id,

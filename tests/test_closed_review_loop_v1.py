@@ -417,11 +417,16 @@ def test_review_evidence_is_visible_in_read_only_audit_route(tmp_path, *, produc
     app = production_app(console)
     client = TestClient(app, base_url="https://testserver")
     client.post("/login", data={"username": "anne", "password": "anne-secret"})
+    bindings = console.object_review_bindings(sid)
+    events = console.workflow_review_store.read_events()
     response = client.get("/inzicht/reviewsignalen")
     assert response.status_code == 200
+    assert "<title>Reviewsignalen — Inzicht — Metis</title>" in response.text
     assert "Signalen uit Review" in response.text
     assert "Context ontbreekt." in response.text
     assert sid in response.text
+    assert console.object_review_bindings(sid) == bindings
+    assert console.workflow_review_store.read_events() == events
     obj = next(row for row in console.snapshot_objects(sid) if row["object_id"] == ids[0])
     assert obj["governance"]["validation_status"] == "needs_review"
 

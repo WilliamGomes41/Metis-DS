@@ -8,7 +8,7 @@ from __future__ import annotations
 import html
 from contextlib import contextmanager
 from copy import deepcopy
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
@@ -666,25 +666,29 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
         ]
 
 
-def install_closed_review_routes(app: FastAPI, console: ClosedLoopReviewConsole) -> None:
+def install_closed_review_routes(
+    app: FastAPI,
+    console: ClosedLoopReviewConsole,
+    *,
+    render_page: Callable[..., str],
+    nav: Callable[[dict[str, Any], str], str],
+    insight_tabs: Callable[[str], str],
+) -> None:
     """Read-only Review evidence in Inzicht."""
 
     def account_for(request: Request) -> dict[str, Any]:
         return console.session_account(request.cookies.get("console_session"))
 
     def chrome(request: Request, body: str, current: str, *, title: str = "Review herstel — V&amp;VN Data Services") -> str:
-        from src.operations_console_app import _nav, _page
-
         account = account_for(request)
-        return _page(
-            f"{_nav(account, current)}"
+        return render_page(
+            f"{nav(account, current)}"
             f"<section class='room'>{body}</section>",
             title=title,
         )
 
     @app.get("/inzicht/reviewsignalen", response_class=HTMLResponse)
     def audit_review_signals(request: Request) -> str:
-        from src.settings.insight_v1 import insight_tabs
         account = account_for(request)
         if "researcher" not in set(account.get("roles") or []):
             raise ConsoleError("researcher_role_required")
