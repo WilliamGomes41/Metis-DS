@@ -13,12 +13,13 @@ import logging
 import os
 import re
 from datetime import datetime, timezone
-from pathlib import Path
 import time
 import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Callable, Any
+
+from src.deployment_identity_v1 import DEPLOYED_COMMIT_MARKER, read_deployed_commit
 
 _LOGGER = logging.getLogger('metis.console.diagnostics')
 _CURRENT = ContextVar('metis_request_diagnostics', default=None)
@@ -48,19 +49,13 @@ NO_PHASE = '_none'
 OVERFLOW = '_overflow'
 # Driver instrumentation wraps every read; the reader is the phase around it.
 _DRIVER_PHASES = frozenset({'db_connect', 'db_execute', 'db_fetch'})
-DEPLOYED_COMMIT_MARKER = Path(__file__).resolve().parents[1] / 'config' / 'deployed_commit.txt'
-_COMMIT_RE = re.compile(r'[0-9a-f]{40}')
 _TRACEPARENT_RE = re.compile(rb'00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}')
 _SNAPSHOT_RE = re.compile(r'snap-[0-9a-f]{8,32}-[0-9a-f]{4,32}')
 
 
 def deployed_commit():
     """Full lowercase commit written into the deployment package, else None."""
-    try:
-        value = DEPLOYED_COMMIT_MARKER.read_text(encoding='ascii').strip()
-    except (OSError, UnicodeDecodeError):
-        return None
-    return value if _COMMIT_RE.fullmatch(value) else None
+    return read_deployed_commit(DEPLOYED_COMMIT_MARKER)
 
 
 @dataclass
