@@ -21,9 +21,8 @@ from src.vorming.decision_tree_proposal_v1 import (
     validate_proposal,
 )
 from src.integrity_kernel import stable_hash
+from src.vorming.decision_tree_contract_v1 import CONTRACT, FORMATION_MODE
 
-CONTRACT = "decision-tree-construction-v1"
-FORMATION_MODE = "decision-tree-source-bound-v1"
 HUMAN_CONFIRMATION = "human_route_confirmation_required"
 _MODES = {"start": "continue", "action": "continue", "outcome": "terminal", "context": "context"}
 # Closed decision-tree taxonomy; a proposal, confirmed only by human review.

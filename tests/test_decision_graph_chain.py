@@ -24,6 +24,52 @@ from tests.decision_tree_test_support import confirmed_type
 # release-control-evidence: releasebewijs
 
 
+def test_unit_and_graph_admission_preserve_context_label_and_graph_findings():
+    from src.integrity_kernel import stable_hash
+    from src.vorming.decision_graph_v1 import apply_graph_admission, graph_issues
+    from src.vorming.decision_tree_contract_v1 import FORMATION_MODE
+    from src.vorming.decision_unit_construction_v1 import CONTRACT as UNIT_CONTRACT, KEY, apply_gate, unit_issues
+
+    source_hash = 'a' * 64
+
+    def obj(object_id, text):
+        return {'object_id': object_id, 'object_version': '1.0', 'object_type': 'unclassified',
+                'source': {'source_checksum': source_hash, 'version': '1'},
+                'content': {'clean_text': text},
+                'metadata': {'semantic_passage': {'formation_mode': FORMATION_MODE}},
+                'provenance': {'source_fragments': [
+                    {'raw_object_id': object_id, 'raw_content_hash': stable_hash(text), 'source_locator': object_id}]}}
+
+    question, outcome, label = obj('ask', 'Kan dit?'), obj('do', 'Bespreek dit.'), obj('yes', 'Ja')
+    label['metadata'] = {KEY: {'contract': UNIT_CONTRACT, 'literal_hash': stable_hash('Ja'),
+                               'spans': [{'fragment_id': 'yes', 'locator': 'yes',
+                                          'source_fragment_hash': stable_hash('Ja')}]}}
+    graph = {'contract': CONTRACT, 'source_sha256': source_hash, 'entrypoints': ['ask'], 'unresolved': [],
+             'nodes': [{'object_id': key, 'object_version': '1.0', 'mode': mode, 'evidence_ids': [key]}
+                       for key, mode in [('ask', 'single'), ('do', 'terminal'), ('yes', 'context')]],
+             'edges': [{'id': key, 'from': 'ask', 'to': 'do', 'kind': 'answer', 'label': text,
+                        'evidence_ids': [key, 'arrow']} for key, text in [('yes', 'Ja'), ('no', 'Nee')]]}
+    inventory = {'source_sha256': source_hash, 'items': {
+        'ask': {'kind': 'text'}, 'do': {'kind': 'text'}, 'yes': {'kind': 'text', 'text': 'Ja'},
+        'no': {'kind': 'text', 'text': 'Nee'}, 'arrow': {'kind': 'graphic'}}}
+    objects = [question, outcome, label]
+    assert unit_issues(label) == ['decision_branch_label_not_node']
+    assert graph_issues(graph, objects, inventory) == []
+
+    apply_graph_admission(objects, source_hash=source_hash, graph=graph, inventory=inventory)
+    assert question['metadata']['admission']['gate_result'] == 'allowed'
+    assert label['metadata']['admission']['source_usage'] == 'edge_label'
+    assert label['metadata']['admission']['reason_codes'] == ['decision_branch_label_not_node']
+
+    graph['edges'][0]['label'] = 'Ja?'
+    assert graph_issues(graph, objects, inventory) == ['decision_graph_label_not_literal']
+    apply_graph_admission(objects, source_hash=source_hash, graph=graph, inventory=inventory)
+    assert 'source_usage' not in label['metadata']['admission']
+    assert question['metadata']['admission']['reason_codes'] == ['decision_unit_graph_unresolved']
+    apply_gate(objects, source_hash=source_hash)
+    assert question['metadata']['admission']['reason_codes'] == ['decision_unit_graph_unresolved']
+
+
 def source_pdf():
     with fitz.open() as doc:
         page = doc.new_page()

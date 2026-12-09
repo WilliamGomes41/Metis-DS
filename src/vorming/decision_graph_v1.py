@@ -11,6 +11,12 @@ from pathlib import Path
 from typing import Any
 
 from src.integrity_kernel import stable_hash
+from src.vorming.decision_unit_construction_v1 import (
+    KEY as UNIT_KEY,
+    apply_gate as apply_unit_gate,
+    branch_label,
+    unit_issues,
+)
 
 CONTRACT = "source-decision-graph-v1"
 
@@ -233,8 +239,7 @@ def graph_issues(graph: Any, objects: list[dict[str, Any]], inventory: dict[str,
         if not isinstance(ids, list) or not ids or any(not isinstance(i, str) or i not in evidence or i not in source_ids for i in ids):
             issues.append("decision_graph_node_evidence_missing")
         nodes[oid] = n
-        from src.vorming.decision_unit_construction_v1 import KEY, unit_issues
-        if (current[oid].get("metadata") or {}).get(KEY):
+        if (current[oid].get("metadata") or {}).get(UNIT_KEY):
             construction_issues = unit_issues(current[oid])
             issues.extend(code for code in construction_issues if n["mode"] != "context"
                           or code not in {"decision_branch_label_not_node", "decision_unit_incomplete"})
@@ -304,6 +309,32 @@ def graph_issues(graph: Any, objects: list[dict[str, Any]], inventory: dict[str,
     from src.vorming.decision_bundles_v1 import bundle_issues
     issues.extend(bundle_issues(nodes, current, evidence))
     return sorted(set(issues))
+
+
+def apply_graph_admission(objects, *, source_hash, graph=None, inventory=None):
+    """Apply unit admission with the evidence and findings of the entire tree."""
+    reasons = graph_issues(graph, objects, inventory) if graph is not None else None
+    apply_unit_gate(objects, source_hash=source_hash, graph_reasons=reasons)
+    if graph is not None and not reasons:
+        for obj in objects:
+            if label_usage(obj, graph):
+                obj["metadata"]["admission"]["source_usage"] = "edge_label"
+    return objects
+
+
+def label_usage(obj, graph):
+    """A graph context passage used literally by a branch, never a node approval."""
+    if not (obj.get("metadata") or {}).get(UNIT_KEY):
+        return False
+    if not branch_label(obj.get("content", {}).get("clean_text", "")):
+        return False
+    if set(unit_issues(obj)) != {"decision_branch_label_not_node"}:
+        return False
+    node = next((n for n in graph["nodes"] if n["object_id"] == obj["object_id"]), {})
+    source_ids = {r["raw_object_id"] for r in obj.get("provenance", {}).get("source_fragments", [])}
+    return node.get("mode") == "context" and any(
+        e["kind"] == "answer" and e["label"] == obj["content"]["clean_text"]
+        and source_ids.intersection(e["evidence_ids"]) for e in graph["edges"])
 
 
 def review_target(graph: dict[str, Any], objects: list[dict[str, Any]], policy: dict[str, Any]) -> str:
@@ -385,7 +416,6 @@ def read_active_graph(store: Any, source_store: Any, snapshot_id: str) -> dict[s
         payload["objects"],
     ):
         raise ValueError("decision_graph_release_invalid")
-    from src.vorming.decision_unit_construction_v1 import label_usage
     payload_objects = {(o["object_id"], o["object_version"], compute_canonical_object_hash(o))
                        for o in payload["objects"] if o.get("object_type") != "document"
                        and not label_usage(o, payload["graph"])}

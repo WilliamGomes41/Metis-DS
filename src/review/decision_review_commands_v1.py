@@ -107,7 +107,7 @@ def _execute(console: Any, *, action: str, actor_id: str, snapshot_id: str,
             for obj in current:
                 if obj.get("object_type") == "document" or role_of(obj):
                     continue
-                from src.vorming.decision_unit_construction_v1 import label_usage
+                from src.vorming.decision_graph_v1 import label_usage
                 if label_usage(obj, graph):
                     continue
                 if actor_id not in exact_current_approver_ids(obj, console.object_review_bindings(snapshot_id)):
@@ -156,11 +156,11 @@ def _execute(console: Any, *, action: str, actor_id: str, snapshot_id: str,
                 obj.setdefault("metadata", {})["decision_review_revision"] = command_id
             stamp_canonical_hashes(obj)
             updated.append(obj)
-        from src.vorming.decision_unit_construction_v1 import apply_gate
+        from src.vorming.decision_graph_v1 import apply_graph_admission
         from src.vorming.passage_register_v1 import apply_passage_register
         projected = {o["object_id"]: deepcopy(o) for o in current}
         projected.update({o["object_id"]: o for o in updated})
-        gated = apply_gate(list(projected.values()), source_hash=envelope["sha256"],
+        gated = apply_graph_admission(list(projected.values()), source_hash=envelope["sha256"],
                            graph=envelope["decision_graph"], inventory=envelope["decision_graph_evidence"])
         gated = apply_passage_register(gated)
         prior = {o["object_id"]: o for o in current}

@@ -4408,8 +4408,8 @@ class OperationsConsole:
                 for row in current
             ]
             if decision_tree_unit:
-                from src.vorming.decision_unit_construction_v1 import apply_gate
-                gated = apply_gate(peers, source_hash=envelope["sha256"], graph=envelope.get("decision_graph"),
+                from src.vorming.decision_graph_v1 import apply_graph_admission
+                gated = apply_graph_admission(peers, source_hash=envelope["sha256"], graph=envelope.get("decision_graph"),
                                    inventory=envelope.get("decision_graph_evidence"))
             else:
                 gated = apply_admission_gate(
@@ -4425,9 +4425,9 @@ class OperationsConsole:
                 raise ConsoleError("correction_admission_missing")
             revised = apply_passage_register([revised])[0]
         else:
-            from src.vorming.decision_unit_construction_v1 import apply_gate
+            from src.vorming.decision_graph_v1 import apply_graph_admission
             peers = [revised if row.get("object_id") == object_id else row for row in current]
-            apply_gate(peers, source_hash=envelope["sha256"], graph=envelope.get("decision_graph"),
+            apply_graph_admission(peers, source_hash=envelope["sha256"], graph=envelope.get("decision_graph"),
                        inventory=envelope.get("decision_graph_evidence"))
             revised = apply_passage_register([revised])[0]
         if source_repair_spec is not None:

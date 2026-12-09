@@ -138,7 +138,7 @@ def finalize(record: dict[str, Any], objects: list[dict[str, Any]], fragments: l
              source_hash: str, *, actor: str) -> dict[str, Any]:
     """Bind the reviewable graph and its source evidence to the formed objects."""
     from src.vorming.decision_bundles_v1 import stamp_bundles
-    from src.vorming.decision_unit_construction_v1 import apply_gate
+    from src.vorming.decision_graph_v1 import apply_graph_admission
     from src.vorming.passage_register_v1 import apply_passage_register
     construction = record["construction"]
     fields = {ENVELOPE_KEY: {**record["formation"], "actor": actor},
@@ -150,7 +150,7 @@ def finalize(record: dict[str, Any], objects: list[dict[str, Any]], fragments: l
         obj.setdefault("metadata", {})["decision_graph_contract"] = "source-decision-graph-v1"
         stamp_canonical_hashes(obj)
     graph = bind_graph(construction, objects, source_hash)
-    apply_gate(objects, source_hash=source_hash, graph=graph, inventory=record["inventory"])
+    apply_graph_admission(objects, source_hash=source_hash, graph=graph, inventory=record["inventory"])
     objects[:] = apply_passage_register(objects)
     for obj in objects:
         stamp_canonical_hashes(obj)
