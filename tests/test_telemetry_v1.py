@@ -17,9 +17,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from src import deployment_identity_v1
 from src.operations_console_v1 import ConsoleError
 from src.request_diagnostics_v1 import RequestDiagnostics, _CURRENT, _LOGGER, doc_ref
-from src.telemetry import analysis
+from src.structured_logging_v1 import JsonLogFormatter
+from src.telemetry import analysis, hub as telemetry_hub
 from src.telemetry.errors import exception_evidence
 from src.telemetry.hub import HUB, JsonlSink, TelemetryHub
 from src.telemetry.logging_bridge import HUB_HANDLER, install_logging_bridge
@@ -39,6 +41,37 @@ def hub(monkeypatch):
     for module in ('src.telemetry.hub', 'src.telemetry.logging_bridge', 'src.telemetry.routes'):
         monkeypatch.setattr(f'{module}.HUB', fresh)
     return fresh
+
+
+@pytest.mark.parametrize(('marker_bytes', 'expected'), [
+    (b'a' * 40 + b'\n', 'a' * 40),
+    (None, None),
+    (b'A' * 40, None),
+    (b'\xff', None),
+])
+def test_logging_and_telemetry_use_the_package_commit(tmp_path, monkeypatch, marker_bytes, expected):
+    marker = tmp_path / 'deployed_commit.txt'
+    if marker_bytes is not None:
+        marker.write_bytes(marker_bytes)
+    monkeypatch.setattr(deployment_identity_v1, 'DEPLOYED_COMMIT_MARKER', marker)
+    monkeypatch.setattr(telemetry_hub, '_IDENTITY', {})
+    monkeypatch.delenv('METIS_BUILD_COMMIT', raising=False)
+
+    record = logging.LogRecord('telemetry-test', logging.INFO, __file__, 1, 'started', (), None)
+    assert json.loads(JsonLogFormatter().format(record))['commit'] == expected
+    assert telemetry_hub.identity()['commit'] == (expected or 'unknown')
+
+
+def test_telemetry_prefers_the_build_commit_and_caches_it_per_process(tmp_path, monkeypatch):
+    marker = tmp_path / 'deployed_commit.txt'
+    marker.write_text('a' * 40)
+    monkeypatch.setattr(deployment_identity_v1, 'DEPLOYED_COMMIT_MARKER', marker)
+    monkeypatch.setattr(telemetry_hub, '_IDENTITY', {})
+    monkeypatch.setenv('METIS_BUILD_COMMIT', 'b' * 40)
+
+    assert telemetry_hub.identity()['commit'] == 'b' * 40
+    monkeypatch.delenv('METIS_BUILD_COMMIT')
+    assert telemetry_hub.identity()['commit'] == 'b' * 40
 
 
 def test_exception_evidence_keeps_type_code_and_repo_frames_never_the_message():

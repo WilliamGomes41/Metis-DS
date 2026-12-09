@@ -15,6 +15,8 @@ import re
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
+from src.deployment_identity_v1 import read_deployed_commit
+
 EXTRA_FIELDS = ('request_id', 'trace_id', 'event', 'attempt_id', 'snapshot_id', 'phase', 'reason_code')
 _ASSIGNMENT_KEYS = (r'password|passwd|pwd|secret|client_secret|token|access_token|refresh_token|id_token|'
                     r'api[_-]?key|accountkey|sharedaccesskey|sharedaccesssignature|instrumentationkey|sig')
@@ -88,7 +90,6 @@ def redact(text):
 
 class JsonLogFormatter(logging.Formatter):
     def format(self, record):
-        from src.vorming.attempt_diagnostics_v1 import deployment_identity
         try:
             message = record.getMessage()
         except Exception:
@@ -96,7 +97,7 @@ class JsonLogFormatter(logging.Formatter):
         row = {'timestamp': datetime.fromtimestamp(record.created, timezone.utc)
                    .isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
                'level': record.levelname, 'logger': redact(record.name), 'message': redact(message),  # #661
-               'commit': deployment_identity()}
+               'commit': read_deployed_commit()}
         try:
             # Correlation ids of the request in progress, for handlers added after install.
             from src.telemetry.hub import correlation
