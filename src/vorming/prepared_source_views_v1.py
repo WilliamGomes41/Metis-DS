@@ -19,10 +19,9 @@ VERSION = 'prepared-source-views-v1'
 
 
 def contract():
-    from src.vorming.source_reconstruction_v1 import RECONSTRUCTION_VERSION
-    from src.vorming.semantic_passage_v1 import SEMANTIC_PASSAGE_VERSION
+    from src.vorming.source_reconstruction_v1 import RECONSTRUCTION_VERSION, SEMANTIC_SOURCE_BLOCK_VERSION
     return {'version':VERSION,'reconstruction':RECONSTRUCTION_VERSION,
-            'blocks':SEMANTIC_PASSAGE_VERSION,'filters':'semantic-fragment-filters-v1'}
+            'blocks':SEMANTIC_SOURCE_BLOCK_VERSION,'filters':'semantic-fragment-filters-v1'}
 
 
 def fail(code):
@@ -218,7 +217,7 @@ class ReadSource(PreparedSource):
 def prepare(raw):
     if isinstance(raw,SourceFragments):
         return raw.root
-    from src.vorming.semantic_passage_v1 import _reconstructed_blocks
+    from src.vorming.source_reconstruction_v1 import reconstruct_source_blocks
     rows=list(raw)
     variants={'full':rows,'content':content_fragments(rows),'candidate':candidate_fragments(rows),
               'evidence':evidence_fragments(rows),'evidence_content':content_fragments(evidence_fragments(rows))}
@@ -234,7 +233,7 @@ def prepare(raw):
             # Normalize each distinct view once. Serializing the whole payload
             # duplicates identical full/content/candidate views before freezing.
             with diagnostic_phase('source_build_blocks'):
-                identical[key]=json.loads(json.dumps(_reconstructed_blocks(fragments),ensure_ascii=False))
+                identical[key]=json.loads(json.dumps(reconstruct_source_blocks(fragments),ensure_ascii=False))
         payload['views'][name]={'fragment_indices':indices,'blocks':identical[key]}
     return PreparedSource(rows,payload,docling_record=getattr(raw,'extraction_record',None))
 

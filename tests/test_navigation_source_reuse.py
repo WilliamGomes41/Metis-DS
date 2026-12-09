@@ -42,6 +42,7 @@ def source_navigation(tmp_path, monkeypatch, *, production_console):
 
 def test_navigation_reconstructs_each_source_once_per_call(source_navigation, monkeypatch):
     import src.vorming.semantic_passage_v1 as semantic
+    import src.vorming.source_reconstruction_v1 as reconstruction
     probe, fragments = source_navigation
     before = deepcopy((probe.objects, probe.envelopes, probe.bindings, fragments))
     original = semantic._reconstructed_blocks
@@ -55,6 +56,8 @@ def test_navigation_reconstructs_each_source_once_per_call(source_navigation, mo
         return original(rows)
 
     monkeypatch.setattr(semantic, "_reconstructed_blocks", counted)
+    # Prepared source views build their blocks through the reconstruction owner.
+    monkeypatch.setattr(reconstruction, "reconstruct_source_blocks", counted)
     for expected_calls in (1, 2):
         assert probe.waiting_task_counts("reviewer-1")["review"] == 1
         assert len(calls) == expected_calls
@@ -177,6 +180,7 @@ def test_parallel_work_items_have_independent_source_scopes(source_navigation, m
 def test_context_and_source_projection_share_views_without_caching_validation(monkeypatch):
     import src.vorming.knowledge_materialisation_v1 as materialisation
     import src.vorming.semantic_passage_v1 as semantic
+    import src.vorming.source_reconstruction_v1 as reconstruction
     from src.vorming.source_containers_v1 import source_accountability
     from src.vorming.source_accountability_v1 import is_source_record
     from src.review.source_context_review_v1 import verify_literal_source
@@ -193,6 +197,8 @@ def test_context_and_source_projection_share_views_without_caching_validation(mo
         return original(rows)
 
     monkeypatch.setattr(semantic, "_reconstructed_blocks", counted)
+    # Prepared source views build their blocks through the reconstruction owner.
+    monkeypatch.setattr(reconstruction, "reconstruct_source_blocks", counted)
     monkeypatch.setattr(materialisation, "_reconstructed_blocks", counted)
     with materialisation.source_reconstruction_scope():
         projection = source_accountability(objects, fragments=fragments)

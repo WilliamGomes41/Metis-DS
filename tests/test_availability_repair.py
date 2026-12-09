@@ -284,6 +284,7 @@ def test_a02_installed_reads_bounded_equal_and_next_request_sees_changes(backend
     import src.vorming.knowledge_materialisation_v1 as materialisation
     import src.review.review_workboard_v1 as workboard
     import src.vorming.semantic_passage_v1 as semantic
+    import src.vorming.source_reconstruction_v1 as reconstruction
     from src.vorming.source_accountability_v1 import is_source_record
     # Preserve the visible timestamp in the equality proof at one fixed instant.
     monkeypatch.setattr(workboard, '_observed_at', lambda: '2026-10-21T12:34:59+00:00')
@@ -313,6 +314,8 @@ def test_a02_installed_reads_bounded_equal_and_next_request_sees_changes(backend
         rows=list(rows)
         calls.append(1);representations.append(deepcopy(rows));return original(rows)
     monkeypatch.setattr(semantic,'_reconstructed_blocks',counted)
+    # Prepared source views build their blocks through the reconstruction owner.
+    monkeypatch.setattr(reconstruction, "reconstruct_source_blocks", counted)
     monkeypatch.setattr(materialisation,'_reconstructed_blocks',counted)
     app=installed_app(console)
     with TestClient(app,base_url='https://testserver') as client:

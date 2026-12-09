@@ -155,6 +155,8 @@ def test_immutable_views_match_existing_source_projections_and_mutable_inputs_st
     raw.extend([{**source('Sterk – tegen')[0],'fragment_id':'strength'},
                 {**source('Controleer dagelijks de huid.')[0],'fragment_id':'other'}])
     root=prepare(raw)
+    assert root.payload['contract']['blocks'] == 'semantic-passage-v1.1.0'
+    assert root.payload['contract']['reconstruction'] == 'source-reconstruction-v1.2.0'
     for name,projection in [('full',raw),('content',_content_fragments(raw)),
                             ('candidate',_candidate_fragments(raw)),('evidence',_evidence_fragments(raw))]:
         assert stable_hash(_reconstructed_blocks(root.carriers[name]))==stable_hash(_reconstructed_blocks(projection))

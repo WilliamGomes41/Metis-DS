@@ -97,6 +97,7 @@ def review_client(tmp_path, request, monkeypatch, *, production_app, production_
 def test_http_review_render_reuses_source_and_matches_uncached_read(review_client, monkeypatch, task, request):
     import src.vorming.knowledge_materialisation_v1 as materialisation
     import src.vorming.semantic_passage_v1 as semantic
+    import src.vorming.source_reconstruction_v1 as reconstruction
     import src.operations_console_app as ui
     import src.review.review_workboard_v1 as workboard
 
@@ -132,6 +133,8 @@ def test_http_review_render_reuses_source_and_matches_uncached_read(review_clien
         return original(rows)
 
     monkeypatch.setattr(semantic, "_reconstructed_blocks", counted)
+    # Prepared source views build their blocks through the reconstruction owner.
+    monkeypatch.setattr(reconstruction, "reconstruct_source_blocks", counted)
     monkeypatch.setattr(materialisation, "_reconstructed_blocks", counted)
     # Structural navigation needs no current source
     # reconstruction. Content tasks retain their exact per-request reuse bound.
@@ -176,6 +179,7 @@ def test_http_overview_does_not_serialize_full_source_per_candidate(review_clien
 def test_postgres_overview_reuses_full_source_for_retained_records(review_client, monkeypatch, request):
     import src.vorming.knowledge_materialisation_v1 as materialisation
     import src.vorming.semantic_passage_v1 as semantic
+    import src.vorming.source_reconstruction_v1 as reconstruction
     import src.review.review_workboard_v1 as workboard
     from src.vorming.source_accountability_v1 import is_source_record
     from src.workflows.workflow_badge_counts_postgres_v1 import _PostgresBadgeCountsMixin
@@ -209,6 +213,8 @@ def test_postgres_overview_reuses_full_source_for_retained_records(review_client
         return original(rows)
 
     monkeypatch.setattr(semantic, "_reconstructed_blocks", counted)
+    # Prepared source views build their blocks through the reconstruction owner.
+    monkeypatch.setattr(reconstruction, "reconstruct_source_blocks", counted)
     monkeypatch.setattr(materialisation, "_reconstructed_blocks", counted)
     for request_number in (2, 3):
         calls.clear()
