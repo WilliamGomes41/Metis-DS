@@ -35,6 +35,7 @@ from src.vorming.recommendation_semantics_v1 import (
     verbal_cue_direction,
     validate_recommendation_semantics,
 )
+from src.vorming.source_block_identity_v1 import block_source_fragment_ids, source_block_id
 from src.vorming.source_reconstruction_v1 import reconstruct_source_fragments, source_fragment_ids_for_text
 from src.vorming.source_layout_v1 import mapped_raw_spans
 
@@ -107,20 +108,6 @@ def _require_only_keys(row: dict[str, Any], allowed: frozenset[str], code: str) 
         _fail(code)
 
 
-def _source_fragment_ids(fragment: dict[str, Any]) -> list[str]:
-    ids = [str(value) for value in fragment.get("source_fragment_ids") or [] if value]
-    fragment_id = str(fragment.get("fragment_id") or "")
-    if fragment_id and fragment_id not in ids:
-        ids.append(fragment_id)
-    return ids
-
-
-def _block_id(fragment: dict[str, Any], text: str) -> str:
-    material = "\x1f".join(_source_fragment_ids(fragment)) + "\x1e" + text
-    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:20]
-    return f"semblock-{digest}"
-
-
 from src.vorming.prepared_source_views_v1 import preserve_fragments, stored_blocks
 
 
@@ -138,10 +125,10 @@ def _reconstructed_blocks(
         if not text:
             continue
         public = {
-            "block_id": _block_id(fragment, text),
+            "block_id": source_block_id(fragment, text),
             "position": position,
             "text": text,
-            "source_fragment_ids": _source_fragment_ids(fragment),
+            "source_fragment_ids": block_source_fragment_ids(fragment),
             "section_path": [
                 str(value)
                 for value in fragment.get("section_path") or []

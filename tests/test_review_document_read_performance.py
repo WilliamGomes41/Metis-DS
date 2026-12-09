@@ -235,10 +235,10 @@ def test_document_capture_keeps_objectset_pin_when_a_writer_commits(review_clien
 
 
 def test_complete_source_validates_shared_block_maps_once(review_client, monkeypatch):
-    from src.vorming import semantic_passage_v1 as semantic
+    from src.vorming import prepared_source_views_v1 as prepared_views
 
     console, _client, sid = review_client
-    original = semantic._block_id
+    original = prepared_views.source_block_id
     verified = []
 
     def observe(source, text):
@@ -246,7 +246,7 @@ def test_complete_source_validates_shared_block_maps_once(review_client, monkeyp
         verified.append(result)
         return result
 
-    monkeypatch.setattr(semantic, '_block_id', observe)
+    monkeypatch.setattr(prepared_views, 'source_block_id', observe)
     fragments = console.review_source_fragments(sid)
     assert fragments.root.complete
     views = fragments.root.payload['views']

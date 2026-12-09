@@ -181,14 +181,14 @@ def test_explicit_legacy_preparation_preserves_work_and_rejects_stale(tmp_path, 
 
 
 def test_consistently_rehashed_forged_block_cannot_be_published(tmp_path, production_console):
-    from src.vorming.semantic_passage_v1 import _block_id
+    from src.vorming.source_block_identity_v1 import source_block_id
     from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
     console, envelope, store, root, artifact = source_records(tmp_path, production_console)
     forged = deepcopy(root.payload)
     public, source = forged['views']['content']['blocks'][-1]
     public['text'] = 'X' + public['text'][1:]
     source['clean_text'] = public['text']
-    public['block_id'] = _block_id(source, public['text'])
+    public['block_id'] = source_block_id(source, public['text'])
     with pytest.raises(WorkflowDocumentStoreError, match='source_read_oracle_mismatch'):
         store.prepare_review_source({'snapshot_id':envelope['snapshot_id'],
             'extraction_hash':envelope['prepared_source_extraction']['record_hash']}, forged)
