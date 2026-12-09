@@ -124,22 +124,33 @@ def test_batch_pages_keep_every_candidate_and_the_existing_form_pin(review_clien
 
 
 @pytest.mark.parametrize('review_client', ['batch-large'], indirect=True)
-def test_stale_second_batch_keeps_retry_selection_visible(review_client):
+@pytest.mark.parametrize('completed', [False, True])
+def test_stale_second_batch_keeps_retry_selection_visible(review_client, completed):
     console, client, sid = review_client
     page = client.get('/review', params={'document': sid, 'task': 'batch', 'queue_page': 2})
     ids = re.findall(r'name="object_ids" value="([^"]+)"', page.text)
     pin = re.search(r'name="snapshot_revision" value="([^"]+)"', page.text)[1]
     assert len(ids) == 20
-    changed = deepcopy(console._load_objects(sid))
-    changed[0]['concurrent_read_test_marker'] = 'another commit'
-    console._save_objects(sid, changed)
+    if completed:
+        from tests.ko_review_fixture_support import affirmative_assessment
+        reviewer = console.session_account(client.cookies.get('console_session'))
+        console.batch_review_normal_risk(actor_id=reviewer['account_id'], snapshot_id=sid,
+            object_ids=ids[:1], expected_revision=console.objects_revision(sid),
+            assessment=affirmative_assessment(), evidence_not_applicable=True)
+    else:
+        changed = deepcopy(console._load_objects(sid))
+        changed[0]['concurrent_read_test_marker'] = 'another commit'
+        console._save_objects(sid, changed)
     before = deepcopy(console.snapshot_objects(sid))
     events = console.workflow_review_store.read_events()
     response = client.post('/review/normal-risk/batch-confirm', data={
         'snapshot_id': sid, 'object_ids': ids, 'snapshot_revision': pin}, follow_redirects=False)
     assert response.status_code == 409
     checked = set(re.findall(r'name="object_ids" value="([^"]+)" checked', response.text))
-    assert checked == set(ids)
+    assert checked == set(ids[1:] if completed else ids)
+    assert ('data-partial-batch-conflict' in response.text) == completed
+    if completed:
+        assert '1 geselecteerde passage is al opgeslagen.' in response.text
     assert 'pagina 2 van 3' in response.text
     assert console.snapshot_objects(sid) == before
     assert console.workflow_review_store.read_events() == events
