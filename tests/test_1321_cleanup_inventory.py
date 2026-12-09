@@ -123,6 +123,12 @@ def check_entry(row, source_files):
             assert all(row["route"] not in contents(p) for p in source_files
                        if p.is_relative_to(ROOT / "src") and p.suffix in {".js", ".py", ".mjs"})
         return
+    if "moved_to" in row:
+        # A later split may move an open item; the audited original path stays fixed.
+        assert "symbol" in anchor and not present(path, anchor), f"{row['id']} definition remains in {path}"
+        moved = Path(row["moved_to"])
+        assert not moved.is_absolute() and ".." not in moved.parts and moved != Path(row["path"])
+        path = ROOT / moved
     assert present(path, anchor), (row["id"], path, anchor)
     if status == "open":
         assert row.get("reason", "").strip(), row["id"]
@@ -218,3 +224,10 @@ def test_false_dispositions_fail_and_qualified_alias_is_detected(tmp_path, monke
     with pytest.raises(AssertionError, match="worker.py"):
         check_entry(dict(row, status="previously_removed"), [caller, other])
     check_entry(dict(row, status="removed"), [other])
+    other.write_text("def prepare():\n    pass\n")
+    check_entry(dict(row, status="open", reason="later", moved_to="src/other.py"), [])
+    with pytest.raises(AssertionError):
+        check_entry(dict(row, status="open", reason="later", moved_to="src/worker.py"), [])
+    definition.write_text("def prepare():\n    pass\n")
+    with pytest.raises(AssertionError, match="definition remains"):
+        check_entry(dict(row, status="open", reason="later", moved_to="src/other.py"), [])
