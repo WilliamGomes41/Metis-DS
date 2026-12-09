@@ -11,17 +11,24 @@ from __future__ import annotations
 from tests.ko_review_fixture_support import affirmative_assessment
 from tests.semantic_fixture_support import bind_fixture_selections
 
+import asyncio
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from src import operations_console_app as console_ui
+from src.documents.document_status_ui_v1 import install_document_status_ui
 from src.documents.document_status_v1 import (
     DocumentStatusReadinessMixin,
     derive_lifecycle_status,
 )
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
+from src.publication import publish_readiness_ui_v1 as publish_ui
 from src.g2_source_store import G2SourceStoreError, build_g2_locator
 from src.operations_console_v1 import ConsoleError, review_lane
 from src.vorming.passage_register_v1 import passage_register_of
@@ -39,6 +46,71 @@ pytestmark = [
     pytest.mark.release_control_slop,
     pytest.mark.release_control_releasebewijs,
 ]
+
+
+@pytest.mark.parametrize(('status_fields', 'label'), [
+    ({'meaningful_status': 'blocked', 'status': 'published', 'state': 'in_review'}, 'vastgelopen'),
+    ({'status': 'published', 'state': 'in_review'}, 'gepubliceerd'),
+    ({'state': 'in_review'}, 'in review'),
+])
+def test_document_card_renders_status_without_installation(status_fields, label):
+    row = {'title': 'Bron', 'version': '1', 'family': 'Onderwerp', 'class': 'Richtlijn', **status_fields}
+    assert f'status <b>{label}</b>' in console_ui._document_card_heading(row)
+
+
+def test_shared_card_renderer_keeps_concurrent_request_statuses_isolated():
+    request_status = ContextVar('test_request_status')
+
+    class Console:
+        _tree_publication_batch = ContextVar('test_publication_batch', default=None)
+
+        def session_account(self, token):
+            assert token == request_status.get()
+
+        def list_document_lifecycle_statuses(self):
+            return {'shared': {'presentation_status': request_status.get()}}
+
+    async def exercise():
+        app = FastAPI()
+        renderer = console_ui._document_card_heading
+        assert publish_ui._document_card_heading is renderer
+        install_document_status_ui(app, Console(), session_cookie_name='test_session')
+        assert console_ui._document_card_heading is publish_ui._document_card_heading is renderer
+
+        row = {'snapshot_id': 'shared', 'title': 'Bron', 'version': '1',
+               'family': 'Onderwerp', 'class': 'Richtlijn', 'status': 'in_review'}
+        overlap = asyncio.Barrier(2)
+
+        @app.get('/tree')
+        async def card():
+            await asyncio.wait_for(overlap.wait(), timeout=5)
+            return {
+                'status': renderer(row),
+                'explicit': renderer({**row, 'meaningful_status': 'ready_for_publication'}),
+                'hidden': renderer({**row, 'status_shown_below': True}),
+            }
+
+        async def fetch(status):
+            token = request_status.set(status)
+            try:
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                             base_url='https://testserver',
+                                             cookies={'test_session': status}) as client:
+                    response = await client.get('/tree')
+                response.raise_for_status()
+                return response.json()
+            finally:
+                request_status.reset(token)
+
+        blocked, published = await asyncio.gather(fetch('blocked'), fetch('published'))
+        assert 'status <b>vastgelopen</b>' in blocked['status']
+        assert 'status <b>gepubliceerd</b>' in published['status']
+        for card_result in (blocked, published):
+            assert 'status <b>klaar voor publicatie</b>' in card_result['explicit']
+            assert 'status <b>' not in card_result['hidden']
+        assert 'status <b>in review</b>' in renderer(row)
+
+    asyncio.run(exercise())
 
 
 class MemorySourceStore:

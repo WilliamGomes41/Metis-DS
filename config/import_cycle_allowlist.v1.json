@@ -12,8 +12,6 @@
   "src.console_read_operations_v1 -> src.vorming.processing_diagnostics_v1",
   "src.console_read_operations_v1 -> src.vorming.processing_retry_v1",
   "src.console_read_operations_v1 -> src.workflows.workflow_documents_postgres_v1",
-  "src.documents.document_status_ui_v1 -> src.operations_console_app",
-  "src.documents.document_status_ui_v1 -> src.publication.publish_readiness_ui_v1",
   "src.documents.document_status_ui_v1 -> src.vorming.knowledge_materialisation_v1",
   "src.documents.klasse_wijzigen_v1 -> src.review.beslisboom_path_v1",
   "src.documents.test_document_deletion_ui_v1 -> src.documents.test_document_deletion_v1",

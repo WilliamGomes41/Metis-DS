@@ -1506,7 +1506,7 @@ def _document_row_summary(row: dict[str, Any], *, blocked: bool, not_started: bo
 def _document_card_heading(row: dict[str, Any]) -> str:
     # A caller that prints the state on its own line directly below omits it here.
     status = "" if row.get("status_shown_below") else (
-        f'<span>status <b>{_esc(_status_label(row.get("status") or row.get("state") or ""))}</b></span>')
+        f'<span>status <b>{_esc(_status_label(_document_status(row)))}</b></span>')
     return f"""
       <header>
         <p class="doc-title">{_esc(row["title"])}</p>
