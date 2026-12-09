@@ -1,4 +1,7 @@
-"""Frozen synthetic dossiers, read through the compatibility APIs on main 1422e47."""
+"""Frozen synthetic dossiers, read through the compatibility APIs on main 1422e47.
+
+# release-control-evidence: slop
+"""
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -8,6 +11,7 @@ from starlette.testclient import TestClient
 
 from src.integrity_kernel import stable_hash
 from src.operations_console_v1 import ConsoleError
+from src.vorming import human_annotation_contract_v1 as contract
 from src.vorming import human_annotation_v1 as annotation, human_annotation_preview_v1 as preview
 from src.vorming import decision_unit_construction_v1 as units
 from src.vorming.source_processing_dispatch_v1 import retire_open_tree_attempts
@@ -23,11 +27,15 @@ def snapshot(name):
     return json.loads((FIXTURES / f"{name}.json").read_text())
 
 
+@pytest.mark.release_control_slop
 def test_pre_042_annotation_preserves_decision_and_source():
     dossier = snapshot("historical_annotation")
     head, fragments = deepcopy(dossier["entry"]), dossier["fragments"]
     assert stable_hash(head["payload"]) == head["payload_hash"]
-    annotation.validate_historical_display(head["payload"], fragments=fragments, annotation_id=head["annotation_id"])
+    assert annotation.historical_finding is contract.historical_finding
+    assert annotation.validate_historical_display is preview.validate_historical_display
+    assert annotation.validate_stored_selection is preview.validate_stored_selection
+    preview.validate_historical_display(head["payload"], fragments=fragments, annotation_id=head["annotation_id"])
     assert preview.inspect_for_overview([head], fragments=fragments) == dossier["expected"]
     assert head == dossier["entry"]
 
