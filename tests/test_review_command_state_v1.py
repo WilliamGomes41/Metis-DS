@@ -1,8 +1,12 @@
 """Ownership and nested-failure controls for the bounded command workspace.
 
 Native transaction/delta behavior is verified separately on PostgreSQL.
-# release-control-evidence: scope/belofte opslag concurrent stale recovery
-# release-control-evidence: toegang kwaliteit slop releasebewijs
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale recovery
+# release-control-evidence: toegang
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 from copy import deepcopy
 from pathlib import Path
@@ -51,6 +55,34 @@ def test_staging_is_detached_from_inputs_and_shared_maps():
         assert (captured.owner._bindings, captured.owner._envelopes) == shared
     assert active_review_command(captured.owner) is None
     assert review_bindings_view(captured.owner) is captured.owner._bindings
+
+
+def test_ledger_keeps_captured_owner_when_runtime_registration_is_replaced(tmp_path):
+    from src.review.review_ledger import read_command_events, read_events, register_backend, unregister_backend
+
+    captured = inputs()
+    path = tmp_path / "review_ledger.jsonl"
+    captured.owner._ledger_path = path
+    captured_events = [{"event_type": "captured_event"}]
+    replacement_events = [{"event_type": "replacement_event"}]
+
+    def read_captured(snapshot_id, object_ids, *, interaction_id):
+        assert snapshot_id == captured.snapshot_id
+        assert object_ids == [captured.target_object_id]
+        assert interaction_id == captured.interaction_id
+        return captured_events
+
+    captured.owner.workflow_review_store = SimpleNamespace(read_review_command_events=read_captured)
+    replacement = SimpleNamespace(read_events=lambda: replacement_events)
+    try:
+        with review_command_scope(captured):
+            register_backend(path, replacement)
+            assert read_events(path) == captured_events
+            assert read_command_events(path) == captured_events
+        assert read_events(path) == replacement_events
+        assert read_command_events(path) == replacement_events
+    finally:
+        unregister_backend(path)
 
 
 def test_caught_nested_failure_restores_staged_state_and_freshness():

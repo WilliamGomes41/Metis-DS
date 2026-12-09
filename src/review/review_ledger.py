@@ -10,6 +10,7 @@ from typing import Any, Iterator, Protocol
 
 from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
+from src.review.review_command_context_v1 import review_command_for_ledger
 
 
 class ReviewLedgerBackend(Protocol):
@@ -46,7 +47,6 @@ def _backend(path: Path) -> ReviewLedgerBackend | None:
     # A new runtime may register the same ledger path while an older app is
     # still live. Command reads, nested buffers and appends must retain the
     # captured transaction owner instead of borrowing that newer registration.
-    from src.review.review_command_state_v1 import review_command_for_ledger
     command = review_command_for_ledger(path)
     if command is not None:
         return command.inputs.owner.workflow_review_store
@@ -86,7 +86,6 @@ def read_command_events(path: Path) -> list[dict[str, Any]]:
 
 
 def _review_command_events(path: Path, backend: Any) -> list[dict[str, Any]] | None:
-    from src.review.review_command_state_v1 import review_command_for_ledger
     command = review_command_for_ledger(path)
     if command is None:
         return None

@@ -6,11 +6,12 @@ captured working set while the existing command/MRO validates a decision.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
+
+from src.review.review_command_context_v1 import ACTIVE_REVIEW_COMMAND
 
 
 @dataclass(frozen=True)
@@ -180,11 +181,8 @@ class ReviewChangeSet:
             raise
 
 
-_ACTIVE: ContextVar[ReviewChangeSet | None] = ContextVar('review_command_changes', default=None)
-
-
 def active_review_command(owner: Any, snapshot_id: str | None = None) -> ReviewChangeSet | None:
-    state = _ACTIVE.get()
+    state = ACTIVE_REVIEW_COMMAND.get()
     if state is None or state.inputs.owner is not owner:
         return None
     if snapshot_id is not None and snapshot_id != state.snapshot_id:
@@ -193,15 +191,8 @@ def active_review_command(owner: Any, snapshot_id: str | None = None) -> ReviewC
     return state
 
 
-def review_command_for_ledger(path: Path) -> ReviewChangeSet | None:
-    state = _ACTIVE.get()
-    if state is not None and Path(state.inputs.owner._ledger_path) == Path(path):
-        return state
-    return None
-
-
 def review_command_for_store(store):
-    state = _ACTIVE.get()
+    state = ACTIVE_REVIEW_COMMAND.get()
     return state if state is not None and getattr(state.inputs.owner, 'workflow_review_store', None) is store else None
 
 
@@ -217,13 +208,13 @@ def review_envelopes_view(owner: Any) -> dict[str, dict[str, Any]]:
 
 @contextmanager
 def review_command_scope(inputs: ReviewCommandInputs, *, preparing=False) -> Iterator[ReviewChangeSet]:
-    if _ACTIVE.get() is not None:
+    if ACTIVE_REVIEW_COMMAND.get() is not None:
         from src.operations_console_v1 import ConsoleError
         raise ConsoleError('review_command_scope_already_active')
     state = ReviewChangeSet(inputs)
     state.preparing = preparing
-    token = _ACTIVE.set(state)
+    token = ACTIVE_REVIEW_COMMAND.set(state)
     try:
         yield state
     finally:
-        _ACTIVE.reset(token)
+        ACTIVE_REVIEW_COMMAND.reset(token)
