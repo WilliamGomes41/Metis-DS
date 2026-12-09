@@ -7,7 +7,7 @@ from src.integrity_kernel import stable_hash
 from src.console_error import ConsoleError
 from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming.prepared_source_views_v1 import contract
-from src.vorming.source_preparation_context_v1 import KEY
+from src.vorming.source_extraction_record_v1 import KEY
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.review_source_records_v1 import block_fragments

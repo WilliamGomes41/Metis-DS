@@ -2032,7 +2032,7 @@ class OperationsConsole:
         else:
             objects = self._read_current_objects(snapshot_id)
             if formation_fragments is None:
-                from src.vorming.source_preparation_context_v1 import stored_extraction
+                from src.vorming.source_extraction_record_v1 import stored_extraction
                 try:
                     formation_fragments = self._prepared_review_source(envelope)
                     if formation_fragments is None:
@@ -2789,7 +2789,7 @@ class OperationsConsole:
             if retained is not None:
                 return retained
             envelope = self._legacy_review_source_envelope(envelope)
-        from src.vorming.source_preparation_context_v1 import stored_extraction
+        from src.vorming.source_extraction_record_v1 import stored_extraction
         from src.vorming.docling_contract_v1 import stored_fragments
         retained = stored_extraction(envelope)
         if retained is None:
@@ -2901,7 +2901,8 @@ class OperationsConsole:
         source/revision/authorization again before pinning the derived reference.
         """
         from src.vorming.source_selection_v1 import authorize
-        from src.vorming.source_preparation_context_v1 import KEY, stored_extraction, extractor_contract
+        from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
+        from src.vorming.source_preparation_context_v1 import extractor_contract
         from src.vorming.prepared_source_views_v1 import prepare
         from src.workflows.formation_task_store_v1 import FormationTaskStore
         from src.workflows.workflow_documents_postgres_v1 import _json_text
@@ -4684,7 +4685,7 @@ class OperationsConsole:
             blockers.append("uploader_identity_missing")
         from src.vorming.recoverable_formation_v1 import incomplete
         if incomplete(envelope) and fragments is None and not context_supplied:
-            from src.vorming.source_preparation_context_v1 import stored_extraction
+            from src.vorming.source_extraction_record_v1 import stored_extraction
             try:
                 fragments = stored_extraction(envelope)
             except ConsoleError:
@@ -4728,7 +4729,7 @@ class OperationsConsole:
                 from src.review.review_duty_v1 import review_duties
                 duty_fragments = fragments
                 if duty_fragments is None and not context_supplied:
-                    from src.vorming.source_preparation_context_v1 import stored_extraction
+                    from src.vorming.source_extraction_record_v1 import stored_extraction
                     try:
                         duty_fragments = stored_extraction(envelope)
                     except ConsoleError:

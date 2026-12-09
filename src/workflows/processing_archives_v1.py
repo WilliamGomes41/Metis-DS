@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 
-from src.vorming.source_preparation_context_v1 import SourceIdentity
+from src.vorming.source_extraction_record_v1 import SourceIdentity
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.workflows.workflow_transaction_v1 import workflow_transaction_active
 

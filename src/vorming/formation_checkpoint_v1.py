@@ -58,7 +58,7 @@ class TaskCheckpointWriter:
                     'WHERE record_hash=%s AND snapshot_id=%s', (staged_hash, snapshot_id)).fetchone()
             if staged is None:
                 raise ConsoleError('formation_extraction_required')
-            from src.vorming.source_preparation_context_v1 import KEY, stored_extraction
+            from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
             stored_extraction({**self.source_envelope, KEY:staged['payload']})
             self.staged_extraction = staged['payload']
         if attempt.get("kind")=="resume" and self.source_reference is not None and self.input_reference is None:
@@ -138,7 +138,7 @@ class TaskCheckpointWriter:
         elif "validator_input" in values:
             envelope = self.console._envelope(self.snapshot_id)
             if self.staged_extraction is not None:
-                from src.vorming.source_preparation_context_v1 import KEY
+                from src.vorming.source_extraction_record_v1 import KEY
                 envelope = {**envelope, KEY:self.staged_extraction}
             with self._locked() as (con, active):
                 reference = self.store.retain_input(con, envelope=envelope,
@@ -232,7 +232,7 @@ class TaskCheckpointWriter:
         if root is not None:
             self.source_payload=root.payload
             return root.fragments,extraction["source"],{k:extraction[k] for k in ("record_hash","fragments_hash")}
-        from src.vorming.source_preparation_context_v1 import KEY,stored_extraction
+        from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
         return stored_extraction({**extraction["source"],KEY:extraction}),extraction["source"],{k:extraction[k] for k in ("record_hash","fragments_hash")}
 
     def retain_source_views(self,payload):
@@ -277,7 +277,7 @@ class TaskCheckpointWriter:
 
     def stage_extraction(self, record):
         """Keep active Review input intact while preparing a successor result."""
-        from src.vorming.source_preparation_context_v1 import KEY, stored_extraction
+        from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
         from src.workflows.formation_evidence_v1 import available
         with self.store.documents._connect() as con:
             if not available(con):

@@ -31,7 +31,7 @@ def pdf_fragments(path: Path, *, document_id: str, source_id: str, construct_uni
     from src.vorming.decision_bundles_v1 import split_bundles
     output = split_bundles(fragments)
     if extraction_record is not None:
-        from src.vorming.docling_contract_v1 import ExtractedFragments
+        from src.vorming.source_extraction_record_v1 import ExtractedFragments
         output = ExtractedFragments(output, extraction_record)
     return output
 

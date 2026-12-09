@@ -26,13 +26,6 @@ class DoclingError(RuntimeError):
         super().__init__(code)
 
 
-class ExtractedFragments(list):
-    """Transient prepared value. The existing envelope commit owns persistence."""
-    def __init__(self, rows, record):
-        super().__init__(rows)
-        self.extraction_record = record
-
-
 def top_left_box(box: dict, size: dict, *, intersect_page: bool = False) -> list[float]:
     try:
         left, right, top, bottom = (float(box[k]) for k in ("l", "r", "t", "b"))
@@ -87,6 +80,7 @@ def translate(result: dict, *, document_id: str, source_id: str, source_sha256: 
     """
     from src.integrity_kernel import stable_hash
     from src.vorming.pdf_fragment_contract_v1 import fragment_payload, page_bbox_locator
+    from src.vorming.source_extraction_record_v1 import ExtractedFragments
     from src.vorming.source_layout_v1 import text_view
     if (result.get("contract") != CONTRACT or result.get("source_sha256") != source_sha256
             or result.get("versions", {}).get("docling-slim") != DOCLING_VERSION
@@ -348,7 +342,7 @@ def _accounting_for(accounted_pages, page, reasons, source_sha256):
 
 def set_aside_pages(envelope: dict) -> list[dict]:
     """Pages the accepted extraction left out, with their basis; never text."""
-    from src.vorming.source_preparation_context_v1 import stored_extraction
+    from src.vorming.source_extraction_record_v1 import stored_extraction
     # A checkpointed extraction governs later attempts, so it is read first.
     prepared = stored_extraction(envelope)
     if prepared is not None:
@@ -363,6 +357,7 @@ def set_aside_pages(envelope: dict) -> list[dict]:
 def stored_fragments(envelope: dict):
     """Read the accepted representation, never reconvert on review/repair."""
     from src.integrity_kernel import stable_hash
+    from src.vorming.source_extraction_record_v1 import ExtractedFragments
     runs = envelope.get("quality_processing_runs") or []
     # Classification and blocked attempts can append a run without producing
     # a new extraction. Keep the latest accepted producer, not the latest event.

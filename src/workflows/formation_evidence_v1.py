@@ -200,7 +200,7 @@ class FormationEvidence:
         from src.vorming.processing_retry_v1 import assert_active, now
         assert_active({'processing_attempts': [attempt]}, attempt_id, now())
         extraction = self.retained_extraction(envelope, seal['extraction_hash'])
-        from src.vorming.source_preparation_context_v1 import stored_extraction
+        from src.vorming.source_extraction_record_v1 import stored_extraction
         fragments = stored_extraction({**envelope, 'prepared_source_extraction': extraction})
         from src.vorming.human_annotation_materialisation_v1 import build_objects
         extraction_header = {k:v for k,v in extraction.items() if k not in {'fragments', 'docling_record'}}
@@ -239,7 +239,7 @@ class FormationEvidence:
                for entry, ref in zip(entries, seal['entries'])):
             fail('human_entry_changed')
         extraction = self.retained_extraction(header['source'], header['extraction_hash'])
-        from src.vorming.source_preparation_context_v1 import stored_extraction
+        from src.vorming.source_extraction_record_v1 import stored_extraction
         from src.vorming.human_annotation_materialisation_v1 import build_objects
         objects = build_objects(seal, entries, fragments=stored_extraction(
             {**header['source'], 'prepared_source_extraction': extraction}))
@@ -279,7 +279,7 @@ class FormationEvidence:
                 fail('integrity_failed')
             if row['header']['source'] != source_binding(envelope):
                 fail('source_mismatch')
-            from src.vorming.source_preparation_context_v1 import KEY, stored_extraction
+            from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
             if (envelope.get(KEY) or {}).get('record_hash') == row['extraction_hash']:
                 return envelope
             extraction = con.execute('SELECT payload FROM workflow.prepared_extraction_versions WHERE record_hash=%s',
@@ -320,7 +320,7 @@ class FormationEvidence:
             fail('proposal_mismatch')
         from src.vorming.prepared_source_views_v1 import candidate_fragments as _candidate_fragments, evidence_fragments as _evidence_fragments
         from src.vorming.semantic_passage_v1 import semantic_source_blocks
-        from src.vorming.source_preparation_context_v1 import KEY
+        from src.vorming.source_extraction_record_v1 import KEY
         source = preparation['extraction']['source']
         if any(source[k] != envelope[k] for k in source):
             fail('source_mismatch')

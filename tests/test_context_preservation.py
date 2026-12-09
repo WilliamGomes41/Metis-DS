@@ -201,12 +201,17 @@ def test_explicit_reextraction_is_fresh_and_legacy_native_read_still_extracts(tm
 
 def test_docling_adapter_keeps_complete_record_and_isolated_return_values():
     from tests.test_docling_contract_v1 import rows
+    from src.vorming.source_extraction_record_v1 import ExtractedFragments
+    from src.vorming import source_extraction_record_v1 as record_contract
     from src.vorming.source_preparation_context_v1 import extraction_record
     fragments = rows()
     envelope = {'snapshot_id': 'snap', 'source_id': 'src', 'document_id': 'doc',
                 'sha256': 'a' * 64, 'version': '1', 'content_kind': 'pdf'}
     envelope[KEY] = extraction_record(envelope, fragments, 'pinned-docling')
-    loaded = stored_extraction(envelope, required_contract='pinned-docling')
+    assert extraction_record is record_contract.extraction_record
+    assert stored_extraction is record_contract.stored_extraction
+    loaded = record_contract.stored_extraction(envelope, required_contract='pinned-docling')
+    assert type(loaded) is ExtractedFragments is record_contract.ExtractedFragments
     assert loaded == fragments and loaded.extraction_record == fragments.extraction_record
     loaded[0]['raw_text'] = 'caller mutation'
     assert stored_extraction(envelope) == fragments

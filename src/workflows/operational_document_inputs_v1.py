@@ -184,7 +184,7 @@ class OperationalDocumentInputs:
         extraction=envelope.get('prepared_source_extraction')
         extraction_header=None
         if 'prepared_source_extraction' in envelope:
-            from src.vorming.source_preparation_context_v1 import stored_extraction
+            from src.vorming.source_extraction_record_v1 import stored_extraction
             if stored_extraction(envelope) is None:
                 fail('extraction_incompatible')
             with self._connect() as con:
@@ -359,7 +359,7 @@ class OperationalDocumentInputs:
                 refs['shapes'][key]='value' if tree[key] is not None else 'null'
         extraction=envelope.get('prepared_source_extraction')
         if extraction and 'fragments' in extraction:
-            from src.vorming.source_preparation_context_v1 import stored_extraction
+            from src.vorming.source_extraction_record_v1 import stored_extraction
             stored_extraction(envelope)
             with self._connect() as con:
                 tasks._immutable(con,'prepared_extraction_versions','record_hash',extraction['record_hash'],

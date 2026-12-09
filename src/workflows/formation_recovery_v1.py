@@ -166,7 +166,7 @@ def _validate_annotations(con):
     from uuid import UUID
     from src.integrity_kernel import stable_hash
     from src.vorming.human_annotation_v1 import NORMALIZATION, validate_stored_selection, _relationship_history, require_input_storage
-    from src.vorming.source_preparation_context_v1 import stored_extraction
+    from src.vorming.source_extraction_record_v1 import stored_extraction
     for source in con.execute('SELECT s.*,e.payload AS extraction,d.source_id,d.document_id,'
         'd.source_sha256,d.source_version,d.content_kind,d.working_revision_id AS current_working_revision '
         'FROM workflow.annotation_sets s JOIN workflow.documents d USING(snapshot_id) '

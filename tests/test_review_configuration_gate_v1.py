@@ -360,7 +360,7 @@ def test_sherlock_chosen_one_approved_one_open_blocks_total_readiness(tmp_path, 
 
 
 def test_chosen_without_loadable_source_text_blocks_with_own_code(tmp_path, monkeypatch, *, production_console):
-    import src.vorming.source_preparation_context_v1 as context
+    import src.vorming.source_extraction_record_v1 as context
     from src.operations_console_app import BLOCKER_LABELS
     from src.operations_console_v1 import ConsoleError
     ready, console, accounts, sid, _ = _harness(tmp_path, production_console=production_console)

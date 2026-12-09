@@ -315,7 +315,7 @@ def collect_blockage(console, *, actor_id, snapshot_id, current_checks=False, se
                                ('readiness', lambda: console.publication_readiness(snapshot_id))):
                 try:
                     if name == 'readiness':
-                        from src.vorming.source_preparation_context_v1 import stored_extraction
+                        from src.vorming.source_extraction_record_v1 import stored_extraction
                         from src.vorming.docling_contract_v1 import stored_fragments
                         if stored_extraction(envelope) is None and stored_fragments(envelope) is None:
                             checks['errors'][name] = 'retained_source_not_recorded'

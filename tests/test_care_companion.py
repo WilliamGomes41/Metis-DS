@@ -8,6 +8,7 @@
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -139,6 +140,24 @@ def test_docling_image_pins_ci_playwright_and_guards_the_render_fonts():
     )
     assert all(name in dockerfile for name in prep)
     assert all((ROOT / name).is_file() for name in prep)
+
+
+def test_docling_model_preparation_imports_only_the_copied_contract(tmp_path):
+    # Model preparation runs before `COPY src`, with only these files present.
+    dockerfile = (ROOT / "Dockerfile.docling").read_text(encoding="utf-8")
+    step = dockerfile[:dockerfile.index("RUN /opt/docling/bin/python scripts/prepare_docling_models.py")]
+    copied = [name for line in step.splitlines() if line.startswith("COPY src/")
+              for name in line.split()[1:-1]]
+    assert "src/vorming/docling_contract_v1.py" in copied
+    for name in copied:
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / name).read_bytes())
+    code = ("import sys; sys.path.insert(0, '.'); "
+            "import src.vorming.docling_contract_v1, src.vorming.docling_render_fonts_v1")
+    result = subprocess.run([sys.executable, "-I", "-c", code], cwd=tmp_path,
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
 
 
 def test_deploy_check_opens_the_navigation_rooms_in_a_frame_that_cannot_submit():
