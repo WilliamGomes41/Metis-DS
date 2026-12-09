@@ -15,14 +15,13 @@ import re
 from datetime import datetime, timezone
 import time
 import uuid
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Callable, Any
 
 from src.deployment_identity_v1 import DEPLOYED_COMMIT_MARKER, read_deployed_commit
+from src.telemetry.request_context import CURRENT as _CURRENT
 
 _LOGGER = logging.getLogger('metis.console.diagnostics')
-_CURRENT = ContextVar('metis_request_diagnostics', default=None)
 ROUTES = frozenset({'/login', '/ingest', '/tree', '/source-selection', '/review', '/publish'})
 # Every other route is observed too (telemetry hub), except polling and static assets.
 EXCLUDED_PREFIXES = ('/session/status', '/brand/', '/favicon', '/telemetry/api/', '/health')

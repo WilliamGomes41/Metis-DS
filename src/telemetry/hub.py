@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from src.deployment_identity_v1 import read_deployed_commit
+from src.telemetry.redaction import redact
+from src.telemetry.request_context import CURRENT
 
 RING_SIZE = 5000
 FILE_MAX_BYTES = 8 * 1024 * 1024
@@ -56,7 +58,6 @@ def doc_ref(snapshot_id: Any) -> str | None:
 
 
 def _clean(value: Any, depth: int = 0) -> Any:
-    from src.structured_logging_v1 import redact
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
@@ -104,11 +105,7 @@ def identity() -> dict[str, Any]:
 
 def correlation() -> dict[str, Any]:
     """Correlation ids of the request in progress, if any."""
-    try:
-        from src.request_diagnostics_v1 import _CURRENT
-        evidence = _CURRENT.get()
-    except Exception:
-        return {}
+    evidence = CURRENT.get()
     if evidence is None:
         return {}
     return {key: value for key, value in (
