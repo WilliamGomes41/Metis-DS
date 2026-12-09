@@ -31,7 +31,7 @@ def with_reconstruction_cache(function):
             _RUN_CACHE.reset(token)
     return scoped
 
-from src.vorming.source_block_identity_v1 import source_block_id
+from src.vorming.source_block_identity_v1 import block_source_fragment_ids, source_block_id
 from src.object_taxonomy_v1 import (
     extract_object_type,
     has_terminal_sentence_boundary,
@@ -45,6 +45,8 @@ from src.object_taxonomy_v1 import (
 
 
 RECONSTRUCTION_VERSION = "source-reconstruction-v1.2.0"
+# Persisted label shared by prepared source views and semantic passage evidence.
+SEMANTIC_SOURCE_BLOCK_VERSION = "semantic-passage-v1.1.0"
 STATUS_UNCHANGED = "unchanged"
 STATUS_RECONSTRUCTED = "reconstructed"
 STATUS_UNRESOLVED = "unresolved"
@@ -371,6 +373,38 @@ def reconstruct_source_fragments(
             cache.pop(next(iter(cache)))
         cache[key] = deepcopy(reconstructed)
     return reconstructed
+
+
+def reconstruct_source_blocks(
+    fragments: Iterable[dict[str, Any]],
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Return public source blocks alongside their reconstructed fragments."""
+    from src.vorming.prepared_source_views_v1 import stored_blocks
+
+    retained = stored_blocks(fragments)
+    if retained is not None:
+        return retained
+    blocks: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for position, fragment in enumerate(reconstruct_source_fragments(fragments)):
+        text = normalize_visible_prose(
+            str(fragment.get("clean_text") or fragment.get("raw_text") or "")
+        )
+        if not text:
+            continue
+        public = {
+            "block_id": source_block_id(fragment, text),
+            "position": position,
+            "text": text,
+            "source_fragment_ids": block_source_fragment_ids(fragment),
+            "section_path": [
+                str(value)
+                for value in fragment.get("section_path") or []
+                if str(value).strip()
+            ],
+            "heading": str(fragment.get("heading") or "").strip() or None,
+        }
+        blocks.append((public, fragment))
+    return blocks
 
 
 def source_fragment_ids_for_text(

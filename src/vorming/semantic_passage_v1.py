@@ -35,13 +35,17 @@ from src.vorming.recommendation_semantics_v1 import (
     verbal_cue_direction,
     validate_recommendation_semantics,
 )
-from src.vorming.source_block_identity_v1 import block_source_fragment_ids, source_block_id
-from src.vorming.source_reconstruction_v1 import reconstruct_source_fragments, source_fragment_ids_for_text
+from src.vorming.prepared_source_views_v1 import preserve_fragments
+from src.vorming.source_reconstruction_v1 import (
+    SEMANTIC_SOURCE_BLOCK_VERSION,
+    reconstruct_source_blocks as _reconstructed_blocks,
+    source_fragment_ids_for_text,
+)
 from src.vorming.source_layout_v1 import mapped_raw_spans
 
 
 LEGACY_SEMANTIC_PASSAGE_VERSION = "semantic-passage-v1.0.0"
-SEMANTIC_PASSAGE_VERSION = "semantic-passage-v1.1.0"
+SEMANTIC_PASSAGE_VERSION = SEMANTIC_SOURCE_BLOCK_VERSION
 RECOMMENDATION_SEMANTICS_EVIDENCE_VERSION = "recommendation-semantics-evidence-v2"
 SUPPORTED_RECOMMENDATION_SEMANTICS_EVIDENCE_VERSIONS = (
     "recommendation-semantics-evidence-v1", RECOMMENDATION_SEMANTICS_EVIDENCE_VERSION,
@@ -106,38 +110,6 @@ def _fail(code: str, **details) -> None:
 def _require_only_keys(row: dict[str, Any], allowed: frozenset[str], code: str) -> None:
     if set(row) - allowed:
         _fail(code)
-
-
-from src.vorming.prepared_source_views_v1 import preserve_fragments, stored_blocks
-
-
-def _reconstructed_blocks(
-    fragments: Iterable[dict[str, Any]],
-) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    retained = stored_blocks(fragments)
-    if retained is not None:
-        return retained
-    blocks: list[tuple[dict[str, Any], dict[str, Any]]] = []
-    for position, fragment in enumerate(reconstruct_source_fragments(fragments)):
-        text = normalize_visible_prose(
-            str(fragment.get("clean_text") or fragment.get("raw_text") or "")
-        )
-        if not text:
-            continue
-        public = {
-            "block_id": source_block_id(fragment, text),
-            "position": position,
-            "text": text,
-            "source_fragment_ids": block_source_fragment_ids(fragment),
-            "section_path": [
-                str(value)
-                for value in fragment.get("section_path") or []
-                if str(value).strip()
-            ],
-            "heading": str(fragment.get("heading") or "").strip() or None,
-        }
-        blocks.append((public, fragment))
-    return blocks
 
 
 def semantic_source_blocks(fragments: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
