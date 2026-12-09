@@ -9,6 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 import re
 from src.integrity_kernel import stable_hash
+from src.verified_source_facts import VerifiedSourceFacts
 from src.vorming.decision_tree_contract_v1 import CONTRACT as ROUTE_CONTRACT, FORMATION_MODE
 
 CONTRACT = "decision-unit-construction-v1"
@@ -71,8 +72,7 @@ def reconstruct(evidence, fragments):
 
 
 def unit_issues(obj):
-    from src.review.review_card_facts_v1 import ReviewObjectFacts
-    if isinstance(obj, ReviewObjectFacts):
+    if isinstance(obj, VerifiedSourceFacts):
         return list(obj.proof['unit_issues'])
     evidence = (obj.get("metadata") or {}).get(KEY)
     if not evidence:
