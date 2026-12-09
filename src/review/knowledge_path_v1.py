@@ -12,10 +12,10 @@ from __future__ import annotations
 from typing import Any
 
 from src.vorming.semantic_passage_v1 import SELECTION_ORIGIN_COVERAGE, SELECTION_ORIGIN_PROPOSAL
+from src.vorming.source_reference_primitives_v1 import spans_are_exact
 
 GATE_ALLOWED = "allowed"
 GATE_BLOCKED = "blocked"
-_UNKNOWN_SPAN = {"", "UNKNOWN"}
 
 
 def _metadata(obj: dict[str, Any]) -> dict[str, Any]:
@@ -70,35 +70,6 @@ def is_structural_projection(obj: dict[str, Any]) -> bool:
     if semantic.get("structural") is True:
         return True
     return _origin(obj) == "not_applicable"
-
-
-def _exact_bound(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def spans_are_exact(spans: Any) -> bool:
-    """Validate span shape only; this is not proof of source resolution.
-
-    A string, a bool, a negative start, an empty range, or an unknown
-    source-span id is not exact. This reader does not reconstruct the span.
-    """
-
-    if not isinstance(spans, list) or not spans:
-        return False
-    for span in spans:
-        if not isinstance(span, dict):
-            return False
-        if not str(span.get("block_id") or "").strip():
-            return False
-        start = span.get("start")
-        end = span.get("end")
-        if not _exact_bound(start) or not _exact_bound(end):
-            return False
-        if start < 0 or end <= start:
-            return False
-        if "source_span_id" in span and str(span.get("source_span_id") or "").strip() in _UNKNOWN_SPAN:
-            return False
-    return True
 
 
 def has_exact_source_spans(obj: dict[str, Any]) -> bool:

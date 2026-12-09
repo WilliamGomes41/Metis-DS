@@ -13,23 +13,11 @@ from typing import Any, Iterable
 from src.integrity_kernel import stable_hash, stamp_canonical_hashes, schema_errors
 from src.publication.publish_authorization_v1 import invalidate_for_object
 from src.review.review_ledger import append_event, read_events
+from src.vorming.source_reference_primitives_v1 import LINKS_KEY, literal_identity
 
 ROLE_KEY = "source_role_review"
-LINKS_KEY = "confirmed_source_context"
 CONTRACT = "source-context-review-v1"
 EVENT = "source_context_review"
-
-
-def literal_identity(obj: dict[str, Any]) -> str:
-    from src.review.review_card_facts_v1 import ReviewObjectFacts
-    if isinstance(obj, ReviewObjectFacts):
-        return obj.proof['literal_identity']
-    return stable_hash({
-        "content": obj.get("content") or {},
-        "source": obj.get("source") or {},
-        "fragments": (obj.get("provenance") or {}).get("source_fragments") or [],
-        "semantic_spans": ((obj.get("metadata") or {}).get("semantic_passage") or {}).get("spans") or [],
-    })
 
 
 def confirm_source_exclusions(console: Any, *, actor_id: str, snapshot_id: str,

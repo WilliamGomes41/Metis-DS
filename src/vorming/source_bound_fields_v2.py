@@ -212,7 +212,7 @@ def context_record(entries: list[dict], *, obj: dict) -> dict:
     if (obj.get('metadata') or {}).get('semantic_passage',{}).get('selection_origin')=='human_annotation':
         from src.vorming.human_annotation_projection_v1 import context_record as human_record
         return human_record(entries,obj=obj)
-    from src.review.source_context_review_v1 import literal_identity
+    from src.vorming.source_reference_primitives_v1 import literal_identity
     return {'version': CONTEXT_VERSION, 'target_object_id': obj['object_id'],
             'target_object_version_at_binding': obj['object_version'],
             'target_literal_hash': literal_identity(obj), 'source': deepcopy(obj['source']), 'entries': deepcopy(entries)}
@@ -266,7 +266,7 @@ def rebind_revision_evidence(previous: dict, revised: dict, *, fragments: list[d
     """
     from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
     from src.vorming.source_bound_fields_v3 import MODE as V3_MODE, FIELDS as V3_FIELDS, bind_fields as bind_v3
-    from src.review.source_context_review_v1 import LINKS_KEY, literal_identity
+    from src.vorming.source_reference_primitives_v1 import LINKS_KEY, literal_identity
     from src.vorming.recommendation_semantics_v1 import PROPOSED_FIELD
 
     metadata = revised.setdefault('metadata', {})
