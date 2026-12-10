@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from src.console_error import ConsoleError
+from src.integrity_kernel import stable_hash
 from src.vorming.processing_document_budget_v1 import leased, document_scoped
 
 import hashlib
@@ -20,7 +21,7 @@ VALIDATOR_FILES = ("semantic_passage_v1.py", "recommendation_semantics_v1.py",
                    "serving_relations_v1.py", "source_context_review_v1.py",
                    "attempt_diagnostics_v1.py", "pre_review_semantic_v1.py",
                    "source_evidence_resolution_v1.py", "recoverable_formation_v1.py", "bounded_formation_v1.py",
-                   "source_containers_v1.py", "source_accountability_v1.py")
+                   "source_containers_v1.py", "source_accountability_v1.py", "integrity_kernel.py")
 
 
 def _validator_source(name: str) -> Path:
@@ -39,6 +40,19 @@ def validator_identity():
     return {"python_version": platform.python_version(),
             **{name: hashlib.sha256(_validator_source(name).read_bytes()).hexdigest()
                for name in VALIDATOR_FILES}}
+
+
+def _compatible_validator(recorded, current):
+    if recorded == current:
+        return True
+    if not isinstance(recorded, dict) or recorded.get("python_version") != current["python_version"]:
+        return False
+    from src.vorming.diagnostic_hash_transition_v1 import PREVIOUS_SOURCES, CENTRALIZED_SOURCES
+
+    return (
+        stable_hash({key: value for key, value in recorded.items() if key != "python_version"}) == PREVIOUS_SOURCES
+        and stable_hash({key: value for key, value in current.items() if key != "python_version"}) == CENTRALIZED_SOURCES
+    )
 
 
 def classification(code):
@@ -160,8 +174,7 @@ def resolve_validator_input(diagnostic, resolver=None):
         data = diagnostic.get("validator_input")
     if not isinstance(data, dict):
         raise ValueError("diagnostic_input_not_recorded")
-    from src.vorming.semantic_replay_v1 import stable_json_hash
-    if stable_json_hash(data) != diagnostic.get("validator_input_hash"):
+    if stable_hash(data) != diagnostic.get("validator_input_hash"):
         raise ValueError("diagnostic_input_integrity_failed")
     return data
 
@@ -171,15 +184,14 @@ def replay_diagnostic(attempt, *, input_resolver=None):
     diagnostic = attempt.get("diagnostic") or {}
     if not diagnostic:
         return {"status": "unavailable", "reason_code": "diagnostic_input_not_recorded"}
-    if diagnostic.get("validator_identity") != validator_identity():
+    if not _compatible_validator(diagnostic.get("validator_identity"), validator_identity()):
         return {"status": "unavailable", "reason_code": "diagnostic_validator_version_unavailable"}
     try:
         data = resolve_validator_input(diagnostic,input_resolver)
     except (ValueError, RuntimeError) as error:
         return {"status":"unavailable","reason_code":str(error)}
     if "proposal" not in diagnostic and isinstance(diagnostic.get("resolved_proposal"),dict):
-        from src.vorming.semantic_replay_v1 import stable_json_hash
-        if diagnostic.get("resolved_proposal_hash") != stable_json_hash(diagnostic["resolved_proposal"]):
+        if diagnostic.get("resolved_proposal_hash") != stable_hash(diagnostic["resolved_proposal"]):
             return {"status":"unavailable","reason_code":"diagnostic_input_integrity_failed"}
         from src.vorming.semantic_passage_v1 import semantic_units_from_proposal, SemanticPassageError
         try:
@@ -189,10 +201,10 @@ def replay_diagnostic(attempt, *, input_resolver=None):
         return {"status":"validated","unit_count":len(units),"admission_authority":False}
     if not isinstance(data, dict) or "proposal" not in diagnostic:
         return {"status": "unavailable", "reason_code": "diagnostic_input_not_recorded"}
-    if diagnostic.get("proposal_hash") != hashlib.sha256(json.dumps(diagnostic["proposal"], sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest():
+    if diagnostic.get("proposal_hash") != stable_hash(diagnostic["proposal"]):
         return {"status": "unavailable", "reason_code": "diagnostic_input_integrity_failed"}
     expected = diagnostic.get("validator_input_hash")
-    if expected != hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest():
+    if expected != stable_hash(data):
         return {"status": "unavailable", "reason_code": "diagnostic_input_integrity_failed"}
     from src.vorming.semantic_proposal_contract_v1 import validate_provider_proposal
     try:

@@ -20,6 +20,7 @@ from src.publication.legacy_canonical_recovery_v1 import (
 from src.runtime_data_inventory_v1 import DEFAULT_DATA_ROOT
 from src.workflows.workflow_chain_recovery_v1 import (
     PostgresWorkflowRecoveryAdapter,
+    audit_workflow_hashes,
     backup_workflow_chain,
     live_workflow_chain_integrity,
     restore_workflow_chain,
@@ -50,6 +51,9 @@ def main() -> int:
     verify = sub.add_parser("verify-backup")
     verify.add_argument("--archive", type=Path, required=True)
 
+    audit = sub.add_parser("audit-hashes", help="Check a local backup without connecting to PostgreSQL or Blob")
+    audit.add_argument("--archive", type=Path, required=True)
+
     check = sub.add_parser("check-live")
     check.add_argument("--runtime-root", type=Path, default=DEFAULT_DATA_ROOT)
 
@@ -62,6 +66,8 @@ def main() -> int:
     try:
         if args.command == "verify-backup":
             result = verify_workflow_chain_backup(args.archive)
+        elif args.command == "audit-hashes":
+            result = audit_workflow_hashes(args.archive)
         elif args.command == "recover-legacy-release":
             canonical_store = PostgresCanonicalPublicationStore()
             canonical_store.verify_schema()

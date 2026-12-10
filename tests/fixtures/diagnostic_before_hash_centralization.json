@@ -1,0 +1,98 @@
+{
+  "diagnostic": {
+    "proposal": {
+      "abstain_reason": null,
+      "objects": [
+        {
+          "proposed_object_type": "recommendation",
+          "recommendation_semantics": {
+            "direction": "for",
+            "direction_evidence": {
+              "block_id": "semblock-3ae4f8930ec28cabebc4",
+              "end": 38,
+              "start": 0
+            },
+            "strength": "weak",
+            "strength_evidence": {
+              "block_id": "semblock-3ae4f8930ec28cabebc4",
+              "end": 38,
+              "start": 0
+            },
+            "strength_status": "explicit"
+          },
+          "spans": [
+            {
+              "block_id": "semblock-3ae4f8930ec28cabebc4",
+              "end": 38,
+              "start": 0
+            }
+          ]
+        }
+      ]
+    },
+    "proposal_hash": "73d2cfadd338b02b90c995251b1f172ecd6608f9be311ee56b345e4f3f786d0e",
+    "validator_identity": {
+      "attempt_diagnostics_v1.py": "7331d919dc49eb62c550c5ce7de6800da1eab0e5ce8bb0101a50e5ceeb39c276",
+      "bounded_formation_v1.py": "116c720245c31b4d4b8404de47b7371165b062f8523ad0feca0500c865ec71f1",
+      "knowledge_relation_proposal_v1.py": "d55d321b78b841047e2cab9bfb55c555934b77d6528e6b41e1cadbd79c6e92f6",
+      "knowledge_relations_v1.py": "cc3d89a85db15e1dc6e061d9140a9a4ddcc99b9f9bacf34a8fdcf80c5c7e907f",
+      "object_taxonomy_v1.py": "c2ab0a456879368257bb29ef00e72c4e0e2361764af817c100fb871480d8bfcd",
+      "pre_review_semantic_v1.py": "b8afef49fc78fb5b9f8c64bd378b98f25bfac5082a92b469a24b345fc24977f7",
+      "python_version": "3.13.5",
+      "recommendation_coverage_v1.py": "9971035560c9628260e28857d4f64ccbc321231f47f0d831a53b822edfd1eda5",
+      "recommendation_semantics_v1.py": "747d7a08b16d8d26e0b0e189449ea6c60dafbf6eb10b5bd498dc8ccbfe5c69d2",
+      "recoverable_formation_v1.py": "aad71e23542b003e026894263818522a5d71f0087855a4e44cede026160ad012",
+      "semantic_passage_v1.py": "9a91e362e4b4cad3d50cf098f3799f432b8ba15d572fbde47cb9d6f2bfcee352",
+      "semantic_replay_v1.py": "c0ac75a643add8e3730dd99ad3757e7cb602966fc1212e941ad7dadfab74e905",
+      "serving_relations_v1.py": "18b50fee303b52f93a5574c449a372a71ef230b4d44804434c108f231d0add8f",
+      "source_accountability_v1.py": "18ab581edc04f8a379c79e6fa217954e68fb61496453c41509fff624adcceec1",
+      "source_bound_fields_v2.py": "70ad667238190d98c472cc75886f9d8c4d4f49c8059ba9b2b667044c3eeb138b",
+      "source_bound_fields_v3.py": "cb6611007271cb0f854463523b24840b543297e3cc4dff216d3ab55252bec0f3",
+      "source_containers_v1.py": "da88c4764617aa13689d95b87fd3659a3695421112b4598ed0f991d135e82a9d",
+      "source_context_review_v1.py": "4d6f97f1e52ea737018483ff4bfe04f5adeba006dae63f3f4ee6478c03326a36",
+      "source_evidence_resolution_v1.py": "c38b08b0c7b315560ed3b6315a7cf4a679e897b74895b7ccb8df6ac0c84467d1",
+      "source_layout_v1.py": "bad9295294a1c5c314e453b530585584f03ecfa6e0bae95df23aeca9421a079f",
+      "source_reconstruction_v1.py": "db4079cc473efc887b7e9beeb065188e7a3740774aad0752fc80091e3c43303b",
+      "source_reference_primitives_v1.py": "261ccd293ceab7046ee013d20565a354f546f9a106f46c9f3818874cdda9ddc3"
+    },
+    "validator_input": {
+      "allowed_candidate_block_ids": [
+        "semblock-3ae4f8930ec28cabebc4"
+      ],
+      "document_id": "doc",
+      "evidence_fragments": [
+        {
+          "clean_text": "Sterk – voor. Bespreek de behandeling.",
+          "fragment_hash": "hash-p1",
+          "fragment_id": "p1",
+          "raw_text": "Sterk – voor. Bespreek de behandeling.",
+          "section_path": [
+            "Behandeling"
+          ],
+          "source_locator": {
+            "locator_type": "web_line_range",
+            "locator_value": "lines:1-1"
+          }
+        }
+      ],
+      "field_contract_v2": false,
+      "field_contract_v3": false,
+      "fragments": [
+        {
+          "clean_text": "Sterk – voor. Bespreek de behandeling.",
+          "fragment_hash": "hash-p1",
+          "fragment_id": "p1",
+          "raw_text": "Sterk – voor. Bespreek de behandeling.",
+          "section_path": [
+            "Behandeling"
+          ],
+          "source_locator": {
+            "locator_type": "web_line_range",
+            "locator_value": "lines:1-1"
+          }
+        }
+      ]
+    },
+    "validator_input_hash": "8f6b66ee96b5a4ce46a39a985f36d41d24b2d497144ac492c6186c9b9869cdee"
+  }
+}

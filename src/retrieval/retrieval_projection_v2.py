@@ -20,13 +20,13 @@ Safety properties:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Iterable
 
+from src.integrity_kernel import stable_hash as canonical_hash
 from src.object_taxonomy_v1 import published_object_type
 from src.knowledge_relations_v1 import (
     CONFIRMED_FIELD as CONFIRMED_KNOWLEDGE_RELATIONS_FIELD,
@@ -80,11 +80,6 @@ CONTEXT_LABELS = {
     "parent": "Bovenliggende context",
     "child": "Onderdeel",
 }
-
-
-def canonical_hash(value: Any) -> str:
-    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:

@@ -6,13 +6,13 @@ only for the exact same frozen source and semantic contract. Candidate text is
 always reconstructed again by semantic_passage_v1.
 """
 from __future__ import annotations
-from src.request_diagnostics_v1 import diagnostic_phase
 
-import hashlib
-import json
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Mapping
+
+from src.integrity_kernel import stable_hash as stable_json_hash
+from src.request_diagnostics_v1 import diagnostic_phase
 
 
 SEMANTIC_REPLAY_VERSION = "semantic-replay-v1.0.0"
@@ -29,16 +29,6 @@ REASON_NO_RECORD = "no_record"
 REASON_IDENTITY_MISMATCH = "identity_mismatch"
 REASON_RECORD_INVALID = "record_invalid"
 REASON_PROPOSAL_HASH_MISMATCH = "proposal_hash_mismatch"
-
-
-def stable_json_hash(value: Any) -> str:
-    payload = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
 
 
 @dataclass(frozen=True)

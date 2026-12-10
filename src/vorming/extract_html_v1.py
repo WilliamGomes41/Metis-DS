@@ -7,7 +7,6 @@ HTML source file, preserving exact visible text and source-neutral locators.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 from html.parser import HTMLParser
@@ -16,6 +15,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from src.integrity_kernel import raw_fragment_hash
 from src.object_taxonomy_v1 import is_kennisplatform_chrome_text, is_strength_stamp
 
 PARSER_VERSION = "html-visible-text-v1.1.0"
@@ -58,11 +58,6 @@ def is_kennisplatform_chrome_element(tag: str, classes: set[str] | list[str] | t
     if tag_l == "nav" and tokens & CHROME_NAV_TOKENS:
         return True
     return False
-
-
-def _stable_hash(value: dict[str, Any]) -> str:
-    raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
 
 
 def _clean(text: str) -> str:
@@ -185,7 +180,7 @@ def extract(html_path: Path, *, document_id: str, source_id: str, root_class: st
             "sequence": seq,
             "parser_version": PARSER_VERSION,
         }
-        base["fragment_hash"] = _stable_hash(base)
+        base["fragment_hash"] = raw_fragment_hash(base)
         rows.append(base)
     return rows
 

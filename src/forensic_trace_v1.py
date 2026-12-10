@@ -9,13 +9,14 @@ not a human review decision.
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
 import json
 import re
 from pathlib import Path
 from typing import Any, Mapping
 from zipfile import ZipFile
+
+from src.integrity_kernel import stable_hash
 
 
 TRACE_VERSION = "forensic-trace-v1"
@@ -93,11 +94,6 @@ DIVERGENCE_FIELDS = (
 )
 
 
-def _hash(value: Any) -> str:
-    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
-
-
 def source_span_id(*, source_sha256: str, source_reconstruction_hash: str,
                    source_fragment_ids: list[str] | None = None, start: int | None = None,
                    end: int | None = None, fragments: list[dict[str, Any]] | None = None,
@@ -144,7 +140,7 @@ def source_span_id(*, source_sha256: str, source_reconstruction_hash: str,
             "start": block_start,
             "end": block_end,
         }
-    return _hash(material)
+    return stable_hash(material)
 
 
 def _unknown_stage() -> dict[str, Any]:

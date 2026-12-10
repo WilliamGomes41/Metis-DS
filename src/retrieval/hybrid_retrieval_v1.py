@@ -15,11 +15,12 @@ Safety:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Any
+
+from src.integrity_kernel import stable_hash
 
 try:
     from .lexical_retrieval_v1 import LexicalIndex, RetrievalConfig
@@ -29,11 +30,6 @@ except ImportError:  # direct script execution
     from semantic_vector_retrieval_v1 import LocalVectorIndex, VectorConfig, read_jsonl
 
 ENGINE_VERSION = "hybrid-rrf-v1.0.0"
-
-
-def _hash(value: Any) -> str:
-    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -65,7 +61,7 @@ class HybridIndex:
         self.lexical = LexicalIndex(records, self.lexical_config)
         self.vector = LocalVectorIndex(records, self.vector_config)
         self.record_by_object = {r["metadata"]["object_id"]: r for r in records}
-        self.index_signature = _hash({
+        self.index_signature = stable_hash({
             "engine": ENGINE_VERSION,
             "hybrid_config": asdict(self.hybrid_config),
             "lexical_engine": getattr(__import__(LexicalIndex.__module__, fromlist=['ENGINE_VERSION']), 'ENGINE_VERSION', 'unknown'),

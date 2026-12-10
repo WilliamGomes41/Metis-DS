@@ -14,6 +14,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from src.integrity_kernel import stable_hash
 from src.operations_console_v1 import ConsoleError
 from src.vorming.pre_review_semantic_v1 import PostJson, semantic_units_before_review
 from src.vorming.semantic_passage_v1 import SELECTION_ORIGIN_COVERAGE, SELECTION_ORIGIN_PROPOSAL
@@ -25,16 +26,6 @@ REQUIRED_RISK_CATEGORIES = frozenset(
 )
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-
-
-def _stable_hash(value: Any) -> str:
-    payload = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
 
 
 def _norm(value: str) -> str:
@@ -129,7 +120,7 @@ def load_frozen_safety_suite(path: Path) -> dict[str, Any]:
         "status": status,
         "evaluated_baseline_commit": baseline_commit,
         "cases": cases,
-        "suite_hash": _stable_hash(
+        "suite_hash": stable_hash(
             {
                 "schema_version": SUITE_SCHEMA_VERSION,
                 "suite_id": suite_id,

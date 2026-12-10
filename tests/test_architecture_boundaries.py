@@ -33,6 +33,29 @@ def test_current_repository_satisfies_boundaries():
 
 
 @pytest.mark.parametrize("code", [
+    "import hashlib, json\ndef digest(value):\n return hashlib.sha256(json.dumps(value).encode()).hexdigest()",
+    "from hashlib import sha256 as digest\nfrom json import dumps as serialize\n"
+    "def copied(value):\n text = serialize(value, sort_keys=True)\n data: bytes = text.encode()\n return digest(data)",
+    "import json\nfrom src.integrity_kernel import sha256_bytes as digest\n"
+    "def copied(value):\n return digest(json.dumps(value).encode())",
+])
+def test_json_hash_must_use_the_kernel(repository, code):
+    (repository / "src/new_hash.py").write_text(code, encoding="utf-8")
+    errors = check_boundaries(repository)
+    assert len(errors) == 1
+    assert "use integrity_kernel.stable_hash" in errors[0]
+
+
+def test_domain_hash_and_binary_checksum_are_allowed(repository):
+    (repository / "src/new_hash.py").write_text(
+        "import hashlib\nfrom src.integrity_kernel import stable_hash\n"
+        "def digest(record, source):\n return stable_hash(record), hashlib.sha256(source.read_bytes())",
+        encoding="utf-8",
+    )
+    assert check_boundaries(repository) == []
+
+
+@pytest.mark.parametrize("code", [
     "import docling as sdk",
     "def convert():\n    from docling.document_converter import DocumentConverter",
     "if False:\n    import docling_core.types.doc",

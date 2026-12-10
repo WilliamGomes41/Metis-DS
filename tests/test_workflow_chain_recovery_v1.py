@@ -23,12 +23,13 @@ from src.publication.canonical_publication_postgres_v1 import (
     PostgresCanonicalConfig,
     PostgresCanonicalPublicationStore,
 )
-from src.integrity_kernel import stable_hash
+from src.integrity_kernel import stamp_canonical_hashes, stable_hash
 from src.documents.topic_identity_v1 import topic_identity
 from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError
 from src.workflows import workflow_chain_recovery_v1 as recovery
 from src.workflows.workflow_chain_recovery_v1 import (
     PostgresWorkflowRecoveryAdapter,
+    audit_workflow_hashes,
     backup_workflow_chain,
     check_workflow_integrity,
     restore_workflow_chain,
@@ -191,6 +192,57 @@ def test_workflow_backup_restore_roundtrip_uses_one_database_authority(recovery_
     assert restored_blobs.load_verified(SOURCE_LOCATOR) == SOURCE_BYTES
     assert len(after["workflow_tables"]["topics"]) == 1
     assert after["workflow_tables"]["documents"][0]["topic_id"] == after["workflow_tables"]["topics"][0]["topic_id"]
+
+
+def test_hash_audit_reports_drift_without_mutating_backup(recovery_postgres, tmp_path):
+    import psycopg
+    from psycopg.types.json import Jsonb
+    from src.vorming.extract_html_v1 import extract
+    from src.vorming.source_extraction_record_v1 import extraction_record
+
+    _seed_workflow(recovery_postgres)
+    adapter = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(recovery_postgres))
+    blob = FakeBlobStore({SOURCE_LOCATOR: SOURCE_BYTES})
+    payload = stamp_canonical_hashes({"object_id": "obj-1", "object_version": "1.0", "content": {"text": "Patiënt"}})
+    html = tmp_path / "source.html"
+    html.write_text("<p>Patiënt</p>", encoding="utf-8")
+    fragments = extract(html, document_id="doc-1", source_id="source-1")
+    source_identity = dict(snapshot_id="snap-1", source_id="source-1", document_id="doc-1",
+                           sha256=SOURCE_SHA, version="1.0", content_kind="pdf")
+    record = extraction_record(source_identity, fragments, "test")
+    with psycopg.connect(recovery_postgres.dsn) as con:
+        con.execute("UPDATE workflow.document_objects SET payload=%s", (Jsonb(payload),))
+        con.execute("UPDATE workflow.publish_authorizations SET canonical_object_hash=%s",
+                    (payload["provenance"]["canonical_object_hash"],))
+        con.execute("INSERT INTO workflow.prepared_extraction_versions VALUES (%s, 'snap-1', %s)",
+                    (record["record_hash"], Jsonb(record)))
+
+    clean = tmp_path / "clean.zip"
+    backup_workflow_chain(clean, database=adapter, source_store=blob)
+    assert audit_workflow_hashes(clean) == {
+        "ok": True, "errors": [], "audit_completed": True,
+        "checked": dict(workflow_objects=1, review_bindings=1, retained_extractions=1, html_fragments=1),
+    }
+
+    payload["content"]["text"] = "Gewijzigd"
+    fragments[0]["fragment_hash"] = "0" * 64
+    corrupt = extraction_record(source_identity, fragments, "test")
+    with psycopg.connect(recovery_postgres.dsn) as con:
+        con.execute("UPDATE workflow.document_objects SET payload=%s", (Jsonb(payload),))
+        con.execute("INSERT INTO workflow.prepared_extraction_versions VALUES (%s, 'snap-1', %s)",
+                    (corrupt["record_hash"], Jsonb(corrupt)))
+    drift = tmp_path / "drift.zip"
+    backup_workflow_chain(drift, database=adapter, source_store=blob)
+    original_bytes = drift.read_bytes()
+    report = audit_workflow_hashes(drift)
+
+    assert report["audit_completed"] is True
+    assert report["ok"] is False
+    assert {error.split(":")[0] for error in report["errors"]} == {
+        "canonical_object_hash_mismatch", "content_hash_mismatch", "workflow_hash_binding_mismatch",
+        "workflow_hash_html_fragment_mismatch",
+    }
+    assert drift.read_bytes() == original_bytes
 
 
 def test_legacy_v5_workflow_backup_is_deterministically_upgraded(

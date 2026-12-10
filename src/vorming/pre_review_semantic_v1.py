@@ -13,7 +13,6 @@ fallback: a failure fails the attempt and leaves prior work untouched.
 from __future__ import annotations
 
 
-import hashlib
 import json
 import logging
 import os
@@ -24,6 +23,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
+from src.integrity_kernel import stable_hash
 from src.vorming.document_spec_v1 import document_spec
 from src.vorming.prepared_source_views_v1 import (content_fragments as _content_fragments, candidate_fragments as _candidate_fragments, evidence_fragments as _evidence_fragments)
 from src.vorming.semantic_proposal_contract_v1 import semantic_contract_version, semantic_contract_version_for_mode, _proposal_schema, validate_provider_proposal
@@ -225,16 +225,6 @@ def _stamp_passage_formation(
     return spec
 
 
-def _stable_json_hash(value: Any) -> str:
-    payload = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
-
-
 def _post_json(
     url: str,
     headers: dict[str, str],
@@ -388,17 +378,17 @@ def _replay_identity(
         snapshot_id=snapshot_id,
         source_sha256=source_sha256,
         document_id=document_id,
-        source_blocks_hash=_stable_json_hash(semantic_input),
+        source_blocks_hash=stable_hash(semantic_input),
         extractor_version=_extractor_contract(source_fragments),
         reconstruction_version=RECONSTRUCTION_VERSION,
         formation_policy_version=PASSAGE_FORMATION_POLICY_VERSION,
         semantic_contract_version=semantic_contract_version(field_contract_v2=field_contract_v2,
                                                             field_contract_v3=field_contract_v3),
-        prompt_hash=_stable_json_hash(SEMANTIC_DEVELOPER_PROMPT + _semantic_instruction(field_contract_v2, field_contract_v3)),
-        schema_hash=_stable_json_hash(_proposal_schema(field_contract_v2, field_contract_v3)),
+        prompt_hash=stable_hash(SEMANTIC_DEVELOPER_PROMPT + _semantic_instruction(field_contract_v2, field_contract_v3)),
+        schema_hash=stable_hash(_proposal_schema(field_contract_v2, field_contract_v3)),
         provider_id=SEMANTIC_PROVIDER_ID,
         model_id=model,
-        model_config_hash=_stable_json_hash(SEMANTIC_MODEL_CONFIG),
+        model_config_hash=stable_hash(SEMANTIC_MODEL_CONFIG),
     )
 
 
@@ -486,7 +476,7 @@ def _provider_proposal(
     except json.JSONDecodeError as exc:
         raise ConsoleError("pre_review_llm_response_invalid") from exc
     if checkpoint:
-        checkpoint("proposal_parsed", {"proposal": proposal, "proposal_hash": _stable_json_hash(proposal)})
+        checkpoint("proposal_parsed", {"proposal": proposal, "proposal_hash": stable_hash(proposal)})
     try:
         if not field_contract_v3:
             validate_provider_proposal(proposal, field_contract_v2=field_contract_v2)
@@ -526,7 +516,7 @@ def _provider_proposal(
         raise ConsoleError("pre_review_llm_proposal_rejected", exc.code) from exc
     if checkpoint:
         checkpoint("evidence_resolved", {"resolved_proposal": resolved,
-                   "resolved_proposal_hash": _stable_json_hash(resolved)})
+                   "resolved_proposal_hash": stable_hash(resolved)})
     return resolved
 
 def _semantic_execution_before_review(
@@ -628,7 +618,7 @@ def _semantic_execution_before_review(
     if checkpoint:
         from src.vorming.attempt_diagnostics_v1 import validator_identity
         checkpoint("source_reconstructed", {"validator_input": validator_input,
-            "validator_input_hash": _stable_json_hash(validator_input),
+            "validator_input_hash": stable_hash(validator_input),
             "validator_identity": validator_identity(), "semantic_identity": identity})
     if hasattr(checkpoint,"retain_source_views"):
         checkpoint.retain_source_views(fragments.root.payload)
@@ -747,8 +737,8 @@ def _semantic_execution_before_review(
         if field_contract_v3:
             from src.vorming.recommendation_coverage_v1 import assess, attach
             attach(content_units, assess(blocks, proposal))
-        source_blocks_hash = _stable_json_hash(semantic_input)
-        proposal_hash = _stable_json_hash(proposal)
+        source_blocks_hash = stable_hash(semantic_input)
+        proposal_hash = stable_hash(proposal)
         for unit in content_units:
             semantic_passage = unit.get("semantic_passage")
             if (
