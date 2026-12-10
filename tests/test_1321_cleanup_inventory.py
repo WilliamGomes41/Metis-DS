@@ -130,8 +130,11 @@ def check_entry(row, source_files):
         assert not moved.is_absolute() and ".." not in moved.parts and moved != Path(row["path"])
         path = ROOT / moved
         # The anchor stays immutable; a moved text block may record its new form separately.
-        anchor = row.get("moved_anchor", anchor)
-        assert len(anchor) == 1 and set(anchor) <= {"module", "symbol", "text"}
+        if "moved_anchor" in row:
+            moved_anchor = row["moved_anchor"]
+            assert "text" in anchor and set(moved_anchor) == {"text"}, row["id"]
+            assert isinstance(moved_anchor["text"], str) and normalized(moved_anchor["text"]), row["id"]
+            anchor = moved_anchor
     assert present(path, anchor), (row["id"], path, anchor)
     if status == "open":
         assert row.get("reason", "").strip(), row["id"]
@@ -239,7 +242,12 @@ def test_false_dispositions_fail_and_qualified_alias_is_detected(tmp_path, monke
     text_row = {"id": "probe-text", "path": "src/split.py", "anchor": {"text": "if guarded:\nfail()"},
                 "status": "open", "reason": "later", "moved_to": "src/guard.py"}
     check_entry(text_row, [])
-    check_entry(dict(text_row, anchor={"text": "if old_form:"}, moved_anchor={"text": "if guarded:"}), [])
+    rewritten = dict(text_row, anchor={"text": "if old_form:"})
+    with pytest.raises(AssertionError, match="probe-text"):
+        check_entry(rewritten, [])
+    check_entry(dict(rewritten, moved_anchor={"text": "if guarded:\nfail()"}), [])
+    with pytest.raises(AssertionError, match="probe-text"):
+        check_entry(dict(rewritten, moved_anchor={"text": "# No executable text"}), [])
     with pytest.raises(AssertionError):
         check_entry(dict(text_row, moved_anchor={"text": "if missing:"}), [])
     (src / "split_kept.py").write_text("def check(guarded):\n    if guarded:\n        fail()\n")
