@@ -318,3 +318,39 @@ def rebind_revision_evidence(previous: dict, revised: dict, *, fragments: list[d
         raise ValueError('source_bound_fields_invalid')
     metadata[KEY] = rebuilt
     validated_context(revised, fragments, revised['source']['source_checksum'])
+
+
+def source_bound_context_valid(obj, *, fragments=None):
+    """Validate intrinsic source-bound context from the object and source fragments."""
+    from src.vorming.source_reference_primitives_v1 import spans_are_exact
+    raw = (obj.get('metadata') or {}).get(CONTEXT_KEY)
+    if raw is None:
+        return True
+    if not isinstance(raw, dict):
+        return False
+    if raw.get('version')=='human-source-bound-context-v1':
+        try:
+            if fragments is not None:
+                from src.vorming.human_annotation_projection_v1 import validate_context
+                validate_context(obj,fragments,(obj.get('source') or {}).get('source_checksum'))
+            return context_matches_target(obj)
+        except (KeyError,TypeError,ValueError):
+            return False
+    try:
+        valid = context_matches_target(obj)
+        entries = raw.get('entries')
+        valid = valid and all(isinstance(entry, dict)
+            and set(entry) == {'role', 'span', 'unresolved_reason', 'text', 'source_mapping', 'source_refs'}
+            and entry['role'] in CONTEXT_ROLES
+            and entry['unresolved_reason'] in (None, *CONTEXT_REASONS)
+            and isinstance(entry['text'], str)
+            and isinstance(entry['source_mapping'], list)
+            and isinstance(entry['source_refs'], list)
+            and (spans_are_exact([entry['span']]) or
+                 (entry['span'] is None and entry['unresolved_reason'] is not None))
+            for entry in entries or [])
+        if valid and fragments is not None:
+            validated_context(obj, fragments, (obj.get('source') or {}).get('source_checksum'))
+        return valid
+    except (KeyError, TypeError, ValueError):
+        return False

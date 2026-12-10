@@ -20,7 +20,7 @@ CONTRACT = 'review-card-facts-v1'
 def producer_contract():
     from src.vorming.prepared_source_views_v1 import contract
     from src.review.source_context_review_v1 import CONTRACT as context
-    from src.vorming.source_containers_v1 import VERSION as containers
+    from src.vorming.source_accounting_rules_v1 import VERSION as containers
     from src.vorming.source_bound_fields_v2 import VERSION as bound_context
     from src.vorming.decision_unit_construction_v1 import CONTRACT as unit
     from src.vorming.human_annotation_contract_v1 import CONTEXT_VERSION as human_context
@@ -79,6 +79,15 @@ class ReviewFactSources:
         return obj.proof
 
 
+def bound_context_valid(obj, *, fragments=None):
+    """Use captured proof only for the exact object that owns it."""
+    if isinstance(fragments, ReviewFactSources):
+        return fragments.proof_for(obj)['bound_context']
+    from src.vorming.source_bound_fields_v2 import source_bound_context_valid
+
+    return source_bound_context_valid(obj, fragments=fragments)
+
+
 def preserve_review_sources(fragments):
     from src.vorming.source_extraction_record_v1 import ExtractedFragments
     from src.vorming.prepared_source_views_v1 import freeze_extraction
@@ -130,7 +139,7 @@ def prepare_source_proof(obj, fragments):
     from src.review.knowledge_path_v1 import source_lineage_resolves
     from src.review.source_context_review_v1 import literal_identity, verify_literal_source
     from src.vorming.source_accountability_v1 import evidence_of
-    from src.vorming.source_containers_v1 import accounting_reason, bound_context_valid
+    from src.vorming.source_accounting_rules_v1 import accounting_reason
     from src.vorming.decision_unit_construction_v1 import unit_issues
     from src.vorming.human_annotation_projection_v1 import has_literal_support
     from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
