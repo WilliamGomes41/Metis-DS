@@ -8,15 +8,28 @@
 """
 import html
 import re
+
+import pytest
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 
-from src.review.ko_receipt_ui_v1 import read_saved_review, render_ko_receipt
+from src.review.ko_receipt_ui_v1 import read_saved_review, receipt_location, render_ko_receipt
 from tests.test_review_command_bounded_http_v1 import submission
 from tests.test_review_formation_problems import received, execute
 from tests.test_availability_repair import login
 from tests.production_support import restart_production
+
+
+
+@pytest.mark.parametrize("interaction_id", ["", "ri_saved"])
+def test_receipt_redirect_uses_the_console_review_route(interaction_id):
+    destination = urlsplit(receipt_location("https://example.invalid/review?document=doc", interaction_id, "passage"))
+    assert (destination.scheme, destination.netloc, destination.path) == ("", "", "/review")
+    expected = {"document": ["doc"]}
+    if interaction_id:
+        expected.update(receipt_interaction=[interaction_id], receipt_object=["passage"])
+    assert parse_qs(destination.query) == expected
 
 
 def prepared(tmp_path, production_console, monkeypatch, *, source_html=None):

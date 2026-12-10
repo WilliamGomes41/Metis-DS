@@ -3618,10 +3618,12 @@ def create_console_app(
             confirmed=confirmed,
             confirm_title=confirm_title,
         )
-        target = (next_path or "").strip() or "/tree"
-        if target not in ALLOWED_DELETE_NEXT:
-            target = "/tree"
-        return RedirectResponse(target, status_code=303)
+        target = (next_path or "").strip()
+        if target == "/ingest":
+            return RedirectResponse("/ingest", status_code=303)
+        if target == "/review":
+            return RedirectResponse("/review", status_code=303)
+        return RedirectResponse("/tree", status_code=303)
 
 
     @app.get("/inzicht/document/passages")
@@ -3766,11 +3768,15 @@ def create_console_app(
         opened = state.open_source_passage(
             snapshot_id=chosen, object_id=object_id, include_document=True,
         )
-        source_url = (
-            f"/review/brondocument?document={quote(chosen, safe='')}"
-            f"&amp;object={quote(object_id, safe='')}"
+        source_url = html.escape(
+            f"/review/brondocument?document={quote(chosen, safe='')}&object={quote(object_id, safe='')}",
+            quote=True,
         )
-        passage = researcher_visible_prose(opened.get("passage") or "")
+        back_params = {"document": chosen, "object": object_id}
+        if safe_task:
+            back_params["task"] = safe_task
+        back_url = html.escape("/review?" + urlencode(back_params), quote=True)
+        passage = html.escape(researcher_visible_prose(opened.get("passage") or ""), quote=True)
         if opened["content_kind"] == "pdf":
             page, _ = parse_page_bbox(opened["locator_value"])
             document_html = (
@@ -3790,8 +3796,8 @@ def create_console_app(
                 raise ConsoleError(exc.code) from exc
             found = any(selected and text.strip() for text, selected in segments)
             marked = "".join(
-                '<mark class="broncontext-marked">' + _esc(text) + '</mark>'
-                if selected else _esc(text)
+                '<mark class="broncontext-marked">' + html.escape(text, quote=True) + '</mark>'
+                if selected else html.escape(text, quote=True)
                 for text, selected in segments
             )
             warning = "" if found else (
@@ -3810,13 +3816,13 @@ def create_console_app(
               <p class="lead">Het vastgelegde origineel dat bij deze bronpassage hoort.</p>
               <article class="object">
                 <h2>Geselecteerde bronpassage</h2>
-                <p class="bronpassage-prose">{_esc(passage)}</p>
+                <p class="bronpassage-prose">{passage}</p>
               </article>
               <section aria-label="Volledig brondocument" data-full-source>
                 {document_html}
               </section>
               <p><a class="btn-secondary" href="{source_url}&amp;download=true">Download volledig origineel</a></p>
-              <p><a class="btn-secondary" href="/review?document={_esc(chosen)}&amp;object={_esc(object_id)}{f'&amp;task={_esc(safe_task)}' if safe_task else ''}">Terug naar review</a></p>
+              <p><a class="btn-secondary" href="{back_url}">Terug naar review</a></p>
             </section>
             """
         )

@@ -1,7 +1,7 @@
 """Read-only receipt of an existing durable review interaction."""
 from dataclasses import dataclass, replace
 from html import escape
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from src.integrity_kernel import canonical_object_payload, compute_canonical_object_hash, stable_hash
 from src.knowledge_relations_v1 import confirmed_knowledge_relations_of, proposed_knowledge_relations_of
@@ -24,12 +24,12 @@ class SavedReviewReceipt:
 
 def receipt_location(location, interaction_id, object_id):
     """Carry an existing evidence reference, never submitted success values."""
-    if not interaction_id:
-        return location
-    parsed = urlsplit(location)
-    params = dict(parse_qsl(parsed.query))
-    params.update(receipt_interaction=interaction_id, receipt_object=object_id)
-    return urlunsplit(parsed._replace(query=urlencode(params)))
+    query = urlsplit(location).query
+    if interaction_id:
+        params = dict(parse_qsl(query))
+        params.update(receipt_interaction=interaction_id, receipt_object=object_id)
+        query = urlencode(params)
+    return "/review?" + query if query else "/review"
 
 
 def read_saved_review(console, account, snapshot_id, object_id, interaction_id):
