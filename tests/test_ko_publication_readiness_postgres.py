@@ -87,11 +87,24 @@ def test_legacy_revision_keeps_its_existing_content_repair_blocker(tmp_path, *, 
     assert _durable(console, sid) == before
 
 
+class _ReadinessInputs(PublicationReadinessMixin):
+    """Readiness inputs are mandatory; these doubles supply an empty but present set."""
+
+    def _envelope(self, snapshot_id):
+        return {}
+
+    def object_review_bindings(self, snapshot_id, **kwargs):
+        return []
+
+    def review_source_fragments(self, snapshot_id, **kwargs):
+        return None
+
+
 @pytest.mark.parametrize('closure,action', [('waiting_on_target', 'none'), ('repair_required', 'technical_repair')])
 def test_non_ko_source_obligations_do_not_become_content_repair(monkeypatch, closure, action):
     from src.publication import publication_readiness_v1 as readiness
 
-    class Authority(PublicationReadinessMixin):
+    class Authority(_ReadinessInputs):
         def snapshot_objects(self, snapshot_id, **kwargs):
             return [{'object_id': 'source', 'object_type': 'source_record', 'object_version': '1'}]
 
@@ -116,7 +129,7 @@ def test_non_ko_source_obligations_do_not_become_content_repair(monkeypatch, clo
 
 
 def test_orphan_disposition_conflict_remains_a_global_blocker():
-    class Authority(PublicationReadinessMixin):
+    class Authority(_ReadinessInputs):
         def snapshot_objects(self, snapshot_id, **kwargs):
             return []
 
