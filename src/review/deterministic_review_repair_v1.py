@@ -22,7 +22,8 @@ from src.review.closed_review_loop_v1 import ClosedLoopReviewConsole
 from src.review.knowledge_object_state_v1 import FINAL_VALIDATION_STATUSES
 from src.integrity_kernel import schema_errors, stable_hash, stamp_canonical_hashes
 from src.review.review_command_state_v1 import review_bindings_view
-from src.operations_console_v1 import ConsoleError, OperationsConsole, SNAPSHOT_OBJECT_WRITE_CONFLICT
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+from src.review.review_submission_contract_v1 import StructuredRepairRequired
 from src.vorming.admission_gate_v1 import is_admission_blocked
 from src.review.source_discrepancy_v1 import normalize as normalize_discrepancy
 from src.review.beslisboom_path_v1 import review_path_for_klasse
@@ -52,14 +53,6 @@ _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=(?:[\"'“”‘’(\[])?[A-Z�
 
 def _norm(value: str) -> str:
     return " ".join(str(value or "").split())
-
-
-class StructuredRepairRequired(ConsoleError):
-    """Internal control-flow signal: no review state has been written yet."""
-
-    def __init__(self, submission: dict[str, Any]) -> None:
-        self.submission = deepcopy(submission)
-        super().__init__("structured_repair_required")
 
 
 @contextmanager
@@ -384,8 +377,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
                     spans.append({key: row[key] for key in ("block_id", "start", "end")})
             decision = {"decision_kind": "semantic_selection", "selection_origin": "proposal_selected",
                         "spans": spans, "source_text": text}
-        revised = OperationsConsole.correct_object(
-            self,
+        revised = self._correct_object_revision(
             actor_id=actor_id,
             snapshot_id=snapshot_id,
             object_id=object_id,
@@ -613,8 +605,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
                 spans.extend(deepcopy(row["metadata"]["semantic_passage"]["spans"]))
             decision = {"decision_kind": "semantic_selection", "selection_origin": "proposal_selected",
                         "spans": spans, "source_text": merged_text}
-        repaired = OperationsConsole.correct_object(
-            self,
+        repaired = self._correct_object_revision(
             actor_id=actor_id,
             snapshot_id=snapshot_id,
             object_id=object_id,

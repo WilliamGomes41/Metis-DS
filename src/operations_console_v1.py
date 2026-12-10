@@ -842,8 +842,8 @@ class OperationsConsole:
                 raise ConsoleError('review_preparation_publication_input_missing')
             return
         if current:
-            from src.publication.durable_publication_console_v1 import DurablePublicationConsole
-            published = DurablePublicationConsole.snapshot_is_published(self, snapshot_id)
+            from src.publication.publication_history_v1 import snapshot_has_durable_release
+            published = snapshot_has_durable_release(self, snapshot_id)
         else:
             published = snapshot_id and self.snapshot_is_published(snapshot_id)
         if published:
@@ -4300,7 +4300,7 @@ class OperationsConsole:
                 updated.append(deepcopy(refreshed))
             return updated
 
-    def correct_object(
+    def _correct_object_revision(
         self,
         *,
         actor_id: str,
@@ -4497,6 +4497,9 @@ class OperationsConsole:
                 self._recover_after_failed_correction()
                 raise
         return deepcopy(revised)
+
+    # Explicit repair calls the revision operation without the legacy override in ClosedLoopReviewConsole.
+    correct_object = _correct_object_revision
 
     def _recover_after_failed_correction(self) -> None:
         """Restore in-process maps after a failed correction; NOOIT replace the original error."""

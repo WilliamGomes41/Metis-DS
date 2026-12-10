@@ -147,8 +147,7 @@ def capture_histories(console, snapshot_id, object_id, command, *, admission_con
 
 def _refuse_static_disposition(command):
     """Apply the kernel's static disposition rule before any input is prepared."""
-    from src.review.closed_review_loop_v1 import require_allowed_review_disposition
-    from src.review.review_cockpit_v1 import map_eindoordeel
+    from src.review.review_submission_contract_v1 import map_eindoordeel, require_allowed_review_disposition
     # A revise with a suitability becomes a structured repair before the kernel
     # reaches this rule; the kernel still applies it to revise itself.
     if map_eindoordeel(str(command.get('eindoordeel') or ''), str(command.get('decision') or '')) != 'revise':
@@ -254,7 +253,7 @@ def _invoke_review_kernel(console, command, invoke, inputs, changes, *, compact=
     try:
         return invoke(internal)
     except ConsoleError as exc:
-        from src.review.deterministic_review_repair_v1 import StructuredRepairRequired
+        from src.review.review_submission_contract_v1 import StructuredRepairRequired
         if isinstance(exc, StructuredRepairRequired):
             exc.submission['expected_revision'] = str(command.get('expected_revision') or '')
         exc.review_command_inputs = inputs
@@ -393,7 +392,7 @@ def execute_review_batch(console, submitted, invoke, *, headings=False):
         # Original role/selection validation owns the empty-input error order.
         return invoke(command)
     if not headings:
-        from src.review.proportionate_review_v1 import NORMAL_RISK_BATCH_MAX
+        from src.review.review_submission_contract_v1 import NORMAL_RISK_BATCH_MAX
         if len(ids) > NORMAL_RISK_BATCH_MAX:
             return invoke(command)
     captured = {'actor_id': command['actor_id'], 'snapshot_id': command['snapshot_id'],

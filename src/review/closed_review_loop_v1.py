@@ -15,7 +15,8 @@ from fastapi.responses import HTMLResponse
 
 from src.integrity_kernel import compute_canonical_object_hash, stamp_canonical_hashes
 from src.review.review_command_state_v1 import review_bindings_view
-from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+from src.review.review_submission_contract_v1 import ALLOWED_FINAL_BY_SUITABILITY, ReviewDispositionConflict
 from src.vorming.passage_register_v1 import (
     apply_register_from_review,
     passage_register_of,
@@ -36,18 +37,9 @@ from src.serving_relations_v1 import binding_relations
 REVIEW_AUDIT_EVIDENCE_EVENT = "review_audit_evidence"
 REVIEW_DISPOSITION_INCONSISTENT = "review_disposition_inconsistent"
 from src.review.ko_transitions_v1 import (
-    ALLOWED_FINAL_BY_SUITABILITY, APPROVAL_ONLY_FIELDS,
+    APPROVAL_ONLY_FIELDS,
     require_allowed_review_disposition, without_closed_follow_up,
 )
-
-
-class ReviewDispositionConflict(ConsoleError):
-    """``review_disposition_conflict`` that names the refused combination."""
-
-    def __init__(self, suitability: str, decision: str) -> None:
-        super().__init__("review_disposition_conflict")
-        self.suitability = suitability
-        self.decision = decision
 
 
 def allowed_eindoordelen(suitability: str) -> tuple[str, ...]:

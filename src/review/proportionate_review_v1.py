@@ -28,6 +28,7 @@ from src.operations_console_v1 import (
 )
 from src.review.review_cockpit_v1 import confirmable_proposed_type
 from src.review.review_duty_v1 import FIRST_REVIEW, LANE_BATCH, review_duty_for
+from src.review.review_submission_contract_v1 import NORMAL_RISK_BATCH_MAX
 from src.review.review_interaction_v1 import (
     build_review_interaction_evidence,
     new_review_interaction_id,
@@ -35,7 +36,6 @@ from src.review.review_interaction_v1 import (
 
 
 NORMAL_RISK_BATCH_TYPES = frozenset({"definition", "explanation"})
-NORMAL_RISK_BATCH_MAX = 20
 
 
 def _review_bindings_or_legacy(

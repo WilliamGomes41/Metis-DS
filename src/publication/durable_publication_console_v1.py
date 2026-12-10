@@ -17,6 +17,7 @@ from src.publication.canonical_publication_postgres_v1 import CanonicalPublicati
 from src.documents.document_status_v1 import DocumentStatusReadinessMixin
 from src.console_error import ConsoleError
 from src.publication.publication_evidence_v1 import observe_publication
+from src.publication.publication_history_v1 import snapshot_has_durable_release
 from src.retrieval.retrieval_projection_v2 import build_projection
 from src.review.review_closure_v1 import ReviewClosureConsole
 from src.review.review_ledger import append_event
@@ -182,7 +183,7 @@ class DurablePublicationConsole(DocumentStatusReadinessMixin, ReviewClosureConso
         Envelope or object state may not manufacture publication truth when the
         authority has no release.
         """
-        return self._durable_release_for_snapshot(snapshot_id) is not None
+        return snapshot_has_durable_release(self, snapshot_id)
 
     def _sync_snapshot_from_authority(self, snapshot_id: str) -> dict[str, Any] | None:
         release = self._durable_release_for_snapshot(snapshot_id)

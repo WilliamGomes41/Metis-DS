@@ -15,16 +15,11 @@ from src.review.knowledge_object_state_v1 import (
     EVIDENCE_RELATION_TYPES,
 )
 
+from src.review.review_submission_contract_v1 import ALLOWED_FINAL_BY_SUITABILITY, require_allowed_review_disposition
+
 EVIDENCE_VERSION = 'ko-supporting-evidence-v1'
 EVENTS = ('approve', 'approve_second', 'reject', 'later', 'confirm_type',
           'correct', 'link_support', 'confirm_relations', 'supersede_merge')
-ALLOWED_FINAL_BY_SUITABILITY = {
-    'ja': {'approve', 'revise', 'reject'},
-    'mist_context': {'revise', 'reject'},
-    'samenvoegen': {'revise', 'reject'},
-    'alleen_onderbouwing': {'revise', 'approve', 'reject'},
-    'geen_kenniseenheid': {'reject'},
-}
 APPROVAL_ONLY_FIELDS = (
     'confirmed_object_type', 'recommendation_strength', 'recommendation_direction',
     'recommendation_strength_level', 'documentpositie_action', 'parent_choice', 'type_action',
@@ -168,20 +163,6 @@ def apply_ko_event(*, current, event, review_path, bindings=(), fragments=None,
         transition.target(prepared, review_path=review_path, bindings=after_bindings,
                           fragments=fragments)
     return evidence
-
-
-def require_allowed_review_disposition(submission):
-    from src.review.review_cockpit_v1 import map_eindoordeel
-    suitability = str(submission.get('suitability') or '').strip()
-    if not suitability:
-        return
-    decision = map_eindoordeel(str(submission.get('eindoordeel') or ''),
-                              str(submission.get('decision') or ''))
-    if decision == 'later':
-        return
-    if decision not in ALLOWED_FINAL_BY_SUITABILITY.get(suitability, ()):
-        from src.review.closed_review_loop_v1 import ReviewDispositionConflict
-        raise ReviewDispositionConflict(suitability, decision)
 
 
 def without_closed_follow_up(submission):
