@@ -18,11 +18,12 @@ from src.vorming.human_annotation_contract_v1 import (
 from src.vorming.human_annotation_preview_v1 import (
     _field_span, _validate, validate_historical_display, validate_stored_selection,
 )
-from src.vorming.human_annotation_records_v1 import owns_source, read_set as _read_set
+from src.vorming.annotation_write_guard_v1 import lock_current_source as _locked, require_input_storage
+from src.vorming.human_annotation_records_v1 import owns_source, read_heads as _annotation_heads, read_set as _read_set
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.vorming.source_extraction_record_v1 import SourceIdentity, extraction_record, stored_extraction
 from src.vorming.source_preparation_context_v1 import extractor_contract
-from src.vorming.source_selection_v1 import authorize
+from src.vorming.source_selection_authorization_v1 import authorize
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import _json_text
 from src.workflows.workflow_transaction_v1 import workflow_transaction
@@ -37,44 +38,6 @@ class AnnotationCoreConflict(ConsoleError):
 def _identity(envelope):
     from dataclasses import asdict
     return asdict(SourceIdentity.from_envelope(envelope))
-
-
-def require_input_storage(con):
-    """New input is safe only with its actual enabled native rollback fences."""
-    row=con.execute("SELECT count(*) AS n FROM pg_catalog.pg_trigger t "
-        "JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid "
-        "JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace "
-        "WHERE n.nspname='workflow' AND t.tgenabled IN ('O','A') "
-        "AND t.tgdeferrable AND t.tginitdeferred "
-        "AND t.tgfoid=to_regprocedure('workflow.guard_annotation_input_transition()') "
-        "AND ((c.relname='annotation_versions' AND t.tgname='guard_annotation_input_transition') "
-        "OR (c.relname='annotation_heads' AND t.tgname='guard_annotation_head_transition'))").fetchone()
-    if row['n']!=2:
-        fail('annotation_input_storage_not_ready')
-
-
-def _locked(console, con, actor_id, snapshot_id):
-    # Same authorization-before-document lock order as publication/reprocessing.
-    console.workflow_review_store._lock_authorizations(con)
-    source = con.execute('SELECT snapshot_id,source_id,document_id,source_sha256 AS sha256,source_version AS version,'
-        'content_kind,working_revision_id,logical_document_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE', (snapshot_id,)).fetchone()
-    if source is None:
-        fail('unknown_snapshot')
-    envelope = console.workflow_document_store.get_envelope(snapshot_id)
-    authorize(console, actor_id, envelope)
-    console._require_mutable_working_revision(snapshot_id, current=True)
-    if envelope['class'] == 'beslisboom' and not (envelope.get('received_source') or {}).get('formation_route'):
-        from src.vorming.human_annotation_decision_tree_v1 import RETIRED
-        history = console._processing_command_envelope(snapshot_id)
-        if any(a.get('error_code') == RETIRED for a in history.get('processing_attempts', [])):
-            fail(RETIRED)
-    if envelope.get('successor_guard'):
-        from src.review.decision_successor_v1 import assert_parent_current
-        assert_parent_current(console, envelope)
-    if any(value != envelope.get(key) for key,value in source.items()):
-        fail('annotation_representation_stale')
-    require_input_storage(con)
-    return envelope
 
 
 def source_record(console, envelope, *, deadline=None):
@@ -418,15 +381,6 @@ def open_proposals(blocks, payload):
     if pending and pending['role'] == 'core' and not any(a['role'] == 'core' for a in ranges):
         ranges.append(pending)
     return proposals(blocks, ranges, payload.get('declined_context') or [])
-
-
-def _annotation_heads(con, snapshot_id):
-    return con.execute('SELECT s.generation,COALESCE(jsonb_agg(jsonb_build_object('
-            "'annotation_id',v.annotation_id,'revision',v.revision,'author_id',v.author_id,'payload',v.payload,'payload_hash',v.payload_hash) "
-            "ORDER BY h.position) FILTER (WHERE v.annotation_id IS NOT NULL),'[]'::jsonb) AS entries "
-            'FROM workflow.annotation_sets s LEFT JOIN workflow.annotation_heads h USING(snapshot_id) '
-            'LEFT JOIN workflow.annotation_versions v ON (v.snapshot_id,v.annotation_id,v.revision)=(h.snapshot_id,h.annotation_id,h.revision) '
-            'WHERE s.snapshot_id=%s GROUP BY s.generation', (snapshot_id,)).fetchone()
 
 
 def _capture_heads(console, snapshot_id, *, include_coverage=False):

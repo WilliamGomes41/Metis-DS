@@ -1,7 +1,8 @@
 """The annotation round and the input to the existing build seal."""
 from src.vorming import annotation_section_coverage_v1 as coverage
 from src.vorming import confirmed_document_structure_v1 as structure
-from src.vorming import human_annotation_v1 as annotations
+from src.vorming.annotation_write_guard_v1 import lock_current_source
+from src.vorming.human_annotation_contract_v1 import fail
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.workflows.workflow_transaction_v1 import workflow_transaction
 
@@ -21,33 +22,33 @@ def read(con, snapshot_id):
 
 def transition(console, *, actor_id, snapshot_id, phase, expected_generation, expected_round):
     if type(expected_generation) is not int or type(expected_round) is not int:
-        annotations.fail('annotation_document_round_invalid')
+        fail('annotation_document_round_invalid')
     if phase != 'checking':
-        annotations.fail('annotation_document_round_invalid')
+        fail('annotation_document_round_invalid')
     with console._store_write_lock(), workflow_transaction(console.workflow_document_store) as con:
-        annotations._locked(console, con, actor_id, snapshot_id)
+        lock_current_source(console, con, actor_id, snapshot_id)
         active = con.execute('SELECT generation FROM workflow.annotation_sets WHERE snapshot_id=%s FOR UPDATE',
                              (snapshot_id,)).fetchone()
         if active is None:
-            annotations.fail('annotation_source_not_prepared')
+            fail('annotation_source_not_prepared')
         if not storage_available(con):
-            annotations.fail('annotation_document_round_unavailable')
+            fail('annotation_document_round_unavailable')
         current = read(con, snapshot_id)
         if current is None and structure.has_seal(con, snapshot_id):
-            annotations.fail('annotation_document_round_unavailable')
+            fail('annotation_document_round_unavailable')
         if structure.read(con, snapshot_id) is None:
-            annotations.fail('annotation_structure_confirmation_required')
+            fail('annotation_structure_confirmation_required')
         revision = current['revision'] if current else 0
         if active['generation'] != expected_generation:
-            annotations.fail('annotation_document_round_stale')
+            fail('annotation_document_round_stale')
         if current and current['phase'] == phase and expected_round in (revision, revision - 1):
             return current
         if revision != expected_round:
-            annotations.fail('annotation_document_round_stale')
+            fail('annotation_document_round_stale')
         from src.vorming.human_annotation_build_v1 import latest_build
         build = latest_build(con, snapshot_id)
         if build and build['state'] == 'running':
-            annotations.fail('processing_attempt_in_progress')
+            fail('processing_attempt_in_progress')
         return con.execute('INSERT INTO workflow.annotation_round_events(snapshot_id,revision,phase,generation,actor_id) '
                            'VALUES(%s,%s,%s,%s,%s) RETURNING revision,phase,generation,actor_id',
                            (snapshot_id, revision + 1, phase, expected_generation, actor_id)).fetchone()

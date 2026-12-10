@@ -1,6 +1,8 @@
 """Project human selections on frozen source into a decision-tree proposal."""
 from copy import deepcopy
 
+from src.vorming.decision_tree_contract_v1 import MODEL_ROUTE_RETIRED as RETIRED
+
 from src.vorming.decision_tree_proposal_v1 import (
     CONTRACT as PROPOSAL_CONTRACT,
     MAX_UNITS,
@@ -38,9 +40,6 @@ def proposal_from_entries(entries, *, fragments, inventory):
 
 
 ROUTE = "decision-tree-annotation-v1"
-
-
-RETIRED = "decision_tree_model_route_retired"
 
 
 def require_annotation_command(envelope):

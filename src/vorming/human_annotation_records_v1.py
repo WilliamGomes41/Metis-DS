@@ -1,4 +1,4 @@
-"""Read the source pinned to an annotation set."""
+"""Read the pinned source and current revisions of an annotation set."""
 from src.vorming.human_annotation_contract_v1 import fail
 from src.vorming.source_extraction_record_v1 import stored_extraction
 
@@ -20,3 +20,12 @@ def read_set(console, snapshot_id):
     if row['extraction']['record_hash'] != row['extraction_hash'] or fragments is None:
         fail('annotation_representation_stale')
     return row, fragments
+
+
+def read_heads(con, snapshot_id):
+    return con.execute('SELECT s.generation,COALESCE(jsonb_agg(jsonb_build_object('
+            "'annotation_id',v.annotation_id,'revision',v.revision,'author_id',v.author_id,'payload',v.payload,'payload_hash',v.payload_hash) "
+            "ORDER BY h.position) FILTER (WHERE v.annotation_id IS NOT NULL),'[]'::jsonb) AS entries "
+            'FROM workflow.annotation_sets s LEFT JOIN workflow.annotation_heads h USING(snapshot_id) '
+            'LEFT JOIN workflow.annotation_versions v ON (v.snapshot_id,v.annotation_id,v.revision)=(h.snapshot_id,h.annotation_id,h.revision) '
+            'WHERE s.snapshot_id=%s GROUP BY s.generation', (snapshot_id,)).fetchone()

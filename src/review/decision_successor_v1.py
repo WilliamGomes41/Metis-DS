@@ -3,9 +3,10 @@ from contextlib import nullcontext
 from copy import deepcopy
 from typing import Any
 
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+
 
 def _authorized(console, actor_id, envelope):
-    from src.operations_console_v1 import ConsoleError
     actor = console._require_role(actor_id, "researcher")
     console._require_role(actor_id, "reviewer")
     policy = envelope.get("review_policy")
@@ -16,7 +17,6 @@ def _authorized(console, actor_id, envelope):
 
 def assert_parent_current(console, envelope):
     """Activation already owns child transaction; also fence the parent writer."""
-    from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
     from src.workflows.workflow_transaction_v1 import workflow_transaction
     guard = envelope["successor_guard"]
     documents = getattr(console, "workflow_document_store", None)
@@ -36,7 +36,6 @@ def assert_parent_current(console, envelope):
 def execute(console: Any, *, actor_id: str, snapshot_id: str, command_id: str,
             expected_revision: str, reason: str, policy: dict | None = None,
             class_: str | None = None, receive_only: bool = False) -> dict:
-    from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
     from src.workflows.workflow_transaction_v1 import bind_workflow_stores
     if not reason.strip() or not command_id.strip() or not expected_revision:
         raise ConsoleError("decision_review_command_required")
