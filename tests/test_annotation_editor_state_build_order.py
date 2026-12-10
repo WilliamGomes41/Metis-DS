@@ -1,4 +1,9 @@
 """Codex P2 on #1095: the editor never pairs stale annotations with a finished build."""
+
+# release-control-evidence: scope/belofte — the annotation editor reads durable build status
+# release-control-evidence: slop — exercise build start, completion and repeated change during reads
+# release-control-evidence: releasebewijs — verify the annotation API response and stale-state rejection
+
 from contextlib import contextmanager
 
 import pytest
