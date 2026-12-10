@@ -81,7 +81,8 @@ def test_replay_refuses_missing_changed_version_or_corrupted_input():
     assert replay_diagnostic(attempt)["reason_code"] == "diagnostic_validator_version_unavailable"
 
 
-def test_replay_accepts_exact_pre_centralization_diagnostic(monkeypatch):
+@pytest.mark.parametrize("recorded_version", ["previous", "centralized"])
+def test_replay_accepts_exact_diagnostic_from_before_card_source_split(monkeypatch, recorded_version):
     from src.integrity_kernel import stable_hash
     from src.vorming import attempt_diagnostics_v1 as diagnostics, diagnostic_hash_transition_v1 as transition
 
@@ -93,9 +94,13 @@ def test_replay_accepts_exact_pre_centralization_diagnostic(monkeypatch):
     recorded["validator_identity"]["python_version"] = platform.python_version()
     current_validator = diagnostics.validator_identity()
     current_sources = {key: value for key, value in current_validator.items() if key != "python_version"}
-    # Exercise the pair in future validator versions without expanding the
-    # allowance declared for the deployed transition.
-    monkeypatch.setattr(transition, "CENTRALIZED_SOURCES", stable_hash(current_sources))
+    # Exercise the exact-pair gate independently of future validator revisions.
+    monkeypatch.setattr(transition, "CARD_SOURCE_RULES", stable_hash(current_sources))
+    if recorded_version == "centralized":
+        centralized_validator = {**current_validator, "source_containers_v1.py": "1" * 64}
+        recorded["validator_identity"] = centralized_validator
+        centralized_sources = {key: value for key, value in centralized_validator.items() if key != "python_version"}
+        monkeypatch.setattr(transition, "CENTRALIZED_SOURCES", stable_hash(centralized_sources))
     assert replay_diagnostic(attempt)["reason_code"] == "recommendation_strength_literal_mismatch"
 
     wrong_python = deepcopy(attempt)

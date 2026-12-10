@@ -118,7 +118,13 @@ def test_explicit_preparation_then_native_writer_seals_current_card_inputs(tmp_p
         captured = capture_review_cards(console.workflow_document_store, con, [sid])[sid]
         state = con.execute('SELECT * FROM workflow.review_fact_state WHERE snapshot_id=%s',(sid,)).fetchone()
     assert 'unavailable' not in captured, state
-    assert {o['object_id'] for o in captured['objects']} == {o['object_id'] for o in console.snapshot_objects(sid)}
+    rebuilt = {o['object_id']: o for o in facts_for(console.snapshot_objects(sid), console.review_source_fragments(sid))}
+    assert {o['object_id'] for o in captured['objects']} == rebuilt.keys()
+    for stored in captured['objects']:
+        expected = rebuilt[stored['object_id']]
+        assert stored.exact_hash == expected.exact_hash
+        assert stored.proof == expected.proof
+        assert stored.proof['producer']['containers'] == 'source-containers-v2'
 
 
 @pytest.mark.parametrize('damage',[None, 'bad_link_text', 'bad_role', 'bound_context_none', 'bound_context_bad_entries'])
