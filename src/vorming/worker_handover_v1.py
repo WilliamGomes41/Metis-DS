@@ -100,7 +100,7 @@ def validate(console, con, document, row, active):
         raise ConsoleError('processing_command_conflict')
     if active.get('kind') == 'human_annotation_build':
         from src.vorming.human_annotation_contract_v1 import MODE
-        from src.vorming.human_annotation_build_v1 import require_storage
+        from src.vorming.annotation_storage_guards_v1 import require_storage
         require_storage(con)
         if active.get('producer_contract') != MODE or not con.execute(
                 'SELECT workflow.annotation_seal_current(%s,%s) AS valid',

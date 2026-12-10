@@ -1,4 +1,9 @@
 """Codex P2 on #1095: the editor never pairs stale annotations with a finished build."""
+
+# release-control-evidence: scope/belofte — the annotation editor reads durable build status
+# release-control-evidence: slop — exercise build start, completion and repeated change during reads
+# release-control-evidence: releasebewijs — verify the annotation API response and stale-state rejection
+
 from contextlib import contextmanager
 
 import pytest
@@ -6,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from src.operations_console_v1 import ConsoleError
-from src.vorming import human_annotation_build_v1 as build
+from src.vorming import human_annotation_records_v1 as records
 from src.vorming import human_annotation_ui_v1 as ui
 
 
@@ -46,7 +51,7 @@ def test_build_finishing_between_reads_never_shows_stale_annotations_as_built(mo
         return read_then_finish({'attempt_id': 'b1', 'state': state})
 
     monkeypatch.setattr(ui.domain, 'overview', overview)
-    monkeypatch.setattr(build, 'latest_build', latest_build)
+    monkeypatch.setattr(records, 'latest_build', latest_build)
     app = FastAPI()
     ui.install(app, _Console(), lambda request: {'account_id': 'researcher'},
                lambda *a, **k: '', lambda *a, **k: '', str, dispatcher=None)
@@ -66,7 +71,7 @@ def _client(monkeypatch, builds, bindings=None):
         return {'object_bindings': dict(bindings or {}), 'read': reads['overviews']}
 
     monkeypatch.setattr(ui.domain, 'overview', overview)
-    monkeypatch.setattr(build, 'latest_build', lambda connection, snapshot_id: next(reads['builds']))
+    monkeypatch.setattr(records, 'latest_build', lambda connection, snapshot_id: next(reads['builds']))
     app = FastAPI()
     ui.install(app, _Console(), lambda request: {'account_id': 'researcher'},
                lambda *a, **k: '', lambda *a, **k: '', str, dispatcher=None)

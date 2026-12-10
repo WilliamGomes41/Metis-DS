@@ -1,16 +1,14 @@
 """The annotation round and the input to the existing build seal."""
 from src.vorming import annotation_section_coverage_v1 as coverage
 from src.vorming import confirmed_document_structure_v1 as structure
+from src.vorming.annotation_storage_guards_v1 import round_storage_available as storage_available
 from src.vorming.annotation_write_guard_v1 import lock_current_source
 from src.vorming.human_annotation_contract_v1 import fail
+from src.vorming.human_annotation_records_v1 import latest_build
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.workflows.workflow_transaction_v1 import workflow_transaction
 
 KEY = 'document_check'
-
-
-def storage_available(con):
-    return con.execute("SELECT to_regclass('workflow.annotation_round_events') AS name").fetchone()['name'] is not None
 
 
 def read(con, snapshot_id):
@@ -45,7 +43,6 @@ def transition(console, *, actor_id, snapshot_id, phase, expected_generation, ex
             return current
         if revision != expected_round:
             fail('annotation_document_round_stale')
-        from src.vorming.human_annotation_build_v1 import latest_build
         build = latest_build(con, snapshot_id)
         if build and build['state'] == 'running':
             fail('processing_attempt_in_progress')

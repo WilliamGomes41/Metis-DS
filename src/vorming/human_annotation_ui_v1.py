@@ -495,7 +495,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         # Build state is read before and after the overview. A build read as running keeps the
         # editor polling; a build that changed in between means the overview may be older or
         # newer than the state shown, so the whole read is repeated.
-        from src.vorming.human_annotation_build_v1 import latest_build
+        from src.vorming.human_annotation_records_v1 import latest_build
 
         def build_state():
             with console.workflow_document_store._connect() as con:
