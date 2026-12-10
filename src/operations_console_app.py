@@ -49,10 +49,8 @@ from src.review.knowledge_relation_review_v1 import (
     relation_choice_value,
 )
 from src.review.review_duty_v1 import authoritative_review_type, review_duty_for, review_duty_lane, reviewer_route_for
-from src.review.review_interaction_v1 import (
-    build_review_interaction_evidence,
-    new_review_interaction_id,
-)
+from src.review import review_interaction_v1
+from src.review.review_interaction_v1 import build_review_interaction_evidence
 from src.review.review_context_v1 import (
     AUTHORITY_CONFIRMED,
     DIRECTION_INCOMING,
@@ -1312,7 +1310,7 @@ def _render_second_review_card(
         <form method="post" action="/review/second-review" class="review-decision-form">
           <input type="hidden" name="snapshot_id" value="{_esc(snapshot_id)}">
           <input type="hidden" name="object_id" value="{_esc(obj.get("object_id") or "")}">
-          <input type="hidden" name="interaction_id" value="{_esc(new_review_interaction_id())}">
+          <input type="hidden" name="interaction_id" value="{_esc(review_interaction_v1.new_review_interaction_id())}">
           {_snapshot_revision_input(snapshot_revision)}
           <section class="review-step">
             <h4>Tweede beoordeling</h4>
@@ -1443,7 +1441,7 @@ def _render_review_index(
           <section class="review-lane-fast">
             <form method="post" action="/review/headings/batch-confirm">
               <input type="hidden" name="snapshot_id" value="{_esc(snapshot_id)}">
-              <input type="hidden" name="interaction_id" value="{_esc(new_review_interaction_id())}">
+              <input type="hidden" name="interaction_id" value="{_esc(review_interaction_v1.new_review_interaction_id())}">
               {_snapshot_revision_input(snapshot_revision)}
               <div class="review-batch-tools">
                 <span>Selecteer alleen paden die je hebt gecontroleerd.</span>
@@ -1577,7 +1575,7 @@ def _render_review_card(
                     <input type="hidden" name="snapshot_id" value="{_esc(snapshot_id)}">
                     <input type="hidden" name="object_id" value="{_esc(obj["object_id"])}">
                     <input type="hidden" name="return_task" value="{_esc(task if task in REVIEW_TASKS else '')}">
-                    <input type="hidden" name="interaction_id" value="{_esc(new_review_interaction_id())}">
+                    <input type="hidden" name="interaction_id" value="{_esc(review_interaction_v1.new_review_interaction_id())}">
                     {_snapshot_revision_input(snapshot_revision)}
                     <input type="hidden" name="proposed_object_type" value="{_esc(confirmable)}">
                     <input type="hidden" name="found_under" value="{_esc(path_text)}">

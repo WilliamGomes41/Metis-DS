@@ -100,7 +100,7 @@ def test_http_review_render_reuses_source_and_matches_uncached_read(review_clien
     import src.vorming.semantic_passage_v1 as semantic
     import src.vorming.source_reconstruction_v1 as reconstruction
     import src.operations_console_app as ui
-    import src.review.review_workboard_v1 as workboard
+    from src.review import review_interaction_v1
 
     console, client, sid = review_client
     before = deepcopy(console.snapshot_objects(sid))
@@ -110,13 +110,13 @@ def test_http_review_render_reuses_source_and_matches_uncached_read(review_clien
             obj["object_id"] for obj in before
             if (obj.get("metadata") or {}).get("semantic_passage", {}).get("spans"))}
     # Only generated form identifiers differ between identical read requests.
-    monkeypatch.setattr(ui, "new_review_interaction_id", lambda: "fixture-interaction")
+    monkeypatch.setattr(review_interaction_v1, "new_review_interaction_id", lambda: "fixture-interaction")
     monkeypatch.setattr(ui.uuid, "uuid4", lambda: UUID(int=1))
     if task == 'structure':
         assert client.get('/review', params=params, follow_redirects=False).status_code == 404
         assert console.snapshot_objects(sid) == before
         return
-    owner, name = workboard, '_render_review_room'
+    owner, name = ui, '_render_review_room'
     renderer = getattr(owner, name)
     with monkeypatch.context() as baseline:
         baseline.setattr(owner, name, getattr(renderer, "__wrapped__", renderer))
