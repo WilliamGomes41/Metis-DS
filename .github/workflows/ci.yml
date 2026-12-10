@@ -262,6 +262,112 @@ jobs:
           path: output/shard/
           if-no-files-found: error
 
+  suite-reference:
+    needs: [preflight]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: metis_test
+        ports:
+          - 5432:5432
+        volumes:
+          - /tmp/metis-test-postgres-socket:/var/run/postgresql
+        options: >-
+          --health-cmd "pg_isready -U postgres -d metis_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      # Both timed suites use the same local server and transport. The image's
+      # existing local socket avoids repeating TCP/SCRAM setup for each query
+      # connection; host authentication and durability settings stay unchanged.
+      METIS_TEST_POSTGRES_DSN: host=/tmp/metis-test-postgres-socket dbname=metis_test user=postgres
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch main for release-control path mapping
+        run: git fetch --no-tags origin main:refs/remotes/origin/main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.lock
+            requirements.lock
+            requirements-console.txt
+            requirements-retrieval.txt
+            pyproject.toml
+      - run: python -m pip install --upgrade pip
+      - run: pip install -r requirements-dev.lock
+      - run: pip install --no-deps --no-build-isolation -e .
+      - name: Require PostgreSQL command-line test tooling before the suite
+        run: psql --version
+      - name: Measure unchanged database fixture alternatives
+        if: matrix.shard == 0
+        run: |
+          mkdir -p output/shard
+          python scripts/benchmark_test_database.py > output/shard/d6a-database-benchmark.json
+      - name: Execute complete suite partition with live test names and timings
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+        run: |
+          mkdir -p output/shard
+          python scripts/measure_test_suite.py --output output/shard/result.json \
+            --shard-index "$SHARD_INDEX" --shard-count 4
+      - name: Preserve executed shard evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: suite-reference-shard-3.13-${{ matrix.shard }}
+          path: output/shard/
+          if-no-files-found: error
+
+  compare-suite-widths:
+    needs: [test, suite-reference]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: suite-reference-shard-3.13-*
+          path: ${{ runner.temp }}/reference-shards
+      - uses: actions/download-artifact@v4
+        with:
+          name: suite-timing-3.13
+          path: ${{ runner.temp }}/candidate-suite
+      - name: Compare exact execution and timing for four and eight shards
+        run: |
+          python scripts/ci_test_shards.py merge --directory "$RUNNER_TEMP/reference-shards"             --count 4 --python-version 3.13 --commit "$(git rev-parse HEAD)"             --output "$RUNNER_TEMP/reference.json"
+          python - <<'PY_COMPARE'
+          import json, os
+          from pathlib import Path
+          tmp = Path(os.environ["RUNNER_TEMP"])
+          before = json.loads((tmp / "reference.json").read_text())
+          after = json.loads(next((tmp / "candidate-suite").rglob("d6a-after.json")).read_text())
+          for field in ("commit", "collection_digest", "collected", "tests", "skipped", "postgres_skips"):
+              assert before[field] == after[field], field
+          for width, sample in ((4, before), (8, after)):
+              print(f"width={width} commit={sample['commit']} collected={sample['collected']} "
+                    f"skipped={sample['skipped']} postgres_skips={sample['postgres_skips']} "
+                    f"slowest_seconds={sample['wall_seconds']} summed_seconds={sample['seconds']}")
+          PY_COMPARE
+
   browser:
     needs: [preflight]
     # Keep the OS compatible with the pinned Playwright in install-test-browser.
