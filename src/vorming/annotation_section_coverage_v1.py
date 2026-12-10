@@ -4,7 +4,10 @@ import re
 
 from src.integrity_kernel import stable_hash
 from src.vorming import confirmed_document_structure_v1 as structure
-from src.vorming import human_annotation_v1 as annotations
+from src.vorming.annotation_write_guard_v1 import lock_current_source
+from src.vorming.human_annotation_contract_v1 import fail
+from src.vorming.human_annotation_records_v1 import read_heads, read_set
+from src.vorming.source_selection_authorization_v1 import authorize
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.workflows.processing_archives_v1 import encoded
 from src.workflows.workflow_transaction_v1 import workflow_transaction
@@ -81,24 +84,24 @@ def valid_receipts(definition, blocks, receipts):
 
 
 def write(console, *, actor_id, snapshot_id, basis, scope=None, section=None, fingerprint=None):
-    annotations.authorize(console, actor_id, console._envelope(snapshot_id))
+    authorize(console, actor_id, console._envelope(snapshot_id))
     if scope is not None:
         if scope not in ('selection', 'full') or section is not None or fingerprint is not None:
-            annotations.fail('annotation_coverage_invalid')
+            fail('annotation_coverage_invalid')
     elif not section or not fingerprint:
-        annotations.fail('annotation_coverage_invalid')
-    pinned, fragments = annotations._read_set(console, snapshot_id)
+        fail('annotation_coverage_invalid')
+    pinned, fragments = read_set(console, snapshot_id)
     blocks = semantic_source_blocks(fragments)
     store = console.workflow_document_store
     with console._store_write_lock(), workflow_transaction(store) as con:
-        envelope = annotations._locked(console, con, actor_id, snapshot_id)
+        envelope = lock_current_source(console, con, actor_id, snapshot_id)
         active = con.execute('SELECT working_revision_id, extraction_hash, generation FROM workflow.annotation_sets '
                              'WHERE snapshot_id=%s FOR UPDATE', (snapshot_id,)).fetchone()
         definition = structure.read(con, snapshot_id)
         if (not active or active['extraction_hash'] != pinned['extraction_hash']
                 or active['working_revision_id'] != envelope['working_revision_id']
                 or definition is None or stable_hash(definition) != basis):
-            annotations.fail('annotation_coverage_stale')
+            fail('annotation_coverage_stale')
         recorded = read(con, snapshot_id) or {'scope': 'selection', 'confirmations': {}}
         if scope is not None:
             if scope == recorded['scope']:
@@ -106,11 +109,11 @@ def write(console, *, actor_id, snapshot_id, basis, scope=None, section=None, fi
             recorded['scope'] = scope
         else:
             if recorded['scope'] != 'full':
-                annotations.fail('annotation_coverage_scope_closed')
-            view = project(definition, blocks, annotations._annotation_heads(con, snapshot_id)['entries'], recorded)
+                fail('annotation_coverage_scope_closed')
+            view = project(definition, blocks, read_heads(con, snapshot_id)['entries'], recorded)
             target = next((row for row in view['sections'] if row['block_id'] == section), None)
             if target is None or target['fingerprint'] != fingerprint:
-                annotations.fail('annotation_coverage_stale')
+                fail('annotation_coverage_stale')
             if target['status'] == 'checked':
                 return
             recorded['confirmations'][section] = {
@@ -122,7 +125,7 @@ def write(console, *, actor_id, snapshot_id, basis, scope=None, section=None, fi
             (snapshot_id,)).fetchone()
         if attempt and (attempt['state'] == 'running' or (
                 attempt['state'] == 'succeeded' and attempt['generation'] == active['generation'])):
-            annotations.fail('annotation_coverage_build_locked')
+            fail('annotation_coverage_build_locked')
         con.execute('INSERT INTO workflow.annotation_section_coverage (snapshot_id, scope, confirmations, updated_by) '
                     'VALUES (%s,%s,%s::jsonb,%s) ON CONFLICT (snapshot_id) DO UPDATE SET '
                     'scope=EXCLUDED.scope, confirmations=EXCLUDED.confirmations, updated_by=EXCLUDED.updated_by, '

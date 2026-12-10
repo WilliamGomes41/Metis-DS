@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from src.operations_console_v1 import ConsoleError, PRE_REVIEW_BLOCKED, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.vorming.processing_retry_v1 import reserve, now, status
 from src.vorming.processing_document_budget_v1 import projection as document_budget_projection
+from src.vorming.source_selection_authorization_v1 import authorize, authorize_account
 
 
 UNCHECKED = "volledigheid nog niet gecontroleerd"
@@ -17,22 +18,6 @@ UNCHECKED = "volledigheid nog niet gecontroleerd"
 def progress_attempt_key(attempt):
     # Older compact summaries record the start time but omit the attempt id.
     return attempt.get("attempt_id") or attempt.get("started_at") or ""
-
-
-def authorize(console, actor_id, envelope):
-    return authorize_account(console._account(actor_id, current=True), envelope)
-
-
-def authorize_account(account, envelope):
-    """The existing selection rule over explicitly supplied current identity/data."""
-    actor_id = account["account_id"]
-    if account.get("retirement"):
-        raise ConsoleError("not_authenticated")
-    if not {"researcher", "reviewer"}.intersection(account["roles"]):
-        raise ConsoleError("researcher_role_required")
-    if "researcher" not in account["roles"] and actor_id not in envelope.get("named_reviewers", []):
-        raise ConsoleError("reviewer_not_named_on_snapshot")
-    return account
 
 
 def resume_contract_current(envelope):

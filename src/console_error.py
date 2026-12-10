@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 
+SNAPSHOT_OBJECT_WRITE_CONFLICT = "snapshot_object_write_conflict"
+
+
 class ConsoleError(ValueError):
     def __init__(
         self,

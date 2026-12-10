@@ -30,8 +30,14 @@ def test_scope_and_exact_sections_survive_edits_and_recovery(tmp_path, monkeypat
     console, actor, sid, request = saved_source(production_console, tmp_path, for_build=False,
         heading='<p>Voorwerk.</p><h1>Diagnostiek</h1><p>Eerste sectietekst.</p><h1>Diagnostiek</h1>')
     state = annotations.overview(console, actor_id=actor, snapshot_id=sid)
+    entries = structure.proposed(state['blocks'])
+    with pytest.raises(ConsoleError, match='annotation_structure_stale'):
+        structure.confirm(console, actor_id=actor, snapshot_id=sid,
+                          extraction_hash='stale-source', entries=entries)
+    with console.workflow_document_store._connect() as con:
+        assert structure.read(con, sid) is None
     structure.confirm(console, actor_id=actor, snapshot_id=sid,
-                      extraction_hash=state['extraction_hash'], entries=structure.proposed(state['blocks']))
+                      extraction_hash=state['extraction_hash'], entries=entries)
     open_document_check(console, actor, sid)
     build_hash = build.overview(console, actor_id=actor, snapshot_id=sid)['overview_hash']
 

@@ -7,7 +7,7 @@ local ``sources/private/`` remains the G0 stand-in for local development.
 """
 from __future__ import annotations
 
-from src.console_error import ConsoleError
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.request_diagnostics_v1 import diagnostic_clock, diagnostic_phase, diagnostic_since
 
 import fcntl
@@ -128,7 +128,6 @@ SCHEMA_V12 = REPO_ROOT / "schemas" / "knowledge_object.schema.v1.2.json"
 SCHEMA_V13 = REPO_ROOT / "schemas" / "knowledge_object.schema.v1.3.json"
 SCHEMA_V14 = REPO_ROOT / "schemas" / "knowledge_object.schema.v1.4.json"
 CONSOLE_VERSION = "operations-console-v1.0.0"
-SNAPSHOT_OBJECT_WRITE_CONFLICT = "snapshot_object_write_conflict"
 # Open-original failures that mean the record cannot be shown from its source.
 OPEN_ORIGINAL_REQUIRED_CODES = frozenset({
     "source_locator_missing", "freeze_bytes_missing", "locator_kind_mismatch", "unsupported_locator"})

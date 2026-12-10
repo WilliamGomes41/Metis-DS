@@ -1,6 +1,9 @@
 """The human-confirmed section structure belongs to one prepared annotation source."""
 from src.integrity_kernel import stamp_canonical_hashes
-from src.vorming import human_annotation_v1 as annotations
+from src.vorming.annotation_write_guard_v1 import lock_current_source
+from src.vorming.human_annotation_contract_v1 import fail
+from src.vorming.human_annotation_records_v1 import read_set
+from src.vorming.source_selection_authorization_v1 import authorize
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.workflows.processing_archives_v1 import encoded
 from src.workflows.workflow_transaction_v1 import workflow_transaction
@@ -31,19 +34,19 @@ def proposed(blocks):
 
 def validated(entries, blocks):
     if not isinstance(entries, list):
-        annotations.fail('annotation_structure_invalid')
+        fail('annotation_structure_invalid')
     expected = [row['block_id'] for row in proposed(blocks)]
     if len(entries) != len(expected):
-        annotations.fail('annotation_structure_stale')
+        fail('annotation_structure_stale')
     result = []
     for anchor, row in zip(expected, entries):
         if not isinstance(row, dict) or set(row) != {'block_id', 'title', 'level'} or row['block_id'] != anchor:
-            annotations.fail('annotation_structure_stale')
+            fail('annotation_structure_stale')
         title, level = row['title'], row['level']
         if (not isinstance(title, str) or not title.strip() or len(title) > 2000
                 or any(ord(char) < 32 for char in title)
                 or type(level) is not int or not 1 <= level <= 4):
-            annotations.fail('annotation_structure_invalid')
+            fail('annotation_structure_invalid')
         result.append({'block_id': anchor, 'title': title.strip(), 'level': level})
     return result
 
@@ -67,26 +70,26 @@ def has_seal(con, snapshot_id):
 
 
 def confirm(console, *, actor_id, snapshot_id, extraction_hash, entries):
-    annotations.authorize(console, actor_id, console._envelope(snapshot_id))
-    row, fragments = annotations._read_set(console, snapshot_id)
+    authorize(console, actor_id, console._envelope(snapshot_id))
+    row, fragments = read_set(console, snapshot_id)
     if row['extraction_hash'] != extraction_hash:
-        annotations.fail('annotation_structure_stale')
+        fail('annotation_structure_stale')
     entries = validated(entries, semantic_source_blocks(fragments))
     store = console.workflow_document_store
     with console._store_write_lock(), workflow_transaction(store) as con:
-        envelope = annotations._locked(console, con, actor_id, snapshot_id)
+        envelope = lock_current_source(console, con, actor_id, snapshot_id)
         active = con.execute('SELECT working_revision_id, extraction_hash FROM workflow.annotation_sets '
                              'WHERE snapshot_id=%s FOR UPDATE', (snapshot_id,)).fetchone()
         if (not active or active['extraction_hash'] != extraction_hash
                 or active['working_revision_id'] != envelope['working_revision_id']):
-            annotations.fail('annotation_structure_stale')
+            fail('annotation_structure_stale')
         existing = read(con, snapshot_id)
         if existing is not None:
             if existing['entries'] == entries:
                 return existing
-            annotations.fail('annotation_structure_conflict')
+            fail('annotation_structure_conflict')
         if has_seal(con, snapshot_id):
-            annotations.fail('annotation_structure_already_built')
+            fail('annotation_structure_already_built')
         definition = {'version': 1, 'entries': entries, 'extraction_hash': extraction_hash,
                       'working_revision_id': active['working_revision_id']}
         con.execute('INSERT INTO workflow.annotation_structure_confirmations '
