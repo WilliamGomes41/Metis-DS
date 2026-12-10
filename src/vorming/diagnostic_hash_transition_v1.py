@@ -1,6 +1,6 @@
 """Exact validator source sets for the byte-preserving stable_hash transition."""
 
-# Previous is main ef90d562. The replay gate also requires the same Python
+# Previous is main 8fa6c885. The replay gate also requires the same Python
 # version and independently checks the recorded payload hashes on replay.
-PREVIOUS_SOURCES = "841a2d816b3dfe5e0ca0cb29645423b8315e5b4f7b37fe496afb3bff2ff0e406"
-CENTRALIZED_SOURCES = "33dce2e8702dfba5476a6ceae24636b5a62561578b866b6529b8500244dbd2e0"
+PREVIOUS_SOURCES = "a7639d2870056332d1f9c83e040849db8ea32dccb655a0797a3ae53adb0125a1"
+CENTRALIZED_SOURCES = "04bf76f28a801e8ce0faf4b36338c2e6d490d5e7b60fc2e517c912d226373b41"
