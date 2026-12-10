@@ -278,6 +278,26 @@ def test_hash_audit_checks_drifted_envelope_copy_beside_intact_retained_copy(rec
     assert report["ok"] is False
 
 
+def test_hash_audit_reports_malformed_embedded_extraction(recovery_postgres, tmp_path):
+    import psycopg
+    from psycopg.types.json import Jsonb
+    from src.vorming.source_extraction_record_v1 import KEY
+
+    _seed_workflow(recovery_postgres)
+    adapter = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(recovery_postgres))
+    with psycopg.connect(recovery_postgres.dsn) as con:
+        con.execute("UPDATE workflow.documents SET envelope_payload = envelope_payload || %s WHERE snapshot_id='snap-1'",
+                    (Jsonb({KEY: "corrupt"}),))
+
+    archive = tmp_path / "malformed.zip"
+    backup_workflow_chain(archive, database=adapter, source_store=FakeBlobStore({SOURCE_LOCATOR: SOURCE_BYTES}))
+    report = audit_workflow_hashes(archive)
+
+    assert report["audit_completed"] is True
+    assert "workflow_hash_retained_extraction_mismatch:snap-1:" in report["errors"]
+    assert report["ok"] is False
+
+
 def test_legacy_v5_workflow_backup_is_deterministically_upgraded(
     recovery_postgres: PostgresCanonicalConfig,
 ) -> None:

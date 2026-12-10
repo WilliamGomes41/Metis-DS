@@ -933,7 +933,10 @@ def audit_workflow_hashes(archive: Path) -> dict[str, Any]:
                 for row in (formation.get("tables") or {}).get("prepared_extraction_versions", [])]
     for sid, document in documents.items():
         record = document["envelope_payload"].get(KEY)
-        if isinstance(record, dict) and "fragments" in record:
+        if KEY in document["envelope_payload"] and not isinstance(record, dict):
+            # Absence and header-only records are legitimate; a malformed value is corruption.
+            errors.append(f"workflow_hash_retained_extraction_mismatch:{sid}:")
+        elif isinstance(record, dict) and "fragments" in record:
             entry = ((sid, str(record.get("record_hash") or "")), record)
             # Only an identical copy is a duplicate; a drifted envelope copy is audited on its own.
             if entry not in retained:
