@@ -1,5 +1,4 @@
 """Receive successor work under short parent registration/activation guards."""
-from contextlib import nullcontext
 from copy import deepcopy
 from typing import Any
 
@@ -19,11 +18,9 @@ def assert_parent_current(console, envelope):
     """Activation already owns child transaction; also fence the parent writer."""
     from src.workflows.workflow_transaction_v1 import workflow_transaction
     guard = envelope["successor_guard"]
-    documents = getattr(console, "workflow_document_store", None)
-    with workflow_transaction(documents) if documents is not None else nullcontext() as connection:
-        if connection is not None:
-            connection.execute("SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
-                               (guard["snapshot_id"],))
+    with workflow_transaction(console.workflow_document_store) as connection:
+        connection.execute("SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
+                           (guard["snapshot_id"],))
         parent = console._envelope(guard["snapshot_id"])
         _authorized(console, guard["actor_id"], parent)
         if (console.objects_revision(parent["snapshot_id"]) != guard["revision"]
@@ -39,13 +36,11 @@ def execute(console: Any, *, actor_id: str, snapshot_id: str, command_id: str,
     from src.workflows.workflow_transaction_v1 import bind_workflow_stores
     if not reason.strip() or not command_id.strip() or not expected_revision:
         raise ConsoleError("decision_review_command_required")
-    documents = getattr(console, "workflow_document_store", None)
-    if documents is not None:
-        reviews = getattr(console, "workflow_review_store", None)
-        if reviews is None:
-            raise ConsoleError("decision_review_independent_transaction_required")
-        bind_workflow_stores(documents, reviews, getattr(console, "workflow_identity_store", None),
-                             getattr(console, "workflow_remaining_store", None))
+    reviews = getattr(console, "workflow_review_store", None)
+    if reviews is None:
+        raise ConsoleError("decision_review_independent_transaction_required")
+    bind_workflow_stores(console.workflow_document_store, reviews, getattr(console, "workflow_identity_store", None),
+                         getattr(console, "workflow_remaining_store", None))
     # Read/verify bytes outside the parent row lock. Registration rechecks the
     # exact parent revision and policy; neither published history nor review is
     # mutated by this command.

@@ -14,6 +14,7 @@ from test_t4_single_knowledge_path_invariants import _allowed_source
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from threading import Lock
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,7 +22,7 @@ from fastapi.testclient import TestClient
 from src.integrity_kernel import stable_hash
 from src.settings.quality_evidence_v1 import record_processing, review_evidence, route_of
 from src.settings.quality_metrics_v1 import build_report
-from src.settings.quality_metrics_store_v1 import QualityReportStore, QualityStoreError
+from src.settings.quality_metrics_store_v1 import QualityReportStore, QualityStoreError, quality_store
 from src.settings.quality_metrics_app_v1 import capture
 from test_d5_4_review_interaction_evidence import _system, PASSWORD
 
@@ -94,6 +95,15 @@ def test_failed_retry_interrupted_restart_and_concurrent_single_calculation(tmp_
     restarted = store.calculate(owner='a', inputs=inputs, build=build)
     assert [a['status'] for a in restarted['attempts']] == ['failed', 'interrupted', 'available']
     assert not store.history(owner='other', allowed_scope=set())
+
+
+def test_console_quality_store_requires_workflow_document_store(tmp_path):
+    state = SimpleNamespace(runtime=tmp_path)
+
+    with pytest.raises(AttributeError, match="workflow_document_store"):
+        quality_store(state)
+
+    assert not (tmp_path / "quality_reports").exists()
 
 
 def test_history_scope_revocation_and_immutable_data_boundary(tmp_path):

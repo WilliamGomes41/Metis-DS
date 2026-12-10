@@ -9,6 +9,8 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+import pytest
+
 from src.publication.publication_readiness_v1 import (
     PublicationReadinessMixin,
     REVIEW_WORK_INCOMPLETE,
@@ -34,6 +36,15 @@ class _ExistingPublicationGate:
         self._result = result
 
     def snapshot_objects(self, _snapshot_id: str, *, envelope=None) -> list[dict[str, Any]]:
+        return []
+
+    def _envelope(self, snapshot_id: str) -> dict[str, Any]:
+        return {"snapshot_id": snapshot_id, "class": "richtlijn"}
+
+    def object_review_bindings(self, _snapshot_id: str, *, objects) -> list:
+        return []
+
+    def review_source_fragments(self, _snapshot_id: str, *, envelope) -> list:
         return []
 
     def technical_publication_readiness(
@@ -94,3 +105,17 @@ def test_existing_technical_blockers_are_preserved() -> None:
 
 def test_current_closed_review_workflow_includes_readiness_slice() -> None:
     assert issubclass(ReviewClosureConsole, PublicationReadinessMixin)
+
+
+@pytest.mark.parametrize("missing_reader", ["_envelope", "object_review_bindings", "review_source_fragments"])
+def test_missing_input_reader_blocks_publication(monkeypatch, missing_reader) -> None:
+    subject = _PublicationReadinessSubject({"blockers": [], "publishable_object_count": 1})
+    assert subject.publication_readiness("snapshot")["publication_ready"] is True
+    monkeypatch.delattr(_ExistingPublicationGate, missing_reader)
+
+    readiness = subject.publication_readiness("snapshot")
+
+    assert readiness["blockers"] == ["readiness_authority_unavailable"]
+    assert readiness["publish_allowed"] is False
+    assert readiness["publication_ready"] is False
+    assert readiness["curation_complete_known"] is False

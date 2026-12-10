@@ -236,6 +236,33 @@ class _CountingConnection:
         return getattr(self.entered, name)
 
 
+def test_missing_review_bindings_reader_blocks_canonical_publication(tmp_path, workflow_postgres, monkeypatch):
+    durable = canonical_store(workflow_postgres)
+    console, accounts, receipt = _ready_console(tmp_path, workflow_postgres, durable, MemorySourceStore())
+    snapshot_id = receipt["snapshot_id"]
+    actor_id = accounts["publisher"]["account_id"]
+    revision = console.objects_revision(snapshot_id)
+
+    def unavailable_reader(_console):
+        raise AttributeError("object_review_bindings")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(console), "object_review_bindings", property(unavailable_reader))
+        refused = console.publish(actor_id=actor_id, snapshot_id=snapshot_id)
+
+    assert refused["status"] == "BLOCKED"
+    assert refused["blockers"] == ["readiness_authority_unavailable"]
+    assert refused["cutover"] is False
+    assert durable.persist_calls == 0
+    assert release_ids(durable) == []
+    assert console.objects_revision(snapshot_id) == revision
+
+    published = console.publish(actor_id=actor_id, snapshot_id=snapshot_id)
+
+    assert published["status"] == "PASS"
+    assert release_ids(durable) == [published["release_id"]]
+
+
 def test_publication_readiness_has_bounded_postgres_query_count(
     tmp_path: Path,
     workflow_postgres: PostgresCanonicalConfig,

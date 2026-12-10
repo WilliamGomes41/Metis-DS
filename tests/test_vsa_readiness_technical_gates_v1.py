@@ -45,6 +45,15 @@ class _ExistingGate:
     def snapshot_objects(self, _snapshot_id: str, *, envelope=None) -> list[dict[str, Any]]:
         return []
 
+    def _envelope(self, snapshot_id: str) -> dict[str, Any]:
+        return {"snapshot_id": snapshot_id, "class": "richtlijn"}
+
+    def object_review_bindings(self, _snapshot_id: str, *, objects) -> list:
+        return []
+
+    def review_source_fragments(self, _snapshot_id: str, *, envelope) -> list:
+        return []
+
     def technical_publication_readiness(
         self, *, snapshot_id: str, **_context: Any
     ) -> dict[str, Any]:

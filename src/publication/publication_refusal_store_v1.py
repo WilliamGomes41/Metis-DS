@@ -157,7 +157,11 @@ def apply_retention(workflow_store, *, clock: datetime | None = None,
 
 
 def postgres_store(console):
-    workflow = getattr(console, 'workflow_document_store', None)
+    """Let audit and export report an unavailable refusal store explicitly."""
+    try:
+        workflow = console.workflow_document_store
+    except AttributeError:
+        return None
     return PostgresRefusalStore(workflow) if workflow is not None and hasattr(workflow, '_connect') else None
 
 

@@ -17,12 +17,10 @@ EVENT = "review_participation_changed"
 
 
 def execute(console, **command):
-    documents = getattr(console, "workflow_document_store", None)
+    documents = console.workflow_document_store
     reviews = getattr(console, "workflow_review_store", None)
-    if documents is None and reviews is None:
-        return _execute(console, **command)
     from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction_active
-    if documents is None or reviews is None or workflow_transaction_active():
+    if reviews is None or workflow_transaction_active():
         raise ConsoleError("participation_independent_transaction_required")
     bind_workflow_stores(documents, reviews, getattr(console, "workflow_identity_store", None),
                          getattr(console, "workflow_remaining_store", None))

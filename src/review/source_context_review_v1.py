@@ -278,7 +278,7 @@ def _source_batch(console: Any, *, actor_id: str, snapshot_id: str, command_id: 
 
     if not command_id.strip() or len(command_id) > 128 or not expected_revision:
         raise ConsoleError("source_context_command_required")
-    documents = getattr(console, "workflow_document_store", None)
+    documents = console.workflow_document_store
     reviews = getattr(console, "workflow_review_store", None)
     if (documents is None) != (reviews is None) or workflow_transaction_active():
         raise ConsoleError("source_context_independent_transaction_required")
@@ -522,13 +522,10 @@ def _context_submission(*, actor_id, snapshot_id, source_object_id, role, target
 
 def confirm_source_context(console: Any, **command: Any) -> dict[str, Any]:
     """Serialize the snapshot before reading, through the real DB commit."""
-    documents = getattr(console, "workflow_document_store", None)
     reviews = getattr(console, "workflow_review_store", None)
-    if documents is None and reviews is None:
-        return _confirm_source_context(console, **command)
     from src.console_error import ConsoleError
     from src.workflows.workflow_transaction_v1 import workflow_transaction, workflow_transaction_active
-    if documents is None or reviews is None or workflow_transaction_active():
+    if reviews is None or workflow_transaction_active():
         raise ConsoleError("source_context_independent_transaction_required")
     from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
     from src.review.review_command_v1 import execute_review_command
