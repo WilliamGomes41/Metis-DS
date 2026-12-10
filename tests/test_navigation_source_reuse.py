@@ -7,6 +7,7 @@
 """
 from copy import deepcopy
 
+from src.vorming import source_block_reads_v1
 import pytest
 
 from tests.semantic_fixture_support import bind_fixture_selections
@@ -58,6 +59,7 @@ def test_navigation_reconstructs_each_source_once_per_call(source_navigation, mo
     monkeypatch.setattr(semantic, "_reconstructed_blocks", counted)
     # Prepared source views build their blocks through the reconstruction owner.
     monkeypatch.setattr(reconstruction, "reconstruct_source_blocks", counted)
+    monkeypatch.setattr(source_block_reads_v1, "_reconstructed_blocks", counted)
     for expected_calls in (1, 2):
         assert probe.waiting_task_counts("reviewer-1")["review"] == 1
         assert len(calls) == expected_calls
@@ -89,14 +91,14 @@ def test_source_changes_nested_scope_and_failure_do_not_reuse_stale_blocks(sourc
     probe, fragments = source_navigation
     obj = next(obj for obj in probe.objects["synthetic-0"] if obj.get("metadata", {}).get("semantic_passage", {}).get("spans"))
     spans = obj["metadata"]["semantic_passage"]["spans"]
-    original = materialisation._selection_blocks
+    original = source_block_reads_v1._selection_blocks
     calls = []
 
     def counted(rows):
         calls.append(1)
         return original(rows)
 
-    monkeypatch.setattr(materialisation, "_selection_blocks", counted)
+    monkeypatch.setattr(source_block_reads_v1, "_selection_blocks", counted)
 
     def resolve():
         return materialisation.resolve_source_selection(spans, fragments=fragments)
@@ -139,9 +141,9 @@ def test_source_scalar_type_changes_do_not_reuse_prior_representation(source_nav
     _, fragments = source_navigation
     fragments[0]["source_page"] = original
     with materialisation.source_reconstruction_scope():
-        initial = materialisation._read_source_blocks(fragments)
+        initial = source_block_reads_v1._read_source_blocks(fragments)
         fragments[0]["source_page"] = replacement
-        changed = materialisation._read_source_blocks(fragments)
+        changed = source_block_reads_v1._read_source_blocks(fragments)
         assert changed is not initial
         source = next(iter(changed.values()))[1]
         assert type(source["source_page"]) is type(replacement)
@@ -154,7 +156,7 @@ def test_parallel_work_items_have_independent_source_scopes(source_navigation, m
     from src.review.knowledge_path_v1 import source_lineage_resolves
     probe, fragments = source_navigation
     obj = next(obj for obj in probe.objects["synthetic-0"] if obj.get("metadata", {}).get("semantic_passage", {}).get("spans"))
-    original = materialisation._selection_blocks
+    original = source_block_reads_v1._selection_blocks
     calls = []
     barrier = Barrier(2)
 
@@ -162,7 +164,7 @@ def test_parallel_work_items_have_independent_source_scopes(source_navigation, m
         calls.append(get_ident())
         return original(rows)
 
-    monkeypatch.setattr(materialisation, "_selection_blocks", counted)
+    monkeypatch.setattr(source_block_reads_v1, "_selection_blocks", counted)
 
     def read():
         with materialisation.source_reconstruction_scope():
@@ -199,7 +201,7 @@ def test_context_and_source_projection_share_views_without_caching_validation(mo
     monkeypatch.setattr(semantic, "_reconstructed_blocks", counted)
     # Prepared source views build their blocks through the reconstruction owner.
     monkeypatch.setattr(reconstruction, "reconstruct_source_blocks", counted)
-    monkeypatch.setattr(materialisation, "_reconstructed_blocks", counted)
+    monkeypatch.setattr(source_block_reads_v1, "_reconstructed_blocks", counted)
     with materialisation.source_reconstruction_scope():
         projection = source_accountability(objects, fragments=fragments)
         assert any(row["kind"] == "linked_context" for row in projection.values())
@@ -232,14 +234,14 @@ def test_full_source_keeps_headings_and_input_changes_invalidate_both_views(sour
     block = semantic_source_blocks(fragments)[0]
     context = [{"role": "scope", "span": {"block_id": block["block_id"], "start": 0,
                 "end": len(block["text"])}, "unresolved_reason": None}]
-    original = materialisation._reconstructed_blocks
+    original = source_block_reads_v1._reconstructed_blocks
     calls = []
 
     def counted(rows):
         calls.append(1)
         return original(rows)
 
-    monkeypatch.setattr(materialisation, "_reconstructed_blocks", counted)
+    monkeypatch.setattr(source_block_reads_v1, "_reconstructed_blocks", counted)
     with materialisation.source_reconstruction_scope():
         for _ in range(2):
             assert source_lineage_resolves(candidate, fragments=fragments)
@@ -283,13 +285,13 @@ def test_source_accountability_reads_source_once_with_unchanged_outcome(tmp_path
     expected = source_accountability(objects, fragments=fragments)
     monkeypatch.setattr(context_review, "verify_literal_source", original_verify)
 
-    original_read = materialisation._read_source_blocks
+    original_read = source_block_reads_v1._read_source_blocks
     full_reads = []
 
     def counted(rows, *, include_headings=False):
         full_reads.append(include_headings)
         return original_read(rows, include_headings=include_headings)
 
-    monkeypatch.setattr(materialisation, "_read_source_blocks", counted)
+    monkeypatch.setattr(source_block_reads_v1, "_read_source_blocks", counted)
     assert source_accountability(objects, fragments=fragments) == expected
     assert full_reads.count(True) == 1

@@ -20,10 +20,10 @@ from src.vorming.human_annotation_preview_v1 import (
 )
 from src.vorming.annotation_storage_guards_v1 import require_input_storage, require_revision_storage
 from src.vorming.annotation_write_guard_v1 import lock_current_source as _locked
-from src.vorming.human_annotation_records_v1 import owns_source, read_heads as _annotation_heads, read_set as _read_set
+from src.vorming.human_annotation_records_v1 import owns_source, read_heads as _annotation_heads, read_set as _read_set, source_identity as _identity
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.vorming.source_extraction_record_v1 import SourceIdentity, extraction_record, stored_extraction
-from src.vorming.source_preparation_context_v1 import extractor_contract
+from src.vorming import source_processing_configuration_v1 as processing_configuration
 from src.vorming.source_selection_authorization_v1 import authorize
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import _json_text
@@ -34,11 +34,6 @@ class AnnotationCoreConflict(ConsoleError):
     def __init__(self, conflicting_annotation_id):
         super().__init__('annotation_core_duplicate')
         self.conflicting_annotation_id = conflicting_annotation_id
-
-
-def _identity(envelope):
-    from dataclasses import asdict
-    return asdict(SourceIdentity.from_envelope(envelope))
 
 
 def source_record(console, envelope, *, deadline=None):
@@ -75,13 +70,15 @@ def source_record(console, envelope, *, deadline=None):
         fragments = console._extract(envelope['content_kind'], source_path,
             document_id=envelope['document_id'], source_id=envelope['source_id'], **options)
     record = full.get('prepared_source_extraction') or extraction_record(
-        envelope, fragments, extractor_contract(envelope['content_kind']))
+        envelope, fragments, processing_configuration.extractor_contract(envelope['content_kind']))
     semantic_source_blocks(fragments)
     return record
 
 
-def pin_source(console, *, actor_id, snapshot_id, expected_revision, envelope, record, attempt=None):
+def pin_source(console, *, actor_id, snapshot_id, expected_revision, envelope, record, attempt=None, finish_attempt=None):
     """One existing native admission; a claimed worker finishes in this same commit."""
+    if (attempt is None) != (finish_attempt is None):
+        raise TypeError("An annotation source attempt requires its finalizer")
     from src.vorming import annotation_source_window_v1 as windows
     store = console.workflow_document_store
     indexed = windows.prepare_index(store, record) if envelope['class'] != 'beslisboom' else None
@@ -108,8 +105,7 @@ def pin_source(console, *, actor_id, snapshot_id, expected_revision, envelope, r
             if any(a.get('state') == 'running' and (attempt is None or a['attempt_id'] != attempt['attempt_id']) for a in attempts):
                 fail('annotation_processing_in_progress')
         if attempt is not None:
-            from src.vorming.human_annotation_source_v1 import finish_preparation
-            finish_preparation(console, con, snapshot_id, attempt)
+            finish_attempt(console, con, snapshot_id, attempt)
         if not present:
             FormationTaskStore(store)._immutable(con, 'prepared_extraction_versions', 'record_hash', record['record_hash'],
                 ['snapshot_id'], [snapshot_id], record)

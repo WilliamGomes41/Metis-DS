@@ -6,6 +6,7 @@
 # release-control-evidence: releasebewijs
 """
 from copy import deepcopy
+from src.vorming import source_block_reads_v1
 import pytest
 
 from src.vorming.knowledge_materialisation_v1 import materialise_knowledge_candidates
@@ -202,13 +203,13 @@ def test_failed_preparation_keeps_previous_bundle_across_restart(tmp_path, monke
 def test_incomplete_raw_mapping_cannot_materialise(monkeypatch):
     from src.vorming import knowledge_materialisation_v1 as materialisation
     fragments, decisions = _inputs()
-    original = materialisation._selection_blocks
+    original = source_block_reads_v1._selection_blocks
     def incomplete(rows):
         blocks = deepcopy(original(rows))
         for _public, source in blocks.values():
             source["_raw_source_mapping"] = []
         return blocks
-    monkeypatch.setattr(materialisation, "_selection_blocks", incomplete)
+    monkeypatch.setattr(source_block_reads_v1, "_selection_blocks", incomplete)
     with pytest.raises(SemanticPassageError, match="materialisation_source_mapping_invalid"):
         materialise_knowledge_candidates(decisions, document_id="doc-t8", fragments=fragments)
 

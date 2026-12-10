@@ -66,7 +66,7 @@ def construct(proposal: Any, *, document_id: str, title: str, family: str, class
     provenance = {"formation_mode": FORMATION_MODE, "model": str(model),
                   "source_blocks_hash": stable_hash(blocks), "proposal_hash": stable_hash(proposal)}
     if annotation is not None:
-        from src.vorming.human_annotation_decision_tree_v1 import ROUTE
+        from src.vorming.decision_tree_contract_v1 import ANNOTATION_ROUTE as ROUTE
         provenance.update(formation_mode=ROUTE, model=None, **annotation)
     for candidate in candidates:
         # Formation provenance only, as on the prose route; text/identity/mapping untouched.

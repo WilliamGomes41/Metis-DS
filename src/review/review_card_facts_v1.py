@@ -142,7 +142,7 @@ def prepare_source_proof(obj, fragments):
     from src.vorming.source_accounting_rules_v1 import accounting_reason
     from src.vorming.decision_unit_construction_v1 import unit_issues
     from src.vorming.human_annotation_projection_v1 import has_literal_support
-    from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
+    from src.vorming.source_block_reads_v1 import _read_source_blocks
     from src.vorming.semantic_passage_v1 import (
         standalone_strength_anchor, validated_confirmed_strength_anchor,
     )

@@ -22,7 +22,9 @@ VALIDATOR_FILES = ("semantic_passage_v1.py", "recommendation_semantics_v1.py",
                    "attempt_diagnostics_v1.py", "pre_review_semantic_v1.py",
                    "source_evidence_resolution_v1.py", "recoverable_formation_v1.py", "bounded_formation_v1.py",
                    "source_containers_v1.py", "source_accounting_rules_v1.py", "source_accountability_v1.py",
-                   "integrity_kernel.py")
+                   "integrity_kernel.py", "source_block_reads_v1.py", "source_view_carriers_v1.py",
+                   "source_bound_field_schema_v2.py", "source_context_binding_v1.py",
+                   "human_annotation_fields_v1.py")
 
 
 def _validator_source(name: str) -> Path:
@@ -48,13 +50,19 @@ def _compatible_validator(recorded, current):
         return True
     if not isinstance(recorded, dict) or recorded.get("python_version") != current["python_version"]:
         return False
-    from src.vorming.diagnostic_hash_transition_v1 import CARD_SOURCE_RULES, CENTRALIZED_SOURCES, PREVIOUS_SOURCES
+    from src.vorming.diagnostic_hash_transition_v1 import (
+        CARD_SOURCE_RULES, CENTRALIZED_SOURCES, FORMATION_SOURCE_RULES, PREVIOUS_SOURCES,
+    )
 
     recorded_sources = stable_hash({key: value for key, value in recorded.items() if key != "python_version"})
     current_sources = stable_hash({key: value for key, value in current.items() if key != "python_version"})
     return (
         (recorded_sources == PREVIOUS_SOURCES and current_sources == CENTRALIZED_SOURCES)
         or (recorded_sources in (PREVIOUS_SOURCES, CENTRALIZED_SOURCES) and current_sources == CARD_SOURCE_RULES)
+        or (
+            recorded_sources in (PREVIOUS_SOURCES, CENTRALIZED_SOURCES, CARD_SOURCE_RULES)
+            and current_sources == FORMATION_SOURCE_RULES
+        )
     )
 
 

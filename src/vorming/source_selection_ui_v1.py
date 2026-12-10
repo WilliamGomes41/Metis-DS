@@ -702,7 +702,7 @@ def install(app, console, require, page, nav, esc):
         if task and not document:
             raise HTTPException(status_code=404)
         if task:
-            from src.vorming.source_selection_v1 import authorize_account
+            from src.vorming.source_selection_authorization_v1 import authorize_account
             if actor.get('_view_document') and document != actor['_view_document']:
                 raise ConsoleError('reviewer_not_named_on_snapshot')
             envelope = console._envelope(document)
@@ -824,7 +824,7 @@ room.addEventListener('submit', event => {
     @app.get('/inzicht/document/verwerkingsspoor')
     def processing_trace_export(request: Request, document: str = '', attempt: str | None = None,
                                 origin_request: str | None = None):
-        from src.vorming.source_selection_v1 import authorize
+        from src.vorming.source_selection_authorization_v1 import authorize
         from src.vorming.processing_trace_v1 import processing_trace, select_processing_attempt
         actor = require(request)
         envelope = console._envelope(document)
@@ -855,7 +855,7 @@ room.addEventListener('submit', event => {
     @app.get('/inzicht/document/blokkade')
     def blockage_get(request: Request, document: str = '', checks: bool = False,
                      download: bool = False, attempt: str = Query('', pattern=r'^(?:pa_[0-9a-f]{32})?$')):
-        from src.vorming.blockage_diagnostics_v1 import collect_blockage
+        from src.vorming.processing_evidence_export_v1 import collect_blockage
         from src.settings.insight_v1 import insight_tabs
         actor = require(request)
         report = collect_blockage(console, actor_id=actor['account_id'], snapshot_id=document,

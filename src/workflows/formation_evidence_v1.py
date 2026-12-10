@@ -9,6 +9,7 @@ import json
 from src.console_error import ConsoleError
 from src.vorming.semantic_replay_v1 import stable_json_hash, exact_replay_lookup, LOOKUP_HIT
 from src.workflows.processing_archives_v1 import source_binding, encoded
+from src.workflows.formation_evidence_contract_v1 import PreparedOperationalWrite, activation_replay, replay_reference
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
 from src.workflows.workflow_transaction_v1 import workflow_transaction_active
 
@@ -50,16 +51,7 @@ def call_sequence(evidence):
     return ([first] if first else []) + list(evidence.get('supplementary_calls') or [])
 
 
-def activation_replay(replay):
-    """Existing task-store projection; progress is derived, original stays archived."""
-    result = dict(replay)
-    if isinstance(result.get('provider_evidence'), dict):
-        result['provider_evidence'] = {k:v for k,v in result['provider_evidence'].items() if k != 'formation_progress'}
-    return result
-
-
 def human_reference(envelope):
-    from src.workflows.operational_document_inputs_v1 import PreparedOperationalWrite
     prepared = envelope.get('_prepared_document_write')
     pins = json.loads(prepared.next_refs_text) if isinstance(prepared, PreparedOperationalWrite) else envelope.get('_document_inputs')
     reference = (pins or {}).get('human') if pins is not None else envelope.get('human_formation_ref')
@@ -118,7 +110,6 @@ def retain_active_evidence(con, envelope, proof_id):
             fail('replay_changed')
         return
     if '_document_inputs' in envelope:
-        from src.workflows.operational_document_inputs_v1 import replay_reference
         active_replay_ref=replay_reference(envelope)
         if not active_replay_ref or not (active_replay_ref==header['capture']['replay_ref'] or active_replay_ref.get('payload_hash')==header['activation_replay_hash']):
             fail('replay_changed')
@@ -565,7 +556,6 @@ def assert_activation(con, envelope):
     except ConsoleError as error:
         raise WorkflowDocumentStoreError('formation_evidence_activation_not_authorized') from error
     if '_document_inputs' in envelope:
-        from src.workflows.operational_document_inputs_v1 import replay_reference
         active_replay_ref=replay_reference(envelope)
         if not active_replay_ref or not (active_replay_ref==header['capture']['replay_ref'] or active_replay_ref.get('payload_hash')==header['activation_replay_hash']):
             fail('replay_changed')

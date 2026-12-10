@@ -3,7 +3,7 @@ from collections import defaultdict
 from copy import deepcopy
 
 from src.vorming.document_spec_v1 import document_spec
-from src.vorming.human_annotation_recovery_v1 import AnnotationBuildBlocked
+from src.vorming.human_annotation_contract_v1 import AnnotationBuildBlocked
 from src.vorming.human_annotation_preview_v1 import inspect_document
 from src.vorming.human_annotation_contract_v1 import MODE
 from src.vorming.human_annotation_preview_v1 import usable_annotation_semantics

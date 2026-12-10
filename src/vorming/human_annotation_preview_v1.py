@@ -270,7 +270,7 @@ def usable_annotation_semantics(payload, *, fragments):
     if payload.get('object_type') != 'recommendation' or not complete_annotation_semantics(raw):
         return None
     from src.vorming.semantic_passage_v1 import _recommendation_semantics_from_proposal, semantic_source_blocks
-    from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
+    from src.vorming.source_block_reads_v1 import _read_source_blocks
     by_id = {block['block_id']: block for block in semantic_source_blocks(fragments)}
     selected = []
     for anchor in payload['ranges']:

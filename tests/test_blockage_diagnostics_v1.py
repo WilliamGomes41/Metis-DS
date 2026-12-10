@@ -20,7 +20,8 @@ from zipfile import ZipFile
 import pytest
 from fastapi.testclient import TestClient
 
-from src.vorming.blockage_diagnostics_v1 import blockage_report, collect_blockage, read_blockage_zip
+from src.vorming.blockage_diagnostics_v1 import blockage_report, read_blockage_zip
+from src.vorming.processing_evidence_export_v1 import collect_blockage
 from src.vorming.processing_evidence_export_v1 import _csv
 @pytest.fixture(params=['first-start', 'restart'], ids=['postgres-first-start', 'postgres-restart'])
 def console(request, tmp_path, production_console):

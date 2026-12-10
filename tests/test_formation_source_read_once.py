@@ -13,6 +13,7 @@ import logging
 from contextlib import contextmanager
 from copy import deepcopy
 
+from src.vorming import source_block_reads_v1
 import pytest
 
 from tests.semantic_fixture_support import bind_fixture_selections
@@ -76,11 +77,11 @@ def test_in_place_edit_of_mutable_source_selects_new_entry(formation_document):
     fragments = stored_extraction(console._processing_history_envelope(sid))
     assert type(fragments) is list
     with materialisation.source_reconstruction_scope():
-        first = materialisation._read_source_blocks(fragments, include_headings=True)
-        assert materialisation._read_source_blocks(fragments, include_headings=True) is first
+        first = source_block_reads_v1._read_source_blocks(fragments, include_headings=True)
+        assert source_block_reads_v1._read_source_blocks(fragments, include_headings=True) is first
         fragments[0]["clean_text"] = "Gewijzigde bron."
         fragments[0]["raw_text"] = "Gewijzigde bron."
-        changed = materialisation._read_source_blocks(fragments, include_headings=True)
+        changed = source_block_reads_v1._read_source_blocks(fragments, include_headings=True)
     assert changed is not first
     assert any(public["text"] == "Gewijzigde bron." for public, _ in changed.values())
 
@@ -97,11 +98,11 @@ def test_frozen_source_reuses_its_entry_by_identity(formation_document, monkeypa
         raise AssertionError("an identical immutable input was compared again")
 
     with materialisation.source_reconstruction_scope():
-        first = materialisation._read_source_blocks(frozen, include_headings=True)
-        monkeypatch.setattr(materialisation, "_source_input_snapshot", no_comparison)
+        first = source_block_reads_v1._read_source_blocks(frozen, include_headings=True)
+        monkeypatch.setattr(source_block_reads_v1, "_source_input_snapshot", no_comparison)
         monkeypatch.setattr(type(frozen), "__eq__", no_comparison)
         monkeypatch.setattr(type(frozen), "__ne__", no_comparison)
-        assert materialisation._read_source_blocks(frozen, include_headings=True) is first
+        assert source_block_reads_v1._read_source_blocks(frozen, include_headings=True) is first
 
 
 def test_extraction_record_survives_freezing():

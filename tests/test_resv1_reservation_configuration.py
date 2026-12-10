@@ -14,7 +14,7 @@ import threading
 
 import pytest
 
-import src.vorming.source_selection_v1 as selection
+import src.vorming.source_processing_configuration_v1 as selection
 from src.operations_console_v1 import ConsoleError, OperationsConsole
 from tests.test_attempt_diagnostics_postgres import bound, ingest
 

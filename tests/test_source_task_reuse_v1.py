@@ -95,7 +95,7 @@ def test_invalid_committed_evidence_stops_before_model_work(tmp_path,production_
                 (attempt['diagnostic']['validator_input_ref']['context_id'],))
     restarted=restart_production(console);bind(restarted)
     if damage=='extractor':
-        monkeypatch.setattr('src.vorming.source_preparation_context_v1.extractor_contract',lambda kind:'different-extractor')
+        monkeypatch.setattr('src.vorming.source_processing_configuration_v1.extractor_contract',lambda kind:'different-extractor')
     following,_=restarted.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id='damage-resume',
         expected_revision=restarted.objects_revision(sid))
     with pytest.raises((ConsoleError,WorkflowDocumentStoreError),match=expected):

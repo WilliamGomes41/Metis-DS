@@ -12,7 +12,8 @@ import json
 from src.console_error import ConsoleError
 from src.vorming.processing_retry_v1 import assert_active
 from src.vorming import processing_retry_v1 as retry_clock
-from src.vorming.source_selection_v1 import authorize_account, configuration
+from src.vorming.source_selection_authorization_v1 import authorize_account
+from src.vorming import source_processing_configuration_v1 as processing_configuration
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import _json_text, WorkflowDocumentStoreError
 from src.workflows.workflow_transaction_v1 import workflow_transaction_active
@@ -68,7 +69,7 @@ class TaskCheckpointWriter:
     def _locked(self):
         if workflow_transaction_active():
             raise ConsoleError("formation_checkpoint_requires_independent_transaction")
-        if self.configuration and self.configuration != configuration(self.console):
+        if self.configuration and self.configuration != processing_configuration.configuration(self.console):
             raise ConsoleError("processing_configuration_changed")
         with self.store.documents._connect() as con:
             with con.transaction():
@@ -484,19 +485,7 @@ def task_checkpoint_writer(console, snapshot_id, attempt_id):
     return None
 
 
-def finish_task_failure(con, snapshot_id, active, error):
-    """One stop classification and retry-accounting rule for native attempts."""
-    from src.vorming.processing_retry_v1 import finish
-    budget = getattr(error, "code", None) in {"source_task_budget_exhausted", "processing_document_call_budget_exhausted"}
-    finish({"processing_attempts":[active]}, active["attempt_id"],
-           state="incomplete_budget" if budget else "failed", error=error)
-    if budget:
-        active["stop_reason"] = "budget_exhausted"
-        active["formation_progress_made"] = con.execute(
-            "SELECT EXISTS(SELECT 1 FROM workflow.formation_task_results WHERE attempt_id=%s) AS made",
-            (active["attempt_id"],)).fetchone()["made"]
-    from src.vorming.human_annotation_recovery_v1 import record
-    record(con, snapshot_id, active, error)
+from src.vorming.human_annotation_recovery_v1 import finish_task_failure
 
 
 def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):

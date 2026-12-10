@@ -64,7 +64,7 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
     if not envelope.get(KEY) and os.environ.get("METIS_FORMATION_TASK_STORAGE") == "v1":
         envelope["processing_storage"] = "task-v1"
     attempts = envelope.setdefault(KEY, [])
-    from src.vorming.prose_transition_v1 import assert_execution
+    from src.vorming.prose_transition_contract_v1 import assert_execution
     assert_execution(envelope, kind=kind)
     expire_running(envelope, clock)
     for attempt in attempts:
@@ -107,7 +107,7 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
     elif kind == 'human_annotation_source':
         if annotation_seal_id is not None:
             raise ConsoleError('annotation_seal_invalid')
-        from src.vorming.human_annotation_source_v1 import MODE
+        from src.vorming.human_annotation_contract_v1 import SOURCE_PREPARATION_MODE as MODE
         attempt['producer_contract'] = MODE
     else:
         if annotation_seal_id is not None:
@@ -273,7 +273,7 @@ def status(envelope: dict, *, clock: datetime | None = None, retry_supported=Tru
         allowed, reason = False, "processing_retry_cooldown"
     elif latest.get("error_code") in {"pre_review_llm_input_limit_exceeded", "pre_review_llm_output_limit_exceeded"}:
         allowed, reason = False, "processing_structural_limit"
-    from src.vorming.prose_transition_v1 import current, STOPPED
+    from src.vorming.prose_transition_contract_v1 import current, STOPPED
     if latest.get('kind') not in {'human_annotation_build', 'human_annotation_source'} and current(envelope) is not None:
         allowed, reason, recovery_available = False, STOPPED, False
     if latest.get("error_code") == "decision_tree_model_route_retired":

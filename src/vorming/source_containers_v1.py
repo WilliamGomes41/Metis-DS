@@ -44,7 +44,7 @@ def source_accountability(objects, *, review_path="richtlijn", bindings=None, fr
     from src.review.review_lane_v1 import review_lane
     from src.review.review_duty_v1 import review_duty_for, review_stage, exact_current_approver_ids
     from src.review.source_context_review_v1 import context_issues, role_of, links_of, verify_literal_source
-    from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
+    from src.vorming.source_block_reads_v1 import _read_source_blocks
     from src.vorming.semantic_passage_v1 import (
         confirmed_strength_reference, standalone_strength_anchor, validated_confirmed_strength_anchor,
     )

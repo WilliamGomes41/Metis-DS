@@ -39,7 +39,7 @@ def proposal_from_entries(entries, *, fragments, inventory):
             raise DecisionTreeProposalError("decision_proposal_shape_invalid") from exc
 
 
-ROUTE = "decision-tree-annotation-v1"
+from src.vorming.decision_tree_contract_v1 import ANNOTATION_ROUTE as ROUTE
 
 
 def require_annotation_command(envelope):

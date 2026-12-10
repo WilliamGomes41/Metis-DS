@@ -741,7 +741,7 @@ def admit_candidate(
             codes.append('source_bound_fields_source_required')
         else:
             try:
-                from src.vorming.human_annotation_projection_v1 import validate_object_fields as validate_human
+                from src.vorming.knowledge_materialisation_v1 import validate_human_object_fields as validate_human
                 validate_human(object_revision,source_fragments)
             except (ValueError,KeyError,TypeError) as error:
                 codes.append(str(error))

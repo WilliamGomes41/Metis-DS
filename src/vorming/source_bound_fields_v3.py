@@ -10,7 +10,7 @@ from copy import deepcopy
 
 from src.object_taxonomy_v1 import normalize_visible_prose
 from src.vorming.semantic_replay_v1 import stable_json_hash
-from src.vorming.source_bound_fields_v2 import (
+from src.vorming.source_bound_field_schema_v2 import (
     FIELDS as V2_FIELDS, FIELD_DESCRIPTIONS, KEY, MISSING, TYPE_FIELDS as V2_TYPE_FIELDS,
     bind_fields as bind_v2, evidence_schema as schema_v2,
 )
@@ -221,9 +221,9 @@ def recommendation_codes(row, *, context):
 
 def validate_object_fields(obj, fragments):
     """Rebind stored field references from source, including after correction."""
-    from src.vorming.semantic_passage_v1 import semantic_source_blocks
+    from src.vorming.source_block_reads_v1 import semantic_source_blocks
     from src.object_taxonomy_v1 import extract_object_type
-    from src.vorming.source_bound_fields_v2 import validated_context
+    from src.vorming.source_context_binding_v1 import validated_context
     metadata = obj.get("metadata") or {}
     record = metadata.get("source_bound_fields")
     from src.vorming.prepared_source_views_v1 import filtered_view
@@ -266,7 +266,7 @@ def additional_context_codes(row, realization, *, obj=None, fragments=None):
     codes = []
     entries = []
     if obj is not None and fragments is not None:
-        from src.vorming.semantic_passage_v1 import semantic_source_blocks
+        from src.vorming.source_block_reads_v1 import semantic_source_blocks
         from src.vorming.recommendation_coverage_v1 import inventory
         from src.object_taxonomy_v1 import extract_object_type
         spans = ((obj.get("metadata") or {}).get("semantic_passage") or {}).get("spans") or []

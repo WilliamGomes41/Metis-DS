@@ -112,7 +112,7 @@ def review_source_window(fragments, objects):
     full source and let the existing reconstruction/validation decide.
     Candidate text, identities and source mappings are never changed here.
     """
-    from src.vorming.prepared_source_views_v1 import stored_blocks
+    from src.vorming.source_view_carriers_v1 import stored_blocks
     if stored_blocks(fragments) is not None:
         return fragments
     block_ids, raw_ids = set(), set()
@@ -324,7 +324,7 @@ def reconstruct_source_fragments(
     is marked ``unresolved``; the admission gate can consequently keep the
     resulting incomplete object out of content review.
     """
-    from src.vorming.prepared_source_views_v1 import stored_blocks
+    from src.vorming.source_view_carriers_v1 import stored_blocks
     retained = stored_blocks(fragments)
     if retained is not None:
         return [source for _public,source in retained]
@@ -378,7 +378,7 @@ def reconstruct_source_blocks(
     fragments: Iterable[dict[str, Any]],
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     """Return public source blocks alongside their reconstructed fragments."""
-    from src.vorming.prepared_source_views_v1 import stored_blocks
+    from src.vorming.source_view_carriers_v1 import stored_blocks
 
     retained = stored_blocks(fragments)
     if retained is not None:

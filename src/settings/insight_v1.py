@@ -291,7 +291,7 @@ def install_insight_routes(app: FastAPI, state, *, require_account: Callable[[Re
     @app.get("/inzicht/document", include_in_schema=False)
     def legacy_document_evidence(request: Request, document: str = "") -> RedirectResponse:
         from src.operations_console_v1 import ConsoleError
-        from src.vorming.source_selection_v1 import authorize_account
+        from src.vorming.source_selection_authorization_v1 import authorize_account
 
         account = require_account(request)
         if not document:
