@@ -88,7 +88,7 @@ def _count_heavy_reads(monkeypatch, state):
 
 def test_batch_exclusion_on_a_large_pdf_reads_the_source_once(tmp_path, monkeypatch, *, production_console):
     from src.publication.publication_readiness_v1 import source_passage_closure
-    from src.review.source_context_review_v1 import confirm_source_exclusions
+    from src.review.source_context_commands_v1 import confirm_source_exclusions
     state, sid, reviewer = _large_pdf(tmp_path, production_console=production_console)
     ids = _metadata_ids(state, sid)
     # The fixture model proposes metadata only in the chunk it forms knowledge in.
@@ -108,7 +108,7 @@ def test_batch_exclusion_on_a_large_pdf_reads_the_source_once(tmp_path, monkeypa
 
 
 def test_group_confirmation_reads_the_source_once(tmp_path, monkeypatch, *, production_console):
-    from src.review.source_context_review_v1 import confirm_source_group, group_members_hash, source_group_candidates
+    from src.review.source_context_commands_v1 import confirm_source_group, group_members_hash, source_group_candidates
     state, sid, reviewer = _large_pdf(tmp_path, production_console=production_console)
     (path, reason), rows = max(source_group_candidates(state.snapshot_objects(sid)).items(), key=lambda kv: len(kv[1]))
     rows = rows[:50]

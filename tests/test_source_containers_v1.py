@@ -91,7 +91,7 @@ def test_scope_case_and_terminal_colon_do_not_require_duplicate_context():
 def test_kernel_ui_export_and_manual_reset_survive_restart(tmp_path, make_console=None, *, production_console):
     from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
     from src.review.review_closure_v1 import ReviewClosureConsole
-    from src.review.source_context_review_v1 import confirm_source_context
+    from src.review.source_context_commands_v1 import confirm_source_context
     from src.vorming.processing_evidence_export_v1 import processing_evidence_tables
     from src.operations_console_app import _render_review_index
     from tests.test_recommendation_context_v3 import response_for

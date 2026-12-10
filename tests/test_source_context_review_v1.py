@@ -17,7 +17,8 @@ from fastapi.testclient import TestClient
 
 from src.operations_console_v1 import ConsoleError
 from src.review.review_ledger import read_events
-from src.review.source_context_review_v1 import context_issues, projection, EVENT, LINKS_KEY
+from src.review.source_context_review_v1 import context_issues, projection, LINKS_KEY
+from src.review.source_context_commands_v1 import EVENT
 from src.vorming.processing_diagnostics_v1 import passage_export_rows
 from src.publication.publication_readiness_v1 import source_passage_closure
 from src.vorming.processing_evidence_export_v1 import processing_evidence_tables

@@ -1969,7 +1969,7 @@ class OperationsConsole:
     def _can_resume_formation(self, snapshot_id, *, envelope=None):
         from src.vorming.recoverable_formation_v1 import incomplete, VERSION
         from src.vorming.bounded_formation_v1 import VERSION as TASK_VERSION
-        from src.review.source_context_review_v1 import ROLE_KEY, LINKS_KEY
+        from src.vorming.source_reference_primitives_v1 import ROLE_KEY, LINKS_KEY
         envelope = self._processing_envelope(snapshot_id) if envelope is None else envelope
         from src.vorming.prose_transition_v1 import current
         if current(envelope) is not None:
@@ -2304,7 +2304,7 @@ class OperationsConsole:
             if (attempt.get("kind", "retry") == "retry" and (envelope.get("publication_eligibility") != PRE_REVIEW_BLOCKED
                     or self.snapshot_objects(snapshot_id) or self._bindings.get(snapshot_id))):
                 raise ConsoleError("pre_review_retry_existing_work")
-        from src.review.source_context_review_v1 import ROLE_KEY, LINKS_KEY
+        from src.vorming.source_reference_primitives_v1 import ROLE_KEY, LINKS_KEY
         if (self._bindings.get(snapshot_id) or
                 any(((row.get("governance") or {}).get("validation_status") not in {None, "needs_review"}
                      and not ((row.get("governance") or {}).get("validation_status") == "superseded"
@@ -3205,7 +3205,7 @@ class OperationsConsole:
             if policy is not None and decision == "approve" and actor_id != policy["primary"]:
                 raise ConsoleError("primary_review_required")
             quality_before = deepcopy(target)
-            from src.review.source_context_review_v1 import role_of
+            from src.vorming.source_reference_primitives_v1 import role_of
             if decision == "approve" and role_of(target):
                 raise ConsoleError("source_context_not_knowledge")
             if not rejecting and type_action == "dit_klopt" and not confirmed_object_type:
@@ -4073,7 +4073,7 @@ class OperationsConsole:
             return deepcopy(current_target)
 
     def confirm_source_context(self, **command: Any) -> dict[str, Any]:
-        from src.review.source_context_review_v1 import confirm_source_context
+        from src.review.source_context_commands_v1 import confirm_source_context
         return confirm_source_context(self, **command)
 
     def batch_confirm_headings(

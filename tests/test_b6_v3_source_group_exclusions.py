@@ -67,7 +67,7 @@ def test_v3_metadata_proposal_is_excluded_per_section_and_clinical_text_stays_op
                     snapshot_revision=revision, command_id="metadata", source_checked="1")
         assert client.post("/review/source-exclusions", data=data).status_code == 404
     assert state.snapshot_objects(sid) == before
-    from src.review.source_context_review_v1 import confirm_source_exclusions
+    from src.review.source_context_commands_v1 import confirm_source_exclusions
     from src.operations_console_v1 import ConsoleError
     import pytest
     command = dict(actor_id=state._envelope(sid)['named_reviewers'][0], snapshot_id=sid,

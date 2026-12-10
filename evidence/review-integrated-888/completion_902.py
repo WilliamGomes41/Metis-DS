@@ -166,7 +166,7 @@ def lock_worker(folder, kind):
     from contextlib import contextmanager
     import src.workflows.workflow_transaction_v1 as transactions
     import src.workflows.workflow_review_cutover_v1 as review_boundary
-    import src.review.source_context_review_v1 as context
+    import src.review.source_context_commands_v1 as context
     from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalConfig
     from tests.production_support import production_application
     folder = Path(folder)

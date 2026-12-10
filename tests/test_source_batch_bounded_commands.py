@@ -3,7 +3,7 @@
 # release-control-evidence: scope/belofte opslag concurrent stale recovery
 # release-control-evidence: toegang kwaliteit slop releasebewijs
 """
-from src.review.source_context_review_v1 import confirm_source_exclusions
+from src.review.source_context_commands_v1 import confirm_source_exclusions
 from src.operations_console_v1 import ConsoleError
 from src.review.review_passage_read_v1 import read_review_document
 from tests.test_source_accountability_v1 import system
@@ -92,7 +92,7 @@ def test_group_capture_includes_nonadjacent_automatic_context_target(complete_po
     from types import SimpleNamespace
     from src.integrity_kernel import stamp_canonical_hashes
     from src.review.review_command_v1 import capture_histories
-    from src.review.source_context_review_v1 import source_group_candidates
+    from src.review.source_context_commands_v1 import source_group_candidates
     from src.vorming.source_containers_v1 import partition
     from src.workflows.workflow_transaction_v1 import workflow_transaction
     from tests.test_review_command_storage_v1 import seed
@@ -122,7 +122,7 @@ def test_group_capture_includes_nonadjacent_automatic_context_target(complete_po
 
 
 def test_source_batch_final_audit_failure_rolls_back_all_native_state(tmp_path, production_console):
-    from src.review.source_context_review_v1 import confirm_source_exclusions
+    from src.review.source_context_commands_v1 import confirm_source_exclusions
     from tests.test_review_command_bounded_http_v1 import physical_state
     console, initial, command = system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
@@ -144,7 +144,7 @@ def test_source_batch_final_audit_failure_rolls_back_all_native_state(tmp_path, 
 
 def test_group_reset_requires_original_source_fragments(tmp_path, production_console, monkeypatch):
     from src.operations_console_v1 import ConsoleError
-    from src.review.source_context_review_v1 import confirm_source_group, reset_source_group
+    from src.review.source_context_commands_v1 import confirm_source_group, reset_source_group
     from tests.test_b6_source_group_command import _document, _by_text, _command, FIRST
     from tests.test_review_command_bounded_http_v1 import physical_state
     console, sid, reviewer = _document(tmp_path, production_console=production_console)
@@ -164,7 +164,7 @@ def test_group_reset_requires_original_source_fragments(tmp_path, production_con
 def test_group_validates_changed_unchecked_member_with_fresh_generation(tmp_path, production_console):
     from src.operations_console_v1 import ConsoleError
     from src.review.review_passage_read_v1 import _revision
-    from src.review.source_context_review_v1 import confirm_source_group, confirm_source_context
+    from src.review.source_context_commands_v1 import confirm_source_group, confirm_source_context
     from tests.test_b6_source_group_command import _document, _by_text, _command, FIRST, SECOND
     from tests.test_review_command_bounded_http_v1 import physical_state
     console, sid, reviewer = _document(tmp_path, production_console=production_console)
