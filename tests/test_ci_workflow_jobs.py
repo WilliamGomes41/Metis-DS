@@ -1,6 +1,8 @@
 """Executable workflow contracts: failed browser retries must not repeat suites.
 
-# release-control-evidence: scope/belofte slop releasebewijs
+# release-control-evidence: scope/belofte
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 from pathlib import Path
 
@@ -36,7 +38,14 @@ def test_bend_console_comparison_provisions_and_requires_native_postgres():
 
 def test_browser_is_independent_and_the_test_check_uses_all_suite_shards():
     jobs = workflow('ci.yml')['jobs']
-    assert jobs['suite']['strategy']['matrix'] == {'shard': [0, 1, 2, 3]}
+    shard_count = 8
+    assert jobs['suite']['strategy']['matrix'] == {'shard': list(range(shard_count))}
+    measure = next(step['run'] for step in jobs['suite']['steps']
+                   if 'scripts/measure_test_suite.py' in step.get('run', ''))
+    merge = next(step['run'] for step in jobs['test']['steps']
+                 if 'scripts/ci_test_shards.py merge' in step.get('run', ''))
+    assert f'--shard-count {shard_count}' in measure
+    assert f'--count {shard_count} --python-version' in merge
     assert 'suite' not in jobs['browser']['needs']
     assert {'suite', 'browser', 'characterization-evidence'} <= set(jobs['test']['needs'])
     assert not any('pytest ' in s.get('run','') and 'browser' in s['run'] for s in jobs['test']['steps'])
