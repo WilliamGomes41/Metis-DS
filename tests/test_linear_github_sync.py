@@ -69,12 +69,17 @@ def test_pr_template_sync_fix_has_closing_work_package_binding():
     ("Part of MET-36\nRefs #729", True, "feat/729-slice", None),
     ("Resolves #729\nCloses MET-36", False, "feat/met-36-finish", None),
     ("Fix: WilliamGomes41/Metis-DS#729\nFixes met-36", False, "feat/729-finish", None),
+    # remaining_work None: the PR has no handoff block; the link alone decides.
+    ("Part of MET-36\nRefs #729", None, "feat/729-slice", None),
+    ("Closes #729\nFixes MET-36", None, "feat/729", None),
+    ("Fixes MET-36", None, "feat/729", "GitHub-issue #729"),
+    ("Part of MET-36", None, "feat/MET-36-slice", "Linear-ID in de branchnaam"),
 ])
 def test_event_gate_checks_closing_and_partial_semantics(tmp_path, capsys, monkeypatch, body, remaining_work, branch, error):
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"pull_request": {
         "number": 123, "base": {"sha": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=sync.CONFIG.parents[1], text=True).strip()},
-        "body": body + "\n" + handoff(remaining_work=remaining_work),
+        "body": body if remaining_work is None else body + "\n" + handoff(remaining_work=remaining_work),
         "head": {"sha": SHA, "ref": branch},
     }}), encoding="utf-8")
     def read(_api, path):
