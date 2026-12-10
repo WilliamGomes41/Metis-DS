@@ -377,7 +377,7 @@ def test_ci_retains_full_production_verification_and_python_312_compatibility() 
     assert {'suite', 'browser', 'characterization-evidence'} <= set(jobs['test']['needs'])
     suite = '\n'.join(s.get('run', '') for s in jobs['suite']['steps'])
     assert 'python scripts/measure_test_suite.py --output output/shard/result.json' in suite
-    assert '--shard-count 4' in suite
+    assert '--shard-count 8' in suite
     assert 'python scripts/benchmark_test_database.py' in suite
     # The timed runner's base invocation still collects the entire suite,
     # without file/module/-k/-m filters. Sharding happens after full collection.
