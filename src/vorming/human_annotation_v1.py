@@ -56,7 +56,7 @@ def source_record(console, envelope, *, deadline=None):
         except Exception as exc:
             # The same conversion as every extraction route: a code plus page numbers, never text.
             from src.vorming.docling_contract_v1 import DoclingError
-            from src.operations_console_v1 import docling_console_error
+            from src.console_error import docling_console_error
             if isinstance(exc, DoclingError):
                 raise docling_console_error(exc) from exc
             if isinstance(exc, ConsoleError):

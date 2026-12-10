@@ -12,7 +12,7 @@ import json
 from contextlib import ExitStack, nullcontext
 
 from src.console_read_snapshot_v1 import detached_document_reads
-from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.request_diagnostics_v1 import diagnostic_phase
 from src.review.review_command_state_v1 import (
     ReviewCommandInputs, review_command_scope, GenerationPrecondition,

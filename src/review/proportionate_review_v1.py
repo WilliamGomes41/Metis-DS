@@ -19,15 +19,10 @@ from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED, admission_
 from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.review.four_eyes_v1 import requires_four_eyes
 from src.object_taxonomy_v1 import review_priority_rank
-from src.operations_console_v1 import (
-    ConsoleError,
-    OperationsConsole,
-    SNAPSHOT_OBJECT_WRITE_CONFLICT,
-    is_slow_review_duty,
-    review_lane,
-)
+from src.operations_console_v1 import OperationsConsole
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.review.review_cockpit_v1 import confirmable_proposed_type
-from src.review.review_duty_v1 import FIRST_REVIEW, LANE_BATCH, review_duty_for
+from src.review.review_duty_v1 import FIRST_REVIEW, LANE_BATCH, is_slow_review_duty, review_duty_for
 from src.review.review_submission_contract_v1 import NORMAL_RISK_BATCH_MAX
 from src.review.review_interaction_v1 import (
     build_review_interaction_evidence,

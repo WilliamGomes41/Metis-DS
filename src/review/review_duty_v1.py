@@ -12,7 +12,9 @@ from src.request_diagnostics_v1 import diagnostic_phase
 from typing import Any, Iterable
 from src.review.review_card_facts_v1 import preserve_review_sources as preserve_fragments
 
-from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED, admission_of
+from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED, admission_of, is_admission_blocked
+from src.object_taxonomy_v1 import review_priority_rank
+from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes, reviewer_is_agent
 from src.knowledge_relations_v1 import (
     confirmed_knowledge_relations_of,
@@ -531,3 +533,81 @@ def repair_duty_count(
         and (review_path != "boom" or bool((obj.get("metadata") or {}).get("decision_unit_construction")))
         for obj in objects
     )
+
+
+SLOW_REVIEW_DUTY_TYPES = frozenset({"recommendation", "condition", "exception"})
+SLOW_BOOM_DUTY_TYPES = frozenset({"node", "outcome"})
+
+
+def is_slow_review_duty(obj: dict[str, Any], review_path: str | None = None, *, bindings=None, fragments=None) -> bool:
+    """True for the researcher-required slow hand work (Protocol v2.19).
+
+    Proposed or stored ``recommendation``, ``condition``, ``exception``, or
+    any high-risk object. Headings stay in Koppen. Leftover unclassified is
+    not this duty. MUST NOT auto-confirm types. MUST NOT treat leftover as
+    light enough to skip four-eyes or to serve. On the boom path, ``node``
+    and ``outcome`` are the duty types.
+    """
+    if obj.get("object_type") == "document":
+        return False
+    path = review_path or inferred_review_path(obj)
+    if path != "boom" and not review_duty_for(
+        obj, review_path=path, bindings=bindings, fragments=fragments
+    ):
+        return False
+    return slow_review_kind(obj, review_path=path)
+
+
+def slow_review_kind(obj: dict[str, Any], *, review_path: str) -> bool:
+    """Classify work whose current duty was already established by its owner."""
+    path = review_path
+    if obj.get("object_type") == "document":
+        return False
+    if is_admission_blocked(obj, review_path=path):
+        return False
+    if review_lane(obj, review_path=path) == "fast":
+        return False
+    if content_requires_four_eyes(obj) or requires_four_eyes(obj):
+        return True
+    duty_types = SLOW_BOOM_DUTY_TYPES if path == "boom" else SLOW_REVIEW_DUTY_TYPES
+    confirmed = obj.get("confirmed_object_type")
+    stored = obj.get("object_type")
+    proposed = obj.get("proposed_object_type")
+    if confirmed in duty_types:
+        return True
+    if stored in duty_types:
+        return True
+    if proposed in duty_types:
+        return True
+    return False
+
+
+def ordinary_review_queue(
+    objects: Iterable[dict[str, Any]],
+    review_path: str | None = None,
+    *, bindings=None, fragments=None,
+) -> list[dict[str, Any]]:
+    rows = [
+        obj
+        for obj in objects
+        if is_slow_review_duty(obj, review_path=review_path, bindings=bindings, fragments=fragments)
+        and admission_of(obj).get("gate_result") != GATE_BLOCKED
+    ]
+    return rows if review_path == "boom" else sorted(rows, key=review_priority_rank)
+
+
+def next_ordinary_object_id(
+    objects: list[dict[str, Any]],
+    current_id: str,
+    *,
+    review_path: str | None = None,
+    bindings=None,
+    fragments=None,
+) -> str:
+    queue = ordinary_review_queue(objects, review_path=review_path, bindings=bindings, fragments=fragments)
+    ids = [str(obj.get("object_id") or "") for obj in queue if obj.get("object_id")]
+    if current_id in ids:
+        index = ids.index(current_id)
+        if index + 1 < len(ids):
+            return ids[index + 1]
+    return ""

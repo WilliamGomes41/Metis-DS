@@ -22,7 +22,15 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.operations_console_v1 import ConsoleError, OperationsConsole, UrlFetcher, default_url_fetcher
+from typing import TYPE_CHECKING, Callable
+
+from src.console_error import ConsoleError
+
+if TYPE_CHECKING:
+    from src.operations_console_v1 import OperationsConsole
+
+
+UrlFetcher = Callable[[str], tuple[bytes, str, str]]
 
 DEFAULT_INGEST_MAX_BYTES = 32 * 1024 * 1024
 ENV_INGEST_MAX_BYTES = "CONSOLE_INGEST_MAX_BYTES"
@@ -297,6 +305,10 @@ def fetch_url_limited(url: str) -> tuple[bytes, str, str]:
         raise ConsoleError("url_snapshot_failed") from exc
     filename = Path(parsed.path).name or "snapshot.bin"
     return data, content_type, filename
+
+
+def default_url_fetcher(url: str) -> tuple[bytes, str, str]:
+    return fetch_url_limited(url)
 
 
 def limited_url_fetcher(inner: UrlFetcher | None = None) -> UrlFetcher:

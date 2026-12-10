@@ -26,9 +26,9 @@ from src.vorming.admission_gate_v1 import (
     apply_admission_gate,
     blocked_audit_lane,
     build_candidate_record,
-    ordinary_review_queue,
     serving_type_for_admission_type,
 )
+from src.review.review_duty_v1 import ordinary_review_queue
 from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES
 from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
 from src.operations_console_app import create_console_app

@@ -14,7 +14,7 @@ EVENT = "decision_review_command"
 
 
 def execute(console: Any, **command: Any) -> dict[str, Any]:
-    from src.operations_console_v1 import ConsoleError
+    from src.console_error import ConsoleError
     if command.get("action") == "policy":
         raise ConsoleError("managed_participation_command_required")
     documents = getattr(console, "workflow_document_store", None)
@@ -51,7 +51,8 @@ def _execute(console: Any, *, action: str, actor_id: str, snapshot_id: str,
              command_id: str, expected_revision: str, reason: str,
              policy: dict[str, Any] | None = None, graph: dict[str, Any] | None = None,
              _prepared_header=None, _prepared_tree=None, _receipt_only=False) -> dict[str, Any]:
-    from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, utc_now
+    from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+    from src.utc_clock import utc_now
     if not command_id.strip() or len(command_id) > 128 or not expected_revision or not reason.strip():
         raise ConsoleError("decision_review_command_required")
     payload_hash = stable_hash({"action": action, "actor": actor_id, "snapshot": snapshot_id,

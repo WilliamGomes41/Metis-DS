@@ -7,7 +7,8 @@ from copy import deepcopy
 from typing import Any
 
 from src.integrity_kernel import stable_hash, stamp_canonical_hashes
-from src.operations_console_v1 import ConsoleError, utc_now
+from src.console_error import ConsoleError
+from src.utc_clock import utc_now
 from src.review.review_ledger import read_events, append_event
 from src.review.review_policy_v1 import MANAGED_CONTRACT, participants, required_reviewers, validate_policy
 from src.review.revision_workflow import bump_patch

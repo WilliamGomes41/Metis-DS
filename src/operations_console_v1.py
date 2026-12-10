@@ -7,8 +7,11 @@ local ``sources/private/`` remains the G0 stand-in for local development.
 """
 from __future__ import annotations
 
-from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, docling_console_error
+from src.ingest.ingest_limits_v1 import UrlFetcher, default_url_fetcher
+from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 from src.request_diagnostics_v1 import diagnostic_clock, diagnostic_phase, diagnostic_since
+from src.utc_clock import utc_now
 
 import fcntl
 import hashlib
@@ -43,13 +46,11 @@ from src.review.review_cockpit_v1 import (
     found_under_path,
     map_eindoordeel,
     merge_heading_parent_relations,
-    next_ordinary_object_id,
     resolve_found_under_parent,
     review_passage_record,
     review_passage_requested,
 )
 from src.review.beslisboom_path_v1 import (
-    CLOSED_BOOM_TYPES,
     CLOSED_KLASSEN,
     boom_freeze_errors,
     extract_boom_fragments,
@@ -71,7 +72,11 @@ from src.review.four_eyes_v1 import (
     requires_four_eyes,
     content_requires_four_eyes,
 )
-from src.review.review_duty_v1 import SECOND_REVIEW, exact_current_approver_ids, review_duty_for, reviewer_route_for
+from src.review.review_duty_v1 import (
+    SECOND_REVIEW, exact_current_approver_ids, is_slow_review_duty, next_ordinary_object_id,
+    review_duty_for, reviewer_route_for, slow_review_kind,
+)
+from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, is_g2_locator
 from src.integrity_kernel import compute_canonical_object_hash, schema_errors, sha256_bytes, stamp_canonical_hashes
 from src.documents.klasse_wijzigen_v1 import (
@@ -114,7 +119,7 @@ from src.review.revision_workflow import (bump_patch, create_revision, revise_ob
                                    with_current_revision)
 from src.vorming.semantic_replay_v1 import SEMANTIC_REPLAY_SPEC_KEY
 from src.settings.quality_evidence_v1 import record_processing, review_evidence, instant as quality_instant
-from src.vorming.semantic_transform_generic_v1 import transform as _transform_generic
+from src.vorming.semantic_transform_generic_v1 import canonical_source_manifest, transform_generic
 from src.serving_relations_v1 import (
     binding_relations,
     confirm_relation_set,
@@ -154,7 +159,6 @@ def stored_processing_blocked(envelope):
                 and datetime.fromisoformat(latest["expires_at"]) <= now())
 
 
-PRE_REVIEW_BLOCKED = "blocked_pending_pre_review"
 PUBLISHED_ENVELOPE_STATES = frozenset({"published", "superseded", "withdrawn"})
 UNPUBLISHED_DELETE_EVENT = "unpublished_snapshot_deleted"
 PUBLICATION_PROTOCOL_VERSION = "4.5.0"
@@ -218,53 +222,6 @@ DEFAULT_SESSION_TTL_SECONDS = 12 * 60 * 60
 SESSION_SAVE_RETRIES = 2
 
 
-def docling_console_error(exc):
-    """One Docling-to-console conversion for every extraction route.
-
-    Carries the unverified page numbers (never text) to the attempt diagnostic.
-    """
-    error = ConsoleError(exc.code)
-    error.unverified_pages = getattr(exc, "pages", None)
-    error.page_findings = getattr(exc, "page_findings", None)
-    return error
-
-
-def canonical_source_manifest(envelope):
-    """Project the frozen source metadata for every deterministic transform."""
-    manifest = {
-        "canonical_source": {
-            "source_id": envelope["source_id"],
-            "title": envelope["title"],
-            "publisher": "V&VN",
-            "source_url": envelope.get("live_url") or f"urn:vvn:freeze:{envelope['sha256']}",
-            "source_type": "interactive_tree" if envelope["content_kind"] == "boom" else envelope["content_kind"],
-            "source_level": 1,
-            "canonicality": "canonical",
-            "source_checksum": envelope["sha256"],
-            "checksum_algorithm": "sha256",
-            "integrity_status": "verified",
-            "publication_date": envelope["date"],
-            "version": envelope["version"],
-        }
-    }
-    return manifest
-
-
-def transform_generic(spec, manifest, fragments):
-    """Keep materialisation failures in the existing command error channel."""
-    from src.vorming.knowledge_materialisation_v1 import MaterialisationError
-    try:
-        return _transform_generic(spec, manifest, fragments)
-    except MaterialisationError as exc:
-        error = ConsoleError("pre_review_llm_proposal_rejected", exc.code)
-        error.validation_finding = deepcopy(exc.finding)
-        error.pre_review_diagnostics = {"reason_code": exc.code}
-        raise error from exc
-
-
-UrlFetcher = Callable[[str], tuple[bytes, str, str]]
-
-
 def _has_path_escape(value: str) -> bool:
     return (not value) or value in {".", ".."} or "/" in value or "\\" in value or ".." in value
 
@@ -313,10 +270,6 @@ def safe_path_under(root: Path, *parts: str) -> Path:
     if os.path.commonpath([root_s, resolved_s]) != root_s:
         raise ConsoleError("invalid_store_path")
     return resolved
-
-
-def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def utc_after(seconds: int) -> str:
@@ -384,47 +337,6 @@ def validate_ingest_source_version(value: str | None) -> str:
     return raw
 
 
-def _authoritative_review_type(obj: dict[str, Any]) -> str | None:
-    confirmed = obj.get("confirmed_object_type")
-    stored = obj.get("object_type")
-    proposed = obj.get("proposed_object_type")
-    if confirmed:
-        return confirmed
-    if stored and stored != "unclassified":
-        return stored
-    return proposed
-
-
-def inferred_review_path(obj: dict[str, Any]) -> str:
-    if (obj.get("metadata") or {}).get("decision_unit_construction"):
-        return "boom"
-    authoritative = _authoritative_review_type(obj)
-    if authoritative in CLOSED_BOOM_TYPES or obj.get("proposed_object_type") in CLOSED_BOOM_TYPES:
-        return "boom"
-    return "richtlijn"
-
-
-def review_lane(obj: dict[str, Any], review_path: str | None = None) -> str:
-    """Queue routing from the first authoritative type. Not a speed switch.
-
-    Confirmed type wins. Stored type wins over a stale proposal. Proposed
-    type is used only when the object is still unclassified, so a human
-    reclassification to recommendation cannot be batch-overwritten as heading.
-    On the boom path, ``path`` is structure (fast) and never advice.
-    """
-    if obj.get("object_type") == "document":
-        return "document"
-    path = review_path or inferred_review_path(obj)
-    authoritative = _authoritative_review_type(obj)
-    if path == "boom":
-        if authoritative == "path":
-            return "fast"
-        return "slow"
-    if authoritative == "heading":
-        return "fast"
-    return "slow"
-
-
 def review_row_title(obj: dict[str, Any], *, max_len: int = 160) -> str:
     """Freeze source sentence or real heading. MUST NOT use type name or kernel id."""
     content = obj.get("content") or {}
@@ -478,53 +390,6 @@ def review_stacks(
 from src.console_read_snapshot_v1 import ConsoleReadSnapshot, CURRENT_READ as _DOCUMENT_READS
 
 _STRUCTURE_CONFIRMATION = ContextVar("metis_structure_confirmation", default=False)
-
-SLOW_REVIEW_DUTY_TYPES = frozenset({"recommendation", "condition", "exception"})
-SLOW_BOOM_DUTY_TYPES = frozenset({"node", "outcome"})
-
-
-def is_slow_review_duty(obj: dict[str, Any], review_path: str | None = None, *, bindings=None, fragments=None) -> bool:
-    """True for the researcher-required slow hand work (Protocol v2.19).
-
-    Proposed or stored ``recommendation``, ``condition``, ``exception``, or
-    any high-risk object. Headings stay in Koppen. Leftover unclassified is
-    not this duty. MUST NOT auto-confirm types. MUST NOT treat leftover as
-    light enough to skip four-eyes or to serve. On the boom path, ``node``
-    and ``outcome`` are the duty types.
-    """
-    if obj.get("object_type") == "document":
-        return False
-    path = review_path or inferred_review_path(obj)
-    if path != "boom" and not review_duty_for(
-        obj, review_path=path, bindings=bindings, fragments=fragments
-    ):
-        return False
-    return slow_review_kind(obj, review_path=path)
-
-
-def slow_review_kind(obj: dict[str, Any], *, review_path: str) -> bool:
-    """Classify work whose current duty was already established by its owner."""
-    path = review_path
-    if obj.get("object_type") == "document":
-        return False
-    if is_admission_blocked(obj, review_path=path):
-        return False
-    if review_lane(obj, review_path=path) == "fast":
-        return False
-    if content_requires_four_eyes(obj) or requires_four_eyes(obj):
-        return True
-    duty_types = SLOW_BOOM_DUTY_TYPES if path == "boom" else SLOW_REVIEW_DUTY_TYPES
-    confirmed = obj.get("confirmed_object_type")
-    stored = obj.get("object_type")
-    proposed = obj.get("proposed_object_type")
-    if confirmed in duty_types:
-        return True
-    if stored in duty_types:
-        return True
-    if proposed in duty_types:
-        return True
-    return False
-
 
 def slow_review_duty(
     objects: Iterable[dict[str, Any]],
@@ -619,12 +484,6 @@ def _atomic_write_bytes(path: Path, payload: bytes) -> None:
 
 def _objects_jsonl_bytes(rows: list[dict[str, Any]]) -> bytes:
     return "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows).encode("utf-8")
-
-
-def default_url_fetcher(url: str) -> tuple[bytes, str, str]:
-    from src.ingest.ingest_limits_v1 import fetch_url_limited
-
-    return fetch_url_limited(url)
 
 
 def _is_word_bytes(data: bytes, filename: str, content_type: str | None) -> bool:
@@ -4300,7 +4159,7 @@ class OperationsConsole:
                 updated.append(deepcopy(refreshed))
             return updated
 
-    def _correct_object_revision(
+    def correct_object(
         self,
         *,
         actor_id: str,
@@ -4499,7 +4358,7 @@ class OperationsConsole:
         return deepcopy(revised)
 
     # Explicit repair calls the revision operation without the legacy override in ClosedLoopReviewConsole.
-    correct_object = _correct_object_revision
+    _correct_object_revision = correct_object
 
     def _recover_after_failed_correction(self) -> None:
         """Restore in-process maps after a failed correction; NOOIT replace the original error."""

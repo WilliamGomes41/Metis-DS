@@ -191,7 +191,7 @@ def source_accountability(objects, *, review_path="richtlijn", bindings=None, fr
     """
     from src.vorming.admission_gate_v1 import admission_of, is_boom_object
     from src.review.knowledge_path_v1 import content_reviewable, source_lineage_resolves, spans_are_exact
-    from src.operations_console_v1 import review_lane
+    from src.review.review_lane_v1 import review_lane
     from src.review.review_duty_v1 import review_duty_for, review_stage, exact_current_approver_ids
     from src.review.source_context_review_v1 import context_issues, role_of, links_of, verify_literal_source
     from src.vorming.knowledge_materialisation_v1 import _read_source_blocks

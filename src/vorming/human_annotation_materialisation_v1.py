@@ -83,7 +83,7 @@ def build_objects(seal, entries, *, fragments):
         document_id=context['document_id'], selected_ranges_by_block=occupied,
         assessments=inspection['source_assessments'], context_spans=context_spans,
         source_version=source_version, retain_unselected=check_input is None))
-    from src.operations_console_v1 import canonical_source_manifest, transform_generic
+    from src.vorming.semantic_transform_generic_v1 import canonical_source_manifest, transform_generic
     from src.vorming.admission_gate_v1 import apply_admission_gate
     from src.vorming.passage_register_v1 import apply_passage_register
     spec = document_spec(document_id=context['document_id'], title=context['title'], family=context['family'],

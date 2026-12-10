@@ -33,6 +33,7 @@ def offline_clock(monkeypatch):
         if key.startswith(("METIS_", "AZURE_", "G2_", "OPENAI_", "PG")):
             monkeypatch.delenv(key, raising=False)
     import src.operations_console_v1 as op
+    import src.utc_clock as utc_clock
     import src.operations_console_app as ui
     import src.settings.quality_evidence_v1 as quality
     import src.vorming.processing_retry_v1 as retry
@@ -51,6 +52,7 @@ def offline_clock(monkeypatch):
 
     stamp = "2026-10-17T08:00:00+00:00"
     monkeypatch.setattr(op, "utc_now", lambda: stamp)
+    monkeypatch.setattr(utc_clock, "utc_now", lambda: stamp)
     monkeypatch.setattr(op, "quality_instant", lambda: stamp)
     monkeypatch.setattr(op, "time", SimpleNamespace(monotonic=time.monotonic))
     monkeypatch.setattr(op.uuid, "uuid4", lambda: UUID(int=1))

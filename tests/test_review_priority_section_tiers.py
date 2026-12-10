@@ -12,7 +12,8 @@ from tests.review_authority_fixture_support import materialised_row, source_frag
 
 from copy import deepcopy
 
-from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED, ordinary_review_queue
+from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED
+from src.review.review_duty_v1 import ordinary_review_queue
 from src.object_taxonomy_v1 import (
     REVIEW_PRIORITY_FOCUS,
     REVIEW_PRIORITY_REGULAR,

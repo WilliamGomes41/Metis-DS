@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED, admission_of, blocked_audit_lane, ordinary_review_queue
+from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED, admission_of, blocked_audit_lane
+from src.review.review_duty_v1 import ordinary_review_queue
 from src.integrity_kernel import compute_canonical_object_hash
 from src.operations_console_app import create_console_app
 from src.operations_console_v1 import ConsoleError, OperationsConsole, is_slow_review_duty
