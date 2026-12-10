@@ -41,7 +41,7 @@ def test_empty_screens_name_the_next_step(production_console, production_app) ->
 
 def test_one_result_is_counted_in_the_singular() -> None:
     # The pager is shared by Documenten and Vorming; a browser pass showed "1 document".
-    source = (ROOT / "src/operations_console_app.py").read_text()
+    source = (ROOT / "src/console_presentation_v1.py").read_text()
     assert '{"document" if len(matches) == 1 else "documenten"}' in source
 
 
