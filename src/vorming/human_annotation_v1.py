@@ -18,7 +18,8 @@ from src.vorming.human_annotation_contract_v1 import (
 from src.vorming.human_annotation_preview_v1 import (
     _field_span, _validate, validate_historical_display, validate_stored_selection,
 )
-from src.vorming.annotation_write_guard_v1 import lock_current_source as _locked, require_input_storage
+from src.vorming.annotation_storage_guards_v1 import require_input_storage, require_revision_storage
+from src.vorming.annotation_write_guard_v1 import lock_current_source as _locked
 from src.vorming.human_annotation_records_v1 import owns_source, read_heads as _annotation_heads, read_set as _read_set
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.vorming.source_extraction_record_v1 import SourceIdentity, extraction_record, stored_extraction
@@ -218,7 +219,6 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
         compact = (expected_objects_revision or '').startswith(WITNESS)
         frontier = object_witness(con, snapshot_id) if compact else console.workflow_document_store.objects_revision(snapshot_id)
         if producer:
-            from src.vorming.human_annotation_build_v1 import require_revision_storage
             require_revision_storage(con)
             if frontier != expected_objects_revision:
                 fail('annotation_objects_stale')

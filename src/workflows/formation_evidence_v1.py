@@ -462,7 +462,7 @@ class FormationEvidence:
 
 
 def assert_human_activation(con, envelope, reference, *, objects):
-    from src.vorming.human_annotation_build_v1 import require_storage
+    from src.vorming.annotation_storage_guards_v1 import require_storage
     require_storage(con)
     latest = next(reversed(envelope.get('processing_attempts') or []), {})
     diagnostic = latest.get('diagnostic') or {}
@@ -499,7 +499,7 @@ def assert_human_activation(con, envelope, reference, *, objects):
     if len(objects) != len(expected) or {obj['object_id']:stable_json_hash(obj) for obj in objects} != expected:
         fail('human_result_changed')
     from src.vorming.processing_retry_v1 import assert_active, now
-    from src.vorming.source_selection_v1 import authorize_account
+    from src.vorming.source_selection_authorization_v1 import authorize_account
     assert_active({'processing_attempts': [attempt]}, attempt['attempt_id'], now())
     if (attempt.get('dispatch') or {}).get('state') != 'claimed' or not current['claim_token']:
         fail('claim_changed')
@@ -549,7 +549,7 @@ def assert_activation(con, envelope):
             or diagnostic.get('validator_input_ref') != current['input_ref']):
         fail('activation_changed')
     from src.vorming.processing_retry_v1 import assert_active, now
-    from src.vorming.source_selection_v1 import authorize_account
+    from src.vorming.source_selection_authorization_v1 import authorize_account
     try:
         assert_active({'processing_attempts':[active_attempt]}, latest['attempt_id'], now())
         dispatch = active_attempt.get('dispatch') or {}

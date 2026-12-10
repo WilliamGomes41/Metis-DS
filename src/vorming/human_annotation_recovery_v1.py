@@ -299,7 +299,7 @@ def _managed_action(con, actor_id, snapshot_id, attempt_id, kind, target):
 
 
 def current_build_stop(con, snapshot_id, attempt_id):
-    from src.vorming.human_annotation_build_v1 import latest_build
+    from src.vorming.human_annotation_records_v1 import latest_build
 
     active = latest_build(con, snapshot_id)
     return bool(active and active['attempt_id'] == attempt_id and active['state'] in {'failed', 'incomplete_budget', 'interrupted'}

@@ -10,7 +10,8 @@ from src.vorming import annotation_source_window_v1 as source
 from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import annotation_section_coverage_v1 as coverage
 from src.vorming.human_annotation_contract_v1 import selection_block_ids
-from src.vorming.source_selection_v1 import authorize_account
+from src.vorming.human_annotation_records_v1 import latest_build
+from src.vorming.source_selection_authorization_v1 import authorize_account
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
 from src.workflows.workflow_transaction_v1 import (
     workflow_read_transaction, workflow_transaction, workflow_transaction_active,
@@ -266,7 +267,6 @@ def _section_cores(con, row, nav, header, start, end, *, extra=()):
 
 def coverage_view(console, *, actor_id, snapshot_id, offset=0, extraction_hash=None, normalization=None):
     from src.vorming.annotation_document_check_v1 import read as read_round
-    from src.vorming.human_annotation_build_v1 import latest_build
 
     if type(offset) is not int or offset < 0:
         raise ConsoleError('annotation_source_position_invalid')
@@ -336,7 +336,6 @@ def overview(console, *,actor_id,snapshot_id,annotation_id=None,block=None,posit
 
 def _overview(console, con, row, nav, header, annotation_id, block, position, expected_objects_revision):
     from src.vorming.annotation_document_check_v1 import read as read_round
-    from src.vorming.human_annotation_build_v1 import latest_build
     from src.vorming.human_annotation_contract_v1 import historical_finding
     snapshot_id = row['snapshot_id']
     entry = _entry(con,snapshot_id,annotation_id)

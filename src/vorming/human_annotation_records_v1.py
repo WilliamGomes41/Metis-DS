@@ -29,3 +29,11 @@ def read_heads(con, snapshot_id):
             'FROM workflow.annotation_sets s LEFT JOIN workflow.annotation_heads h USING(snapshot_id) '
             'LEFT JOIN workflow.annotation_versions v ON (v.snapshot_id,v.annotation_id,v.revision)=(h.snapshot_id,h.annotation_id,h.revision) '
             'WHERE s.snapshot_id=%s GROUP BY s.generation', (snapshot_id,)).fetchone()
+
+
+def latest_build(connection, snapshot_id):
+    """Project the existing durable build command; never start or change a build."""
+    active = connection.execute("SELECT a.attempt_id,a.payload->>'state' AS state FROM workflow.annotation_build_commands c "
+        "JOIN workflow.processing_attempts a ON a.attempt_id=c.attempt_id WHERE c.snapshot_id=%s "
+        "ORDER BY a.started_at DESC,a.attempt_id DESC LIMIT 1", (snapshot_id,)).fetchone()
+    return dict(active) if active else None

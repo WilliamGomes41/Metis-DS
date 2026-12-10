@@ -4,61 +4,13 @@ from copy import deepcopy
 from src.integrity_kernel import stable_hash
 from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import human_annotation_v1 as annotations
+from src.vorming.annotation_storage_guards_v1 import require_revision_storage, require_storage
 from src.vorming.human_annotation_contract_v1 import MODE
+from src.vorming.human_annotation_records_v1 import latest_build
 from src.vorming.human_annotation_preview_v1 import inspect_for_overview
 from src.vorming.source_extraction_record_v1 import stored_extraction
 from src.workflows.processing_archives_v1 import encoded
 from src.workflows.workflow_transaction_v1 import workflow_transaction
-
-
-def require_storage(con):
-    if con.execute("SELECT to_regclass('workflow.annotation_seals') AS name").fetchone()['name'] is None:
-        annotations.fail('annotation_build_storage_not_ready')
-    annotations.require_input_storage(con)
-    required = {
-        ('annotation_seals', 'guard_annotation_seal_insert'),
-        ('annotation_seals', 'guard_annotation_seal_history'),
-        ('annotation_build_commands', 'guard_annotation_build_commands'),
-        ('annotation_build_commands', 'guard_annotation_build_receipt'),
-        ('processing_attempts', 'require_annotation_build_receipt'),
-        ('formation_evidence_members', 'guard_formation_evidence_member'),
-        ('annotation_sets', 'guard_annotation_source'),
-        ('document_objects', 'guard_annotation_object_insert'),
-        ('document_objects', 'guard_annotation_object_update'),
-        ('document_objects', 'guard_annotation_object_delete'),
-        ('document_objects', 'require_human_annotation_binding'),
-        ('processing_attempts', 'guard_annotation_legacy_attempt'),
-        ('processing_attempt_inputs', 'guard_annotation_legacy_attempt_input'),
-        ('documents', 'guard_annotated_document'),
-        ('documents', 'guard_active_formation_evidence'),
-        ('formation_evidence_roots', 'guard_formation_evidence_root'),
-        ('formation_evidence_roots', 'require_sealed_formation_evidence'),
-        ('document_inputs', 'ab_guard_document_input_variant'),
-    }
-    if document_check.storage_available(con):
-        required.update({
-            ('annotation_round_events', 'guard_annotation_round_history'),
-            ('annotation_seals', 'guard_annotation_document_check_seal'),
-            ('processing_attempts', 'guard_annotation_document_check_attempt'),
-        })
-    present = {(row['table_name'], row['name']) for row in con.execute(
-        "SELECT c.relname AS table_name,t.tgname AS name FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid "
-        "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='workflow' AND t.tgenabled IN ('O','A')").fetchall()}
-    constraint = con.execute("SELECT convalidated FROM pg_constraint WHERE conrelid='workflow.formation_evidence_roots'::regclass "
-                             "AND conname='formation_evidence_producer' AND contype='c'").fetchone()
-    if not required <= present or not constraint or not constraint['convalidated']:
-        annotations.fail('annotation_build_storage_not_ready')
-
-
-def require_revision_storage(con):
-    row = con.execute("SELECT to_regprocedure('workflow.annotation_pending_objects(text)') AS name, "
-        "(SELECT count(*) FROM pg_trigger WHERE tgenabled IN ('O','A') AND "
-        "((tgrelid='workflow.annotation_seals'::regclass AND tgname='guard_annotation_revision_basis' AND tgdeferrable AND tginitdeferred) "
-        "OR (tgrelid='workflow.annotation_heads'::regclass AND tgname='guard_annotation_current_input' AND tgdeferrable AND tginitdeferred) "
-        "OR (tgrelid='workflow.formation_evidence_roots'::regclass AND tgname='guard_annotation_revision_producer') "
-        "OR (tgrelid='workflow.publish_authorizations'::regclass AND tgname='guard_annotation_pending_approval'))) AS guards").fetchone()
-    if row['name'] is None or row['guards'] != 4:
-        annotations.fail('annotation_revision_storage_not_ready')
 
 
 def _capture(con, snapshot_id, store, actor_id):
@@ -101,14 +53,6 @@ def _capture(con, snapshot_id, store, actor_id):
             'version': 'human-annotation-revision-v1', 'proof_id': producer, 'actor_id': actor_id,
             'objects': current_revisions(history, snapshot_id=snapshot_id)})
     return row, entries, {**basis, 'overview_hash': stable_hash(basis)}
-
-
-def latest_build(connection, snapshot_id):
-    """Project the existing durable build command; never start or change a build."""
-    active = connection.execute("SELECT a.attempt_id,a.payload->>'state' AS state FROM workflow.annotation_build_commands c "
-        "JOIN workflow.processing_attempts a ON a.attempt_id=c.attempt_id WHERE c.snapshot_id=%s "
-        "ORDER BY a.started_at DESC,a.attempt_id DESC LIMIT 1", (snapshot_id,)).fetchone()
-    return dict(active) if active else None
 
 
 def overview(console, *, actor_id, snapshot_id, include_coverage=False):

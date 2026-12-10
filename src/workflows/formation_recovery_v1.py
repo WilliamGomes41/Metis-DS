@@ -272,7 +272,7 @@ def _validate_annotations(con):
             fail('annotation_round_invalid')
         seals=con.execute('SELECT * FROM workflow.annotation_seals WHERE snapshot_id=%s', (sid,)).fetchall()
         if seals:
-            from src.vorming.human_annotation_build_v1 import require_storage
+            from src.vorming.annotation_storage_guards_v1 import require_storage
             require_storage(con)
         for seal in seals:
             body=seal['payload']

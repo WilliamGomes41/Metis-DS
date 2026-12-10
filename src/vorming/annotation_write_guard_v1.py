@@ -1,25 +1,10 @@
 """Lock and validate the prepared source for an existing annotation write."""
 
 from src.review.decision_successor_v1 import assert_parent_current
+from src.vorming.annotation_storage_guards_v1 import require_input_storage
 from src.vorming.decision_tree_contract_v1 import MODEL_ROUTE_RETIRED
 from src.vorming.human_annotation_contract_v1 import fail
 from src.vorming.source_selection_authorization_v1 import authorize
-
-
-def require_input_storage(con):
-    """New input is safe only with its actual enabled native rollback fences."""
-    row = con.execute(
-        "SELECT count(*) AS n FROM pg_catalog.pg_trigger t "
-        "JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid "
-        "JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace "
-        "WHERE n.nspname='workflow' AND t.tgenabled IN ('O','A') "
-        "AND t.tgdeferrable AND t.tginitdeferred "
-        "AND t.tgfoid=to_regprocedure('workflow.guard_annotation_input_transition()') "
-        "AND ((c.relname='annotation_versions' AND t.tgname='guard_annotation_input_transition') "
-        "OR (c.relname='annotation_heads' AND t.tgname='guard_annotation_head_transition'))"
-    ).fetchone()
-    if row['n'] != 2:
-        fail('annotation_input_storage_not_ready')
 
 
 def lock_current_source(console, con, actor_id, snapshot_id):
