@@ -76,5 +76,5 @@ William geeft zijn letterlijke GO voor de exacte PR-head zodra de verplichte CI-
 - [ ] `pytest -q`
 <!-- Permanente overdracht: afrondende PR → `Closes #N` + `Fixes MET-N`;
 deel-PR → `Part of MET-N` + `Refs #N`, en geen `met-N` in de branchnaam.
-Voeg daarnaast het blok uit docs/agents/linear-github-handoff.md toe met de echte head-SHA. De handoff-contractcheck
-weigert ontbrekende of achterhaalde overdracht. Dit vervangt geen inhoudelijk bewijs. -->
+De handoff-contractcheck eist precies één geldige MET-koppeling. Het overdrachtsblok uit
+docs/agents/linear-github-handoff.md is optioneel en hoeft niet na elke push bij. Dit vervangt geen inhoudelijk bewijs. -->

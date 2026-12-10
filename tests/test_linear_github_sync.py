@@ -27,13 +27,13 @@ def test_annotation_workprocess_implementation_has_its_own_work_package():
     bindings = sync.load_bindings()
     assert sync.Binding(1239, "MET-170") in bindings
     body = "Part of MET-170.\n" + handoff(linear_issue="MET-170")
-    sync.validate_pr_handoff(body, SHA, bindings, branch="feat/annoteren-werkproces")
+    sync.validate_pr_handoff(body, bindings, branch="feat/annoteren-werkproces")
 
 
 def test_incident_pr_handoff_is_supported_by_repository_bindings():
     bindings = sync.load_bindings()
     body = "Part of MET-48.\n" + handoff(linear_issue="MET-48")
-    sync.validate_pr_handoff(body, SHA, bindings, branch="chore/issue-proof")
+    sync.validate_pr_handoff(body, bindings, branch="chore/issue-proof")
     assert sync.Binding(974, "MET-48") in bindings
 
 
@@ -42,7 +42,7 @@ def test_meaning_reliability_design_has_valid_work_package_handoff():
     bindings = sync.load_bindings()
     assert sync.Binding(1098, "MET-109") in bindings
     body = "Part of MET-109.\n" + handoff(linear_issue="MET-109")
-    sync.validate_pr_handoff(body, SHA, bindings, branch="chore/issue-proof")
+    sync.validate_pr_handoff(body, bindings, branch="chore/issue-proof")
     design = (Path(__file__).resolve().parents[1]
               / "docs/change-contracts/1098-betekenisbetrouwbaarheid.md").read_text()
     assert "https://github.com/WilliamGomes41/Metis-DS/issues/1098" in design
@@ -54,7 +54,7 @@ def test_pr_template_sync_fix_has_closing_work_package_binding():
     bindings = sync.load_bindings()
     assert sync.Binding(1130, "MET-131") in bindings
     body = "Closes #1130\nFixes MET-131\n" + handoff(linear_issue="MET-131", remaining_work=False)
-    sync.validate_pr_handoff(body, SHA, bindings, branch="chore/issue-proof")
+    sync.validate_pr_handoff(body, bindings, branch="chore/issue-proof")
 
 
 @pytest.mark.parametrize(("body", "remaining_work", "branch", "error"), [
@@ -69,12 +69,17 @@ def test_pr_template_sync_fix_has_closing_work_package_binding():
     ("Part of MET-36\nRefs #729", True, "feat/729-slice", None),
     ("Resolves #729\nCloses MET-36", False, "feat/met-36-finish", None),
     ("Fix: WilliamGomes41/Metis-DS#729\nFixes met-36", False, "feat/729-finish", None),
+    # remaining_work None: the PR has no handoff block; the link alone decides.
+    ("Part of MET-36\nRefs #729", None, "feat/729-slice", None),
+    ("Closes #729\nFixes MET-36", None, "feat/729", None),
+    ("Fixes MET-36", None, "feat/729", "GitHub-issue #729"),
+    ("Part of MET-36", None, "feat/MET-36-slice", "Linear-ID in de branchnaam"),
 ])
 def test_event_gate_checks_closing_and_partial_semantics(tmp_path, capsys, monkeypatch, body, remaining_work, branch, error):
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"pull_request": {
         "number": 123, "base": {"sha": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=sync.CONFIG.parents[1], text=True).strip()},
-        "body": body + "\n" + handoff(remaining_work=remaining_work),
+        "body": body if remaining_work is None else body + "\n" + handoff(remaining_work=remaining_work),
         "head": {"sha": SHA, "ref": branch},
     }}), encoding="utf-8")
     def read(_api, path):
@@ -88,7 +93,7 @@ def test_event_gate_checks_closing_and_partial_semantics(tmp_path, capsys, monke
     monkeypatch.setattr(sync.Api, "github", read)
     assert sync.main(["--validate-event", str(event)]) == (1 if error else 0)
     result = capsys.readouterr()
-    assert error in result.err if error else "exacte head" in result.out
+    assert error in result.err if error else "PR-koppeling met Linear geldig" in result.out
 
 
 class GitHub:
@@ -194,15 +199,25 @@ def test_dry_run_and_ambiguous_comment_do_not_write():
     assert not linear.writes
 
 
-def test_handoff_gate_rejects_missing_wrong_target_and_stale_head():
+def test_handoff_gate_rejects_missing_link_wrong_target_and_invalid_block():
     bindings = [sync.Binding(729, "MET-36")]
-    for body in ["Part of MET-36.", "Part of MET-36.\n" + handoff(head="b" * 40),
+    for body in ["Refs #729", "Part of MET-43.",
                  "Part of MET-36.\n" + handoff(linear_issue="MET-43"),
                  "Part of MET-36.\n" + handoff(next_step=""),
+                 "Part of MET-36.\n<!-- metis-linear-handoff-v1 -->",
                  "Part of MET-36. Part of MET-43.\n" + handoff()]:
         with pytest.raises(sync.SyncError):
-            sync.validate_pr_handoff(body, SHA, bindings, branch="chore/issue-proof")
-    sync.validate_pr_handoff("Part of MET-36.\n" + handoff(), SHA, bindings, branch="chore/issue-proof")
+            sync.validate_pr_handoff(body, bindings, branch="chore/issue-proof")
+    sync.validate_pr_handoff("Part of MET-36.\n" + handoff(), bindings, branch="chore/issue-proof")
+
+
+def test_link_alone_is_enough_and_handoff_is_not_pinned_to_the_latest_commit():
+    # #1387: every push or merge of main made a pinned handoff stale and the
+    # required check red, while the Linear link that drives the board was intact.
+    bindings = [sync.Binding(729, "MET-36")]
+    sync.validate_pr_handoff("Part of MET-36.", bindings, branch="chore/issue-proof")
+    sync.validate_pr_handoff("Closes #729\nFixes MET-36", bindings, branch="feat/729")
+    sync.validate_pr_handoff("Part of MET-36.\n" + handoff(head="b" * 40), bindings, branch="chore/issue-proof")
 
 
 def test_untrusted_handoff_cannot_supply_next_step_and_latest_trusted_one_wins():
@@ -252,7 +267,7 @@ def test_closing_and_partial_keywords_are_one_primary_link(keyword):
     partial = keyword == "Part of"
     github_link = "Refs #729" if partial else "Closes #729"
     body = f"{github_link}\n{keyword} MET-36\n" + handoff(remaining_work=partial)
-    sync.validate_pr_handoff(body, SHA, bindings, branch="chore/issue-proof")
+    sync.validate_pr_handoff(body, bindings, branch="chore/issue-proof")
     gh = GitHub()
     gh.prs[0]["body"] = body
     assert [p["number"] for p in sync.snapshot(bindings[0], gh, gh.pulls())["pulls"]] == [945]
@@ -260,7 +275,7 @@ def test_closing_and_partial_keywords_are_one_primary_link(keyword):
 
 def test_two_primary_links_are_rejected_even_with_mixed_keywords():
     with pytest.raises(sync.SyncError):
-        sync.validate_pr_handoff("Fixes MET-36. Part of MET-43.\n" + handoff(), SHA,
+        sync.validate_pr_handoff("Fixes MET-36. Part of MET-43.\n" + handoff(),
                                  [sync.Binding(729, "MET-36"), sync.Binding(730, "MET-43")], branch="feat/729")
 
 

@@ -101,21 +101,22 @@ def read_handoff(body: str, identifier: str) -> dict | None:
         raise SyncError("Overdracht bevat ongeldig JSON/type") from exc
 
 
-def validate_pr_handoff(body: str, head: str, bindings: list[Binding], *, branch: str) -> None:
+def validate_pr_handoff(body: str, bindings: list[Binding], *, branch: str) -> None:
     targets = PRIMARY.findall(body)
     by_identifier = {binding.linear_issue: binding for binding in bindings}
     if len(targets) != 1 or targets[0][1].upper() not in by_identifier:
         raise SyncError("PR vereist precies één geconfigureerde Fixes/Closes/Resolves/Part of MET-koppeling")
     keyword, identifier = targets[0]
     binding = by_identifier[identifier.upper()]
-    handoff = read_handoff(body, binding.linear_issue)
-    if handoff is None or handoff["head"] != head:
-        raise SyncError("PR-overdracht ontbreekt of head is achterhaald")
     if not isinstance(branch, str) or not branch.strip():
         raise SyncError("PR-branchnaam ontbreekt")
 
     partial = keyword.casefold() == "part of"
-    if partial != handoff["remaining_work"]:
+    # The link drives the Linear board and Done on merge. A handoff block is
+    # optional context: when present it must be valid, but it is not pinned to
+    # the latest commit, so a push or a merge of main does not turn this red.
+    handoff = read_handoff(body, binding.linear_issue)
+    if handoff is not None and partial != handoff["remaining_work"]:
         raise SyncError("PR-koppeling en resterend werk spreken elkaar tegen")
     closing_targets = {target.casefold() for target in GITHUB_CLOSING.findall(body)}
     if partial:
@@ -447,8 +448,8 @@ def main(argv=None) -> int:
             # A rerun keeps the original event, while PR text and issue labels
             # can change independently. Only its checked-out base stays pinned.
             bindings = event_bindings({**pr, "base": original["base"]}, GitHub(api))
-            validate_pr_handoff(pr.get("body") or "", pr["head"]["sha"], bindings, branch=pr["head"]["ref"])
-            print("PR-overdracht geldig op exacte head")
+            validate_pr_handoff(pr.get("body") or "", bindings, branch=pr["head"]["ref"])
+            print("PR-koppeling met Linear geldig")
         elif args.check_config:
             print(f"Scope en {len(load_bindings())} unieke historische koppelingen geldig")
         else:

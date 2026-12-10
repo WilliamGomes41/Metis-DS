@@ -36,8 +36,8 @@ def test_authorized_binding_is_shared_and_needs_no_code_commit():
             '{"version":1,"linear_issue":"MET-212","head":"' + sha +
             '","remaining_work":false,"next_step":"Review","evidence":[]}\n-->')
     with pytest.raises(sync.SyncError):
-        sync.validate_pr_handoff(body, sha, [], branch="codex/1337")
-    sync.validate_pr_handoff(body, sha, expected, branch="codex/1337")
+        sync.validate_pr_handoff(body, [], branch="codex/1337")
+    sync.validate_pr_handoff(body, expected, branch="codex/1337")
 
 
 @pytest.mark.parametrize("event", [[], [labeled("linear:MET-212", actor=999)],
