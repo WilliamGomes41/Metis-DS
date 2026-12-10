@@ -691,6 +691,7 @@
     {
       "id": "1321-049",
       "path": "src/vorming/human_annotation_v1.py",
+      "moved_to": "src/vorming/annotation_write_guard_v1.py",
       "lines": [
         77,
         81
@@ -698,6 +699,9 @@
       "category": "Historie, overgang en herstel",
       "anchor": {
         "text": "if envelope['class'] == 'beslisboom' and not (envelope.get('received_source') or {}).get('formation_route'):\nfrom src.vorming.human_annotation_decision_tree_v1 import RETIRED\nhistory = console._processing_command_envelope(snapshot_id)"
+      },
+      "moved_anchor": {
+        "text": "if envelope['class'] == 'beslisboom' and not (envelope.get('received_source') or {}).get('formation_route'):\nhistory = console._processing_command_envelope(snapshot_id)\nif any(a.get('error_code') == MODEL_ROUTE_RETIRED for a in history.get('processing_attempts', [])):"
       },
       "status": "open",
       "reason": "Bepaal welke opgeslagen dossiers en onderbroken pogingen dit bereik nodig hebben."
