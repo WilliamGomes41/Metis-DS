@@ -8,7 +8,9 @@ from tests.semantic_fixture_support import bind_fixture_selections
 from copy import deepcopy
 from datetime import timedelta
 import json
+import platform
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -76,6 +78,36 @@ def test_replay_refuses_missing_changed_version_or_corrupted_input():
     attempt["diagnostic"]["proposal"]["objects"] = []
     assert replay_diagnostic(attempt)["reason_code"] == "diagnostic_input_integrity_failed"
     attempt["diagnostic"]["validator_identity"] = {}
+    assert replay_diagnostic(attempt)["reason_code"] == "diagnostic_validator_version_unavailable"
+
+
+def test_replay_accepts_exact_pre_centralization_diagnostic(monkeypatch):
+    from src.integrity_kernel import stable_hash
+    from src.vorming import attempt_diagnostics_v1 as diagnostics, diagnostic_hash_transition_v1 as transition
+
+    archive = Path(__file__).parent / "fixtures" / "diagnostic_before_hash_centralization.json"
+    attempt = json.loads(archive.read_text(encoding="utf-8"))
+    recorded = attempt["diagnostic"]
+    # Keep the transition test portable across Python patch releases. The
+    # production gate must still require the same recorded interpreter.
+    recorded["validator_identity"]["python_version"] = platform.python_version()
+    current_validator = diagnostics.validator_identity()
+    current_sources = {key: value for key, value in current_validator.items() if key != "python_version"}
+    # Exercise the pair in future validator versions without expanding the
+    # allowance declared for the deployed transition.
+    monkeypatch.setattr(transition, "CENTRALIZED_SOURCES", stable_hash(current_sources))
+    assert replay_diagnostic(attempt)["reason_code"] == "recommendation_strength_literal_mismatch"
+
+    wrong_python = deepcopy(attempt)
+    wrong_python["diagnostic"]["validator_identity"]["python_version"] = "0.0.0"
+    assert replay_diagnostic(wrong_python)["reason_code"] == "diagnostic_validator_version_unavailable"
+
+    tampered = deepcopy(attempt)
+    tampered["diagnostic"]["proposal"]["objects"] = []
+    assert replay_diagnostic(tampered)["reason_code"] == "diagnostic_input_integrity_failed"
+
+    changed_validator = {**current_validator, "integrity_kernel.py": "0" * 64}
+    monkeypatch.setattr(diagnostics, "validator_identity", lambda: changed_validator)
     assert replay_diagnostic(attempt)["reason_code"] == "diagnostic_validator_version_unavailable"
 
 

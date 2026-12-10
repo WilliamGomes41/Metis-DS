@@ -8,7 +8,6 @@ Fixture mode remains file-backed and explicitly synthetic.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import time
@@ -27,6 +26,7 @@ from .settings.api_access_v1 import CHECK_SCOPE, ApiAccessPrincipal, ApiAccessSt
 from .retrieval.answerability_gate_v1 import AnswerabilityConfig
 from .publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError, PostgresCanonicalPublicationStore
 from .g2_source_store import AzureBlobSourceStore
+from .integrity_kernel import stable_hash
 from .retrieval.hybrid_retrieval_v1 import HybridConfig
 from .retrieval.lexical_retrieval_v1 import RetrievalConfig
 from .object_taxonomy_v1 import serving_block_reason
@@ -361,8 +361,7 @@ def _corpus_revision(records: list[dict[str, Any]]) -> str:
         )
         for row in records
     ]
-    payload = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+    return stable_hash(identity)
 
 
 class ProductState:

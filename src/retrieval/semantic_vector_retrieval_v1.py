@@ -17,7 +17,6 @@ Safety properties:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import unicodedata
@@ -29,12 +28,9 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
+from src.integrity_kernel import stable_hash
+
 ENGINE_VERSION = "local-char-tfidf-vector-v1.0.0"
-
-
-def _canonical_hash(value: Any) -> str:
-    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
 
 
 def normalize_text(text: str) -> str:
@@ -87,7 +83,7 @@ class LocalVectorIndex:
                 for r in self.records
             ],
         }
-        self.index_signature = _canonical_hash(signature_input)
+        self.index_signature = stable_hash(signature_input)
         self.vectorizer: TfidfVectorizer | None = None
         self.matrix = None
         if self.records:

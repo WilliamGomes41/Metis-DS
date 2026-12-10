@@ -8,12 +8,12 @@ transform can still resolve the exact source locators.
 from __future__ import annotations
 
 import re
-import hashlib
-import json
 from contextvars import ContextVar
 from functools import wraps
 from copy import deepcopy
 from typing import Any, Iterable
+
+from src.integrity_kernel import stable_hash
 
 _RUN_CACHE = ContextVar("source_reconstruction_run_cache", default=None)
 
@@ -333,8 +333,7 @@ def reconstruct_source_fragments(
     key = None
     if cache is not None:
         try:
-            key = hashlib.sha256(json.dumps(fragments, sort_keys=True, ensure_ascii=False,
-                                          separators=(",", ":")).encode()).hexdigest()
+            key = stable_hash(fragments)
         except (TypeError, ValueError):
             pass  # Cache support must not redefine the source input contract.
         if key in cache:

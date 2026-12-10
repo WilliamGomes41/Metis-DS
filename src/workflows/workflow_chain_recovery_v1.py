@@ -11,6 +11,7 @@ import zipfile
 from contextlib import nullcontext
 from graphlib import CycleError, TopologicalSorter
 from copy import deepcopy
+from pathlib import Path
 from typing import Any, Mapping
 from uuid import UUID
 
@@ -887,6 +888,86 @@ def verify_workflow_chain_backup(archive: Any) -> dict[str, Any]:
     except Exception as exc:
         errors.append(f"workflow_backup_verification_failed:{type(exc).__name__}")
     return {"ok": not errors, "errors": errors}
+
+
+def audit_workflow_hashes(archive: Path) -> dict[str, Any]:
+    """Report hash drift from a local backup without changing recovery or data."""
+    from src.console_error import ConsoleError
+    from src.integrity_kernel import exact_review_snapshot_hash, raw_fragment_hash, validate_hashes
+    from src.vorming.extract_html_v1 import PARSER_VERSION
+    from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
+
+    counts = dict(workflow_objects=0, review_bindings=0, retained_extractions=0, html_fragments=0)
+    with archive.open("rb") as stream:
+        errors = verify_workflow_chain_backup(stream)["errors"]
+        if errors:
+            return {"ok": False, "errors": errors, "checked": counts, "audit_completed": False}
+        with zipfile.ZipFile(stream) as zipf:
+            state = json.loads(zipf.read("database.json"))
+    objects = {}
+    for row in _rows(state, "document_objects"):
+        key = (row["snapshot_id"], row["object_id"], row["object_version"])
+        payload = row["payload"]
+        counts["workflow_objects"] += 1
+        if (payload.get("object_id"), payload.get("object_version")) != key[1:]:
+            errors.append(f"workflow_hash_object_identity_mismatch:{':'.join(key)}")
+        try:
+            errors.extend(f"{reason}:{':'.join(key)}" for reason in validate_hashes(payload))
+            objects[key] = exact_review_snapshot_hash(payload)
+        except (AttributeError, TypeError, ValueError):
+            errors.append(f"workflow_hash_object_payload_unreadable:{':'.join(key)}")
+
+    for row in _rows(state, "publish_authorizations"):
+        if not row["valid"]:
+            continue
+        counts["review_bindings"] += 1
+        key = (row["snapshot_id"], row["object_id"], row["object_version"])
+        if key not in objects:
+            errors.append(f"workflow_hash_binding_target_unavailable:{':'.join(key)}")
+        elif row["canonical_object_hash"] != objects[key]:
+            errors.append(f"workflow_hash_binding_mismatch:{':'.join(key)}")
+
+    documents = {row["snapshot_id"]: row for row in _rows(state, "documents")}
+    formation = state.get("formation_recovery") or {}
+    retained = [((row["snapshot_id"], row["record_hash"]), row["payload"])
+                for row in (formation.get("tables") or {}).get("prepared_extraction_versions", [])]
+    for sid, document in documents.items():
+        record = document["envelope_payload"].get(KEY)
+        if KEY in document["envelope_payload"] and not isinstance(record, dict):
+            # Absence and header-only records are legitimate; a malformed value is corruption.
+            errors.append(f"workflow_hash_retained_extraction_mismatch:{sid}:")
+        elif isinstance(record, dict) and "fragments" in record:
+            entry = ((sid, str(record.get("record_hash") or "")), record)
+            # Only an identical copy is a duplicate; a drifted envelope copy is audited on its own.
+            if entry not in retained:
+                retained.append(entry)
+
+    for (sid, record_hash), record in retained:
+        counts["retained_extractions"] += 1
+        document = documents.get(sid)
+        try:
+            if document is None or record.get("record_hash") != record_hash:
+                raise ValueError("retained extraction identity mismatch")
+            fragments = stored_extraction({
+                "snapshot_id": sid, "source_id": document["source_id"], "document_id": document["document_id"],
+                "sha256": document["source_sha256"], "version": document["source_version"],
+                "content_kind": document["content_kind"], KEY: record,
+            })
+        except (AttributeError, ConsoleError, KeyError, TypeError, ValueError):
+            errors.append(f"workflow_hash_retained_extraction_mismatch:{sid}:{record_hash}")
+            continue
+        for fragment in fragments:
+            if fragment.get("parser_version") != PARSER_VERSION:
+                continue
+            counts["html_fragments"] += 1
+            try:
+                valid = raw_fragment_hash(fragment) == fragment.get("fragment_hash")
+            except (KeyError, TypeError, ValueError):
+                valid = False
+            if not valid:
+                errors.append(f"workflow_hash_html_fragment_mismatch:{sid}:{fragment.get('fragment_id', '')}")
+
+    return {"ok": not errors, "errors": errors, "checked": counts, "audit_completed": True}
 
 
 def backup_workflow_chain(archive: Any, *, database: PostgresWorkflowRecoveryAdapter, source_store: Any, runtime_root: Any = None, audit_archive_store: Any = None) -> dict[str, Any]:

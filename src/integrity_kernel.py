@@ -157,6 +157,15 @@ def verify_source_binary(binary_path: Path, expected_sha256: str | None = None) 
     return result
 
 
+def raw_fragment_hash(raw: dict[str, Any]) -> str:
+    # Raw schema v1.1 adds a locator. Legacy fragments retain their exact hash.
+    keys = ["fragment_id", "document_id", "source_id", "source_page", "bbox"]
+    if "source_locator" in raw:
+        keys.append("source_locator")
+    keys += ["raw_text", "clean_text", "section_path", "heading", "sequence", "parser_version"]
+    return stable_hash({key: raw[key] for key in keys})
+
+
 def validate_source_fragments(obj: dict[str, Any], raw_objects: dict[str, dict[str, Any]] | None = None) -> list[str]:
     errors: list[str] = []
     refs = (obj.get("provenance") or {}).get("source_fragments") or []
@@ -175,15 +184,8 @@ def validate_source_fragments(obj: dict[str, Any], raw_objects: dict[str, dict[s
                 errors.append(f"source_fragment_not_found:{rid}")
                 continue
             if raw.get("fragment_id"):
-                # Raw schema v1.0 is PDF-centric. v1.1 adds a source-neutral
-                # source_locator. Preserve the old hash contract for legacy
-                # fragments and include the locator only when present.
-                keys = ["fragment_id","document_id","source_id","source_page","bbox"]
-                if "source_locator" in raw:
-                    keys.append("source_locator")
-                keys += ["raw_text","clean_text","section_path","heading","sequence","parser_version"]
                 try:
-                    actual = stable_hash({k: raw[k] for k in keys})
+                    actual = raw_fragment_hash(raw)
                 except KeyError:
                     errors.append(f"source_fragment_malformed:{rid}")
                     continue

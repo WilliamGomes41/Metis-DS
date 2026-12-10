@@ -283,8 +283,7 @@
       "anchor": {
         "symbol": "_stable_json_hash"
       },
-      "status": "open",
-      "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies.",
+      "status": "removed",
       "unique_name": true
     },
     {

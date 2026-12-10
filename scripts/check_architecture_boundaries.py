@@ -9,6 +9,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKER_ONLY_PREFIXES = ("docling", "docling_core", "src.docling_worker_v1")
 SDK_OWNER = "src/docling_worker_v1.py"
+HASH_OWNER = "src/integrity_kernel.py"
+# Persisted formats with different JSON bytes. A new hash belongs in the kernel.
+LEGACY_JSON_HASHES = {
+    ("src/review/beslisboom_path_v1.py", "extract_boom_fragments"),
+    ("src/publication/publication_refusal_store_v1.py", "dedup_key"),
+}
 PROTECTED_MODULES = (
     "src/integrity_kernel.py",
     "src/object_taxonomy_v1.py",
@@ -82,6 +88,51 @@ def _imports(tree: ast.AST, path: str):
                     yield node.lineno, module
 
 
+def _json_hash_copies(tree: ast.AST, path: str):
+    """Find direct JSON-to-SHA-256 flows, including simple local aliases."""
+    sha_calls = {"sha256", "hashlib.sha256", "sha256_bytes"}
+    dumps_calls = {"json.dumps"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "hashlib" and alias.asname:
+                    sha_calls.add(alias.asname + ".sha256")
+                if alias.name == "json" and alias.asname:
+                    dumps_calls.add(alias.asname + ".dumps")
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if (node.module, alias.name) in {("hashlib", "sha256"), ("src.integrity_kernel", "sha256_bytes")}:
+                    sha_calls.add(alias.asname or alias.name)
+                if node.module == "json" and alias.name == "dumps":
+                    dumps_calls.add(alias.asname or alias.name)
+
+    def scan(node, names, function):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names, function = dict(names), node.name
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            serialized = from_dumps(node.value, names)
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    names[target.id] = serialized
+        if (isinstance(node, ast.Call) and node.args and ast.unparse(node.func) in sha_calls
+                and from_dumps(node.args[0], names) and (path, function) not in LEGACY_JSON_HASHES):
+            yield node.lineno
+        for child in ast.iter_child_nodes(node):
+            yield from scan(child, names, function)
+
+    def from_dumps(value, names):
+        if isinstance(value, ast.Name):
+            return names.get(value.id, False)
+        if not isinstance(value, ast.Call):
+            return False
+        if isinstance(value.func, ast.Attribute) and value.func.attr == "encode":
+            return from_dumps(value.func.value, names)
+        return ast.unparse(value.func) in dumps_calls
+
+    yield from scan(tree, {}, "")
+
+
 def check_boundaries(root: Path) -> list[str]:
     errors: list[str] = []
     source = root / "src"
@@ -98,6 +149,9 @@ def check_boundaries(root: Path) -> list[str]:
             errors.append(f"{relative}: cannot inspect Python source: {exc}")
             continue
         violations = set()
+        if relative != HASH_OWNER:
+            errors.extend(f"{relative}:{line}: use integrity_kernel.stable_hash for JSON hashing"
+                          for line in sorted(set(_json_hash_copies(tree, relative))))
         for line, module in _imports(tree, relative):
             if relative != SDK_OWNER and _matches(module, WORKER_ONLY_PREFIXES):
                 violations.add((line, "docling-worker-only", module))
