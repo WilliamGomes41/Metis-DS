@@ -8,12 +8,12 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 from src.vorming.source_reference_primitives_v1 import LINKS_KEY, ROLE_KEY, links_of, literal_identity, role_of
-
-CONTRACT = "source-context-review-v1"
-
+from src.vorming.source_reference_primitives_v1 import (
+    CONTRACT,
+)
 
 def context_issues(objects: Iterable[dict[str, Any]]) -> dict[str, list[str]]:
-    from src.review.review_card_facts_v1 import literal_link_matches, literal_refs_match
+    from src.review.review_card_proof_v1 import literal_link_matches, literal_refs_match
     rows = list(objects)
     by_id = {str(row.get("object_id") or ""): row for row in rows}
     issues: dict[str, list[str]] = {}
@@ -101,7 +101,7 @@ def verify_literal_source(obj: dict[str, Any], fragments: list[dict[str, Any]], 
     source_blocks may carry the caller's full-source view of these same,
     unchanged fragments; every check below still runs per object.
     """
-    from src.review.review_card_facts_v1 import ReviewFactSources
+    from src.review.review_card_proof_v1 import ReviewFactSources
     if isinstance(fragments, ReviewFactSources):
         return bool(source_hash and (obj.get('source') or {}).get('source_checksum') == source_hash
                     and fragments.proof_for(obj)['literal'])

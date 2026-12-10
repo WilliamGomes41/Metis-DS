@@ -24,6 +24,9 @@ from src.azure_postgres_credential_v1 import (
     azure_postgres_tls_options, postgres_dsn_tls_options, shared_postgres_credential,
 )
 from src.integrity_kernel import compute_canonical_object_hash, stable_hash
+from src.publication.publication_store_error_v1 import (
+    CanonicalPublicationStoreError,
+)
 
 AZURE_POSTGRES_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
 _RELEASE_READER = ContextVar('metis_canonical_release_reader', default=None)
@@ -43,10 +46,6 @@ REQUIRED_TABLES = frozenset(
 INTERNAL_OBJECT_CHANNEL = "internal_test"
 PRODUCTION_OBJECT_CHANNEL = "production"
 OBJECT_RELEASE_CHANNELS = frozenset({INTERNAL_OBJECT_CHANNEL, PRODUCTION_OBJECT_CHANNEL})
-
-
-class CanonicalPublicationStoreError(RuntimeError):
-    """Fail-closed durable publication error."""
 
 
 @dataclass(frozen=True)

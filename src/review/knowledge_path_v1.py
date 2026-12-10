@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.review.review_object_kind_v1 import authoritative_review_type
 from src.vorming.semantic_passage_v1 import SELECTION_ORIGIN_COVERAGE, SELECTION_ORIGIN_PROPOSAL
 from src.vorming.source_reference_primitives_v1 import spans_are_exact
 
@@ -90,7 +91,7 @@ def content_reviewable(obj: dict[str, Any]) -> bool:
     is not a knowledge candidate. Boom construction does not use this predicate.
     """
 
-    from src.vorming.admission_gate_v1 import is_boom_object
+    from src.review.beslisboom_path_v1 import is_boom_object
     if is_boom_object(obj):
         return False
     if str(obj.get("object_type") or "").strip() == "document":
@@ -149,7 +150,7 @@ def source_lineage_resolves(obj: dict[str, Any], *, fragments) -> bool:
     additionally resolve against the verified snapshot's retained extraction.
     This reader never stamps or rewrites a persisted object or binding.
     """
-    from src.review.review_card_facts_v1 import ReviewFactSources
+    from src.review.review_card_proof_v1 import ReviewFactSources
     if isinstance(fragments, ReviewFactSources):
         return fragments.proof_for(obj)['lineage']
     if fragments is None or not has_exact_source_spans(obj):
@@ -160,3 +161,13 @@ def source_lineage_resolves(obj: dict[str, Any], *, fragments) -> bool:
     except (ValueError, KeyError, TypeError):
         return False
     return True
+
+
+def is_knowledge_object(obj: dict[str, Any], review_path: str | None = None) -> bool:
+    """Documents, headings, boom paths and source records are not knowledge objects."""
+    if str(obj.get("object_type") or "") == "document":
+        return False
+    # On the boom path a ``path`` is structure, never advice (review_lane).
+    if review_path == "boom" and authoritative_review_type(obj) == "path":
+        return False
+    return candidate_lifecycle(obj) not in {"structure", "source"}

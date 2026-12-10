@@ -19,19 +19,10 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI, HTTPException, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-import src.operations_console_app as console_ui
+import src.console_presentation_v1 as console_ui
 from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.review.reviewer_identity_v1 import is_forbidden_reviewer
-from src.documents.document_status_ui_v1 import current_document_lifecycle_status
-from src.operations_console_app import (
-    COOKIE,
-    requested_review_task,
-    _esc,
-    _nav,
-    _page,
-    _render_review_room,
-    _review_is_final,
-)
+from src.console_presentation_v1 import COOKIE, requested_review_task, _esc, _nav, _page, _review_is_final
 from src.operations_console_v1 import PRE_REVIEW_BLOCKED, ConsoleError, OperationsConsole, review_stacks, slow_review_duty
 from src.review.proportionate_review_v1 import (
     ProportionateReviewConsole,
@@ -42,6 +33,9 @@ from src.review.review_interaction_v1 import _is_decision_event
 from src.review.review_ledger import read_events
 from src.review.review_task_copy_v1 import REVIEW_TASK_COPY
 from src.vorming.knowledge_materialisation_v1 import source_reconstruction_scope
+from src.review.review_work_item_lifecycle_v1 import (
+    _fallback_lifecycle_status, _lifecycle_for_work_item,
+)
 
 
 @diagnostic_phase("authorization")
@@ -58,28 +52,6 @@ def _current_account(console: OperationsConsole, request: Request) -> dict[str, 
 
 def _assigned_to_reviewer(envelope: dict[str, Any], account_id: str) -> bool:
     return account_id in set(envelope.get("named_reviewers") or [])
-
-
-def _fallback_lifecycle_status() -> dict[str, str]:
-    return {
-        "workflow_status": "processing",
-        "release_status": "none",
-        "serving_status": "inactive",
-        "presentation_status": "processing",
-    }
-
-
-def _lifecycle_for_work_item(
-    console: OperationsConsole,
-    snapshot_id: str,
-) -> dict[str, str]:
-    cached = current_document_lifecycle_status(snapshot_id)
-    if cached is not None:
-        return cached
-    try:
-        return dict(console.document_lifecycle_status(snapshot_id))  # type: ignore[attr-defined]
-    except AttributeError:
-        return _fallback_lifecycle_status()
 
 
 def _work_item_from_counts(
@@ -805,7 +777,7 @@ def _observed_at() -> str:
     return console_kernel.utc_now()
 
 
-def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
+def install_review_workboard(app: FastAPI, console: OperationsConsole, *, render_review_room) -> None:
     """Install the Review workboard and its post-heading navigation."""
     if getattr(app.state, "review_workboard_v1", False):
         return
@@ -938,7 +910,7 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
         back = "/review?" + urlencode({"document": chosen, "q": q, "page": page})
         if theme:
             back += '&' + urlencode({'theme': theme})
-        rendered = _render_review_room(
+        rendered = render_review_room(
             console,
             account,
             html.escape(document, quote=True),

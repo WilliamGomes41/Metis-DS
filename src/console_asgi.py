@@ -249,7 +249,7 @@ def build_console_app(console: OperationsConsole, *, trusted_origin=None, topolo
     app = create_console_app(console, trusted_origin=trusted_origin)
     install_publish_readiness_ui(app, console, trusted_origin=trusted_origin)
     install_document_status_ui(app, console, session_cookie_name=COOKIE)
-    install_review_workboard(app, console)
+    install_review_workboard(app, console, render_review_room=_render_review_room)
     install_proportionate_review_routes(app, console, render_review_room=_render_review_room)
     install_deterministic_review_repair_routes(app, console)
     install_closed_review_routes(app, console, render_page=_page, nav=_nav, insight_tabs=insight_tabs)

@@ -16,8 +16,10 @@ from src.review.knowledge_object_state_v1 import (
 )
 
 from src.review.review_submission_contract_v1 import ALLOWED_FINAL_BY_SUITABILITY, require_allowed_review_disposition
+from src.review.review_support_evidence_v1 import (
+    EVIDENCE_VERSION, recorded_not_applicable,
+)
 
-EVIDENCE_VERSION = 'ko-supporting-evidence-v1'
 EVENTS = ('approve', 'approve_second', 'reject', 'later', 'confirm_type',
           'correct', 'link_support', 'confirm_relations', 'supersede_merge')
 APPROVAL_ONLY_FIELDS = (
@@ -128,13 +130,6 @@ def supporting_evidence(obj, objects, *, not_applicable=False, fragments=None):
     if not linked:
         _refuse('knowledge_evidence_required', 'Dit kennisobject heeft nog geen onderbouwing.')
     return {'version': EVIDENCE_VERSION, 'applicability': 'linked'}
-
-
-def recorded_not_applicable(obj, bindings):
-    from src.publication.publish_authorization_v1 import still_matches
-    return any(row.get('decision') == 'approve' and still_matches(row, obj)
-        and row.get('supporting_evidence') == {
-            'version': EVIDENCE_VERSION, 'applicability': 'not_applicable'} for row in bindings)
 
 
 def apply_ko_event(*, current, event, review_path, bindings=(), fragments=None,

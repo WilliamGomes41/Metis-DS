@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from src.vorming.admission_gate_v1 import (
+from src.vorming.literal_context_signals_v1 import (
     _KNOWN_ABBREVS,
     _scan_abbreviations,
     _scan_comparisons,

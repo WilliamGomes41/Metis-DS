@@ -4,28 +4,9 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from src.console_error import ConsoleError
 from src.review.review_cockpit_v1 import found_under_path, knowledge_review_projection
-
-
-def review_page_shell(account, body, *, title='Review'):
-    from src.operations_console_app import _nav, _page
-    return _page(
-        _nav(account, 'review', include_care=False)
-        + '<main class="ko-page" id="hoofdinhoud" tabindex="-1">' + body + '</main>',
-        title=title + ' · Metis', stylesheets=('ko-review.css',), main_id='hoofdinhoud',
-    )
-
-
-def source_breadcrumb(snapshot_id, obj, *, title='', task='', overview_url=''):
-    parts = [part.strip() for part in found_under_path(obj).split(' › ') if part.strip()]
-    if title and (not parts or parts[0] != title):
-        parts.insert(0, title)
-    if not parts:
-        parts = [title or 'Document']
-    document = overview_url or '/review?' + urlencode({'document': snapshot_id, **({'task': task} if task else {})})
-    source = '/review/bronpassage?' + urlencode({'document': snapshot_id, 'object': obj['object_id']})
-    return '<nav class="ko-breadcrumb" aria-label="Bronpad">' + '<span aria-hidden="true">/</span>'.join(
-        f'<a href="{escape(document if index == 0 else source, quote=True)}">{escape(part)}</a>'
-        for index, part in enumerate(parts)) + '</nav>'
+from src.review.ko_page_shell_v1 import (
+    review_page_shell, source_breadcrumb,
+)
 
 
 def _source_panel(console, inputs, obj, *, task=''):
@@ -135,7 +116,7 @@ def _completeness_signals(obj):
 
 
 def _additional_relations(descriptor):
-    from src.operations_console_app import RELATION_LABELS
+    from src.console_presentation_v1 import RELATION_LABELS
     items = []
     for relation in descriptor.relations:
         kind = relation['relation_type']
@@ -208,7 +189,8 @@ def _offers_route_type(console, sid, envelope, obj):
 
 def render_review_page(console, account, inputs, obj, *, task='', draft=None, error='', conflict=False,
                        origin_revision='', overview_url='', queue_page=1):
-    from src.operations_console_app import ERROR_COPY, _object_type_label, _source_bound_fields_html, new_review_interaction_id
+    from src.console_presentation_v1 import ERROR_COPY, _object_type_label, _source_bound_fields_html
+    from src.review.review_interaction_v1 import new_review_interaction_id
     from src.review.review_assessment_v1 import displayed_review_descriptor
     from src.review.knowledge_object_state_v1 import derive_ko_state
     from src.review.review_duty_v1 import reviewer_route_for, exact_current_approver_ids
@@ -507,7 +489,8 @@ for (const form of document.querySelectorAll('[data-ko-assessment-form]')) {
 def compact_review_error(console, account, snapshot_id, object_id, revision, task, draft, error):
     from dataclasses import replace
     from fastapi.responses import HTMLResponse
-    from src.operations_console_app import ERROR_COPY, SNAPSHOT_OBJECT_WRITE_CONFLICT
+    from src.console_presentation_v1 import ERROR_COPY
+    from src.operations_console_v1 import SNAPSHOT_OBJECT_WRITE_CONFLICT
     from src.review.review_passage_read_v1 import read_review_passage
     inputs = read_review_passage(console, account, snapshot_id, object_id)
     obj = next(row for row in inputs.objects if row['object_id'] == object_id)

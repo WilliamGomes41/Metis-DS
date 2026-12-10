@@ -21,7 +21,7 @@ def _source_pages_html(envelope: dict, diagnostic: dict, document: str, *, edita
     """Existing page evidence; only Vorming explicitly enables the accounting form."""
     draft = draft or {}
     from src.vorming.docling_contract_v1 import DoclingError, set_aside_pages
-    from src.operations_console_app import PAGE_FINDING_COPY
+    from src.console_presentation_v1 import PAGE_FINDING_COPY
     from src.operations_console_v1 import ConsoleError, SOURCE_PAGE_ACCOUNTING_CATEGORIES
     parts = []
     findings = diagnostic.get("page_findings") or []
@@ -119,7 +119,7 @@ def source_recovery_controls(envelope, processing, account, *, draft=None, error
         return ''
     failure = ''
     if error:
-        from src.operations_console_app import ERROR_COPY
+        from src.console_presentation_v1 import ERROR_COPY
         failure = '<div class="banner warn" role="alert">Niet opgeslagen: ' + escape(ERROR_COPY.get(error, error)) + '</div>'
         pending = ''.join('<dt>' + label + '</dt><dd>' + escape(str(draft[key])) + '</dd>'
                           for key, label in (('page', 'Ingediende pagina'), ('category', 'Categorie'),
@@ -322,7 +322,8 @@ def _blockage_html(report, esc):
 @source_reconstruction_scope(reuse_existing=True)
 def render_source_accountability(console, account, document):
     """Move the existing document inventory and exclusion form as one view."""
-    from src import operations_console_app as ui
+    from src import console_presentation_v1 as ui
+    from src.review.review_inventory_ui_v1 import _review_bindings, _review_inventory
     from src.review.beslisboom_path_v1 import review_path_for_klasse
     console._require_role(account['account_id'], 'reviewer')
     envelope = console._envelope(document)
@@ -335,9 +336,9 @@ def render_source_accountability(console, account, document):
         fragments = inputs.fragments
     else:
         objects, revision = console.snapshot_objects_and_revision(document)
-        bindings = ui._review_bindings(console, document, objects=objects)
+        bindings = _review_bindings(console, document, objects=objects)
         fragments = console.review_source_fragments(document)
-    panel = ui._review_inventory(document, objects,
+    panel = _review_inventory(document, objects,
         review_path=review_path_for_klasse(envelope['class']), bindings=bindings,
         reviewer_id=account['account_id'], task='inventory', snapshot_revision=revision,
         fragments=fragments, source_only=True,

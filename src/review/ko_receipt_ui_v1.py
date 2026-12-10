@@ -318,7 +318,7 @@ def render_ko_receipt(receipt):
         return ('<aside class="banner warn" data-review-outcome-unconfirmed role="status">'
                 'Het opgeslagen resultaat van deze handeling kon niet exact worden bevestigd. '
                 'Controleer de actuele passage voordat je opnieuw een besluit neemt.</aside>')
-    from src.operations_console_app import _object_type_label
+    from src.console_presentation_v1 import _object_type_label
     obj, event = receipt.object, receipt.event
     kind = str(event['event_type'])
     if kind == 'second_review_approve':
@@ -355,10 +355,10 @@ def render_ko_receipt(receipt):
 
 
 def render_receipt_page(account, receipt, snapshot_id, continuation):
-    from src.review.ko_review_page_v1 import review_page_shell, source_breadcrumb
+    from src.review.ko_page_shell_v1 import review_page_shell, source_breadcrumb
     from src.review.review_assessment_v1 import ReviewAssessment
     from src.review.knowledge_object_state_v1 import GOEDGEKEURD
-    from src.operations_console_app import _object_type_label
+    from src.console_presentation_v1 import _object_type_label
     overview = '/review?' + urlencode({'document': snapshot_id})
     if receipt is None:
         return review_page_shell(account, '<h1>Opslag niet bevestigd</h1>'

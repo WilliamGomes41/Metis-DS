@@ -22,9 +22,13 @@ class ParsedHTML(HTMLParser):
 def test_conflict_draft_cannot_break_out_of_attributes_or_textareas():
     payload = '</textarea><img src=x onerror="alert(1)"> & \'"'
     key = 'custom" autofocus onfocus="alert(2)'
+    def unexpected_render(*args, **kwargs):
+        raise AssertionError("a stale command must show only the submitted draft")
+
     response = review_command_error(None, None, payload, payload, '', payload,
         {'comment': payload, 'proposed_correction': payload, key: payload,
-         'relation_choice': [payload]}, SimpleNamespace(code=SNAPSHOT_OBJECT_WRITE_CONFLICT))
+         'relation_choice': [payload]}, SimpleNamespace(code=SNAPSHOT_OBJECT_WRITE_CONFLICT),
+        render_review_card=unexpected_render)
     assert response.status_code == 409
     parsed = ParsedHTML()
     parsed.feed(response.body.decode())

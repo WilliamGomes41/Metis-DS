@@ -166,7 +166,7 @@ class ViewChecks:
                        'revision': pinned['revision']}
             # The server names the pages and rows of the reviewer's open work and source handling;
             # the browser proves those are exactly what is visible, faithful to the stored export.
-            from src.operations_console_app import review_check_rows
+            from src.review.review_inventory_read_v1 import review_check_rows
             payload.update(review_check_rows(self.state, job['snapshot_id'], reviewer_id=job['owner_account_id']))
             env = {key: value for key, value in os.environ.items() if key in {'PATH', 'HOME', 'TMPDIR', 'SYSTEMROOT'}}
             env.update(METIS_PLAYWRIGHT_MODULE=self.config.module, METIS_BROWSER_EXECUTABLE=self.config.browser)

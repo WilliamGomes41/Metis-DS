@@ -22,7 +22,7 @@ def test_history_bookmarks_return_404_before_document_reads(monkeypatch, task, o
     import src.review.review_passage_read_v1 as reads
     for name in ('read_review_document', 'read_review_passage', 'read_review_navigation'):
         monkeypatch.setattr(reads, name, forbidden)
-    monkeypatch.setattr('src.review.review_workboard_v1._render_review_room', forbidden)
+    monkeypatch.setattr('src.operations_console_app._render_review_room', forbidden)
     response = client(console).get('/review', params={
         'document': 'one', 'object': object_id, 'task': task,
         'after': 'previous', 'context_mode': 'source',

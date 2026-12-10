@@ -19,11 +19,13 @@ from src.knowledge_relations_v1 import (
 )
 from src.review.knowledge_path_v1 import candidate_lifecycle, content_reviewable, source_lineage_resolves
 from src.review.review_disposition_v1 import definitive_review_disposition
-from src.review.review_duty_v1 import (
-    FIRST_REVIEW, SECOND_REVIEW, authoritative_review_type, exact_current_approver_ids, review_stage,
-)
+from src.review.review_duty_v1 import FIRST_REVIEW, SECOND_REVIEW, exact_current_approver_ids, review_stage
+from src.review.review_object_kind_v1 import authoritative_review_type
 from src.vorming.admission_gate_v1 import GATE_BLOCKED, admission_of, is_boom_object
 from src.vorming.passage_register_v1 import passage_register_of, register_status_from_suitability
+from src.review.knowledge_path_v1 import (
+    is_knowledge_object,
+)
 
 KANDIDAAT = "Kandidaat"
 CONTEXT_OPEN = "Context open"
@@ -64,16 +66,6 @@ INVALID_CODES = (
 )
 
 _RELEASE_STATE = {"published": GEPUBLICEERD, "superseded": VERVANGEN, "withdrawn": INGETROKKEN}
-
-
-def is_knowledge_object(obj: dict[str, Any], review_path: str | None = None) -> bool:
-    """Documents, headings, boom paths and source records are not knowledge objects."""
-    if str(obj.get("object_type") or "") == "document":
-        return False
-    # On the boom path a ``path`` is structure, never advice (review_lane).
-    if review_path == "boom" and authoritative_review_type(obj) == "path":
-        return False
-    return candidate_lifecycle(obj) not in {"structure", "source"}
 
 
 def _governance(obj: dict[str, Any]) -> dict[str, Any]:
@@ -121,7 +113,7 @@ def object_release_status(obj: dict[str, Any], membership: dict[str, Any]) -> st
 def has_evidence(obj: dict[str, Any], *, bindings=(), fragments=None) -> bool:
     """A proposed or confirmed supporting relation links evidence to the claim."""
     rows = [*proposed_knowledge_relations_of(obj), *confirmed_knowledge_relations_of(obj)]
-    from src.review.ko_transitions_v1 import recorded_not_applicable
+    from src.review.review_support_evidence_v1 import recorded_not_applicable
     from src.vorming.human_annotation_projection_v1 import has_literal_support
     return (any(str(row.get("relation_type") or "") in EVIDENCE_RELATION_TYPES for row in rows)
             or has_literal_support(obj, fragments) or recorded_not_applicable(obj, bindings))
