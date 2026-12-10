@@ -2704,7 +2704,7 @@ def _review_inventory(
             '<p>Deze bronregels zijn geen gevormde kennisobjecten. De bron blijft behouden. '
             'Open inhoudelijke bronafhandeling blokkeert publicatie.</p>'
             + _source_category_tiles(source_usage))
-        from src.review.source_context_review_v1 import GROUP_MAX, group_members_hash
+        from src.review.source_context_commands_v1 import GROUP_MAX, group_members_hash
         for (label, path), group in source_groups.items():
             section = " / ".join(path) or "Document"
             meta = [html for kind, _obj, html in group if kind == "meta"]
@@ -5656,7 +5656,7 @@ def create_console_app(
         require_decision_tree(state._envelope(snapshot_id))
         if source_checked != "1":
             raise ConsoleError("source_context_check_required")
-        from src.review.source_context_review_v1 import confirm_source_exclusions
+        from src.review.source_context_commands_v1 import confirm_source_exclusions
         confirm_source_exclusions(state, actor_id=account["account_id"], snapshot_id=snapshot_id,
             source_object_ids=source_object_ids, reason=reason, command_id=command_id,
             expected_revision=snapshot_revision)
@@ -5673,7 +5673,7 @@ def create_console_app(
         require_decision_tree(state._envelope(snapshot_id))
         if source_checked != "1":
             raise ConsoleError("source_context_check_required")
-        from src.review.source_context_review_v1 import confirm_source_group
+        from src.review.source_context_commands_v1 import confirm_source_group
         confirm_source_group(state, actor_id=account["account_id"], snapshot_id=snapshot_id,
             section_path=section_path, group_reason=group_reason, shown_object_ids=shown_object_ids,
             source_object_ids=source_object_ids,
@@ -5686,7 +5686,7 @@ def create_console_app(
             snapshot_revision: str = Form("")) -> Response:
         account = _require(request)
         require_decision_tree(state._envelope(snapshot_id))
-        from src.review.source_context_review_v1 import reset_source_group
+        from src.review.source_context_commands_v1 import reset_source_group
         reset_source_group(state, actor_id=account["account_id"], snapshot_id=snapshot_id,
             group_command_id=group_command_id, reason=reason, command_id=command_id,
             expected_revision=snapshot_revision)

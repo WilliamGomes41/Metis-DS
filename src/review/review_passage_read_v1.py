@@ -40,7 +40,7 @@ class PassageContextChoice:
 
     @classmethod
     def from_object(cls, obj):
-        from src.review.source_context_review_v1 import role_of, links_of
+        from src.vorming.source_reference_primitives_v1 import role_of, links_of
         return cls(str(obj['object_id']), (obj.get('content') or {}).get('clean_text') or '',
                    tuple((obj.get('structure') or {}).get('section_path') or []),
                    obj.get('object_type') or '', bool(role_of(obj)), bool(links_of(obj)))

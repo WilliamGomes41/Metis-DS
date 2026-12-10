@@ -20,7 +20,7 @@ from src.publication.publication_readiness_v1 import source_passage_closure
 from src.review.review_duty_v1 import review_duty_for
 from src.vorming.source_accountability_v1 import KEY, evidence_of, validate_assessments
 from src.vorming.source_bound_fields_v2 import FIELDS
-from src.review.source_context_review_v1 import confirm_source_exclusions
+from src.review.source_context_commands_v1 import confirm_source_exclusions
 from tests.test_workflow_chain_recovery_v1 import recovery_postgres  # noqa: F401
 
 DEFINITION = "Een observatie is een systematische waarneming van gedrag."

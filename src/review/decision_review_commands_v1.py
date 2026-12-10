@@ -102,7 +102,7 @@ def _execute(console: Any, *, action: str, actor_id: str, snapshot_id: str,
                 raise ConsoleError("decision_graph_incomplete", ",".join(issues))
             # Confirming routes cannot substitute for this person's passage review.
             from src.review.review_duty_v1 import exact_current_approver_ids
-            from src.review.source_context_review_v1 import role_of
+            from src.vorming.source_reference_primitives_v1 import role_of
             for obj in current:
                 if obj.get("object_type") == "document" or role_of(obj):
                     continue

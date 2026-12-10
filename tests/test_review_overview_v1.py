@@ -67,7 +67,7 @@ def test_workboard_counters_name_the_existing_version_and_observation_time(tmp_p
 
 def test_knowledge_progress_and_lane_total_exclude_excluded_source_record(tmp_path, *, production_console):
     from src.operations_console_app import _lane_total
-    from src.review.source_context_review_v1 import confirm_source_exclusions
+    from src.review.source_context_commands_v1 import confirm_source_exclusions
     console, sid, account = guideline_document(tmp_path, production_console=production_console)
     rows = console.snapshot_objects(sid)
     confirm_source_exclusions(console, actor_id=REVIEWER, snapshot_id=sid,

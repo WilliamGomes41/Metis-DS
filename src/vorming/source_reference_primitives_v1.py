@@ -1,13 +1,25 @@
 """Source identity and span shape shared by Vorming and Review."""
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
 from src.integrity_kernel import stable_hash
 from src.verified_source_facts import VerifiedSourceFacts
 
 LINKS_KEY = "confirmed_source_context"
+ROLE_KEY = "source_role_review"
 _UNKNOWN_SPAN = {"", "UNKNOWN"}
+
+
+def role_of(obj: dict[str, Any]) -> dict[str, Any]:
+    row = (obj.get("metadata") or {}).get(ROLE_KEY)
+    return deepcopy(row) if isinstance(row, dict) else {}
+
+
+def links_of(obj: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = (obj.get("metadata") or {}).get(LINKS_KEY)
+    return deepcopy([row for row in rows if isinstance(row, dict)]) if isinstance(rows, list) else []
 
 
 def literal_identity(obj: dict[str, Any]) -> str:

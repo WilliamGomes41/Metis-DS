@@ -6,7 +6,7 @@ from typing import Any
 
 
 def source_label_hint(obj: dict[str, Any]) -> dict[str, str]:
-    from src.review.source_context_review_v1 import role_of
+    from src.vorming.source_reference_primitives_v1 import role_of
     if role_of(obj):
         return {}
     content = obj.get("content") or {}

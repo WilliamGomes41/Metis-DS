@@ -93,7 +93,7 @@ def test_append_update_and_remove_store_the_same_rows_and_touch_only_the_change(
 
 
 def test_source_batch_on_a_large_document_touches_only_the_new_versions(document):
-    from src.review.source_context_review_v1 import confirm_source_exclusions
+    from src.review.source_context_commands_v1 import confirm_source_exclusions
     state, sid, reviewer = document
     store = state.workflow_document_store
     ids = [r["object_id"] for r in state.snapshot_objects(sid)
