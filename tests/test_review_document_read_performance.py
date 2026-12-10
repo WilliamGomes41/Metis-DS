@@ -13,19 +13,19 @@ from tests.test_review_render_source_reuse import review_client  # noqa: F401
 
 @pytest.mark.parametrize('task', ['contextual', 'second_review', 'batch', 'inventory'])
 def test_document_tasks_use_compact_inputs_and_prepared_source(review_client, monkeypatch, task):
-    import src.vorming.knowledge_materialisation_v1 as materialisation
+    import src.vorming.source_block_reads_v1 as source_block_reads
 
     console, client, sid = review_client
     before = deepcopy(console.snapshot_objects(sid))
     envelope_before = deepcopy(console._envelope(sid))
     counts = Counter()
-    equality = materialisation._SourceNumber.__eq__
+    equality = source_block_reads._SourceNumber.__eq__
 
     def compare(self, other):
         counts['source_comparisons'] += 1
         return equality(self, other)
 
-    monkeypatch.setattr(materialisation._SourceNumber, '__eq__', compare)
+    monkeypatch.setattr(source_block_reads._SourceNumber, '__eq__', compare)
     real_status = console.processing_status
     real_envelope = console.workflow_document_store.get_envelope
     real_objects = console.workflow_document_store.list_document_objects
@@ -176,7 +176,7 @@ def test_queue_navigation_keeps_document_return_filters(review_client):
 
 @pytest.mark.parametrize('task', ['contextual', 'inventory', 'batch'])
 def test_open_document_keeps_full_formation_warning(tmp_path, production_console, monkeypatch, task):
-    import src.vorming.knowledge_materialisation_v1 as materialisation
+    import src.vorming.source_block_reads_v1 as source_block_reads
     from fastapi.testclient import TestClient
     from tests.test_review_formation_problems import received, execute
     from tests.test_availability_repair import login
@@ -188,7 +188,7 @@ def test_open_document_keeps_full_formation_warning(tmp_path, production_console
     assert console.processing_status(sid)['formation_incomplete']
     calls, comparisons = [], []
     original = console.processing_status
-    equality = materialisation._SourceNumber.__eq__
+    equality = source_block_reads._SourceNumber.__eq__
 
     def status(*args, **kwargs):
         from src.vorming.prepared_source_views_v1 import SourceFragments
@@ -201,7 +201,7 @@ def test_open_document_keeps_full_formation_warning(tmp_path, production_console
         return equality(self, other)
 
     monkeypatch.setattr(console, 'processing_status', status)
-    monkeypatch.setattr(materialisation._SourceNumber, '__eq__', compare)
+    monkeypatch.setattr(source_block_reads._SourceNumber, '__eq__', compare)
     with TestClient(console._metis_test_application) as client:
         login(client, 'reviewer')
         page = client.get('/review', params={'document': sid, 'task': task})
