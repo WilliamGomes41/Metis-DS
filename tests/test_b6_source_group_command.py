@@ -49,7 +49,7 @@ def _by_text(state, sid, text):
 
 
 def _group(state, sid):
-    from src.review.source_context_review_v1 import group_members_hash, source_group_candidates
+    from src.review.source_context_commands_v1 import group_members_hash, source_group_candidates
     (((path, reason), rows),) = source_group_candidates(state.snapshot_objects(sid)).items()
     return (path, reason), rows, group_members_hash(rows)
 
@@ -65,7 +65,8 @@ def _command(state, sid, reviewer, *, ids, command_id="group-1", **overrides):
 
 def test_group_excludes_only_confirmed_members_and_is_idempotent(tmp_path, *, production_console):
     from src.publication.publication_readiness_v1 import source_passage_closure
-    from src.review.source_context_review_v1 import confirm_source_group, role_of
+    from src.review.source_context_review_v1 import role_of
+    from src.review.source_context_commands_v1 import confirm_source_group
     state, sid, reviewer = _document(tmp_path, production_console=production_console)
     first, second = _by_text(state, sid, FIRST), _by_text(state, sid, SECOND)
     _path, rows, _hash = _group(state, sid)
@@ -97,7 +98,7 @@ def test_group_excludes_only_confirmed_members_and_is_idempotent(tmp_path, *, pr
     ("reason", "source_group_members_changed"),
 ])
 def test_group_refuses_without_any_write(change, error, tmp_path, *, production_console):
-    from src.review.source_context_review_v1 import confirm_source_group
+    from src.review.source_context_commands_v1 import confirm_source_group
     state, sid, reviewer = _document(tmp_path, production_console=production_console)
     first = _by_text(state, sid, FIRST)
     command = _command(state, sid, reviewer, ids=[first["object_id"]])
@@ -118,8 +119,8 @@ def test_group_refuses_without_any_write(change, error, tmp_path, *, production_
 
 def test_group_reset_restores_open_state_and_refuses_after_member_drift(tmp_path, *, production_console):
     from src.publication.publication_readiness_v1 import source_passage_closure
-    from src.review.source_context_review_v1 import (confirm_source_context, confirm_source_group,
-                                                     reset_source_group, role_of)
+    from src.review.source_context_review_v1 import role_of
+    from src.review.source_context_commands_v1 import confirm_source_context, confirm_source_group, reset_source_group
     state, sid, reviewer = _document(tmp_path, production_console=production_console)
     first, second = _by_text(state, sid, FIRST), _by_text(state, sid, SECOND)
     confirm_source_group(state, **_command(state, sid, reviewer, ids=[first["object_id"], second["object_id"]]))
@@ -168,7 +169,7 @@ def test_http_group_form_shows_open_members_and_confirms_them(tmp_path, *, produ
 
 def test_single_and_group_commands_write_the_same_source_state(tmp_path, *, production_console):
     """One writer: a group decision equals the single-passage decision, for exclude and undo."""
-    from src.review.source_context_review_v1 import confirm_source_context, confirm_source_group, reset_source_group
+    from src.review.source_context_commands_v1 import confirm_source_context, confirm_source_group, reset_source_group
     state, sid, reviewer = _document(tmp_path, production_console=production_console)
     single, grouped = _by_text(state, sid, FIRST)["object_id"], _by_text(state, sid, SECOND)["object_id"]
 
@@ -204,7 +205,7 @@ def test_native_group_commit_failure_concurrent_reviewer_restart_and_publication
         recovery_postgres, tmp_path, monkeypatch, *, production_console):
     """All-or-nothing on a failing commit, first writer wins, durable after restart, sealed once published."""
     import psycopg
-    from src.review.source_context_review_v1 import confirm_source_group, reset_source_group
+    from src.review.source_context_commands_v1 import confirm_source_group, reset_source_group
     from tests.test_lifecycle_withdrawal_recovery_v1 import _console
     from tests.test_publication_chain_recovery_v1 import FakeBlobStore
     blobs = FakeBlobStore()
@@ -249,7 +250,7 @@ def test_native_group_commit_failure_concurrent_reviewer_restart_and_publication
 def test_one_section_with_two_proposed_reasons_gets_two_groups_and_reset_stays_with_its_group(
         tmp_path, *, production_app, production_console):
     from fastapi.testclient import TestClient
-    from src.review.source_context_review_v1 import confirm_source_group, group_members_hash, source_group_candidates
+    from src.review.source_context_commands_v1 import confirm_source_group, group_members_hash, source_group_candidates
     state, sid, reviewer = _document(tmp_path, production_console=production_console, second_reason="unformed_meaning")
     groups = source_group_candidates(state.snapshot_objects(sid))
     assert sorted(reason for _path, reason in groups) == ["uncertain_source_role", "unformed_meaning"]

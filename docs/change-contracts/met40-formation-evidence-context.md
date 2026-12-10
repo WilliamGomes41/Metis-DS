@@ -521,7 +521,7 @@ vormings- en command/publicatie-inspecties hebben de grenzen hieronder getoetst.
 | Detailstatus | `src/operations_console_app.py:3581`; `src/operations_console_v1.py:1881` | Full-envelopeherlezing voor notice; status berekent ook retry/resume en volledige bronafhandeling |
 | Gewone/tweede review | `src/review/review_closure_v1.py:57`; `src/review/review_command_v1.py:103` | Gerichte command; bronvoorbereiding vóór lock, actuele actor/source/precondition/dependencies bij commit |
 | Delta/historycommit | `src/workflows/workflow_document_concurrency_v1.py:183` | apply_review_changes bewaakt exacte histories, appendvolgorde, revisionchain en canonieke immutability |
-| Broncontext/reset en groep | `src/review/source_context_review_v1.py:265,428,453` | _source_batch en _confirm_source_context hebben eigen idempotentie, autorisatie-, document- en sourceregels |
+| Broncontext/reset en groep | `src/review/source_context_commands_v1.py:270,432,469` | _source_batch en _confirm_source_context hebben eigen idempotentie, autorisatie-, document- en sourceregels |
 | Correctie/batch/koppen | `src/review/review_closure_v1.py:70`; `src/review/closed_review_loop_v1.py:71`; `src/operations_console_v1.py:3044`; `src/workflows/workflow_review_cutover_v1.py:363` | Niet alle commands gaan via de gewone reviewwrapper |
 | Structured repair | `src/review/deterministic_review_repair_v1.py:720,777` | Prepare buiten lock; preflight/source/revision opnieuw binnen beschermde mutatie |
 | Participation/configuratie/boomcommands | `src/review/review_participation_v1.py:18,40`; `src/review/review_configuration_v1.py`; `src/review/decision_review_commands_v1.py:16,33` | Bestaande afzonderlijke owners; geen nieuwe generieke policywriter |

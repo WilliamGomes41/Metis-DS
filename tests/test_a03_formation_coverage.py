@@ -174,7 +174,7 @@ def test_automatic_disposition_cannot_resolve_review_required_failure(tmp_path, 
 
 
 def test_explicit_source_exclusions_close_formation_after_restart(tmp_path, *, production_console):
-    from src.review.source_context_review_v1 import confirm_source_context
+    from src.review.source_context_commands_v1 import confirm_source_context
     state, sid, _, reviewer, _, _, make, _ = split_system(tmp_path, production_console=production_console)
     history = inject_failure(state, sid)
     for index, obj in enumerate(candidates(state, sid)):
@@ -323,7 +323,7 @@ def publication_story(tmp_path, monkeypatch, *, recovery=False, postgres=None, p
     state, sid, author, reviewer, calls, mode, make, bind = split_system(tmp_path, recovery=recovery, postgres=postgres, production_console=production_console)
     if recovery == "source_disposition":
         from src.vorming.source_accountability_v1 import is_source_record
-        from src.review.source_context_review_v1 import confirm_source_context
+        from src.review.source_context_commands_v1 import confirm_source_context
         history = deepcopy(state._envelope(sid)["semantic_replay"]["provider_evidence"])
         assert history["formation_incomplete"]
         remainders = [o for o in state.snapshot_objects(sid) if is_source_record(o)]

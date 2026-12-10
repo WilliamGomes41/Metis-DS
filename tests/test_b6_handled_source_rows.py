@@ -11,7 +11,7 @@ from tests.test_source_context_review_ui_v1 import Forms
 
 def test_excluded_rows_and_fully_handled_groups_are_marked_handled(tmp_path, *, production_app, production_console):
     from fastapi.testclient import TestClient
-    from src.review.source_context_review_v1 import confirm_source_exclusions
+    from src.review.source_context_commands_v1 import confirm_source_exclusions
     state, sid, reviewer = _large_pdf(tmp_path, production_console=production_console)
     ids = _metadata_ids(state, sid)[:3]
     confirm_source_exclusions(state, actor_id=reviewer, snapshot_id=sid, source_object_ids=ids,

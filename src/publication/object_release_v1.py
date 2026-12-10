@@ -21,7 +21,7 @@ from src.review.knowledge_object_state_v1 import is_definitively_approved
 from src.review.ko_transitions_v1 import recorded_not_applicable
 from src.review.revision_workflow import current_revisions, lineage_evidence
 from src.review.review_duty_v1 import review_duties, review_repair_duties
-from src.review.source_context_review_v1 import links_of
+from src.vorming.source_reference_primitives_v1 import links_of
 from src.vorming.knowledge_materialisation_v1 import source_reconstruction_scope
 from src.vorming.source_bound_fields_v2 import CONTEXT_KEY
 from src.vorming.source_containers_v1 import source_accountability
