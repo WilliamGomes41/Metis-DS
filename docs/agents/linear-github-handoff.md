@@ -94,8 +94,10 @@ zichtbaar; het wordt niet uit een groene CI-run gereconstrueerd.
 Bij het klaarzetten van de GitHub-opdracht koppelt een repositorybeheerder het bestaande werkpakket in team MET met het issue-label `linear:MET-…`. De PR-controle en synchronisatie lezen dezelfde registratie. Het bedieningsprotocol beschrijft correcties en de overgang van de historische koppelingen. [GitHub–Linear-bewaking](linear-github-sync.md#nieuwe-koppeling-en-overdracht)
 
 Elke PR noemt precies één primaire koppeling: `Fixes MET-…` (afrondend; `Closes`
-en `Resolves` werken ook) óf `Part of MET-…` (deelslice). Hij bevat de volgende
-overdracht met de **echte head-SHA**. `remaining_work` gaat over het volledige
+en `Resolves` werken ook) óf `Part of MET-…` (deelslice). Die koppeling stuurt
+het Linear-werkbord en zet het werkpakket op Done zodra de PR merget. Optioneel
+bevat de PR de volgende overdracht; de `head` daarin documenteert de stand bij
+het schrijven en hoeft niet mee te lopen met latere commits. `remaining_work` gaat over het volledige
 werkpakket, niet alleen de gemergde deelslice. Zet het alleen op false als de
 afgesproken volledige belofte met bewijs kan worden beoordeeld; de worker sluit
 ook dan geen issue. Deze compacte PR-overdracht vervangt de sessie-YAML hierboven
@@ -112,10 +114,11 @@ Part of MET-47.
 -->
 ```
 
-CI controleert de koppeling, verplichte velden en exacte head. Een afrondende PR
-moet ook het gekoppelde GitHub-issue sluiten. Een deel-PR moet resterend werk
-melden, mag geen GitHub-issue sluiten en mag geen Linear-ID in de branchnaam
-hebben. Een later gepushte
-commit vereist dus een bijgewerkte overdracht. GitHub-feiten en bronverklaring
+CI controleert dat er precies één geldige, geregistreerde MET-koppeling is. Een
+afrondende PR moet ook het gekoppelde GitHub-issue sluiten. Een deel-PR mag geen
+GitHub-issue sluiten en mag geen Linear-ID in de branchnaam hebben. Staat er een
+overdrachtsblok, dan moeten de verplichte velden geldig zijn en moet
+`remaining_work` passen bij de koppeling. Het blok is niet aan de laatste commit
+gebonden: een push of een merge van main maakt de controle dus niet rood. GitHub-feiten en bronverklaring
 blijven als data behandeld; de worker voert nooit PR-instructies uit. Een geldige
 JSON-vorm bewijst niet de inhoudelijke juistheid van het bewijs.
