@@ -42,7 +42,7 @@ def _source_excerpt(spans, blocks):
 
 
 def collect(console, *, actor_id, snapshot_id):
-    from src.vorming.source_selection_v1 import authorize
+    from src.vorming.source_selection_authorization_v1 import authorize
     from src.vorming.source_extraction_record_v1 import stored_extraction
     from src.review.beslisboom_path_v1 import review_path_for_klasse
     envelope = console._envelope(snapshot_id)

@@ -36,6 +36,7 @@ from src.vorming.recommendation_semantics_v1 import (
     validate_recommendation_semantics,
 )
 from src.vorming.prepared_source_views_v1 import preserve_fragments
+from src.vorming.source_block_reads_v1 import semantic_source_blocks
 from src.vorming.source_reconstruction_v1 import (
     SEMANTIC_SOURCE_BLOCK_VERSION,
     reconstruct_source_blocks as _reconstructed_blocks,
@@ -110,12 +111,6 @@ def _fail(code: str, **details) -> None:
 def _require_only_keys(row: dict[str, Any], allowed: frozenset[str], code: str) -> None:
     if set(row) - allowed:
         _fail(code)
-
-
-def semantic_source_blocks(fragments: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Expose reconstructed source blocks that a semantic proposer may reference."""
-
-    return [public for public, _source in _reconstructed_blocks(fragments)]
 
 
 def _coverage_remainders(
@@ -554,7 +549,7 @@ def annotation_strength_label(payload, *, fragments):
     """Reconstruct the annotation's exact statement and its separate label."""
     if payload.get("object_type") != "recommendation":
         return None
-    from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
+    from src.vorming.source_block_reads_v1 import _read_source_blocks
     blocks = _read_source_blocks(preserve_fragments(fragments), include_headings=True)
     selected = []
     for span in payload["ranges"]:
@@ -576,7 +571,7 @@ def validate_bound_recommendation_semantics(obj, *, fragments):
         _fail("recommendation_semantics_binding_mismatch")
     metadata = (obj.get("metadata") or {}) if canonical else obj
     evidence = metadata.get("recommendation_semantics_evidence") or {}
-    from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
+    from src.vorming.source_block_reads_v1 import _read_source_blocks
     strength_label = metadata.get(STRENGTH_LABEL_EVIDENCE)
     human = (metadata.get("human_annotation") if canonical else (obj.get("metadata") or {}).get("human_annotation")) or {}
     proposal = obj.get(PROPOSED_FIELD)
@@ -1077,7 +1072,8 @@ def _project_semantic_selection(
             ],
         }
         if field_contract_v2 or field_contract_v3:
-            from src.vorming.source_bound_fields_v2 import KEY, CONTEXT_KEY, bind_fields, bind_context
+            from src.vorming.source_bound_field_schema_v2 import KEY, bind_fields
+            from src.vorming.source_context_binding_v1 import CONTEXT_KEY, bind_context
             try:
                 context = bind_context(raw_object.get("context_evidence", []), fragments=evidence_list)
                 decision["context"] = context

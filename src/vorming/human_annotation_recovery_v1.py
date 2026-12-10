@@ -6,13 +6,7 @@ from urllib.parse import quote, urlencode
 from src.console_error import ConsoleError
 
 
-class AnnotationBuildBlocked(ValueError):
-    """Preserve the proven target when an input inspection refuses a build."""
-
-    def __init__(self, code, findings):
-        super().__init__(code)
-        self.code = code
-        self.findings = tuple(findings)
+from src.vorming.human_annotation_contract_v1 import AnnotationBuildBlocked
 
 
 @contextmanager
@@ -330,7 +324,7 @@ def handoff(console, *, actor_id, snapshot_id, attempt_id, kind, target, recipie
     if actor_id not in operator_ids():
         return False
     from src.vorming.processing_retry_v1 import now
-    from src.vorming.worker_handover_v1 import locked
+    from src.workflows.processing_attempt_lock_v1 import locked
     try:
         with locked(console, snapshot_id, attempt_id) as (con, _, _, active):
             accounts = {row['account_id']: row for row in
@@ -356,3 +350,17 @@ def handoff(console, *, actor_id, snapshot_id, attempt_id, kind, target, recipie
         if error.code in {'processing_attempt_not_active', 'processing_storage_compatible_writer_required'}:
             return False
         raise
+
+
+def finish_task_failure(con, snapshot_id, active, error):
+    """One stop classification and retry-accounting rule for native attempts."""
+    from src.vorming.processing_retry_v1 import finish
+    budget = getattr(error, "code", None) in {"source_task_budget_exhausted", "processing_document_call_budget_exhausted"}
+    finish({"processing_attempts":[active]}, active["attempt_id"],
+           state="incomplete_budget" if budget else "failed", error=error)
+    if budget:
+        active["stop_reason"] = "budget_exhausted"
+        active["formation_progress_made"] = con.execute(
+            "SELECT EXISTS(SELECT 1 FROM workflow.formation_task_results WHERE attempt_id=%s) AS made",
+            (active["attempt_id"],)).fetchone()["made"]
+    record(con, snapshot_id, active, error)

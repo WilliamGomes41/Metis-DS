@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from pathlib import Path
 from threading import Event
 
+from src.vorming import source_block_reads_v1
 import pytest
 from fastapi.testclient import TestClient
 
@@ -281,7 +282,6 @@ def installed_app(console):
     ('/review',{'task':'detail'}),('/review/bronpassage',{})])
 def test_a02_installed_reads_bounded_equal_and_next_request_sees_changes(backend_state, tmp_path, monkeypatch, path, params, *, production_console):
     import re
-    import src.vorming.knowledge_materialisation_v1 as materialisation
     import src.review.review_workboard_v1 as workboard
     import src.vorming.semantic_passage_v1 as semantic
     import src.vorming.source_reconstruction_v1 as reconstruction
@@ -316,7 +316,7 @@ def test_a02_installed_reads_bounded_equal_and_next_request_sees_changes(backend
     monkeypatch.setattr(semantic,'_reconstructed_blocks',counted)
     # Prepared source views build their blocks through the reconstruction owner.
     monkeypatch.setattr(reconstruction, "reconstruct_source_blocks", counted)
-    monkeypatch.setattr(materialisation,'_reconstructed_blocks',counted)
+    monkeypatch.setattr(source_block_reads_v1,'_reconstructed_blocks',counted)
     app=installed_app(console)
     with TestClient(app,base_url='https://testserver') as client:
         login(client)
@@ -324,17 +324,17 @@ def test_a02_installed_reads_bounded_equal_and_next_request_sees_changes(backend
         assert response.status_code==200,response.text
         assert len(calls)<=2,(path,query,len(calls))
         observed=len(calls)
-        read=materialisation._read_source_blocks
+        read=source_block_reads_v1._read_source_blocks
         def uncached(*args,**kwargs):
-            token=materialisation._source_reconstruction.set(None)
+            token=source_block_reads_v1._source_reconstruction.set(None)
             try:return read(*args,**kwargs)
-            finally:materialisation._source_reconstruction.reset(token)
+            finally:source_block_reads_v1._source_reconstruction.reset(token)
         def normalize(text):
             return re.sub(r'(name="(?:command_id|interaction_id)" value=")[^"]+',r'\1COMMAND',text)
-        monkeypatch.setattr(materialisation,'_read_source_blocks',uncached)
+        monkeypatch.setattr(source_block_reads_v1,'_read_source_blocks',uncached)
         without=client.get(path,params=query)
         assert normalize(response.text)==normalize(without.text)
-        monkeypatch.setattr(materialisation,'_read_source_blocks',read)
+        monkeypatch.setattr(source_block_reads_v1,'_read_source_blocks',read)
         calls.clear()
         assert client.get(path,params=query).status_code==200
         assert len(calls)<=2

@@ -1060,7 +1060,7 @@ class _PostgresWorkflowDocumentsMixin:
     def source_selection_documents(self, *, actor_id: str, document: str = "",
                                    snapshot_ids: list[str] | None = None) -> list[dict[str, Any]]:
         from src.workflows.workflow_transaction_v1 import workflow_read_transaction
-        from src.vorming.source_selection_v1 import authorize_account
+        from src.vorming.source_selection_authorization_v1 import authorize_account
         actor = self._account(actor_id, current=True)
         if actor.get("retirement"):
             raise ConsoleError("not_authenticated")

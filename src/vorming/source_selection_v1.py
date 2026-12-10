@@ -8,6 +8,8 @@ from urllib.parse import urlencode
 
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.vorming.processing_retry_v1 import reserve, now, status
+from src.vorming import source_processing_configuration_v1 as processing_configuration
+from src.vorming.source_processing_configuration_v1 import active_configuration, configuration
 from src.vorming.processing_document_budget_v1 import projection as document_budget_projection
 from src.vorming.source_selection_authorization_v1 import authorize, authorize_account
 
@@ -48,7 +50,7 @@ def assert_resume_configuration(console, envelope):
     attempt remains fenced by its full stored configuration.
     """
     from src.vorming.source_bound_fields_v3 import MODE
-    current = configuration(console)
+    current = processing_configuration.configuration(console)
     components = _resume_components(envelope)
     if (current.get("mode") != MODE
             or str(current.get("model") or "").strip() != components.get("model_id")
@@ -102,7 +104,7 @@ def reserve_selection(console, *, actor_id, snapshot_id, command_id, expected_re
             from src.review.decision_successor_v1 import assert_parent_current
             assert_parent_current(console, envelope)
         envelope["processing_configuration"] = (assert_resume_configuration(console, envelope)
-                                                    if kind == "resume" else configuration(console))
+                                                    if kind == "resume" else processing_configuration.configuration(console))
         attempt, fresh = reserve(envelope, command_id=command_id, actor_id=actor_id,
                                  revision=revision, clock=now(), limits=console._processing_limits(), kind=kind)
         if fresh:
@@ -119,22 +121,6 @@ def reserve_selection(console, *, actor_id, snapshot_id, command_id, expected_re
                 authorize_document_budget(attempt)
         console._commit_prepared_store(envelopes={snapshot_id: envelope}, snapshot_id=snapshot_id)
         return deepcopy(attempt), fresh
-
-
-def configuration(console):
-    from src.vorming.docling_pdf_v1 import enabled
-    from src.vorming.attempt_diagnostics_v1 import deployment_identity
-    reader = getattr(console, "_processing_configuration_reader", None)
-    return {**(reader() if reader else {"mode": "unbound", "model": None}),
-            "docling": enabled(), "deployment": deployment_identity()}
-
-
-def active_configuration(console):
-    """RESV-1: the active configuration at a reservation point; fail-closed."""
-    try:
-        return configuration(console)
-    except Exception as error:
-        raise ConsoleError("processing_configuration_unavailable") from error
 
 
 def _duration(start, end):
@@ -225,7 +211,7 @@ def projection(console, *, actor_id, snapshot_id, documents, observations=None, 
     else:
         objects, revision = console._read_current_objects(snapshot_id), ""
     elapsed = _duration(attempt.get("started_at"), attempt.get("finished_at") or now().isoformat())
-    timing = estimate({**envelope, "processing_configuration": configuration(console)}, documents,
+    timing = estimate({**envelope, "processing_configuration": processing_configuration.configuration(console)}, documents,
                       observations=observations)
     remaining = None
     if state == "bezig" and timing["range_seconds"] and elapsed is not None:
@@ -370,7 +356,7 @@ def summary_projection(console, *, envelope, observations):
     if (attempt.get("dispatch") or {}).get("state") == "blocked":
         state = "vastgelopen"
     elapsed = _duration(attempt.get("started_at"), attempt.get("finished_at") or now().isoformat())
-    timing = estimate({**envelope, "processing_configuration": configuration(console)}, [], observations=observations)
+    timing = estimate({**envelope, "processing_configuration": processing_configuration.configuration(console)}, [], observations=observations)
     remaining = None
     if state == "bezig" and timing["range_seconds"] and elapsed is not None and elapsed < timing["range_seconds"][1]:
         lo, hi = timing["range_seconds"]

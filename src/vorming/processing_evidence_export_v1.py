@@ -464,3 +464,53 @@ def processing_evidence_zip(**kwargs: Any) -> bytes:
             "Offsets retain their stored start/end values; do not apply them to current object text.\n"
         ))
     return output.getvalue()
+
+
+def collect_blockage(console, *, actor_id, snapshot_id, current_checks=False, selected_attempt=None):
+    """One authorized document. Default path reads only envelope/revision metadata."""
+    from src.vorming.source_selection_authorization_v1 import authorize
+    from src.vorming.source_selection_v1 import assert_resume_configuration
+    from src.vorming.blockage_diagnostics_v1 import blockage_report, code, revision_context
+    from src.vorming.processing_trace_v1 import digest, mapping, runtime_identity
+    envelope = console._envelope(snapshot_id)
+    authorize(console, actor_id, envelope)
+    revision = console.objects_revision(snapshot_id)
+    tables = recorded_processing_tables(snapshot_id=snapshot_id, revision=revision, envelope=envelope)
+    tables['revision'] = [revision_context(snapshot_id, revision, envelope)]
+    checks = None
+    if current_checks:
+        before = digest(json.dumps(envelope, sort_keys=True))
+        checks = {'snapshot_id':snapshot_id, 'revision_sha256':digest(revision), 'source_hash':envelope.get('sha256'),
+                  'observed_at':datetime.now(timezone.utc).isoformat(), 'runtime':runtime_identity(), 'errors':{}}
+        with console.document_read_operation(retained_only=True):
+            for name, call in (('processing', lambda: console.processing_status(snapshot_id, actor_id=actor_id)),
+                               ('readiness', lambda: console.publication_readiness(snapshot_id))):
+                try:
+                    if name == 'readiness':
+                        from src.vorming.source_extraction_record_v1 import stored_extraction
+                        from src.vorming.docling_contract_v1 import stored_fragments
+                        if stored_extraction(envelope) is None and stored_fragments(envelope) is None:
+                            checks['errors'][name] = 'retained_source_not_recorded'
+                            continue
+                    checks[name] = call()
+                except Exception as error:
+                    checks['errors'][name] = code(getattr(error, 'code', None)) or 'check_unavailable'
+            if mapping(checks.get('processing')).get('resume_allowed'):
+                try:
+                    assert_resume_configuration(console, envelope)
+                except ConsoleError as error:
+                    checks['processing']['resume_allowed'] = False
+                    checks['errors']['resume_configuration'] = code(error.code) or 'check_unavailable'
+        try:
+            after = console._envelope(snapshot_id)
+        except (ConsoleError, OSError, ValueError, TypeError, KeyError):
+            checks['consistent'] = False
+        else:
+            # Revoked access is an access denial, not a partial diagnostic result.
+            authorize(console, actor_id, after)
+            try:
+                checks['consistent'] = (console.objects_revision(snapshot_id) == revision and
+                                        digest(json.dumps(after, sort_keys=True)) == before)
+            except (ConsoleError, OSError, ValueError, TypeError, KeyError):
+                checks['consistent'] = False
+    return blockage_report(tables, checks=checks, selected_attempt=selected_attempt)

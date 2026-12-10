@@ -106,7 +106,7 @@ def verify_literal_source(obj: dict[str, Any], fragments: list[dict[str, Any]], 
         return bool(source_hash and (obj.get('source') or {}).get('source_checksum') == source_hash
                     and fragments.proof_for(obj)['literal'])
     from src.object_taxonomy_v1 import normalize_visible_prose
-    from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
+    from src.vorming.source_block_reads_v1 import _read_source_blocks
     from src.vorming.source_layout_v1 import mapped_raw_spans
     refs = (obj.get("provenance") or {}).get("source_fragments") or []
     by_id = {f.get("fragment_id"): f for f in fragments}
@@ -176,7 +176,7 @@ def context_realization(candidate: dict[str, Any], *, obj: dict[str, Any] | None
     if obj is not None and fragments is not None and valid_source:
         linked.extend(source_bound_relation_context(obj, rows, fragments, source_hash))
     realized, unresolved = [], []
-    from src.vorming.source_bound_fields_v2 import validated_context
+    from src.vorming.source_context_binding_v1 import validated_context
     bound_context = []
     if obj is not None and fragments is not None:
         try:

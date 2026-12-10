@@ -5,38 +5,17 @@ import re
 
 from src.console_error import ConsoleError
 from src.vorming import human_annotation_v1 as annotations
+from src.vorming.annotation_source_configuration_v1 import configuration, require_storage, validate_configuration
 from src.vorming.processing_retry_v1 import admission_closed, reserve as reserve_attempt, now, assert_active, finish, status
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import _json_text
 
 KIND = 'human_annotation_source'
-MODE = 'human-annotation-source-v1'
+from src.vorming.human_annotation_contract_v1 import SOURCE_PREPARATION_MODE as MODE
 
 
 def received_for_annotation(envelope):
     return bool(envelope.get('received_source'))
-
-
-def configuration(console, envelope):
-    from src.vorming.docling_pdf_v1 import enabled
-    config = {'mode': MODE, 'docling': envelope['content_kind'] == 'pdf' and enabled(),
-            'extractor_contract': annotations.extractor_contract(envelope['content_kind']),
-            'source_identity': annotations._identity(envelope),
-            'working_revision_id': envelope['working_revision_id'],
-            'logical_document_id': envelope['logical_document_id'], 'class': envelope['class']}
-    if envelope['class'] == 'beslisboom':
-        from src.vorming.human_annotation_decision_tree_v1 import ROUTE
-        config.update(route=ROUTE, extractor_contract='decision-tree-annotation-source-v1')
-    return config
-
-
-def require_storage(con):
-    ready = con.execute("SELECT EXISTS(SELECT 1 FROM pg_trigger "
-        "WHERE tgrelid='workflow.processing_attempts'::regclass "
-        "AND tgname='guard_annotation_source_attempt' AND tgenabled IN ('O','A') "
-        "AND tgfoid=to_regprocedure('workflow.guard_annotation_source_attempt()')) AS ready").fetchone()['ready']
-    if not ready:
-        raise ConsoleError('annotation_source_storage_not_ready')
 
 
 def reserve(console, *, actor_id, snapshot_id, command_id, expected_revision):
@@ -89,12 +68,6 @@ def reserve(console, *, actor_id, snapshot_id, command_id, expected_revision):
             return deepcopy(attempt), fresh
 
 
-def validate_configuration(console, document, active):
-    envelope = console.workflow_document_store.get_envelope(document['snapshot_id'])
-    if active.get('producer_contract') != MODE or active.get('processing_configuration') != configuration(console, envelope):
-        raise ConsoleError('processing_configuration_changed')
-
-
 def _owner(console, con, document, row, active, claimed):
     from src.vorming.worker_handover_v1 import validate
     if (active.get('kind') != KIND or active['actor_id'] != claimed['actor_id']
@@ -107,7 +80,7 @@ def _owner(console, con, document, row, active, claimed):
 
 
 def checkpoint(console, snapshot_id, claimed, *, record=None, phase):
-    from src.vorming.worker_handover_v1 import locked
+    from src.workflows.processing_attempt_lock_v1 import locked
     with locked(console, snapshot_id, claimed['attempt_id']) as (con, document, row, active):
         _owner(console, con, document, row, active, claimed)
         active['phase'] = phase
@@ -160,13 +133,13 @@ def execute(console, *, actor_id, snapshot_id, attempt, deadline):
         record = annotations.source_record(console, envelope, deadline=deadline)
     checkpoint(console, snapshot_id, attempt, record=record, phase='annotation_source_check')
     annotations.pin_source(console, actor_id=actor_id, snapshot_id=snapshot_id,
-        expected_revision=attempt['expected_revision'], envelope=envelope, record=record, attempt=attempt)
+        expected_revision=attempt['expected_revision'], envelope=envelope, record=record, attempt=attempt, finish_attempt=finish_preparation)
     return {'snapshot_id': snapshot_id, 'prepared':True}
 
 
 def poll_status(console, *, actor, snapshot_id):
     """Observe this document's prepared set and latest source preparation attempt in one statement."""
-    from src.vorming.source_selection_v1 import authorize_account
+    from src.vorming.source_selection_authorization_v1 import authorize_account
     with console.workflow_document_store._connect() as con:
         row = con.execute("""
             SELECT d.source_selection_summary->'named_reviewers' AS named_reviewers,

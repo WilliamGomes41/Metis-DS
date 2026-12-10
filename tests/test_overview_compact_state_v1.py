@@ -21,6 +21,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from src.vorming import source_block_reads_v1
 import pytest
 
 import src.vorming.knowledge_materialisation_v1 as materialisation
@@ -70,8 +71,8 @@ def helper_calls(monkeypatch: pytest.MonkeyPatch) -> Counter:
             return original(*args, **kwargs)
         return wrapper
 
-    monkeypatch.setattr(materialisation, "_read_source_blocks",
-                        counted("read_source_blocks", materialisation._read_source_blocks))
+    monkeypatch.setattr(source_block_reads_v1, "_read_source_blocks",
+                        counted("read_source_blocks", source_block_reads_v1._read_source_blocks))
     monkeypatch.setattr(readiness.PublicationReadinessMixin, "publication_readiness",
                         counted("publication_readiness", readiness.PublicationReadinessMixin.publication_readiness))
     monkeypatch.setattr(preparation, "stored_extraction",

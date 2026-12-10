@@ -210,7 +210,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
         """Closed, deterministic selectable spans derived from frozen fragments."""
         semantic = (self._current_object(snapshot_id, object_id).get("metadata") or {}).get("semantic_passage") or {}
         if semantic.get("selection_origin") == "proposal_selected":
-            from src.vorming.knowledge_materialisation_v1 import _read_source_blocks
+            from src.vorming.source_block_reads_v1 import _read_source_blocks
             from src.vorming.semantic_transform_generic_v1 import _fragment_ref
             fragments = self.review_source_fragments(snapshot_id)
             envelope = self._envelope(snapshot_id)

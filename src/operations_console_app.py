@@ -4860,7 +4860,7 @@ def create_console_app(
                             '<p>Een onderzoeker of toegewezen reviewer kan het verwerkingsbewijs bekijken.</p></section>')
             else:
                 from src.settings.document_evidence_v1 import document_evidence_panel
-                from src.vorming.source_selection_v1 import authorize_account
+                from src.vorming.source_selection_authorization_v1 import authorize_account
                 authorize_account(account, envelope)
                 evidence = document_evidence_panel(
                     app, state, account, state._processing_history_envelope(document),
@@ -5002,7 +5002,7 @@ def create_console_app(
         # Presentation only: reuse the current processing-read guard and one form renderer.
         # Publisher-only direct callers keep their original generic error response.
         from src.vorming.source_selection_ui_v1 import source_recovery_controls
-        from src.vorming.source_selection_v1 import authorize_account
+        from src.vorming.source_selection_authorization_v1 import authorize_account
         envelope = state._envelope(snapshot_id)
         try:
             authorize_account(account, envelope)
@@ -5028,7 +5028,7 @@ def create_console_app(
                 if response is not None:
                     return response
             raise
-        from src.vorming.source_selection_v1 import authorize_account
+        from src.vorming.source_selection_authorization_v1 import authorize_account
         try:
             authorize_account(account, state._envelope(snapshot_id))
         except ConsoleError:

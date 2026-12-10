@@ -1598,7 +1598,7 @@ class OperationsConsole:
                 expected_revision = self.workflow_document_store.revision_for_rows([])
                 envelope["publication_eligibility"] = PRE_REVIEW_BLOCKED
                 envelope["processing_blocker"] = PROCESSING_IN_PROGRESS
-                from src.vorming.source_selection_v1 import active_configuration
+                from src.vorming.source_processing_configuration_v1 import active_configuration
                 envelope["processing_configuration"] = active_configuration(self)
                 attempt, _ = reserve(envelope, command_id=uuid.uuid4().hex, actor_id=actor_id,
                     revision=expected_revision, clock=now(), limits=limits, kind="ingest")
@@ -1877,7 +1877,7 @@ class OperationsConsole:
         from src.vorming.processing_retry_v1 import status
         envelope=self._processing_envelope(snapshot_id)
         if actor_id is not None:
-            from src.vorming.source_selection_v1 import authorize
+            from src.vorming.source_selection_authorization_v1 import authorize
             authorize(self, actor_id, envelope)
         result = status(envelope, policy=self._processing_limits())
         if (self.snapshot_is_published(snapshot_id)
@@ -1971,7 +1971,7 @@ class OperationsConsole:
         from src.vorming.bounded_formation_v1 import VERSION as TASK_VERSION
         from src.vorming.source_reference_primitives_v1 import ROLE_KEY, LINKS_KEY
         envelope = self._processing_envelope(snapshot_id) if envelope is None else envelope
-        from src.vorming.prose_transition_v1 import current
+        from src.vorming.prose_transition_contract_v1 import current
         if current(envelope) is not None:
             return False
         if envelope.get("processing_storage") == "task-v1" and any(
@@ -2003,7 +2003,7 @@ class OperationsConsole:
         deadline = time.monotonic() + limits.attempt
         with self._reprocessing_transaction(snapshot_id):
             envelope = deepcopy(self._processing_command_envelope(snapshot_id,command_id=command_id))
-            from src.vorming.source_selection_v1 import authorize
+            from src.vorming.source_selection_authorization_v1 import authorize
             authorize(self, actor_id, envelope)
             from src.vorming.human_annotation_decision_tree_v1 import require_annotation_command
             require_annotation_command(envelope)
@@ -2048,7 +2048,7 @@ class OperationsConsole:
         def write(phase, values):
             from src.vorming.processing_retry_v1 import assert_active, now
             from src.vorming.attempt_diagnostics_v1 import checkpoint
-            from src.vorming.source_selection_v1 import authorize
+            from src.vorming.source_selection_authorization_v1 import authorize
             with self._reprocessing_transaction(snapshot_id):
                 # Command reads already own detached decoded JSON.
                 current = self._processing_command_envelope(snapshot_id)
@@ -2118,7 +2118,7 @@ class OperationsConsole:
         """
         from src.vorming.docling_contract_v1 import PAGES_UNRESOLVED
         from src.vorming.processing_retry_v1 import now
-        from src.vorming.source_selection_v1 import authorize
+        from src.vorming.source_selection_authorization_v1 import authorize
         if category not in SOURCE_PAGE_ACCOUNTING_CATEGORIES:
             raise ConsoleError("source_page_accounting_category_invalid")
         if not isinstance(note, str) or not 10 <= len(note.strip()) <= 500:
@@ -2187,7 +2187,7 @@ class OperationsConsole:
 
     def _execute_source_attempt(self, *, actor_id, snapshot_id, attempt, deadline):
         from src.vorming.processing_retry_v1 import assert_active, now
-        from src.vorming.source_selection_v1 import authorize
+        from src.vorming.source_selection_authorization_v1 import authorize
         # Denial precedes the failure recorder: a forged or revoked caller must
         # not claim/fail another actor's accepted attempt.
         with self._reprocessing_transaction(snapshot_id):
@@ -2217,7 +2217,7 @@ class OperationsConsole:
                 observe('processing_finished', snapshot_id, finished)
                 return result
             if attempt.get("processing_configuration"):
-                from src.vorming.source_selection_v1 import configuration
+                from src.vorming.source_processing_configuration_v1 import configuration
                 if attempt["processing_configuration"] != configuration(self):
                     raise ConsoleError("processing_configuration_changed")
             return self.reextract_unpublished(actor_id=actor_id, snapshot_id=snapshot_id,
@@ -2232,7 +2232,7 @@ class OperationsConsole:
         deadline = time.monotonic() + limits.attempt
         with self._reprocessing_transaction(snapshot_id):
             envelope = deepcopy(self._processing_command_envelope(snapshot_id))
-            from src.vorming.source_selection_v1 import authorize
+            from src.vorming.source_selection_authorization_v1 import authorize
             authorize(self, actor_id, envelope)
             from src.vorming.human_annotation_decision_tree_v1 import require_annotation_command
             require_annotation_command(envelope)
@@ -2247,8 +2247,8 @@ class OperationsConsole:
                     raise ConsoleError("pre_review_retry_existing_work")
                 # Reservation MOET read the configuration in force now; fail closed if unreadable.
                 try:
-                    from src.vorming import source_selection_v1
-                    envelope["processing_configuration"] = source_selection_v1.configuration(self)
+                    from src.vorming.source_processing_configuration_v1 import configuration
+                    envelope["processing_configuration"] = configuration(self)
                 except Exception as error:
                     raise ConsoleError("processing_configuration_unavailable") from error
             attempt, fresh = reserve(envelope, command_id=command_id, actor_id=actor_id, revision=revision, clock=now(), limits=limits)
@@ -2274,7 +2274,7 @@ class OperationsConsole:
         Source hash stays. Published objects MUST NOT be rewritten. MUST NOT hide
         stored fragments in the UI without this extract.
         """
-        from src.vorming.source_selection_v1 import authorize
+        from src.vorming.source_selection_authorization_v1 import authorize
         with self._reprocessing_transaction(snapshot_id):
             envelope = deepcopy(self._processing_command_envelope(snapshot_id,attempt_id=_attempt_id))
             account = authorize(self, actor_id, envelope)
@@ -2324,7 +2324,7 @@ class OperationsConsole:
                 authorize(self, actor_id, self._envelope(snapshot_id))
                 self._assert_source_work_unchanged(envelope, expected_revision, "published_objects_must_not_be_rewritten")
                 reserved = deepcopy(self._processing_command_envelope(snapshot_id))
-                from src.vorming.source_selection_v1 import active_configuration
+                from src.vorming.source_processing_configuration_v1 import active_configuration
                 active = active_configuration(self)
                 # #630 reconcile: reserve() reads the active configuration; the envelope keeps its own.
                 had, previous = "processing_configuration" in reserved, reserved.get("processing_configuration")
@@ -2453,7 +2453,7 @@ class OperationsConsole:
             self._verified_source_bytes(envelope)
             authorize(self, actor_id, self._envelope(snapshot_id))
             if _attempt_id is not None:
-                from src.vorming.source_selection_v1 import configuration
+                from src.vorming.source_processing_configuration_v1 import configuration
                 if attempt.get("processing_configuration") and attempt["processing_configuration"] != configuration(self):
                     raise ConsoleError("processing_configuration_changed")
                 from src.vorming.processing_retry_v1 import finish, attach_transport
@@ -2759,9 +2759,9 @@ class OperationsConsole:
         outside the protected document transaction. The current kernel checks
         source/revision/authorization again before pinning the derived reference.
         """
-        from src.vorming.source_selection_v1 import authorize
+        from src.vorming.source_selection_authorization_v1 import authorize
         from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
-        from src.vorming.source_preparation_context_v1 import extractor_contract
+        from src.vorming.source_processing_configuration_v1 import extractor_contract
         from src.vorming.prepared_source_views_v1 import prepare
         from src.workflows.formation_task_store_v1 import FormationTaskStore
         from src.workflows.workflow_documents_postgres_v1 import _json_text
@@ -2839,7 +2839,7 @@ class OperationsConsole:
         if owns_source(self, context.get('snapshot_id')):
             raise ConsoleError('annotation_source_owned')
         if context.get('snapshot_id'):
-            from src.vorming.prose_transition_v1 import assert_execution
+            from src.vorming.prose_transition_contract_v1 import assert_execution
             # Synchronous ingest may prepare a new source before registration.
             # Existing sources retain their authoritative execution fence.
             envelope = review_envelopes_view(self).get(context['snapshot_id'])

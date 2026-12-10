@@ -10,7 +10,8 @@ from uuid import uuid4
 
 import pytest
 
-from src.vorming.human_annotation_projection_v1 import FIELDS,ORIGIN,validate_object_fields
+from src.vorming.human_annotation_projection_v1 import FIELDS,ORIGIN
+from src.vorming.knowledge_materialisation_v1 import validate_human_object_fields as validate_object_fields
 from src.vorming.knowledge_materialisation_v1 import materialise_knowledge_candidates,resolve_source_selection
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.vorming.semantic_transform_generic_v1 import transform

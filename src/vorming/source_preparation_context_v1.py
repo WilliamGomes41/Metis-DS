@@ -38,18 +38,8 @@ class FormationContext(TypedDict):
     extraction_reuse_summary: NotRequired[dict[str,str]]
 
 
-def extractor_contract(kind):
-    """Current raw extraction identity, independent of semantic/model policy."""
-    if kind == 'html':
-        from src.vorming.extract_html_v1 import PARSER_VERSION
-        return PARSER_VERSION
-    from src.vorming.docling_pdf_v1 import enabled
-    if enabled():
-        from src.vorming.docling_contract_v1 import CONTRACT, DOCLING_VERSION, CORE_VERSION, MODEL_REVISIONS, LAYOUT_PRESET
-        return stable_hash({'contract': CONTRACT, 'docling': DOCLING_VERSION,
-            'core': CORE_VERSION, 'models': MODEL_REVISIONS, 'layout': LAYOUT_PRESET})
-    from src.vorming.extract_pdf_v2 import PARSER_VERSION
-    return PARSER_VERSION
+from src.vorming import source_processing_configuration_v1 as processing_configuration
+from src.vorming.source_processing_configuration_v1 import extractor_contract
 
 
 def build_formation_context(console, *, envelope, actor_id, expected_revision,
@@ -62,7 +52,7 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
         pinned = attempt.get('processing_configuration')
         if not pinned:
             raise _error('processing_configuration_unpinned')
-        from src.vorming.source_selection_v1 import active_configuration
+        from src.vorming.source_processing_configuration_v1 import active_configuration
         if pinned != active_configuration(console):
             raise _error('processing_configuration_changed')
     if attempt is not None:
@@ -100,7 +90,7 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
     # Dedicated decision-tree construction retains its existing extraction path.
     if source.content_kind not in {'html', 'pdf'} or envelope['class'] == 'beslisboom':
         return context
-    contract = extractor_contract(source.content_kind)
+    contract = processing_configuration.extractor_contract(source.content_kind)
     fresh_extraction = not attempt or attempt.get('kind') == 'reextract'
     staged_extraction = getattr(checkpoint_writer, 'staged_extraction', None)
     if staged_extraction is not None:
@@ -140,7 +130,8 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
             return
         if attempt is not None or expected_revision is not None:
             from src.vorming.processing_retry_v1 import assert_active, now
-            from src.vorming.source_selection_v1 import authorize, configuration
+            from src.vorming.source_selection_authorization_v1 import authorize
+            from src.vorming.source_processing_configuration_v1 import configuration
             import time
             with console._reprocessing_transaction(source.snapshot_id):
                 console._assert_source_work_unchanged(expected_envelope or envelope, expected_revision,

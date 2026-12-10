@@ -1,6 +1,6 @@
 """Read the pinned source and current revisions of an annotation set."""
 from src.vorming.human_annotation_contract_v1 import fail
-from src.vorming.source_extraction_record_v1 import stored_extraction
+from src.vorming.source_extraction_record_v1 import SourceIdentity, stored_extraction
 
 
 def owns_source(console, snapshot_id):
@@ -37,3 +37,8 @@ def latest_build(connection, snapshot_id):
         "JOIN workflow.processing_attempts a ON a.attempt_id=c.attempt_id WHERE c.snapshot_id=%s "
         "ORDER BY a.started_at DESC,a.attempt_id DESC LIMIT 1", (snapshot_id,)).fetchone()
     return dict(active) if active else None
+
+
+def source_identity(envelope):
+    from dataclasses import asdict
+    return asdict(SourceIdentity.from_envelope(envelope))

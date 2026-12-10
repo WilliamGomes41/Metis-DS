@@ -10,6 +10,7 @@ from copy import deepcopy
 import json
 from uuid import UUID
 
+from src.vorming import source_block_reads_v1
 import pytest
 from fastapi.testclient import TestClient
 
@@ -135,7 +136,7 @@ def test_http_review_render_reuses_source_and_matches_uncached_read(review_clien
     monkeypatch.setattr(semantic, "_reconstructed_blocks", counted)
     # Prepared source views build their blocks through the reconstruction owner.
     monkeypatch.setattr(reconstruction, "reconstruct_source_blocks", counted)
-    monkeypatch.setattr(materialisation, "_reconstructed_blocks", counted)
+    monkeypatch.setattr(source_block_reads_v1, "_reconstructed_blocks", counted)
     # Structural navigation needs no current source
     # reconstruction. Content tasks retain their exact per-request reuse bound.
     prepared = request.node.callspec.params['review_client'] is None
@@ -215,7 +216,7 @@ def test_postgres_overview_reuses_full_source_for_retained_records(review_client
     monkeypatch.setattr(semantic, "_reconstructed_blocks", counted)
     # Prepared source views build their blocks through the reconstruction owner.
     monkeypatch.setattr(reconstruction, "reconstruct_source_blocks", counted)
-    monkeypatch.setattr(materialisation, "_reconstructed_blocks", counted)
+    monkeypatch.setattr(source_block_reads_v1, "_reconstructed_blocks", counted)
     for request_number in (2, 3):
         calls.clear()
         response = client.get("/review")

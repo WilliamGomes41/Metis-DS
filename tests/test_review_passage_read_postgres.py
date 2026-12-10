@@ -31,7 +31,7 @@ def test_incomplete_passage_observes_without_evaluating_complete_document(tmp_pa
     from copy import deepcopy
     from fastapi.testclient import TestClient
     from src.operations_console_v1 import ConsoleError
-    import src.vorming.knowledge_materialisation_v1 as materialisation
+    import src.vorming.source_block_reads_v1 as source_block_reads
     import src.vorming.prepared_source_views_v1 as prepared
     from src.vorming.prepared_source_views_v1 import SourceFragments
     from src.vorming.source_preparation_context_v1 import stored_extraction
@@ -48,7 +48,7 @@ def test_incomplete_passage_observes_without_evaluating_complete_document(tmp_pa
     expected_status = console.processing_status(sid)
     assert expected_status['formation_incomplete']
     original_status = console.processing_status
-    original_eq = materialisation._SourceNumber.__eq__
+    original_eq = source_block_reads._SourceNumber.__eq__
     original_prepare = prepared.prepare
     captured, comparisons, preparations = [], [], []
 
@@ -68,7 +68,7 @@ def test_incomplete_passage_observes_without_evaluating_complete_document(tmp_pa
     with TestClient(console._metis_test_application) as client:
         login(client, 'reviewer')
         monkeypatch.setattr(console, 'processing_status', status)
-        monkeypatch.setattr(materialisation._SourceNumber, '__eq__', compare)
+        monkeypatch.setattr(source_block_reads._SourceNumber, '__eq__', compare)
         monkeypatch.setattr(prepared, 'prepare', prepare)
         page = client.get('/review', params={'document': sid, 'object': obj['object_id']})
     assert page.status_code == 200
@@ -278,7 +278,7 @@ def test_passage_capture_keeps_bindings_stable_when_writer_commits(tmp_path, pro
 
 @pytest.mark.parametrize('review_client', [300], indirect=True)
 def test_prepared_source_comparisons_do_not_grow_with_candidates(review_client, monkeypatch):
-    import src.vorming.knowledge_materialisation_v1 as materialisation
+    import src.vorming.source_block_reads_v1 as source_block_reads
     from src.review.review_duty_v1 import review_work_projection
     from src.vorming.prepared_source_views_v1 import prepare
 
@@ -289,13 +289,13 @@ def test_prepared_source_comparisons_do_not_grow_with_candidates(review_client, 
                   if (obj.get('metadata') or {}).get('semantic_passage', {}).get('spans')]
     assert len(candidates) >= 100
     comparisons = []
-    original = materialisation._SourceNumber.__eq__
+    original = source_block_reads._SourceNumber.__eq__
 
     def compare(self, other):
         comparisons.append(1)
         return original(self, other)
 
-    monkeypatch.setattr(materialisation._SourceNumber, '__eq__', compare)
+    monkeypatch.setattr(source_block_reads._SourceNumber, '__eq__', compare)
     for count in (1, 50, len(candidates)):
         comparisons.clear()
         duties, _, _ = review_work_projection(candidates[:count], review_path='richtlijn',

@@ -143,3 +143,15 @@ def _validate_historical_links(payload, annotation_id, blocks):
                 fail('annotation_integrity_failed')
         elif not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 1000:
             fail('annotation_integrity_failed')
+
+
+SOURCE_PREPARATION_MODE = 'human-annotation-source-v1'
+
+
+class AnnotationBuildBlocked(ValueError):
+    """Preserve the proven target when an input inspection refuses a build."""
+
+    def __init__(self, code, findings):
+        super().__init__(code)
+        self.code = code
+        self.findings = tuple(findings)

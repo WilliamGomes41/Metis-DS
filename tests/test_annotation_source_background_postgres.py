@@ -413,14 +413,14 @@ def test_source_preparation_after_retiring_old_ai_keeps_ai_fenced(production_con
 
 def test_source_contract_change_during_conversion_rejects_pin(production_console, tmp_path, monkeypatch):
     from src.vorming import human_annotation_source_v1 as source
-    from src.vorming import human_annotation_v1 as annotations
+    from src.vorming import source_processing_configuration_v1 as configuration
     from src.operations_console_v1 import ConsoleError
     console, actor, reviewer, sid = received(production_console, tmp_path)
     attempt = reservation(console, actor, sid)
     extract = console._extract
     def changed_contract(*args, **kwargs):
         fragments = extract(*args, **kwargs)
-        monkeypatch.setattr(annotations, 'extractor_contract', lambda kind:'changed-extractor-contract')
+        monkeypatch.setattr(configuration, 'extractor_contract', lambda kind:'changed-extractor-contract')
         return fragments
     monkeypatch.setattr(console, '_extract', changed_contract)
     with pytest.raises(ConsoleError, match='processing_configuration_changed'):

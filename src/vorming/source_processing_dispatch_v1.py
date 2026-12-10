@@ -25,7 +25,7 @@ def claim(console, *, snapshot_id, attempt_id, actor_id=None, stop_event=None):
     with console._reprocessing_transaction(snapshot_id):
         envelope = console._processing_command_envelope(snapshot_id,attempt_id=attempt_id)
         attempt = assert_active(envelope, attempt_id, now())
-        from src.vorming.source_selection_v1 import authorize
+        from src.vorming.source_selection_authorization_v1 import authorize
         authorize(console, actor_id or attempt["actor_id"], envelope)
         if actor_id is not None and attempt["actor_id"] != actor_id:
             raise ConsoleError("processing_command_conflict")

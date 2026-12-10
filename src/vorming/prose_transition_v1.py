@@ -4,34 +4,11 @@ import re
 
 from src.integrity_kernel import stable_hash
 from src.console_error import ConsoleError
-from src.vorming.source_selection_v1 import authorize
+from src.vorming.source_selection_authorization_v1 import authorize
+from src.vorming.prose_transition_contract_v1 import KEY, STOPPED, VERSION, assert_execution, current
 
-KEY = 'prose_transitions'
-VERSION = 'prose-transition-v1'
-STOPPED = 'processing_prose_transition_required'
 TRIGGERS = ('guard_prose_transition_document', 'guard_prose_transition_inputs',
             'guard_prose_transition_attempt')
-
-
-def current(envelope):
-    records = envelope.get(KEY, [])
-    if not isinstance(records, list):
-        raise ConsoleError('prose_transition_corrupt')
-    for record in reversed(records):
-        if not isinstance(record, dict):
-            raise ConsoleError('prose_transition_corrupt')
-        if record.get('working_revision_id') == envelope.get('working_revision_id'):
-            if (record.get('version') != VERSION or record.get('snapshot_id') != envelope.get('snapshot_id')
-                    or record.get('source_hash') != envelope.get('sha256')
-                    or record.get('source_version') != envelope.get('version')):
-                raise ConsoleError('prose_transition_corrupt')
-            return record
-    return None
-
-
-def assert_execution(envelope, *, kind=None):
-    if kind not in {'human_annotation_build', 'human_annotation_source'} and current(envelope) is not None:
-        raise ConsoleError(STOPPED)
 
 
 def require_storage(con):

@@ -5,6 +5,7 @@ row/identity/lock as every other document command. Reads never migrate data.
 """
 from copy import deepcopy
 from dataclasses import dataclass
+from src.workflows.formation_evidence_contract_v1 import PreparedOperationalWrite, replay_reference
 import json
 
 from src.workflows.processing_archives_v1 import encoded, digest, TREE_FIELDS
@@ -56,21 +57,6 @@ def metadata(envelope):
 class PreparedOperationalInputs:
     snapshot_id: str
     capture_text: str
-
-
-@dataclass(frozen=True)
-class PreparedOperationalWrite:
-    before_refs_text: str
-    next_refs_text: str
-    extraction_text: str
-    notice_text: str
-    records_text: str
-
-
-def replay_reference(envelope):
-    prepared=envelope.get('_prepared_document_write')
-    refs=json.loads(prepared.next_refs_text) if isinstance(prepared,PreparedOperationalWrite) else envelope.get('_document_inputs')
-    return (refs or {}).get('replay')
 
 
 class OperationalDocumentInputs:
@@ -325,7 +311,7 @@ class OperationalDocumentInputs:
         if envelope.get('semantic_replay'):
             replay=envelope['semantic_replay']
             if envelope.get('processing_storage')=='task-v1':
-                from src.workflows.formation_evidence_v1 import activation_replay
+                from src.workflows.formation_evidence_contract_v1 import activation_replay
                 replay=activation_replay(replay)
             prepared=tasks.prepare_processing_archive(envelope,kind='semantic_replay',
                 record_key='operation-'+digest(encoded(before))[:16]+'-'+digest(encoded(replay)),observed_revision=encoded(before),payload=replay)

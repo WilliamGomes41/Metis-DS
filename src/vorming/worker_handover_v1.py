@@ -15,9 +15,10 @@ import uuid
 from src.console_error import ConsoleError
 from src.vorming import processing_retry_v1 as retry_clock
 from src.vorming.processing_document_budget_v1 import leased, document_scoped, budget as document_budget, worker_expired
-from src.vorming.source_selection_v1 import authorize_account, configuration
+from src.vorming.source_selection_authorization_v1 import authorize_account
+from src.vorming import source_processing_configuration_v1 as processing_configuration
 from src.workflows.formation_task_store_v1 import FormationTaskStore
-from src.workflows.workflow_documents_postgres_v1 import _json_text
+from src.workflows.processing_attempt_lock_v1 import locked
 
 def now():
     return retry_clock.now()
@@ -60,33 +61,6 @@ class WorkerHandover(ConsoleError):
         super().__init__('processing_worker_handover')
 
 
-@contextmanager
-def locked(console, sid, attempt_id):
-    from src.workflows.workflow_transaction_v1 import workflow_transaction_active
-    if workflow_transaction_active():
-        raise ConsoleError("formation_checkpoint_requires_independent_transaction")
-    store = FormationTaskStore(console.workflow_document_store)
-    with store.documents._connect() as con:
-        with con.transaction():
-            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
-            con.execute("SET LOCAL lock_timeout='5s'")
-            document = con.execute('SELECT snapshot_id,source_sha256 AS sha256,source_version AS version,'
-                'object_generation,processing_storage_version FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE', (sid,)).fetchone()
-            if not document or document['processing_storage_version'] != 1:
-                raise ConsoleError('processing_storage_compatible_writer_required')
-            row = con.execute('SELECT payload,object_generation FROM workflow.processing_attempts '
-                'WHERE snapshot_id=%s AND attempt_id=%s FOR UPDATE', (sid, attempt_id)).fetchone()
-            if not row:
-                raise ConsoleError('processing_attempt_not_active')
-            active = row['payload']
-            before = deepcopy(active)
-            yield con, document, row, active
-            if active != before:
-                con.execute('UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 WHERE attempt_id=%s',
-                    (_json_text(active), attempt_id))
-                store.checkpoint_summary(con, sid, active)
-
-
 def validate(console, con, document, row, active):
     # Worker leases do not grant authorization and never extend the hard limit.
     if datetime.fromisoformat(active['expires_at']) <= now():
@@ -107,10 +81,10 @@ def validate(console, con, document, row, active):
                 (document['snapshot_id'], active.get('annotation_seal_id'))).fetchone()['valid']:
             raise ConsoleError('annotation_seal_stale')
     elif active.get('kind') == 'human_annotation_source':
-        from src.vorming.human_annotation_source_v1 import require_storage, validate_configuration
+        from src.vorming.annotation_source_configuration_v1 import require_storage, validate_configuration
         require_storage(con)
         validate_configuration(console, document, active)
-    elif active.get('processing_configuration') != configuration(console):
+    elif active.get('processing_configuration') != processing_configuration.configuration(console):
         raise ConsoleError('processing_configuration_changed')
     account = con.execute('SELECT account_id,roles,retirement FROM workflow.accounts WHERE account_id=%s FOR SHARE',
         (active['actor_id'],)).fetchone()
@@ -124,7 +98,7 @@ def validate(console, con, document, row, active):
 
 
 def block(con, snapshot_id, active, error):
-    from src.vorming.formation_checkpoint_v1 import finish_task_failure
+    from src.vorming.human_annotation_recovery_v1 import finish_task_failure
     finish_task_failure(con, snapshot_id, active, error)
     active['dispatch'].update(state='blocked', blocked_reason=error.code,
         required_action='Nieuwe geautoriseerde start of herstel na oplossen van de blokkade.')

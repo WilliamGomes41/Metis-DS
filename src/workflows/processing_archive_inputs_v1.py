@@ -94,7 +94,7 @@ class ProcessingArchiveInputs:
         value = self.read_processing_archive(reference, envelope=envelope)
         records = sorted((role,key,oid,digest(encoded(payload)),encoded(payload))
                          for role,key,oid,payload in _parts(reference['kind'], value))
-        from src.workflows.formation_evidence_v1 import activation_replay
+        from src.workflows.formation_evidence_contract_v1 import activation_replay
         header = {'layout':1,'archive_id':reference['archive_id'],'payload_hash':reference['payload_hash'],
                   'source':source_binding(envelope),'kind':reference['kind'],
                   'manifest':[[r,k,o,h] for r,k,o,h,_ in records]}
