@@ -208,6 +208,7 @@ def test_oversize_upload_and_download_fail_closed(tmp_path: Path, monkeypatch: p
 
     asyncio.run(_run())
     assert console.list_envelopes() == []
+    assert not any(path.is_file() for path in (tmp_path / "sources" / "private").rglob("*"))
 
 
 def test_two_users_overlap_ingest_and_other_request(tmp_path: Path, *, production_app, production_console) -> None:
