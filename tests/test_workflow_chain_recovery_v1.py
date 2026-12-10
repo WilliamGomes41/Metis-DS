@@ -245,6 +245,39 @@ def test_hash_audit_reports_drift_without_mutating_backup(recovery_postgres, tmp
     assert drift.read_bytes() == original_bytes
 
 
+def test_hash_audit_checks_drifted_envelope_copy_beside_intact_retained_copy(recovery_postgres, tmp_path):
+    import copy
+    import psycopg
+    from psycopg.types.json import Jsonb
+    from src.vorming.extract_html_v1 import extract
+    from src.vorming.source_extraction_record_v1 import KEY, extraction_record
+
+    _seed_workflow(recovery_postgres)
+    adapter = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(recovery_postgres))
+    blob = FakeBlobStore({SOURCE_LOCATOR: SOURCE_BYTES})
+    html = tmp_path / "source.html"
+    html.write_text("<p>Patiënt</p>", encoding="utf-8")
+    fragments = extract(html, document_id="doc-1", source_id="source-1")
+    record = extraction_record(dict(snapshot_id="snap-1", source_id="source-1", document_id="doc-1",
+                                    sha256=SOURCE_SHA, version="1.0", content_kind="pdf"), fragments, "test")
+    drifted = copy.deepcopy(record)
+    drifted["fragments"][0]["fragment_hash"] = "0" * 64
+    with psycopg.connect(recovery_postgres.dsn) as con:
+        con.execute("INSERT INTO workflow.prepared_extraction_versions VALUES (%s, 'snap-1', %s)",
+                    (record["record_hash"], Jsonb(record)))
+        con.execute("UPDATE workflow.documents SET envelope_payload = envelope_payload || %s WHERE snapshot_id='snap-1'",
+                    (Jsonb({KEY: drifted}),))
+
+    archive = tmp_path / "envelope-drift.zip"
+    backup_workflow_chain(archive, database=adapter, source_store=blob)
+    report = audit_workflow_hashes(archive)
+
+    assert report["audit_completed"] is True
+    assert report["checked"]["retained_extractions"] == 2
+    assert f"workflow_hash_retained_extraction_mismatch:snap-1:{record['record_hash']}" in report["errors"]
+    assert report["ok"] is False
+
+
 def test_legacy_v5_workflow_backup_is_deterministically_upgraded(
     recovery_postgres: PostgresCanonicalConfig,
 ) -> None:

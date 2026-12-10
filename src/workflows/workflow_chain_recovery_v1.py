@@ -929,14 +929,17 @@ def audit_workflow_hashes(archive: Path) -> dict[str, Any]:
 
     documents = {row["snapshot_id"]: row for row in _rows(state, "documents")}
     formation = state.get("formation_recovery") or {}
-    retained = {(row["snapshot_id"], row["record_hash"]): row["payload"]
-                for row in (formation.get("tables") or {}).get("prepared_extraction_versions", [])}
+    retained = [((row["snapshot_id"], row["record_hash"]), row["payload"])
+                for row in (formation.get("tables") or {}).get("prepared_extraction_versions", [])]
     for sid, document in documents.items():
         record = document["envelope_payload"].get(KEY)
         if isinstance(record, dict) and "fragments" in record:
-            retained.setdefault((sid, str(record.get("record_hash") or "")), record)
+            entry = ((sid, str(record.get("record_hash") or "")), record)
+            # Only an identical copy is a duplicate; a drifted envelope copy is audited on its own.
+            if entry not in retained:
+                retained.append(entry)
 
-    for (sid, record_hash), record in retained.items():
+    for (sid, record_hash), record in retained:
         counts["retained_extractions"] += 1
         document = documents.get(sid)
         try:
