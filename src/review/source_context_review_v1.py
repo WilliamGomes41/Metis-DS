@@ -30,7 +30,7 @@ def confirm_source_exclusions(console: Any, *, actor_id: str, snapshot_id: str,
     section-bound group command below. Model roles never close the passage
     register by themselves.
     """
-    from src.operations_console_v1 import ConsoleError
+    from src.console_error import ConsoleError
     from src.vorming.source_accountability_v1 import evidence_of
 
     ids = sorted(set(source_object_ids))
@@ -102,7 +102,7 @@ def confirm_source_group(console: Any, *, actor_id: str, snapshot_id: str, secti
     versions and literals) and confirmed `source_object_ids`, the shown set
     minus what they marked as knowledge. All-or-nothing; max 50 members.
     """
-    from src.operations_console_v1 import ConsoleError
+    from src.console_error import ConsoleError
 
     path = tuple(str(part) for part in section_path)
     shown = list(dict.fromkeys(str(oid) for oid in shown_object_ids))
@@ -138,7 +138,7 @@ def confirm_source_group(console: Any, *, actor_id: str, snapshot_id: str, secti
 def reset_source_group(console: Any, *, actor_id: str, snapshot_id: str, group_command_id: str,
                        reason: str, command_id: str, expected_revision: str) -> dict[str, Any]:
     """Undo one confirmed group, only if no member changed since (B6 3.5)."""
-    from src.operations_console_v1 import ConsoleError
+    from src.console_error import ConsoleError
 
     if not group_command_id.strip() or not reason.strip() or len(reason) > 4000:
         raise ConsoleError("source_group_command_invalid")
@@ -247,7 +247,7 @@ def _open_source(source: dict[str, Any]) -> bool:
 def _excluded_version(console: Any, ctx: dict[str, Any], source: dict[str, Any], *, reason: str,
                       command_id: str, group: bool = False) -> dict[str, Any]:
     """The one exclusion write shared by the batch and the group command."""
-    from src.operations_console_v1 import ConsoleError
+    from src.console_error import ConsoleError
     ctx["require_open_original"](source)
     if not verify_literal_source(source, ctx["fragments"], ctx["envelope"]["sha256"]):
         raise ConsoleError("source_context_evidence_invalid")
@@ -258,7 +258,7 @@ def _excluded_version(console: Any, ctx: dict[str, Any], source: dict[str, Any],
 
 
 def _sealed(console: Any, updated: dict[str, Any]) -> dict[str, Any]:
-    from src.operations_console_v1 import ConsoleError
+    from src.console_error import ConsoleError
     stamp_canonical_hashes(updated)
     errors = schema_errors(updated, console.schema_path)
     if errors:
@@ -271,7 +271,8 @@ def _source_batch(console: Any, *, actor_id: str, snapshot_id: str, command_id: 
                   check_original=True) -> dict[str, Any]:
     """One authorized, idempotent, revision-pinned commit of source-role writes."""
     from contextlib import nullcontext
-    from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, utc_now
+    from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+    from src.utc_clock import utc_now
     from src.review.beslisboom_path_v1 import review_path_for_klasse
     from src.workflows.workflow_transaction_v1 import workflow_transaction, workflow_transaction_active
 
@@ -372,7 +373,7 @@ def _source_batch(console: Any, *, actor_id: str, snapshot_id: str, command_id: 
 
 def _stage_source_batch(console, *, actor_id, snapshot_id, command_id, event_type, payload_hash, body):
     """Stage the unchanged source-role operation in its native command scope."""
-    from src.operations_console_v1 import utc_now
+    from src.utc_clock import utc_now
     from src.review.beslisboom_path_v1 import review_path_for_klasse
     from src.review.review_command_state_v1 import active_review_command, review_bindings_view
     scope = active_review_command(console, snapshot_id)
@@ -383,7 +384,7 @@ def _stage_source_batch(console, *, actor_id, snapshot_id, command_id, event_typ
     # scope it consumes verified preflight bytes; it performs no source I/O.
     if (scope.inputs.source_failure or scope.inputs.source_bytes is None
             or scope.inputs.source_path is None or scope.inputs.fragments is None):
-        from src.operations_console_v1 import ConsoleError
+        from src.console_error import ConsoleError
         raise ConsoleError(scope.inputs.source_failure or 'freeze_bytes_missing')
     current, revision = console.snapshot_objects_and_revision(snapshot_id)
     reviewer = console._require_role(actor_id, "reviewer")
@@ -504,7 +505,7 @@ def projection(obj: dict[str, Any], objects: Iterable[dict[str, Any]]) -> dict[s
 
 def _context_submission(*, actor_id, snapshot_id, source_object_id, role, target_object_ids,
                         reason, command_id, expected_revision):
-    from src.operations_console_v1 import ConsoleError
+    from src.console_error import ConsoleError
     if role not in {'label', 'context', 'excluded', 'reset'}:
         raise ConsoleError('source_context_role_invalid')
     if not reason.strip() or len(reason) > 4000:
@@ -525,7 +526,7 @@ def confirm_source_context(console: Any, **command: Any) -> dict[str, Any]:
     reviews = getattr(console, "workflow_review_store", None)
     if documents is None and reviews is None:
         return _confirm_source_context(console, **command)
-    from src.operations_console_v1 import ConsoleError
+    from src.console_error import ConsoleError
     from src.workflows.workflow_transaction_v1 import workflow_transaction, workflow_transaction_active
     if documents is None or reviews is None or workflow_transaction_active():
         raise ConsoleError("source_context_independent_transaction_required")
@@ -562,7 +563,8 @@ def confirm_source_context(console: Any, **command: Any) -> dict[str, Any]:
 def _confirm_source_context(console: Any, *, actor_id: str, snapshot_id: str,
                            source_object_id: str, role: str, target_object_ids: Iterable[str],
                            reason: str, command_id: str, expected_revision: str) -> dict[str, Any]:
-    from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, utc_now
+    from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+    from src.utc_clock import utc_now
     from src.review.revision_workflow import bump_patch
     from src.vorming.passage_register_v1 import passage_register_record
 

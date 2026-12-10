@@ -29,8 +29,8 @@ from src.vorming.admission_gate_v1 import (
     admit_candidate,
     build_candidate_record,
     is_admission_blocked,
-    ordinary_review_queue,
 )
+from src.review.review_duty_v1 import ordinary_review_queue
 from src.operations_console_app import (
     _unpublished_delete_control,
     create_console_app,

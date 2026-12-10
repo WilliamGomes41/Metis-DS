@@ -45,10 +45,10 @@ ROUTE = "decision-tree-annotation-v1"
 def require_annotation_command(envelope):
     """A source registered for human annotation cannot reserve a model job."""
     if (envelope.get("received_source") or {}).get("formation_route") == ROUTE:
-        from src.operations_console_v1 import ConsoleError
+        from src.console_error import ConsoleError
         raise ConsoleError("decision_tree_annotation_required")
     if envelope.get("class") == "beslisboom":
-        from src.operations_console_v1 import ConsoleError
+        from src.console_error import ConsoleError
         raise ConsoleError(RETIRED)
 
 
@@ -117,7 +117,7 @@ def build_graph(seal, entries, fragments):
     """Reproduce the formation from its seal, including its immutable source evidence."""
     import json
     from src.integrity_kernel import stable_hash
-    from src.operations_console_v1 import canonical_source_manifest, transform_generic
+    from src.vorming.semantic_transform_generic_v1 import canonical_source_manifest, transform_generic
     from src.review.review_policy_v1 import project_policy
     from src.vorming import decision_tree_route_v1 as route
     from src.vorming.admission_gate_v1 import apply_admission_gate

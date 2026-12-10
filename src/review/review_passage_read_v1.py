@@ -4,7 +4,7 @@ from typing import Literal
 import base64
 import json
 
-from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction

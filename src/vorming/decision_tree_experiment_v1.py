@@ -47,7 +47,7 @@ def route_output(frozen: dict[str, Any], proposal: Any, *, model: str,
     """Proposal -> sole materialiser -> existing transform and graph validation (no writes)."""
     from src.vorming.decision_graph_v1 import graph_issues
     from src.vorming.decision_tree_construction_v1 import bind_graph, construct
-    from src.operations_console_v1 import transform_generic
+    from src.vorming.semantic_transform_generic_v1 import transform_generic
     fragments = deepcopy(frozen["fragments"])
     construction = construct(proposal, document_id=frozen["document_id"], title=title, family="experiment",
                              class_="beslisboom", content_kind="pdf", fragments=fragments,

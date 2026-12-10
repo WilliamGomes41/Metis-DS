@@ -187,6 +187,39 @@ def test_unknown_source_unit_rolls_back_review_and_repair(tmp_path, *, productio
     assert after_ledger == before_ledger
 
 
+@pytest.mark.parametrize(
+    ("rejection", "code"),
+    [("unnamed", "reviewer_not_named_on_snapshot"), ("stale", "snapshot_object_write_conflict")],
+)
+def test_repair_rejection_preserves_the_original_revision(
+        rejection, code, tmp_path, *, production_app, production_console):
+    console, _, _, reviewer, sid, objects = _system(
+        tmp_path, production_app=production_app, production_console=production_console,
+    )
+    actor = reviewer
+    revision = console.objects_revision(sid)
+    if rejection == "unnamed":
+        actor = console.create_account(username="onbenoemd", password="onbenoemd-secret", roles=("reviewer",))
+    before_rows = console._load_objects(sid, remember=False)
+    before_ledger = read_events(console._ledger_path)
+    before_bindings = console.object_review_bindings(sid)
+    object_id = objects[0]["object_id"]
+    unit = console.source_units(snapshot_id=sid, object_id=object_id)[0]["unit_id"]
+
+    with pytest.raises(ConsoleError, match=code):
+        console.submit_review_resolution(
+            actor_id=actor["account_id"], snapshot_id=sid, object_id=object_id,
+            expected_revision="old" if rejection == "stale" else revision,
+            suitability="mist_context", comment="Controleer de bronselectie.",
+            repair_kind=REPAIR_SOURCE_UNITS, source_unit_ids=[unit],
+        )
+
+    assert console.objects_revision(sid) == revision
+    assert console._load_objects(sid, remember=False) == before_rows
+    assert read_events(console._ledger_path) == before_ledger
+    assert console.object_review_bindings(sid) == before_bindings
+
+
 @pytest.mark.parametrize("repair_kind", [REPAIR_SOURCE_UNITS, REPAIR_MERGE_OBJECTS])
 def test_reported_discrepancy_is_bound_to_the_reviewed_version_not_the_repair(
         repair_kind, tmp_path, *, production_app, production_console):

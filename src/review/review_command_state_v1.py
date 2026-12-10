@@ -68,7 +68,7 @@ class ReviewCommandInputs:
 
     def require_original(self, obj):
         from src.integrity_kernel import stable_hash
-        from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+        from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
         check = (self.original_checks or {}).get(stable_hash(obj))
         if check is None:
             raise ConsoleError(self.source_failure or SNAPSHOT_OBJECT_WRITE_CONFLICT)
@@ -130,7 +130,7 @@ class ReviewChangeSet:
 
     def stage(self, *, envelopes=None, bindings=None, objects=None,
               expected_revision=None, ledger_fn=None, snapshot_id=None) -> None:
-        from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+        from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
         from src.vorming.prepared_source_views_v1 import freeze
 
         sid = snapshot_id or (objects[0] if objects is not None else self.snapshot_id)
@@ -186,7 +186,7 @@ def active_review_command(owner: Any, snapshot_id: str | None = None) -> ReviewC
     if state is None or state.inputs.owner is not owner:
         return None
     if snapshot_id is not None and snapshot_id != state.snapshot_id:
-        from src.operations_console_v1 import ConsoleError
+        from src.console_error import ConsoleError
         raise ConsoleError('review_command_snapshot_mismatch')
     return state
 
@@ -209,7 +209,7 @@ def review_envelopes_view(owner: Any) -> dict[str, dict[str, Any]]:
 @contextmanager
 def review_command_scope(inputs: ReviewCommandInputs, *, preparing=False) -> Iterator[ReviewChangeSet]:
     if ACTIVE_REVIEW_COMMAND.get() is not None:
-        from src.operations_console_v1 import ConsoleError
+        from src.console_error import ConsoleError
         raise ConsoleError('review_command_scope_already_active')
     state = ReviewChangeSet(inputs)
     state.preparing = preparing

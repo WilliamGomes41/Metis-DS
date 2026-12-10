@@ -49,7 +49,7 @@ def _durable(console, sid):
 @pytest.mark.parametrize('missing_schema', [False, True])
 @pytest.mark.parametrize('missing_frontier', [False, True])
 def test_navigation_fallback_preserves_candidates_without_processing_archive(navigation_system, monkeypatch, missing_schema, missing_frontier):
-    from src.review.review_cockpit_v1 import ordinary_review_queue
+    from src.review.review_duty_v1 import ordinary_review_queue
     from src.review.review_passage_read_v1 import read_review_document
     from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
     console, sid, reviewer, ids, _browser = navigation_system

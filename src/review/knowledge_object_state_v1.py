@@ -151,7 +151,7 @@ def _own_bindings(obj: dict[str, Any], bindings: Iterable[dict[str, Any]]) -> li
 
 
 def _disposition_invalid(obj: dict[str, Any], bindings: list[dict[str, Any]]) -> list[str]:
-    from src.review.closed_review_loop_v1 import ALLOWED_FINAL_BY_SUITABILITY
+    from src.review.review_submission_contract_v1 import ALLOWED_FINAL_BY_SUITABILITY
     codes: list[str] = []
     register = str(passage_register_of(obj).get("status") or "")
     for row in bindings:

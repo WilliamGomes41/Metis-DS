@@ -18,7 +18,6 @@ from src.vorming.candidate_eligibility_v1 import (
 from src.object_taxonomy_v1 import (
     has_terminal_sentence_boundary,
     locator_of,
-    review_priority_rank,
     section_role_for_path,
 )
 from src.vorming.recommendation_semantics_v1 import (
@@ -1074,19 +1073,3 @@ def apply_admission_gate(
 
 def blocked_audit_lane(objects: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return [obj for obj in objects if admission_of(obj).get("gate_result") == GATE_BLOCKED]
-
-
-def ordinary_review_queue(
-    objects: Iterable[dict[str, Any]],
-    review_path: str | None = None,
-    *, bindings=None, fragments=None,
-) -> list[dict[str, Any]]:
-    from src.operations_console_v1 import is_slow_review_duty
-
-    rows = [
-        obj
-        for obj in objects
-        if is_slow_review_duty(obj, review_path=review_path, bindings=bindings, fragments=fragments)
-        and admission_of(obj).get("gate_result") != GATE_BLOCKED
-    ]
-    return rows if review_path == "boom" else sorted(rows, key=review_priority_rank)

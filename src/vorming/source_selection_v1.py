@@ -6,11 +6,13 @@ from datetime import datetime
 from statistics import median
 from urllib.parse import urlencode
 
-from src.operations_console_v1 import ConsoleError, PRE_REVIEW_BLOCKED, SNAPSHOT_OBJECT_WRITE_CONFLICT
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.vorming.processing_retry_v1 import reserve, now, status
 from src.vorming.processing_document_budget_v1 import projection as document_budget_projection
 from src.vorming.source_selection_authorization_v1 import authorize, authorize_account
 
+
+PRE_REVIEW_BLOCKED = "blocked_pending_pre_review"
 
 UNCHECKED = "volledigheid nog niet gecontroleerd"
 

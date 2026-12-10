@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from src.review.review_submission_contract_v1 import EINDOORDEEL_TO_DECISION, EINDOORDEEL_VALUES, map_eindoordeel
 from src.vorming.source_label_hint_v1 import source_label_hint
 
-from src.vorming.admission_gate_v1 import admission_of, ordinary_review_queue, serving_type_for_admission_type
+from src.vorming.admission_gate_v1 import admission_of, serving_type_for_admission_type
 from src.vorming.heading_parent_list_v1 import (
     heading_visible_text,
     parent_choice_list,
@@ -39,18 +40,6 @@ SUITABILITY_VALUES = (
     "alleen_onderbouwing",
     "geen_kenniseenheid",
 )
-EINDOORDEEL_VALUES = (
-    "goedkeuren",
-    "goedkeuren_na_correctie",
-    "afwijzen",
-    "later_beoordelen",
-)
-EINDOORDEEL_TO_DECISION = {
-    "goedkeuren": "approve",
-    "goedkeuren_na_correctie": "revise",
-    "afwijzen": "reject",
-    "later_beoordelen": "later",
-}
 WHY_SELECTED = {
     "recommendation": "Metis stelt voor deze passage als aanbeveling te beoordelen. Controleer dit aan de hand van de bron.",
     "definition": "Metis stelt voor deze passage als definitie te beoordelen. Controleer dit aan de hand van de bron.",
@@ -249,30 +238,6 @@ def resolve_found_under_parent(obj: dict[str, Any], objects: list[dict[str, Any]
     if not parent_proposal_may_bind(obj, chosen, objects):
         return ""
     return str(chosen.get("object_id") or "")
-
-
-def map_eindoordeel(eindoordeel: str, decision: str = "") -> str:
-    mapped = EINDOORDEEL_TO_DECISION.get((eindoordeel or "").strip(), "")
-    if mapped:
-        return mapped
-    return (decision or "").strip()
-
-
-def next_ordinary_object_id(
-    objects: list[dict[str, Any]],
-    current_id: str,
-    *,
-    review_path: str | None = None,
-    bindings=None,
-    fragments=None,
-) -> str:
-    queue = ordinary_review_queue(objects, review_path=review_path, bindings=bindings, fragments=fragments)
-    ids = [str(obj.get("object_id") or "") for obj in queue if obj.get("object_id")]
-    if current_id in ids:
-        index = ids.index(current_id)
-        if index + 1 < len(ids):
-            return ids[index + 1]
-    return ""
 
 
 def review_passage_requested(

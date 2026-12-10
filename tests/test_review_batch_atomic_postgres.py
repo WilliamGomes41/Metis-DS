@@ -10,8 +10,10 @@
 from copy import deepcopy
 
 from fastapi.testclient import TestClient
+import pytest
 
 from src.console_asgi import build_console_app
+from src.console_error import ConsoleError
 from src.review.proportionate_review_v1 import install_proportionate_review_routes, normal_risk_batch_queue
 from tests.complete_workflow_support import complete_postgres as workflow_postgres  # noqa: F401
 
@@ -49,6 +51,15 @@ def test_http_batch_failure_retry_stale_and_restart(workflow_postgres, tmp_path,
     before_bindings, before_events = reviews.read_bindings(), reviews.read_events()
     data = {"snapshot_id": sid, "snapshot_revision": console.objects_revision(sid), "object_ids": ids,
             'applicable': 'yes', 'complete': 'yes', 'placed_correctly': 'yes', 'evidence_not_applicable': 'yes'}
+    outsider = console.create_account(username="onbenoemd", password="onbenoemd-secret", roles=("reviewer",))
+    with pytest.raises(ConsoleError, match="reviewer_not_named_on_snapshot"):
+        console.batch_review_normal_risk(
+            actor_id=outsider["account_id"], snapshot_id=sid, object_ids=ids,
+            expected_revision=data["snapshot_revision"],
+        )
+    assert console.workflow_document_store.list_document_objects(sid) == before
+    assert reviews.read_bindings() == before_bindings
+    assert reviews.read_events() == before_events
     original = console.review_object
 
     def fail_second(**kwargs):

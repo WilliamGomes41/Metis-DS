@@ -871,7 +871,7 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole) -> None:
             from src.review.review_passage_read_v1 import read_review_navigation
             navigation = read_review_navigation(console, account, document)
             if not chosen_task:
-                from src.review.review_cockpit_v1 import ordinary_review_queue
+                from src.review.review_duty_v1 import ordinary_review_queue
                 queue = ordinary_review_queue(
                     [row for row in navigation.objects if row['object_id'] not in navigation.pending_object_ids],
                     review_path=review_path_for_klasse(navigation.envelope['class']),

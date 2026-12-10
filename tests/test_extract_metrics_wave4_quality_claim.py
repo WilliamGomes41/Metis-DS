@@ -654,7 +654,7 @@ def test_language_variation_admission_still_green() -> None:
 def test_extract_workload_counts_admitted_slow_rows_without_runtime_fragments(object_type):
     """Offline gold workload is a diagnostic count, not a live ReviewDuty."""
     from copy import deepcopy
-    from src.vorming.admission_gate_v1 import ordinary_review_queue
+    from src.review.review_duty_v1 import ordinary_review_queue
 
     obj = _obj(TRUE_A, source_id="src-a", object_type=object_type)
     blocked = _obj(TRUE_B, source_id="src-a", selected=False, object_type=object_type)

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker
+from src.console_error import ConsoleError
 from src.integrity_kernel import stamp_canonical_hashes, stable_hash
 from src.vorming.prepared_source_views_v1 import filtered_view
 from src.vorming.semantic_passage_v1 import (
@@ -458,5 +459,38 @@ def main() -> int:
     a.report.parent.mkdir(parents=True,exist_ok=True); a.report.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False,indent=2))
     return 0 if status=="PASS" else 2
+
+def canonical_source_manifest(envelope):
+    """Project the frozen source metadata for every deterministic transform."""
+    manifest = {
+        "canonical_source": {
+            "source_id": envelope["source_id"],
+            "title": envelope["title"],
+            "publisher": "V&VN",
+            "source_url": envelope.get("live_url") or f"urn:vvn:freeze:{envelope['sha256']}",
+            "source_type": "interactive_tree" if envelope["content_kind"] == "boom" else envelope["content_kind"],
+            "source_level": 1,
+            "canonicality": "canonical",
+            "source_checksum": envelope["sha256"],
+            "checksum_algorithm": "sha256",
+            "integrity_status": "verified",
+            "publication_date": envelope["date"],
+            "version": envelope["version"],
+        }
+    }
+    return manifest
+
+
+def transform_generic(spec, manifest, fragments):
+    """Keep materialisation failures in the existing command error channel."""
+    from src.vorming.knowledge_materialisation_v1 import MaterialisationError
+    try:
+        return transform(spec, manifest, fragments)
+    except MaterialisationError as exc:
+        error = ConsoleError("pre_review_llm_proposal_rejected", exc.code)
+        error.validation_finding = deepcopy(exc.finding)
+        error.pre_review_diagnostics = {"reason_code": exc.code}
+        raise error from exc
+
 
 if __name__=="__main__": raise SystemExit(main())
