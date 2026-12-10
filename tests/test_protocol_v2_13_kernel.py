@@ -590,7 +590,8 @@ def test_documentenhierarchie_ui_heading_unchanged(tmp_path: Path, *, production
     assert "Documenten" in html
     assert "Documentenhiërarchie" not in html
     assert "Documentenhierarchie" not in html
-    source = (ROOT / "src/operations_console_app.py").read_text(encoding="utf-8")
+    source = "".join((ROOT / path).read_text(encoding="utf-8")
+                     for path in ("src/operations_console_app.py", "src/console_presentation_v1.py"))
     assert '("tree", "/tree", "Documenten"' in source
     assert "Documentenhiërarchie" not in source
     assert "Documentenhierarchie" not in source
