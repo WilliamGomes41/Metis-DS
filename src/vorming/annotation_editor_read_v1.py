@@ -9,8 +9,8 @@ from src.console_error import ConsoleError
 from src.vorming import annotation_source_window_v1 as source
 from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import annotation_section_coverage_v1 as coverage
+from src.vorming import human_annotation_records_v1 as records
 from src.vorming.human_annotation_contract_v1 import selection_block_ids
-from src.vorming.human_annotation_records_v1 import latest_build
 from src.vorming.source_selection_authorization_v1 import authorize_account
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
 from src.workflows.workflow_transaction_v1 import (
@@ -322,7 +322,7 @@ def coverage_view(console, *, actor_id, snapshot_id, offset=0, extraction_hash=N
             result['chapter_statuses'] = statuses
             result['page'] = {'start': offset, 'end': end, 'total': len(outline), 'size': COVERAGE_PAGE}
         return {**{key:row[key] for key in ('working_revision_id','generation','extraction_hash','normalization')},
-                'document_round':current_round, 'current_build':latest_build(con, snapshot_id),
+                'document_round':current_round, 'current_build':records.latest_build(con, snapshot_id),
                 'build_is_current':bool(row['current_seal_id'] and row['sealed_generation']==row['generation']),
                 structure.KEY:definition, coverage.KEY:result, 'coverage_outline':outline,
                 'contents_positions': {entry['block_id']: start for entry, start in zip(outline, starts)},
@@ -365,7 +365,7 @@ def _overview(console, con, row, nav, header, annotation_id, block, position, ex
         entry['historical_finding'] = finding
     definition = structure.read(con,snapshot_id)
     current_round = read_round(con,snapshot_id)
-    active = latest_build(con,snapshot_id)
+    active = records.latest_build(con,snapshot_id)
     state.update(source_identity=row['source_identity'], title=row['title'], entries=[entry] if entry else [],
                  anchor_blocks=extra,object_bindings=_bindings(con,row,[annotation_id] if entry else []),
                  document_round=current_round,current_build=active,
@@ -470,7 +470,6 @@ def _source_for_anchors(console, con, row, nav, header, block_ids, core_block, *
 def check_input(console, *, actor_id, snapshot_id, annotation_id):
     """Capture one protected card, its original anchors and the edit precondition together."""
     from src.vorming.human_annotation_contract_v1 import historical_finding
-    from src.vorming.human_annotation_records_v1 import read_set
     for require_index in (False, True):
         with _capture(console, actor_id, snapshot_id, indexed=require_index) as (con, row, nav, header):
             if row['class'] == 'beslisboom':
@@ -480,7 +479,7 @@ def check_input(console, *, actor_id, snapshot_id, annotation_id):
             basis = _basis(console, con, row)
             if historical_finding(payload):
                 # A historical relationship may refer to a removed range.
-                return entry, read_set(console, snapshot_id)[1], [], basis
+                return entry, records.read_set(console, snapshot_id)[1], [], basis
             ids = selection_block_ids(payload)
             if not ids:
                 return entry, [], [], basis
