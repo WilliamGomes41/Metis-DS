@@ -24,13 +24,16 @@ import unicodedata
 import uuid
 import time
 import zipfile
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator
+
+if TYPE_CHECKING:
+    from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDocumentRuntimeStore
 
 from src.vorming.admission_gate_v1 import (
     GATE_BLOCKED,
@@ -560,6 +563,8 @@ POSTGRES_WORKFLOW_AUTHORITY_REQUIRED = "postgres_workflow_authority_required"
 
 
 class OperationsConsole:
+    workflow_document_store: PostgresWorkflowDocumentRuntimeStore
+
     @contextmanager
     def document_read_operation(self, *, retained_only=False):
         """Own authoritative document inputs for one read operation.
@@ -1590,8 +1595,7 @@ class OperationsConsole:
                     if ingest_command and prior.get("ingest_command") == ingest_command:
                         return self._durable_receipt(prior) if _receive_only else self._receipt(prior)
                     raise ConsoleError("ingest_command_conflict")
-                expected_revision = (self.workflow_document_store.revision_for_rows([])
-                                     if getattr(self, "workflow_document_store", None) is not None else "")
+                expected_revision = self.workflow_document_store.revision_for_rows([])
                 envelope["publication_eligibility"] = PRE_REVIEW_BLOCKED
                 envelope["processing_blocker"] = PROCESSING_IN_PROGRESS
                 from src.vorming.source_selection_v1 import active_configuration
@@ -1699,7 +1703,7 @@ class OperationsConsole:
                 envelope = FormationTaskStore(self.workflow_document_store).activation_envelope(envelope, attempt_id)
                 prepared_envelopes[snapshot_id] = envelope
             from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
-            review_card_preparation = prepare_activation(getattr(self, 'workflow_document_store', None), envelope, objects, fragments)
+            review_card_preparation = prepare_activation(self.workflow_document_store, envelope, objects, fragments)
             try:
                 transaction = self._reprocessing_transaction(snapshot_id) if attempt_id else self._store_write_lock()
                 with transaction:
@@ -2407,7 +2411,7 @@ class OperationsConsole:
         if _attempt_id is not None:
             from src.workflows.formation_task_store_v1 import FormationTaskStore
             prepared_envelope = FormationTaskStore(self.workflow_document_store).activation_envelope(prepared_envelope, _attempt_id)
-        review_card_preparation = prepare_activation(getattr(self, 'workflow_document_store', None), prepared_envelope, objects, fragments)
+        review_card_preparation = prepare_activation(self.workflow_document_store, prepared_envelope, objects, fragments)
         # Full source/replay/quality preparation is finished before the outer
         # document transaction. The commit receives only refs and observations.
         from src.vorming.bounded_formation_v1 import formation_progress, pending_source_extent
@@ -2642,11 +2646,10 @@ class OperationsConsole:
             if command.inputs.fragments is None:
                 raise ConsoleError(command.inputs.source_failure or 'source_lineage_unavailable')
             return command.inputs.fragments
-        if getattr(self, 'workflow_document_store', None) is not None:
-            retained = self._prepared_review_source(envelope)
-            if retained is not None:
-                return retained
-            envelope = self._legacy_review_source_envelope(envelope)
+        retained = self._prepared_review_source(envelope)
+        if retained is not None:
+            return retained
+        envelope = self._legacy_review_source_envelope(envelope)
         from src.vorming.source_extraction_record_v1 import stored_extraction
         from src.vorming.docling_contract_v1 import stored_fragments
         retained = stored_extraction(envelope)
@@ -2718,9 +2721,7 @@ class OperationsConsole:
 
     def _prepared_review_source(self, envelope, *, objects=None, display_target=None):
         from src.integrity_kernel import stable_hash
-        store = getattr(self, 'workflow_document_store', None)
-        if store is None:
-            return None
+        store = self.workflow_document_store
         record = envelope.get('prepared_source_extraction')
         if record is None:
             if envelope.get('_review_source_ref') is not None:
@@ -4324,10 +4325,7 @@ class OperationsConsole:
                                   "quality_evidence": review_evidence(envelope, target, revised)})
         with self._store_write_lock():
             try:
-                transaction = (self._reprocessing_transaction(snapshot_id)
-                               if getattr(self, "workflow_document_store", None) is not None
-                               else nullcontext())
-                with transaction:
+                with self._reprocessing_transaction(snapshot_id):
                     self._reload_store_locked()
                     self._assert_source_work_unchanged(envelope, revision, "published_working_revision_immutable")
                     self._require_mutable_working_revision(snapshot_id)
@@ -4767,17 +4765,14 @@ class OperationsConsole:
         tree_input = None
         if not getattr(self, "object_release_sources", None):
             tree_input = prepare_tree(self._envelope(snapshot_id))
+        from src.workflows.workflow_transaction_v1 import workflow_transaction
+
         with self._store_write_lock():
-            documents = getattr(self, "workflow_document_store", None)
-            reviews = getattr(self, "workflow_review_store", None)
-            if documents is not None and reviews is not None:
-                from src.workflows.workflow_transaction_v1 import workflow_transaction
-                # Context review and publication share this snapshot barrier.
-                with workflow_transaction(reviews) as connection:
-                    connection.execute("SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
-                                       (snapshot_id,))
-                    return apply(tree_input)
-            return apply(tree_input)
+            # Context review and publication share this snapshot barrier.
+            with workflow_transaction(self.workflow_review_store) as connection:
+                connection.execute("SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
+                                   (snapshot_id,))
+                return apply(tree_input)
 
     def live_snapshot(self, *, family: str, class_: str) -> dict[str, Any] | None:
         envelopes = self.list_document_cards()

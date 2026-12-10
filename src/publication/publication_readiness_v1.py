@@ -188,18 +188,12 @@ class PublicationReadinessMixin:
     """Combine current authorities into the one total readiness projection."""
 
     def _publication_readiness_inputs(self, snapshot_id: str, *, tree_input=None) -> dict[str, Any]:
-        envelope = self._envelope(snapshot_id) if hasattr(self, "_envelope") else {}
+        envelope = self._envelope(snapshot_id)
         if envelope.get("decision_graph") and hasattr(self,"_tree_envelope"):
             envelope=self._tree_envelope(snapshot_id,envelope=envelope,prepared=tree_input)
         objects = self.snapshot_objects(snapshot_id, envelope=envelope)  # type: ignore[attr-defined]
-        if hasattr(self, "object_review_bindings"):
-            bindings = self.object_review_bindings(snapshot_id, objects=objects)
-        else:
-            bindings = []
-        if hasattr(self, "review_source_fragments"):
-            fragments = self.review_source_fragments(snapshot_id, envelope=envelope)
-        else:
-            fragments = None
+        bindings = self.object_review_bindings(snapshot_id, objects=objects)
+        fragments = self.review_source_fragments(snapshot_id, envelope=envelope)
         from src.review.beslisboom_path_v1 import review_path_for_klasse
         review_path = (
             review_path_for_klasse(str(envelope["class"]))
@@ -230,6 +224,10 @@ class PublicationReadinessMixin:
             inputs = PublicationReadinessMixin._publication_readiness_inputs(
                 self, snapshot_id, tree_input=tree_input
             )
+        except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
+            return _failed_readiness(snapshot_id, exc)
+
+        try:
             technical_projection = self.technical_publication_readiness(  # type: ignore[attr-defined]
                 snapshot_id=snapshot_id,
                 envelope=inputs["envelope"],

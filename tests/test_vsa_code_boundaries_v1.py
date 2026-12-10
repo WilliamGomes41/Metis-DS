@@ -62,6 +62,12 @@ class _TechnicalGate:
     def _envelope(self, snapshot_id: str) -> dict[str, Any]:
         return self._envelopes[snapshot_id]
 
+    def object_review_bindings(self, _snapshot_id: str, *, objects) -> list:
+        return []
+
+    def review_source_fragments(self, _snapshot_id: str, *, envelope) -> list:
+        return []
+
 
 class _BoundaryConsole(
     DocumentStatusReadinessMixin,

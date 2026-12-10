@@ -1016,7 +1016,7 @@ class _PostgresWorkflowDocumentsMixin:
         review_store = getattr(self, "workflow_review_store", None)
         try:
             same_database = isinstance(review_store, PostgresWorkflowReviewStore) and _config_identity(
-                review_store) == _config_identity(getattr(self, "workflow_document_store", None))
+                review_store) == _config_identity(self.workflow_document_store)
         except WorkflowTransactionError:
             same_database = False
         if not same_database:

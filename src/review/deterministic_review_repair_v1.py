@@ -732,11 +732,8 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
                 snapshot_id=snapshot_id, object_id=object_id
             )
 
-        transaction = (self._reprocessing_transaction(snapshot_id)
-                       if getattr(self, "workflow_document_store", None) is not None
-                       else self._store_write_lock())
         from src.review.ko_transitions_v1 import validated_repair
-        with transaction, self._atomic_snapshot_mutation(snapshot_id), validated_repair(submission):
+        with self._reprocessing_transaction(snapshot_id), self._atomic_snapshot_mutation(snapshot_id), validated_repair(submission):
             self._preflight_structured_repair(submission)
             if repair_kind in {REPAIR_SOURCE_UNITS, REPAIR_MERGE_OBJECTS}:
                 self._assert_source_work_unchanged(

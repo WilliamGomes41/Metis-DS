@@ -293,9 +293,9 @@ def install(app, state, require, render_page, nav):
 
     origin = os.environ.get('METIS_VIEW_CHECK_ORIGIN', '').rstrip('/')
     if origin:
-        owner = getattr(state, 'workflow_document_store', None)
+        owner = state.workflow_document_store
         source = getattr(state, 'immutable_source_store', None)
-        if owner is None or source is None or not hasattr(source, '_service'):
+        if source is None or not hasattr(source, '_service'):
             raise ValueError('view_check_postgres_and_private_evidence_required')
         config = ViewCheckConfig(origin, os.environ.get('METIS_PLAYWRIGHT_MODULE', ''),
                                  os.environ.get('METIS_BROWSER_EXECUTABLE', ''))
