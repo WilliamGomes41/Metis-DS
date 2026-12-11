@@ -254,7 +254,8 @@ def _foreign_console(root, config, runtime):
     return complete_console(root, config, runtime=runtime)
 
 
-def test_foreign_console_cannot_join_open_command(workflow_postgres, tmp_path):
+@pytest.mark.parametrize("operation", ["_atomic_snapshot_mutation", "_reprocessing_transaction"])
+def test_foreign_console_cannot_join_open_command(workflow_postgres, tmp_path, operation):
     """Another console MAG NIET borrow this command's connection. It gets its own
     runtime here: on a shared runtime the pre-#678 code self-deadlocks on store.lock."""
     console, _rid, sid, _queue = _setup(tmp_path, workflow_postgres)
@@ -263,7 +264,7 @@ def test_foreign_console_cannot_join_open_command(workflow_postgres, tmp_path):
     entered = []
     with pytest.raises(ConsoleError, match="store_command_foreign_owner"):
         with console._atomic_snapshot_mutation(sid):
-            with other._atomic_snapshot_mutation(sid):
+            with getattr(other, operation)(sid):
                 entered.append(sid)
     assert entered == [], "the foreign console MAG NIET enter the open command"
     assert _state(console, sid) == before

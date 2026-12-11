@@ -45,6 +45,7 @@ from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalC
 from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.review import heading_batch_v1
 from src.review.proportionate_review_v1 import _batch_type, normal_risk_batch_queue
+from src.workflows import reprocessing_transaction_v1
 from src.workflows import workflow_documents_cutover_v1 as docs_mod
 from src.workflows import workflow_transaction_v1 as tx_mod
 from src.workflows.workflow_document_concurrency_v1 import PostgresConcurrentWorkflowDocumentStore
@@ -231,6 +232,10 @@ def _writer_calls(sid, actor_id, envelope, rows):
         with heading_batch_v1._document_batch_transaction(console, sid):
             pass
 
+    def reprocessing(console):
+        with reprocessing_transaction_v1._document_reprocessing_transaction(console, sid):
+            pass
+
     def call(name, *args, **kwargs):
         return lambda console: getattr(_PostgresWorkflowDocumentsMixin, name)(console, *args, **kwargs)
 
@@ -245,7 +250,7 @@ def _writer_calls(sid, actor_id, envelope, rows):
             "_commit_prepared_store", envelopes={sid: deepcopy(envelope)}, snapshot_id=sid),
         "_commit_prepared_store[delegation]": call(
             "_commit_prepared_store", bindings={sid: []}, snapshot_id=sid),
-        "_reprocessing_transaction": cm("_reprocessing_transaction"),
+        "_reprocessing_transaction": reprocessing,
         "_heading_batch_mutation": heading_batch,
         "_atomic_snapshot_mutation": cm("_atomic_snapshot_mutation"),
     }
@@ -311,6 +316,8 @@ def test_t4_every_documents_writer_refuses_without_matching_review_store(
     monkeypatch.setattr(docs_mod, "workflow_transaction", spy("workflow_transaction", docs_mod.workflow_transaction))
     monkeypatch.setattr(heading_batch_v1, "workflow_transaction",
                         spy("heading_batch_workflow_transaction", heading_batch_v1.workflow_transaction))
+    monkeypatch.setattr(reprocessing_transaction_v1, "workflow_transaction",
+                        spy("reprocessing_workflow_transaction", reprocessing_transaction_v1.workflow_transaction))
 
     with pytest.raises(BaseException) as info:
         _writer_calls(sid, rid, envelope, rows)[writer](console)
@@ -406,7 +413,7 @@ def test_t4b_all_review_classes_construct_with_zero_seam_c_refusals(
     else:
         for name in ("_save_objects", "_delete_unpublished_snapshot_authority", "_delete_unpublished_snapshot_locked",
                      "_save_envelopes", "_apply_release_state", "_commit_prepared_store",
-                     "_reprocessing_transaction", "_atomic_snapshot_mutation"):
+                     "_atomic_snapshot_mutation"):
             original = getattr(_PostgresWorkflowDocumentsMixin, name)
 
             def wrapped(self, *args, _original=original, _name=name, **kwargs):

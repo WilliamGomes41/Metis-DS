@@ -12,6 +12,7 @@ from src.ingest.ingest_limits_v1 import UrlFetcher, default_url_fetcher
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 from src.request_diagnostics_v1 import diagnostic_clock, diagnostic_phase, diagnostic_since
 from src.utc_clock import utc_now
+from src.workflows.reprocessing_transaction_v1 import reprocessing_transaction
 
 import fcntl
 import hashlib
@@ -24,7 +25,7 @@ import unicodedata
 import uuid
 import time
 import zipfile
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
@@ -2028,14 +2029,8 @@ class OperationsConsole:
                                else attempt.get("error_code") or "processing_dependency_failed")
         return self._execute_source_attempt(actor_id=actor_id, snapshot_id=snapshot_id, attempt=attempt, deadline=deadline)
 
-    @contextmanager
-    def _reprocessing_transaction(self, snapshot_id: str) -> Iterator[None]:
-        # Local single-worker compatibility uses the existing durable file boundary;
-        # production PostgreSQL overrides this with its existing row transaction.
-        with self._store_write_lock():
-            self._reload_store_locked()
-            self._processing_command_envelope(snapshot_id)
-            yield
+    def _reprocessing_transaction(self, snapshot_id: str) -> AbstractContextManager[None]:
+        return reprocessing_transaction(self, snapshot_id)
 
     def _diagnostic_writer(self, snapshot_id, attempt_id):
         if not attempt_id:

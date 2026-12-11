@@ -271,24 +271,6 @@ class _PostgresWorkflowReviewMixin:
             return False
         return True
 
-
-
-    @contextmanager
-    def _reprocessing_transaction(self, snapshot_id: str) -> Iterator[None]:
-        """Own or join the command with the document row lock, without an event buffer."""
-        from src.review.review_command_state_v1 import active_review_command
-        command = active_review_command(self, snapshot_id)
-        if command is not None and command.preparing:
-            with command.savepoint():
-                yield
-            return
-        self._require_review_store_configured()
-        if not self._store_command_applies():
-            # A raw transaction has no command owner to recover reprocessing safely.
-            raise ConsoleError("reprocessing_store_command_required")
-        with self._store_command(snapshot_id, lock_row=True, buffered=False):
-            yield
-
     def _recover_after_failed_correction(self) -> None:
         # The Storeopdracht owner already rolled back and refreshed (#678 U4).
         # NOOIT raise here: this runs while the original error propagates.
