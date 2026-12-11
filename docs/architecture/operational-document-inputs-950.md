@@ -65,6 +65,12 @@ flowchart TD
     CAS --> INPUTS
 ```
 
+De koppenbatch voor een beslisboom geeft de selectie en formulierrevisie door
+aan de Review-opdracht. De gedeelde Review-executor neemt eerst de
+autorisatievergrendeling en dan de documentrijlock. Binnen die grens controleert
+hij de actuele reviewerrechten en de revisie. PostgreSQL slaat de besluiten,
+bindings en auditsporen van de hele selectie samen op of draait ze samen terug.
+
 Voor nieuwe ontvangst kiest expliciete configuratie de opslagvorm. Voor bestaande
 gegevens bereidt een afzonderlijke operatie de oorspronkelijke inputs voor; een
 CAS op dezelfde documentrij activeert de representatie. Reads migreren niets.
