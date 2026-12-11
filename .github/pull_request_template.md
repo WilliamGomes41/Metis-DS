@@ -74,7 +74,7 @@ William geeft zijn letterlijke GO voor de exacte PR-head zodra de verplichte CI-
 - [ ] `python scripts/release_control_preflight.py`
 - [ ] `python -m compileall -q src`
 - [ ] `pytest -q`
-<!-- Permanente overdracht: afrondende PR → `Closes #N` + `Fixes MET-N`;
+<!-- Start in Linear (team MET) en vul het Project-veld in. De huidige overdrachtscheck vereist nog een geregistreerd GitHub-issue. Afrondende PR → `Closes #N` + `Fixes MET-N`;
 deel-PR → `Part of MET-N` + `Refs #N`, en geen `met-N` in de branchnaam.
 De handoff-contractcheck eist precies één geldige MET-koppeling. Het overdrachtsblok uit
 docs/agents/linear-github-handoff.md is optioneel en hoeft niet na elke push bij. Dit vervangt geen inhoudelijk bewijs. -->

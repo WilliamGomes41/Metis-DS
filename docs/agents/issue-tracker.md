@@ -1,8 +1,10 @@
-# Issue tracker: GitHub
+# Issue tracker: Linear
 
-Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
+Start each Metis assignment as one work item in Linear team `MET`. Fill in the actual **Project** field with an existing team project, the objective, and the acceptance criteria. If the project is unclear, resolve it in triage before implementation. Use Linear for priority, ownership, dependencies, and status. Use GitHub for code, PRs, technical decisions, CI/CD, and evidence.
 
-## Conventions
+The current GitHub PR check still requires a registered GitHub issue. During the transition, create that registration only for implementation that will use a PR. Link the existing Linear work item from the GitHub issue and use the registered `linear:MET-…` label. Keep the work item and its acceptance criteria in Linear. The [handoff](linear-github-handoff.md) describes the transition and the planned direct validation.
+
+## Conventions for registered or historical GitHub issues
 
 - **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
 - **Read an issue**: `gh issue view <number> --comments`, filtering comments by `jq` and also fetching labels.
@@ -27,15 +29,15 @@ GitHub shares one number space across issues and PRs, so a bare `#42` may be eit
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue.
+Create the work item in Linear with a project. For a PR, register the linked GitHub issue while the current PR check requires it.
 
 ## When a skill says "fetch the relevant ticket"
 
-Run `gh issue view <number> --comments`.
+Read the Linear work item and its project. For a legacy GitHub issue number, use `gh issue view <number> --comments` and follow its Linear binding.
 
 ## Wayfinding operations
 
-Used by `/wayfinder`. The **map** is a single issue with **child** issues as tickets.
+For new work, use a parent work item and sub-issues in Linear. Assign the Project field on each issue and use Linear dependencies. The GitHub commands below apply to existing GitHub-based `/wayfinder` work only.
 
 - **Map**: a single issue labelled `wayfinder:map`, holding the Notes / Decisions-so-far / Fog body. `gh issue create --label wayfinder:map`.
 - **Child ticket**: an issue linked to the map as a GitHub sub-issue (`gh api` on the sub-issues endpoint). Where sub-issues aren't enabled, add the child to a task list in the map body and put `Part of #<map>` at the top of the child body. Labels: `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.

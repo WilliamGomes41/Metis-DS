@@ -66,6 +66,6 @@ Start in Raad bewust een nieuwe **Controle na deploy** en leg tijdstip, versie, 
 
 ## Afsluiten
 
-Vul de bestaande cutoverregistratie tijdens de uitrol aan, met een verwijzing vanuit het gekoppelde GitHub-issue. Werk Linear bij vóór de volgende stap volgens de [GitHub–Linear-overdracht](linear-github-handoff.md). Noteer onder `production_state` de commit, de actieve digest en de terugvaldigest. Voeg de verificatieregel, de Raad-meting en de gerichte proef toe. Noteer ontbrekende praktijkchecks als open, ook als de nieuwe commit al draait.
+Vul de bestaande cutoverregistratie tijdens de uitrol aan, met een verwijzing vanuit het Linear-werkitem en, indien aanwezig, de geregistreerde GitHub-koppeling. Werk Linear bij vóór de volgende stap volgens de [GitHub–Linear-overdracht](linear-github-handoff.md). Noteer onder `production_state` de commit, de actieve digest en de terugvaldigest. Voeg de verificatieregel, de Raad-meting en de gerichte proef toe. Noteer ontbrekende praktijkchecks als open, ook als de nieuwe commit al draait.
 
-Done = gemerged op main (met `Closes #N` + `Fixes MET-N`). De uitvoerder van de deployment zet het label `live` op het issue en het Linear-ticket na deze verificatie.
+Done = gemerged op main volgens de [overdrachtsregels](linear-github-handoff.md). De uitvoerder van de deployment zet het label `live` op het Linear-werkitem en op het geregistreerde GitHub-issue als die koppeling bestaat.

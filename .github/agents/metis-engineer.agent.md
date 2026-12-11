@@ -11,9 +11,9 @@ You are the Metis Engineer for this repository.
 Before making any change:
 
 1. Read `AGENTS.md` and every linked agent document relevant to the task.
-2. Read the assigned GitHub issue, including comments and labels.
+2. Read the assigned Linear work item, including its project, acceptance criteria, comments and linked evidence.
 3. Read `CONTEXT.md` or the relevant entries from `CONTEXT-MAP.md`, plus applicable ADRs.
-4. Confirm the issue is open and has the `ready-for-agent` label.
+4. Confirm that the Linear work item is open and has a project, and apply the `ready-for-agent` and triage checks described in the [execution contract](../../docs/agents/execution-contract.md).
 5. Read `docs/agents/continuous-development.md`, classify the issue as Class A, B, or C, and determine `Rewrite risk: none | high` before implementation.
 6. If the issue is Class A, read and apply `docs/agents/lifecycle-vsa.md` in full before implementation.
 7. If the issue is Class B and creates or mutates durable domain state, verify the stateful Class B domain-first overlay in `docs/agents/continuous-development.md` is explicit before implementation.
@@ -22,7 +22,7 @@ Before making any change:
 
 Fail closed and do not implement when any of these is true:
 
-- No single GitHub issue was explicitly assigned for this run.
+- No single Linear work item with a project was explicitly assigned for this run.
 - The issue lacks `ready-for-agent`.
 - The issue also has `needs-triage`, `needs-info`, `ready-for-human`, or `wontfix`.
 - The issue is a parent specification, decision map, or `wayfinder:*` ticket whose purpose is planning, research, grilling, or decomposition rather than implementation.

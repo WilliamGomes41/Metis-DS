@@ -107,7 +107,9 @@ def test_agent_skill_wayfinding_docs_are_present_and_linked() -> None:
         assert (ROOT / relative_path).is_file()
 
     issue_tracker = (ROOT / "docs/agents/issue-tracker.md").read_text(encoding="utf-8")
-    assert "Issues and specs for this repo live as GitHub issues" in issue_tracker
+    assert "Start each Metis assignment as one work item in Linear team `MET`" in issue_tracker
+    assert "actual **Project** field" in issue_tracker
+    assert "current GitHub PR check still requires a registered GitHub issue" in issue_tracker
 
     triage_labels = (ROOT / "docs/agents/triage-labels.md").read_text(encoding="utf-8")
     for label in (
@@ -257,8 +259,10 @@ def test_merge_gate_requires_green_ci_and_williams_go_for_the_reviewed_head() ->
 def test_handoff_preserves_github_authority_and_requires_done_evidence() -> None:
     contract = (ROOT / "docs/agents/linear-github-handoff.md").read_text(encoding="utf-8")
     for obligation in (
-        "GitHub is de bron van waarheid: code, gedragsbepalende besluiten en bewijs",
-        "Linear verwijst naar GitHub en herhaalt het niet. Bij verschil wint GitHub.",
+        "GitHub is de bron voor code, gedragsbepalende besluiten, review, CI/CD en technisch bewijs",
+        "Linear is het startpunt voor opdrachten",
+        "het veld **Project** ingevuld",
+        "Zolang de directe overdrachtscheck nog niet actief is",
         "Een gedragsbepalend besluit dat alleen in Linear of in chat staat, geldt niet als vastgelegd.",
         "Done = gemerged op main met `Closes #N` en `Fixes MET-N`.",
         "Deploy en live verificatie zijn het label `live`",

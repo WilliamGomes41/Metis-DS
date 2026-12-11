@@ -42,7 +42,9 @@ def test_metis_engineer_agent_is_explicit_and_fail_closed() -> None:
     assert _contains_all(profile, "promise", "not complete", "end-to-end evidence")
 
     assert "does **not** start an agent by itself" in execution
-    assert "explicitly assigns one issue" in execution
+    assert "explicitly assigns one Linear work item" in execution
+    assert "has its Project field set" in execution
+    assert "work item is open and has a project" in profile
     assert "must stop without modifying code" in execution
     assert "must not merge its own PR" in execution
     assert "## Vertical-slice completeness" in execution
