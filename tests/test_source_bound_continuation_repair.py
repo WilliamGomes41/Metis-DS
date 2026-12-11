@@ -242,12 +242,12 @@ def test_reviewer_can_create_new_version_from_literal_source_context(tmp_path: P
                           'snapshot_revision': command['expected_revision']}, follow_redirects=False)
     assert refused.status_code == 404
     outsider = console.create_account(username='not.named', password='outsider-secret', roles=('reviewer',))
-    for actor in (researcher, outsider):
-        with pytest.raises(ConsoleError):
+    for actor, code in ((researcher, "reviewer_role_required"), (outsider, "reviewer_not_named_on_snapshot")):
+        with pytest.raises(ConsoleError, match=code):
             console.accept_source_continuation(actor_id=actor['account_id'], **command)
     with monkeypatch.context() as patch:
         patch.setattr(console, 'snapshot_is_published', lambda sid: True)
-        with pytest.raises(ConsoleError):
+        with pytest.raises(ConsoleError, match="published_working_revision_immutable"):
             console.accept_source_continuation(actor_id=reviewer['account_id'], **command)
     assert console.snapshot_objects(snapshot_id, include_blocked=True) == before
     assert console.workflow_review_store.read_events() == events
