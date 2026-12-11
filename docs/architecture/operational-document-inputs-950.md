@@ -65,6 +65,11 @@ flowchart TD
     R -->|Correctie| CORR[Wijzigbare werkversie en brongebonden correctie]
     CORR --> REV[Bestaande objectrevisieoperatie]
     REV --> COMMIT
+    MUTATION --> SAVE[Opslagkeuze voor voorbereide Review-wijzigingen]
+    SAVE -->|Actieve Review-opdracht| STAGE[Objecthistorie, bindings en audit voorbereiden]
+    SAVE -->|Directe opslag| DOCWRITE[Bestaande documentwriter]
+    STAGE --> COMMIT
+    DOCWRITE --> COMMIT
     PRODUCER[Producer: voorbereiden buiten transactielock] --> OWNER
     PRODUCER --> SOURCE
     PRODUCER --> CAS[Commit: actuele claim, bron, proof en revisie toetsen]
@@ -110,6 +115,11 @@ Review-opdracht gebruikt haar bestaande savepoint en auditbuffer. Een
 zelfstandige mutatie gebruikt de StoreCommand en een koppenbatch gebruikt
 haar eigen transactie. Na rollback van een bestaande PostgreSQL-transactie
 wordt alleen de afgeleide state uit de database ververst.
+
+De Review-opdracht zet voorbereide wijzigingen aan objecthistorie, bindings
+en audit klaar voor haar eigen commit. Voor directe opslag roept de
+console de bestaande documentwriter expliciet aan binnen de eigenaar van
+de PostgreSQL-transactie.
 
 Bij vorming blijven afgeronde taken afzonderlijk opgeslagen. De uiteindelijke
 activatie groepeert alleen aangrenzende nieuwe objectrijen. Per SQL-statement

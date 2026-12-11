@@ -245,10 +245,10 @@ def _writer_calls(sid, actor_id, envelope, rows):
         "_delete_unpublished_snapshot_authority": call("_delete_unpublished_snapshot_authority", sid),
         "_delete_unpublished_snapshot_locked": call(
             "_delete_unpublished_snapshot_locked", actor_id=actor_id, token=sid, account={}, confirm_title="t4"),
-        "_commit_prepared_store[envelopes]": call(
-            "_commit_prepared_store", envelopes={sid: deepcopy(envelope)}, snapshot_id=sid),
-        "_commit_prepared_store[delegation]": call(
-            "_commit_prepared_store", bindings={sid: []}, snapshot_id=sid),
+        "_write_prepared_document_state[envelopes]": call(
+            "_write_prepared_document_state", envelopes={sid: deepcopy(envelope)}, snapshot_id=sid),
+        "_write_prepared_document_state[delegation]": call(
+            "_write_prepared_document_state", bindings={sid: []}, snapshot_id=sid),
         "_reprocessing_transaction": reprocessing,
         "_heading_batch_mutation": heading_batch,
         "_atomic_snapshot_mutation": atomic_mutation,
@@ -412,7 +412,7 @@ def test_t4b_all_review_classes_construct_with_zero_seam_c_refusals(
         monkeypatch.setattr(_PostgresWorkflowDocumentsMixin, "_require_review_store_configured", spy_helper)
     else:
         for name in ("_save_objects", "_delete_unpublished_snapshot_authority", "_delete_unpublished_snapshot_locked",
-                     "_save_envelopes", "_apply_release_state", "_commit_prepared_store"):
+                     "_save_envelopes", "_apply_release_state", "_write_prepared_document_state"):
             original = getattr(_PostgresWorkflowDocumentsMixin, name)
 
             def wrapped(self, *args, _original=original, _name=name, **kwargs):

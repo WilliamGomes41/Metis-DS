@@ -292,39 +292,43 @@ class _PostgresWorkflowReviewMixin:
         document_storage_admission=False,
     ) -> None:
         from src.review.review_command_state_v1 import active_review_command
-        command = active_review_command(self, snapshot_id or (objects[0] if objects is not None else None))
+        sid = snapshot_id or (objects[0] if objects is not None else None)
+        command = active_review_command(self, sid)
         if command is not None:
             if review_card_preparation is not None or formation_activation_ref is not None or document_storage_admission:
                 raise ConsoleError("review_card_preparation_not_a_review_command")
-            command.stage(envelopes=envelopes, bindings=bindings, objects=objects,
-                          expected_revision=expected_revision, ledger_fn=ledger_fn,
-                          snapshot_id=snapshot_id)
-            return
-        sid = snapshot_id or (objects[0] if objects is not None else None)
-        if sid is not None and getattr(self._objects_tls, "heading_batch_snapshot", None) == sid:
-            # The batch owns native rollback, including the final commit. Avoid
-            # the legacy compensating writes from captured per-member state.
-            return super()._commit_prepared_store(
+            command.stage(
                 envelopes=envelopes, bindings=bindings, objects=objects,
                 expected_revision=expected_revision, ledger_fn=ledger_fn,
-                snapshot_id=snapshot_id, review_card_preparation=review_card_preparation,
-                formation_activation_ref=formation_activation_ref,
-                    document_storage_admission=document_storage_admission,
+                snapshot_id=snapshot_id,
             )
+            return
+
+        def write_document_state(*, refresh_bindings: bool = False) -> None:
+            self._write_prepared_document_state(
+                envelopes=envelopes,
+                bindings=bindings,
+                objects=objects,
+                expected_revision=expected_revision,
+                ledger_fn=ledger_fn,
+                snapshot_id=snapshot_id,
+                review_card_preparation=review_card_preparation,
+                formation_activation_ref=formation_activation_ref,
+                document_storage_admission=document_storage_admission,
+            )
+            if refresh_bindings and bindings is not None:
+                current = self.workflow_review_store.read_bindings()
+                self._bindings = current
+                self._bindings_baseline = deepcopy(current)
+
+        if sid is not None and getattr(self._objects_tls, "heading_batch_snapshot", None) == sid:
+            # The batch owns native rollback, including the final commit.
+            write_document_state()
+            return
         if self._store_command_applies():
             try:
                 with self._store_command(sid):
-                    super()._commit_prepared_store(
-                        envelopes=envelopes, bindings=bindings, objects=objects,
-                        expected_revision=expected_revision, ledger_fn=ledger_fn,
-                        snapshot_id=snapshot_id, review_card_preparation=review_card_preparation,
-                        formation_activation_ref=formation_activation_ref,
-                    document_storage_admission=document_storage_admission,
-                    )
-                    if bindings is not None:
-                        current = self.workflow_review_store.read_bindings()
-                        self._bindings = current
-                        self._bindings_baseline = deepcopy(current)
+                    write_document_state(refresh_bindings=True)
             except WorkflowReviewStoreError as exc:
                 # #665 V-b: codes only, NOOIT store text.
                 raise ConsoleError("workflow_review_write_failed") from exc
@@ -334,20 +338,7 @@ class _PostgresWorkflowReviewMixin:
             try:
                 with workflow_transaction(self.workflow_review_store):
                     with buffer_events(self._ledger_path):
-                        super()._commit_prepared_store(
-                            envelopes=envelopes,
-                            bindings=bindings,
-                            objects=objects,
-                            expected_revision=expected_revision,
-                            ledger_fn=ledger_fn,
-                            snapshot_id=snapshot_id, review_card_preparation=review_card_preparation,
-                            formation_activation_ref=formation_activation_ref,
-                    document_storage_admission=document_storage_admission,
-                        )
-                        if bindings is not None:
-                            current = self.workflow_review_store.read_bindings()
-                            self._bindings = current
-                            self._bindings_baseline = deepcopy(current)
+                        write_document_state(refresh_bindings=True)
             except WorkflowReviewStoreError as exc:
                 self._refresh_after_rollback(sid, exc)
                 raise ConsoleError("workflow_review_write_failed") from exc

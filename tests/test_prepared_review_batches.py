@@ -91,6 +91,30 @@ def test_changed_preparation_inputs_refuse_without_overwriting_winner(review_sys
     assert active_review_command(console) is None
 
 
+@pytest.mark.parametrize("option", [
+    "review_card_preparation",
+    "formation_activation_ref",
+    "document_storage_admission",
+])
+def test_prepared_review_refuses_document_writer_options(review_system, monkeypatch, option):
+    from src.review.review_command_state_v1 import active_review_command
+
+    console, _client, sid, _actor, _ids = review_system
+    submit = execute(review_system)
+    original_commit = console._commit_prepared_store
+    before = durable(console, sid)
+
+    def commit_with_document_option(**kwargs):
+        command = active_review_command(console, sid)
+        assert command is not None and command.preparing
+        return original_commit(**{**kwargs, option: True})
+
+    monkeypatch.setattr(console, "_commit_prepared_store", commit_with_document_option)
+    with pytest.raises(ConsoleError, match="^review_card_preparation_not_a_review_command$"):
+        submit()
+    assert durable(console, sid) == before
+
+
 def test_pure_kernel_cannot_open_workflow_database_or_flush_audit(review_system, monkeypatch):
     console,_client,sid,_actor,_ids=review_system
     command=execute(review_system)
