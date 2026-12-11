@@ -20,6 +20,9 @@ flowchart TD
     MAN -->|Bevoegde behandelaar| A
     PROBE[Externe bewaking van bouwherstel] -->|PostgreSQL onbereikbaar| ALERT[Ingericht incidentkanaal]
     HREF -->|Bevoegde behandelaar, zelfde kaart of sectie| A
+    HREF -->|Hervatten of opnieuw proberen| RETRY[Herverwerkingstransactie]
+    RETRY --> STORECOMMAND[StoreCommand met autorisatie- en documentlock]
+    STORECOMMAND --> ROW
     V -->|beslisboom| G[Beslisstructuur vastleggen]
     G -->|beslisroutes beoordelen| R
     V -->|Eerdere vormingsuitvoer per bronversie| SS[Compacte Vormingssamenvatting]
@@ -70,6 +73,11 @@ aan de Review-opdracht. De gedeelde Review-executor neemt eerst de
 autorisatievergrendeling en dan de documentrijlock. Binnen die grens controleert
 hij de actuele reviewerrechten en de revisie. PostgreSQL slaat de besluiten,
 bindings en auditsporen van de hele selectie samen op of draait ze samen terug.
+
+Vorming en bronherstel in Review gebruiken één herverwerkingsgrens. In
+PostgreSQL neemt de bestaande StoreCommand de autorisatielock en daarna de
+documentrijlock. Binnen een voorbereide Review-opdracht gebruikt herverwerking
+het savepoint van die opdracht. De eigenaar bepaalt commit en rollback.
 
 Voor nieuwe ontvangst kiest expliciete configuratie de opslagvorm. Voor bestaande
 gegevens bereidt een afzonderlijke operatie de oorspronkelijke inputs voor; een

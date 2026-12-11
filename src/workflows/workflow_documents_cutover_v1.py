@@ -1372,23 +1372,6 @@ class _PostgresWorkflowDocumentsMixin:
                 self._objects_expected_revs()[sid] = revision
 
     @contextmanager
-    def _reprocessing_transaction(self, snapshot_id: str) -> Iterator[None]:
-        """Serialize retry reservation/activation against every document writer."""
-        self._require_review_store_configured()
-        with self._store_write_lock():
-            with workflow_transaction(self.workflow_document_store) as connection:
-                connection.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
-                self.workflow_review_store._lock_authorizations(connection)
-                row = connection.execute(
-                    "SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
-                    (snapshot_id,),
-                ).fetchone()
-                if row is None:
-                    raise ConsoleError("unknown_snapshot")
-                self._reload_store_locked()
-                yield
-
-    @contextmanager
     def _atomic_snapshot_mutation(self, snapshot_id: str) -> Iterator[None]:
         """#665 (I7): the review mixin owns this context; NOOIT a rollback path here, refused before yield."""
         raise RuntimeError(REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE)
