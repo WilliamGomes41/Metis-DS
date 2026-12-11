@@ -13,7 +13,6 @@ from src.review.revision_workflow import current_revisions, validate_revision_wr
 
 import hashlib
 import json
-import logging
 import re
 from contextlib import contextmanager
 from copy import deepcopy
@@ -1388,41 +1387,6 @@ class _PostgresWorkflowDocumentsMixin:
                     raise ConsoleError("unknown_snapshot")
                 self._reload_store_locked()
                 yield
-
-    @contextmanager
-    def _heading_batch_mutation(self, snapshot_id: str) -> Iterator[None]:
-        """Lock and validate before the batch; rollback only through PostgreSQL."""
-        self._require_review_store_configured()
-        with self._store_write_lock():
-            bind_workflow_stores(
-                self.workflow_document_store,
-                self.workflow_identity_store,
-                getattr(self, "workflow_review_store", None),
-            )
-            try:
-                with super()._heading_batch_mutation(snapshot_id):
-                    with workflow_transaction(self.workflow_document_store) as connection:
-                        review_store = getattr(self, "workflow_review_store", None)
-                        if review_store is not None:
-                            # Ordinary review writes take this lock before the document row.
-                            review_store._lock_authorizations(connection)
-                        row = connection.execute(
-                            "SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
-                            (snapshot_id,),
-                        ).fetchone()
-                        if row is None:
-                            raise ConsoleError("unknown_snapshot")
-                        self._reload_store_locked()
-                        self._require_mutable_working_revision(snapshot_id)
-                        yield
-            finally:
-                # The native transaction has completed or rolled back. Refresh
-                # disposable state without changing its outcome or original error.
-                try:
-                    self._reload_store_locked()
-                    self.refresh_objects_expected_revision(snapshot_id)
-                except Exception:
-                    logging.getLogger(__name__).warning("heading_batch_document_refresh_failed")
 
     @contextmanager
     def _atomic_snapshot_mutation(self, snapshot_id: str) -> Iterator[None]:

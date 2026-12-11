@@ -3,7 +3,7 @@
 # release-control-evidence: scope/belofte
 # release-control-evidence: opslag concurrent stale recovery
 # release-control-evidence: toegang
-# release-control-evidence: kwaliteit
+# release-control-evidence: kwaliteit metrics
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
@@ -279,7 +279,6 @@ def test_direct_command_success_and_late_failure(storage, tmp_path, monkeypatch,
 
 def test_concurrent_same_revision_preserves_winner(storage, tmp_path, monkeypatch, *, production_console):
     from concurrent.futures import ThreadPoolExecutor
-    from contextlib import contextmanager
     from threading import Event
 
     first, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
@@ -289,7 +288,6 @@ def test_concurrent_same_revision_preserves_winner(storage, tmp_path, monkeypatc
     revision = first.objects_revision(sid)
     first_has_written, second_has_entered = Event(), Event()
     original_review = first.review_object
-    original_boundary = second._heading_batch_mutation
 
     def hold_first(**command):
         result = original_review(**command)
@@ -297,12 +295,6 @@ def test_concurrent_same_revision_preserves_winner(storage, tmp_path, monkeypatc
             first_has_written.set()
             assert second_has_entered.wait(10)
         return result
-
-    @contextmanager
-    def observe_second(snapshot_id):
-        second_has_entered.set()
-        with original_boundary(snapshot_id):
-            yield
 
     monkeypatch.setattr(first, "review_object", hold_first)
     lock_authorizations = second.workflow_review_store._lock_authorizations
@@ -363,7 +355,6 @@ def test_native_final_commit_failure_preserves_fresh_state(workflow_postgres, tm
 @pytest.mark.parametrize("first_kind", ["batch", "single"])
 def test_batch_and_single_review_overlap_preserves_winner(storage, tmp_path, monkeypatch, first_kind, *, production_console):
     from concurrent.futures import ThreadPoolExecutor
-    from contextlib import contextmanager
     from threading import Event
 
     first, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
@@ -378,23 +369,6 @@ def test_batch_and_single_review_overlap_preserves_winner(storage, tmp_path, mon
     revision = first.objects_revision(sid)
     ready, contender_entered = Event(), Event()
     second_kind = "single" if first_kind == "batch" else "batch"
-    first_name = "_heading_batch_mutation" if first_kind == "batch" else "_atomic_snapshot_mutation"
-    second_name = "_heading_batch_mutation" if second_kind == "batch" else "_atomic_snapshot_mutation"
-    first_boundary, second_boundary = getattr(first, first_name), getattr(second, second_name)
-
-    @contextmanager
-    def hold_winner(snapshot_id):
-        with first_boundary(snapshot_id):
-            yield
-            ready.set()
-            assert contender_entered.wait(10)
-
-    @contextmanager
-    def observe_contender(snapshot_id):
-        contender_entered.set()
-        with second_boundary(snapshot_id):
-            yield
-
     def command(console, kind):
         try:
             if kind == "batch":
@@ -408,29 +382,23 @@ def test_batch_and_single_review_overlap_preserves_winner(storage, tmp_path, mon
         except ConsoleError as exc:
             return exc.code
 
-    if first_kind == "single" and hasattr(first, "workflow_document_store"):
-        apply_changes = first.workflow_document_store.apply_review_changes
-        def hold_single_winner(*args, **kwargs):
-            result = apply_changes(*args, **kwargs)
-            # The actual scoped SQL writes have completed, while their outer
-            # transaction still holds the authorization and document locks.
-            ready.set()
-            assert contender_entered.wait(10)
-            return result
-        monkeypatch.setattr(first.workflow_document_store, "apply_review_changes", hold_single_winner)
-    else:
-        monkeypatch.setattr(first, first_name, hold_winner)
-    if hasattr(second, "workflow_review_store"):
-        lock_authorizations = second.workflow_review_store._lock_authorizations
-        def observe_authorization_attempt(connection):
-            # The bounded command acquires authorization before entering the
-            # historical per-object mutation context. Observe the real attempt
-            # without forcing the previous lock ordering or a test-only wait.
-            contender_entered.set()
-            return lock_authorizations(connection)
-        monkeypatch.setattr(second.workflow_review_store, "_lock_authorizations", observe_authorization_attempt)
-    else:
-        monkeypatch.setattr(second, second_name, observe_contender)
+    apply_changes = first.workflow_document_store.apply_review_changes
+    lock_authorizations = second.workflow_review_store._lock_authorizations
+
+    def hold_winner(*args, **kwargs):
+        result = apply_changes(*args, **kwargs)
+        # SQL writes have completed, and their outer transaction still holds
+        # the authorization and document locks.
+        ready.set()
+        assert contender_entered.wait(10)
+        return result
+
+    def observe_authorization_attempt(connection):
+        contender_entered.set()
+        return lock_authorizations(connection)
+
+    monkeypatch.setattr(first.workflow_document_store, "apply_review_changes", hold_winner)
+    monkeypatch.setattr(second.workflow_review_store, "_lock_authorizations", observe_authorization_attempt)
     with ThreadPoolExecutor(max_workers=2) as pool:
         winner = pool.submit(command, first, first_kind)
         assert ready.wait(10)
@@ -677,3 +645,55 @@ def test_native_sql_write_failure_rolls_back_batch(workflow_postgres, tmp_path, 
     assert len(failures) == 1 and isinstance(failures[0], psycopg.errors.RaiseException)
     assert 'a08_native_write_failure' in str(failures[0])
     assert _state(factory(tmp_path), sid) == before
+
+
+def test_boom_heading_post_uses_review_command(tmp_path, monkeypatch, *, production_app, production_console):
+    from src.review.review_duty_v1 import reviewer_route_for
+    from src.review.review_passage_read_v1 import _revision
+    from tests.test_v225_beslisboom_path import _accounts as boom_accounts, _console as boom_console, _ingest_boom
+
+    console = boom_console(tmp_path, production_console=production_console)
+    accounts = boom_accounts(console)
+    sid = _ingest_boom(console, accounts)["snapshot_id"]
+    reviewer = accounts["reviewer"]["account_id"]
+    bindings = console.object_review_bindings(sid)
+    rows = console.snapshot_objects(sid)
+    selected = [
+        row["object_id"] for row in rows
+        if (route := reviewer_route_for(row, review_path="boom", reviewer_id=reviewer, bindings=bindings))
+        and route.get("actionable") and route.get("canonical_task") == "structure"
+    ]
+    assert len(selected) == 1
+    _, generation = console.workflow_document_store.review_document_input(sid)
+    client = _client(console, production_app=production_app)
+
+    def obsolete_facade(**_kwargs):
+        pytest.fail("The production POST should call the explicit Review command")
+
+    monkeypatch.setattr(console, "batch_confirm_headings", obsolete_facade)
+    connect = psycopg.connect
+    backend_pids = []
+
+    def observe_connect(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        backend_pids.append(connection.info.backend_pid)
+        return connection
+
+    submission = {
+        "snapshot_id": sid,
+        "snapshot_revision": _revision(sid, generation),
+        "object_ids": selected,
+    }
+    with monkeypatch.context() as patch:
+        patch.setattr(psycopg, "connect", observe_connect)
+        response = client.post("/review/headings/batch-confirm", data=submission, follow_redirects=False)
+    assert response.status_code == 303
+    # The same POST on main opened 31 actual backend sessions for this fixture.
+    assert 0 < len(backend_pids) <= 31, backend_pids
+    committed = _state(console, sid)
+    statuses = {row["object_id"]: row["governance"]["validation_status"] for row in committed[0]}
+    assert all(statuses[oid] == "approved" for oid in selected)
+
+    stale = client.post("/review/headings/batch-confirm", data=submission, follow_redirects=False)
+    assert stale.status_code == 409
+    assert _state(console, sid) == committed

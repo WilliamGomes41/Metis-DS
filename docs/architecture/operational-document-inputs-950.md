@@ -46,6 +46,8 @@ flowchart TD
     H --> OWNER
     H --> ORIGINAL[Behouden oorspronkelijke envelope en volledige historie]
     UI --> CMD[Bestaande review- en publicatiecommando's]
+    R -->|Koppenbatch beslisboom| HB[Expliciete Review-opdracht]
+    HB --> CMD
     CMD -->|review met voorbereide invoer en bronselectiecorrectie| PREP[Voorbereiden zonder schrijflock]
     PREP --> GUARD[Actuele rechten, bron en revisie controleren onder opslaglock]
     GUARD --> COMMIT[Correctie, bindings, feiten en audit in één workflowtransactie]
@@ -62,6 +64,12 @@ flowchart TD
     CAS --> ROW
     CAS --> INPUTS
 ```
+
+De koppenbatch voor een beslisboom geeft de selectie en formulierrevisie door
+aan de Review-opdracht. De gedeelde Review-executor neemt eerst de
+autorisatievergrendeling en dan de documentrijlock. Binnen die grens controleert
+hij de actuele reviewerrechten en de revisie. PostgreSQL slaat de besluiten,
+bindings en auditsporen van de hele selectie samen op of draait ze samen terug.
 
 Voor nieuwe ontvangst kiest expliciete configuratie de opslagvorm. Voor bestaande
 gegevens bereidt een afzonderlijke operatie de oorspronkelijke inputs voor; een

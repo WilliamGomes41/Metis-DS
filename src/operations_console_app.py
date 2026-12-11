@@ -24,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
+from src.review.heading_batch_v1 import confirm_heading_batch
 from src.review.four_eyes_v1 import requires_four_eyes, content_requires_four_eyes
 from src.settings.api_access_v1 import ApiAccessConflict, ApiAccessError, ApiAccessStoreError, PostgresApiAccessStore, DEFAULT_SCOPES, VALID_SCOPES
 from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES, review_path_for_klasse
@@ -4217,7 +4218,8 @@ def create_console_app(
                 if interaction_id.strip()
                 else None
             )
-            state.batch_confirm_headings(
+            confirm_heading_batch(
+                state,
                 actor_id=account["account_id"],
                 snapshot_id=snapshot_id,
                 object_ids=raw,
