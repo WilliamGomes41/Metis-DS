@@ -56,6 +56,9 @@ flowchart TD
     GUARD --> COMMIT[Correctie, bindings, feiten en audit in één workflowtransactie]
     CMD --> ROW
     CMD --> INPUTS
+    R -->|Correctie| CORR[Wijzigbare werkversie en brongebonden correctie]
+    CORR --> REV[Bestaande objectrevisieoperatie]
+    REV --> COMMIT
     PRODUCER[Producer: voorbereiden buiten transactielock] --> OWNER
     PRODUCER --> SOURCE
     PRODUCER --> CAS[Commit: actuele claim, bron, proof en revisie toetsen]
@@ -84,6 +87,11 @@ gegevens bereidt een afzonderlijke operatie de oorspronkelijke inputs voor; een
 CAS op dezelfde documentrij activeert de representatie. Reads migreren niets.
 Een geactiveerde compacte representatie blijft actief als nieuwe admission wordt
 uitgezet; oudere writers worden geweigerd.
+
+Een correctie controleert de wijzigbaarheid van de werkversie en de
+bronbinding van de invoer voordat zij de bestaande revisieoperatie aanroept.
+Bronaanvulling controleert binnen haar transactie de verwachte revisie en de
+letterlijke aansluiting op de bron. Zij gebruikt daarna hetzelfde correctiepad.
 
 Bij vorming blijven afgeronde taken afzonderlijk opgeslagen. De uiteindelijke
 activatie groepeert alleen aangrenzende nieuwe objectrijen. Per SQL-statement

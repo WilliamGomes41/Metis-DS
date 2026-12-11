@@ -4264,7 +4264,7 @@ class OperationsConsole:
                 raise
         return deepcopy(revised)
 
-    # Explicit repair calls the revision operation without the legacy override in ClosedLoopReviewConsole.
+    # The source-bound correction and structured repair share this revision operation.
     _correct_object_revision = correct_object
 
     def _recover_after_failed_correction(self) -> None:
@@ -4366,6 +4366,8 @@ class OperationsConsole:
             rereview_scope="object",
             expected_revision=expected_revision,
         )
+
+    _apply_source_continuation = accept_source_continuation
 
     def silently_edit_object(self, snapshot_id: str, object_id: str, _patch: dict[str, Any]) -> None:
         self._envelope(snapshot_id)

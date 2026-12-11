@@ -334,10 +334,10 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             candidates.append(candidate)
         return current, candidates
 
-    def correct_object(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    def _correct_source_bound_object(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         """Neutralize the legacy auto-apply call; explicit repair bypasses this."""
         if args:
-            return super().correct_object(*args, **kwargs)
+            return self._correct_object_revision(*args, **kwargs)
         snapshot_id = str(kwargs.get("snapshot_id") or "")
         object_id = str(kwargs.get("object_id") or "")
         patch = kwargs.get("patch") or {}
@@ -365,7 +365,9 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             )
         # Constructed units are validated by the kernel against immutable source
         # fragments, including explicit merge refs unavailable in this text view.
-        return super().correct_object(**kwargs)
+        return self._correct_object_revision(**kwargs)
+
+    correct_object = _correct_source_bound_object
 
     def _clear_pending_review_metadata(
         self, *, snapshot_id: str, object_id: str

@@ -134,7 +134,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
                     current_revision=self.objects_revision(snapshot_id),
                 )
             with _allow_revise_write():
-                return super().accept_source_continuation(**kwargs)
+                return self._apply_source_continuation(**kwargs)
 
     @staticmethod
     def _verified_catalog_fragment(
