@@ -1,3 +1,9 @@
+> **Gedeeltelijk vervallen (HA-4, contract 1015).**
+> *Vervallen:* de reviewer-schrijfroute (`/review/source-context`, "Broncontext vastleggen"). Het veld `confirmed_source_context` wordt niet meer geschreven.
+> *Blijft actief:* de toelatingscontrole in `source_context_review_v1.context_realization`. Die toetst bij het bouwen van elk kennisobject, ook in de annotatieroute, de letterlijke brontrouw en de realisatie van gekoppelde context.
+> *Blijft alleen-lezen:* de weergave en het meeleveren van eerder vastgelegde `confirmed_source_context` bij historische objecten.
+> *Nieuwe context* loopt uitsluitend via de annotatieroute; zie `docs/change-contracts/1060-source-first-annotation.md`.
+
 Change class: A
 Promise: Een bevoegde reviewer legt een exact bronlabel of contextfragment vast bij één of meer bestaande passages, met aantoonbaar bronbewijs; contextwijziging maakt betrokken kennis opnieuw beoordeelbaar.
 Proof: HTTP-command -> workflow objecten/bindings/audit -> restart -> CSV/MCP -> publicatie met exact contextbewijs -> opvolger/intrekking; fout/stale command laat alles ongewijzigd.

@@ -125,7 +125,7 @@ MODELS = (
         "De bevoegde beoordelaar beoordeelt de betekenis en noodzakelijke context. Technisch beheer bewaakt de versie- en bronbinding van bevestigde relaties.",
         "De contextdocumentatie beschrijft de controles en hun bewijsgrenzen. Zij maakt expliciet onderscheid tussen technisch aanwezige context en semantische of klinische juistheid.",
         (Reference("Fundament voor betrouwbare kenniscontext", "docs/change-contracts/knowledge-context-foundation.md"),
-         Reference("Contract voor broncontext", "docs/SOURCE_CONTEXT_REVIEW_CONTRACT.md"),
+         Reference("Context in de annotatieroute", "docs/change-contracts/1060-source-first-annotation.md"),
          Reference("Kennisrelaties", "src/knowledge_relations_v1.py")),
         ("context", "voorwaarde", "uitzondering", "kennisrelatie", "noodzakelijke-context"),
         ("applies_if", "except_if", "supported_by", "samenhang"),

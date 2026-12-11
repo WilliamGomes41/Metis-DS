@@ -1,7 +1,7 @@
-"""Read the literal source evidence stored in existing Review records.
+"""Controleert bij toelating de letterlijke brontrouw en de realisatie van gekoppelde context (actief in de annotatieroute).
 
-Role and link metadata remain attached to the versioned source and target
-objects. See docs/SOURCE_CONTEXT_REVIEW_CONTRACT.md.
+Leest daarnaast `confirmed_source_context` uit de vervallen reviewer-route; dat
+veld wordt niet meer geschreven. Zie docs/SOURCE_CONTEXT_REVIEW_CONTRACT.md.
 """
 from __future__ import annotations
 

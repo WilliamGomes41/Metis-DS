@@ -1,8 +1,9 @@
-"""Write reviewer-owned literal source context in the existing versioned store.
+"""`confirm_source_context` heeft geen productroute meer (verwijderd in HA-4).
 
-The target's hashed metadata owns its context evidence. Source role metadata
-classifies the source fragment; incoming targets are derived, never a second
-relation store. See docs/SOURCE_CONTEXT_REVIEW_CONTRACT.md.
+Het bestaat alleen voor tests en historische compatibiliteit.
+`confirm_source_group`, `reset_source_group` en `confirm_source_exclusions` zijn
+alleen bereikbaar voor beslisbomen (`require_decision_tree`). Zie
+docs/SOURCE_CONTEXT_REVIEW_CONTRACT.md.
 """
 from __future__ import annotations
 
