@@ -14,10 +14,9 @@ from src.review.revision_workflow import current_revisions, validate_revision_wr
 import hashlib
 import json
 import re
-from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Mapping
 
 from src.operations_console_v1 import (
     ConsoleError,
@@ -1370,12 +1369,6 @@ class _PostgresWorkflowDocumentsMixin:
             self._envelopes = target_envelopes
             if objects is not None:
                 self._objects_expected_revs()[sid] = revision
-
-    @contextmanager
-    def _atomic_snapshot_mutation(self, snapshot_id: str) -> Iterator[None]:
-        """#665 (I7): the review mixin owns this context; NOOIT a rollback path here, refused before yield."""
-        raise RuntimeError(REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE)
-        yield  # pragma: no cover - keeps this a generator-based context manager
 
 
 class PostgresWorkflowDurablePublicationConsole(

@@ -25,6 +25,8 @@ from copy import deepcopy
 import pytest
 
 from src.operations_console_v1 import ConsoleError
+from src.workflows import review_mutation_v1 as review_mutation
+from src.workflows.reprocessing_transaction_v1 import reprocessing_transaction
 from src.review.proportionate_review_v1 import _batch_type
 from src.review.review_ledger import append_event
 from src.workflows import workflow_documents_cutover_v1 as documents_cutover
@@ -143,9 +145,9 @@ def test_u3_no_mirror_write_inside_open_transaction_on_approve(workflow_postgres
 def test_u2_caught_nested_fault_writes_no_mirror_inside_transaction(workflow_postgres, tmp_path, monkeypatch):
     console, rid, sid, (obj_a, obj_b) = _setup(tmp_path, workflow_postgres)
     inside = _spy_mirror_writes_inside_transaction(monkeypatch, console)
-    with console._atomic_snapshot_mutation(sid):
+    with review_mutation.atomic_snapshot_mutation(console, sid):
         try:
-            with console._atomic_snapshot_mutation(sid):
+            with review_mutation.atomic_snapshot_mutation(console, sid):
                 _approve(console, rid, sid, obj_a)
                 raise RuntimeError("u2_caught_inner")
         except RuntimeError as exc:
@@ -254,7 +256,10 @@ def _foreign_console(root, config, runtime):
     return complete_console(root, config, runtime=runtime)
 
 
-@pytest.mark.parametrize("operation", ["_atomic_snapshot_mutation", "_reprocessing_transaction"])
+@pytest.mark.parametrize("operation", [
+    pytest.param(review_mutation.atomic_snapshot_mutation, id="review"),
+    pytest.param(reprocessing_transaction, id="reprocessing"),
+])
 def test_foreign_console_cannot_join_open_command(workflow_postgres, tmp_path, operation):
     """Another console MAG NIET borrow this command's connection. It gets its own
     runtime here: on a shared runtime the pre-#678 code self-deadlocks on store.lock."""
@@ -263,8 +268,8 @@ def test_foreign_console_cannot_join_open_command(workflow_postgres, tmp_path, o
     before = _state(console, sid)
     entered = []
     with pytest.raises(ConsoleError, match="store_command_foreign_owner"):
-        with console._atomic_snapshot_mutation(sid):
-            with getattr(other, operation)(sid):
+        with review_mutation.atomic_snapshot_mutation(console, sid):
+            with operation(other, sid):
                 entered.append(sid)
     assert entered == [], "the foreign console MAG NIET enter the open command"
     assert _state(console, sid) == before
@@ -274,8 +279,8 @@ def test_foreign_console_cannot_join_open_command(workflow_postgres, tmp_path, o
 def test_successful_nested_approve_commits_once_and_mirrors_after(workflow_postgres, tmp_path, monkeypatch):
     console, rid, sid, (obj_a, _obj_b) = _setup(tmp_path, workflow_postgres)
     events_before = console.workflow_review_store.read_events()
-    with console._atomic_snapshot_mutation(sid):
-        with console._atomic_snapshot_mutation(sid):
+    with review_mutation.atomic_snapshot_mutation(console, sid):
+        with review_mutation.atomic_snapshot_mutation(console, sid):
             _approve(console, rid, sid, obj_a)
     events = console.workflow_review_store.read_events()[len(events_before):]
     assert [e.get("event_type") for e in events].count("clinical_review_approve") == 1
@@ -299,9 +304,9 @@ def test_u2_failed_participant_refresh_poisons_the_command(workflow_postgres, tm
 
     monkeypatch.setattr(console.workflow_review_store, "read_bindings", failing_after_fault)
     with pytest.raises(ConsoleError, match="store_command_participant_refresh_failed"):
-        with console._atomic_snapshot_mutation(sid):
+        with review_mutation.atomic_snapshot_mutation(console, sid):
             try:
-                with console._atomic_snapshot_mutation(sid):
+                with review_mutation.atomic_snapshot_mutation(console, sid):
                     _approve(console, rid, sid, obj_a)
                     armed.append(1)
                     raise RuntimeError("u2_caught_inner")

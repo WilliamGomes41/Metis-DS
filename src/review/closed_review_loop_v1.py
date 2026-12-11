@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 
 from src.integrity_kernel import compute_canonical_object_hash, stamp_canonical_hashes
+from src.workflows import review_mutation_v1 as review_mutation
 from src.review.review_command_state_v1 import review_bindings_view
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.review.review_submission_contract_v1 import ALLOWED_FINAL_BY_SUITABILITY, ReviewDispositionConflict
@@ -94,7 +95,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             from src.review.review_command_v1 import execute_review_batch
             return execute_review_batch(self, kwargs,
                 lambda command: super(ClosedLoopReviewConsole, self).batch_review_normal_risk(**command))
-        with self._atomic_snapshot_mutation(str(kwargs.get("snapshot_id") or "")):
+        with review_mutation.atomic_snapshot_mutation(self, str(kwargs.get("snapshot_id") or "")):
             return super().batch_review_normal_risk(**kwargs)
 
     def _has_inbound_support(self, snapshot_id: str, support_object_id: str) -> bool:
@@ -258,12 +259,12 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             delegated["decision"] = "revise"
 
         if decision == "approve":
-            with self._atomic_snapshot_mutation(snapshot_id):
+            with review_mutation.atomic_snapshot_mutation(self, snapshot_id):
                 return self._apply_review_decision(**delegated)
         if decision not in {"revise", "reject"}:
             return self._apply_review_decision(**delegated)
 
-        with self._atomic_snapshot_mutation(snapshot_id):
+        with review_mutation.atomic_snapshot_mutation(self, snapshot_id):
             before = next(
                 (
                     row
@@ -471,7 +472,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             raise ConsoleError("reviewer_not_named_on_snapshot")
         if not expected_revision:
             raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
-        with self._atomic_snapshot_mutation(snapshot_id):
+        with review_mutation.atomic_snapshot_mutation(self, snapshot_id):
             if self.objects_revision(snapshot_id) != expected_revision:
                 raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
             current = {row["object_id"]: row for row in self.snapshot_objects(snapshot_id)}
