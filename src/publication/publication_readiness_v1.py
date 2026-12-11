@@ -189,8 +189,8 @@ class PublicationReadinessMixin:
 
     def _publication_readiness_inputs(self, snapshot_id: str, *, tree_input=None) -> dict[str, Any]:
         envelope = self._envelope(snapshot_id)
-        if envelope.get("decision_graph") and hasattr(self,"_tree_envelope"):
-            envelope=self._tree_envelope(snapshot_id,envelope=envelope,prepared=tree_input)
+        if "decision_graph" in envelope:
+            envelope = self._tree_envelope(snapshot_id, envelope=envelope, prepared=tree_input)
         objects = self.snapshot_objects(snapshot_id, envelope=envelope)  # type: ignore[attr-defined]
         bindings = self.object_review_bindings(snapshot_id, objects=objects)
         fragments = self.review_source_fragments(snapshot_id, envelope=envelope)

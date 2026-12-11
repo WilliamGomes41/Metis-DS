@@ -355,3 +355,42 @@ def test_native_postgres_graph_publication_restart_and_withdrawal(tmp_path, *, c
         actor="test-reviewer", reason="Test withdrawal", withdrawn_at=(published_at + timedelta(seconds=1)).isoformat())
     assert read_active_graph(store, source, sid) is None
     assert store.release_for_snapshot(sid)["decision_graph_release"]["graph"] == before["graph"]
+
+
+def test_unavailable_tree_reader_prevents_release(tmp_path, production_console, monkeypatch):
+    from tests.decision_tree_test_support import install_fragment_proposer
+    from tests.test_durable_publication_console_v1 import MemorySourceStore
+
+    console = install_fragment_proposer(production_console(
+        processing_binder=bind_fixture_selections, root=tmp_path, source_store=tmp_path / "sources",
+        runtime=tmp_path / "runtime", immutable_source_store=MemorySourceStore()))
+    accounts = _accounts(console)
+    sid = ingest(console, accounts)["snapshot_id"]
+    finish(console, accounts, sid)
+    actor = accounts["publisher"]["account_id"]
+    store = console.canonical_publication_store
+    revision = console.objects_revision(sid)
+    initial = console.consider_publish(actor_id=actor, snapshot_id=sid)
+    assert initial["publication_ready"] is True, initial["blockers"]
+
+    def missing(self):
+        raise AttributeError("_tree_envelope")
+
+    def unavailable(*args, **kwargs):
+        raise ConsoleError("workflow_document_unavailable")
+
+    for reader, error in ((property(missing), AttributeError), (unavailable, ConsoleError)):
+        with monkeypatch.context() as patch:
+            patch.setattr(type(console), "_tree_envelope", reader)
+            patch.setattr(store, "persist_published_release",
+                          lambda **kwargs: pytest.fail("unavailable tree must not reach release writer"))
+            readiness = console.consider_publish(actor_id=actor, snapshot_id=sid)
+            assert readiness["authority_error"] == error.__name__
+            assert readiness["publication_ready"] is False
+            assert readiness["technical_blockers"] == ["readiness_authority_unavailable"]
+            refused = console.publish(actor_id=actor, snapshot_id=sid)
+            assert refused["status"] == "BLOCKED"
+            assert refused["blockers"] == ["readiness_authority_unavailable"]
+            assert refused["cutover"] is False
+        assert store.release_for_snapshot(sid) is None
+        assert console.objects_revision(sid) == revision
