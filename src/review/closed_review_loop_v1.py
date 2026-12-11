@@ -212,9 +212,9 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
         return self._commit_knowledge_change(snapshot_id, live, updated,
             reason="review repair context", actor="repair-command")
 
-    def review_object(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+    def _review_with_follow_up(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
         if args:
-            return super().review_object(*args, **kwargs)
+            return self._apply_review_decision(*args, **kwargs)
         decision = map_eindoordeel(
             str(kwargs.get("eindoordeel") or ""),
             str(kwargs.get("decision") or ""),
@@ -242,7 +242,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
                 ):
                     deferred[key] = None
                 deferred["decision"] = "later"
-                return super().review_object(**deferred)
+                return self._apply_review_decision(**deferred)
             require_allowed_review_disposition(kwargs)
             if (
                 decision == "approve"
@@ -259,9 +259,9 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
 
         if decision == "approve":
             with self._atomic_snapshot_mutation(snapshot_id):
-                return super().review_object(**delegated)
+                return self._apply_review_decision(**delegated)
         if decision not in {"revise", "reject"}:
-            return super().review_object(**delegated)
+            return self._apply_review_decision(**delegated)
 
         with self._atomic_snapshot_mutation(snapshot_id):
             before = next(
@@ -275,7 +275,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             if before is None:
                 raise ConsoleError("unknown_object")
             prior_status = str(passage_register_of(before).get("status") or "")
-            super().review_object(**delegated)
+            self._apply_review_decision(**delegated)
             from src.review.ko_transitions_v1 import active_repair
             if decision == "revise" and active_repair(actor_id, snapshot_id, object_id) is None:
                 self._restore_original_review_input(
@@ -301,6 +301,8 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
                 source_discrepancy=normalize_discrepancy(kwargs.get("source_discrepancy")),
             )
             return deepcopy(self.snapshot_objects(snapshot_id))
+
+    review_object = _review_with_follow_up
 
     def _current_object(self, snapshot_id: str, object_id: str) -> dict[str, Any]:
         # Borrow the current rows and copy only the one the caller owns.

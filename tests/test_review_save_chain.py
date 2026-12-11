@@ -34,7 +34,7 @@ def test_ordinary_http_kernel_runs_without_write_lock_or_workflow_io(review_syst
     from src.workflows.workflow_transaction_v1 import workflow_transaction_active, WorkflowTransactionError
     console, client, sid, actor, ids = review_system
     data = form(client, sid, ids[0])
-    original = console.review_object
+    original = console._apply_review_submission
     observed = []
 
     def probe(*args, **kwargs):
@@ -48,9 +48,19 @@ def test_ordinary_http_kernel_runs_without_write_lock_or_workflow_io(review_syst
             observed.append(True)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(console, 'review_object', probe)
+    submit = console.review_object
+    submitted = []
+
+    def observe_entry(*args, **kwargs):
+        assert active_review_command(console) is None, "the executor re-entered the public Review submission"
+        submitted.append(kwargs["object_id"])
+        return submit(*args, **kwargs)
+
+    monkeypatch.setattr(console, 'review_object', observe_entry)
+    monkeypatch.setattr(console, '_apply_review_submission', probe)
     saved = client.post('/review', data=data, follow_redirects=False)
     assert saved.status_code == 303, saved.text
+    assert submitted == [ids[0]]
     assert observed == [True]
     assert next(o for o in console.snapshot_objects(sid) if o['object_id'] == ids[0])['governance']['validation_status'] == 'approved'
     assert any(b['object_id'] == ids[0] and b['reviewer_id'] == actor for b in console.object_review_bindings(sid))
@@ -66,14 +76,14 @@ def test_live_app_keeps_its_command_ledger_owner_after_same_path_restart(review_
     assert peer.workflow_review_store is not console.workflow_review_store
     assert peer._ledger_path == console._ledger_path
     assert _backend(console._ledger_path) is peer.workflow_review_store
-    original = console.review_object
+    original = console._apply_review_submission
     reads = []
     def inspect(*args, **kwargs):
         if active_review_command(console) is not None:
             assert _backend(console._ledger_path) is console.workflow_review_store
             reads.append(read_events(console._ledger_path))
         return original(*args, **kwargs)
-    monkeypatch.setattr(console, 'review_object', inspect)
+    monkeypatch.setattr(console, '_apply_review_submission', inspect)
     saved = client.post('/review', data=data, follow_redirects=False)
     assert saved.status_code == 303, saved.text
     assert reads

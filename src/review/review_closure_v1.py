@@ -53,10 +53,15 @@ class ReviewClosureConsole(PublicationReadinessMixin, DeterministicRepairReviewC
                 and owned_store_command(self) is None
                 and not getattr(self._objects_tls, 'heading_batch_snapshot', None)):
             from src.review.review_command_v1 import execute_review_command
-            return execute_review_command(self, kwargs, lambda command: self.review_object(**command))
+            return execute_review_command(
+                self, kwargs, lambda command: self._apply_review_submission(**command),
+            )
+        return self._apply_review_submission(*args, **kwargs)
+
+    def _apply_review_submission(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
         snapshot_id = str(kwargs.get("snapshot_id") or "")
         self._require_mutable_working_revision(snapshot_id)
-        return super().review_object(*args, **kwargs)
+        return self._review_with_repair_gate(*args, **kwargs)
 
     def correct_object(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         snapshot_id = str(kwargs.get("snapshot_id") or "")
