@@ -3804,6 +3804,8 @@ class OperationsConsole:
             )
             return deepcopy(updated)
 
+    _apply_review_decision = review_object
+
     def _second_review_scope(self, actor_id, snapshot_id, object_id, expected_revision, interaction_evidence):
         """Shared checks of both second-review decisions; callers hold the snapshot mutation lock."""
         reviewer = self._require_role(actor_id, "reviewer")

@@ -51,6 +51,9 @@ flowchart TD
     UI --> CMD[Bestaande review- en publicatiecommando's]
     R -->|Koppenbatch beslisboom| HB[Expliciete Review-opdracht]
     HB --> CMD
+    R -->|Losse review| SINGLE[Review-opdracht voor één beslissing]
+    SINGLE --> CMD
+    SINGLE --> STEPS[Mutabiliteit, herstelcontrole, uitkomst en besliskern]
     CMD -->|review met voorbereide invoer en bronselectiecorrectie| PREP[Voorbereiden zonder schrijflock]
     PREP --> GUARD[Actuele rechten, bron en revisie controleren onder opslaglock]
     GUARD --> COMMIT[Correctie, bindings, feiten en audit in één workflowtransactie]
@@ -78,6 +81,12 @@ Vorming en bronherstel in Review gebruiken één herverwerkingsgrens. In
 PostgreSQL neemt de bestaande StoreCommand de autorisatielock en daarna de
 documentrijlock. Binnen een voorbereide Review-opdracht gebruikt herverwerking
 het savepoint van die opdracht. De eigenaar bepaalt commit en rollback.
+
+Bij een losse Review-beslissing roept de bestaande uitvoerder de toepassing
+van de inzending rechtstreeks aan. Die controleert de mutabiliteit, handelt
+een vereiste gestructureerde correctie af en gebruikt de besliskern met de
+bestaande vervolgacties en audit. Een gevalideerde correctie komt bij dezelfde
+afhandeling van de uitkomst binnen.
 
 Voor nieuwe ontvangst kiest expliciete configuratie de opslagvorm. Voor bestaande
 gegevens bereidt een afzonderlijke operatie de oorspronkelijke inputs voor; een
