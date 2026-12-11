@@ -20,9 +20,10 @@ Onderzoekers, reviewers en publishers werken in de Metis-webomgeving, ieder met 
 - [ChatGPT-koppeling](docs/METIS_CHATGPT_MCP.md) — documenten onderzoeken via MCP, alleen lezen en binnen de eigen documentrechten. Externe configuratie is vereist.
 - [Product API](docs/product-api/CONSUMER_GUIDE_V1.md) — gepubliceerde kennis beschikbaar maken aan andere toepassingen.
 
-## Verder lezen en bijdragen
+## Wegwijzer voor ontwerp en ontwikkeling
 
-- [Protocol](PROTOCOL.md) — productafspraken en blijvende eisen.
+- [Geldende productregels](PROTOCOL.md) — wat Metis moet waarborgen bij verwerking, beoordeling, publicatie en beveiliging.
+- [Doelarchitectuur](docs/architecture/doelarchitectuur.md) — voorstel voor de verdeling van verantwoordelijkheden en de evaluatie na stabilisatie. De keuze over herbouw staat open.
 - [Werkvoorraad en opdrachten in Linear](docs/agents/issue-tracker.md) — projecten, afhankelijkheden en acceptatiecriteria.
 - [Codeaudit](docs/audit/README.md) — vaste ID-koppelingen en bewijs bij de auditbevindingen A01–A27.
 - [Repositoryafspraken](docs/REPOSITORY_CONVENTIONS.md) en [werkinstructies voor agents](AGENTS.md) — voor ontwikkelaars.
