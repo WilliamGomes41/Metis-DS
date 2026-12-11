@@ -213,9 +213,12 @@ def test_cross_store_success_commits_all_workflow_state_together(
 
 
 def test_runtime_review_cutover_uses_shared_workflow_transaction() -> None:
-    review_source = (ROOT / "src" / "workflows" / "workflow_review_cutover_v1.py").read_text(encoding="utf-8")
+    workflows = ROOT / "src" / "workflows"
+    review_source = (workflows / "workflow_review_cutover_v1.py").read_text(encoding="utf-8")
+    mutation_source = (workflows / "review_mutation_v1.py").read_text(encoding="utf-8")
     asgi_source = (ROOT / "src" / "console_asgi.py").read_text(encoding="utf-8")
-    assert review_source.count("with workflow_transaction(self.workflow_review_store):") >= 2
+    assert "with workflow_transaction(self.workflow_review_store):" in review_source
+    assert "with workflow_transaction(console.workflow_review_store), buffer_events(" in mutation_source
     assert "bind_workflow_stores(" in asgi_source
 
 
