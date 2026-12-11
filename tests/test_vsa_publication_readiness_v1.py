@@ -119,3 +119,32 @@ def test_missing_input_reader_blocks_publication(monkeypatch, missing_reader) ->
     assert readiness["publish_allowed"] is False
     assert readiness["publication_ready"] is False
     assert readiness["curation_complete_known"] is False
+
+
+@pytest.mark.parametrize("graph", [{"nodes": []}, {}])
+def test_tree_reader_is_required_even_with_prepared_input(monkeypatch, graph):
+    subject = _PublicationReadinessSubject({"blockers": [], "publishable_object_count": 1})
+    assert subject.publication_readiness("snapshot")["publication_ready"] is True
+
+    header = {"snapshot_id": "snapshot", "class": "beslisboom", "decision_graph": graph}
+    monkeypatch.setattr(subject, "_envelope", lambda sid: header)
+    prepared = {"decision_graph_evidence": {"source": "prepared"}}
+    for tree_input in (None, prepared):
+        readiness = subject.publication_readiness("snapshot", tree_input=tree_input)
+        assert readiness["publication_ready"] is False
+        assert readiness["publish_allowed"] is False
+        assert readiness["blockers"] == ["readiness_authority_unavailable"]
+        assert readiness["authority_error"] == "AttributeError"
+
+    def read_tree(snapshot_id, *, envelope, prepared):
+        assert snapshot_id == "snapshot"
+        assert envelope is header
+        return {**envelope, **prepared}
+
+    def check_inputs(*, snapshot_id, envelope, **kwargs):
+        assert envelope["decision_graph_evidence"] is prepared["decision_graph_evidence"]
+        return subject._result
+
+    monkeypatch.setattr(subject, "_tree_envelope", read_tree, raising=False)
+    monkeypatch.setattr(subject, "technical_publication_readiness", check_inputs)
+    assert subject.publication_readiness("snapshot", tree_input=prepared)["publication_ready"] is True
