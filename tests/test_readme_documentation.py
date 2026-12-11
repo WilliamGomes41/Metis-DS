@@ -8,15 +8,18 @@
 from pathlib import Path
 import re
 
+import pytest
 
-def test_entry_documentation_links_resolve():
-    filename = "README.md"
+
+@pytest.mark.parametrize("filename", ["README.md", "AGENTS.md", "docs/architecture/doelarchitectuur.md"])
+def test_entry_documentation_links_resolve(filename):
     root = Path(__file__).resolve().parents[1]
-    document = (root / filename).read_text(encoding="utf-8")
+    page = root / filename
+    document = page.read_text(encoding="utf-8")
     links = re.findall(r"\[[^\]]+\]\(([^)]+)\)", document)
     local_links = [link for link in links if not link.startswith(("https://", "http://", "#"))]
     assert local_links, f"{filename} must point readers to repository documentation"
-    missing = [link for link in local_links if not (root / link.split("#", 1)[0]).exists()]
+    missing = [link for link in local_links if not (page.parent / link.split("#", 1)[0]).exists()]
     assert not missing, f"Broken {filename} links: {missing}"
 
 
