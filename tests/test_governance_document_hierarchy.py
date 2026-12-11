@@ -16,14 +16,15 @@ def _read(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
 
 
-def test_current_documentation_points_to_github_issues_without_a_root_roadmap() -> None:
+def test_current_documentation_points_to_linear_intake_without_a_root_roadmap() -> None:
     assert not (ROOT / "ROADMAP.md").exists()
-    issue_tracker = "https://github.com/WilliamGomes41/Metis-DS/issues"
     for path in ("AGENTS.md", "CONTRIBUTING.md", "README.md", "PROTOCOL.md", "docs/GOVERNANCE.md",
                  "docs/DEVELOPMENT_WORKFLOW.md", "docs/REPOSITORY_CONVENTIONS.md"):
         document = _read(path)
-        assert issue_tracker in document, path
+        issue_tracker = "agents/issue-tracker.md" if path.startswith("docs/") else "docs/agents/issue-tracker.md"
+        assert "Linear" in document and f"]({issue_tracker})" in document, path
         assert "ROADMAP.md" not in document, path
+    assert "actual **Project** field" in _read("docs/agents/issue-tracker.md")
 
 
 def test_governance_documents_exist() -> None:

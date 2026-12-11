@@ -29,7 +29,7 @@ Bij strijdigheid wint de hogere laag. Een tijdelijke workaround, deploymentvolgo
 
 Historische protocollen, delta's, roadmaps, approvals en auditrapporten zijn niet sturend voor nieuwe implementatie.
 
-Een geldende norm is geen verklaring dat alle implementatie- en acceptatiebewijzen al geleverd zijn. Een vastgestelde afwijking blijft expliciet open in [GitHub Issues](https://github.com/WilliamGomes41/Metis-DS/issues), met verwijzing naar code en ontbrekend bewijs; bestaand gedrag verlaagt de norm niet. Aanwezigheid van code of geslaagde lokale tests bewijst geen activatie of inhoudelijke acceptatie in productie.
+Een geldende norm is geen verklaring dat alle implementatie- en acceptatiebewijzen al geleverd zijn. Registreer een vastgestelde afwijking als open [Linear-werkitem](docs/agents/issue-tracker.md) met een project en een verwijzing naar code en ontbrekend bewijs. Bestaand gedrag verlaagt de norm niet. Aanwezigheid van code of geslaagde lokale tests bewijst geen activatie of inhoudelijke acceptatie in productie.
 
 ## 2. Productgrens
 
@@ -325,7 +325,7 @@ Een blijvende wijziging in product- of veiligheidsinvarianten volgt deze route:
 2. directe wijziging van de actuele `PROTOCOL.md`;
 3. passende tests aanpassen of toevoegen;
 4. de vorige protocolstand als onveranderde historische snapshot bewaren;
-5. actieve vervolgstappen in het bijbehorende GitHub-issue bijwerken.
+5. actieve vervolgstappen in het bijbehorende Linear-werkitem bijwerken.
 
 Een implementatie die afwijkt van deze wijzigingsroute wordt als afwijking verantwoord met het oorspronkelijke besluit, beschikbaar bewijs en open acceptatie. Achteraf documenteren levert geen ontbrekend experimentbewijs en verleent geen publicatie- of uitroltoestemming.
 

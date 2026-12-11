@@ -23,7 +23,7 @@ Onderzoekers, reviewers en publishers werken in de Metis-webomgeving, ieder met 
 ## Verder lezen en bijdragen
 
 - [Protocol](PROTOCOL.md) — productafspraken en blijvende eisen.
-- [GitHub Issues](https://github.com/WilliamGomes41/Metis-DS/issues) — open werk, afhankelijkheden en acceptatievoorwaarden.
+- [Werkvoorraad en opdrachten in Linear](docs/agents/issue-tracker.md) — projecten, afhankelijkheden en acceptatiecriteria.
 - [Codeaudit](docs/audit/README.md) — vaste ID-koppelingen en bewijs bij de auditbevindingen A01–A27.
 - [Repositoryafspraken](docs/REPOSITORY_CONVENTIONS.md) en [werkinstructies voor agents](AGENTS.md) — voor ontwikkelaars.
 

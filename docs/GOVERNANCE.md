@@ -23,7 +23,7 @@ Protocol-v2-delta's, oude roadmaps, approval-manifests en de pre-v3 governance b
 ## Besluitdiscipline
 
 - Een blijvende product- of veiligheidsinvariant wordt rechtstreeks in `PROTOCOL.md` verwerkt en waar mogelijk door een gedragstest bewezen.
-- Een nog open wijziging, experiment of beslispoort staat in [GitHub Issues](https://github.com/WilliamGomes41/Metis-DS/issues).
+- Een nog open wijziging, experiment of beslispoort staat in [Linear](agents/issue-tracker.md) en krijgt vóór uitvoering een passend project.
 - Afgeronde of gesupersedeerde besluitgeschiedenis gaat naar `docs/history/`, changelog of auditrapport.
 - Er wordt geen nieuwe keten van protocoldelta's opgebouwd.
 - Een tijdelijke deployment- of incidentworkaround wordt niet automatisch architectuurwet.

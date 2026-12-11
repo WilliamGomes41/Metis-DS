@@ -15,7 +15,7 @@ The agent must verify that the work item:
 - does not also have `needs-triage`, `needs-info`, `ready-for-human`, or `wontfix`;
 - is an implementation ticket rather than a parent spec, decision map, research task, or other `wayfinder:*` planning ticket.
 
-Until the direct Linear PR check is active, read the readiness and triage labels on the registered GitHub issue. See the [issue tracker](issue-tracker.md) for the transition. If these conditions are not met, resolve the triage or project assignment before modifying code.
+Until the direct Linear PR check is active, read the readiness and triage labels on the registered GitHub issue. See the [issue tracker](issue-tracker.md) for the transition. If these conditions are not met, the agent must stop without modifying code until triage or project assignment is resolved.
 
 ## One issue, one run
 
