@@ -69,7 +69,10 @@ flowchart TD
     SAVE -->|Actieve Review-opdracht| STAGE[Objecthistorie, bindings en audit voorbereiden]
     SAVE -->|Directe opslag| DOCWRITE[Bestaande documentwriter]
     STAGE --> COMMIT
-    DOCWRITE --> COMMIT
+    DOCWRITE -->|Document of objecthistorie| BUNDLE[Documentbundel en eventuele bindings en audit]
+    DOCWRITE -->|Bindings of audit| EVIDENCE[Bindings en audit]
+    BUNDLE --> COMMIT
+    EVIDENCE --> COMMIT
     PRODUCER[Producer: voorbereiden buiten transactielock] --> OWNER
     PRODUCER --> SOURCE
     PRODUCER --> CAS[Commit: actuele claim, bron, proof en revisie toetsen]
@@ -120,6 +123,11 @@ De Review-opdracht zet voorbereide wijzigingen aan objecthistorie, bindings
 en audit klaar voor haar eigen commit. Voor directe opslag roept de
 console de bestaande documentwriter expliciet aan binnen de eigenaar van
 de PostgreSQL-transactie.
+
+De documentwriter kiest een documentbundel bij wijzigingen aan een document
+of objecthistorie. Een opdracht met alleen bindings of audit gebruikt haar
+eigen schrijfpad. Beide controleren de wijzigbaarheid van de werkversie en
+gebruiken de transactie van de aanroepende opdracht.
 
 Bij vorming blijven afgeronde taken afzonderlijk opgeslagen. De uiteindelijke
 activatie groepeert alleen aangrenzende nieuwe objectrijen. Per SQL-statement

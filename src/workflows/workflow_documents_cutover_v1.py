@@ -1288,87 +1288,115 @@ class _PostgresWorkflowDocumentsMixin:
         self._require_review_store_configured()
         if formation_activation_ref is not None and objects is None:
             raise ConsoleError('formation_evidence_activation_objects_required')
-        if envelopes is None and objects is None:
-            # The review mixin owns the native transaction. Do not enter the
-            # file-store rollback boundary for bindings/event-only commands.
-            with self._store_write_lock():
-                self._reload_store_locked()
-                if bindings is not None and snapshot_id:
-                    bindings = self._rebase_snapshot_map(self._bindings, bindings, snapshot_id)
-                self._guard_prepared_working_revision_mutation(
-                    envelopes=None, bindings=bindings, objects=None, snapshot_id=snapshot_id)
-                if bindings is not None:
-                    self._prepared_bindings = bindings
-                    try:
-                        self._save_bindings()
-                    finally:
-                        self._prepared_bindings = None
-                if ledger_fn is not None:
-                    ledger_fn()
-            return
+        # Both routes use the caller's PostgreSQL transaction. Refresh after
+        # taking the process-shared lock before rebasing any submitted state.
         with self._store_write_lock():
-            # The review mixin extends this reload with authoritative bindings.
-            # Refresh after taking the process-shared file lock so a stale worker
-            # cannot replace another worker's already-committed snapshot maps.
             self._reload_store_locked()
-            sid = snapshot_id or (objects[0] if objects is not None else None)
-            if sid is None:
-                raise ConsoleError("unknown_snapshot")
-            # Unchanged documents remain owned by the command's freshly loaded
-            # map. Only the submitted snapshot crosses a mutation/copy boundary.
-            target_envelopes = dict(self._envelopes)
-            if envelopes is None:
-                target_envelopes[sid]=self.workflow_document_store.get_envelope(sid)
-            if envelopes is not None:
-                if sid in envelopes:
-                    target_envelopes[sid] = deepcopy(envelopes[sid])
-                else:
-                    target_envelopes.pop(sid, None)
-            target_bindings = deepcopy(self._bindings)
-            if bindings is not None:
-                target_bindings = self._rebase_snapshot_map(self._bindings, bindings, sid)
-            self._guard_prepared_working_revision_mutation(
-                envelopes=target_envelopes, bindings=target_bindings, objects=objects, snapshot_id=sid)
-            # #665: no copy-write or ledger truncation; the native transaction rolls
-            # PostgreSQL back; the review mixin refreshes only disposable process state.
-            if bindings is not None:
-                self._prepared_bindings = target_bindings
-                try:
-                    self._save_bindings()
-                finally:
-                    self._prepared_bindings = None
-            if ledger_fn is not None:
-                ledger_fn()
-            envelope = target_envelopes.get(sid)
-            if envelope is None:
-                raise ConsoleError("unknown_snapshot")
-            try:
-                pinned_revision = expected_revision
-                if objects is not None and pinned_revision is None:
-                    pinned_revision = self._objects_expected_revs().get(sid)
-                revision = self.workflow_document_store.write_bundle(
-                    envelope=envelope,
-                    objects=objects[1] if objects is not None else None,
-                    expected_revision=pinned_revision if objects is not None else None,
-                    review_card_preparation=review_card_preparation,
-                    formation_activation_ref=formation_activation_ref,
-                    document_storage_admission=document_storage_admission,
+            if envelopes is None and objects is None:
+                self._write_bindings_and_audit_only(
+                    bindings=bindings, ledger_fn=ledger_fn, snapshot_id=snapshot_id,
                 )
-                canonical_envelope = self.workflow_document_store.get_envelope(sid)
-                if canonical_envelope is None:
-                    raise ConsoleError("workflow_document_write_failed")
-                target_envelopes[sid] = canonical_envelope
-            except WorkflowDocumentStoreError as exc:
-                if str(exc) == SNAPSHOT_OBJECT_WRITE_CONFLICT:
-                    raise ConsoleError(
-                        SNAPSHOT_OBJECT_WRITE_CONFLICT,
-                        current_revision=self.objects_revision(sid),
-                    ) from exc
-                raise ConsoleError("workflow_document_write_failed", str(exc)) from exc
-            self._bindings = target_bindings
-            self._envelopes = target_envelopes
-            if objects is not None:
-                self._objects_expected_revs()[sid] = revision
+                return
+            self._write_prepared_document_bundle(
+                envelopes=envelopes,
+                bindings=bindings,
+                objects=objects,
+                expected_revision=expected_revision,
+                ledger_fn=ledger_fn,
+                snapshot_id=snapshot_id,
+                review_card_preparation=review_card_preparation,
+                formation_activation_ref=formation_activation_ref,
+                document_storage_admission=document_storage_admission,
+            )
+
+    def _write_bindings_and_audit_only(
+        self,
+        *,
+        bindings: dict[str, Any] | None,
+        ledger_fn: Any | None,
+        snapshot_id: str | None,
+    ) -> None:
+        if bindings is not None and snapshot_id:
+            bindings = self._rebase_snapshot_map(self._bindings, bindings, snapshot_id)
+        self._guard_prepared_working_revision_mutation(
+            envelopes=None, bindings=bindings, objects=None, snapshot_id=snapshot_id)
+        self._save_prepared_bindings_and_audit(bindings, ledger_fn)
+
+    def _write_prepared_document_bundle(
+        self,
+        *,
+        envelopes: dict[str, Any] | None,
+        bindings: dict[str, Any] | None,
+        objects: tuple[str, list[dict[str, Any]]] | None,
+        expected_revision: str | None,
+        ledger_fn: Any | None,
+        snapshot_id: str | None,
+        review_card_preparation,
+        formation_activation_ref,
+        document_storage_admission,
+    ) -> None:
+        sid = snapshot_id or (objects[0] if objects is not None else None)
+        if sid is None:
+            raise ConsoleError("unknown_snapshot")
+
+        # Only the submitted snapshot crosses the mutation/copy boundary.
+        target_envelopes = dict(self._envelopes)
+        if envelopes is None:
+            target_envelopes[sid] = self.workflow_document_store.get_envelope(sid)
+        elif sid in envelopes:
+            target_envelopes[sid] = deepcopy(envelopes[sid])
+        else:
+            target_envelopes.pop(sid, None)
+        target_bindings = (
+            deepcopy(self._bindings) if bindings is None else self._rebase_snapshot_map(self._bindings, bindings, sid)
+        )
+        self._guard_prepared_working_revision_mutation(
+            envelopes=target_envelopes, bindings=target_bindings, objects=objects, snapshot_id=sid)
+        self._save_prepared_bindings_and_audit(target_bindings if bindings is not None else None, ledger_fn)
+
+        envelope = target_envelopes.get(sid)
+        if envelope is None:
+            raise ConsoleError("unknown_snapshot")
+        try:
+            pinned_revision = expected_revision
+            if objects is not None and pinned_revision is None:
+                pinned_revision = self._objects_expected_revs().get(sid)
+            revision = self.workflow_document_store.write_bundle(
+                envelope=envelope,
+                objects=objects[1] if objects is not None else None,
+                expected_revision=pinned_revision if objects is not None else None,
+                review_card_preparation=review_card_preparation,
+                formation_activation_ref=formation_activation_ref,
+                document_storage_admission=document_storage_admission,
+            )
+            canonical_envelope = self.workflow_document_store.get_envelope(sid)
+            if canonical_envelope is None:
+                raise ConsoleError("workflow_document_write_failed")
+            target_envelopes[sid] = canonical_envelope
+        except WorkflowDocumentStoreError as exc:
+            if str(exc) == SNAPSHOT_OBJECT_WRITE_CONFLICT:
+                raise ConsoleError(
+                    SNAPSHOT_OBJECT_WRITE_CONFLICT,
+                    current_revision=self.objects_revision(sid),
+                ) from exc
+            raise ConsoleError("workflow_document_write_failed", str(exc)) from exc
+
+        self._bindings = target_bindings
+        self._envelopes = target_envelopes
+        if objects is not None:
+            self._objects_expected_revs()[sid] = revision
+
+    def _save_prepared_bindings_and_audit(
+        self, bindings: dict[str, Any] | None, ledger_fn: Any | None,
+    ) -> None:
+        if bindings is not None:
+            self._prepared_bindings = bindings
+            try:
+                self._save_bindings()
+            finally:
+                self._prepared_bindings = None
+        if ledger_fn is not None:
+            ledger_fn()
 
 
 class PostgresWorkflowDurablePublicationConsole(
