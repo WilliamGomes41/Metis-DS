@@ -25,7 +25,6 @@ import uuid
 import time
 import zipfile
 from contextlib import contextmanager, suppress
-from contextvars import ContextVar
 from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
@@ -79,6 +78,7 @@ from src.review.review_duty_v1 import (
     SECOND_REVIEW, exact_current_approver_ids, is_slow_review_duty, next_ordinary_object_id,
     review_duty_for, reviewer_route_for, slow_review_kind,
 )
+from src.review.heading_batch_v1 import STRUCTURE_CONFIRMATION, confirm_heading_batch
 from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, is_g2_locator
 from src.integrity_kernel import compute_canonical_object_hash, schema_errors, sha256_bytes, stamp_canonical_hashes
@@ -392,7 +392,6 @@ def review_stacks(
 
 from src.console_read_snapshot_v1 import ConsoleReadSnapshot, CURRENT_READ as _DOCUMENT_READS
 
-_STRUCTURE_CONFIRMATION = ContextVar("metis_structure_confirmation", default=False)
 
 def slow_review_duty(
     objects: Iterable[dict[str, Any]],
@@ -3109,25 +3108,6 @@ class OperationsConsole:
             fragments=self.review_source_fragments(snapshot_id),
         )
 
-    @contextmanager
-    def _heading_batch_mutation(self, snapshot_id: str) -> Iterator[None]:
-        """Own the whole heading command, including late revision conflicts.
-
-        The shared writer lock excludes competing local writers. The PostgreSQL
-        workflow mixins wrap this boundary in the native transaction, which is
-        the only rollback; there are no file captures or compensating writes.
-        """
-        with self._store_write_lock():
-            self._reload_store_locked()
-            self._require_mutable_working_revision(snapshot_id)
-            previous = getattr(self._objects_tls, "heading_batch_snapshot", None)
-            self._objects_tls.heading_batch_snapshot = snapshot_id
-            try:
-                yield
-            finally:
-                self._objects_tls.heading_batch_snapshot = previous
-                self._objects_expected_revs().pop(snapshot_id, None)
-
     def review_object(
         self,
         *,
@@ -3280,7 +3260,7 @@ class OperationsConsole:
                 if is_structural_projection(target):
                     review_domain = "structure"
                     if decision == "approve" and not (
-                        _STRUCTURE_CONFIRMATION.get() and str(confirmed_object_type or "") == "heading"
+                        STRUCTURE_CONFIRMATION.get() and str(confirmed_object_type or "") == "heading"
                     ):
                         raise ConsoleError("structure_confirmation_command_required")
                 elif is_source_record(target):
@@ -4085,80 +4065,14 @@ class OperationsConsole:
         expected_revision: str | None = None,
         interaction_evidence: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        """Fast-lane confirm of proposed headings as structure, not advice.
-
-        MUST NOT bypass four-eyes when the object is high-risk or is later
-        reclassified onto a high-risk type. Serving still requires confirmed
-        closed types plus the published projection and G2 locator.
-        """
-        object_ids = list(dict.fromkeys(str(oid).strip() for oid in object_ids if str(oid).strip()))
-        from src.workflows.store_command_v1 import owned_store_command
-        if (object_ids and getattr(self, '_metis_workflow_review_authority', False)
-                and active_review_command(self) is None and owned_store_command(self) is None):
-            from src.review.review_command_v1 import execute_review_batch
-            return execute_review_batch(self, {
-                'actor_id': actor_id, 'snapshot_id': snapshot_id, 'object_ids': object_ids,
-                'expected_revision': expected_revision, 'interaction_evidence': interaction_evidence},
-                lambda command: self.batch_confirm_headings(**command), headings=True)
-        with self._heading_batch_mutation(snapshot_id):
-            self._require_role(actor_id, "reviewer", current=True,
-                               key_share=active_review_command(self, snapshot_id) is not None)
-            ids = list(dict.fromkeys(str(object_id).strip() for object_id in object_ids if str(object_id).strip()))
-            if not ids:
-                raise ConsoleError("fast_lane_heading_required")
-            if expected_revision is not None and self.objects_revision(snapshot_id) != expected_revision:
-                raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT, current_revision=self.objects_revision(snapshot_id))
-            review_path = review_path_for_klasse(self._envelope(snapshot_id)["class"])
-            structure_type = "path" if review_path == "boom" else "heading"
-            current = {row["object_id"]: row for row in self.snapshot_objects(snapshot_id)}
-            bindings = self.object_review_bindings(snapshot_id)
-            for object_id in ids:
-                target = current.get(object_id)
-                if target is None:
-                    raise ConsoleError("unknown_object")
-                if review_path == "boom":
-                    route = reviewer_route_for(
-                        target,
-                        review_path=review_path,
-                        reviewer_id=actor_id,
-                        bindings=bindings,
-                    )
-                    acceptable = bool(
-                        route
-                        and route.get("actionable")
-                        and route.get("canonical_task") == "structure"
-                    )
-                else:
-                    from src.review.knowledge_path_v1 import is_structural_projection
-                    acceptable = (
-                        review_lane(target, review_path=review_path) == "fast"
-                        and is_structural_projection(target)
-                    )
-                if not acceptable:
-                    raise ConsoleError("fast_lane_heading_required")
-            updated: list[dict[str, Any]] = []
-            pin = expected_revision
-            for object_id in ids:
-                token = _STRUCTURE_CONFIRMATION.set(review_path != "boom")
-                try:
-                    rows = self.review_object(
-                        actor_id=actor_id,
-                        snapshot_id=snapshot_id,
-                        object_id=object_id,
-                        decision="approve",
-                        confirmed_object_type=structure_type,
-                        expected_revision=pin,
-                        interaction_evidence=interaction_evidence,
-                    )
-                finally:
-                    _STRUCTURE_CONFIRMATION.reset(token)
-                if pin is not None:
-                    pin = self.objects_revision(snapshot_id)
-                refreshed = next(row for row in rows if row["object_id"] == object_id)
-                mark_four_eyes_on_object(refreshed, confirmed_type="heading")
-                stamp_canonical_hashes(refreshed)
-                updated.append(deepcopy(refreshed))
-            return updated
+        return confirm_heading_batch(
+            self,
+            actor_id=actor_id,
+            snapshot_id=snapshot_id,
+            object_ids=object_ids,
+            expected_revision=expected_revision,
+            interaction_evidence=interaction_evidence,
+        )
 
     def correct_object(
         self,

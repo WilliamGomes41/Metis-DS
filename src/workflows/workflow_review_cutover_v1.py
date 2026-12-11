@@ -378,26 +378,6 @@ class _PostgresWorkflowReviewMixin:
                 raise
 
     @contextmanager
-    def _heading_batch_mutation(self, snapshot_id: str) -> Iterator[None]:
-        from src.review.review_command_state_v1 import active_review_command
-        command = active_review_command(self, snapshot_id)
-        if command is not None:
-            with command.savepoint(), (nullcontext() if command.preparing else workflow_transaction(self.workflow_review_store)), buffer_events(self._ledger_path):
-                yield
-            return
-        with self._store_write_lock():
-            try:
-                with super()._heading_batch_mutation(snapshot_id):
-                    with buffer_events(self._ledger_path):
-                        yield
-            finally:
-                try:
-                    self._refresh_review_runtime()
-                    self._bindings_baseline = deepcopy(self._bindings)
-                except Exception:
-                    logging.getLogger(__name__).warning("heading_batch_review_refresh_failed")
-
-    @contextmanager
     def _atomic_snapshot_mutation(self, snapshot_id: str) -> Iterator[None]:
         from src.review.review_command_state_v1 import active_review_command
         command = active_review_command(self, snapshot_id)

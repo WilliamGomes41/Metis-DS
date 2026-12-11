@@ -43,6 +43,7 @@ import pytest
 
 from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalConfig, PostgresCanonicalPublicationStore
 from src.operations_console_v1 import ConsoleError, OperationsConsole
+from src.review import heading_batch_v1
 from src.review.proportionate_review_v1 import _batch_type, normal_risk_batch_queue
 from src.workflows import workflow_documents_cutover_v1 as docs_mod
 from src.workflows import workflow_transaction_v1 as tx_mod
@@ -226,6 +227,10 @@ def _writer_calls(sid, actor_id, envelope, rows):
                 pass
         return run
 
+    def heading_batch(console):
+        with heading_batch_v1._document_batch_transaction(console, sid):
+            pass
+
     def call(name, *args, **kwargs):
         return lambda console: getattr(_PostgresWorkflowDocumentsMixin, name)(console, *args, **kwargs)
 
@@ -241,7 +246,7 @@ def _writer_calls(sid, actor_id, envelope, rows):
         "_commit_prepared_store[delegation]": call(
             "_commit_prepared_store", bindings={sid: []}, snapshot_id=sid),
         "_reprocessing_transaction": cm("_reprocessing_transaction"),
-        "_heading_batch_mutation": cm("_heading_batch_mutation"),
+        "_heading_batch_mutation": heading_batch,
         "_atomic_snapshot_mutation": cm("_atomic_snapshot_mutation"),
     }
 
@@ -304,6 +309,8 @@ def test_t4_every_documents_writer_refuses_without_matching_review_store(
     monkeypatch.setattr(operations_mod, "_atomic_write", spy("_atomic_write", operations_mod._atomic_write))
     monkeypatch.setattr(operations_mod, "_atomic_replace_bytes", spy("_atomic_replace_bytes", operations_mod._atomic_replace_bytes))
     monkeypatch.setattr(docs_mod, "workflow_transaction", spy("workflow_transaction", docs_mod.workflow_transaction))
+    monkeypatch.setattr(heading_batch_v1, "workflow_transaction",
+                        spy("heading_batch_workflow_transaction", heading_batch_v1.workflow_transaction))
 
     with pytest.raises(BaseException) as info:
         _writer_calls(sid, rid, envelope, rows)[writer](console)
@@ -399,7 +406,7 @@ def test_t4b_all_review_classes_construct_with_zero_seam_c_refusals(
     else:
         for name in ("_save_objects", "_delete_unpublished_snapshot_authority", "_delete_unpublished_snapshot_locked",
                      "_save_envelopes", "_apply_release_state", "_commit_prepared_store",
-                     "_reprocessing_transaction", "_heading_batch_mutation", "_atomic_snapshot_mutation"):
+                     "_reprocessing_transaction", "_atomic_snapshot_mutation"):
             original = getattr(_PostgresWorkflowDocumentsMixin, name)
 
             def wrapped(self, *args, _original=original, _name=name, **kwargs):
