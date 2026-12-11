@@ -31,6 +31,7 @@ from src.operations_console_v1 import (
     utc_after,
     utc_now,
 )
+from src.workflows.workflow_transaction_v1 import workflow_store_connection
 
 REQUIRED_WORKFLOW_IDENTITY_TABLES = frozenset({"accounts", "sessions"})
 
@@ -78,8 +79,15 @@ class PostgresWorkflowIdentityStore:
         self.config = config or PostgresCanonicalConfig.from_environ()
         self.config.validate()
         self._credential = credential
+        self.workflow_transactions_enabled = False
 
     def _connect(self) -> Any:
+        return workflow_store_connection(
+            self.open_independent_connection, participates=self.workflow_transactions_enabled,
+        )
+
+    def open_independent_connection(self) -> Any:
+        """Open a PostgreSQL session owned by the caller."""
         try:
             import psycopg
             from psycopg.rows import dict_row

@@ -134,7 +134,7 @@ def manifest():
 def domain_state():
     # Every authority row except sign-in sessions must be identical before and after.
     owner = console.workflow_document_store
-    connect = getattr(owner, '_metis_workflow_original_connect', owner._connect)
+    connect = owner.open_independent_connection
     rows = {}
     with connect() as con, con.cursor(row_factory=tuple_row) as cursor:
         tables = cursor.execute("SELECT schemaname, tablename FROM pg_tables WHERE schemaname NOT IN "

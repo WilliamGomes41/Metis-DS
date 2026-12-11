@@ -135,7 +135,7 @@ def test_recovery_probe_reports_database_unavailability(monkeypatch, production_
         def unavailable():
             raise psycopg.OperationalError('private connection failure')
 
-        monkeypatch.setattr(console.workflow_document_store, '_metis_workflow_original_connect', unavailable)
+        monkeypatch.setattr(console.workflow_document_store, 'open_independent_connection', unavailable)
         reply = client.get('/health/build-recovery')
         assert reply.status_code == 503
         assert reply.json() == {'status': 'unavailable'}
