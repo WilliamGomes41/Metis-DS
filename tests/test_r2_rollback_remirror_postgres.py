@@ -23,6 +23,7 @@ from contextlib import contextmanager
 import pytest
 
 from src.review.proportionate_review_v1 import _batch_type, normal_risk_batch_queue
+from src.workflows import review_mutation_v1 as review_mutation
 from src.workflows import workflow_documents_cutover_v1 as documents_cutover
 from src.workflows import workflow_review_cutover_v1 as rc
 from tests.complete_workflow_support import complete_postgres as workflow_postgres  # noqa: F401
@@ -227,7 +228,7 @@ def test_t4_negative_review_path_spy_catches_forbidden_remirror_write(workflow_p
     _inject_forbidden_remirror_write(monkeypatch, console)
     with pytest.raises(RuntimeError, match="r2_injected_fault"):
         # An explicit outer mutation keeps the legacy StoreCommand owner route.
-        with console._atomic_snapshot_mutation(sid):
+        with review_mutation.atomic_snapshot_mutation(console, sid):
             _approve(console, rid, sid, obj_a)
     assert "append_event" in writes, f"spy MOET catch a remirror write: {writes}"
 
@@ -341,7 +342,7 @@ def test_t6_remirror_failure_warning_carries_only_allowed_fields(workflow_postgr
     caplog.set_level(logging.WARNING, logger="src.workflows.workflow_review_cutover_v1")
     with pytest.raises(RuntimeError, match="r2_injected_fault"):
         # An explicit outer mutation keeps the legacy StoreCommand owner route.
-        with console._atomic_snapshot_mutation(sid):
+        with review_mutation.atomic_snapshot_mutation(console, sid):
             _approve(console, rid, sid, obj_a)
     records = [r for r in caplog.records if r.name == "src.workflows.workflow_review_cutover_v1"]
     assert records, "a remirror failure MOET log a structured warning"
@@ -362,15 +363,12 @@ def test_t7_review_path_bypasses_inherited_documents_compensation(workflow_postg
     console, rid, sid, (obj_a, _obj_b) = _setup(tmp_path, workflow_postgres)
     before = _state(console, sid)
     entered = []
-    inherited = documents_cutover._PostgresWorkflowDocumentsMixin._atomic_snapshot_mutation
 
-    @contextmanager
     def recording(self, snapshot_id):
         entered.append(snapshot_id)
-        with inherited(self, snapshot_id):
-            yield
+        pytest.fail("the obsolete document mutation hook was invoked")
 
-    monkeypatch.setattr(documents_cutover._PostgresWorkflowDocumentsMixin, "_atomic_snapshot_mutation", recording)
+    monkeypatch.setattr(documents_cutover._PostgresWorkflowDocumentsMixin, "_atomic_snapshot_mutation", recording, raising=False)
     flag = threading.Event()
     _inject_fault(monkeypatch, flag)
     with pytest.raises(RuntimeError, match="r2_injected_fault"):
@@ -382,12 +380,8 @@ def test_t7_review_path_bypasses_inherited_documents_compensation(workflow_postg
 
 # R2: pin every class in the production MRO that defines one of the boundary methods.
 EXPECTED_BOUNDARY_MRO = [
-    ("src.workflows.workflow_review_cutover_v1", "_PostgresWorkflowReviewMixin",
-     ("_atomic_snapshot_mutation", "_reload_store_locked")),
-    ("src.workflows.workflow_documents_cutover_v1", "_PostgresWorkflowDocumentsMixin",
-     ("_atomic_snapshot_mutation", "_reload_store_locked")),
-    # D6b: the file-only base/ReviewClosure mutation contexts and base reload are gone;
-    # Route 1 in the review mixin is the only mutation boundary.
+    ("src.workflows.workflow_review_cutover_v1", "_PostgresWorkflowReviewMixin", ("_reload_store_locked",)),
+    ("src.workflows.workflow_documents_cutover_v1", "_PostgresWorkflowDocumentsMixin", ("_reload_store_locked",)),
     ("src.operations_console_v1", "OperationsConsole", ("_store_write_lock",)),
 ]
 
@@ -408,7 +402,7 @@ def test_r2_mro_boundary_methods_are_pinned():
 
 def _arm_inner_fault(monkeypatch):
     """R4: raise inside the INNER nested review mutation (closed_review_loop:252 approve)."""
-    original = rc._PostgresWorkflowReviewMixin._atomic_snapshot_mutation
+    original = review_mutation.atomic_snapshot_mutation
     depth, fired = threading.local(), []
 
     @contextmanager
@@ -424,7 +418,7 @@ def _arm_inner_fault(monkeypatch):
         finally:
             depth.n = level - 1
 
-    monkeypatch.setattr(rc._PostgresWorkflowReviewMixin, "_atomic_snapshot_mutation", wrapped)
+    monkeypatch.setattr(review_mutation, "atomic_snapshot_mutation", wrapped)
     return fired
 
 
@@ -454,7 +448,7 @@ def test_r4_inner_nested_fault_with_remirror_failure_logs_one_warning(workflow_p
     caplog.set_level(logging.WARNING, logger="src.workflows.workflow_review_cutover_v1")
     with pytest.raises(RuntimeError, match="^r2_inner_fault$"):
         # An explicit outer mutation keeps the legacy StoreCommand owner route.
-        with console._atomic_snapshot_mutation(sid):
+        with review_mutation.atomic_snapshot_mutation(console, sid):
             _approve(console, rid, sid, obj_a)
     records = [r.getMessage() for r in caplog.records if r.name == "src.workflows.workflow_review_cutover_v1"]
     print("R4_WARNINGS", records)
@@ -472,15 +466,12 @@ def test_r6_heading_batch_route_does_not_enter_inherited_compensation(workflow_p
     assert headings
     before, before_ledger = _state(console, sid), _ledger_state_bytes(console)
     entered = []
-    inherited = documents_cutover._PostgresWorkflowDocumentsMixin._atomic_snapshot_mutation
 
-    @contextmanager
     def recording(self, snapshot_id):
         entered.append(snapshot_id)
-        with inherited(self, snapshot_id):
-            yield
+        pytest.fail("the obsolete document mutation hook was invoked")
 
-    monkeypatch.setattr(documents_cutover._PostgresWorkflowDocumentsMixin, "_atomic_snapshot_mutation", recording)
+    monkeypatch.setattr(documents_cutover._PostgresWorkflowDocumentsMixin, "_atomic_snapshot_mutation", recording, raising=False)
     flag, writes = threading.Event(), []
     _inject_fault(monkeypatch, flag)
     _spy_writes(monkeypatch, console, flag, writes)
@@ -531,7 +522,7 @@ def test_optc_ordinary_fault_through_commit_prepared_store_logs_one_warning(work
     monkeypatch.setattr(rc._PostgresWorkflowReviewMixin, "_refresh_after_rollback", counting)
     with pytest.raises(RuntimeError, match="^r2_injected_fault$"):
         # An explicit outer mutation keeps the legacy StoreCommand owner route.
-        with console._atomic_snapshot_mutation(sid):
+        with review_mutation.atomic_snapshot_mutation(console, sid):
             _approve(console, rid, sid, obj_a)
     records = collected()
     print("OPTC_COMMIT_WARNINGS", records, "REMIRROR_CALLS", remirror_calls)
@@ -556,9 +547,9 @@ def test_optc_direct_commit_prepared_store_fault_logs_one_warning(workflow_postg
 
 
 def _caught_nested(console, rid, sid, obj):
-    with console._atomic_snapshot_mutation(sid):
+    with review_mutation.atomic_snapshot_mutation(console, sid):
         try:
-            with console._atomic_snapshot_mutation(sid):
+            with review_mutation.atomic_snapshot_mutation(console, sid):
                 _approve(console, rid, sid, obj)
                 raise RuntimeError("optc_caught_inner")
         except RuntimeError as exc:
@@ -637,8 +628,8 @@ def test_i2_successful_nested_approve_merges_event_into_parent_buffer(workflow_p
     console, rid, sid, (obj_a, _obj_b) = _setup(tmp_path, workflow_postgres)
     events_before = console.workflow_review_store.read_events()
     bindings_before = console.workflow_review_store.read_bindings()
-    with console._atomic_snapshot_mutation(sid):
-        with console._atomic_snapshot_mutation(sid):
+    with review_mutation.atomic_snapshot_mutation(console, sid):
+        with review_mutation.atomic_snapshot_mutation(console, sid):
             _approve(console, rid, sid, obj_a)
     events = console.workflow_review_store.read_events()[len(events_before):]
     print("I2_NESTED_OK", [e.get("event_type") for e in events])

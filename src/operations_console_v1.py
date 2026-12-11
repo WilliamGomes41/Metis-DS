@@ -8,6 +8,7 @@ local ``sources/private/`` remains the G0 stand-in for local development.
 from __future__ import annotations
 
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, docling_console_error
+from src.workflows import review_mutation_v1 as review_mutation
 from src.ingest.ingest_limits_v1 import UrlFetcher, default_url_fetcher
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 from src.request_diagnostics_v1 import diagnostic_clock, diagnostic_phase, diagnostic_since
@@ -3132,7 +3133,7 @@ class OperationsConsole:
         assessment: dict[str, Any] | None = None,
         evidence_not_applicable: bool = False,
     ) -> list[dict[str, Any]]:
-        with self._atomic_snapshot_mutation(snapshot_id):
+        with review_mutation.atomic_snapshot_mutation(self, snapshot_id):
             reviewer = self._require_role(actor_id, "reviewer")
             if _is_forbidden_identity(reviewer["username"]) or _is_forbidden_identity(reviewer["display_name"]):
                 raise ConsoleError("forbidden_reviewer_identity")
@@ -3871,7 +3872,7 @@ class OperationsConsole:
         audit evidence in the same store transaction.
         """
 
-        with self._atomic_snapshot_mutation(snapshot_id):
+        with review_mutation.atomic_snapshot_mutation(self, snapshot_id):
             (reviewer, envelope, objects, revision, target, review_path, source_fragments, policy, bindings,
              approvers) = self._second_review_scope(actor_id, snapshot_id, object_id, expected_revision,
                                                     interaction_evidence)
@@ -3986,7 +3987,7 @@ class OperationsConsole:
         """
         if not isinstance(comment, str) or not comment.strip():
             raise ConsoleError("review_comment_required")
-        with self._atomic_snapshot_mutation(snapshot_id):
+        with review_mutation.atomic_snapshot_mutation(self, snapshot_id):
             (reviewer, envelope, objects, revision, target, review_path, source_fragments, policy, bindings,
              approvers) = self._second_review_scope(actor_id, snapshot_id, object_id, expected_revision,
                                                     interaction_evidence)

@@ -522,10 +522,10 @@ vormings- en command/publicatie-inspecties hebben de grenzen hieronder getoetst.
 | Gewone/tweede review | `src/review/review_closure_v1.py:57`; `src/review/review_command_v1.py:103` | Gerichte command; bronvoorbereiding vóór lock, actuele actor/source/precondition/dependencies bij commit |
 | Delta/historycommit | `src/workflows/workflow_document_concurrency_v1.py:183` | apply_review_changes bewaakt exacte histories, appendvolgorde, revisionchain en canonieke immutability |
 | Broncontext/reset en groep | `src/review/source_context_commands_v1.py:270,432,469` | _source_batch en _confirm_source_context hebben eigen idempotentie, autorisatie-, document- en sourceregels |
-| Correctie/batch/koppen | `src/review/review_closure_v1.py:70`; `src/review/closed_review_loop_v1.py:71`; `src/operations_console_v1.py:3044`; `src/workflows/workflow_review_cutover_v1.py:363` | Niet alle commands gaan via de gewone reviewwrapper |
+| Correctie/batch/koppen | `src/review/review_closure_v1.py:66`; `src/review/closed_review_loop_v1.py:89`; `src/review/heading_batch_v1.py:27`; `src/workflows/review_mutation_v1.py:15` | Niet alle commands gaan via de gewone reviewwrapper |
 | Structured repair | `src/review/deterministic_review_repair_v1.py:720,777` | Prepare buiten lock; preflight/source/revision opnieuw binnen beschermde mutatie |
 | Participation/configuratie/boomcommands | `src/review/review_participation_v1.py:18,40`; `src/review/review_configuration_v1.py`; `src/review/decision_review_commands_v1.py:16,33` | Bestaande afzonderlijke owners; geen nieuwe generieke policywriter |
-| Shared command en compatibiliteit | `src/workflows/workflow_review_cutover_v1.py:198,377` | StoreCommand, scoped review, headingbatch en raw-transactionbranches onderscheiden |
+| Shared command en compatibiliteit | `src/workflows/workflow_review_cutover_v1.py:202`; `src/workflows/review_mutation_v1.py:18,25,30,38` | StoreCommand, scoped review, headingbatch en raw-transactionbranches onderscheiden |
 | Binding-only wijzigingen | `src/workflows/workflow_review_postgres_v1.py:542,560,638` | Snapshot/delta lockt document zonder bewezen counterbump; globale replace_bindings heeft alleen authorizationlock |
 | Rollen | `src/workflows/workflow_identity_postgres_v1.py:193,307` | update_roles wijzigt account; current=True kan FOR SHARE nemen; geen nieuwe historische approval-revocationregel |
 | Lifecycle/readiness | `src/publication/publication_readiness_v1.py`; `src/operations_console_v1.py:4219,4295` | Bestaande gates/context-suppliedregels; één recoverable-formationoracle |

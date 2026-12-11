@@ -359,45 +359,6 @@ class _PostgresWorkflowReviewMixin:
                 self._refresh_after_rollback(sid, exc)
                 raise
 
-    @contextmanager
-    def _atomic_snapshot_mutation(self, snapshot_id: str) -> Iterator[None]:
-        from src.review.review_command_state_v1 import active_review_command
-        command = active_review_command(self, snapshot_id)
-        if command is not None:
-            with command.savepoint(), (nullcontext() if command.preparing else workflow_transaction(self.workflow_review_store)), buffer_events(self._ledger_path):
-                yield
-            return
-        if getattr(self._objects_tls, "heading_batch_snapshot", None) == snapshot_id:
-            yield
-            return
-        if self._store_command_applies():
-            # #678: own or join the Storeopdracht. Route 1 holds: native rollback
-            # only, never the inherited documents compensation.
-            with self._store_command(snapshot_id):
-                yield
-            return
-        try:
-            # Route 1: take the process-shared store lock and reload directly,
-            # NOOIT via the inherited documents context, whose except branch
-            # compensates with a blind write_bundle and a ledger truncation
-            # (#665 keeps that for non-review paths). The native transaction
-            # is the only rollback; afterwards only PostgreSQL-backed process refresh.
-            with self._store_write_lock():
-                self._reload_store_locked()
-                with workflow_transaction(self.workflow_review_store):
-                    with buffer_events(self._ledger_path):
-                        yield
-        except Exception as exc:
-            if isinstance(exc, ConsoleError) and exc.code == "snapshot_object_write_conflict":
-                with self._store_write_lock():
-                    self.refresh_workflow_documents()
-                    self.refresh_objects_expected_revision(snapshot_id)
-                    self._refresh_review_runtime()
-                    self._bindings_baseline = deepcopy(self._bindings)
-                raise
-            self._refresh_after_rollback(snapshot_id, exc)
-            raise
-
 
 class PostgresReviewWorkflowDurablePublicationConsole(
     _PostgresWorkflowReviewMixin,

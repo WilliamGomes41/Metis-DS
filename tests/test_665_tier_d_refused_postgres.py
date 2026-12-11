@@ -46,6 +46,7 @@ from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.review import heading_batch_v1
 from src.review.proportionate_review_v1 import _batch_type, normal_risk_batch_queue
 from src.workflows import reprocessing_transaction_v1
+from src.workflows import review_mutation_v1 as review_mutation
 from src.workflows import workflow_documents_cutover_v1 as docs_mod
 from src.workflows import workflow_transaction_v1 as tx_mod
 from src.workflows.workflow_document_concurrency_v1 import PostgresConcurrentWorkflowDocumentStore
@@ -222,11 +223,9 @@ def test_t3_adhoc_documents_mixin_without_review_refuses(workflow_postgres, tmp_
 # ---------------------------------------------------------------- T4 naad C
 
 def _writer_calls(sid, actor_id, envelope, rows):
-    def cm(name):
-        def run(console):
-            with getattr(_PostgresWorkflowDocumentsMixin, name)(console, sid):
-                pass
-        return run
+    def atomic_mutation(console):
+        with review_mutation.atomic_snapshot_mutation(console, sid):
+            pytest.fail("a document store without matching review authority entered the mutation")
 
     def heading_batch(console):
         with heading_batch_v1._document_batch_transaction(console, sid):
@@ -252,7 +251,7 @@ def _writer_calls(sid, actor_id, envelope, rows):
             "_commit_prepared_store", bindings={sid: []}, snapshot_id=sid),
         "_reprocessing_transaction": reprocessing,
         "_heading_batch_mutation": heading_batch,
-        "_atomic_snapshot_mutation": cm("_atomic_snapshot_mutation"),
+        "_atomic_snapshot_mutation": atomic_mutation,
     }
 
 
@@ -318,6 +317,8 @@ def test_t4_every_documents_writer_refuses_without_matching_review_store(
                         spy("heading_batch_workflow_transaction", heading_batch_v1.workflow_transaction))
     monkeypatch.setattr(reprocessing_transaction_v1, "workflow_transaction",
                         spy("reprocessing_workflow_transaction", reprocessing_transaction_v1.workflow_transaction))
+    monkeypatch.setattr(review_mutation, "workflow_transaction",
+                        spy("review_mutation_workflow_transaction", review_mutation.workflow_transaction))
 
     with pytest.raises(BaseException) as info:
         _writer_calls(sid, rid, envelope, rows)[writer](console)
@@ -326,19 +327,18 @@ def test_t4_every_documents_writer_refuses_without_matching_review_store(
     assert _document_state(workflow_postgres, sid) == before
 
 
-def test_t4_documents_atomic_context_refuses_even_in_review_console(workflow_postgres, tmp_path, monkeypatch):
-    """I7 enforced: the inherited documents context is never a working rollback path."""
+def test_t4_atomic_context_refuses_documents_only_console_with_valid_review_store(workflow_postgres, tmp_path):
     console = _review_tier(tmp_path, workflow_postgres)
     sid, _rid, _queue = _ingest(console)
-    writes: list[str] = []
-    original = console.workflow_document_store.write_bundle
-    monkeypatch.setattr(console.workflow_document_store, "write_bundle",
-                        lambda *a, **k: writes.append("write_bundle") or original(*a, **k))
-    with pytest.raises(BaseException) as info:
-        with _PostgresWorkflowDocumentsMixin._atomic_snapshot_mutation(console, sid):
-            pass
-    assert writes == []
+    console.__class__ = type("SwappedDocumentsConsole", (_PostgresWorkflowDocumentsMixin, OperationsConsole), {})
+    assert _review_store_matches(console)
+    before = _document_state(workflow_postgres, sid)
+
+    with pytest.raises(RuntimeError) as info:
+        with review_mutation.atomic_snapshot_mutation(console, sid):
+            pytest.fail("a document-only console entered the mutation")
     _assert_refused(info.value)
+    assert _document_state(workflow_postgres, sid) == before
 
 
 def test_t4_documents_mixin_has_no_suppressed_workflow_write():
@@ -412,8 +412,7 @@ def test_t4b_all_review_classes_construct_with_zero_seam_c_refusals(
         monkeypatch.setattr(_PostgresWorkflowDocumentsMixin, "_require_review_store_configured", spy_helper)
     else:
         for name in ("_save_objects", "_delete_unpublished_snapshot_authority", "_delete_unpublished_snapshot_locked",
-                     "_save_envelopes", "_apply_release_state", "_commit_prepared_store",
-                     "_atomic_snapshot_mutation"):
+                     "_save_envelopes", "_apply_release_state", "_commit_prepared_store"):
             original = getattr(_PostgresWorkflowDocumentsMixin, name)
 
             def wrapped(self, *args, _original=original, _name=name, **kwargs):

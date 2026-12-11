@@ -13,6 +13,7 @@ from collections import Counter
 from copy import deepcopy
 import time
 import pytest
+from src.workflows import review_mutation_v1 as review_mutation
 from tests.test_d5_4_review_interaction_evidence import _system
 from tests.test_insight_v1 import _login
 
@@ -236,7 +237,7 @@ def test_command_inside_a_reader_loads_current_state_and_restores_read_snapshot(
         changed = second.workflow_document_store.get_envelope(sid)
         changed['title'] = 'Fresh command inputs'
         second.workflow_document_store.write_bundle(envelope=changed)
-        with console._atomic_snapshot_mutation(sid):
+        with review_mutation.atomic_snapshot_mutation(console, sid):
             assert console._document_reads() is None
             assert console._envelope(sid)['title'] == 'Fresh command inputs'
         assert console._envelope(sid) == first

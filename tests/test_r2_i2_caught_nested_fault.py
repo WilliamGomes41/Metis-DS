@@ -6,6 +6,7 @@ import threading
 import pytest
 
 from src.workflows import workflow_review_cutover_v1 as rc
+from src.workflows import review_mutation_v1 as review_mutation
 from tests.complete_workflow_support import complete_postgres as workflow_postgres  # noqa: F401
 from tests.test_r2_rollback_remirror_postgres import (
     _setup, _approve, _state, _ledger_state_bytes, _console, _inject_fault,
@@ -33,9 +34,9 @@ def test_adv_i2_caught_nested_fault_leaves_no_orphan_event(workflow_postgres, tm
     console, rid, sid, (obj_a, _b) = _setup(tmp_path, workflow_postgres)
     ev0 = console.workflow_review_store.read_events()
     b0 = console.workflow_review_store.read_bindings()
-    with console._atomic_snapshot_mutation(sid):
+    with review_mutation.atomic_snapshot_mutation(console, sid):
         try:
-            with console._atomic_snapshot_mutation(sid):
+            with review_mutation.atomic_snapshot_mutation(console, sid):
                 _approve(console, rid, sid, obj_a)
                 raise RuntimeError("lex_caught_inner")
         except RuntimeError:

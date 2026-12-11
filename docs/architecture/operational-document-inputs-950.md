@@ -57,6 +57,9 @@ flowchart TD
     CMD -->|review met voorbereide invoer en bronselectiecorrectie| PREP[Voorbereiden zonder schrijflock]
     PREP --> GUARD[Actuele rechten, bron en revisie controleren onder opslaglock]
     GUARD --> COMMIT[Correctie, bindings, feiten en audit in één workflowtransactie]
+    STEPS --> MUTATION[Expliciete transactiegrens voor Review-mutaties]
+    MUTATION -->|Voorbereid of genest| SAVEPOINT[Savepoint bij de bestaande eigenaar]
+    MUTATION -->|Zelfstandige mutatie| STORECOMMAND
     CMD --> ROW
     CMD --> INPUTS
     R -->|Correctie| CORR[Wijzigbare werkversie en brongebonden correctie]
@@ -101,6 +104,12 @@ Een correctie controleert de wijzigbaarheid van de werkversie en de
 bronbinding van de invoer voordat zij de bestaande revisieoperatie aanroept.
 Bronaanvulling controleert binnen haar transactie de verwachte revisie en de
 letterlijke aansluiting op de bron. Zij gebruikt daarna hetzelfde correctiepad.
+
+Review-mutaties gebruiken een expliciete transactiegrens. Een actieve
+Review-opdracht gebruikt haar bestaande savepoint en auditbuffer. Een
+zelfstandige mutatie gebruikt de StoreCommand en een koppenbatch gebruikt
+haar eigen transactie. Na rollback van een bestaande PostgreSQL-transactie
+wordt alleen de afgeleide state uit de database ververst.
 
 Bij vorming blijven afgeronde taken afzonderlijk opgeslagen. De uiteindelijke
 activatie groepeert alleen aangrenzende nieuwe objectrijen. Per SQL-statement

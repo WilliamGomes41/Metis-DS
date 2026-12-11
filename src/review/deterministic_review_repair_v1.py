@@ -19,6 +19,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import RedirectResponse
 
 from src.review.closed_review_loop_v1 import ClosedLoopReviewConsole
+from src.workflows import review_mutation_v1 as review_mutation
 from src.review.knowledge_object_state_v1 import FINAL_VALIDATION_STATUSES
 from src.integrity_kernel import schema_errors, stable_hash, stamp_canonical_hashes
 from src.review.review_command_state_v1 import review_bindings_view
@@ -129,7 +130,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
     def accept_source_continuation(self, **kwargs: Any) -> dict[str, Any]:
         snapshot_id = str(kwargs.get("snapshot_id") or "")
         expected_revision = str(kwargs.get("expected_revision") or "")
-        with self._atomic_snapshot_mutation(snapshot_id):
+        with review_mutation.atomic_snapshot_mutation(self, snapshot_id):
             if expected_revision and self.objects_revision(snapshot_id) != expected_revision:
                 raise ConsoleError(
                     SNAPSHOT_OBJECT_WRITE_CONFLICT,
@@ -735,7 +736,11 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
             )
 
         from src.review.ko_transitions_v1 import validated_repair
-        with self._reprocessing_transaction(snapshot_id), self._atomic_snapshot_mutation(snapshot_id), validated_repair(submission):
+        with (
+            self._reprocessing_transaction(snapshot_id),
+            review_mutation.atomic_snapshot_mutation(self, snapshot_id),
+            validated_repair(submission),
+        ):
             self._preflight_structured_repair(submission)
             if repair_kind in {REPAIR_SOURCE_UNITS, REPAIR_MERGE_OBJECTS}:
                 self._assert_source_work_unchanged(
