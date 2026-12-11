@@ -20,6 +20,7 @@ from fastapi import FastAPI, HTTPException, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 import src.console_presentation_v1 as console_ui
+from src.review.review_passage_read_v1 import read_pending_review_ids
 from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.review.reviewer_identity_v1 import is_forbidden_reviewer
 from src.console_presentation_v1 import COOKIE, requested_review_task, _esc, _nav, _page, _review_is_final
@@ -234,11 +235,10 @@ def review_work_item(
     open_headings = [row for row in headings if not _review_is_final(row)]
     heading_pending = len(open_headings)
 
-    pending_object_ids = inputs.pending_object_ids if inputs is not None else frozenset()
-    if inputs is None:
-        reader = getattr(getattr(console, 'workflow_document_store', None), 'pending_annotation_review_objects', None)
-        if reader is not None:
-            pending_object_ids = reader([snapshot_id])[snapshot_id]
+    pending_object_ids = (
+        inputs.pending_object_ids if inputs is not None
+        else read_pending_review_ids(console, snapshot_id)
+    )
     reviewable = [obj for obj in objects if obj['object_id'] not in pending_object_ids]
     duties, duty_counts, route_counts = review_work_projection(
         reviewable, review_path=review_path, reviewer_id=account_id,

@@ -917,3 +917,65 @@ def test_review_hides_only_object_waiting_for_rebuild(production_app, production
     fresh = client.get('/review', params=old_url).text
     assert f'data-reviewed-version="{successor["object_version"]}"' in fresh
     assert 'data-can-approve="true"' in fresh
+
+
+def test_pending_status_required_for_board_and_index(production_console, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from src.operations_console_app import _render_review_room
+    from src.review.review_workboard_v1 import review_work_item, ReviewWorkInputs
+    from src.review.review_passage_read_v1 import read_review_document
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    console, actor, sid, original = saved_source(
+        production_console, tmp_path, review_option='uploader_sole', context_function='supported_by')
+    execute_build(console, actor, sid)
+    account = dict(account_id=actor, username='builder', roles=['reviewer'])
+    envelope = console._envelope(sid)
+    marker = f'data-passage-id="{candidate(console, sid)["object_id"]}"'
+
+    def board(reader, inputs=None):
+        return review_work_item(reader, account=account, envelope=envelope, inputs=inputs)
+
+    def index(reader, inputs=None):
+        return _render_review_room(reader, account, sid, task='inventory', read_inputs=inputs)
+
+    assert marker in index(console)
+    assert board(console)['actionable_review_duties'] == 1
+    request = correction_request(console, sid, original)
+    next(r for r in request['selection']['ranges'] if r['role'] == 'evidence')['evidence_function'] = 'explains'
+    annotation.save(console, actor_id=actor, **request)
+    assert marker not in index(console)
+    assert board(console)['actionable_review_duties'] == 0
+
+    # Isolate the pending read. Other operations stay bound to the real console.
+    class Reader:
+        def __getattr__(self, name):
+            if name == 'workflow_document_store':
+                raise AttributeError(name)
+            return getattr(console, name)
+
+    def unavailable(ids):
+        raise WorkflowDocumentStoreError('workflow_pending_annotation_review_read_failed')
+
+    reader = Reader()
+    for route in (board, index):
+        with pytest.raises(ConsoleError, match='workflow_document_unavailable'):
+            route(reader)
+    for store, cause in (
+        (object(), AttributeError),
+        (SimpleNamespace(pending_annotation_review_objects=unavailable), WorkflowDocumentStoreError),
+        (SimpleNamespace(pending_annotation_review_objects=lambda ids: {}), KeyError),
+    ):
+        reader.workflow_document_store = store
+        for route in (board, index):
+            with pytest.raises(ConsoleError, match='workflow_document_unavailable') as failure:
+                route(reader)
+            assert isinstance(failure.value.__cause__, cause)
+
+    document = read_review_document(console, account, sid)
+    inputs = ReviewWorkInputs(document.objects, document.bindings, console.document_lifecycle_status(sid),
+                              False, sources=document.fragments, pending_object_ids=document.pending_object_ids)
+    monkeypatch.setattr(console.workflow_document_store, 'pending_annotation_review_objects',
+                        lambda ids: pytest.fail('prepared input must not re-read pending annotations'))
+    assert marker not in index(console, document)
+    assert board(console, inputs)['actionable_review_duties'] == 0

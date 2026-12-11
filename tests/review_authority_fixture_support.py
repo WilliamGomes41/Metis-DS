@@ -59,3 +59,8 @@ def approved_bindings(objects, reviewer="reviewer-1"):
             reviewer=reviewer, reviewer_id=reviewer, decision="approve")
             for o in objects if o.get("governance", {}).get("validation_status") == "approved"
             and o.get("confirmed_object_type") not in {"heading", "document"}]
+
+
+class NoPendingAnnotations:
+    def pending_annotation_review_objects(self, snapshot_ids):
+        return {sid: set() for sid in snapshot_ids}

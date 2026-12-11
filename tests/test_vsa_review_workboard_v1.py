@@ -37,6 +37,8 @@ pytestmark = [
 
 class _QueueConsole(ProportionateReviewConsole):
     def __init__(self, objects: list[dict[str, Any]], status: str = "in_review") -> None:
+        from tests.review_authority_fixture_support import NoPendingAnnotations
+        self.workflow_document_store = NoPendingAnnotations()
         self._test_objects = objects
         self._test_status = status
 

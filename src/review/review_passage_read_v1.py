@@ -67,6 +67,18 @@ class ReviewNavigationInputs:
     pending_object_ids: frozenset[str] = frozenset()
 
 
+def read_pending_review_ids(console, snapshot_id: str) -> frozenset[str]:
+    """Only an explicit empty result means no annotations are pending."""
+    try:
+        reader = console.workflow_document_store.pending_annotation_review_objects
+    except AttributeError as exc:
+        raise ConsoleError('workflow_document_unavailable') from exc
+    try:
+        return frozenset(reader([snapshot_id])[snapshot_id])
+    except (WorkflowDocumentStoreError, KeyError) as exc:
+        raise ConsoleError('workflow_document_unavailable') from exc
+
+
 def read_review_navigation(console, account, snapshot_id):
     """Use the existing verified card owner; qualify with the original rules.
 

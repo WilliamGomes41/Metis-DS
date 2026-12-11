@@ -179,6 +179,8 @@ def test_canonical_registry_is_the_serving_authority() -> None:
 
 class _ClosedQueueConsole(ProportionateReviewConsole):
     def __init__(self, objects: list[dict[str, Any]]) -> None:
+        from tests.review_authority_fixture_support import NoPendingAnnotations
+        self.workflow_document_store = NoPendingAnnotations()
         self._test_objects = objects
 
     def snapshot_objects(self, _snapshot_id: str, *, envelope=None) -> list[dict[str, Any]]:
