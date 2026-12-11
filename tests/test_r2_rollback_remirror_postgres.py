@@ -203,6 +203,93 @@ def test_t4_commit_prepared_store_path_no_workflow_write_after_rollback(workflow
     assert fresh._envelope(sid)["title"] == before_envelope["title"]
 
 
+@pytest.mark.parametrize("with_document", [False, True], ids=["bindings-and-audit", "bundle"])
+def test_direct_document_writer_rolls_back_after_deferred_commit_failure(
+        workflow_postgres, tmp_path, monkeypatch, with_document):
+    from copy import deepcopy
+
+    from psycopg.errors import RaiseException
+
+    from src.review.review_ledger import append_event
+
+    console, rid, sid, (obj, _other) = _setup(tmp_path, workflow_postgres)
+    _approve(console, rid, sid, obj)
+    store = console.workflow_document_store
+    reviews = console.workflow_review_store
+    before = _state(console, sid)
+    before_envelope = store.get_envelope(sid)
+    assert before[0][sid]
+    title = before_envelope["title"]
+    if with_document:
+        title += " (correctie)"
+    envelope = {**deepcopy(before_envelope), "title": title}
+    kwargs = {"envelopes": {sid: envelope}} if with_document else {}
+
+    def record():
+        append_event(
+            console._ledger_path,
+            event_type="document_writer_commit_probe",
+            object_id=obj["object_id"],
+            object_version=obj["object_version"],
+            actor="bert",
+            details={"snapshot_id": sid},
+        )
+
+    write_bundle = store.write_bundle
+    bundle_writes = []
+
+    def observe_bundle(**values):
+        result = write_bundle(**values)
+        bundle_writes.append(values["envelope"]["title"])
+        return result
+
+    writer = console._write_prepared_document_state
+    reached_commit = []
+
+    def observe_writer(**values):
+        writer(**values)
+        assert not reviews.read_bindings([sid]).get(sid)
+        assert store.get_envelope(sid)["title"] == title
+        reached_commit.append(True)
+
+    with store._connect() as con:
+        con.execute("""CREATE FUNCTION workflow.document_writer_commit_failure()
+            RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'document_writer_deferred_commit_failure';
+            END $$""")
+        con.execute("""CREATE CONSTRAINT TRIGGER document_writer_commit_failure
+            AFTER INSERT ON workflow.review_events
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+            WHEN (NEW.event_type = 'document_writer_commit_probe')
+            EXECUTE FUNCTION workflow.document_writer_commit_failure()""")
+    try:
+        monkeypatch.setattr(store, "write_bundle", observe_bundle)
+        monkeypatch.setattr(console, "_write_prepared_document_state", observe_writer)
+        with pytest.raises(RaiseException, match="document_writer_deferred_commit_failure"):
+            console._commit_prepared_store(bindings={sid: []}, ledger_fn=record, snapshot_id=sid, **kwargs)
+        assert reached_commit == [True]
+        assert bundle_writes == ([title] if with_document else [])
+    finally:
+        with store._connect() as con:
+            con.execute("DROP TRIGGER document_writer_commit_failure ON workflow.review_events")
+            con.execute("DROP FUNCTION workflow.document_writer_commit_failure()")
+
+    fresh = _console(tmp_path, workflow_postgres)
+    assert _state(fresh, sid) == before
+    assert fresh.workflow_document_store.get_envelope(sid) == before_envelope
+
+    console._commit_prepared_store(bindings={sid: []}, ledger_fn=record, snapshot_id=sid, **kwargs)
+    assert reached_commit == [True, True]
+    assert bundle_writes == ([title, title] if with_document else [])
+    bindings, events, objects = _state(fresh, sid)
+    assert not bindings.get(sid)
+    assert events[:-1] == before[1]
+    assert events[-1]["event_type"] == "document_writer_commit_probe"
+    assert objects == before[2]
+    assert fresh.workflow_document_store.get_envelope(sid)["title"] == title
+
+
 def _inject_forbidden_remirror_write(monkeypatch, console):
     """Negative control: a workflow.* write from the remirror MOET trip the spy."""
     original = console._refresh_review_runtime
