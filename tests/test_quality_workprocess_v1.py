@@ -263,7 +263,10 @@ def test_unchanged_large_cohort_retains_every_workflow_and_publication_detail(mo
     sids = [r['snapshot_id'] for r in rows]
     published = dict.fromkeys(sids, 'first')
     con = SimpleNamespace(execute=lambda *args: None)
-    store = SimpleNamespace(_connect=lambda: nullcontext(con))
+    def connect():
+        return nullcontext(con)
+
+    store = SimpleNamespace(_connect=connect, open_independent_connection=connect)
     service = model.Workprocess(SimpleNamespace(workflow_document_store=store,canonical_publication_store=store,runtime=tmp_path))
     workflow_reads, publication_reads = [], []
     def facts(_con, ids):

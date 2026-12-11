@@ -80,7 +80,7 @@ class PrivateTestEvidence:
 
 
 def configure(app, state, config, directory, origin='https://testserver', module=None, browser=None):
-    connect = getattr(state.workflow_document_store, '_metis_workflow_original_connect', state.workflow_document_store._connect)
+    connect = state.workflow_document_store.open_independent_connection
     service = ViewChecks(state, ViewCheckStore(connect),
                          ViewCheckConfig(origin, module or str(Path(__file__).resolve().parent), browser or sys.executable),
                          PrivateTestEvidence(directory))

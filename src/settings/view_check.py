@@ -299,7 +299,7 @@ def install(app, state, require, render_page, nav):
             raise ValueError('view_check_postgres_and_private_evidence_required')
         config = ViewCheckConfig(origin, os.environ.get('METIS_PLAYWRIGHT_MODULE', ''),
                                  os.environ.get('METIS_BROWSER_EXECUTABLE', ''))
-        store = ViewCheckStore(getattr(owner, '_metis_workflow_original_connect', owner._connect))
+        store = ViewCheckStore(owner.open_independent_connection)
         store.verify()
         evidence = EvidenceStore(source._service, os.environ.get('METIS_VIEW_CHECK_EVIDENCE_CONTAINER', ''), source.container)
         app.state.view_checks = ViewChecks(state, store, config, evidence)

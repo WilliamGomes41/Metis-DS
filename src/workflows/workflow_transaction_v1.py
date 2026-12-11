@@ -9,14 +9,12 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 
 _ACTIVE_CONNECTION: ContextVar[Any | None] = ContextVar(
     "metis_workflow_transaction_connection", default=None
 )
-_BOUND_MARKER = "_metis_workflow_transaction_bound"
-_ORIGINAL_CONNECT = "_metis_workflow_original_connect"
 _FORBID_IO: ContextVar[bool] = ContextVar('workflow_preparation_forbid_io', default=False)
 
 
@@ -87,39 +85,36 @@ def bind_workflow_stores(*stores: Any) -> None:
     if any(_config_identity(store) != expected for store in participants[1:]):
         raise WorkflowTransactionError("workflow_transaction_database_mismatch")
 
+    if any(not callable(getattr(store, "open_independent_connection", None)) for store in participants):
+        raise WorkflowTransactionError("workflow_transaction_connection_opener_missing")
     for store in participants:
-        if getattr(store, _BOUND_MARKER, False):
-            continue
-        original = store._connect
+        store.workflow_transactions_enabled = True
 
-        def connect(_original: Any = original) -> Any:
-            _require_io()
-            shared = _ACTIVE_CONNECTION.get()
-            if shared is None:
-                return _original()
+
+def workflow_store_connection(
+    open_independent_connection: Callable[[], Any], *, participates: bool,
+) -> Any:
+    """Open a store connection or borrow the current transaction's connection."""
+    if participates:
+        _require_io()
+        shared = _ACTIVE_CONNECTION.get()
+        if shared is not None:
             return _BorrowedConnection(shared)
-
-        setattr(store, _ORIGINAL_CONNECT, original)
-        store._connect = connect
-        setattr(store, _BOUND_MARKER, True)
+    return open_independent_connection()
 
 
 @contextmanager
 def connected_workflow_transaction(owner: Any) -> Iterator[AbstractContextManager[Any]]:
     """Reserve the connection now. Its transaction starts when the caller enters it."""
     _require_io()
-    if not getattr(owner, _BOUND_MARKER, False):
+    if not getattr(owner, "workflow_transactions_enabled", False):
         bind_workflow_stores(owner)
 
     existing = _ACTIVE_CONNECTION.get()
     if existing is not None:
         yield _bound_transaction(existing)
         return
-    original_connect = getattr(owner, _ORIGINAL_CONNECT, None)
-    if original_connect is None:
-        raise WorkflowTransactionError("workflow_transaction_store_not_bound")
-
-    with original_connect() as connection:
+    with owner.open_independent_connection() as connection:
         yield _bound_transaction(connection)
 
 

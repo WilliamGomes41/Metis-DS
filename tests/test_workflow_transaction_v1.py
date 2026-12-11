@@ -24,7 +24,7 @@ from src.workflows.workflow_identity_postgres_v1 import PostgresWorkflowIdentity
 from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from tests.complete_workflow_support import complete_console, complete_postgres
 from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
-from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction
+from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_read_transaction, workflow_transaction
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML_FIXTURE = ROOT / "data/fixtures/source2_html_factory_fixture.html"
@@ -122,6 +122,24 @@ def _stores(config: PostgresCanonicalConfig) -> tuple[PostgresConcurrentWorkflow
     documents.write_bundle(envelope=_envelope("snap-atomic", uploader, reviewer), objects=_objects())
     bind_workflow_stores(documents, reviews)
     return documents, reviews, uploader, reviewer
+
+
+def test_bound_store_opens_shared_and_independent_connections(workflow_postgres):
+    documents, reviews, _, _ = _stores(workflow_postgres)
+
+    # Startup composes the stores without replacing their connection methods.
+    assert "_connect" not in vars(documents)
+    assert "_connect" not in vars(reviews)
+    with workflow_read_transaction(documents) as owner:
+        with reviews._connect() as participant:
+            assert participant is owner
+            assert participant.execute("SHOW transaction_read_only").fetchone()["transaction_read_only"] == "on"
+        with documents.open_independent_connection() as independent:
+            assert independent.info.backend_pid != owner.info.backend_pid
+            assert independent.execute("SHOW transaction_read_only").fetchone()["transaction_read_only"] == "off"
+        assert not owner.closed
+    assert independent.closed
+    assert owner.closed
 
 
 def test_cross_store_failure_rolls_back_document_authorization_and_review_event(

@@ -18,6 +18,7 @@ from src.azure_postgres_credential_v1 import (
 )
 from src.publication.canonical_publication_postgres_v1 import AZURE_POSTGRES_SCOPE, PostgresCanonicalConfig
 from src.documents.topic_identity_v1 import topic_identity
+from src.workflows.workflow_transaction_v1 import workflow_store_connection
 
 REQUIRED_WORKFLOW_DOCUMENT_TABLES = frozenset(
     {"accounts", "topics", "documents", "document_reviewers", "document_objects"}
@@ -101,8 +102,15 @@ class PostgresWorkflowDocumentStore:
         self.config = config or PostgresCanonicalConfig.from_environ()
         self.config.validate()
         self._credential = credential
+        self.workflow_transactions_enabled = False
 
     def _connect(self) -> Any:
+        return workflow_store_connection(
+            self.open_independent_connection, participates=self.workflow_transactions_enabled,
+        )
+
+    def open_independent_connection(self) -> Any:
+        """Open a PostgreSQL session owned by the caller."""
         try:
             import psycopg
             from psycopg.rows import dict_row

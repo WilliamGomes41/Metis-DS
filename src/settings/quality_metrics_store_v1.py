@@ -242,5 +242,4 @@ class QualityReportStore:
 
 def quality_store(state):
     owner = state.workflow_document_store
-    connect = getattr(owner, "_metis_workflow_original_connect", None) or owner._connect
-    return QualityReportStore(state.runtime / "quality_reports", connect=connect)
+    return QualityReportStore(state.runtime / "quality_reports", connect=owner.open_independent_connection)
