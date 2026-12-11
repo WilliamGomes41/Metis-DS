@@ -33,10 +33,10 @@ from src.review.review_workboard_v1 import review_work_item
 
 class _QueueConsole(ProportionateReviewConsole):
     def __init__(self, objects: list[dict[str, Any]], status: str = "in_review") -> None:
+        from tests.review_authority_fixture_support import NoPendingAnnotations
+        self.workflow_document_store = NoPendingAnnotations()
         self._test_objects = objects
         self._test_status = status
-        # The document store is mandatory; these fixtures never read a prepared source.
-        self.workflow_document_store = object()
 
     def snapshot_objects(self, _snapshot_id: str, *, envelope=None) -> list[dict[str, Any]]:
         return deepcopy(self._test_objects)

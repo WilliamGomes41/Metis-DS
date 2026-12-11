@@ -24,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
+from src.review.review_passage_read_v1 import read_pending_review_ids
 from src.review.heading_batch_v1 import confirm_heading_batch
 from src.review.four_eyes_v1 import requires_four_eyes, content_requires_four_eyes
 from src.settings.api_access_v1 import ApiAccessConflict, ApiAccessError, ApiAccessStoreError, PostgresApiAccessStore, DEFAULT_SCOPES, VALID_SCOPES
@@ -1778,12 +1779,10 @@ def _render_review_room(
         if not formation_notice or review_path == "boom":
             evidence_link = _document_evidence_link(account, chosen_row)
         if not chosen_object_id:
-            if read_inputs is not None:
-                pending_object_ids = read_inputs.pending_object_ids
-            else:
-                pending_reader = getattr(getattr(console, 'workflow_document_store', None),
-                                         'pending_annotation_review_objects', None)
-                pending_object_ids = pending_reader([chosen])[chosen] if pending_reader else frozenset()
+            pending_object_ids = (
+                read_inputs.pending_object_ids if read_inputs is not None
+                else read_pending_review_ids(console, chosen)
+            )
             objects_html += _render_review_index(
                 chosen,
                 snapshot_objects,
