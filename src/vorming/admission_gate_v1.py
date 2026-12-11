@@ -109,30 +109,6 @@ _PREVALENCE_RE = re.compile(
     r"\bvaak voor\b",
     re.I,
 )
-_COMPARISON_RE = re.compile(
-    r"\b(?:vaker|minder vaak|meer dan|vergeleken|ten opzichte|versus|t\.o\.v\.)\b",
-    re.I,
-)
-_COMPARISON_TARGET_RE = re.compile(
-    r"\b(?:dan|vergeleken met|ten opzichte van)\s+\S+",
-    re.I,
-)
-_ABBREV_RE = re.compile(r"\b[A-Za-z]{0,3}[A-Z][A-Za-z&]{1,10}\b")
-_KNOWN_ABBREVS = {
-    "V&VN": "Verpleegkundigen & Verzorgenden Nederland",
-}
-_REF_RE = re.compile(
-    r"\bzie\s+(?:tabel|hoofdstuk|paragraaf|figuur|§)\s*\d*",
-    re.I,
-)
-_EXCEPTION_RE = re.compile(
-    r"\b(?:tenzij|behalve|uitgezonderd|uitzondering)\b",
-    re.I,
-)
-_CONDITION_RE = re.compile(
-    r"\b(?:wanneer|indien|mits|bij een|voorwaarde)\b",
-    re.I,
-)
 _ACTOR_RE = re.compile(
     r"\b(?:de\s+|het\s+)?(?:werkgroep|richtlijn|verpleegkundige[n]?|"
     r"zorgverlener|zorgvrager|cli[eë]nt|arts|huisarts)\b",
@@ -226,13 +202,6 @@ def is_admission_blocked(obj: dict[str, Any], review_path: str | None = None) ->
     return admission_of(obj).get("gate_result") == GATE_BLOCKED
 
 
-def is_boom_object(obj: dict[str, Any]) -> bool:
-    for key in ("confirmed_object_type", "object_type", "proposed_object_type"):
-        if obj.get(key) in CLOSED_BOOM_TYPES:
-            return True
-    return False
-
-
 def is_inhoudelijk_candidate(obj: dict[str, Any]) -> bool:
     """True only for a materialised semantic selection with exact source spans.
 
@@ -258,7 +227,7 @@ def is_inhoudelijk_candidate(obj: dict[str, Any]) -> bool:
     from src.vorming.semantic_passage_v1 import CANDIDATE_SELECTION_ORIGINS
     if str(semantic.get("selection_origin") or "") not in CANDIDATE_SELECTION_ORIGINS:
         return False
-    from src.review.knowledge_path_v1 import spans_are_exact
+    from src.vorming.source_reference_primitives_v1 import spans_are_exact
     return spans_are_exact(semantic.get("spans"))
 
 
@@ -325,51 +294,6 @@ def _present(value: Any) -> bool:
 def _word_count(text: str) -> int:
     blob = re.sub(r"[.!?]+$", "", re.sub(r"\s+", " ", text or "")).strip()
     return len(blob.split()) if blob else 0
-
-
-def _scan_comparisons(text: str) -> tuple[list[str], list[str]]:
-    markers = [m.group(0) for m in _COMPARISON_RE.finditer(text or "")]
-    targets = [m.group(0) for m in _COMPARISON_TARGET_RE.finditer(text or "")]
-    return markers, targets
-
-
-def _scan_abbreviations(text: str) -> tuple[list[str], list[str]]:
-    detected: list[str] = []
-    resolved: list[str] = []
-    for match in _ABBREV_RE.finditer(text or ""):
-        token = match.group(0)
-        caps = sum(1 for char in token if char.isupper())
-        if caps < 2 or len(token) > 8:
-            continue
-        if token not in detected:
-            detected.append(token)
-        if token in _KNOWN_ABBREVS and token not in resolved:
-            resolved.append(token)
-    return detected, resolved
-
-
-def _scan_references(text: str) -> list[str]:
-    return [m.group(0) for m in _REF_RE.finditer(text or "")]
-
-
-def _scan_exceptions(text: str) -> list[str]:
-    found: list[str] = []
-    for match in _EXCEPTION_RE.finditer(text or ""):
-        start = match.start()
-        snippet = re.sub(r"\s+", " ", (text or "")[start:]).strip().rstrip(".")
-        if snippet and snippet not in found:
-            found.append(snippet)
-    return found
-
-
-def _scan_conditions(text: str) -> list[str]:
-    found: list[str] = []
-    for match in _CONDITION_RE.finditer(text or ""):
-        start = match.start()
-        snippet = re.sub(r"\s+", " ", (text or "")[start:]).strip().rstrip(".")
-        if snippet and snippet not in found:
-            found.append(snippet)
-    return found
 
 
 def _has_recommendation_evidence(text: str) -> bool:
@@ -990,6 +914,14 @@ def candidate_from_object(
 
 
 from src.vorming.source_reconstruction_v1 import with_reconstruction_cache
+from src.vorming.literal_context_signals_v1 import (
+    _ABBREV_RE, _COMPARISON_RE, _COMPARISON_TARGET_RE, _CONDITION_RE,
+    _EXCEPTION_RE, _KNOWN_ABBREVS, _REF_RE, _scan_abbreviations,
+    _scan_comparisons, _scan_conditions, _scan_exceptions, _scan_references,
+)
+from src.review.beslisboom_path_v1 import (
+    is_boom_object,
+)
 
 
 @with_reconstruction_cache

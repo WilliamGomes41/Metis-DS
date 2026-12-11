@@ -450,3 +450,10 @@ def stamp_boom_flags(objects: list[dict[str, Any]], fragments: list[dict[str, An
                 obj["no_action"] = True
                 obj.setdefault("metadata", {})["no_action"] = True
     return objects
+
+
+def is_boom_object(obj: dict[str, Any]) -> bool:
+    for key in ("confirmed_object_type", "object_type", "proposed_object_type"):
+        if obj.get(key) in CLOSED_BOOM_TYPES:
+            return True
+    return False

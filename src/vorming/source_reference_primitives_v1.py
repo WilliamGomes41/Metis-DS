@@ -61,3 +61,6 @@ def spans_are_exact(spans: Any) -> bool:
         if "source_span_id" in span and str(span.get("source_span_id") or "").strip() in _UNKNOWN_SPAN:
             return False
     return True
+
+
+CONTRACT = "source-context-review-v1"

@@ -16,7 +16,7 @@ class PublicationObservation:
 
 
 def observe(store, selectors: list[tuple[str, str, str, str]]) -> PublicationObservation:
-    from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError
+    from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
 
     with store._connect() as con:
         con.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")

@@ -23,7 +23,7 @@ from src.review.knowledge_object_state_v1 import is_definitively_approved
 from src.documents.document_status_v1 import derive_lifecycle_status
 from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error
 
-from src.operations_console_app import (
+from src.console_presentation_v1 import (
     BLOCKER_LABELS,
     COOKIE,
     ERROR_COPY,

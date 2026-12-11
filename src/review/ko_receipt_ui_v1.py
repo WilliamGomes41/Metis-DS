@@ -1,7 +1,7 @@
 """Read-only receipt of an existing durable review interaction."""
 from dataclasses import dataclass, replace
 from html import escape
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from src.integrity_kernel import canonical_object_payload, compute_canonical_object_hash, stable_hash
 from src.knowledge_relations_v1 import confirmed_knowledge_relations_of, proposed_knowledge_relations_of
@@ -24,12 +24,12 @@ class SavedReviewReceipt:
 
 def receipt_location(location, interaction_id, object_id):
     """Carry an existing evidence reference, never submitted success values."""
-    if not interaction_id:
-        return location
-    parsed = urlsplit(location)
-    params = dict(parse_qsl(parsed.query))
-    params.update(receipt_interaction=interaction_id, receipt_object=object_id)
-    return urlunsplit(parsed._replace(query=urlencode(params)))
+    query = urlsplit(location).query
+    if interaction_id:
+        params = dict(parse_qsl(query))
+        params.update(receipt_interaction=interaction_id, receipt_object=object_id)
+        query = urlencode(params)
+    return "/review?" + query if query else "/review"
 
 
 def read_saved_review(console, account, snapshot_id, object_id, interaction_id):
@@ -318,7 +318,7 @@ def render_ko_receipt(receipt):
         return ('<aside class="banner warn" data-review-outcome-unconfirmed role="status">'
                 'Het opgeslagen resultaat van deze handeling kon niet exact worden bevestigd. '
                 'Controleer de actuele passage voordat je opnieuw een besluit neemt.</aside>')
-    from src.operations_console_app import _object_type_label
+    from src.console_presentation_v1 import _object_type_label
     obj, event = receipt.object, receipt.event
     kind = str(event['event_type'])
     if kind == 'second_review_approve':
@@ -355,10 +355,10 @@ def render_ko_receipt(receipt):
 
 
 def render_receipt_page(account, receipt, snapshot_id, continuation):
-    from src.review.ko_review_page_v1 import review_page_shell, source_breadcrumb
+    from src.review.ko_page_shell_v1 import review_page_shell, source_breadcrumb
     from src.review.review_assessment_v1 import ReviewAssessment
     from src.review.knowledge_object_state_v1 import GOEDGEKEURD
-    from src.operations_console_app import _object_type_label
+    from src.console_presentation_v1 import _object_type_label
     overview = '/review?' + urlencode({'document': snapshot_id})
     if receipt is None:
         return review_page_shell(account, '<h1>Opslag niet bevestigd</h1>'

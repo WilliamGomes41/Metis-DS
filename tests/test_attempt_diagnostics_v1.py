@@ -116,13 +116,17 @@ def test_replay_accepts_exact_diagnostic_from_before_card_source_split(monkeypat
     assert replay_diagnostic(attempt)["reason_code"] == "diagnostic_validator_version_unavailable"
 
 
-def test_formation_source_moves_preserve_exact_replay_and_refuse_changed_sources(monkeypatch):
+@pytest.mark.parametrize(("prior_set", "current_set"), [
+    ("CARD_SOURCE_RULES", "FORMATION_SOURCE_RULES"),
+    ("FORMATION_SOURCE_RULES", "ACYCLIC_SOURCE_RULES"),
+])
+def test_source_moves_preserve_exact_replay_and_refuse_changed_sources(monkeypatch, prior_set, current_set):
     from src.integrity_kernel import stable_hash
     from src.vorming import attempt_diagnostics_v1 as diagnostics, diagnostic_hash_transition_v1 as transition
 
     current = diagnostics.validator_identity()
     current_sources = {key: value for key, value in current.items() if key != "python_version"}
-    monkeypatch.setattr(transition, "FORMATION_SOURCE_RULES", stable_hash(current_sources))
+    monkeypatch.setattr(transition, current_set, stable_hash(current_sources))
 
     archive = Path(__file__).parent / "fixtures" / "diagnostic_before_hash_centralization.json"
     attempt = json.loads(archive.read_text(encoding="utf-8"))
@@ -131,9 +135,9 @@ def test_formation_source_moves_preserve_exact_replay_and_refuse_changed_sources
     assert replay_diagnostic(attempt)["reason_code"] == "recommendation_strength_literal_mismatch"
 
     # Exercise the immediately preceding identity through the same replay gate.
-    card_sources = {**current_sources, "source_containers_v1.py": "1" * 64}
-    monkeypatch.setattr(transition, "CARD_SOURCE_RULES", stable_hash(card_sources))
-    attempt["diagnostic"]["validator_identity"] = {**card_sources, "python_version": current["python_version"]}
+    prior_sources = {**current_sources, "source_containers_v1.py": "1" * 64}
+    monkeypatch.setattr(transition, prior_set, stable_hash(prior_sources))
+    attempt["diagnostic"]["validator_identity"] = {**prior_sources, "python_version": current["python_version"]}
     assert replay_diagnostic(attempt)["reason_code"] == "recommendation_strength_literal_mismatch"
     attempt["diagnostic"]["validator_identity"]["source_containers_v1.py"] = "0" * 64
     assert replay_diagnostic(attempt)["reason_code"] == "diagnostic_validator_version_unavailable"

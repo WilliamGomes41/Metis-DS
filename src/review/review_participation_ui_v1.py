@@ -25,7 +25,7 @@ DECISION_LABELS = {
 
 
 def navigation(actor, document=None):
-    from src.operations_console_app import _nav
+    from src.console_presentation_v1 import _nav
     links = '<a href="/review?work=all">Terug naar reviewoverzicht</a>'
     if document:
         links += f' · <a href="/review/trajectory?{esc(urlencode({"document": document}))}">Terug naar traject</a>'
@@ -119,8 +119,8 @@ def filters(console, *, work, theme, q='', rows=None, form_id=''):
 
 def overview(console, account, *, theme='', q='', page=1):
     require_overview(account)
-    from src import operations_console_app as ui
-    from src.review.review_workboard_v1 import _lifecycle_for_work_item
+    from src import console_presentation_v1 as ui
+    from src.review.review_work_item_lifecycle_v1 import _lifecycle_for_work_item
     rows = []
     for env in console.list_document_cards():
         if theme and env.get('family') != theme:
@@ -152,7 +152,7 @@ def install_routes(app, console, require, page):
 
     @app.get('/review/trajectory', response_class=HTMLResponse)
     def trajectory(request: Request, document: str):
-        from src.operations_console_app import STATUS_LABELS
+        from src.console_presentation_v1 import STATUS_LABELS
         actor, env = read(request, document)
         rows = console.snapshot_objects(document)
         counts = Counter(o.get('governance',{}).get('validation_status','onbekend') for o in rows if o['object_type'] != 'document')
@@ -223,7 +223,7 @@ def install_routes(app, console, require, page):
         if publisher:
             for target, available in choices['replace']:
                 forms.append(form('replace', 'Reviewer vervangen: '+names.get(target,'Voormalige reviewer'), available, target))
-        from src.operations_console_app import _task_links
+        from src.console_presentation_v1 import _task_links
         from src.review.four_eyes_v1 import advice_applies
         note = _task_links('review')
         if any(advice_applies(obj) for obj in console.snapshot_objects(document)):

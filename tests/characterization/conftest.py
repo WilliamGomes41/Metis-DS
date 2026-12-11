@@ -34,7 +34,7 @@ def offline_clock(monkeypatch):
             monkeypatch.delenv(key, raising=False)
     import src.operations_console_v1 as op
     import src.utc_clock as utc_clock
-    import src.operations_console_app as ui
+    from src.review import review_interaction_v1
     import src.settings.quality_evidence_v1 as quality
     import src.vorming.processing_retry_v1 as retry
     import src.vorming.source_processing_dispatch_v1 as dispatch
@@ -62,7 +62,7 @@ def offline_clock(monkeypatch):
     monkeypatch.setattr(dispatch, "now", retry.now)
     monkeypatch.setattr(selection, "now", retry.now)
     monkeypatch.setattr(annotation_source, "now", retry.now)
-    monkeypatch.setattr(ui, "new_review_interaction_id", lambda: "characterization-interaction")
+    monkeypatch.setattr(review_interaction_v1, "new_review_interaction_id", lambda: "characterization-interaction")
     monkeypatch.setattr(trace, "runtime_identity", lambda: {"version": "a" * 40, "instance": "local",
                                                           "pid": 1, "runtime_id": "b" * 32})
     monkeypatch.setattr(diagnostics, "deployment_identity", lambda: "characterization-main")

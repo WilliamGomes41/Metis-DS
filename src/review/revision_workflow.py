@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Any
 from src.integrity_kernel import stable_hash, stamp_canonical_hashes, schema_errors
 from src.review.review_ledger import append_event
+from src.review.revision_lineage_v1 import (
+    LINEAGE_KEY, knowledge_revision, lineage_evidence,
+)
 
 ALLOWED_ROOTS={'content','logic','relations','risk','uncertainty','structure','decision_graph'}
 
@@ -56,28 +59,7 @@ def main()->int:
     a.out.parent.mkdir(parents=True,exist_ok=True); a.out.write_text(json.dumps(x,ensure_ascii=False,indent=2)+'\n'); print(json.dumps({'status':'PASS','object_id':x['object_id'],'object_version':x['object_version']},indent=2)); return 0
 
 # The cutover is an object-level durable contract, never a deployment timestamp.
-LINEAGE_KEY = "revision_lineage"
 LINEAGE_CONTRACT = "knowledge-revision-lineage-v1"
-
-
-def lineage_evidence(obj):
-    return (obj.get("metadata") or {}).get(LINEAGE_KEY)
-
-
-def knowledge_revision(obj):
-    """Scope includes blocked selected candidates; excludes source/structure/boom."""
-    if ((obj.get("metadata") or {}).get("semantic_passage") or {}).get("formation_mode") == "decision-tree-annotation-v1":
-        return True
-    if lineage_evidence(obj) is not None:
-        return True
-    from src.vorming.admission_gate_v1 import is_boom_object
-    from src.review.knowledge_path_v1 import is_structural_projection
-    from src.vorming.source_accountability_v1 import is_source_record
-    if (obj.get("object_type") == "document" or is_boom_object(obj)
-            or is_structural_projection(obj) or is_source_record(obj)):
-        return False
-    semantic = (obj.get("metadata") or {}).get("semantic_passage") or {}
-    return semantic.get("selection_origin") in {"proposal_selected", "human_annotation"}
 
 
 def historical_revision_inputs(rows):
@@ -116,8 +98,8 @@ def revise_object(previous, proposed, *, snapshot_id, reason, actor, force=False
     """
     from src.integrity_kernel import compute_canonical_object_hash
     from src.review.knowledge_path_v1 import is_structural_projection
-    from src.review.knowledge_object_state_v1 import is_knowledge_object
-    from src.vorming.admission_gate_v1 import is_boom_object
+    from src.review.knowledge_path_v1 import is_knowledge_object
+    from src.review.beslisboom_path_v1 import is_boom_object
     heading_to_knowledge = (is_structural_projection(previous) and is_knowledge_object(proposed)
                             and not is_boom_object(proposed))
     if not (knowledge_revision(previous) or knowledge_revision(proposed) or heading_to_knowledge):

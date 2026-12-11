@@ -15,10 +15,14 @@ from src.review.review_card_facts_v1 import preserve_review_sources as preserve_
 from src.vorming.admission_gate_v1 import GATE_ALLOWED, GATE_BLOCKED, admission_of, is_admission_blocked
 from src.object_taxonomy_v1 import review_priority_rank
 from src.review.review_lane_v1 import inferred_review_path, review_lane
-from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes, reviewer_is_agent
+from src.review.four_eyes_rules_v1 import content_requires_four_eyes, requires_four_eyes
+from src.review.reviewer_identity_v1 import reviewer_is_agent
 from src.knowledge_relations_v1 import (
     confirmed_knowledge_relations_of,
     proposed_knowledge_relations_of,
+)
+from src.review.review_object_kind_v1 import (
+    authoritative_review_type,
 )
 
 
@@ -33,16 +37,6 @@ _BATCH_TYPES = frozenset({"definition", "explanation"})
 _CONTEXTUAL_TYPES = frozenset(
     {"recommendation", "condition", "exception", "node", "outcome"}
 )
-
-
-def authoritative_review_type(obj: dict[str, Any]) -> str:
-    confirmed = str(obj.get("confirmed_object_type") or "").strip()
-    if confirmed:
-        return confirmed
-    stored = str(obj.get("object_type") or "").strip()
-    if stored and stored != "unclassified":
-        return stored
-    return str(obj.get("proposed_object_type") or "").strip()
 
 
 def exact_current_approver_ids(
@@ -152,7 +146,7 @@ def review_stage(
     # Governance is a compatibility mirror, never exact-current approval authority.
     bindings = tuple(bindings or ())
     approvers = exact_current_approver_ids(obj, bindings)
-    from src.review.review_policy_v1 import object_policy, required_reviewers
+    from src.review.review_policy_rules_v1 import object_policy, required_reviewers
     policy = object_policy(obj)
     if policy is not None:
         if policy["primary"] not in approvers:
@@ -375,7 +369,7 @@ def _route_for_duty(obj, duty, *, reviewer_id, bindings):
     already_approved = reviewer_id in set(approvers)
     stage = str(duty["stage"])
     actionable = not already_approved and not reviewer_is_agent({"reviewer_id": reviewer_id})
-    from src.review.review_policy_v1 import object_policy, required_reviewers
+    from src.review.review_policy_rules_v1 import object_policy, required_reviewers
     policy = object_policy(obj)
     if policy is not None:
         required = required_reviewers(policy)
@@ -480,7 +474,7 @@ def review_repair_duties(
     review_path: str,
 ) -> list[dict[str, Any]]:
     """Project open human content-repair work from current T9/T11 state."""
-    from src.review.revision_workflow import knowledge_revision
+    from src.review.revision_lineage_v1 import knowledge_revision
 
     duties: list[dict[str, Any]] = []
     seen: set[str] = set()

@@ -41,7 +41,7 @@ def has_route_type(obj, graph):
 
 
 def _passage_types(rows, common, immutable, context_ids=frozenset()):
-    from src.operations_console_app import _object_type_label
+    from src.console_presentation_v1 import _object_type_label
     items = []
     for obj in rows:
         if _is_structural(obj) or obj["object_id"] in context_ids:
@@ -157,7 +157,7 @@ def render_graph(console, actor, document, *, editing=False):
                      'Voorgestelde verbindingen zijn nog niet bevestigd; controleer ook verbindingen die ontbreken.</p>'
                      if has_recorded_route(env) else '')
     original = '/review/brondocument?' + urlencode(dict(document=document, object=rows[0]['object_id'])) if rows else ""
-    from src.operations_console_app import _task_links, _nav, _page
+    from src.console_presentation_v1 import _task_links, _nav, _page
     owner = '/source-selection?' + urlencode(dict(document=document, task='graph'))
     review = '/review/decision-graph?' + urlencode(dict(document=document))
     immutable = console.snapshot_is_published(document)

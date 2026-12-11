@@ -866,7 +866,8 @@ def test_c_no_envelope_or_snapshot_as_researcher_ui_terms(tmp_path: Path, *, pro
         assert "snapshot-id" not in html
         assert "snapshot id" not in html
     source = (ROOT / "src/operations_console_app.py").read_text(encoding="utf-8")
-    assert '"Familieboom"' not in source
-    assert '("tree", "/tree", "Documenten"' in source
-    assert "Documentenhiërarchie" not in source
-    assert "Documentenhierarchie" not in source
+    presentation = (ROOT / "src/console_presentation_v1.py").read_text(encoding="utf-8")
+    assert '"Familieboom"' not in source + presentation
+    assert '("tree", "/tree", "Documenten"' in presentation
+    assert "Documentenhiërarchie" not in source + presentation
+    assert "Documentenhierarchie" not in source + presentation

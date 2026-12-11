@@ -69,7 +69,7 @@ def render_document_context(snapshot_id, obj, objects, *, task='', source=None, 
     before = str(parts.get('previous_paragraph') or '')
     after = str(parts.get('next_paragraph') or '')
     selected = str(parts.get('source_text_exact') or '')
-    from src.operations_console_app import _semantic_selection_markup
+    from src.console_presentation_v1 import _semantic_selection_markup
     selected_markup, _ = _semantic_selection_markup(selected,
         str(parts.get('semantic_selection_text') or selected))
     paragraphs = ((f'<p class="meta">Voorafgaande bronpassage</p><p>{escape(before)}</p>' if before else '<p class="field-help">Geen voorafgaande alinea in het vastgelegde passagevenster.</p>')
@@ -97,7 +97,7 @@ def render_document_context(snapshot_id, obj, objects, *, task='', source=None, 
 
 def render_source_section(console, account, snapshot_id, object_id, *, task=''):
     from src.review.review_passage_read_v1 import read_review_passage
-    from src.operations_console_app import _page, _nav
+    from src.console_presentation_v1 import _page, _nav
     inputs = read_review_passage(console, account, snapshot_id, object_id)
     obj = next(row for row in inputs.objects if row['object_id'] == object_id)
     source = console.review_source_fragments(snapshot_id, envelope=inputs.envelope)

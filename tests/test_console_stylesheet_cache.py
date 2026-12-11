@@ -15,7 +15,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from src import operations_console_app as console_app
+from src import console_presentation_v1 as presentation
 
 
 pytestmark = [
@@ -33,16 +33,16 @@ def _stylesheet_url(page: str) -> str:
 
 
 def test_content_changes_url_with_identical_mtime_and_size(tmp_path, monkeypatch):
-    monkeypatch.setattr(console_app, "BRAND_DIR", tmp_path)
+    monkeypatch.setattr(presentation, "BRAND_DIR", tmp_path)
     stylesheet = tmp_path / "console.css"
     stylesheet.write_bytes(b"a { color: red; }")
     os.utime(stylesheet, (1767225600, 1767225600))
-    first_url = _stylesheet_url(console_app._page(""))
-    assert first_url == _stylesheet_url(console_app._page("other page"))
+    first_url = _stylesheet_url(presentation._page(""))
+    assert first_url == _stylesheet_url(presentation._page("other page"))
 
     stylesheet.write_bytes(b"a { color: tan; }")
     os.utime(stylesheet, (1767225600, 1767225600))
-    second_url = _stylesheet_url(console_app._page(""))
+    second_url = _stylesheet_url(presentation._page(""))
     assert first_url != second_url
     expected = hashlib.sha256(stylesheet.read_bytes()).hexdigest()[:16]
     assert second_url == f"/brand/console.css?v={expected}"
@@ -59,7 +59,7 @@ def test_rendered_css_url_serves_current_navigation_styles(tmp_path, path, *, pr
         page = client.get(path)
         assert page.status_code == 200
         url = _stylesheet_url(page.text)
-        expected_css = (console_app.BRAND_DIR / "console.css").read_bytes()
+        expected_css = (presentation.BRAND_DIR / "console.css").read_bytes()
         expected_version = hashlib.sha256(expected_css).hexdigest()[:16]
         assert url == f"/brand/console.css?v={expected_version}"
         response = client.get(url)
@@ -71,5 +71,5 @@ def test_rendered_css_url_serves_current_navigation_styles(tmp_path, path, *, pr
 
 
 def test_page_still_renders_when_optional_brand_assets_are_absent(tmp_path, monkeypatch):
-    monkeypatch.setattr(console_app, "BRAND_DIR", tmp_path)
-    assert _stylesheet_url(console_app._page("")) == "/brand/console.css"
+    monkeypatch.setattr(presentation, "BRAND_DIR", tmp_path)
+    assert _stylesheet_url(presentation._page("")) == "/brand/console.css"

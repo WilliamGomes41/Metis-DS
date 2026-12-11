@@ -107,7 +107,7 @@ def legacy_default(envelope: dict[str, Any]) -> dict[str, Any]:
 
 def from_review_policy(policy: Any, *, uploader_id: str) -> dict[str, Any]:
     """H2-1: eenmalige, deterministische mapping; niet eenduidig → keuze nodig."""
-    from src.review.review_policy_v1 import archived_required, required_reviewers, object_policy
+    from src.review.review_policy_rules_v1 import archived_required, required_reviewers, object_policy
     base = {"contract": CONTRACT, "option": "one_other", "four_eyes_required": False, "reviewers": [],
             "readers": [], "revision": 0, "locked_at": None, "source": "migrated_policy"}
     try:

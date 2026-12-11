@@ -10,112 +10,10 @@ from src.review.reviewer_identity_v1 import (
     is_forbidden_reviewer,
     reviewer_is_agent,
 )
-
-
-def present_risk_fields(obj: dict[str, Any]) -> list[str]:
-    risk = obj.get("risk") or {}
-    found: list[str] = []
-    for field in risk.get("risk_fields") or []:
-        if field in HIGH_RISK_FIELDS and field not in found:
-            found.append(field)
-    logic = obj.get("logic") or {}
-    if logic.get("score_points") is not None and "score_points" not in found:
-        found.append("score_points")
-    threshold = logic.get("result_threshold") or {}
-    if threshold.get("threshold") is not None and "score_threshold" not in found:
-        found.append("score_threshold")
-    if threshold.get("operator") and "operator" not in found:
-        found.append("operator")
-    if threshold.get("unit") and "unit" not in found:
-        found.append("unit")
-    for predicate in logic.get("predicates") or []:
-        if predicate.get("operator") and "operator" not in found:
-            found.append("operator")
-        if predicate.get("unit") and "unit" not in found:
-            found.append("unit")
-        field = str(predicate.get("field") or "")
-        if "age" in field and "age_boundary" not in found:
-            found.append("age_boundary")
-        if "dose" in field or "dosering" in field:
-            if "dosage" not in found:
-                found.append("dosage")
-    md = obj.get("metadata") or {}
-    for field in HIGH_RISK_FIELDS:
-        value = md.get(field)
-        if value not in (None, "", False) and value != [] and field not in found:
-            found.append(field)
-    return found
-
-
-def requires_four_eyes(obj: dict[str, Any], *, review_configuration: dict[str, Any] | None = None,
-                       confirmed_type: str | None = None) -> bool:
-    """Read the effective policy, falling back to the chosen configuration."""
-    from src.review.review_policy_v1 import object_policy, required_reviewers
-    policy = object_policy(obj)
-    if policy is not None:
-        return len(required_reviewers(policy)) > 1
-    return bool(review_configuration and review_configuration.get("source") == "chosen"
-                and review_configuration.get("four_eyes_required"))
-
-
-def historical_requires_four_eyes(obj: dict[str, Any], *, confirmed_type: str | None = None) -> bool:
-    """The rule before 2026-10-23, where a policy replaced the content check.
-
-    Only for re-verifying releases that were published under that rule.
-    """
-    from src.review.review_policy_v1 import object_policy, required_reviewers
-    policy = object_policy(obj)
-    if policy is not None:
-        return len(required_reviewers(policy)) > 1
-    return content_requires_four_eyes(obj, confirmed_type=confirmed_type)
-
-
-def content_requires_four_eyes(obj: dict[str, Any], *, confirmed_type: str | None = None) -> bool:
-    confirmed = confirmed_type or obj.get("confirmed_object_type")
-    if confirmed == "exception":
-        return True
-    risk = obj.get("risk") or obj.get("metadata") or {}
-    if (risk.get("risk_level") or (obj.get("metadata") or {}).get("risk_level")) == "high":
-        return True
-    return bool(present_risk_fields(obj))
-
-
-def mark_four_eyes_on_object(obj: dict[str, Any], *, confirmed_type: str | None = None) -> None:
-    from src.review.review_policy_v1 import object_policy, MANAGED_CONTRACT
-    policy = object_policy(obj)
-    confirmed = confirmed_type or obj.get("confirmed_object_type")
-    needed = content_requires_four_eyes(obj, confirmed_type=confirmed) or requires_four_eyes(obj)
-    risk = obj.setdefault("risk", {})
-    fields = present_risk_fields(obj)
-    if confirmed == "exception" and "exception" not in fields:
-        fields.append("exception")
-    risk["risk_fields"] = fields
-    if policy and policy["contract"] == MANAGED_CONTRACT:
-        # Risk facts still follow content/type changes. Membership itself does
-        # not rewrite hash-bound risk flags; gates read effective governance.
-        return
-    if needed:
-        if confirmed == "exception" or risk.get("risk_level") == "high":
-            risk["risk_level"] = "high"
-        else:
-            risk.setdefault("risk_level", "standard")
-        risk["requires_second_review"] = True
-        # Schema compatibility until KO-6: content-bound risk requires the
-        # matching shape. Existing completion metadata is never synchronized.
-        governance = obj.setdefault("governance", {})
-        second = governance.get("second_review")
-        if not isinstance(second, dict) or not second.get("required"):
-            governance["second_review"] = {
-                "required": True, "status": "pending", "reviewer": None,
-                "review_date": None, "snapshot_hash": None,
-            }
-    else:
-        risk.setdefault("risk_level", "standard")
-        from src.review.review_policy_v1 import object_policy
-        if object_policy(obj) is not None:
-            risk["requires_second_review"] = False
-        else:
-            risk.setdefault("requires_second_review", False)
+from src.review.four_eyes_rules_v1 import (
+    content_requires_four_eyes, historical_requires_four_eyes, mark_four_eyes_on_object, present_risk_fields,
+    requires_four_eyes,
+)
 
 
 def eligible_tuple_reviewers(
@@ -185,7 +83,7 @@ def second_approval_required(envelope: dict[str, Any]) -> bool:
 
 def document_requires_second_review(envelope: dict[str, Any], entries: Iterable[dict[str, Any]]) -> bool:
     """Read the document obligation before object materialisation."""
-    from src.review.review_policy_v1 import required_reviewers
+    from src.review.review_policy_rules_v1 import required_reviewers
     policy = envelope.get("review_policy")
     return len(required_reviewers(policy)) > 1 if policy else second_approval_required(envelope)
 
@@ -211,7 +109,7 @@ def four_eyes_advice_unfollowed(obj: dict[str, Any], bindings: Iterable[dict[str
     if not content_requires_four_eyes(obj):
         return False
     from src.review.review_duty_v1 import exact_current_approver_ids
-    from src.review.review_policy_v1 import object_policy, participants
+    from src.review.review_policy_rules_v1 import object_policy, participants
     bindings = list(bindings)
     object_id = obj.get("object_id") or ""
     current_ids = set(exact_current_approver_ids(obj, bindings))
@@ -275,7 +173,8 @@ def publish_authorization_contract(
             if str(row.get("reviewer_id") or "") in current_ids
         ]
     independence = any(str(row.get("reviewer_id")) != str(uploader_id) for row in eligible)
-    from src.review.review_policy_v1 import object_policy, missing_reviewers, participants
+    from src.review.review_policy_rules_v1 import object_policy, participants
+    from src.review.review_policy_v1 import missing_reviewers
     policy = object_policy(obj)
     if policy is not None:
         missing = missing_reviewers(obj, eligible)

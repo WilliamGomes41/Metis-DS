@@ -26,7 +26,7 @@ def test_css_drops_a4_shell_and_keeps_water_light_edges() -> None:
     assert re.search(r"\.metis-mark-frame\s*\{[^}]*background:\s*transparent", css)
     assert re.search(r"\.topbar\s*\{[^}]*margin:\s*0 0 48px", css)
     assert re.search(r"\.login-brand\s*\{[^}]*margin:\s*0 0 2\.75rem", css)
-    source = (ROOT / "src/operations_console_app.py").read_text(encoding="utf-8")
+    source = (ROOT / "src/console_presentation_v1.py").read_text(encoding="utf-8")
     assert 'class="canvas"' in source
     assert 'width="96"' in source
 

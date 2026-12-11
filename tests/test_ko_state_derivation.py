@@ -42,6 +42,8 @@ def fixed(monkeypatch):
     def apply(stage=None, lifecycle="admitted"):
         monkeypatch.setattr(ko, "review_stage", lambda *a, **k: stage)
         monkeypatch.setattr(ko, "candidate_lifecycle", lambda obj: lifecycle)
+        from src.review import knowledge_path_v1
+        monkeypatch.setattr(knowledge_path_v1, "candidate_lifecycle", ko.candidate_lifecycle)
         # One exact current approver unless a case says otherwise.
         monkeypatch.setattr(ko, "exact_current_approver_ids", lambda obj, bindings: ("reviewer",))
         monkeypatch.setattr(ko, "provenance_resolves", lambda obj, fragments: True)
