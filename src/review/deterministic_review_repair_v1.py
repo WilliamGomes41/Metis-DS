@@ -87,16 +87,16 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
             )
         _ = reviewer
 
-    def review_object(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+    def _review_with_repair_gate(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
         if args or _ALLOW_REVISE_WRITE.get():
-            return super().review_object(*args, **kwargs)
+            return self._review_with_follow_up(*args, **kwargs)
         decision = map_eindoordeel(
             str(kwargs.get("eindoordeel") or ""),
             str(kwargs.get("decision") or ""),
         )
         suitability = str(kwargs.get("suitability") or "").strip()
         if decision != "revise" or not suitability:
-            return super().review_object(**kwargs)
+            return self._review_with_follow_up(**kwargs)
         from src.review.closed_review_loop_v1 import (
             require_allowed_review_disposition, without_closed_follow_up,
         )
@@ -123,6 +123,8 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
         # a correction the suitability never permits also governs the repair.
         require_allowed_review_disposition(submission)
         raise StructuredRepairRequired(submission)
+
+    review_object = _review_with_repair_gate
 
     def accept_source_continuation(self, **kwargs: Any) -> dict[str, Any]:
         snapshot_id = str(kwargs.get("snapshot_id") or "")
@@ -753,7 +755,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
                     self._current_object(snapshot_id, object_id),
                     review_path=review_path_for_klasse(self._envelope(snapshot_id)["class"]))
                 with _allow_revise_write():
-                    super().review_object(
+                    self._review_with_follow_up(
                         actor_id=actor_id,
                         snapshot_id=snapshot_id,
                         object_id=object_id,
