@@ -3,17 +3,17 @@
 ## Goal
 
 Metis turns source documents into traceable knowledge for human review, controlled publication and retrieval.
-Follow the existing hierarchy: [PROTOCOL.md](PROTOCOL.md) → acceptance tests → code. Track open work and missing evidence in [GitHub Issues](https://github.com/WilliamGomes41/Metis-DS/issues).
+Follow the existing hierarchy: [PROTOCOL.md](PROTOCOL.md) → acceptance tests → code. Start and track Metis work in Linear, team `MET`. Set a Linear project before any implementation starts. Keep code, PRs, review, CI/CD and technical evidence in GitHub.
 
 ## Where to look
 
 - `src/`: application and pipeline; `tests/` and `data/fixtures/`: checks and safe examples; `db/migrations/`: schema changes; `docs/`: contracts and runbooks.
-- Before implementation, follow the [execution contract](docs/agents/execution-contract.md) and [Metis Engineer profile](.github/agents/metis-engineer.agent.md): one explicitly assigned, executable `ready-for-agent` issue.
+- Before implementation, follow the [execution contract](docs/agents/execution-contract.md) and [Metis Engineer profile](.github/agents/metis-engineer.agent.md): one explicitly assigned Linear work item in a project and eligible for execution under the current tracker rules.
 - Classify as Class A, Class B or Class C and state `Rewrite risk: none | high` under [continuous development](docs/agents/continuous-development.md). Use the lightest process that safely proves the promise.
 - For shared extraction/review/retrieval/semantic/persistence or cross-layer Class B behavior, follow the [program-design gate](docs/agents/continuous-development.md#class-b-program-design-gate). For Class B changes creating or mutating durable domain state, apply the [Stateful Class B domain-first overlay](docs/agents/continuous-development.md#stateful-class-b-domain-first-overlay) before VSA.
 - Class A issues MUST also follow `docs/agents/lifecycle-vsa.md` in full. Read the [lifecycle contract](docs/agents/lifecycle-vsa.md) before implementation; high rewrite risk requires its existing mitigation and adversarial review.
 - Before extraction, pre-review formation (including providers, selection/evidence binding and Admission), review, publication or persistence work, read the [domain owner and proof map](docs/agents/abstraction-boundaries.md), including its single-candidate-creator rule. Reuse those operations instead of adding parallel authorities.
-- Read [domain context](docs/agents/domain.md) for the affected area. Use the [GitHub tracker](docs/agents/issue-tracker.md), [triage labels](docs/agents/triage-labels.md) and [GitHub–Linear handoff](docs/agents/linear-github-handoff.md); GitHub is the source of truth, Linear the workboard.
+- Read [domain context](docs/agents/domain.md) for the affected area. Use the [issue tracker instructions](docs/agents/issue-tracker.md), [triage labels](docs/agents/triage-labels.md) and [GitHub–Linear handoff](docs/agents/linear-github-handoff.md). Until the direct Linear PR check is active, use a registered GitHub issue solely for the existing PR check.
 
 ## Verify
 

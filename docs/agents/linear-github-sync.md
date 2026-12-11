@@ -67,7 +67,7 @@ runhistorie voor falen of uitgeschakelde schedules.
 
 ## Nieuwe koppeling en overdracht
 
-Zoek het bestaande werkpakket in team MET. De repository-eigenaar of een GitHub-beheerder kent de opdracht bij de start precies één label toe, bijvoorbeeld `linear:MET-212` op #1337. Maak het label eenmaal aan als het ontbreekt. De PR noemt hetzelfde werkpakket. Het label hoort bij één GitHub-issue, ook als dat issue gesloten is. De PR-controle leest de huidige registratie en controleert de auteur van de labelhandeling. De synchronisatie controleert of het doel bestaat in team MET voordat zij in Linear schrijft.
+Maak de opdracht eerst aan in Linear-team `MET` en vul het Project-veld in. De huidige PR-check gebruikt nog een GitHub-registratie. Bij de eerste PR kent de repository-eigenaar of een GitHub-beheerder dat gekoppelde issue precies één label toe, bijvoorbeeld `linear:MET-212` op #1337. Maak het label eenmaal aan als het ontbreekt. De PR noemt hetzelfde werkpakket. Het label hoort bij één GitHub-issue, ook als dat issue gesloten is. De PR-controle leest de huidige registratie en controleert de auteur van de labelhandeling. De synchronisatie controleert of het doel bestaat in team MET voordat zij in Linear schrijft.
 
 Bij een correctie verwijdert de beheerder het oude label en kent het juiste label toe. De bestaande sync-workflow vraagt voor de betrokken open PR's de korte handoff-run op hun huidige commit opnieuw aan. De controle leest de actuele PR-tekst en de issuegegevens. Ontbrekende, onbevoegde of dubbele registraties blokkeren de controle. Een beheerder kan een onbevoegd gezet label verwijderen en opnieuw toekennen. Een repositorybrede hernoeming of verwijdering van een registratielabel hercontroleert alle open PR's met een werkpakket.
 
@@ -81,6 +81,8 @@ nieuwe expliciete overdracht ook als GitHub-issuecomment vastleggen; de nieuwste
 geldige collaboratorcomment gaat vóór een oudere PR-overdracht. Losse comments
 van onbekende publieke deelnemers bepalen geen volgende stap. Historische
 machineblokken met een oude head zijn geen actuele voltooiingsbeslissing.
+
+De [geplande directe koppeling](linear-github-handoff.md#overgang-naar-een-directe-pr-koppeling) valideert straks het Linear-werkitem en project. Die route vereist eerst een aparte, getoetste wijziging van de automatische controle.
 
 ## Veiligheid en herstel
 

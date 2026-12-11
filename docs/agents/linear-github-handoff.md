@@ -1,12 +1,12 @@
 # Linear en GitHub: wat agents waar vastleggen
 
-Promise: agents leggen waarheid vast in GitHub en status in Linear, en sluiten elke sessie af met een gestructureerde handoff. Change class: C (agent-governance; gerichte contracttests verplicht). Rewrite risk: none.
+Promise: agents starten opdrachten met een project in Linear en leggen technische besluiten en bewijs vast in GitHub, en sluiten elke sessie af met een gestructureerde handoff. Change class: C (agent-governance; gerichte contracttests verplicht). Rewrite risk: none.
 
 Deze documentatie verandert agent-governance en is daarom geen gewone cosmetische Class C-wijziging. `tests/test_agent_skill_docs.py` bewaakt de gezagsverdeling, het bewijs bij Done en de verplichte handoffvelden.
 
 ## Grondregel
 
-GitHub is de bron van waarheid: code, gedragsbepalende besluiten en bewijs. Linear is het werkbord van de projectlead: wat loopt, wat blokkeert en wat de volgende stap is. Linear verwijst naar GitHub en herhaalt het niet. Bij verschil wint GitHub.
+Linear is het startpunt voor opdrachten en de bron voor doel, acceptatiecriteria, project, eigenaar, werkkeuze en status. GitHub is de bron voor code, gedragsbepalende besluiten, review, CI/CD en technisch bewijs. Koppel het bewijs via de PR aan het Linear-werkitem.
 
 ## In GitHub
 
@@ -18,7 +18,7 @@ GitHub is de bron van waarheid: code, gedragsbepalende besluiten en bewijs. Line
 | GO van de projectlead op zo'n besluit | change contract, "Besluiten (GO projectlead, datum)" |
 | Incidentoorzaak en herstel | change contract en de PR van de fix |
 | Review-afhandeling | antwoord in de thread, thread gesloten; "niet fixen" met reden in één PR-comment |
-| Werk dat bewust later komt | GitHub-issue, gespiegeld naar Linear |
+| Werk dat bewust later komt | Backlog in het bijbehorende Linear-project |
 
 Een gedragsbepalend besluit dat alleen in Linear of in chat staat, geldt niet als vastgelegd.
 
@@ -26,8 +26,8 @@ Nooit in GitHub: private bronteksten, ruwe provider-uitvoer, secrets, of persoon
 
 ## In Linear
 
-- **Werkpakket:** een issue onder het projectparent, met het GitHub-nummer in de titel of de beschrijving.
-- **Status:** Backlog → In Progress → Done. **Done = gemerged op main met `Closes #N` en `Fixes MET-N`.** Linear zet het ticket bij die merge op Done. Deploy en live verificatie zijn het label `live`: De uitvoerder van de deployment zet het label `live` na het post-deploy-bewijs. Het is geen voorwaarde voor Done.
+- **Werkpakket:** één issue in Linear-team `MET` met het veld **Project** ingevuld. Leg doel en acceptatiecriteria daar vast. Zonder project blijft het werk in triage.
+- **Status:** Backlog → In Progress → Done. Voor de huidige geregistreerde route geldt: **Done = gemerged op main met `Closes #N` en `Fixes MET-N`.** Linear zet het ticket bij die merge op Done. Deploy en live verificatie zijn het label `live`: De uitvoerder van de deployment zet het label `live` na het post-deploy-bewijs. Het is geen voorwaarde voor Done.
 - **Mergebesluit.** De verplichte CI-checks zijn groen en blokkerende reviewpunten zijn afgehandeld. William geeft zijn letterlijke GO voor de exacte PR-head. Na een nieuwe commit geldt het eerdere GO niet meer.
 - **Deel-PR:** `Part of MET-N` + `Refs #N`; die sluit niets. Zet geen `met-N` in de branchnaam (bijv. `feat/1060-slice5`): Linear sluit het ticket anders bij de merge.
 - **Done** vraagt een verwijzing naar concreet bewijs in de afsluitende comment of in het change contract:
@@ -91,9 +91,13 @@ Ongestructureerde teksten worden niet door een taalmodel als sluitingsbewijs
 geïnterpreteerd. Legacy zonder gestructureerde overdracht wordt als onbekend
 zichtbaar; het wordt niet uit een groene CI-run gereconstrueerd.
 
-Bij het klaarzetten van de GitHub-opdracht koppelt een repositorybeheerder het bestaande werkpakket in team MET met het issue-label `linear:MET-…`. De PR-controle en synchronisatie lezen dezelfde registratie. Het bedieningsprotocol beschrijft correcties en de overgang van de historische koppelingen. [GitHub–Linear-bewaking](linear-github-sync.md#nieuwe-koppeling-en-overdracht)
+De geplande directe route valideert dat de PR naar precies één bestaand werkitem in team `MET` met een Linear-project verwijst. Schakel die route pas in nadat een PR zonder GitHub-issue slaagt met een geldig werkitem en faalt bij een ontbrekend project of een ongeldig werkitem. Bewijs ook dat een deel-PR het werkitem open laat en dat de huidige geregistreerde route blijft werken. Supervisie, review, CI en de GO op de exacte PR-head gelden voor beide routes.
 
-Elke PR noemt precies één primaire koppeling: `Fixes MET-…` (afrondend; `Closes`
+### Overgang naar een directe PR-koppeling
+
+Start nieuwe opdrachten in Linear. Zolang de directe overdrachtscheck nog niet actief is, registreert een beheerder bij de eerste PR een GitHub-issue voor het bestaande werkpakket met het issue-label `linear:MET-…`. Bestaande registraties blijven bruikbaar tijdens de overgang. De PR-controle en synchronisatie lezen dezelfde registratie. Het bedieningsprotocol beschrijft correcties en de overgang van de historische koppelingen. [GitHub–Linear-bewaking](linear-github-sync.md#nieuwe-koppeling-en-overdracht)
+
+Onder de huidige controle noemt elke PR precies één primaire koppeling: `Fixes MET-…` (afrondend; `Closes`
 en `Resolves` werken ook) óf `Part of MET-…` (deelslice). Die koppeling stuurt
 het Linear-werkbord en zet het werkpakket op Done zodra de PR merget. Optioneel
 bevat de PR de volgende overdracht; de `head` daarin documenteert de stand bij

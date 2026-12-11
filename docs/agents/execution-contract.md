@@ -6,16 +6,16 @@ This repository separates **triage state** from **execution**.
 
 ## Start condition
 
-A coding run starts only when a human or approved orchestration layer explicitly assigns one issue to the `Metis Engineer` custom agent.
+A coding run starts only when a human or approved orchestration layer explicitly assigns one Linear work item to the `Metis Engineer` custom agent.
 
-The agent must verify that the issue:
+The agent must verify that the work item:
 
-- is open;
+- is open in Linear team `MET` and has its Project field set;
 - has `ready-for-agent`;
 - does not also have `needs-triage`, `needs-info`, `ready-for-human`, or `wontfix`;
 - is an implementation ticket rather than a parent spec, decision map, research task, or other `wayfinder:*` planning ticket.
 
-If these conditions are not met, the agent must stop without modifying code.
+Until the direct Linear PR check is active, read the readiness and triage labels on the registered GitHub issue. See the [issue tracker](issue-tracker.md) for the transition. If these conditions are not met, resolve the triage or project assignment before modifying code.
 
 ## One issue, one run
 
@@ -26,7 +26,7 @@ Each run is scoped to exactly one explicitly assigned issue. The agent may read 
 Before implementation, the agent reads:
 
 1. `AGENTS.md` and relevant linked agent docs;
-2. the assigned issue and comments;
+2. the assigned Linear work item, its comments, and any linked technical evidence;
 3. `CONTEXT.md` or relevant `CONTEXT-MAP.md` entries;
 4. applicable ADRs;
 5. `docs/agents/continuous-development.md`, classifies the issue as A, B, or C, and determines `Rewrite risk: none | high`;
