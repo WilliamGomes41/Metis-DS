@@ -5,6 +5,8 @@
 Metis turns source documents into traceable knowledge for human review, controlled publication and retrieval.
 Follow the existing hierarchy: [PROTOCOL.md](PROTOCOL.md) → acceptance tests → code. Start and track Metis work in Linear, team `MET`. Set a Linear project before any implementation starts. Keep code, PRs, review, CI/CD and technical evidence in GitHub.
 
+The [target architecture](docs/architecture/doelarchitectuur.md) is a proposal for evaluation after stabilization. It grants no implementation authority and leaves structural changes open for a separate decision.
+
 ## Where to look
 
 - `src/`: application and pipeline; `tests/` and `data/fixtures/`: checks and safe examples; `db/migrations/`: schema changes; `docs/`: contracts and runbooks.
