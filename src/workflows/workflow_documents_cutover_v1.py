@@ -1272,7 +1272,7 @@ class _PostgresWorkflowDocumentsMixin:
             raise ConsoleError("workflow_document_write_failed", str(exc)) from exc
         self.refresh_workflow_documents()
 
-    def _commit_prepared_store(
+    def _write_prepared_document_state(
         self,
         *,
         envelopes: dict[str, Any] | None = None,

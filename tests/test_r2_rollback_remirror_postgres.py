@@ -111,7 +111,7 @@ def _inject_fault(monkeypatch, flag):
             raise RuntimeError("r2_injected_fault")
 
     monkeypatch.setattr(PostgresConcurrentWorkflowDocumentStore, "apply_review_changes", faulty_native)
-    original = documents_cutover._PostgresWorkflowDocumentsMixin._commit_prepared_store
+    original = documents_cutover._PostgresWorkflowDocumentsMixin._write_prepared_document_state
 
     def faulty(self, **kwargs):
         original(self, **kwargs)
@@ -120,7 +120,7 @@ def _inject_fault(monkeypatch, flag):
         flag.set()
         raise RuntimeError("r2_injected_fault")
 
-    monkeypatch.setattr(documents_cutover._PostgresWorkflowDocumentsMixin, "_commit_prepared_store", faulty)
+    monkeypatch.setattr(documents_cutover._PostgresWorkflowDocumentsMixin, "_write_prepared_document_state", faulty)
 
 
 def _spy_writes(monkeypatch, console, flag, writes):
