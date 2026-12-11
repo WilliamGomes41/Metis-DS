@@ -259,7 +259,10 @@ def test_pre_review_blocked_list_status_uses_durable_eligibility_without_review_
             con.execute("DELETE FROM workflow.accounts WHERE account_id=%s", (account_id,))
 
 
-def test_list_status_and_workboard_are_set_based_at_pilot_scale() -> None:
+def test_list_status_and_workboard_are_set_based_at_pilot_scale(monkeypatch) -> None:
+    from src.console_performance_v1 import performance_scope
+    from src.workflows.workflow_transaction_v1 import bind_workflow_stores
+
     config = PostgresCanonicalConfig(dsn=_dsn())
     store = PostgresWorkflowDocumentRuntimeStore(config)
     with store._connect() as con:
@@ -287,27 +290,20 @@ def test_list_status_and_workboard_are_set_based_at_pilot_scale() -> None:
             ),
         )
 
-    original_connect = store._connect
-    original_list = store.list_document_objects
     try:
         for envelope, objects in zip(envelopes, object_sets, strict=True):
             store.write_bundle(envelope=envelope, objects=objects)
 
-        workflow_connects = 0
+        def forbid_full_document_read(_snapshot_id):
+            raise AssertionError("list path must not materialize document objects")
 
-        def counted_connect() -> Any:
-            nonlocal workflow_connects
-            workflow_connects += 1
-            return original_connect()
-
-        store._connect = counted_connect  # type: ignore[method-assign]
-        store.list_document_objects = lambda _snapshot_id: (_ for _ in ()).throw(  # type: ignore[method-assign]
-            AssertionError("list path must not materialize document objects")
-        )
+        monkeypatch.setattr(store, "list_document_objects", forbid_full_document_read)
         subject = _ListReadSubject(store, account_id)
+        bind_workflow_stores(store, subject.workflow_review_store)
 
-        lifecycle = subject.list_document_lifecycle_statuses(snapshots)
-        assert workflow_connects == 1
+        with performance_scope() as metrics:
+            lifecycle = subject.list_document_lifecycle_statuses(snapshots)
+        assert metrics.connections == 1
         assert lifecycle[snapshots[0]]["presentation_status"] == "in_review"
         assert lifecycle[snapshots[1]]["presentation_status"] == "processing"
         assert all(
@@ -315,9 +311,9 @@ def test_list_status_and_workboard_are_set_based_at_pilot_scale() -> None:
             for row in lifecycle.values()
         )
 
-        workflow_connects = 0
-        summaries = subject.review_workboard_summaries(account_id)
-        assert workflow_connects == 3
+        with performance_scope() as metrics:
+            summaries = subject.review_workboard_summaries(account_id)
+        assert metrics.connections == 3
         assert set(summaries) == set(snapshots)
 
         opened = summaries[snapshots[0]]
@@ -351,8 +347,6 @@ def test_list_status_and_workboard_are_set_based_at_pilot_scale() -> None:
         assert closed["progress_done"] == 204
         assert closed["progress_approved"] == 204
     finally:
-        store._connect = original_connect  # type: ignore[method-assign]
-        store.list_document_objects = original_list  # type: ignore[method-assign]
         with store._connect() as con:
             for snapshot_id in reversed(snapshots):
                 con.execute("DELETE FROM workflow.documents WHERE snapshot_id=%s", (snapshot_id,))

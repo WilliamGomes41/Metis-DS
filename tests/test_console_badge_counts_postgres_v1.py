@@ -208,7 +208,10 @@ def test_blocked_pre_review_capture_is_not_a_publish_badge() -> None:
             con.execute("DELETE FROM workflow.accounts WHERE account_id=%s", (account_id,))
 
 
-def test_badges_use_constant_round_trips_and_reflect_next_read() -> None:
+def test_badges_use_constant_round_trips_and_reflect_next_read(monkeypatch) -> None:
+    from src.console_performance_v1 import performance_scope
+    from src.workflows.workflow_transaction_v1 import bind_workflow_stores
+
     config = PostgresCanonicalConfig(dsn=_dsn())
     store = PostgresWorkflowDocumentRuntimeStore(config)
     with store._connect() as con:
@@ -292,31 +295,23 @@ def test_badges_use_constant_round_trips_and_reflect_next_read() -> None:
             ),
         )
 
-    original_connect = store._connect
     try:
         for envelope, objects in zip(envelopes, object_sets, strict=True):
             store.write_bundle(envelope=envelope, objects=objects)
 
-        workflow_connects = 0
+        def forbid_full_document_read(_snapshot_id):
+            raise AssertionError("badge path must not materialize document objects")
 
-        def counted_connect() -> Any:
-            nonlocal workflow_connects
-            workflow_connects += 1
-            return original_connect()
-
-        store._connect = counted_connect  # type: ignore[method-assign]
-        store.list_document_objects = lambda _snapshot_id: (_ for _ in ()).throw(  # type: ignore[method-assign]
-            AssertionError("badge path must not materialize document objects")
-        )
+        monkeypatch.setattr(store, "list_document_objects", forbid_full_document_read)
         canonical = _CanonicalStore({snapshots[0]})
         subject = _BadgeSubject(store, canonical, account_id)
+        bind_workflow_stores(store, subject.workflow_review_store)
 
         from tests.review_authority_fixture_support import approved_bindings
         for sid, objects in zip(snapshots, object_sets, strict=True):
             subject.workflow_review_store.replace_snapshot_bindings(sid, approved_bindings(objects, account_id))
-        workflow_connects = 0
-        subject.workflow_review_store._connect = counted_connect
-        first = subject.waiting_task_counts(account_id)
+        with performance_scope() as metrics:
+            first = subject.waiting_task_counts(account_id)
         assert first == {
             "ingest": 1,
             "tree": 0,
@@ -324,27 +319,23 @@ def test_badges_use_constant_round_trips_and_reflect_next_read() -> None:
             "publish": 2,
             "accounts": 0,
         }
-        assert workflow_connects == 4
+        assert metrics.connections == 3
         assert canonical.execute_calls == 2
 
-        store._connect = original_connect  # type: ignore[method-assign]
         changed = deepcopy(object_sets[0])
         changed[0]["governance"]["validation_status"] = "approved"
         store.write_bundle(envelope=envelopes[0], objects=changed)
 
-        workflow_connects = 0
         canonical.execute_calls = 0
-        store._connect = counted_connect  # type: ignore[method-assign]
-        second = subject.waiting_task_counts(account_id)
+        with performance_scope() as metrics:
+            second = subject.waiting_task_counts(account_id)
         assert second["ingest"] == 0
         assert second["review"] == 1
         assert second["publish"] == 2
-        # After a change the review inputs, including objects waiting on a rebuild
-        # after annotation, are read again in one read transaction.
-        assert workflow_connects == 6
+        # The refreshed review inputs still share one read transaction.
+        assert metrics.connections == 3
         assert canonical.execute_calls == 2
     finally:
-        store._connect = original_connect  # type: ignore[method-assign]
         with store._connect() as con:
             for snapshot_id in reversed(snapshots):
                 con.execute("DELETE FROM workflow.documents WHERE snapshot_id=%s", (snapshot_id,))
