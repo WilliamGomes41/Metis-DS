@@ -85,7 +85,13 @@ from src.review.review_duty_v1 import (
 )
 from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, is_g2_locator
-from src.integrity_kernel import compute_canonical_object_hash, schema_errors, sha256_bytes, stamp_canonical_hashes
+from src.integrity_kernel import compute_canonical_object_hash, schema_errors, sha256_bytes, stable_hash, stamp_canonical_hashes
+from src.review.knowledge_path_v1 import content_reviewable, is_structural_projection
+from src.review.ko_transitions_v1 import apply_ko_event, command_assessment, consume_revision
+from src.review.review_policy_v1 import object_policy
+from src.review.source_discrepancy_v1 import assert_allowed, normalize
+from src.vorming.source_accountability_v1 import is_source_record
+from src.vorming.source_reference_primitives_v1 import role_of
 from src.documents.klasse_wijzigen_v1 import (
     DOCUMENT_CLASS_CHANGED_EVENT,
     is_cross_model_class_change,
@@ -3136,7 +3142,6 @@ class OperationsConsole:
             mapped = map_eindoordeel(eindoordeel or "", decision)
             if mapped:
                 decision = mapped
-            from src.review.ko_transitions_v1 import command_assessment
             if decision == 'approve':
                 assessment = command_assessment(assessment, interaction_evidence)
             if interaction_evidence is not None:
@@ -3149,7 +3154,6 @@ class OperationsConsole:
                     raise ConsoleError(str(exc)) from exc
             if decision in {"revise", "reject"} and not str(comment or "").strip():
                 raise ConsoleError("review_comment_required")
-            from src.review.source_discrepancy_v1 import assert_allowed, normalize
             discrepancy = normalize(source_discrepancy)
             assert_allowed(discrepancy, decision)
             rejecting = decision == "reject"
@@ -3167,17 +3171,12 @@ class OperationsConsole:
             if expected_revision is not None:
                 if current_revision != expected_revision:
                     raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT, current_revision=current_revision)
-            from src.review.review_policy_v1 import object_policy
             policy = object_policy(target)
             if policy != envelope.get("review_policy"):
                 raise ConsoleError("review_policy_projection_mismatch")
             if policy is not None and decision == "approve" and actor_id != policy["primary"]:
                 raise ConsoleError("primary_review_required")
-            if decision == "revise":
-                from src.review.ko_transitions_v1 import consume_revision
-                consume_revision(repair, self, actor_id, snapshot_id, target, current_revision, comment)
             quality_before = deepcopy(target)
-            from src.vorming.source_reference_primitives_v1 import role_of
             if decision == "approve" and role_of(target):
                 raise ConsoleError("source_context_not_knowledge")
             if not rejecting and type_action == "dit_klopt" and not confirmed_object_type:
@@ -3208,12 +3207,9 @@ class OperationsConsole:
             apply_type = bool(confirmed_object_type)
             review_path = review_path_for_klasse(envelope["class"])
             binding_authority = self.object_review_bindings(snapshot_id)
-            from src.review.knowledge_path_v1 import content_reviewable, is_structural_projection
-            from src.vorming.source_accountability_v1 import is_source_record
             source_fragments = None
             if review_path != "boom" and content_reviewable(target):
                 source_fragments = self._require_resolved_candidate_source(envelope, target)
-            from src.integrity_kernel import stable_hash
             relation_choices = tuple(relation_choices or ())
             if type(evidence_not_applicable) is not bool:
                 raise ConsoleError("supporting_evidence_choice_invalid")
@@ -3281,7 +3277,6 @@ class OperationsConsole:
             recommendation_review = None
             review_confirmation = None
             if decision != "later":
-                from src.vorming.source_accountability_v1 import is_source_record
                 if is_source_record(target) and (decision == "approve" or apply_type):
                     raise ConsoleError("source_context_not_knowledge")
                 if is_admission_blocked(target, review_path=review_path) and (
@@ -3425,7 +3420,6 @@ class OperationsConsole:
                     reason="review context change", actor=reviewer["username"])
                 history = with_current_revision(
                     relation_history if relation_history is not None else self._load_objects(snapshot_id), saved)
-                from src.review.ko_transitions_v1 import apply_ko_event
                 apply_ko_event(current=target, prepared=saved, event='later',
                     review_path=review_path, bindings=binding_authority, fragments=source_fragments,
                     after_bindings=relation_bindings.get(snapshot_id, []) if relation_bindings is not None else binding_authority)
@@ -3644,6 +3638,8 @@ class OperationsConsole:
             if confirmed_relation_set is not None:
                 confirmed_relation_set = deepcopy(target.get(CONFIRMED_KNOWLEDGE_RELATIONS_FIELD) or [])
             current = [target if row["object_id"] == object_id else row for row in current]
+            if decision == "revise":
+                consume_revision(repair, self, actor_id, snapshot_id, quality_before, current_revision, comment)
             track = target["governance"]["review_track"]
             payload = {
                 "object_id": object_id,
@@ -3737,7 +3733,6 @@ class OperationsConsole:
                 binding["review_domain"] = review_domain if review_path != "boom" else "decision_tree"
                 binding["reviewed_at"] = utc_now()
                 binding["review_command_hash"] = command_hash
-                from src.review.ko_transitions_v1 import apply_ko_event
                 transition_evidence = apply_ko_event(current=revision_predecessor,
                     prepared=updated_target, event='approve', review_path=review_path,
                     bindings=binding_authority, fragments=source_fragments,
@@ -3759,7 +3754,6 @@ class OperationsConsole:
                     object_id,
                 )
             if decision != 'approve':
-                from src.review.ko_transitions_v1 import apply_ko_event
                 transition_evidence = apply_ko_event(current=revision_predecessor,
                     prepared=updated_target, event='correct' if decision == 'revise' else decision,
                     review_path=review_path, bindings=binding_authority, fragments=source_fragments,

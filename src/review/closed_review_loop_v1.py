@@ -33,12 +33,15 @@ from src.review.review_cockpit_v1 import (
 )
 from src.review.source_discrepancy_v1 import normalize as normalize_discrepancy
 from src.review.review_ledger import append_event, read_events, read_command_events
+from src.knowledge_relations_v1 import CONFIRMED_FIELD, build_knowledge_relation
+from src.review.beslisboom_path_v1 import review_path_for_klasse
+from src.review.knowledge_relation_review_v1 import legacy_confirmed_mirror
 from src.serving_relations_v1 import binding_relations
 
 REVIEW_AUDIT_EVIDENCE_EVENT = "review_audit_evidence"
 REVIEW_DISPOSITION_INCONSISTENT = "review_disposition_inconsistent"
 from src.review.ko_transitions_v1 import (
-    APPROVAL_ONLY_FIELDS,
+    APPROVAL_ONLY_FIELDS, apply_ko_event,
     require_allowed_review_disposition, without_closed_follow_up,
 )
 
@@ -434,12 +437,10 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             claim = current.get(claim_object_id)
             if support is None or claim is None or support_object_id == claim_object_id:
                 raise ConsoleError("unknown_object")
-            from src.review.ko_transitions_v1 import apply_ko_event
             original = request["suitability"]
             if original != "alleen_onderbouwing":
                 raise ConsoleError("support_disposition_required")
             self._require_mutable_working_revision(snapshot_id)
-            from src.review.beslisboom_path_v1 import review_path_for_klasse
             path = review_path_for_klasse(envelope['class'])
             relations = list(binding_relations(claim))
             if not any(
@@ -466,8 +467,6 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
                 snapshot_id=snapshot_id, support_object_id=support_object_id
             )
             current_support = self._current_object(snapshot_id, support_object_id)
-            from src.knowledge_relations_v1 import build_knowledge_relation, CONFIRMED_FIELD
-            from src.review.knowledge_relation_review_v1 import legacy_confirmed_mirror
             peers = {row['object_id']: row for row in self.snapshot_objects(snapshot_id)}
             current_claim = peers[claim_object_id]
             prepared_claim = deepcopy(current_claim)
