@@ -18,12 +18,15 @@ from src.review.review_risk_fields_v1 import HIGH_RISK_FIELDS
 from src.review.knowledge_object_state_v1 import FINAL_VALIDATION_STATUSES
 from src.operations_console_v1 import CAPTURED, PRE_REVIEW_BLOCKED, ConsoleError
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
-from src.workflows.workflow_documents_cutover_v1 import _DOCUMENT_CARD_COLUMNS, _document_cards_from_rows
-from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
-from src.workflows.workflow_remaining_cutover_v1 import (
-    PostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
-    PostgresCompleteWorkflowDurablePublicationConsole,
+from src.workflows.workflow_documents_cutover_v1 import (
+    _DOCUMENT_CARD_COLUMNS, _document_cards_from_rows, _PostgresWorkflowDocumentsMixin,
 )
+from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
+from src.workflows.workflow_identity_postgres_v1 import _PostgresIdentityMixin
+from src.workflows.workflow_review_cutover_v1 import _PostgresWorkflowReviewMixin
+from src.workflows.workflow_remaining_cutover_v1 import _PostgresRemainingWorkflowMixin
+from src.publication.azure_authoritative_publication_console_v1 import AzureAuthoritativePublicationConsole
+from src.publication.durable_publication_console_v1 import DurablePublicationConsole
 
 _LIST_FINAL_REVIEW_STATUSES = tuple(sorted(FINAL_VALIDATION_STATUSES))
 
@@ -749,15 +752,25 @@ class _PostgresBadgeCountsMixin:
         }
 
 
+# Review must precede Documents for the storage guard and the cooperative reload.
+# Only the publication base differs: Azure verifies the source bytes in Blob.
 class FastBadgePostgresCompleteWorkflowDurablePublicationConsole(
     _PostgresBadgeCountsMixin,
-    PostgresCompleteWorkflowDurablePublicationConsole,
+    _PostgresRemainingWorkflowMixin,
+    _PostgresWorkflowReviewMixin,
+    _PostgresWorkflowDocumentsMixin,
+    _PostgresIdentityMixin,
+    DurablePublicationConsole,
 ):
     pass
 
 
 class FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole(
     _PostgresBadgeCountsMixin,
-    PostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
+    _PostgresRemainingWorkflowMixin,
+    _PostgresWorkflowReviewMixin,
+    _PostgresWorkflowDocumentsMixin,
+    _PostgresIdentityMixin,
+    AzureAuthoritativePublicationConsole,
 ):
     pass

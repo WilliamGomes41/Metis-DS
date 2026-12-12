@@ -33,7 +33,10 @@ from src.g2_source_store import G2SourceStoreError, build_g2_locator
 from src.operations_console_v1 import ConsoleError, review_lane
 from src.vorming.passage_register_v1 import passage_register_of
 from src.review.review_disposition_v1 import definitive_review_disposition
-from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDurablePublicationConsole
+from src.workflows.workflow_badge_counts_postgres_v1 import (
+    FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
+    FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML_FIXTURE = ROOT / "data/fixtures/source2_html_factory_fixture.html"
@@ -379,7 +382,8 @@ def test_fast_lists_stay_conservative_while_publication_checks_current_readiness
 
 
 def test_postgres_workflow_console_inherits_same_derived_status_policy() -> None:
-    assert issubclass(PostgresWorkflowDurablePublicationConsole, DocumentStatusReadinessMixin)
+    assert issubclass(FastBadgePostgresCompleteWorkflowDurablePublicationConsole, DocumentStatusReadinessMixin)
+    assert issubclass(FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole, DocumentStatusReadinessMixin)
 
 
 def test_publish_evaluates_readiness_once_per_document_and_refreshes_next_request(tmp_path, monkeypatch, *, production_app, production_console):

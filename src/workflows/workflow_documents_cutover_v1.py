@@ -29,10 +29,6 @@ from src.workflows.workflow_documents_postgres_v1 import (
     _json_text,
     _read_legacy_runtime,
 )
-from src.workflows.workflow_identity_postgres_v1 import (
-    PostgresIdentityAzureAuthoritativePublicationConsole,
-    PostgresIdentityDurablePublicationConsole,
-)
 from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
 from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction, workflow_transaction_active
 
@@ -1384,17 +1380,3 @@ class _PostgresWorkflowDocumentsMixin:
                 self._prepared_bindings = None
         if ledger_fn is not None:
             ledger_fn()
-
-
-class PostgresWorkflowDurablePublicationConsole(
-    _PostgresWorkflowDocumentsMixin,
-    PostgresIdentityDurablePublicationConsole,
-):
-    pass
-
-
-class PostgresWorkflowAzureAuthoritativePublicationConsole(
-    _PostgresWorkflowDocumentsMixin,
-    PostgresIdentityAzureAuthoritativePublicationConsole,
-):
-    pass
