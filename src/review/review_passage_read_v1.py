@@ -4,6 +4,7 @@ from typing import Literal
 import base64
 import json
 
+from src.console_read_operations_v1 import require_document_store
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
@@ -169,7 +170,7 @@ def read_review_document(console, account, snapshot_id, *, current_only=False, p
     Source work and hashing happen after the bounded SQL transaction closes.
     """
     from src.review.revision_workflow import current_revisions
-    store = console.workflow_document_store
+    store = require_document_store(console)
     reads = console._document_reads()
     if reads is not None:
         reads.processing_inputs.pop(snapshot_id, None)

@@ -14,6 +14,25 @@ from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreEr
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 
 
+def require_document_store(console):
+    """A missing document authority cannot be replaced by local history."""
+    try:
+        store = console.workflow_document_store
+    except AttributeError as exc:
+        raise ConsoleError("workflow_document_unavailable") from exc
+    if store is None:
+        raise ConsoleError("workflow_document_unavailable")
+    return store
+
+
+def review_command_heads(store, snapshot_id, object_ids):
+    """Capture only the selected heads for batch interaction evidence."""
+    try:
+        return store.review_command_current_heads(snapshot_id, object_ids)
+    except (AttributeError, WorkflowDocumentStoreError) as exc:
+        raise ConsoleError("workflow_document_unavailable") from exc
+
+
 @dataclass
 class DocumentOverviewInputs:
     documents: list[dict[str, Any]]

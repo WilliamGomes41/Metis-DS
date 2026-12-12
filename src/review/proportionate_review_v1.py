@@ -10,6 +10,7 @@ from collections import defaultdict
 from html import escape
 from typing import Any, Callable, Iterable
 from urllib.parse import urlencode
+from src.console_read_operations_v1 import require_document_store, review_command_heads
 from src.vorming.prepared_source_views_v1 import preserve_fragments
 
 from fastapi import FastAPI, Form, Request
@@ -385,9 +386,8 @@ def install_proportionate_review_routes(
         if not snapshot_revision.strip():
             raise ConsoleError("snapshot_revision_required")
         try:
-            documents = getattr(console, 'workflow_document_store', None)
-            current_rows = (documents.review_command_current_heads(snapshot_id, raw)
-                            if documents is not None else console.snapshot_objects(snapshot_id))
+            documents = require_document_store(console)
+            current_rows = review_command_heads(documents, snapshot_id, raw)
             by_id = {
                 str(row.get("object_id") or ""): row
                 for row in current_rows

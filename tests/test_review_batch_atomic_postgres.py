@@ -10,6 +10,8 @@
 from copy import deepcopy
 
 from fastapi.testclient import TestClient
+
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 import pytest
 
 from src.console_asgi import build_console_app
@@ -51,6 +53,18 @@ def test_http_batch_failure_retry_stale_and_restart(workflow_postgres, tmp_path,
     before_bindings, before_events = reviews.read_bindings(), reviews.read_events()
     data = {"snapshot_id": sid, "snapshot_revision": console.objects_revision(sid), "object_ids": ids,
             'applicable': 'yes', 'complete': 'yes', 'placed_correctly': 'yes', 'evidence_not_applicable': 'yes'}
+
+    def unavailable_heads(*args, **kwargs):
+        raise WorkflowDocumentStoreError("offline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(console.workflow_document_store, "review_command_current_heads", unavailable_heads)
+        failed = client.post("/review/normal-risk/batch-confirm", data=data, follow_redirects=False)
+        assert failed.status_code == 400
+        assert 'data-error-code="workflow_document_unavailable"' in failed.text
+    assert console.workflow_document_store.list_document_objects(sid) == before
+    assert reviews.read_bindings() == before_bindings
+    assert reviews.read_events() == before_events
     outsider = console.create_account(username="onbenoemd", password="onbenoemd-secret", roles=("reviewer",))
     with pytest.raises(ConsoleError, match="reviewer_not_named_on_snapshot"):
         console.batch_review_normal_risk(

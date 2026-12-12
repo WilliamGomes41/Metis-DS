@@ -13,6 +13,8 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
 from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from tests.complete_workflow_support import complete_postgres as workflow_postgres  # noqa: F401
 from src.review.review_ledger import read_events
@@ -563,7 +565,6 @@ def test_native_batch_and_single_review_use_consistent_lock_order(workflow_postg
 def test_second_object_storage_conflict_rolls_back_batch(storage, tmp_path, monkeypatch, *, production_console):
     console, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
     before = _state(console, sid)
-    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
     original = console.workflow_document_store.apply_review_changes
     calls = []
     def conflict_after_sql(*args, **kwargs):
@@ -684,6 +685,17 @@ def test_boom_heading_post_uses_review_command(tmp_path, monkeypatch, *, product
         "snapshot_revision": _revision(sid, generation),
         "object_ids": selected,
     }
+    before_failure = _state(console, sid)
+
+    def unavailable_heads(*args, **kwargs):
+        raise WorkflowDocumentStoreError("offline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(console.workflow_document_store, "review_command_current_heads", unavailable_heads)
+        failed = client.post("/review/headings/batch-confirm", data=submission, follow_redirects=False)
+        assert failed.status_code == 400
+        assert 'data-error-code="workflow_document_unavailable"' in failed.text
+    assert _state(console, sid) == before_failure
     with monkeypatch.context() as patch:
         patch.setattr(psycopg, "connect", observe_connect)
         response = client.post("/review/headings/batch-confirm", data=submission, follow_redirects=False)

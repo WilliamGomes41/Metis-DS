@@ -7,7 +7,9 @@ local ``sources/private/`` remains the G0 stand-in for local development.
 """
 from __future__ import annotations
 
+from src.console_read_operations_v1 import require_document_store
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, docling_console_error
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.workflows import review_mutation_v1 as review_mutation
 from src.ingest.ingest_limits_v1 import UrlFetcher, default_url_fetcher
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
@@ -1840,7 +1842,6 @@ class OperationsConsole:
             return {**header,'decision_graph_evidence':prepared['decision_graph_evidence']}
         if '_document_inputs' not in header or 'decision_graph_evidence' in header:
             return header
-        from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
         try:
             if (header['_document_inputs'].get('formation_variant') == 'human'
                     and header['_document_inputs'].get('tree')):
@@ -1945,22 +1946,17 @@ class OperationsConsole:
             if envelope is not None and str(envelope.get('snapshot_id') or '') != snapshot_id:
                 raise ConsoleError('unknown_snapshot')
             return list(command.current_objects)
+        documents = require_document_store(self)
         if envelope is None:
             self._envelope(snapshot_id)
         elif str(envelope.get("snapshot_id") or "") != snapshot_id:
             raise ConsoleError("unknown_snapshot")
         reads = self._document_reads()
         def current():
-            documents = getattr(self, 'workflow_document_store', None)
-            if documents is not None and hasattr(documents, 'current_document_objects'):
-                try:
-                    return documents.current_document_objects(snapshot_id)
-                except Exception as exc:
-                    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
-                    if isinstance(exc, WorkflowDocumentStoreError):
-                        raise ConsoleError('workflow_document_unavailable') from exc
-                    raise
-            return current_revisions(self._load_objects(snapshot_id, remember=False), snapshot_id=snapshot_id)
+            try:
+                return documents.current_document_objects(snapshot_id)
+            except (AttributeError, WorkflowDocumentStoreError) as exc:
+                raise ConsoleError("workflow_document_unavailable") from exc
         if reads is None:
             return current()
         if snapshot_id not in reads.current_objects:
@@ -2703,7 +2699,6 @@ class OperationsConsole:
         record = envelope.get('prepared_source_extraction')
         if record and 'fragments' not in record:
             # Explicit old-layout reader, bound to the same captured extraction.
-            from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
             try:
                 extraction = self.workflow_document_store.review_source_extraction(
                     envelope['snapshot_id'], record.get('record_hash'))
@@ -2725,7 +2720,6 @@ class OperationsConsole:
         if not isinstance(record, dict):
             raise ConsoleError('source_extraction_integrity_failed')
         from src.workflows.formation_task_store_v1 import FormationTaskStore
-        from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
         from src.workflows.review_source_records_v1 import references
         from src.vorming.prepared_source_views_v1 import contract
         blocks, raw = references(objects)
