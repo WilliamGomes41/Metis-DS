@@ -129,3 +129,46 @@ and grant no allowance for new imports.
 | `src/g2_source_store.py::azure_blob_sdk_available` and `src/g2_source_store.py::load_azure_blob_sdk` | An absent optional Azure SDK must yield the existing availability result or controlled error. |
 | `src/cli.py::_production_console_app` | Apply command-specific storage and runtime settings before importing the console composition. |
 | `src/request_diagnostics_v1.py::AzureTelemetry.__init__` | Set telemetry controls before loading exporters and SDK providers. |
+
+## Tests coupled to Python implementation text
+
+Run `python scripts/check_test_sources.py --base origin/main --list` to see
+the same locations as the PR job. For each match the report shows its class,
+file, qualified function, detection rule and assertion lines. Lines help
+navigation only. The comparison uses file, scope, source expression and the
+assertion AST with multiplicity. Formatting and line shifts are neutral.
+A renamed test that still compares implementation text, a duplicate assertion
+or a replacement elsewhere introduces a new entry. After a deletion merges,
+the next base no longer permits that entry. CI uses the base checker once
+installed. No allowance file is maintained by contributors.
+
+The static scan follows `inspect.getsource` (including aliases) and
+`read_text` on recognizable Python paths through assignments, basic file
+readers, string operations and comprehensions into `assert`. It counts each
+test definition once across assertions and parameter sets. A label in an
+HTTP response or exported data is a functional check. Looking for the same
+label in the Python template is an implementation check. Structural checks
+via `ast.parse` remain valid. The scan does not execute tests, infer arbitrary
+helper behavior or track all possible paths through branches and mutations.
+
+### Reviewed baseline on 26c2076d
+
+| Category | Unique definitions | Assertions |
+| --- | ---: | ---: |
+| Implementation comparisons | 54 | 177 |
+| Intentional architectural contracts | 12 | 22 |
+| Helper functions, outside the test count | 2 | 3 |
+
+Seven tests use `getsource` in five files. The other 59 test definitions use
+`read_text`. Keep dependency boundaries, mandatory ownership, retired entry
+points and explicit migration boundaries separate from the replacement queue.
+The reviewed names in `CONTRACTS` only classify results. Additional text
+assertions there also require replacement with structural or behavioral proof.
+
+For the first behavioral replacements, inspect the SQL assertions in
+`tests/test_publication_registry_serving_authority_v1.py` and the audit
+exception check in `tests/test_publish_refusal_audit_v1.py`. The two helpers
+are `_refused_partial_configurations` in `tests/test_workflow_remaining_cutover_v1.py`
+and `_console` in `tests/test_t12_publication_readiness_authority.py`. The
+latter contains two unreachable assertions after a return on the baseline.
+They provide no executed evidence.

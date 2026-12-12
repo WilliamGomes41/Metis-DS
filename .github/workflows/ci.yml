@@ -51,6 +51,22 @@ jobs:
             cp "$path" "$checker"
           fi
           python -I "$checker" --root "$GITHUB_WORKSPACE" --base "$BASE_SHA"
+      - name: Reject new implementation-text tests
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          checker="$(mktemp)"
+          path=scripts/check_test_sources.py
+          test -f "$path"
+          entry="$(git ls-tree "$BASE_SHA" -- "$path")"
+          if [[ -n "$entry" ]]; then
+            git show "$BASE_SHA:$path" > "$checker"
+          else
+            # First rollout only. The inventory still comes from the immutable base.
+            cp "$path" "$checker"
+          fi
+          python -I "$checker" --root "$GITHUB_WORKSPACE" --base "$BASE_SHA" --list
       - name: Check domain contract import boundaries
         run: python scripts/check_architecture_boundaries.py
 
