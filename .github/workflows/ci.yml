@@ -67,6 +67,24 @@ jobs:
             cp "$path" "$checker"
           fi
           python -I "$checker" --root "$GITHUB_WORKSPACE" --base "$BASE_SHA" --list
+      - name: Reject new module boundary violations
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          checker_dir="$(mktemp -d)"
+          for file in check_module_boundaries.py check_architecture_boundaries.py check_import_cycles.py; do
+            path="scripts/$file"
+            test -f "$path"
+            entry="$(git ls-tree "$BASE_SHA" -- "$path")"
+            if [[ "$file" == check_module_boundaries.py && -z "$entry" ]]; then
+              # First rollout. Both inventories still use the same policy.
+              cp "$path" "$checker_dir/$file"
+            else
+              git show "$BASE_SHA:$path" > "$checker_dir/$file"
+            fi
+          done
+          python -Es "$checker_dir/check_module_boundaries.py" --root "$GITHUB_WORKSPACE" --base "$BASE_SHA" --list
       - name: Check domain contract import boundaries
         run: python scripts/check_architecture_boundaries.py
 
