@@ -67,6 +67,20 @@ class ReviewNavigationInputs:
     pending_object_ids: frozenset[str] = frozenset()
 
 
+def read_review_bindings(console, snapshot_id: str, *, objects=None) -> list:
+    """An empty list is authoritative only after a successful read."""
+    try:
+        if objects is None:
+            bindings = console.object_review_bindings(snapshot_id)
+        else:
+            bindings = console.object_review_bindings(snapshot_id, objects=objects)
+    except (AttributeError, WorkflowReviewStoreError) as exc:
+        raise ConsoleError("workflow_review_unavailable") from exc
+    if not isinstance(bindings, list):
+        raise ConsoleError("workflow_review_unavailable")
+    return bindings
+
+
 def read_pending_review_ids(console, snapshot_id: str) -> frozenset[str]:
     """Only an explicit empty result means no annotations are pending."""
     try:

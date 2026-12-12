@@ -22,6 +22,7 @@ from src.object_taxonomy_v1 import review_priority_rank
 from src.operations_console_v1 import OperationsConsole
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.review.review_cockpit_v1 import confirmable_proposed_type
+from src.review.review_passage_read_v1 import read_review_bindings
 from src.review.review_duty_v1 import FIRST_REVIEW, LANE_BATCH, is_slow_review_duty, review_duty_for
 from src.review.review_submission_contract_v1 import NORMAL_RISK_BATCH_MAX
 from src.review.review_interaction_v1 import (
@@ -31,18 +32,6 @@ from src.review.review_interaction_v1 import (
 
 
 NORMAL_RISK_BATCH_TYPES = frozenset({"definition", "explanation"})
-
-
-def _review_bindings_or_legacy(
-    console: OperationsConsole,
-    snapshot_id: str,
-) -> list[dict[str, Any]] | None:
-    try:
-        return console.object_review_bindings(snapshot_id)
-    except AttributeError:
-        # Thin deterministic test/compatibility consoles can intentionally
-        # omit the review-binding store. Production consoles expose it.
-        return None
 
 
 def _batch_type(obj: dict[str, Any]) -> str:
@@ -147,7 +136,7 @@ def render_normal_risk_batch_panel(
     objects, revision = snapshot if snapshot is not None else console.snapshot_objects_and_revision(snapshot_id)
     all_objects = objects
     if source_inputs is None:
-        bindings = _review_bindings_or_legacy(console, snapshot_id)
+        bindings = read_review_bindings(console, snapshot_id)
         fragments = console.review_source_fragments(snapshot_id)
     else:
         bindings, fragments = source_inputs
@@ -314,6 +303,7 @@ class ProportionateReviewConsole(OperationsConsole):
             raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT, current_revision=revision)
         current = {row["object_id"]: row for row in objects}
         selected: list[dict[str, Any]] = []
+        bindings = read_review_bindings(self, snapshot_id)
         for object_id in ids:
             target = current.get(object_id)
             if target is None:
@@ -321,7 +311,7 @@ class ProportionateReviewConsole(OperationsConsole):
             duty = review_duty_for(
                 target,
                 review_path=review_path,
-                bindings=_review_bindings_or_legacy(self, snapshot_id),
+                bindings=bindings,
                 fragments=self.review_source_fragments(snapshot_id),
             )
             if not (
@@ -446,7 +436,7 @@ def install_proportionate_review_routes(
                 for row in normal_risk_batch_queue(
                     current.values(),
                     review_path=review_path,
-                    bindings=_review_bindings_or_legacy(console, snapshot_id),
+                    bindings=read_review_bindings(console, snapshot_id),
                     fragments=console.review_source_fragments(snapshot_id),
                 )
             }
@@ -477,8 +467,8 @@ def install_proportionate_review_routes(
         remaining = normal_risk_batch_queue(
             console.snapshot_objects(snapshot_id),
             review_path=review_path,
-            bindings=_review_bindings_or_legacy(console, snapshot_id),
-                    fragments=console.review_source_fragments(snapshot_id),
+            bindings=read_review_bindings(console, snapshot_id),
+            fragments=console.review_source_fragments(snapshot_id),
         )
         target = (
             f"/review?document={snapshot_id}&task=batch"

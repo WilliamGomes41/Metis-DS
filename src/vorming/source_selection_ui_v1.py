@@ -323,20 +323,20 @@ def _blockage_html(report, esc):
 def render_source_accountability(console, account, document):
     """Move the existing document inventory and exclusion form as one view."""
     from src import console_presentation_v1 as ui
-    from src.review.review_inventory_ui_v1 import _review_bindings, _review_inventory
+    from src.review.review_inventory_ui_v1 import _review_inventory
+    from src.review.review_passage_read_v1 import read_review_bindings, read_review_document
     from src.review.beslisboom_path_v1 import review_path_for_klasse
     console._require_role(account['account_id'], 'reviewer')
     envelope = console._envelope(document)
     if account['account_id'] not in envelope.get('named_reviewers', []):
         raise ConsoleError('reviewer_not_named_on_snapshot')
     if getattr(console, 'workflow_document_store', None) is not None:
-        from src.review.review_passage_read_v1 import read_review_document
         inputs = read_review_document(console, account, document, current_only=True)
         envelope, objects, revision, bindings = inputs.envelope, inputs.objects, inputs.revision, inputs.bindings
         fragments = inputs.fragments
     else:
         objects, revision = console.snapshot_objects_and_revision(document)
-        bindings = _review_bindings(console, document, objects=objects)
+        bindings = read_review_bindings(console, document, objects=objects)
         fragments = console.review_source_fragments(document)
     panel = _review_inventory(document, objects,
         review_path=review_path_for_klasse(envelope['class']), bindings=bindings,

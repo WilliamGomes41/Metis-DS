@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
-from src.review.review_passage_read_v1 import read_pending_review_ids
+from src.review.review_passage_read_v1 import read_pending_review_ids, read_review_bindings
 from src.review.heading_batch_v1 import confirm_heading_batch
 from src.review.four_eyes_v1 import requires_four_eyes, content_requires_four_eyes
 from src.settings.api_access_v1 import ApiAccessConflict, ApiAccessError, ApiAccessStoreError, PostgresApiAccessStore, DEFAULT_SCOPES, VALID_SCOPES
@@ -129,7 +129,7 @@ from src.review.review_inventory_read_v1 import (
     _review_inventory_selection, review_check_rows,
 )
 from src.review.review_inventory_ui_v1 import (
-    _SOURCE_KIND_LABELS, _review_bindings, _review_inventory, _review_task_header,
+    _SOURCE_KIND_LABELS, _review_inventory, _review_task_header,
     _snapshot_revision_input, _source_category_tiles,
 )
 from src.console_presentation_v1 import (
@@ -1681,7 +1681,7 @@ def _review_document_source_inputs(console, snapshot_id, objects, read_inputs):
     if fragments is not None:
         from src.vorming.prepared_source_views_v1 import prepare
         fragments = prepare(fragments).fragments
-    return _review_bindings(console, snapshot_id, objects=objects), fragments
+    return read_review_bindings(console, snapshot_id, objects=objects), fragments
 
 
 def _review_detail_projection(console, account, snapshot_id, obj, objects, review_path, read_inputs):
@@ -1690,7 +1690,7 @@ def _review_detail_projection(console, account, snapshot_id, obj, objects, revie
     if read_inputs is not None:
         bindings, fragments = read_inputs.bindings, read_inputs.fragments
     else:
-        bindings = _review_bindings(console, snapshot_id, objects=objects)
+        bindings = read_review_bindings(console, snapshot_id, objects=objects)
         fragments = console.review_source_fragments(snapshot_id)
     projection = source_accountability(objects, review_path=review_path,
                                       bindings=bindings, fragments=fragments)
@@ -1805,7 +1805,7 @@ def _render_review_room(
                 from src.review.review_passage_read_v1 import ReviewPassageInputs
                 focused_inputs = read_inputs
                 if focused_inputs is None:
-                    local_bindings = _review_bindings(console, chosen, objects=snapshot_objects) or []
+                    local_bindings = read_review_bindings(console, chosen, objects=snapshot_objects)
                     local_fragments = console.review_source_fragments(chosen)
                     try:
                         console.open_source_passage(snapshot_id=chosen, object_id=chosen_object_id)

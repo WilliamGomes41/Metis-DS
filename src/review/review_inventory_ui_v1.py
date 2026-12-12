@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from src.vorming.admission_gate_v1 import admission_of
 from src.vorming.source_label_hint_v1 import source_label_hint
 from src.review.source_context_review_v1 import role_of
-from src.operations_console_v1 import ConsoleError, OperationsConsole, review_card_sentence
+from src.operations_console_v1 import review_card_sentence
 from src.publication.publication_readiness_v1 import review_followup_queues
 from src.review.proportionate_review_v1 import review_queue_page as _review_queue_page
 from src.review.review_inventory_read_v1 import _review_inventory_selection
@@ -27,18 +27,6 @@ def _review_task_header(snapshot_id: str, title: str, description: str) -> str:
         {_task_links("review")}
       </header>
     '''
-
-
-def _review_bindings(console: OperationsConsole, snapshot_id: str, *, objects=None) -> list[dict[str, Any]] | None:
-    """Actor routes when bindings exist; governance fallback for projection consoles."""
-    try:
-        return console.object_review_bindings(snapshot_id, objects=objects)
-    except AttributeError:
-        return None
-    except ConsoleError as exc:
-        if exc.code == "unknown_snapshot":
-            return None
-        raise
 
 
 _SOURCE_KIND_LABELS = {
