@@ -681,13 +681,21 @@ def _scenario_review_flow(request, tmp_path, monkeypatch):
     return config
 
 
-def _scenario_heading_batch(request, tmp_path, monkeypatch):
+def _scenario_content_batch(request, tmp_path, monkeypatch):
+    # T13 checks per-object audit coverage. A08 exercises decision-tree paths
+    # separately because binding the graph first creates graph-wide revisions.
     config = request.getfixturevalue("workflow_postgres")
-    from tests import test_a08_heading_batch_atomic as a08
-    from tests.test_review_batch_atomic_postgres import _console as native
-    a08.test_success_duplicates_repeat_and_stale(
-        lambda root: native(root, config), tmp_path,
-        production_console=request.getfixturevalue("production_console"))
+    console = _review_tier(tmp_path, config)
+    sid, reviewer, queue = _ingest(console)
+    ids = [row["object_id"] for row in queue]
+    assert len(set(ids)) == 2
+    approved = console.batch_review_normal_risk(
+        actor_id=reviewer, snapshot_id=sid, object_ids=ids,
+        expected_revision=console.objects_revision(sid),
+        assessment=affirmative_assessment(), evidence_not_applicable=True,
+    )
+    assert {row["object_id"] for row in approved} == set(ids)
+    assert all(row["governance"]["validation_status"] == "approved" for row in approved)
     return config
 
 
@@ -719,7 +727,7 @@ def _scenario_publish_withdraw(request, tmp_path, monkeypatch):
 
 CLEAN_SCENARIOS = {
     "approve_revise_correct_class_change_delete_unpublished": _scenario_review_flow,
-    "heading_batch_confirm": _scenario_heading_batch,
+    "content_batch_confirm": _scenario_content_batch,
     "source_repair": _scenario_source_repair,
     "reprocessing_retry": _scenario_reprocessing,
     "publish_withdraw_recovery": _scenario_publish_withdraw,
@@ -732,9 +740,35 @@ def test_t13_clean_tier_r_run_has_zero_candidates(request, tmp_path, monkeypatch
     rows = _aggregate(config)
     print("T13_CLEAN", scenario, rows)
     assert rows.get(CANDIDATE, (0, 0))[0] == 0
-    if scenario == "approve_revise_correct_class_change_delete_unpublished":
+    if scenario in {"approve_revise_correct_class_change_delete_unpublished", "content_batch_confirm"}:
         # Informative: later versions exist and are classified as covered.
         assert rows.get("gedekt_event", (0, 0))[0] >= 2
+
+
+def test_t13_path_batch_adds_only_event_covered_versions(workflow_postgres, tmp_path):
+    from src.review.heading_batch_v1 import confirm_heading_batch
+    from tests.test_a08_heading_batch_atomic import _setup_paths
+
+    def flagged_versions():
+        with _role(workflow_postgres) as conninfo:
+            result = _run_check(conninfo, detail="1")
+        assert result.returncode == 0
+        lines = result.stdout.splitlines()
+        return lines[lines.index(DETAIL_HEADER) + 1:]
+
+    console, accounts, sid, ids = _setup_paths(
+        tmp_path, factory=lambda root: _review_tier(root, workflow_postgres),
+    )
+    # Compare exact identities so a new gap cannot replace an existing one.
+    before = flagged_versions()
+    covered = _aggregate(workflow_postgres).get("gedekt_event", (0, 0))[0]
+    approved = confirm_heading_batch(
+        console, actor_id=accounts["reviewer"]["account_id"], snapshot_id=sid,
+        object_ids=ids, expected_revision=console.objects_revision(sid),
+    )
+    assert {row["object_id"] for row in approved} == set(ids)
+    assert flagged_versions() == before
+    assert _aggregate(workflow_postgres)["gedekt_event"][0] == covered + len(ids)
 
 
 def test_t13_synthetic_tier_d_shape_is_a_candidate(workflow_postgres, tmp_path):

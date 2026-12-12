@@ -82,7 +82,6 @@ from src.review.review_duty_v1 import (
     SECOND_REVIEW, exact_current_approver_ids, is_slow_review_duty, next_ordinary_object_id,
     review_duty_for, reviewer_route_for, slow_review_kind,
 )
-from src.review.heading_batch_v1 import STRUCTURE_CONFIRMATION, confirm_heading_batch
 from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, is_g2_locator
 from src.integrity_kernel import compute_canonical_object_hash, schema_errors, sha256_bytes, stamp_canonical_hashes
@@ -3237,6 +3236,10 @@ class OperationsConsole:
                                           bindings=binding_authority, fragments=source_fragments)
             route = reviewer_route_for(target, review_path=review_path, reviewer_id=actor_id,
                                        bindings=binding_authority, fragments=source_fragments)
+            if decision == "approve" and review_path != "boom" and (
+                is_structural_projection(target) or confirmed == "heading"
+            ):
+                raise ConsoleError("structure_confirmation_command_required")
             if decision == "approve" and (review_path == "boom" or not current_duty):
                 if any(
                     row.get("reviewer_id") == actor_id and row.get("decision") == "approve"
@@ -3249,17 +3252,13 @@ class OperationsConsole:
             if review_path != "boom":
                 if is_structural_projection(target):
                     review_domain = "structure"
-                    if decision == "approve" and not (
-                        STRUCTURE_CONFIRMATION.get() and str(confirmed_object_type or "") == "heading"
-                    ):
-                        raise ConsoleError("structure_confirmation_command_required")
                 elif is_source_record(target):
                     review_domain = "source_disposition"
                     if decision == "approve" or apply_type:
                         raise ConsoleError("source_context_not_knowledge")
                 elif not content_reviewable(target):
                     review_domain = "technical_repair"
-                if decision == "approve" and review_domain != "structure":
+                if decision == "approve":
                     if is_admission_blocked(target, review_path=review_path):
                         raise ConsoleError("blocked_candidate_not_reviewable")
                     if not current_duty:
@@ -4047,24 +4046,6 @@ class OperationsConsole:
     def confirm_source_context(self, **command: Any) -> dict[str, Any]:
         from src.review.source_context_commands_v1 import confirm_source_context
         return confirm_source_context(self, **command)
-
-    def batch_confirm_headings(
-        self,
-        *,
-        actor_id: str,
-        snapshot_id: str,
-        object_ids: Iterable[str],
-        expected_revision: str | None = None,
-        interaction_evidence: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        return confirm_heading_batch(
-            self,
-            actor_id=actor_id,
-            snapshot_id=snapshot_id,
-            object_ids=object_ids,
-            expected_revision=expected_revision,
-            interaction_evidence=interaction_evidence,
-        )
 
     def correct_object(
         self,

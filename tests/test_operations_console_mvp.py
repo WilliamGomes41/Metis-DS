@@ -388,10 +388,12 @@ def test_uploader_cannot_be_the_sole_required_reviewer(tmp_path: Path, *, produc
     receipt = _ingest_html(console, accounts)
     uploader = accounts["researcher"]["account_id"]
     objects = console.snapshot_objects(receipt["snapshot_id"])
-    target = next(obj for obj in objects if obj["object_type"] != "document")
-    closed = "heading" if target["object_type"] == "heading" else "explanation"
-    console.batch_confirm_headings(actor_id=uploader, snapshot_id=receipt["snapshot_id"],
-        object_ids=[target["object_id"]], expected_revision=console.objects_revision(receipt["snapshot_id"]))
+    from tests.ko_review_fixture_support import affirmative_assessment
+    sid = receipt["snapshot_id"]
+    candidates = [obj for obj in console.snapshot_objects(sid) if obj["object_type"] == "unclassified"]
+    console.review_object(actor_id=uploader, snapshot_id=sid, object_id=candidates[0]["object_id"],
+        decision="approve", confirmed_object_type="explanation",
+        assessment=affirmative_assessment(), evidence_not_applicable=True)
     consider = console.consider_publish(
         actor_id=accounts["publisher"]["account_id"],
         snapshot_id=receipt["snapshot_id"],
@@ -400,10 +402,9 @@ def test_uploader_cannot_be_the_sole_required_reviewer(tmp_path: Path, *, produc
     assert "second_named_reviewer_required" in consider["blockers"]
 
     other = accounts["reviewer"]["account_id"]
-    refreshed = console.snapshot_objects(receipt["snapshot_id"])
-    target = next(obj for obj in refreshed if obj["object_id"] == target["object_id"])
-    console.batch_confirm_headings(actor_id=other, snapshot_id=receipt["snapshot_id"],
-        object_ids=[target["object_id"]], expected_revision=console.objects_revision(receipt["snapshot_id"]))
+    console.review_object(actor_id=other, snapshot_id=sid, object_id=candidates[1]["object_id"],
+        decision="approve", confirmed_object_type="explanation",
+        assessment=affirmative_assessment(), evidence_not_applicable=True)
     consider_after = console.consider_publish(
         actor_id=accounts["publisher"]["account_id"],
         snapshot_id=receipt["snapshot_id"],

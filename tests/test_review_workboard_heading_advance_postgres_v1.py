@@ -107,14 +107,37 @@ def test_guideline_headings_stay_out_of_review_before_and_after_historical_confi
     before = console.review_workboard_summaries(str(reviewer["account_id"]))[snapshot_id]
     assert before["heading_pending"] == before["actionable_structure_duties"] == 0
 
-    console.batch_confirm_headings(
-        actor_id=reviewer["account_id"],
-        snapshot_id=snapshot_id,
-        object_ids=[str(row["object_id"]) for row in headings],
-        expected_revision=console.objects_revision(snapshot_id),
-    )
+    # Load a historical structure approval directly as persisted data.
+    from src.integrity_kernel import stamp_canonical_hashes, exact_review_snapshot_hash
+    from src.publication.publish_authorization_v1 import still_matches, tuple_record
+    from src.review.review_ledger import read_events, verify_ledger
+    from tests.production_support import restart_production
 
-    heading_ids = {str(item["object_id"]) for item in headings}
+    rows = console._load_objects(snapshot_id)
+    row = next(item for item in rows if item["object_id"] == headings[0]["object_id"])
+    row["confirmed_object_type"] = "heading"
+    row["governance"].update(validation_status="approved", validated_by=reviewer["username"],
+                             validation_date="2025-04-04")
+    stamp_canonical_hashes(row)
+    digest = exact_review_snapshot_hash(row)
+    row["governance"]["review_snapshot_hash"] = digest
+    console._save_objects(snapshot_id, rows)
+    binding = tuple_record(object_id=row["object_id"], object_version=row["object_version"],
+                           canonical_object_hash=digest, confirmed_object_type="heading",
+                           reviewer=reviewer["username"], reviewer_id=reviewer["account_id"], decision="approve")
+    binding["review_domain"] = "structure"
+    store = console.workflow_review_store
+    store.apply_review_binding_delta(snapshot_id, [], [binding])
+    event = store.append_event(event_type="structure_approve", object_id=row["object_id"],
+                               object_version=row["object_version"], actor=reviewer["username"],
+                               details={"snapshot_id": snapshot_id, "review_snapshot_hash": digest,
+                                        "review_domain": "structure", "reviewer_id": reviewer["account_id"]})
+    console = restart_production(console)
+    persisted = next(item for item in console.snapshot_objects(snapshot_id) if item["object_id"] == row["object_id"])
+    assert still_matches(console.object_review_bindings(snapshot_id)[0], persisted)
+    assert event in read_events(console._ledger_path)
+    assert verify_ledger(console._ledger_path) == []
+    heading_ids = {row["object_id"]}
     confirmed = {
         str(row["object_id"]): (row.get("governance") or {}).get("validation_status")
         for row in console.snapshot_objects(snapshot_id)

@@ -558,14 +558,12 @@ def test_g2_still_blocks_publish(tmp_path: Path, *, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     receipt = _ingest_html(console, accounts)
-    target = next(
-        obj
-        for obj in console.snapshot_objects(receipt["snapshot_id"])
-        if obj["object_type"] != "document"
-    )
-    for actor in (accounts["reviewer"]["account_id"], accounts["researcher"]["account_id"]):
-        console.batch_confirm_headings(actor_id=actor, snapshot_id=receipt["snapshot_id"],
-            object_ids=[target["object_id"]], expected_revision=console.objects_revision(receipt["snapshot_id"]))
+    sid = receipt["snapshot_id"]
+    candidates = [obj for obj in console.snapshot_objects(sid) if obj["object_type"] == "unclassified"]
+    for index, role in enumerate(("reviewer", "researcher")):
+        console.review_object(actor_id=accounts[role]["account_id"], snapshot_id=sid,
+            object_id=candidates[index]["object_id"], decision="approve", confirmed_object_type="explanation",
+            assessment=affirmative_assessment(), evidence_not_applicable=True)
     result = console.publish(
         actor_id=accounts["publisher"]["account_id"],
         snapshot_id=receipt["snapshot_id"],

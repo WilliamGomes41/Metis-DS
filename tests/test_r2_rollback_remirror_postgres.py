@@ -21,6 +21,7 @@ import threading
 from contextlib import contextmanager
 
 import pytest
+from src.review.heading_batch_v1 import confirm_heading_batch
 
 from src.review.proportionate_review_v1 import _batch_type, normal_risk_batch_queue
 from src.workflows import review_mutation_v1 as review_mutation
@@ -545,12 +546,11 @@ def test_r4_inner_nested_fault_with_remirror_failure_logs_one_warning(workflow_p
 
 def test_r6_heading_batch_route_does_not_enter_inherited_compensation(workflow_postgres, tmp_path, monkeypatch):
     """R6: observe the heading_batch route under a fault; behaviour unchanged."""
-    from src.operations_console_v1 import review_lane
-    console, rid, sid, _queue = _setup(tmp_path, workflow_postgres)
-    headings = [r for r in console.snapshot_objects(sid)
-                if r.get("object_type") != "document" and review_lane(r, review_path="richtlijn") == "fast"
-                and (r.get("governance") or {}).get("validation_status") not in {"approved", "rejected", "superseded"}]
-    assert headings
+    from tests.test_a08_heading_batch_atomic import _setup_paths
+    console, accounts, sid, ids = _setup_paths(
+        tmp_path, factory=lambda root: _console(root, workflow_postgres),
+    )
+    rid = accounts["reviewer"]["account_id"]
     before, before_ledger = _state(console, sid), _ledger_state_bytes(console)
     entered = []
 
@@ -563,8 +563,8 @@ def test_r6_heading_batch_route_does_not_enter_inherited_compensation(workflow_p
     _inject_fault(monkeypatch, flag)
     _spy_writes(monkeypatch, console, flag, writes)
     with pytest.raises(RuntimeError, match="r2_injected_fault"):
-        console.batch_confirm_headings(actor_id=rid, snapshot_id=sid,
-                                       object_ids=[r["object_id"] for r in headings],
+        confirm_heading_batch(console, actor_id=rid, snapshot_id=sid,
+                                       object_ids=ids,
                                        expected_revision=console.objects_revision(sid))
     print("R6", {"entered": entered, "writes_after_fault": writes})
     assert flag.is_set()

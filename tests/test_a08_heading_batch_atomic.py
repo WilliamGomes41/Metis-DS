@@ -7,6 +7,7 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+import json
 from copy import deepcopy
 
 import psycopg
@@ -17,6 +18,7 @@ from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreEr
 
 from src.operations_console_v1 import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from tests.complete_workflow_support import complete_postgres as workflow_postgres  # noqa: F401
+from src.review.heading_batch_v1 import confirm_heading_batch
 from src.review.review_ledger import read_events
 from tests.test_v219_review_duty_queue import _console, _accounts, _ingest
 from tests.ko_review_fixture_support import affirmative_assessment
@@ -28,6 +30,23 @@ def _setup(root, factory=None, *, production_console):
     receipt = _ingest(console, accounts)
     sid = receipt["snapshot_id"]
     ids = [row["object_id"] for row in console.snapshot_objects(sid) if row.get("object_type") == "heading"][:2]
+    assert len(ids) == 2
+    return console, accounts, sid, ids
+
+
+def _setup_paths(root, factory=None, *, production_console=None):
+    from tests.decision_tree_test_support import install_fragment_proposer
+    from tests.test_v225_beslisboom_path import _boom_freeze_bytes, _ingest_boom
+
+    console = factory(root) if factory else _console(root, production_console=production_console)
+    install_fragment_proposer(console)
+    accounts = _accounts(console)
+    tree = json.loads(_boom_freeze_bytes())
+    tree["paths"].insert(0, {"id": "start", "text": "Valrisico bij ouderen"})
+    tree["branches"].insert(0, {"from": "start", "to": "path-screening"})
+    sid = _ingest_boom(console, accounts, data=json.dumps(tree).encode())["snapshot_id"]
+    ids = [row["object_id"] for row in console.snapshot_objects(sid)
+           if row.get("proposed_object_type") == "path"]
     assert len(ids) == 2
     return console, accounts, sid, ids
 
@@ -95,7 +114,6 @@ def _fail_native_write(console, sid, table, *, object_id=None, timing='AFTER'):
         con.execute(sql.SQL('CREATE TRIGGER a08_write_failure {} {} ON workflow.{} FOR EACH ROW EXECUTE FUNCTION workflow.a08_write_failure()').format(sql.SQL(timing), action, sql.Identifier(table)))
 
 def _new_process_state(root, sid, mode):
-    import json
     import subprocess
     import sys
     code = '''
@@ -117,7 +135,7 @@ print(json.dumps(_state(console, sid)))
 
 
 def test_later_binding_failure_is_atomic_after_restart(tmp_path, monkeypatch, *, production_console):
-    console, accounts, sid, ids = _setup(tmp_path, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, production_console=production_console)
     before = _state(console, sid)
     failures = _observe_command_failures(console, monkeypatch, sid)
     _fail_native_write(console, sid, 'publish_authorizations', object_id=ids[1])
@@ -163,15 +181,15 @@ def test_postgres_local_review_storage_is_refused(workflow_postgres, tmp_path):
 
 
 def _confirm(console, accounts, sid, ids, revision):
-    """Exercise the retained transaction for historical heading objects."""
-    return console.batch_confirm_headings(actor_id=accounts["reviewer"]["account_id"],
+    """Exercise the retained transaction for decision-tree paths."""
+    return confirm_heading_batch(console, actor_id=accounts["reviewer"]["account_id"],
         snapshot_id=sid, object_ids=ids, expected_revision=revision)
 
 
 @pytest.mark.parametrize("position", [1, 2])
 @pytest.mark.parametrize("write", ["objects", "bindings", "envelope", "audit"])
 def test_write_failure_preserves_complete_state(storage, tmp_path, monkeypatch, position, write, *, production_console):
-    console, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, storage, production_console=production_console)
     before = _state(console, sid)
     failures = _observe_command_failures(console, monkeypatch, sid)
     table = {'objects':'document_objects', 'bindings':'publish_authorizations',
@@ -188,7 +206,7 @@ def test_write_failure_preserves_complete_state(storage, tmp_path, monkeypatch, 
 
 
 def test_late_conflict_discards_own_first_member(storage, tmp_path, monkeypatch, *, production_console):
-    console, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, storage, production_console=production_console)
     before = _state(console, sid)
     original = console.review_object
     calls = 0
@@ -207,7 +225,7 @@ def test_late_conflict_discards_own_first_member(storage, tmp_path, monkeypatch,
 
 
 def test_success_duplicates_repeat_and_stale(storage, tmp_path, *, production_console):
-    console, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, storage, production_console=production_console)
     revision = console.objects_revision(sid)
     _confirm(console, accounts, sid, ids + ids, revision)
     restarted = storage(tmp_path)
@@ -218,13 +236,15 @@ def test_success_duplicates_repeat_and_stale(storage, tmp_path, *, production_co
     with pytest.raises(ConsoleError, match=SNAPSHOT_OBJECT_WRITE_CONFLICT):
         _confirm(console, accounts, sid, ids, revision)
     assert _state(storage(tmp_path), sid) == committed
-    _confirm(console, accounts, sid, ids, committed[3])
+    # Approved paths have no remaining actionable structure duty.
+    with pytest.raises(ConsoleError, match="fast_lane_heading_required"):
+        _confirm(console, accounts, sid, ids, committed[3])
     assert _state(storage(tmp_path), sid) == committed
 
 
 @pytest.mark.parametrize("rejection", ["role", "not_named", "unsuitable", "unknown", "empty", "published"])
 def test_direct_rejections_make_no_writes(storage, tmp_path, rejection, *, production_console):
-    console, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, storage, production_console=production_console)
     actor = accounts["reviewer"]["account_id"]
     selected = ids
     if rejection == "role":
@@ -232,7 +252,7 @@ def test_direct_rejections_make_no_writes(storage, tmp_path, rejection, *, produ
     elif rejection == "not_named":
         actor = console.create_account(username="outsider", password="isolated-test", roles=("reviewer",))["account_id"]
     elif rejection == "unsuitable":
-        selected = ids + [next(row["object_id"] for row in console.snapshot_objects(sid) if row.get("object_type") != "heading")]
+        selected = ids + [next(row["object_id"] for row in console.snapshot_objects(sid) if row["object_id"] not in ids)]
     elif rejection == "unknown":
         selected = ids + ["nonexistent-a08"]
     elif rejection == "published":
@@ -246,7 +266,7 @@ def test_direct_rejections_make_no_writes(storage, tmp_path, rejection, *, produ
         selected = []
     before = _state(console, sid)
     with pytest.raises(ConsoleError):
-        console.batch_confirm_headings(actor_id=actor, snapshot_id=sid, object_ids=selected, expected_revision=before[3])
+        confirm_heading_batch(console, actor_id=actor, snapshot_id=sid, object_ids=selected, expected_revision=before[3])
     # Observe the failed command before startup reconciliation can rewrite the
     # legacy seeded envelope. Every persisted field must still match exactly.
     assert _state(console, sid) == before
@@ -259,22 +279,28 @@ def test_direct_rejections_make_no_writes(storage, tmp_path, rejection, *, produ
 
 
 def test_direct_command_success_and_late_failure(storage, tmp_path, monkeypatch, *, production_console):
-    console, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, storage, production_console=production_console)
     actor = accounts["reviewer"]["account_id"]
     before = _state(console, sid)
     original = console.review_object
 
     def fail_second(**command):
         if command["object_id"] == ids[1]:
+            with pytest.raises(ConsoleError, match="reviewer_role_required"):
+                confirm_heading_batch(console, actor_id=accounts["publisher"]["account_id"],
+                                      snapshot_id=sid, object_ids=[ids[1]], expected_revision=command["expected_revision"])
             raise RuntimeError("a08_late_member")
         return original(**command)
 
+    with pytest.raises(ConsoleError, match=SNAPSHOT_OBJECT_WRITE_CONFLICT):
+        confirm_heading_batch(console, actor_id=actor, snapshot_id=sid, object_ids=ids)
+    assert _state(console, sid) == before
     monkeypatch.setattr(console, "review_object", fail_second)
     with pytest.raises(RuntimeError, match="a08_late_member"):
-        console.batch_confirm_headings(actor_id=actor, snapshot_id=sid, object_ids=ids, expected_revision=before[3])
+        confirm_heading_batch(console, actor_id=actor, snapshot_id=sid, object_ids=ids, expected_revision=before[3])
     assert _state(storage(tmp_path), sid) == before
     monkeypatch.setattr(console, "review_object", original)
-    result = console.batch_confirm_headings(actor_id=actor, snapshot_id=sid, object_ids=ids, expected_revision=before[3])
+    result = confirm_heading_batch(console, actor_id=actor, snapshot_id=sid, object_ids=ids, expected_revision=before[3])
     assert {row["object_id"] for row in result} == set(ids)
     assert console.objects_revision(sid) != before[3]
 
@@ -283,7 +309,7 @@ def test_concurrent_same_revision_preserves_winner(storage, tmp_path, monkeypatc
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    first, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
+    first, accounts, sid, ids = _setup_paths(tmp_path, storage, production_console=production_console)
     # Independent runtimes also prove the native row lock, not just flock.
     second_root = tmp_path / "worker2" if hasattr(first, "workflow_review_store") else tmp_path
     second = storage(second_root)
@@ -328,7 +354,7 @@ def test_native_final_commit_failure_preserves_fresh_state(workflow_postgres, tm
     import psycopg
     from tests.test_review_batch_atomic_postgres import _console as native
     factory = lambda root: native(root, workflow_postgres)
-    console, accounts, sid, ids = _setup(tmp_path, factory, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, factory, production_console=production_console)
     before = _state(console, sid)
     failures = _observe_command_failures(console, monkeypatch, sid)
     applied, refreshes = [], []
@@ -359,7 +385,7 @@ def test_batch_and_single_review_overlap_preserves_winner(storage, tmp_path, mon
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    first, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
+    first, accounts, sid, ids = _setup_paths(tmp_path, storage, production_console=production_console)
     # Independent runtime locks force serialization through native PostgreSQL,
     # rather than preventing the contender from reaching its SQL lock attempt.
     second_root = tmp_path / "contender-runtime" if hasattr(first, "workflow_review_store") else tmp_path
@@ -367,14 +393,14 @@ def test_batch_and_single_review_overlap_preserves_winner(storage, tmp_path, mon
     second.source_store = first.source_store
     second.immutable_source_store = first.immutable_source_store
     content_id = next(row["object_id"] for row in first.snapshot_objects(sid)
-                      if row["object_type"] == "unclassified")
+                      if row.get("proposed_object_type") == "node")
     revision = first.objects_revision(sid)
     ready, contender_entered = Event(), Event()
     second_kind = "single" if first_kind == "batch" else "batch"
     def command(console, kind):
         try:
             if kind == "batch":
-                console.batch_confirm_headings(actor_id=accounts["reviewer"]["account_id"],
+                confirm_heading_batch(console, actor_id=accounts["reviewer"]["account_id"],
                     snapshot_id=sid, object_ids=ids, expected_revision=revision)
             else:
                 console.review_object(actor_id=accounts["reviewer"]["account_id"], snapshot_id=sid,
@@ -409,10 +435,11 @@ def test_batch_and_single_review_overlap_preserves_winner(storage, tmp_path, mon
         assert loser.result(timeout=20) == SNAPSHOT_OBJECT_WRITE_CONFLICT
     fresh = storage(tmp_path)
     after = _state(fresh, sid)
-    approved_ids = {row["object_id"] for row in after[0]
+    current = fresh.snapshot_objects(sid)
+    approved_ids = {row["object_id"] for row in current
                     if row["object_id"] in ids and row["governance"]["validation_status"] == "approved"}
     assert approved_ids == (set(ids) if first_kind == "batch" else set())
-    content_status = next(row["governance"]["validation_status"] for row in after[0]
+    content_status = next(row["governance"]["validation_status"] for row in current
                           if row["object_id"] == content_id)
     assert content_status == ("rejected" if first_kind == "single" else "needs_review")
     events = [event for event in after[4] if event.get("object_id") in ids + [content_id]
@@ -433,7 +460,7 @@ def test_native_post_commit_refresh_failure_preserves_success(workflow_postgres,
     from src.review import review_command_v1 as commands
     from tests.test_review_batch_atomic_postgres import _console as native
     factory = lambda root: native(root, workflow_postgres)
-    console, accounts, sid, ids = _setup(tmp_path, factory, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, factory, production_console=production_console)
     before = _state(console, sid)
     committed, injected = [], []
     transaction = commands.workflow_transaction
@@ -456,12 +483,12 @@ def test_native_post_commit_refresh_failure_preserves_success(workflow_postgres,
                for row in fresh.snapshot_objects(sid) if row['object_id'] in ids)
     assert len([event for event in after[4] if event.get('object_id') in ids]) == 2
     assert after[3] != before[3] and after[5] > before[5]
-    import json
     assert _new_process_state(tmp_path, sid, 'postgres') == json.loads(json.dumps(after))
     assert [row['object_id'] for row in rows] == ids
     with pytest.raises(ConsoleError, match=SNAPSHOT_OBJECT_WRITE_CONFLICT):
         _confirm(console, accounts, sid, ids, before[3])
-    _confirm(console, accounts, sid, ids, after[3])
+    with pytest.raises(ConsoleError, match="fast_lane_heading_required"):
+        _confirm(console, accounts, sid, ids, after[3])
     assert _state(factory(tmp_path), sid) == after
 
 
@@ -484,15 +511,18 @@ def test_native_batch_and_single_review_use_consistent_lock_order(workflow_postg
     receipt = _ingest(batch, accounts, data=(
         b'<html><body><h1>Begrippen</h1><h2>1 Begrippen</h2>'
         b'<p>De Dutch Job Group is een meetinstrument voor werkbelasting.</p>'
-        b'<p>Een observatie is een systematische waarneming van gedrag.</p></body></html>'
+        b'<p>Een observatie is een systematische waarneming van gedrag.</p>'
+        b'<p>Een score is een numerieke waarde van een observatie.</p></body></html>'
     ))
     sid = receipt["snapshot_id"]
-    ids = [row["object_id"] for row in batch.snapshot_objects(sid) if row["object_type"] == "heading"][:2]
-    assert len(ids) == 2
+
     single = native(tmp_path / "other-runtime", workflow_postgres)
     single.source_store = batch.source_store
-    content = normal_risk_batch_queue(single.snapshot_objects(sid), review_path="richtlijn",
-        fragments=single.review_source_fragments(sid), bindings=single.object_review_bindings(sid))[0]
+    candidates = normal_risk_batch_queue(single.snapshot_objects(sid), review_path="richtlijn",
+        fragments=single.review_source_fragments(sid), bindings=single.object_review_bindings(sid))
+    content = candidates[0]
+    ids = [obj["object_id"] for obj in candidates[1:]]
+    assert len(ids) == 2
     content_id = content["object_id"]
     revision = batch.objects_revision(sid)
     auth_locked, release_single, batch_connected = Event(), Event(), Event()
@@ -515,8 +545,11 @@ def test_native_batch_and_single_review_use_consistent_lock_order(workflow_postg
 
     def approve_batch():
         try:
-            batch.batch_confirm_headings(actor_id=accounts["reviewer"]["account_id"], snapshot_id=sid,
-                object_ids=ids, expected_revision=revision)
+            batch.batch_review_normal_risk(
+                actor_id=accounts["reviewer"]["account_id"], snapshot_id=sid,
+                object_ids=ids, expected_revision=revision,
+                assessment=affirmative_assessment(), evidence_not_applicable=True,
+            )
             return "committed", []
         except ConsoleError as exc:
             causes = []
@@ -563,7 +596,7 @@ def test_native_batch_and_single_review_use_consistent_lock_order(workflow_postg
 
 
 def test_second_object_storage_conflict_rolls_back_batch(storage, tmp_path, monkeypatch, *, production_console):
-    console, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, storage, production_console=production_console)
     before = _state(console, sid)
     original = console.workflow_document_store.apply_review_changes
     calls = []
@@ -579,13 +612,13 @@ def test_second_object_storage_conflict_rolls_back_batch(storage, tmp_path, monk
 
 
 def test_stale_account_roles_are_rechecked(tmp_path, *, production_console):
-    console, accounts, sid, ids = _setup(tmp_path, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, production_console=production_console)
     other = _console(tmp_path, production_console=production_console)
     account = accounts["reviewer"]["account_id"]
     other.workflow_identity_store.update_roles(account, ["publisher"])
     before = _state(console, sid)
     with pytest.raises(ConsoleError, match="reviewer_role_required"):
-        console.batch_confirm_headings(actor_id=account, snapshot_id=sid, object_ids=ids, expected_revision=before[3])
+        confirm_heading_batch(console, actor_id=account, snapshot_id=sid, object_ids=ids, expected_revision=before[3])
     assert _state(_console(tmp_path, production_console=production_console), sid) == before
 
 
@@ -599,15 +632,15 @@ def test_retired_prose_heading_command_does_not_write(storage, tmp_path, rejecti
         ids.append(next(row["object_id"] for row in console.snapshot_objects(sid) if row.get("object_type") != "heading"))
     before = _state(console, sid)
     response = client.post("/review/headings/batch-confirm", data={
-        "snapshot_id": sid, "object_ids": ids, "snapshot_revision": before[3]}, follow_redirects=False)
+        "snapshot_id": sid, "object_ids": ids, "snapshot_revision": before[3],
+        "structure_confirmation": "true", "confirmed_object_type": "heading"}, follow_redirects=False)
     assert response.status_code == 404
     assert _state(storage(tmp_path), sid) == before
 
 
 def test_new_process_restart_preserves_failed_and_committed_batch(storage, tmp_path, monkeypatch, *, production_console):
-    import json
 
-    console, accounts, sid, ids = _setup(tmp_path, storage, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, storage, production_console=production_console)
     mode = "postgres"
     before = _state(console, sid)
     original = console.review_object
@@ -620,11 +653,11 @@ def test_new_process_restart_preserves_failed_and_committed_batch(storage, tmp_p
 
     monkeypatch.setattr(console, "review_object", fail_second)
     with pytest.raises(RuntimeError, match="a08_restart_failure"):
-        console.batch_confirm_headings(actor_id=accounts["reviewer"]["account_id"], snapshot_id=sid,
+        confirm_heading_batch(console, actor_id=accounts["reviewer"]["account_id"], snapshot_id=sid,
                                        object_ids=ids, expected_revision=before[3])
     assert _new_process_state(tmp_path, sid, mode) == json.loads(json.dumps(before))
     monkeypatch.setattr(console, "review_object", original)
-    console.batch_confirm_headings(actor_id=accounts["reviewer"]["account_id"], snapshot_id=sid,
+    confirm_heading_batch(console, actor_id=accounts["reviewer"]["account_id"], snapshot_id=sid,
                                    object_ids=ids, expected_revision=before[3])
     assert _new_process_state(tmp_path, sid, mode) == json.loads(json.dumps(_state(console, sid)))
 
@@ -635,7 +668,7 @@ def test_native_sql_write_failure_rolls_back_batch(workflow_postgres, tmp_path, 
     import psycopg
     from tests.test_review_batch_atomic_postgres import _console as native
     factory = lambda root: native(root, workflow_postgres)
-    console, accounts, sid, ids = _setup(tmp_path, factory, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, factory, production_console=production_console)
     before = _state(console, sid)
     failures = _observe_command_failures(console, monkeypatch, sid)
     _fail_native_write(console, sid, table,
@@ -668,10 +701,6 @@ def test_boom_heading_post_uses_review_command(tmp_path, monkeypatch, *, product
     _, generation = console.workflow_document_store.review_document_input(sid)
     client = _client(console, production_app=production_app)
 
-    def obsolete_facade(**_kwargs):
-        pytest.fail("The production POST should call the explicit Review command")
-
-    monkeypatch.setattr(console, "batch_confirm_headings", obsolete_facade)
     connect = psycopg.connect
     backend_pids = []
 
@@ -686,6 +715,11 @@ def test_boom_heading_post_uses_review_command(tmp_path, monkeypatch, *, product
         "object_ids": selected,
     }
     before_failure = _state(console, sid)
+    unpinned = client.post("/review/headings/batch-confirm", data={
+        "snapshot_id": sid, "object_ids": selected,
+    }, follow_redirects=False)
+    assert unpinned.status_code == 409
+    assert _state(console, sid) == before_failure
 
     def unavailable_heads(*args, **kwargs):
         raise WorkflowDocumentStoreError("offline")
