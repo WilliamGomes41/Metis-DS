@@ -172,3 +172,62 @@ are `_refused_partial_configurations` in `tests/test_workflow_remaining_cutover_
 and `_console` in `tests/test_t12_publication_readiness_authority.py`. The
 latter contains two unreachable assertions after a return on the baseline.
 They provide no executed evidence.
+
+## Module responsibilities in production Python
+
+Run `python scripts/check_module_boundaries.py --base origin/main --list`
+from a checkout with the base commit available. Each module row gives its
+path, layer, physical lines, function count and distinct external areas.
+BASE rows locate inherited exceptions. NEW rows include the allowed value
+and a repair direction. A line number is for navigation only.
+
+### Baseline and limits
+
+On f082f037 the scan covers 321 Python files under src, including package
+initializers. The 95th percentiles (Python statistics.quantiles, n=20,
+exclusive) are 917.9 lines and 32.9 definitions. Round up to 1,000 lines
+and 35 functions to leave room for ordinary edits near that percentile.
+Count methods, nested functions and async definitions, excluding lambdas.
+Count each other first-level src directory once, and top-level files as
+one shared area called root. 315 modules use at most four other areas.
+Use four as the breadth limit. On this baseline 13 files exceed the line
+limit, 12 exceed the definition limit and six exceed the breadth limit.
+These groups overlap. Each limit applies independently.
+
+Size is a review signal. For example, console_asgi.py registers routes
+and constructs adapters across seven areas in 274 lines. Its existing
+breadth is retained. The canonical publication PostgreSQL adapter has
+1,506 lines serving one storage authority. In contrast a ten-line review
+rule importing a database driver already crosses a layer boundary.
+
+### Dependency policy
+
+| Caller | Allowed direct dependencies | Repair for other dependencies |
+| --- | --- | --- |
+| Domain (default) | Domain and shared contracts | Accept data or an injected operation |
+| Storage | Domain and storage | Return data to the caller for rendering |
+| Presentation | Domain and presentation | Call the owning operation for data |
+| Composition | All layers for wiring | Keep SQL in storage and decisions in their owner |
+
+Composition is limited to console_asgi, service_app and operations_console_app
+at the src root. Other internal module paths use underscore- or dot-separated
+tokens. Storage tokens are postgres, store, repository and storage. Presentation
+tokens are ui, routes, presentation, app, page and api. Storage takes precedence.
+The checker also recognizes the web frameworks and DB drivers listed in
+`layer()`. Outside storage it flags execute, executemany and executescript
+with a literal or f-string first argument as potential direct SQL.
+
+The shared AST import reader includes local and relative imports, typing
+branches and recognized literal dynamic imports. Internal targets must
+resolve to Python files. An import counts once per target and source line.
+A forbidden edge is tied to the caller file, qualified scope, rule and target.
+Moving it to another function or file consumes no credit from its old location.
+Size and breadth budgets are numeric per file. Once a reduction merges the
+next comparison uses that lower ceiling, down to the normal limit.
+
+CI reads the checker and helpers from the PR base, with a first-install
+fallback for the new checker. It derives exceptions from base sources, with
+no editable inventory. Review workflow and policy edits separately. The
+independent cycle check stays in the PR handoff job. Static classification
+cannot establish semantic ownership, see arbitrary dynamic dispatch, or
+distinguish every non-SQL execute method. Review these cases explicitly.
