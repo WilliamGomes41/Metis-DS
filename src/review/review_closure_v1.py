@@ -214,4 +214,4 @@ class ReviewClosureConsole(PublicationReadinessMixin, DeterministicRepairReviewC
                 }
             )
         with _repair_evidence(spec):
-            return super().submit_review_resolution(**kwargs)
+            return DeterministicRepairReviewConsole.submit_review_resolution(self, **kwargs)

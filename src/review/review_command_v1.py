@@ -440,7 +440,7 @@ def _batch_state(console, command, prepared_envelope, generation, *, admission_c
 
 
 def execute_source_resolution(console, submitted, invoke):
-    """Prepare the entire existing source-repair MRO, including its evidence."""
+    """Prepare the source repair and its evidence in the same command."""
     submitted = deepcopy(submitted)
     command = dict(submitted)
     command['_original_ids'] = [command['object_id']]

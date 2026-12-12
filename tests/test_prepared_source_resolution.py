@@ -210,3 +210,29 @@ def test_source_selection_is_detached_before_dependency_capture(tmp_path, monkey
     assert command['source_unit_ids'] == [units[-1]['unit_id']]
     assert result['content']['clean_text'] == units[0]['text']
     assert assert_complete(fresh(), sid, obj['object_id']) == result
+
+
+def test_resolution_authority_and_replay_survive_restart(tmp_path, production_console, monkeypatch):
+    from src.publication.publication_readiness_v1 import PublicationReadinessMixin
+
+    console, sid, obj, reviewer, fresh = setup_repair(tmp_path, production_console=production_console)
+    units = console.source_units(snapshot_id=sid, object_id=obj['object_id'])
+    command = command_for(console, sid, obj, reviewer, units[:1])
+    other = console.create_account(username='other', password=PASSWORD, roles=('reviewer',))
+    before = durable(console, sid)
+
+    def unexpected_writer(*args, **kwargs):
+        pytest.fail('A readiness mixin cannot own a Review repair')
+
+    monkeypatch.setattr(PublicationReadinessMixin, 'submit_review_resolution', unexpected_writer, raising=False)
+    with pytest.raises(ConsoleError, match='reviewer_not_named_on_snapshot'):
+        console.submit_review_resolution(**{**command, 'actor_id': other['account_id']})
+    assert durable(fresh(), sid) == before
+
+    repaired = console.submit_review_resolution(**command)
+    restarted = fresh()
+    assert assert_complete(restarted, sid, obj['object_id']) == repaired
+    committed = durable(restarted, sid)
+    with pytest.raises(ConsoleError, match='snapshot_object_write_conflict'):
+        restarted.submit_review_resolution(**command)
+    assert durable(fresh(), sid) == committed
