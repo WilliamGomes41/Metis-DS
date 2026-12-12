@@ -24,10 +24,12 @@ from src.vorming.passage_register_v1 import passage_register_of
 from src.review.review_disposition_v1 import definitive_review_disposition
 from src.workflows.workflow_documents_cutover_v1 import _PostgresWorkflowDocumentsMixin
 from src.workflows.workflow_remaining_cutover_v1 import (
-    PostgresCompleteWorkflowDurablePublicationConsole,
     _PostgresRemainingWorkflowMixin,
 )
-from src.workflows.workflow_badge_counts_postgres_v1 import FastBadgePostgresCompleteWorkflowDurablePublicationConsole
+from src.workflows.workflow_badge_counts_postgres_v1 import (
+    FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
+    FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
+)
 from tests.complete_workflow_support import complete_console
 from tests.production_support import application_for
 
@@ -105,9 +107,10 @@ def _console(
     source: MemorySourceStore,
     *,
     runtime_name: str,
+    console_cls=FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
 ) -> FastBadgePostgresCompleteWorkflowDurablePublicationConsole:
     return complete_console(
-        tmp_path, config, source_store=tmp_path / "sources" / "private",
+        tmp_path, config, console_cls, source_store=tmp_path / "sources" / "private",
         runtime=tmp_path / runtime_name, immutable_source_store=source,
         canonical_publication_store=durable,
     )
@@ -118,13 +121,14 @@ def _ready_console(
     config: PostgresCanonicalConfig,
     durable: PostgresCanonicalPublicationStore,
     source: MemorySourceStore,
+    *, console_cls=FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
 ) -> tuple[FastBadgePostgresCompleteWorkflowDurablePublicationConsole, dict[str, dict], dict]:
     console = _console(
         tmp_path,
         config,
         durable,
         source,
-        runtime_name="runtime-a",
+        runtime_name="runtime-a", console_cls=console_cls,
     )
     accounts = {
         "researcher": console.create_account(
@@ -365,18 +369,23 @@ def test_restart_reads_published_state_from_postgres_document_authority(
     assert restarted.snapshot_is_published(snapshot_id) is True
 
 
+@pytest.mark.parametrize("console_cls", [
+    FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
+    FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
+], ids=["durable", "azure"])
 def test_postcanonical_workflow_failure_retries_same_release_and_converges(
+    console_cls,
     tmp_path: Path,
     workflow_postgres: PostgresCanonicalConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     durable = canonical_store(workflow_postgres)
     source = MemorySourceStore()
-    console, accounts, receipt = _ready_console(tmp_path, workflow_postgres, durable, source)
+    console, accounts, receipt = _ready_console(tmp_path, workflow_postgres, durable, source, console_cls=console_cls)
     snapshot_id = receipt["snapshot_id"]
     # Compose B before publication: startup after the crash is itself allowed
     # to reconcile, which would skip the still-unreconciled ingress window.
-    restarted = _console(tmp_path, workflow_postgres, durable, source, runtime_name="runtime-b")
+    restarted = _console(tmp_path, workflow_postgres, durable, source, console_cls=console_cls, runtime_name="runtime-b")
     documents = console.workflow_document_store
     real_write = documents.write_bundle
     failed = {"value": False}
@@ -437,18 +446,23 @@ def test_all_postgres_document_workflow_modes_share_one_publication_followup() -
     # is no longer a workflow mode; the shared implementation is the mixin's.
     document_impl = _PostgresWorkflowDocumentsMixin._apply_release_state
     assert FastBadgePostgresCompleteWorkflowDurablePublicationConsole._apply_release_state is document_impl
-    assert PostgresCompleteWorkflowDurablePublicationConsole._apply_release_state is document_impl
+    assert FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole._apply_release_state is document_impl
     assert "_apply_release_state" not in _PostgresRemainingWorkflowMixin.__dict__
 
 
+@pytest.mark.parametrize("console_cls", [
+    FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
+    FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
+], ids=["durable", "azure"])
 def test_reviewer_cannot_reconcile_existing_release_via_publish_route(
+    console_cls,
     tmp_path: Path,
     workflow_postgres: PostgresCanonicalConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     durable = canonical_store(workflow_postgres)
     source = MemorySourceStore()
-    console, accounts, receipt = _ready_console(tmp_path, workflow_postgres, durable, source)
+    console, accounts, receipt = _ready_console(tmp_path, workflow_postgres, durable, source, console_cls=console_cls)
     snapshot_id = str(receipt["snapshot_id"])
 
     published = console.publish(
@@ -484,7 +498,10 @@ def test_reviewer_cannot_reconcile_existing_release_via_publish_route(
     monkeypatch.setattr(console, "_apply_release_state", count_apply)
 
     app = application_for(console)
-    client = TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
+    origin = ("https://console.example.test"
+              if console_cls is FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole
+              else "https://testserver")
+    client = TestClient(app, base_url=origin, headers={"Origin": origin}, raise_server_exceptions=False)
     login = client.post(
         "/login",
         data={"username": "reviewer.bert", "password": TEST_PASSWORD},

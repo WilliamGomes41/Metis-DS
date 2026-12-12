@@ -19,7 +19,6 @@ from src.publication.durable_publication_console_v1 import DurablePublicationCon
 from src.operations_console_app import create_console_app
 from src.operations_console_v1 import ConsoleError
 from src.workflows.workflow_identity_postgres_v1 import (
-    PostgresIdentityDurablePublicationConsole,
     _token_hash,
     migratable_legacy_sessions,
 )

@@ -11,11 +11,7 @@ from typing import Any, Iterator
 from src.operations_console_v1 import ConsoleError
 from src.request_diagnostics_v1 import diagnostic_phase
 from src.review.review_ledger import buffer_events, register_backend
-from src.workflows.workflow_documents_cutover_v1 import (
-    REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE,
-    PostgresWorkflowAzureAuthoritativePublicationConsole,
-    PostgresWorkflowDurablePublicationConsole,
-)
+from src.workflows.workflow_documents_cutover_v1 import REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE
 from src.workflows.workflow_review_postgres_v1 import (
     PostgresWorkflowReviewStore,
     WorkflowReviewStoreError,
@@ -362,17 +358,3 @@ class _PostgresWorkflowReviewMixin:
                     raise
                 self._refresh_after_rollback(sid, exc)
                 raise
-
-
-class PostgresReviewWorkflowDurablePublicationConsole(
-    _PostgresWorkflowReviewMixin,
-    PostgresWorkflowDurablePublicationConsole,
-):
-    pass
-
-
-class PostgresReviewWorkflowAzureAuthoritativePublicationConsole(
-    _PostgresWorkflowReviewMixin,
-    PostgresWorkflowAzureAuthoritativePublicationConsole,
-):
-    pass
