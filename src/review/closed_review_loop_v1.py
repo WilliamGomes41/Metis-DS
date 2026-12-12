@@ -33,15 +33,15 @@ from src.review.review_cockpit_v1 import (
 )
 from src.review.source_discrepancy_v1 import normalize as normalize_discrepancy
 from src.review.review_ledger import append_event, read_events, read_command_events
-from src.knowledge_relations_v1 import CONFIRMED_FIELD, build_knowledge_relation
+from src import knowledge_relations_v1
+from src.review import ko_transitions_v1, knowledge_relation_review_v1
 from src.review.beslisboom_path_v1 import review_path_for_klasse
-from src.review.knowledge_relation_review_v1 import legacy_confirmed_mirror
 from src.serving_relations_v1 import binding_relations
 
 REVIEW_AUDIT_EVIDENCE_EVENT = "review_audit_evidence"
 REVIEW_DISPOSITION_INCONSISTENT = "review_disposition_inconsistent"
 from src.review.ko_transitions_v1 import (
-    APPROVAL_ONLY_FIELDS, apply_ko_event,
+    APPROVAL_ONLY_FIELDS,
     require_allowed_review_disposition, without_closed_follow_up,
 )
 
@@ -475,17 +475,17 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
                 target_id = str(relation.get('target_object_id') or '')
                 if target_id not in peers:
                     raise ConsoleError('knowledge_relation_target_missing')
-                confirmed.append(build_knowledge_relation(
+                confirmed.append(knowledge_relations_v1.build_knowledge_relation(
                     source_object_id=claim_object_id,
                     source_object_version=str(current_claim['object_version']),
                     relation_type=relation['relation_type'], target_object_id=target_id,
                     target_object_version=str(peers[target_id]['object_version'])))
-            prepared_claim[CONFIRMED_FIELD] = confirmed
-            prepared_claim['confirmed_relations'] = legacy_confirmed_mirror(confirmed)
+            prepared_claim[knowledge_relations_v1.CONFIRMED_FIELD] = confirmed
+            prepared_claim['confirmed_relations'] = knowledge_relation_review_v1.legacy_confirmed_mirror(confirmed)
             saved_claim = self._commit_knowledge_change(snapshot_id, current_claim, prepared_claim,
                 reason='reviewed support relation', actor=self._account(actor_id)['username'])
-            apply_ko_event(current=claim, prepared=saved_claim, event='link_support', review_path=path)
-            apply_ko_event(current=support, prepared=current_support, event='link_support', review_path=path)
+            ko_transitions_v1.apply_ko_event(current=claim, prepared=saved_claim, event='link_support', review_path=path)
+            ko_transitions_v1.apply_ko_event(current=support, prepared=current_support, event='link_support', review_path=path)
             self._append_audit_evidence(
                 actor_id=actor_id,
                 snapshot_id=snapshot_id,
