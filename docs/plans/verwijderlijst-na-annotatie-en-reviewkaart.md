@@ -302,6 +302,8 @@ stappen uit `docs/AZURE_RELEASE_RUNBOOK.md` (1.7 en de terugwissel) mee.
 
 ### B8. Twee opslaglayouts voor verwerkingsinvoer
 
+Zie de [opslaginventaris en stopvoorwaarden](opslaginventaris-b8.md). Afbouw blijft geblokkeerd tot de beheerder de telling en het herstel heeft bevestigd.
+
 `processing_storage_version` vertakt 24 keer in `workflow_documents_cutover_v1`,
 `operational_document_inputs_v1`, `formation_checkpoint_v1`, `formation_recovery_v1`
 en `worker_handover_v1`. De stoproute ondersteunt bewust "beide inputlayouts".

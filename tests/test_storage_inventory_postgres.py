@@ -1,0 +1,84 @@
+"""Aggregate evidence for B8 in disposable PostgreSQL databases.
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale recovery
+# release-control-evidence: toegang beschikbaarheid kwaliteit slop releasebewijs
+"""
+import json
+
+import psycopg
+import pytest
+
+from scripts.storage_inventory import inventory, summarize
+from tests.postgres_support import database
+from tests.test_review_formation_problems import received, execute
+
+
+@pytest.mark.parametrize("layout", ["legacy", "v1"])
+def test_new_writer_and_explicit_cutover(tmp_path, production_console, complete_postgres, monkeypatch, layout):
+    monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", layout)
+    console, sid, author, *_ = received(tmp_path, production_console, monkeypatch)
+    execute(console, sid, author, "operational-inputs")
+    store = console.workflow_document_store
+    with psycopg.connect(complete_postgres.dsn) as con:
+        before = inventory(con)
+        if layout == "legacy":
+            assert before["documents"]["0"]["1"] == 1
+            assert before["blockers"] == ["outside_target"]
+        else:
+            assert before["documents"]["1"]["1"] == 1
+            assert not before["blockers"]
+        assert con.execute("SHOW transaction_read_only").fetchone() == ("on",)
+        with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+            con.execute("DELETE FROM workflow.documents WHERE false")
+        con.rollback()
+        if layout == "legacy":
+            store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+        after = inventory(con)
+        assert after["total"] == before["total"] == 1
+        assert after["documents"]["1"]["1"] == 1
+        assert not after["blockers"]
+        assert sid not in json.dumps(after)
+
+
+def test_mixed_history_counts_each_snapshot_once(postgres_template):
+    with database(postgres_template[0]) as config, psycopg.connect(config.dsn) as con:
+        con.execute("""
+            CREATE SCHEMA workflow;
+            CREATE TABLE workflow.documents(snapshot_id text, document_storage_version int,
+                processing_storage_version int, envelope_payload jsonb);
+            CREATE TABLE workflow.document_inputs(snapshot_id text);
+            CREATE TABLE workflow.processing_attempts(attempt_id int, snapshot_id text, payload jsonb);
+            CREATE TABLE workflow.processing_attempt_inputs(attempt_id int, snapshot_id text, payload jsonb);
+            INSERT INTO workflow.documents VALUES
+                ('old',0,NULL,'{"processing_attempts":[{"state":"running"},
+                    {"state":"running","expires_at":"2000-01-01T00:00:00Z"}]}'),
+                ('task',0,1,'{}'),('compact',1,1,'{}'),('zero',0,0,'{}'),
+                ('odd',NULL,42,'{}'),('broken',1,1,'{}');
+            INSERT INTO workflow.document_inputs VALUES ('compact');
+            INSERT INTO workflow.processing_attempts VALUES
+                (1,'task','{"state":"running"}'), (2,'task','{"state":"running"}'),
+                (3,'compact','{"state":"done"}'), (4,'broken','{}');
+            INSERT INTO workflow.processing_attempt_inputs VALUES (3,'compact','{"state":"running"}');
+        """)
+        con.commit()
+        result = inventory(con)
+        assert result["total"] == 6
+        assert result["document_storage_version"] == {"NULL": 1, "0": 3, "1": 2, "other": 0}
+        assert result["processing_storage_version"] == {"NULL": 1, "0": 1, "1": 3, "other": 1}
+        assert result["documents"]["NULL"]["other"] == 1
+        assert result["running_attempts"]["0"]["NULL"] == 1
+        assert result["running_attempts"]["0"]["1"] == 2
+        assert result["running_attempts"]["1"]["1"] == 1
+        assert set(result["blockers"]) == {
+            "incomplete_inputs", "unverified_combination", "active_attempts", "outside_target"}
+
+
+@pytest.mark.parametrize("pair", [(1, None), (1, 0), (0, 0), (None, 1), (2, 1), (0, -1)])
+def test_unverified_combinations_stop_retirement(pair):
+    assert "unverified_combination" in summarize(1, [(*pair, 1, 0, 0, 0)])["blockers"]
+
+
+def test_missing_or_inconsistent_population_blocks_retirement():
+    assert summarize(0, [])["blockers"] == ["empty_inventory"]
+    assert summarize(2, [(1, 1, 1, 0, 0, 0)])["blockers"] == ["count_mismatch"]
