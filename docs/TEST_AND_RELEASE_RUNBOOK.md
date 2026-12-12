@@ -167,6 +167,31 @@ laatste zichtbare testnaam. Iedere shard bewaart JUnit en timing; de samengevoeg
 rapportage noemt totale testkosten en de langzaamste shard afzonderlijk.
 Wachtrij- en installatietijd tellen mee voor de uiteindelijke GitHub-doorlooptijd.
 
+### Doorlooptijd van een PR meten (MET-273)
+
+Gebruik voor iedere push de GitHub-repositoryactiviteit (`branch_creation`
+of `push`, veld `after` gelijk aan de head-SHA). Meet vanaf `timestamp` tot
+de laatste succesvolle `completed_at` van de verplichte controles op die SHA.
+Lees de vereiste namen uit de actieve regels voor `main`. Een latere push
+heeft nieuw bewijs nodig. Bereken per PR ook de tijd vanaf de eerste push
+tot de uiteindelijke groene commit. Tel overlappende runs daarbij één keer.
+Rapporteer annuleringen, mislukkingen en nieuwe pogingen afzonderlijk.
+
+Vergelijk telkens tien opeenvolgende groene PR’s met de
+[nulmeting van #1458](https://github.com/WilliamGomes41/Metis-DS/pull/1458#issuecomment-7658927614).
+Het doel is een mediaan van maximaal 880,5 seconden en een p90 van maximaal
+1108 seconden (negende van tien, oplopend gesorteerd). Tel daarnaast de duur
+van alle uitgevoerde jobs in `ci` op voor de runnerminuten. Bekijk bij een
+vertraging welke van de parallelle groepen als laatste klaar was en hoeveel
+tijd die wachtte na preflight. Vergelijk ook de browserjob.
+
+`config/test-suite-timings.json` stuurt alleen de verdeling van bestanden.
+Pytest verzamelt de volledige suite, ook bestanden zonder tijdschatting.
+Vergelijk bij een herverdeling op dezelfde tests de `collection_digest`,
+de uitgevoerde testnamen, de skips en de afzonderlijke browserproeven.
+Alle tien delen moeten bij dezelfde geteste commit horen. Een ontbrekend
+deel, een fout of een overgeslagen PostgreSQL-proef blokkeert de controle.
+
 ## Herstel
 
 Zie [RUNTIME_DATA_RECOVERY.md](RUNTIME_DATA_RECOVERY.md). Herstel geen data
