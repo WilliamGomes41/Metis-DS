@@ -90,13 +90,17 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
         """Commit the selected decisions and their evidence as one command."""
         from src.review.review_command_state_v1 import active_review_command
         from src.workflows.store_command_v1 import owned_store_command
+
+        def apply_batch(command: dict[str, Any]) -> list[dict[str, Any]]:
+            # Both transaction paths use the same selection and member checks.
+            return ProportionateReviewConsole.batch_review_normal_risk(self, **command)
+
         if (getattr(self, '_metis_workflow_review_authority', False)
                 and active_review_command(self) is None and owned_store_command(self) is None):
             from src.review.review_command_v1 import execute_review_batch
-            return execute_review_batch(self, kwargs,
-                lambda command: super(ClosedLoopReviewConsole, self).batch_review_normal_risk(**command))
+            return execute_review_batch(self, kwargs, apply_batch)
         with review_mutation.atomic_snapshot_mutation(self, str(kwargs.get("snapshot_id") or "")):
-            return super().batch_review_normal_risk(**kwargs)
+            return apply_batch(kwargs)
 
     def _has_inbound_support(self, snapshot_id: str, support_object_id: str) -> bool:
         return any(

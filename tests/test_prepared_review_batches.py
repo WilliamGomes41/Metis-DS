@@ -588,3 +588,21 @@ def test_frontier_set_final_check_covers_unchanged_captured_dependency(review_sy
     with pytest.raises(WorkflowDocumentStoreError,match='snapshot_object_write_conflict'):
         store.apply_prepared_review_changes(sid,handle)
     assert durable(console,sid)==winner
+
+
+def test_batch_inside_store_command_rolls_back_after_last_member(review_system, production_console, tmp_path):
+    console, _, sid, actor, ids = review_system
+    before = durable(console, sid)
+    command = dict(actor_id=actor, snapshot_id=sid, object_ids=ids,
+                   expected_revision=console.objects_revision(sid),
+                   assessment=affirmative_assessment(), evidence_not_applicable=True)
+    with pytest.raises(RuntimeError, match='abort_after_batch'):
+        with console._store_command(sid, lock_row=True, buffered=False):
+            result = console.batch_review_normal_risk(**command)
+            assert [row['object_id'] for row in result] == ids
+            assert all(row['governance']['validation_status'] == 'approved' for row in result)
+            raise RuntimeError('abort_after_batch')
+
+    restarted = production_console(root=tmp_path, source_store=tmp_path / 'sources', runtime=tmp_path / 'runtime')
+    assert durable(restarted, sid) == before
+    assert restarted.objects_revision(sid) == command['expected_revision']
