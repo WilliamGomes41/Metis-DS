@@ -233,10 +233,23 @@ def test_hostile_error_class_and_snapshot_are_bounded(warnings_, monkeypatch):
     assert failure['error_class'] == 'unrecognized_error' and failure['snapshot_id'] is None
 
 
-def test_no_silent_except_pass_in_refusal_audit():
-    import inspect
-    source = inspect.getsource(audit)
-    assert 'except Exception:\n        pass' not in source and 'except Exception:\n            pass' not in source
+def test_refusal_reports_both_failed_audit_channels(tmp_path, warnings_, monkeypatch, build):
+    console, sid, actor = build(tmp_path)
+
+    def unavailable(*args, **kwargs):
+        raise OSError('private audit failure')
+
+    monkeypatch.setattr(_LOGGER, 'info', unavailable)
+    monkeypatch.setattr(store.PostgresRefusalStore, 'append', unavailable)
+    assert console.publish(actor_id=actor, snapshot_id=sid)['status'] == 'BLOCKED'
+    failures = _failures(warnings_)
+    assert sorted(row['stage'] for row in failures) == ['durable_store', 'log']
+    for row in failures:
+        assert row['snapshot_id'] == sid
+        assert row['error_class'] == 'OSError'
+    assert 'private audit failure' not in json.dumps(failures)
+    assert store.postgres_store(console).records_for(sid) == []
+
 
 def test_file_store_never_goes_live(tmp_path, monkeypatch):
     # Live topology (postgres mode) without a PostgreSQL refusal store: the file store MAG NIET be used.
