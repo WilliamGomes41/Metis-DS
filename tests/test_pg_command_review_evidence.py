@@ -98,6 +98,14 @@ def test_late_support_audit_failure_rolls_back_all_pg_state(production_console, 
     assert _durable(console)==before
     assert _durable(restart_production(console))==before
     assert verify_ledger(console._ledger_path)==[]
+    monkeypatch.setattr(console, "_append_audit_evidence", real)
+    assert client.post("/review/resolve", data=payload, follow_redirects=False).status_code == 303
+    events = read_events(console._ledger_path)
+    repairs = [e["details"] for e in events if e["event_type"] == "review_audit_evidence"]
+    assert [row["decision"] for row in repairs] == ["revise", "repair_support"]
+    assert all(row["repair_spec"] == {"repair_kind": REPAIR_SUPPORT_RELATION,
+                                      "claim_object_id": claim["object_id"]} for row in repairs)
+    assert verify_ledger(console._ledger_path) == []
     client.close()
 
 
@@ -160,4 +168,64 @@ def test_support_resolve_guards_reject_without_any_pg_write(production_console, 
     assert response.status_code in {400,403,409}, response.text
     assert _durable(console)==before
     assert verify_ledger(console._ledger_path)==[]
+    client.close()
+
+
+def test_revision_is_bound_to_one_review_and_cannot_escape(production_console, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
+    from src.console_error import ConsoleError
+    from src.review.ko_transitions_v1 import consume_revision
+
+    console, client, sid, support, claim, payload = _ready(production_console)
+    actor = console._envelope(sid)["named_reviewers"][0]
+    revision = payload["snapshot_revision"]
+    command = dict(actor_id=actor, snapshot_id=sid, object_id=support["object_id"],
+                   decision="revise", comment=payload["comment"], expected_revision=revision)
+    before = _durable(console)
+    original = console._apply_review_decision
+    for invalid in (None, True, payload):
+        with pytest.raises(ConsoleError, match="structured_repair_required"):
+            original(invalid, **command)
+    for field in ("repair", "repair_spec"):
+        with pytest.raises(ConsoleError, match="structured_repair_required"):
+            console.review_object(**command, **{field: payload})
+    assert _durable(console) == before
+
+    captured = []
+
+    def intercept(repair, **kwargs):
+        captured.append(repair)
+        scope = (console, actor, sid, support, revision, payload["comment"])
+        for index, value in enumerate((object(), "other", "other", claim, "old", "different")):
+            swapped = list(scope)
+            swapped[index] = value
+            with pytest.raises(ConsoleError, match="structured_repair_required"):
+                consume_revision(repair, *swapped)
+        with pytest.raises(ConsoleError, match="structured_repair_required"):
+            consume_revision(repair, console, actor, sid, {**support, "object_version": "old"},
+                             revision, payload["comment"])
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(copy_context().run, consume_revision, repair, *scope)
+            with pytest.raises(ConsoleError, match="structured_repair_required"):
+                future.result(timeout=5)
+        with pytest.raises(ConsoleError, match="structured_repair_required"):
+            original(**command)
+        result = original(repair, **kwargs)
+        with pytest.raises(ConsoleError, match="structured_repair_required"):
+            consume_revision(repair, *scope)
+        return result
+
+    monkeypatch.setattr(console, "_apply_review_decision", intercept)
+    request = dict(payload, actor_id=actor, expected_revision=revision)
+    request.pop("snapshot_revision")
+    console.submit_review_resolution(**request)
+    assert len(captured) == 1
+    committed = _durable(console)
+    with pytest.raises(ConsoleError, match="structured_repair_required"):
+        console._resolve_support_relation(captured[0])
+    with pytest.raises(ConsoleError, match="snapshot_object_write_conflict"):
+        console.submit_review_resolution(**request)
+    assert _durable(restart_production(console)) == committed
+    assert verify_ledger(console._ledger_path) == []
     client.close()

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from contextlib import contextmanager
-from contextvars import ContextVar
+from copy import deepcopy
+from threading import get_ident
 from typing import Any, Iterable
 
-from src.console_error import ConsoleError
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.knowledge_relations_v1 import (
     SEMANTIC_RELATION_TYPES, confirmed_knowledge_relations_of, validate_knowledge_relation_set,
 )
@@ -174,28 +175,73 @@ def without_closed_follow_up(submission):
     return kept
 
 
-@dataclass(frozen=True)
-class RepairCommand:
-    actor_id: str
-    snapshot_id: str
-    object_id: str
-    suitability: str
+class _RepairCommand:
+    """A single revision and its matching follow-up inside one synchronous repair."""
+
+    def __init__(self, console, submission, target, *, blocked):
+        self._owner = console
+        self._thread = get_ident()
+        self._submission = deepcopy(submission)
+        self._blocked = blocked
+        self._version = target["object_version"]
+        self._phase = "ready"
+
+    def _require(self, console, phase):
+        if self._phase != phase or self._owner is not console or self._thread != get_ident():
+            raise ConsoleError("structured_repair_required")
+
+    def review_input(self, console):
+        self._require(console, "ready")
+        self._phase = "revise"
+        fields = deepcopy(self._submission)
+        fields.pop("repair_kind")
+        fields.pop("claim_object_id", None)
+        fields["decision"] = "revise"
+        for key in ("confirmed_object_type", "recommendation_strength", "documentpositie_action",
+                    "found_under", "parent_choice", "type_action"):
+            fields[key] = fields[key] or None
+        if self._blocked:
+            fields.update(confirmed_object_type=None, type_action=None)
+        return fields
+
+    def evidence(self):
+        keys = ("repair_kind", "claim_object_id") if "claim_object_id" in self._submission else (
+            "repair_kind", "confirmed_object_type", "recommendation_strength", "parent_choice",
+        )
+        return {key: self._submission[key] for key in keys}
+
+    def recorded(self, console, revision):
+        self._require(console, "writing")
+        self._revision = revision
+        self._phase = "follow_up"
+
+    def finish(self, console, kind):
+        self._require(console, "follow_up")
+        if self._submission["repair_kind"] != kind:
+            raise ConsoleError("repair_kind_mismatch")
+        self._phase = "closed"
+        if console.objects_revision(self._submission["snapshot_id"]) != self._revision:
+            raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
+        return deepcopy(self._submission), self.evidence()
 
 
-_ACTIVE_REPAIR: ContextVar[RepairCommand | None] = ContextVar('ko_validated_repair', default=None)
+def consume_revision(repair, console, actor_id, snapshot_id, target, revision, comment):
+    if type(repair) is not _RepairCommand:
+        raise ConsoleError("structured_repair_required")
+    repair._require(console, "revise")
+    request = repair._submission
+    if (actor_id != request["actor_id"] or snapshot_id != request["snapshot_id"]
+            or target["object_id"] != request["object_id"] or target["object_version"] != repair._version
+            or revision != request["expected_revision"] or comment != request["comment"]):
+        raise ConsoleError("structured_repair_required")
+    repair._phase = "writing"
 
 
 @contextmanager
-def validated_repair(submission):
-    token = _ACTIVE_REPAIR.set(RepairCommand(*(str(submission[key]) for key in
-        ('actor_id', 'snapshot_id', 'object_id', 'suitability'))))
+def validated_repair(console, submission, target, *, blocked):
+    command = _RepairCommand(console, submission, target, blocked=blocked)
     try:
-        yield
+        yield command
+        command._require(console, "closed")
     finally:
-        _ACTIVE_REPAIR.reset(token)
-
-
-def active_repair(actor_id, snapshot_id, object_id):
-    value = _ACTIVE_REPAIR.get()
-    return value if value and (value.actor_id, value.snapshot_id, value.object_id) == (
-        actor_id, snapshot_id, object_id) else None
+        command._phase = "closed"
