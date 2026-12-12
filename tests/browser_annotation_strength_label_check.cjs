@@ -42,6 +42,9 @@ const {selectText} = require('./browser_annotation_tasks.cjs');
     const stored = ({snapshot,annotation,label})=>fetch('/annotations/api?document='+snapshot)
       .then(response=>response.json())
       .then(result=>result.entries.find(entry=>entry.annotation_id===annotation)?.recommendation_strength_label?.quote===label);
+    // A GET can see a committed POST while the editor is still saving a newer change.
+    // Wait for the editor to finish its save before checking the store and reloading.
+    await page.waitForFunction(()=>document.getElementById('annotation-status').textContent==='Concept opgeslagen.');
     await page.waitForFunction(stored,fixture);
     await page.reload();
     await quote.waitFor();
