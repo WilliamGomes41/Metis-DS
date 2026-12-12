@@ -29,9 +29,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Reject new function-local imports
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          checker="$(mktemp)"
+          path=scripts/check_local_imports.py
+          test -f "$path"
+          entry="$(git ls-tree "$BASE_SHA" -- "$path")"
+          if [[ -n "$entry" ]]; then
+            git show "$BASE_SHA:$path" > "$checker"
+          else
+            # First rollout only. The inventory still comes from the immutable base.
+            cp "$path" "$checker"
+          fi
+          python -I "$checker" --root "$GITHUB_WORKSPACE" --base "$BASE_SHA"
       - name: Check domain contract import boundaries
         run: python scripts/check_architecture_boundaries.py
 

@@ -92,3 +92,40 @@ domain checks and behavioral tests.
 `OperationsConsole` is backend orchestration despite its name; `console_asgi.py`
 is the composition root. Do not ban imports merely because a module contains
 the word console. HTTP/session presentation may not become a new durable authority.
+
+## Imports inside functions
+
+Run `python scripts/check_local_imports.py --base origin/main` before pushing.
+Add `--list` to see the file, qualified scope and imported names. The
+`architecture-boundaries` PR job compares the merge result with the event's
+base commit. The same checker reads both trees. After its first rollout CI
+loads the checker itself from that base. There is no editable allowance file.
+A deletion reduces the next base automatically.
+
+Under `src/`, each Python `import` or `from` statement inside a function
+counts once, including async functions, nested definitions and conditional
+branches. The scope includes enclosing classes and functions. A class at
+module level is outside the count. Relative imports and statements importing
+`src` or a submodule count as internal. Other imports are reported separately
+and have the same protection. At c0baf50d the totals were 1,335 internal
+statements in 154 files and 114 other statements (1,449 in 169 files overall).
+
+CI compares multiplicities by path, qualified scope, import form and source
+module, then by each imported name. Reordering names, changing a local alias
+or shifting lines is neutral. Copying an import, appending a name, splitting
+a statement or moving it to another function can introduce a new entry even
+when the total falls. Move dependencies to module scope where possible.
+The independent cycle check still covers local imports and literal dynamic
+imports. This inventory counts static statements only.
+
+### Existing reasons to defer loading
+
+These cases remain counted. The reasons apply only to their existing uses
+and grant no allowance for new imports.
+
+| Location | Reason |
+| --- | --- |
+| `src/docling_worker_v1.py::convert` | Load Docling in the isolated worker after version and model checks. |
+| `src/g2_source_store.py::azure_blob_sdk_available` and `src/g2_source_store.py::load_azure_blob_sdk` | An absent optional Azure SDK must yield the existing availability result or controlled error. |
+| `src/cli.py::_production_console_app` | Apply command-specific storage and runtime settings before importing the console composition. |
+| `src/request_diagnostics_v1.py::AzureTelemetry.__init__` | Set telemetry controls before loading exporters and SDK providers. |
