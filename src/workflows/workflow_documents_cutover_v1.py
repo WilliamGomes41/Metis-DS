@@ -35,7 +35,6 @@ from src.workflows.workflow_identity_postgres_v1 import (
 )
 from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
 from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction, workflow_transaction_active
-from src.workflows.workflow_transaction_v1 import WorkflowTransactionError, _config_identity
 
 REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE = "workflow_review_store_required_for_document_store"
 
@@ -998,27 +997,15 @@ class _PostgresWorkflowDocumentsMixin:
         workflow_document_store: PostgresWorkflowDocumentRuntimeStore,
         **kwargs: Any,
     ) -> None:
-        self._require_review_authority()
-        super().__init__(*args, **kwargs)
         self.workflow_document_store = workflow_document_store
+        self._require_review_store_configured()
+        super().__init__(*args, **kwargs)
         self.workflow_document_store.verify_cutover_schema()
         self.refresh_workflow_documents()
 
-    def _require_review_authority(self) -> None:
-        """Naad B: only classes that carry the PostgreSQL review mixin may construct."""
-        if not getattr(type(self), "_metis_workflow_review_authority", False):
-            raise RuntimeError(REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE)
-
-    def _require_review_store_configured(self) -> None:
-        """Naad C (#665): documents writes need a PG review store on the same database (compared only, NOOIT logged)."""
-        review_store = getattr(self, "workflow_review_store", None)
-        try:
-            same_database = isinstance(review_store, PostgresWorkflowReviewStore) and _config_identity(
-                review_store) == _config_identity(self.workflow_document_store)
-        except WorkflowTransactionError:
-            same_database = False
-        if not same_database:
-            raise RuntimeError(REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE)
+    def _require_review_store_configured(self) -> PostgresWorkflowReviewStore:
+        """A documents-only console cannot own a Review transaction (#665)."""
+        raise RuntimeError(REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE)
 
     def refresh_workflow_documents(self) -> None:
         try:

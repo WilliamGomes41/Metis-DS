@@ -21,6 +21,8 @@ _config_identity values (dsn) are compared only; NOOIT printed or used in assert
 
 # release-control-evidence: scope/belofte
 # release-control-evidence: opslag concurrent stale recovery
+# release-control-evidence: toegang
+# release-control-evidence: kwaliteit
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
@@ -58,6 +60,7 @@ from src.workflows.workflow_documents_cutover_v1 import (
 )
 from src.workflows.workflow_identity_postgres_v1 import PostgresWorkflowIdentityStore
 from src.workflows.workflow_review_cutover_v1 import (
+    PostgresReviewWorkflowAzureAuthoritativePublicationConsole,
     PostgresReviewWorkflowDurablePublicationConsole,
     _PostgresWorkflowReviewMixin,
 )
@@ -209,6 +212,29 @@ def test_t2_documents_only_classes_refuse_on_construction(recovery_postgres, tmp
     assert _workflow_row_counts(recovery_postgres) == before
 
 
+@pytest.mark.parametrize("console_cls", [
+    PostgresReviewWorkflowDurablePublicationConsole,
+    PostgresReviewWorkflowAzureAuthoritativePublicationConsole,
+])
+@pytest.mark.parametrize("missing", [True, False], ids=["missing", "different_database"])
+def test_review_configuration_refused_before_runtime_init(console_cls, missing, tmp_path, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid storage reached identity or runtime initialization")
+
+    monkeypatch.setattr(docs_mod.PostgresIdentityDurablePublicationConsole, "__init__", forbidden)
+    monkeypatch.setattr(docs_mod.PostgresIdentityAzureAuthoritativePublicationConsole, "__init__", forbidden)
+    config = PostgresCanonicalConfig(host="test.invalid", database="documents", user="test")
+    reviews = None if missing else PostgresWorkflowReviewStore(
+        PostgresCanonicalConfig(host="test.invalid", database="other", user="test"))
+    with pytest.raises(RuntimeError) as info:
+        console_cls(root=tmp_path, source_store=tmp_path / "sources", runtime=tmp_path / "runtime",
+                    workflow_identity_store=PostgresWorkflowIdentityStore(config),
+                    workflow_document_store=PostgresConcurrentWorkflowDocumentStore(config),
+                    workflow_review_store=reviews)
+    _assert_refused(info.value)
+    assert not list(tmp_path.iterdir())
+
+
 def test_t3_adhoc_documents_mixin_without_review_refuses(workflow_postgres, tmp_path):
     class AdHocDocumentsConsole(_PostgresWorkflowDocumentsMixin, OperationsConsole):
         pass
@@ -232,7 +258,7 @@ def _writer_calls(sid, actor_id, envelope, rows):
             pass
 
     def reprocessing(console):
-        with reprocessing_transaction_v1._document_reprocessing_transaction(console, sid):
+        with reprocessing_transaction_v1.reprocessing_transaction(console, sid):
             pass
 
     def call(name, *args, **kwargs):
@@ -315,8 +341,8 @@ def test_t4_every_documents_writer_refuses_without_matching_review_store(
     monkeypatch.setattr(docs_mod, "workflow_transaction", spy("workflow_transaction", docs_mod.workflow_transaction))
     monkeypatch.setattr(heading_batch_v1, "workflow_transaction",
                         spy("heading_batch_workflow_transaction", heading_batch_v1.workflow_transaction))
-    monkeypatch.setattr(reprocessing_transaction_v1, "workflow_transaction",
-                        spy("reprocessing_workflow_transaction", reprocessing_transaction_v1.workflow_transaction))
+    monkeypatch.setattr(_PostgresWorkflowReviewMixin, "_store_command",
+                        spy("store_command", _PostgresWorkflowReviewMixin._store_command))
     monkeypatch.setattr(review_mutation, "workflow_transaction",
                         spy("review_mutation_workflow_transaction", review_mutation.workflow_transaction))
 
@@ -325,6 +351,35 @@ def test_t4_every_documents_writer_refuses_without_matching_review_store(
     assert writes == []
     _assert_refused(info.value)
     assert _document_state(workflow_postgres, sid) == before
+
+
+@pytest.mark.parametrize("route", [
+    lambda c: c.review_object(snapshot_id="doc"),
+    lambda c: c.correct_object(snapshot_id="doc"),
+    lambda c: c.submit_review_resolution(snapshot_id="doc"),
+    lambda c: c.batch_review_normal_risk(snapshot_id="doc"),
+    lambda c: heading_batch_v1.confirm_heading_batch(
+        c, actor_id="reviewer", snapshot_id="doc", object_ids=["heading"]),
+], ids=["review", "correction", "repair", "batch", "headings"])
+@pytest.mark.parametrize("missing", [True, False], ids=["missing", "different_database"])
+def test_review_routes_refuse_invalid_pair_before_command(route, missing, monkeypatch):
+    # Simulate storage removed or replaced after construction, before any command.
+    console = object.__new__(PostgresReviewWorkflowDurablePublicationConsole)
+    console.workflow_document_store = PostgresConcurrentWorkflowDocumentStore(
+        PostgresCanonicalConfig(host="test.invalid", database="documents", user="test"))
+    if not missing:
+        console.workflow_review_store = PostgresWorkflowReviewStore(
+            PostgresCanonicalConfig(host="test.invalid", database="other", user="test"))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid storage reached a database connection")
+
+    monkeypatch.setattr(console.workflow_document_store, "_connect", forbidden)
+    if not missing:
+        monkeypatch.setattr(console.workflow_review_store, "_connect", forbidden)
+    with pytest.raises(RuntimeError) as info:
+        route(console)
+    _assert_refused(info.value)
 
 
 def test_t4_atomic_context_refuses_documents_only_console_with_valid_review_store(workflow_postgres, tmp_path):
@@ -401,26 +456,16 @@ def test_t4b_all_review_classes_construct_with_zero_seam_c_refusals(
     from tests.test_durable_publication_console_v1 import MemorySourceStore
 
     refusals: list[str] = []
-    helper = getattr(_PostgresWorkflowDocumentsMixin, "_require_review_store_configured", None)
-    if helper is not None:
-        def spy_helper(self, _original=helper):
-            try:
-                return _original(self)
-            except RuntimeError:
-                refusals.append("_require_review_store_configured")
-                raise
-        monkeypatch.setattr(_PostgresWorkflowDocumentsMixin, "_require_review_store_configured", spy_helper)
-    else:
-        for name in ("_save_objects", "_delete_unpublished_snapshot_authority", "_delete_unpublished_snapshot_locked",
-                     "_save_envelopes", "_apply_release_state", "_write_prepared_document_state"):
-            original = getattr(_PostgresWorkflowDocumentsMixin, name)
+    original = _PostgresWorkflowReviewMixin._require_review_store_configured
 
-            def wrapped(self, *args, _original=original, _name=name, **kwargs):
-                if not _review_store_matches(self):
-                    refusals.append(_name)
-                return _original(self, *args, **kwargs)
-            monkeypatch.setattr(_PostgresWorkflowDocumentsMixin, name, wrapped)
+    def spy_helper(self):
+        try:
+            return original(self)
+        except RuntimeError:
+            refusals.append("_require_review_store_configured")
+            raise
 
+    monkeypatch.setattr(_PostgresWorkflowReviewMixin, "_require_review_store_configured", spy_helper)
     console_cls = getattr(importlib.import_module(module_name), class_name)
     config = recovery_postgres
     from tests.production_support import production_application

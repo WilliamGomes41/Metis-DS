@@ -15,15 +15,20 @@ from src.console_read_snapshot_v1 import detached_document_reads
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.request_diagnostics_v1 import diagnostic_phase
 from src.review.review_command_state_v1 import (
-    ReviewCommandInputs, review_command_scope, GenerationPrecondition,
+    ReviewCommandInputs, active_review_command, review_command_scope, GenerationPrecondition,
     ObjectSetPrecondition, UnconditionalReview,
 )
 from src.review.review_ledger import buffer_events
 from src.review.revision_workflow import current_revisions
-from src.workflows.store_command_v1 import open_store_command, close_store_command
+from src.workflows.store_command_v1 import open_store_command, close_store_command, owned_store_command
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
 from src.workflows.workflow_transaction_v1 import connected_workflow_transaction, workflow_transaction
+
+
+def can_start_review_command(console) -> bool:
+    """Nested Review writes join their existing command instead of opening a second one."""
+    return active_review_command(console) is None and owned_store_command(console) is None
 
 
 @dataclass(frozen=True)

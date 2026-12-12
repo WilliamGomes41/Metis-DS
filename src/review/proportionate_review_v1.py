@@ -457,25 +457,10 @@ def install_proportionate_review_routes(
                 ),
                 status_code=409,
             )
-        if getattr(console, '_metis_workflow_review_authority', False):
-            # Navigation reads belong to the following GET. A committed batch
-            # must not appear to fail because a global post-commit read failed.
-            return RedirectResponse('/review?' + urlencode({
-                'document':snapshot_id, 'task':'batch', 'after_batch':'1'}), status_code=303)
-        envelope = console._envelope(snapshot_id)
-        review_path = review_path_for_klasse(envelope["class"])
-        remaining = normal_risk_batch_queue(
-            console.snapshot_objects(snapshot_id),
-            review_path=review_path,
-            bindings=read_review_bindings(console, snapshot_id),
-            fragments=console.review_source_fragments(snapshot_id),
-        )
-        target = (
-            f"/review?document={snapshot_id}&task=batch"
-            if remaining
-            else f"/review?document={snapshot_id}"
-        )
-        return RedirectResponse(target, status_code=303)
+        # Navigation reads belong to the following GET. A committed batch
+        # must not appear to fail because a global post-commit read failed.
+        return RedirectResponse('/review?' + urlencode({
+            'document':snapshot_id, 'task':'batch', 'after_batch':'1'}), status_code=303)
 
     app.add_api_route(
         "/review/normal-risk/batch-confirm",

@@ -523,7 +523,7 @@ def handle_compact_review(console, account, snapshot_id, object_id, revision, in
                           action, values, comment='', *, second=False, evidence_not_applicable=False,
                           recommendation_action='', proposal_token='', semantics_choice=('', '')):
     from fastapi.responses import RedirectResponse
-    from src.review.review_assessment_v1 import ReviewAssessment, displayed_review_descriptor, compact_approval_arguments
+    from src.review.review_assessment_v1 import ReviewAssessment, displayed_review_descriptor
     from src.review.review_passage_read_v1 import read_review_passage, resolve_review_revision
     from src.review.review_interaction_v1 import build_review_interaction_evidence, REVIEW_INTERACTION_PREFIX
     from src.review.beslisboom_path_v1 import review_path_for_klasse
@@ -558,42 +558,32 @@ def handle_compact_review(console, account, snapshot_id, object_id, revision, in
             if not second:
                 console.review_object(actor_id=account['account_id'], snapshot_id=snapshot_id,
                     object_id=object_id, decision='later', suitability='ja', eindoordeel='later_beoordelen',
-                    expected_revision=revision, **({'_compact_result': True} if getattr(console, '_metis_workflow_review_authority', False) else {}))
+                    expected_revision=revision, _compact_result=True)
             return RedirectResponse('/review?' + urlencode({'document': snapshot_id, 'after': object_id, 'task': task}), status_code=303)
-        bounded = getattr(console, '_metis_workflow_review_authority', False)
-        if second or not bounded:
+        if second:
             inputs = read_review_passage(console, account, snapshot_id, object_id)
             obj = next(row for row in inputs.objects if row['object_id'] == object_id)
             path = review_path_for_klasse(inputs.envelope['class'])
             descriptor = displayed_review_descriptor(obj, inputs.objects, path, bindings=inputs.bindings,
-                fragments=inputs.fragments, stage='second_review' if second else None)
+                fragments=inputs.fragments, stage='second_review')
             if action == 'approve' and not descriptor.can_confirm:
                 raise ConsoleError('review_assessment_unresolved_proposal')
             evidence = build_review_interaction_evidence(interaction_id=interaction_id,
-                interaction_kind='second_review' if second else 'contextual',
+                interaction_kind='second_review',
                 reviewer_account_id=account['account_id'], snapshot_id=snapshot_id,
-                review_stage='second_review' if second else 'first_review', focal=obj,
+                review_stage='second_review', focal=obj,
                 objects=inputs.objects, review_path=path, assessment=assessment)
-            if second and action == 'reject':
+            if action == 'reject':
                 # #1064: the second reviewer's rejection is final, like the first reviewer's.
                 console.reject_second_review(actor_id=account['account_id'], snapshot_id=snapshot_id,
                     object_id=object_id, comment=comment,
                     expected_revision=resolve_review_revision(console, snapshot_id, revision),
                     interaction_evidence=evidence)
-            elif second:
+            else:
                 expected = resolve_review_revision(console, snapshot_id, revision)
                 console.approve_second_review(actor_id=account['account_id'], snapshot_id=snapshot_id,
                     object_id=object_id, expected_revision=expected, interaction_evidence=evidence,
                     evidence_not_applicable=evidence_not_applicable)
-            else:
-                kwargs = compact_approval_arguments(assessment, descriptor) if action == 'approve' else {
-                    'suitability': 'geen_kenniseenheid', 'eindoordeel': 'afwijzen'}
-                if descriptor.optional_recommendation_review and action == 'approve':
-                    kwargs.update(semantic_command)
-                console.review_object(actor_id=account['account_id'], snapshot_id=snapshot_id,
-                    object_id=object_id, decision=action, comment=comment,
-                    expected_revision=resolve_review_revision(console, snapshot_id, revision),
-                    interaction_evidence=evidence, evidence_not_applicable=evidence_not_applicable, **kwargs)
         else:
             console.review_object(actor_id=account['account_id'], snapshot_id=snapshot_id,
                 object_id=object_id, decision=action, comment=comment,

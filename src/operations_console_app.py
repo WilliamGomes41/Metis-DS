@@ -3933,41 +3933,7 @@ def create_console_app(
             raise ConsoleError("snapshot_revision_required")
         if type_action == "dit_klopt" and not confirmed_object_type.strip():
             confirmed_object_type = proposed_object_type
-        bounded = getattr(state, '_metis_workflow_review_authority', False)
-        evidence = None
-        if not bounded:
-            current_rows = state.snapshot_objects(snapshot_id)
-            focal = next(
-                (row for row in current_rows if row.get("object_id") == object_id),
-                None,
-            )
-            if focal is None:
-                raise ConsoleError("unknown_object")
-            review_path = review_path_for_klasse(state._envelope(snapshot_id)["class"])
-            bindings = state.object_review_bindings(snapshot_id)
-            duty = review_duty_for(
-                focal,
-                review_path=review_path,
-                bindings=bindings, fragments=state.review_source_fragments(snapshot_id)
-            )
-            evidence = (
-                build_review_interaction_evidence(
-                    interaction_id=interaction_id,
-                    interaction_kind="contextual",
-                    reviewer_account_id=str(account["account_id"]),
-                    snapshot_id=snapshot_id,
-                    review_stage=str((duty or {}).get("stage") or "first_review"),
-                    focal=focal,
-                    objects=current_rows,
-                    review_path=review_path,
-                )
-                if interaction_id.strip() and mapped != "later"
-                else None
-            )
         try:
-            from src.review.review_passage_read_v1 import resolve_review_revision
-            if not bounded:
-                snapshot_revision = resolve_review_revision(state, snapshot_id, snapshot_revision.strip())
             state.review_object(
                 actor_id=account["account_id"],
                 snapshot_id=snapshot_id,
@@ -3994,9 +3960,9 @@ def create_console_app(
                 parent_choice=parent_choice.strip() or None,
                 type_action=type_action.strip() or None,
                 expected_revision=snapshot_revision.strip() or None,
-                interaction_evidence=evidence,
+                interaction_evidence=None,
                 source_discrepancy=list(source_discrepancy or []),
-                **({'_compact_result': True, '_interaction_id': interaction_id} if bounded else {}),
+                _compact_result=True, _interaction_id=interaction_id,
             )
         except ConsoleError as exc:
             semantic_error = exc.code in {
@@ -4014,131 +3980,29 @@ def create_console_app(
             }
             if exc.code != SNAPSHOT_OBJECT_WRITE_CONFLICT and not (semantic_error or discrepancy_error):
                 raise
-            if bounded:
-                from src.review.review_command_response_v1 import review_command_error
-                return review_command_error(state, account, snapshot_id, object_id,
-                    snapshot_revision, normalize_review_task(return_task), {
-                        'suitability': suitability, 'documentpositie_action': documentpositie_action,
-                        'found_under': found_under, 'parent_choice': parent_choice,
-                        'type_action': type_action, 'confirmed_object_type': confirmed_object_type,
-                        'recommendation_strength': recommendation_strength,
-                        'recommendation_direction': recommendation_direction,
-                        'recommendation_strength_level': recommendation_strength_level,
-                        'relation_choice': list(relation_choice or []), 'relation_review_ack': relation_review_ack,
-                        'validation_error': exc.code if semantic_error else '',
-                        'discrepancy_error': exc.code if discrepancy_error else '',
-                        'source_discrepancy': list(source_discrepancy or []), 'eindoordeel': eindoordeel,
-                        'decision': decision, 'comment': comment, 'proposed_correction': proposed_correction,
-                        'proposed_object_type': proposed_object_type,
-                    }, exc, render_review_card=_render_review_card)
-            # Render the same object set and revision that we compare here. A
-            # second read could silently replace the posted revision after a
-            # semantic validation error, hiding another reviewer's change.
-            review_snapshot = state.snapshot_objects_and_revision(snapshot_id)
-            if snapshot_revision.strip() and snapshot_revision.strip() != review_snapshot[1]:
-                semantic_error = discrepancy_error = False
-            input_error = semantic_error or discrepancy_error
-            if not input_error:
-                state.refresh_objects_expected_revision(snapshot_id, review_snapshot[1])
-            return HTMLResponse(
-                _render_review_room(
-                    state,
-                    account,
-                    snapshot_id,
-                    object_id,
-                    task=return_task,
-                    draft={
-                        "suitability": suitability,
-                        "documentpositie_action": documentpositie_action,
-                        "found_under": found_under,
-                        "parent_choice": parent_choice,
-                        "type_action": type_action,
-                        "confirmed_object_type": confirmed_object_type,
-                        "recommendation_strength": recommendation_strength,
-                        "recommendation_direction": recommendation_direction,
-                        "recommendation_strength_level": recommendation_strength_level,
-                        "relation_choice": ([relation_choice] if isinstance(relation_choice, str) else list(relation_choice or [])),
-                        "relation_review_ack": relation_review_ack,
-                        "validation_error": exc.code if semantic_error else "",
-                        "discrepancy_error": exc.code if discrepancy_error else "",
-                        "source_discrepancy": list(source_discrepancy or []),
-                        "eindoordeel": eindoordeel,
-                        "decision": decision,
-                        "comment": comment,
-                        "proposed_correction": proposed_correction,
-                        "proposed_object_type": proposed_object_type,
-                    },
-                    conflict=not input_error,
-                    snapshot=review_snapshot,
-                ),
-                status_code=400 if input_error else 409,
-            )
+            from src.review.review_command_response_v1 import review_command_error
+            return review_command_error(state, account, snapshot_id, object_id,
+                snapshot_revision, normalize_review_task(return_task), {
+                    'suitability': suitability, 'documentpositie_action': documentpositie_action,
+                    'found_under': found_under, 'parent_choice': parent_choice,
+                    'type_action': type_action, 'confirmed_object_type': confirmed_object_type,
+                    'recommendation_strength': recommendation_strength,
+                    'recommendation_direction': recommendation_direction,
+                    'recommendation_strength_level': recommendation_strength_level,
+                    'relation_choice': list(relation_choice or []), 'relation_review_ack': relation_review_ack,
+                    'validation_error': exc.code if semantic_error else '',
+                    'discrepancy_error': exc.code if discrepancy_error else '',
+                    'source_discrepancy': list(source_discrepancy or []), 'eindoordeel': eindoordeel,
+                    'decision': decision, 'comment': comment, 'proposed_correction': proposed_correction,
+                    'proposed_object_type': proposed_object_type,
+                }, exc, render_review_card=_render_review_card)
         from src.review.ko_receipt_ui_v1 import receipt_location
         def saved_location(location):
             return receipt_location(location, interaction_id if mapped != 'later' else '', object_id)
-        if bounded:
-            params = {'document': snapshot_id, 'after': object_id}
-            if safe_task := normalize_review_task(return_task):
-                params['task'] = safe_task
-            return RedirectResponse(saved_location('/review?' + urlencode(params)), status_code=303)
-        if mapped == "revise" and proposed_correction.strip():
-            state.correct_object(
-                actor_id=account["account_id"],
-                snapshot_id=snapshot_id,
-                object_id=object_id,
-                patch={
-                    "reason": comment or "reviewer correction",
-                    "operations": [{"op": "set", "path": "content.clean_text", "value": proposed_correction.strip()}],
-                },
-            )
-        safe_task = normalize_review_task(return_task)
-        if safe_task in {"contextual", "structure", "batch", "second_review"}:
-            current = state.snapshot_objects(snapshot_id)
-            path = review_path_for_klasse(state._envelope(snapshot_id)["class"])
-            bindings = state.object_review_bindings(snapshot_id)
-            nxt = next(
-                (
-                    str(row.get("object_id") or "")
-                    for row in current
-                    if str(row.get("object_id") or "") != object_id
-                    and (
-                        route := reviewer_route_for(
-                            row,
-                            review_path=path,
-                            reviewer_id=str(account.get("account_id") or ""),
-                            bindings=bindings, fragments=state.review_source_fragments(snapshot_id)
-                        )
-                    )
-                    and route.get("actionable")
-                    and route.get("canonical_task") == safe_task
-                ),
-                "",
-            )
-            if nxt:
-                return RedirectResponse(
-                    saved_location(_review_location(
-                        state,
-                        snapshot_id,
-                        nxt,
-                        task=safe_task,
-                    )),
-                    status_code=303,
-                )
-            return RedirectResponse(
-                saved_location(_review_location(state, snapshot_id)),
-                status_code=303,
-            )
-        if not safe_task:
-            nxt = state.next_review_object_id(snapshot_id, object_id)
-            if nxt:
-                return RedirectResponse(
-                    saved_location(_review_location(state, snapshot_id, nxt)),
-                    status_code=303,
-                )
-        return RedirectResponse(
-            saved_location(_review_location(state, snapshot_id, task=safe_task)),
-            status_code=303,
-        )
+        params = {'document': snapshot_id, 'after': object_id}
+        if safe_task := normalize_review_task(return_task):
+            params['task'] = safe_task
+        return RedirectResponse(saved_location('/review?' + urlencode(params)), status_code=303)
 
     @app.post("/review/source-exclusions")
     def review_source_exclusions(request: Request, snapshot_id: str = Form(...),
