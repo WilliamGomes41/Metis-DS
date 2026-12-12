@@ -31,6 +31,7 @@ import zipfile
 from contextlib import AbstractContextManager, contextmanager, suppress
 from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
+from functools import partialmethod
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator
@@ -3097,9 +3098,8 @@ class OperationsConsole:
             fragments=self.review_source_fragments(snapshot_id),
         )
 
-    def review_object(
-        self,
-        *,
+    def _apply_review_decision(
+        self, repair=None, /, *,
         actor_id: str,
         snapshot_id: str,
         object_id: str,
@@ -3173,6 +3173,9 @@ class OperationsConsole:
                 raise ConsoleError("review_policy_projection_mismatch")
             if policy is not None and decision == "approve" and actor_id != policy["primary"]:
                 raise ConsoleError("primary_review_required")
+            if decision == "revise":
+                from src.review.ko_transitions_v1 import consume_revision
+                consume_revision(repair, self, actor_id, snapshot_id, target, current_revision, comment)
             quality_before = deepcopy(target)
             from src.vorming.source_reference_primitives_v1 import role_of
             if decision == "approve" and role_of(target):
@@ -3641,9 +3644,6 @@ class OperationsConsole:
             if confirmed_relation_set is not None:
                 confirmed_relation_set = deepcopy(target.get(CONFIRMED_KNOWLEDGE_RELATIONS_FIELD) or [])
             current = [target if row["object_id"] == object_id else row for row in current]
-            from src.review.ko_transitions_v1 import active_repair
-            if decision == 'revise' and active_repair(actor_id, snapshot_id, object_id) is None:
-                raise ConsoleError('structured_repair_required')
             track = target["governance"]["review_track"]
             payload = {
                 "object_id": object_id,
@@ -3798,7 +3798,7 @@ class OperationsConsole:
             )
             return deepcopy(updated)
 
-    _apply_review_decision = review_object
+    review_object = partialmethod(_apply_review_decision, None)
 
     def _second_review_scope(self, actor_id, snapshot_id, object_id, expected_revision, interaction_evidence):
         """Shared checks of both second-review decisions; callers hold the snapshot mutation lock."""

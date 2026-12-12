@@ -9,10 +9,8 @@ extractors. No LLM and no second workflow store are introduced.
 from __future__ import annotations
 
 import re
-from contextlib import contextmanager
-from contextvars import ContextVar
 from copy import deepcopy
-from typing import Any, Iterator
+from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Form, Request
@@ -46,23 +44,11 @@ _REPAIR_KINDS = frozenset(
         REPAIR_CLASSIFICATION,
     }
 )
-_ALLOW_REVISE_WRITE: ContextVar[bool] = ContextVar(
-    "metis_allow_revise_write", default=False
-)
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=(?:[\"'“”‘’(\[])?[A-ZÀ-ÖØ-Þ0-9])")
 
 
 def _norm(value: str) -> str:
     return " ".join(str(value or "").split())
-
-
-@contextmanager
-def _allow_revise_write() -> Iterator[None]:
-    token = _ALLOW_REVISE_WRITE.set(True)
-    try:
-        yield
-    finally:
-        _ALLOW_REVISE_WRITE.reset(token)
 
 
 class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
@@ -88,9 +74,9 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
             )
         _ = reviewer
 
-    def _review_with_repair_gate(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
-        if args or _ALLOW_REVISE_WRITE.get():
-            return self._review_with_follow_up(*args, **kwargs)
+    def _review_with_repair_gate(self, **kwargs: Any) -> list[dict[str, Any]]:
+        if "repair" in kwargs or "repair_spec" in kwargs:
+            raise ConsoleError("structured_repair_required")
         decision = map_eindoordeel(
             str(kwargs.get("eindoordeel") or ""),
             str(kwargs.get("decision") or ""),
@@ -136,8 +122,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
                     SNAPSHOT_OBJECT_WRITE_CONFLICT,
                     current_revision=self.objects_revision(snapshot_id),
                 )
-            with _allow_revise_write():
-                return self._apply_source_continuation(**kwargs)
+            return self._apply_source_continuation(**kwargs)
 
     @staticmethod
     def _verified_catalog_fragment(
@@ -368,12 +353,19 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
             "source_fragment_ids": [ref["raw_object_id"] for ref in source_refs],
             "text": text,
         }
+        by_id = {row["unit_id"]: row for row in units}
+        evidence = {
+            "repair_kind": REPAIR_SOURCE_UNITS,
+            "source_units": [
+                {key: by_id[uid][key] for key in ("unit_id", "fragment_id", "fragment_hash")}
+                for uid in normalized_ids
+            ],
+        }
         decision = None
         if units and "block_id" in units[0]:
-            chosen = {row["unit_id"]: row for row in units}
             spans = []
             for unit_id in normalized_ids:
-                row = chosen[unit_id]
+                row = by_id[unit_id]
                 if spans and spans[-1]["block_id"] == row["block_id"]:
                     spans[-1]["end"] = row["end"]
                 else:
@@ -397,6 +389,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
             source_repair_spec=repair_spec,
         )
         self._append_discrepancy_evidence(
+            evidence=evidence,
             actor_id=actor_id,
             snapshot_id=snapshot_id,
             reviewed=reviewed,
@@ -405,6 +398,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
             source_discrepancy=source_discrepancy,
         )
         self._append_audit_evidence(
+            repair_spec=evidence,
             actor_id=actor_id,
             snapshot_id=snapshot_id,
             target=revised,
@@ -422,6 +416,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
         actor_id: str,
         snapshot_id: str,
         reviewed: dict[str, Any],
+        evidence: dict[str, Any],
         original_suitability: str,
         comment: str,
         source_discrepancy: list[str] | None,
@@ -430,6 +425,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
         if not source_discrepancy:
             return
         self._append_audit_evidence(
+            repair_spec=evidence,
             actor_id=actor_id,
             snapshot_id=snapshot_id,
             target=reviewed,
@@ -624,7 +620,9 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
             target_ids=target_ids,
             superseded_by=object_id,
         )
+        evidence = {"repair_kind": REPAIR_MERGE_OBJECTS, "merge_object_ids": target_ids}
         self._append_discrepancy_evidence(
+            evidence=evidence,
             actor_id=actor_id,
             snapshot_id=snapshot_id,
             reviewed=primary,
@@ -633,6 +631,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
             source_discrepancy=source_discrepancy,
         )
         self._append_audit_evidence(
+            repair_spec=evidence,
             actor_id=actor_id,
             snapshot_id=snapshot_id,
             target=repaired,
@@ -644,14 +643,11 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
         )
         return self._current_object(snapshot_id, object_id)
 
-    def _classification_repair(
-        self,
-        *,
-        actor_id: str,
-        snapshot_id: str,
-        object_id: str,
-        submission: dict[str, Any],
-    ) -> dict[str, Any]:
+    def _classification_repair(self, repair, /) -> dict[str, Any]:
+        submission, evidence = repair.finish(self, REPAIR_CLASSIFICATION)
+        actor_id = submission["actor_id"]
+        snapshot_id = submission["snapshot_id"]
+        object_id = submission["object_id"]
         type_change = (
             submission.get("type_action") == "type_wijzigen"
             and bool(submission.get("confirmed_object_type"))
@@ -667,6 +663,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
             snapshot_id=snapshot_id, object_id=object_id
         )
         self._append_audit_evidence(
+            repair_spec=evidence,
             actor_id=actor_id,
             snapshot_id=snapshot_id,
             target=repaired,
@@ -739,7 +736,6 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
         with (
             self._reprocessing_transaction(snapshot_id),
             review_mutation.atomic_snapshot_mutation(self, snapshot_id),
-            validated_repair(submission),
         ):
             self._preflight_structured_repair(submission)
             if repair_kind in {REPAIR_SOURCE_UNITS, REPAIR_MERGE_OBJECTS}:
@@ -755,29 +751,6 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
             # proposal must reach source repair without passing the approval gate.
             # Source/merge is one correction command, not a preliminary review
             # decision plus successive partially prepared revisions.
-            if repair_kind not in {REPAIR_SOURCE_UNITS, REPAIR_MERGE_OBJECTS}:
-                blocked = is_admission_blocked(
-                    self._current_object(snapshot_id, object_id),
-                    review_path=review_path_for_klasse(self._envelope(snapshot_id)["class"]))
-                with _allow_revise_write():
-                    self._review_with_follow_up(
-                        actor_id=actor_id,
-                        snapshot_id=snapshot_id,
-                        object_id=object_id,
-                        decision="revise",
-                        comment=comment.strip(),
-                        proposed_correction=proposed_correction.strip(),
-                        confirmed_object_type=None if blocked else (confirmed_object_type.strip() or None),
-                        recommendation_strength=recommendation_strength.strip() or None,
-                        suitability=suitability.strip(),
-                        eindoordeel="goedkeuren_na_correctie",
-                        documentpositie_action=documentpositie_action.strip() or None,
-                        found_under=found_under.strip() or None,
-                        parent_choice=parent_choice.strip() or None,
-                        type_action=None if blocked else (type_action.strip() or None),
-                        expected_revision=expected_revision,
-                        source_discrepancy=submission["source_discrepancy"],
-                    )
             if repair_kind == REPAIR_SOURCE_UNITS:
                 repaired = self._source_repair(
                     actor_id=actor_id,
@@ -798,24 +771,22 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
                     catalog=catalog,
                     source_discrepancy=submission["source_discrepancy"],
                 )
-            elif repair_kind == REPAIR_SUPPORT_RELATION:
-                if not claim_object_id.strip():
-                    raise ConsoleError("support_target_required")
-                self.resolve_support_relation(
-                    actor_id=actor_id,
-                    snapshot_id=snapshot_id,
-                    support_object_id=object_id,
-                    claim_object_id=claim_object_id.strip(),
-                    expected_revision=self.objects_revision(snapshot_id),
-                )
-                repaired = self._current_object(snapshot_id, object_id)
             else:
-                repaired = self._classification_repair(
-                    actor_id=actor_id,
-                    snapshot_id=snapshot_id,
-                    object_id=object_id,
-                    submission=submission,
-                )
+                target = self._current_object(snapshot_id, object_id)
+                blocked = is_admission_blocked(
+                    target, review_path=review_path_for_klasse(self._envelope(snapshot_id)["class"]))
+                submission["repair_kind"] = repair_kind
+                if repair_kind == REPAIR_SUPPORT_RELATION:
+                    if not claim_object_id.strip():
+                        raise ConsoleError("support_target_required")
+                    submission["claim_object_id"] = claim_object_id.strip()
+                with validated_repair(self, submission, target, blocked=blocked) as repair:
+                    self._review_with_follow_up(repair)
+                    if repair_kind == REPAIR_SUPPORT_RELATION:
+                        self._resolve_support_relation(repair)
+                        repaired = self._current_object(snapshot_id, object_id)
+                    else:
+                        repaired = self._classification_repair(repair)
 
             final_status = str((repaired.get("governance") or {}).get("validation_status") or "")
             if final_status == "revise":

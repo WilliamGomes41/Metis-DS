@@ -1,20 +1,12 @@
 """Final closure hardening for deterministic Review repair.
 
-Keeps one writable Review -> resolve path. Legacy free-text repair remains
-unavailable, repair evidence is reconstructable, and old persisted ``revise``
-records are safely reopened for the new Review flow at startup.
+Routes structured repairs to the existing writer after checking that the
+working revision is mutable. Ordinary review never receives repair authority.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
-from contextvars import ContextVar
-from copy import deepcopy
-from typing import Any, Iterator
+from typing import Any
 
-from src.review.closed_review_loop_v1 import (
-    REVIEW_AUDIT_EVIDENCE_EVENT,
-    _source_locator,
-)
 from src.review.deterministic_review_repair_v1 import (
     REPAIR_CLASSIFICATION,
     REPAIR_MERGE_OBJECTS,
@@ -22,28 +14,13 @@ from src.review.deterministic_review_repair_v1 import (
     REPAIR_SUPPORT_RELATION,
     DeterministicRepairReviewConsole,
 )
-from src.integrity_kernel import compute_canonical_object_hash
-from src.console_error import ConsoleError
 from src.publication.publication_readiness_v1 import PublicationReadinessMixin
-from src.review.review_ledger import append_event
 
 PUBLISHED_WORKING_REVISION_IMMUTABLE = "published_working_revision_immutable"
-_REPAIR_EVIDENCE: ContextVar[dict[str, Any] | None] = ContextVar(
-    "metis_repair_evidence", default=None
-)
-
-
-@contextmanager
-def _repair_evidence(spec: dict[str, Any]) -> Iterator[None]:
-    token = _REPAIR_EVIDENCE.set(deepcopy(spec))
-    try:
-        yield
-    finally:
-        _REPAIR_EVIDENCE.reset(token)
 
 
 class ReviewClosureConsole(PublicationReadinessMixin, DeterministicRepairReviewConsole):
-    """One-path Review repair with migration and reconstructable evidence."""
+    """Route review and repair through their existing transaction owners."""
 
     def review_object(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
         from src.review.review_command_state_v1 import active_review_command
@@ -112,56 +89,6 @@ class ReviewClosureConsole(PublicationReadinessMixin, DeterministicRepairReviewC
         """Keep the revision engine's patch hash and its revision_created evidence."""
         return {}
 
-    def _append_audit_evidence(
-        self,
-        *,
-        actor_id: str,
-        snapshot_id: str,
-        target: dict[str, Any],
-        decision: str,
-        original_suitability: str,
-        final_disposition: str,
-        comment: str,
-        proposed_correction: str,
-        prior_passage_status: str = "",
-        source_discrepancy: list[str] | None = None,
-    ) -> dict[str, Any]:
-        envelope = self._envelope(snapshot_id)
-        actor = self._account(actor_id)
-        details: dict[str, Any] = {
-            "snapshot_id": snapshot_id,
-            "source_hash": str(envelope.get("sha256") or ""),
-            "source_locator": _source_locator(
-                target, str(envelope.get("locator") or "")
-            ),
-            "review_snapshot_hash": compute_canonical_object_hash(target),
-            "current_passage": str(
-                (target.get("content") or {}).get("clean_text") or ""
-            ),
-            "decision": decision,
-            "suitability": original_suitability,
-            "original_suitability": original_suitability,
-            "final_disposition": final_disposition,
-            "prior_passage_status": prior_passage_status,
-            "comment": comment,
-            "proposed_correction": proposed_correction,
-        }
-        repair_spec = _REPAIR_EVIDENCE.get()
-        if repair_spec:
-            details["repair_spec"] = deepcopy(repair_spec)
-        if source_discrepancy:
-            from src.review.source_discrepancy_v1 import DETAILS_KEY, FORMATION_KEY, formation_of
-            details[DETAILS_KEY] = list(source_discrepancy)
-            details[FORMATION_KEY] = formation_of(target)
-        return append_event(
-            self._ledger_path,
-            event_type=REVIEW_AUDIT_EVIDENCE_EVENT,
-            object_id=str(target.get("object_id") or ""),
-            object_version=str(target.get("object_version") or ""),
-            actor=actor["username"],
-            details=details,
-        )
-
     def submit_review_resolution(self, **kwargs: Any) -> dict[str, Any]:
         from src.review.review_command_state_v1 import active_review_command
         from src.workflows.store_command_v1 import owned_store_command
@@ -177,41 +104,4 @@ class ReviewClosureConsole(PublicationReadinessMixin, DeterministicRepairReviewC
     def _submit_review_resolution(self, **kwargs: Any) -> dict[str, Any]:
         snapshot_id = str(kwargs.get("snapshot_id") or "")
         self._require_mutable_working_revision(snapshot_id)
-        repair_kind = str(kwargs.get("repair_kind") or "")
-        spec: dict[str, Any] = {"repair_kind": repair_kind}
-        if repair_kind == REPAIR_SOURCE_UNITS:
-            object_id = str(kwargs.get("object_id") or "")
-            units = self.source_units(snapshot_id=snapshot_id, object_id=object_id)
-            by_id = {row["unit_id"]: row for row in units}
-            selected = list(
-                dict.fromkeys(
-                    str(value).strip()
-                    for value in (kwargs.get("source_unit_ids") or [])
-                    if str(value).strip()
-                )
-            )
-            spec["source_units"] = [
-                {
-                    "unit_id": unit_id,
-                    "fragment_id": by_id[unit_id]["fragment_id"],
-                    "fragment_hash": by_id[unit_id]["fragment_hash"],
-                }
-                for unit_id in selected
-                if unit_id in by_id
-            ]
-        elif repair_kind == REPAIR_MERGE_OBJECTS:
-            spec["merge_object_ids"] = list(
-                dict.fromkeys(str(value).strip() for value in (kwargs.get("merge_object_ids") or []) if str(value).strip())
-            )
-        elif repair_kind == REPAIR_SUPPORT_RELATION:
-            spec["claim_object_id"] = str(kwargs.get("claim_object_id") or "")
-        elif repair_kind == REPAIR_CLASSIFICATION:
-            spec.update(
-                {
-                    "confirmed_object_type": str(kwargs.get("confirmed_object_type") or ""),
-                    "recommendation_strength": str(kwargs.get("recommendation_strength") or ""),
-                    "parent_choice": str(kwargs.get("parent_choice") or ""),
-                }
-            )
-        with _repair_evidence(spec):
-            return DeterministicRepairReviewConsole.submit_review_resolution(self, **kwargs)
+        return DeterministicRepairReviewConsole.submit_review_resolution(self, **kwargs)

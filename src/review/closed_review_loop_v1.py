@@ -6,9 +6,9 @@ workflow store or service is introduced.
 from __future__ import annotations
 
 import html
-from contextlib import contextmanager
+from functools import partialmethod
 from copy import deepcopy
-from typing import Any, Callable, Iterator
+from typing import Any, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
@@ -139,6 +139,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
         proposed_correction: str,
         prior_passage_status: str = "",
         source_discrepancy: list[str] | None = None,
+        repair_spec: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         envelope = self._envelope(snapshot_id)
         actor = self._account(actor_id)
@@ -150,6 +151,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             object_version=str(target.get("object_version") or ""),
             actor=actor["username"],
             details={
+                **({"repair_spec": deepcopy(repair_spec)} if repair_spec else {}),
                 **({DETAILS_KEY: list(source_discrepancy), FORMATION_KEY: formation_of(target)}
                    if source_discrepancy else {}),
                 "snapshot_id": snapshot_id,
@@ -171,61 +173,16 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             },
         )
 
-    def _restore_original_review_input(
-        self,
-        *,
-        snapshot_id: str,
-        object_id: str,
-        original_suitability: str,
-        original_eindoordeel: str,
-    ) -> dict[str, Any]:
-        """Keep reviewer input as evidence without turning revise terminal."""
-        revision = self.objects_revision(snapshot_id)
-        rows = deepcopy(self._load_objects(snapshot_id, remember=False))
-        live = next(
-            (
-                row
-                for row in self.snapshot_objects(snapshot_id)
-                if row.get("object_id") == object_id
-            ),
-            None,
-        )
-        if live is None:
-            raise ConsoleError("unknown_object")
-        version = str(live.get("object_version") or "")
-        updated: dict[str, Any] | None = None
-        for index in range(len(rows) - 1, -1, -1):
-            row = rows[index]
-            if (
-                row.get("object_id") != object_id
-                or str(row.get("object_version") or "") != version
-            ):
-                continue
-            row = deepcopy(row)
-            metadata = dict(row.get("metadata") or {})
-            passage = dict(metadata.get("review_passage") or {})
-            passage["suitability"] = original_suitability
-            passage["eindoordeel"] = original_eindoordeel
-            metadata["review_passage"] = passage
-            row["metadata"] = metadata
-            stamp_canonical_hashes(row)
-            rows[index] = row
-            updated = row
-            break
-        if updated is None:
-            raise ConsoleError("unknown_object")
-        return self._commit_knowledge_change(snapshot_id, live, updated,
-            reason="review repair context", actor="repair-command")
-
-    def _review_with_follow_up(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
-        if args:
-            return self._apply_review_decision(*args, **kwargs)
+    def _review_with_follow_up(self, repair=None, /, **kwargs: Any) -> list[dict[str, Any]]:
+        if repair is not None:
+            if kwargs:
+                raise ConsoleError("structured_repair_required")
+            kwargs = repair.review_input(self)
         decision = map_eindoordeel(
             str(kwargs.get("eindoordeel") or ""),
             str(kwargs.get("decision") or ""),
         )
         original_suitability = str(kwargs.get("suitability") or "").strip()
-        original_eindoordeel = str(kwargs.get("eindoordeel") or "").strip()
         snapshot_id = str(kwargs.get("snapshot_id") or "")
         object_id = str(kwargs.get("object_id") or "")
         actor_id = str(kwargs.get("actor_id") or "")
@@ -280,16 +237,9 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             if before is None:
                 raise ConsoleError("unknown_object")
             prior_status = str(passage_register_of(before).get("status") or "")
-            self._apply_review_decision(**delegated)
-            from src.review.ko_transitions_v1 import active_repair
-            if decision == "revise" and active_repair(actor_id, snapshot_id, object_id) is None:
-                self._restore_original_review_input(
-                    snapshot_id=snapshot_id,
-                    object_id=object_id,
-                    original_suitability=original_suitability,
-                    original_eindoordeel=original_eindoordeel,
-                )
+            self._apply_review_decision(repair, **delegated)
             self._append_audit_evidence(
+                repair_spec=repair.evidence() if repair else None,
                 actor_id=actor_id,
                 snapshot_id=snapshot_id,
                 target=before,
@@ -305,9 +255,11 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
                 ).strip(),
                 source_discrepancy=normalize_discrepancy(kwargs.get("source_discrepancy")),
             )
+            if repair is not None:
+                repair.recorded(self, self.objects_revision(snapshot_id))
             return deepcopy(self.snapshot_objects(snapshot_id))
 
-    review_object = _review_with_follow_up
+    review_object = partialmethod(_review_with_follow_up, None)
 
     def _current_object(self, snapshot_id: str, object_id: str) -> dict[str, Any]:
         # Borrow the current rows and copy only the one the caller owns.
@@ -461,15 +413,13 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
         self._commit_knowledge_change(snapshot_id, live, updated,
             reason="support disposition context change", actor="support-command")
 
-    def resolve_support_relation(
-        self,
-        *,
-        actor_id: str,
-        snapshot_id: str,
-        support_object_id: str,
-        claim_object_id: str,
-        expected_revision: str = "",
-    ) -> None:
+    def _resolve_support_relation(self, repair, /) -> None:
+        request, spec = repair.finish(self, "support_relation")
+        actor_id = request["actor_id"]
+        snapshot_id = request["snapshot_id"]
+        support_object_id = request["object_id"]
+        claim_object_id = spec["claim_object_id"]
+        expected_revision = self.objects_revision(snapshot_id)
         self._require_role(actor_id, "reviewer")
         envelope = self._envelope(snapshot_id)
         if actor_id not in (envelope.get("named_reviewers") or []):
@@ -484,17 +434,10 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             claim = current.get(claim_object_id)
             if support is None or claim is None or support_object_id == claim_object_id:
                 raise ConsoleError("unknown_object")
-            from src.review.ko_transitions_v1 import active_repair, apply_ko_event
-            context = active_repair(actor_id, snapshot_id, support_object_id)
-            if context is not None:
-                original = context.suitability
-            else:
-                if (support.get('governance') or {}).get('validation_status') != 'revise':
-                    raise ConsoleError('support_object_not_in_revise')
-                pending = self._latest_review_signal(support_object_id, decision='revise')
-                original = str(((pending or {}).get('details') or {}).get('original_suitability') or '')
-            if original != 'alleen_onderbouwing':
-                raise ConsoleError('support_disposition_required')
+            from src.review.ko_transitions_v1 import apply_ko_event
+            original = request["suitability"]
+            if original != "alleen_onderbouwing":
+                raise ConsoleError("support_disposition_required")
             self._require_mutable_working_revision(snapshot_id)
             from src.review.beslisboom_path_v1 import review_path_for_klasse
             path = review_path_for_klasse(envelope['class'])
@@ -549,6 +492,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
                 snapshot_id=snapshot_id,
                 target=current_support,
                 decision="repair_support",
+                repair_spec=spec,
                 original_suitability=original,
                 final_disposition="linked_as_support",
                 comment=f"support relation to {claim_object_id}",
