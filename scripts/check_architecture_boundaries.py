@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check concrete Metis direct-import boundaries without importing product code."""
+"""Check Metis imports and JSON hash flows without importing product code."""
 from __future__ import annotations
 
 import argparse
@@ -10,10 +10,26 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKER_ONLY_PREFIXES = ("docling", "docling_core", "src.docling_worker_v1")
 SDK_OWNER = "src/docling_worker_v1.py"
 HASH_OWNER = "src/integrity_kernel.py"
-# Persisted formats with different JSON bytes. A new hash belongs in the kernel.
+# One call per historical byte format. Never exempt a whole function.
 LEGACY_JSON_HASHES = {
-    ("src/review/beslisboom_path_v1.py", "extract_boom_fragments"),
-    ("src/publication/publication_refusal_store_v1.py", "dedup_key"),
+    # Persisted tree fragment and publication refusal keys.
+    ("src/review/beslisboom_path_v1.py", "extract_boom_fragments",
+     "hashlib.sha256(json.dumps({key: fragment[key] for key in ('fragment_id', 'clean_text', 'source_locator')}, "
+     "ensure_ascii=False, sort_keys=True).encode('utf-8'))"),
+    ("src/publication/publication_refusal_store_v1.py", "dedup_key",
+     "hashlib.sha256(json.dumps([key, bucket], separators=(',', ':')).encode())"),
+    # Stored context fingerprint for deduplication across worker restarts.
+    ("src/settings/view_check_store.py", "ViewCheckStore.register", "digest(encoded)"),
+    # Trace and revision.csv share sorted, ASCII-escaped JSON with default spaces.
+    ("src/vorming/processing_trace_v1.py", "project_attempt",
+     "digest(json.dumps(attempt['processing_configuration'], sort_keys=True))"),
+    ("src/vorming/blockage_diagnostics_v1.py", "revision_context",
+     "digest(json.dumps(configuration, sort_keys=True))"),
+    # Transient before/after envelope comparison, never a canonical object ID.
+    ("src/vorming/processing_evidence_export_v1.py", "collect_blockage",
+     "digest(json.dumps(envelope, sort_keys=True))"),
+    ("src/vorming/processing_evidence_export_v1.py", "collect_blockage",
+     "digest(json.dumps(after, sort_keys=True))"),
 }
 PROTECTED_MODULES = (
     "src/integrity_kernel.py",
@@ -88,49 +104,115 @@ def _imports(tree: ast.AST, path: str):
                     yield node.lineno, module
 
 
-def _json_hash_copies(tree: ast.AST, path: str):
-    """Find direct JSON-to-SHA-256 flows, including simple local aliases."""
-    sha_calls = {"sha256", "hashlib.sha256", "sha256_bytes"}
-    dumps_calls = {"json.dumps"}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "hashlib" and alias.asname:
-                    sha_calls.add(alias.asname + ".sha256")
-                if alias.name == "json" and alias.asname:
-                    dumps_calls.add(alias.asname + ".dumps")
-        elif isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                if (node.module, alias.name) in {("hashlib", "sha256"), ("src.integrity_kernel", "sha256_bytes")}:
-                    sha_calls.add(alias.asname or alias.name)
-                if node.module == "json" and alias.name == "dumps":
-                    dumps_calls.add(alias.asname or alias.name)
+def _hash_flows(tree, path, forwards, calls):
+    """Record which parameters reach other calls, without importing product code."""
+    module = path.removesuffix(".py").replace("/", ".")
+    package = module.rsplit(".", 1)[0]
+    if module.endswith(".__init__"):
+        module = package
 
-    def scan(node, names, function):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            names, function = dict(names), node.name
-        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+    definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+    def resolve(expr, aliases):
+        if isinstance(expr, ast.Name):
+            return aliases.get(expr.id, expr.id)
+        if isinstance(expr, ast.Attribute):
+            return resolve(expr.value, aliases) + "." + expr.attr
+        return ""
+
+    def source(expr, aliases, values):
+        if isinstance(expr, ast.Name):
+            return values.get(expr.id)
+        if isinstance(expr, ast.Call):
+            if resolve(expr.func, aliases) == "json.dumps":
+                return "json"
+            if isinstance(expr.func, ast.Attribute) and expr.func.attr == "encode":
+                return source(expr.func.value, aliases, values)
+        return None
+
+    def bind_parameters(args, scope, aliases, values):
+        for index, arg in enumerate([*args.posonlyargs, *args.args, *args.kwonlyargs]):
+            aliases.pop(arg.arg, None)
+            values[arg.arg] = (scope, index)
+            forwards.setdefault((scope, index), set()).add((scope, arg.arg))
+
+    def scan(node, scope, aliases, values):
+        if isinstance(node, ast.Module) or isinstance(node, definitions):
+            if not isinstance(node, ast.Module):
+                scope += "." + node.name
+                aliases, values = aliases.copy(), values.copy()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                bind_parameters(node.args, scope, aliases, values)
+            # Function bodies can use helpers or imports defined later in their scope.
+            bodies = [child for child in node.body if isinstance(child, definitions)]
+            for child in bodies:
+                aliases[child.name] = scope + "." + child.name
+            for child in ast.iter_child_nodes(node):
+                if not isinstance(child, definitions):
+                    scan(child, scope, aliases, values)
+            for child in bodies:
+                scan(child, scope, aliases, values)
+            return
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                name = item.asname or item.name.split(".")[0]
+                aliases[name] = item.name if item.asname else name
+        elif isinstance(node, ast.ImportFrom):
+            owner = _absolute(node.module or "", node.level, package)
+            for item in node.names:
+                aliases[item.asname or item.name] = owner + "." + item.name
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            serialized = from_dumps(node.value, names)
+            if isinstance(node.value, ast.Lambda) and len(targets) == 1 and isinstance(targets[0], ast.Name):
+                name = targets[0].id
+                aliases[name] = scope + "." + name
+                local, params = aliases.copy(), values.copy()
+                bind_parameters(node.value.args, aliases[name], local, params)
+                scan(node.value.body, aliases[name], local, params)
+                return
+            origin = source(node.value, aliases, values)
+            name = resolve(node.value, aliases)
             for target in targets:
                 if isinstance(target, ast.Name):
-                    names[target.id] = serialized
-        if (isinstance(node, ast.Call) and node.args and ast.unparse(node.func) in sha_calls
-                and from_dumps(node.args[0], names) and (path, function) not in LEGACY_JSON_HASHES):
-            yield node.lineno
+                    values[target.id] = origin
+                    aliases[target.id] = name
+        elif isinstance(node, ast.Call):
+            callee = resolve(node.func, aliases)
+            arguments = list(enumerate(node.args)) + [(kw.arg, kw.value) for kw in node.keywords if kw.arg]
+            for key, value in arguments:
+                origin = source(value, aliases, values)
+                target = (callee, key)
+                if origin == "json":
+                    calls.append((target, path, scope.removeprefix(module + "."), node))
+                elif origin and callee:
+                    forwards.setdefault(target, set()).add(origin)
         for child in ast.iter_child_nodes(node):
-            yield from scan(child, names, function)
+            scan(child, scope, aliases, values)
 
-    def from_dumps(value, names):
-        if isinstance(value, ast.Name):
-            return names.get(value.id, False)
-        if not isinstance(value, ast.Call):
-            return False
-        if isinstance(value.func, ast.Attribute) and value.func.attr == "encode":
-            return from_dumps(value.func.value, names)
-        return ast.unparse(value.func) in dumps_calls
+    scan(tree, module, {}, {})
 
-    yield from scan(tree, {}, "")
+
+def _json_hash_copies(forwards, calls):
+    # Walk backwards from SHA-256 arguments to wrapper parameters, including
+    # imported helpers. Each parameter is visited once, even for recursion.
+    sinks = {("hashlib.sha256", 0), ("sha256", 0), ("sha256_bytes", 0),
+             ("src.integrity_kernel.sha256_bytes", 0), ("src.integrity_kernel.sha256_bytes", "data")}
+    pending = list(sinks)
+    while pending:
+        for param in forwards.get(pending.pop(), ()):
+            if param not in sinks:
+                sinks.add(param)
+                pending.append(param)
+
+    remaining = set(LEGACY_JSON_HASHES)
+    for target, path, function, node in calls:
+        if target not in sinks:
+            continue
+        exception = (path, function, ast.unparse(node))
+        if exception in remaining:
+            remaining.remove(exception)
+        else:
+            yield path, node.lineno
 
 
 def check_boundaries(root: Path) -> list[str]:
@@ -141,6 +223,10 @@ def check_boundaries(root: Path) -> list[str]:
     for required in (SDK_OWNER, *PROTECTED_MODULES):
         if not (root / required).is_file():
             errors.append(f"{required}: boundary owner is missing; update the contract explicitly")
+    # Map (qualified callee, argument position or name) to the caller parameters
+    # forwarded there. Resolve JSON arguments after every module has been seen.
+    forwards: dict[tuple[str, int | str], set[tuple[str, int | str]]] = {}
+    calls: list[tuple[tuple[str, int | str], str, str, ast.Call]] = []
     for path in sorted(source.rglob("*.py")):
         relative = path.relative_to(root).as_posix()
         try:
@@ -150,8 +236,7 @@ def check_boundaries(root: Path) -> list[str]:
             continue
         violations = set()
         if relative != HASH_OWNER:
-            errors.extend(f"{relative}:{line}: use integrity_kernel.stable_hash for JSON hashing"
-                          for line in sorted(set(_json_hash_copies(tree, relative))))
+            _hash_flows(tree, relative, forwards, calls)
         for line, module in _imports(tree, relative):
             if relative != SDK_OWNER and _matches(module, WORKER_ONLY_PREFIXES):
                 violations.add((line, "docling-worker-only", module))
@@ -159,6 +244,8 @@ def check_boundaries(root: Path) -> list[str]:
                 violations.add((line, "contract-without-infrastructure", module))
         errors.extend(f"{relative}:{line}: {rule}: forbidden import {module}"
                       for line, rule, module in sorted(violations))
+    errors.extend(f"{path}:{line}: use integrity_kernel.stable_hash for JSON hashing"
+                  for path, line in sorted(set(_json_hash_copies(forwards, calls))))
     return errors
 
 

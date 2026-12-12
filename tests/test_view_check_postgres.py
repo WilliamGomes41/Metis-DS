@@ -30,6 +30,7 @@ def test_registration_deduplicates_survives_restart_and_fences_late_workers(comp
     store = store_for(complete_postgres)
     store.verify()
     row = store.register('reviewer', 'snapshot', 'key', {'revision': 'one'})
+    assert row['context_hash'] == '13a8c12a90ac45c2b54873503310d1273b9e86a13deaecfd2f7b235b0436e23b'
     assert store.register('reviewer', 'snapshot', 'other-key', {'revision': 'one'})['id'] == row['id']
     with pytest.raises(ViewCheckConflict):
         store.register('reviewer', 'other-document', 'key', {'revision': 'one'})

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import check_architecture_boundaries as checker
 from scripts.check_architecture_boundaries import (
     PROTECTED_MODULES, SDK_OWNER, check_boundaries, main,
 )
@@ -28,8 +29,14 @@ def repository(tmp_path):
     return tmp_path
 
 
-def test_current_repository_satisfies_boundaries():
+def test_current_repository_satisfies_boundaries(monkeypatch):
     assert check_boundaries(ROOT) == []
+    # Every exemption must still account for a real call in the current tree.
+    expected = len(checker.LEGACY_JSON_HASHES)
+    monkeypatch.setattr(checker, "LEGACY_JSON_HASHES", set())
+    violations = check_boundaries(ROOT)
+    assert len(violations) == expected
+    assert all("use integrity_kernel.stable_hash" in error for error in violations)
 
 
 @pytest.mark.parametrize("code", [
@@ -144,3 +151,57 @@ def test_contract_map_points_to_existing_code_and_proofs():
                         and node.name == part)
     proofs = re.findall(r"`(tests/[^`]+\.py)`", guide)
     assert proofs and all((ROOT / path).is_file() for path in proofs)
+
+
+@pytest.mark.parametrize("code", [
+    "import json, hashlib\ndigest = lambda raw: hashlib.sha256(raw.encode())\ndigest(json.dumps({}))",
+    "import hashlib as h, json as j\npack = j.dumps\nchecksum = h.sha256\nchecksum(pack({}).encode())",
+    "import hashlib, json\ndef digest(text):\n return hashlib.sha256(text.encode()).hexdigest()\ndigest(json.dumps({}))",
+    "import json\nfrom src.z_digest import checksum as sign\nsign(json.dumps({}))",
+    "import json\nimport src.z_digest as helper\nhelper.checksum(text=json.dumps({}))",
+    "from json import dumps as pack\nfrom . import z_digest as h\nsign = h.checksum\nraw = pack({})\nsign(raw)",
+    "import json\ndef f():\n from .z_digest import checksum\n return checksum(json.dumps({}))",
+    "import json\nfrom src.z_digest import checksum\ndef wrap(data):\n return checksum(data)\nwrap(json.dumps({}))",
+    "import json, hashlib\ndef f():\n def local(value):\n  return hashlib.sha256(value.encode())\n return local(json.dumps({}))",
+])
+def test_hash_aliases_and_wrappers_are_blocked_at_call_site(repository, code):
+    (repository / "src/z_digest.py").write_text(
+        "from hashlib import sha256 as sha\ndef checksum(text):\n"
+        " data = text.encode('utf-8')\n return sha(data).hexdigest() if text else None\n")
+    (repository / "src/copy.py").write_text(code)
+    assert check_boundaries(repository) == [
+        f"src/copy.py:{len(code.splitlines())}: use integrity_kernel.stable_hash for JSON hashing"
+    ]
+
+
+def test_wrapper_names_do_not_leak_into_other_scopes(repository):
+    (repository / "src/other.py").write_text(
+        "import hashlib\ndef digest(data):\n return hashlib.sha256(data).digest()\n")
+    (repository / "src/report.py").write_text(
+        "import json\nfrom src.integrity_kernel import stable_hash as identity\n"
+        "def binary(data):\n from src.other import digest\n return digest(data)\n"
+        "def digest(text):\n return len(text)\n"
+        "def report(row):\n return identity(row), digest(json.dumps(row))\n")
+    assert check_boundaries(repository) == []
+
+
+def test_historical_exemption_is_for_one_expression_only(repository):
+    path = repository / "src/vorming/processing_trace_v1.py"
+    source = ("import hashlib, json\ndef digest(value):\n return hashlib.sha256(value.encode()).hexdigest()\n"
+              "def project_attempt(attempt):\n")
+    historic = " digest(json.dumps(attempt['processing_configuration'], sort_keys=True))\n"
+    path.write_text(source + historic)
+    assert check_boundaries(repository) == []
+    path.write_text(source + historic * 2 + " digest(json.dumps(attempt))\n")
+    errors = check_boundaries(repository)
+    assert len(errors) == 2
+    assert all("use integrity_kernel.stable_hash" in error for error in errors)
+
+
+def test_cli_rejects_an_imported_wrapper_defined_after_the_caller(repository, capsys):
+    (repository / "src/checksum.py").write_text(
+        "def wrap(text):\n return h.sha256(text.encode()).hexdigest()\nimport hashlib as h\n")
+    (repository / "src/copy.py").write_text(
+        "import json\ndef copy(data):\n return wrap(json.dumps(data))\nfrom .checksum import wrap\n")
+    assert main(["--root", str(repository)]) == 1
+    assert "src/copy.py:3: use integrity_kernel.stable_hash" in capsys.readouterr().out
