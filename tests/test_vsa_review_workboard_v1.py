@@ -364,3 +364,71 @@ def test_publisher_can_open_readonly_team_workboard(tmp_path: Path, *, productio
     assert "Alle reviewtrajecten" in page.text
     assert "Alleen lezen" in page.text
     assert "reviewer_role_required" not in page.text
+
+
+def test_binding_failure_cannot_reopen_approved_work(monkeypatch):
+    from src.console_error import ConsoleError
+
+    console = _QueueConsole([_obj("approved", "recommendation", validation_status="approved")])
+    args = dict(account=_account(), envelope=_envelope())
+    assert review_work_item(console, **args)["actionable_review_duties"] == 0
+
+    def broken_reader(sid):
+        raise AttributeError("broken binding projection")
+
+    monkeypatch.setattr(console, "object_review_bindings", broken_reader)
+    with pytest.raises(ConsoleError, match="workflow_review_unavailable") as error:
+        review_work_item(console, **args)
+    assert isinstance(error.value.__cause__, AttributeError)
+
+
+@pytest.mark.parametrize("route", ["workboard", "inventory", "batch"])
+@pytest.mark.parametrize("failure", ["missing", "internal", "storage", "unknown_snapshot", "invalid_result"])
+def test_required_review_bindings(monkeypatch, route, failure):
+    from src.console_error import ConsoleError
+    from src.operations_console_app import _review_document_source_inputs
+    from src.review.proportionate_review_v1 import render_normal_risk_batch_panel
+    from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
+
+    console = _QueueConsole([_obj("open", "explanation")])
+    envelope = _envelope()
+    sid = envelope["snapshot_id"]
+    objects = console.snapshot_objects(sid)
+    monkeypatch.setattr(console, "_envelope", lambda sid: envelope)
+
+    def read():
+        if route == "workboard":
+            return review_work_item(console, account=_account(), envelope=envelope)["actionable_review_duties"]
+        if route == "inventory":
+            return _review_document_source_inputs(console, sid, objects, None)[0]
+        return render_normal_risk_batch_panel(console, sid, snapshot=(objects, "rev"))
+
+    monkeypatch.setattr(console, "object_review_bindings", lambda *args, **kwargs: [])
+    result = read()
+    if route == "workboard":
+        assert result == 1
+    elif route == "inventory":
+        assert result == []
+    else:
+        assert result
+
+    def unavailable(*args, **kwargs):
+        if failure == "invalid_result":
+            return None
+        if failure == "storage":
+            raise WorkflowReviewStoreError("read failed")
+        if failure == "unknown_snapshot":
+            raise ConsoleError("unknown_snapshot")
+        raise AttributeError("object_review_bindings")
+
+    if failure == "missing":
+        monkeypatch.setattr(type(console), "object_review_bindings", property(unavailable))
+    else:
+        monkeypatch.setattr(console, "object_review_bindings", unavailable)
+    expected = "unknown_snapshot" if failure == "unknown_snapshot" else "workflow_review_unavailable"
+    with pytest.raises(ConsoleError) as error:
+        read()
+    assert error.value.code == expected
+    if failure in ("missing", "internal", "storage"):
+        cause = WorkflowReviewStoreError if failure == "storage" else AttributeError
+        assert isinstance(error.value.__cause__, cause)

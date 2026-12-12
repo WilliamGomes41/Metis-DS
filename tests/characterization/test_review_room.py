@@ -97,11 +97,22 @@ def test_review_room_golden(case, tmp_path, monkeypatch, golden, production_cons
                 account = deepcopy(console._accounts[OTHER])
         if case == "explicit_second_without_duty":
             args["task"] = "second_review"
-        if case == "legacy_bindings":
-            def missing(*args, **kwargs):
-                raise AttributeError("legacy projection has no bindings")
-            monkeypatch.setattr(console, "object_review_bindings", missing)
     before = deepcopy(console._envelopes)
+    if case == "legacy_bindings":
+        failure = AttributeError("legacy projection has no bindings")
+
+        def missing(*args, **kwargs):
+            raise failure
+
+        monkeypatch.setattr(console, "object_review_bindings", missing)
+        with pytest.raises(ConsoleError) as blocked:
+            ui._render_review_room(console, account, **args)
+        assert blocked.value.code == "workflow_review_unavailable"
+        assert blocked.value.__cause__ is failure
+        assert console._envelopes == before
+
+        # Only a successful empty read may render the original HTML.
+        monkeypatch.setattr(console, "object_review_bindings", lambda *args, **kwargs: [])
     try:
         result = {"html": ui._render_review_room(console, account, **args)}
     except ConsoleError as error:

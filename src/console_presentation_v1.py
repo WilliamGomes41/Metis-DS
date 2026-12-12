@@ -112,6 +112,7 @@ BLOCKER_LABELS = {
 
 
 ERROR_COPY = {
+    "workflow_review_unavailable": "Metis kan de eerdere beoordelingen niet ophalen. Open de werkvoorraad opnieuw voordat je verdergaat.",
     "annotation_correction_pending": "Wacht op herbouw in Vorming. Daarna kun je de actuele versie beoordelen.",
     "docling_no_source_text": "Er is geen bruikbare brontekst vastgelegd. De verwerking is geblokkeerd. Controleer het bronbestand; lege en gescande pagina’s worden in deze route nog niet automatisch onderscheiden.",
     "docling_pages_unresolved": "Op één of meer pagina’s kon Metis niet vaststellen dat alle inhoud is ingelezen. Er zijn nog geen kennisobjecten gevormd. Per pagina staat hieronder wat er mis is en wat de herstelactie is; daarna kun je opnieuw verwerken.",

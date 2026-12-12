@@ -20,7 +20,7 @@ from fastapi import FastAPI, HTTPException, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 import src.console_presentation_v1 as console_ui
-from src.review.review_passage_read_v1 import read_pending_review_ids
+from src.review.review_passage_read_v1 import read_pending_review_ids, read_review_bindings
 from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.review.reviewer_identity_v1 import is_forbidden_reviewer
 from src.console_presentation_v1 import COOKIE, requested_review_task, _esc, _nav, _page, _review_is_final
@@ -215,15 +215,7 @@ def review_work_item(
         return None
 
     objects = inputs.objects if inputs is not None else console.snapshot_objects(snapshot_id)
-    bindings: list[dict[str, Any]] | None
-    if inputs is not None:
-        bindings = inputs.bindings
-    else:
-        try:
-            bindings = console.object_review_bindings(snapshot_id)
-        except AttributeError:
-            bindings = None
-
+    bindings = inputs.bindings if inputs is not None else read_review_bindings(console, snapshot_id)
     fragments = (inputs.sources if inputs is not None and inputs.sources is not None
                  else console.review_source_fragments(snapshot_id, envelope=envelope))
     if fragments is not None and not (inputs is not None and inputs.sources is not None):
@@ -277,16 +269,6 @@ def review_work_item(
     followups = review_followup_queues(objects, review_path=review_path, projection=projection)
     blocked_count = len(followups["repair"])
     closure_gap_ids = [str(obj["object_id"]) for obj in followups["disposition"]]
-
-    if bindings is None:
-        route_counts = {
-            "actionable_review_duties": duty_counts["review_duties"],
-            "waiting_for_reviewer_duties": 0,
-            "actionable_structure_duties": duty_counts["structure_review_duties"],
-            "actionable_contextual_duties": duty_counts["contextual_review_duties"],
-            "actionable_batch_duties": duty_counts["batch_review_duties"],
-            "actionable_second_review_duties": duty_counts["second_review_duties"],
-        }
 
     item = _work_item_from_counts(
         envelope=envelope,

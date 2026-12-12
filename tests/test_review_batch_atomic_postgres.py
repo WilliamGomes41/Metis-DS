@@ -60,6 +60,27 @@ def test_http_batch_failure_retry_stale_and_restart(workflow_postgres, tmp_path,
     assert console.workflow_document_store.list_document_objects(sid) == before
     assert reviews.read_bindings() == before_bindings
     assert reviews.read_events() == before_events
+
+    def broken_reader(*args, **kwargs):
+        raise AttributeError("broken binding projection")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(console, "object_review_bindings", broken_reader)
+        patch.setattr(console, "review_object", lambda **kwargs: pytest.fail("batch started before bindings were read"))
+        with pytest.raises(ConsoleError, match="workflow_review_unavailable") as failure:
+            console.batch_review_normal_risk(
+                actor_id=reviewer["account_id"], snapshot_id=sid, object_ids=ids,
+                expected_revision=data["snapshot_revision"],
+            )
+        assert isinstance(failure.value.__cause__, AttributeError)
+        response = client.post("/review/normal-risk/batch-confirm", data=data)
+        assert response.status_code == 400
+        assert 'data-error-code="workflow_review_unavailable"' in response.text
+        assert "broken binding projection" not in response.text
+    assert console.objects_revision(sid) == data["snapshot_revision"]
+    assert console.workflow_document_store.list_document_objects(sid) == before
+    assert reviews.read_bindings() == before_bindings
+    assert reviews.read_events() == before_events
     original = console.review_object
 
     def fail_second(**kwargs):
