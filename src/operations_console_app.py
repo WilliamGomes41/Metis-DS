@@ -6,6 +6,7 @@ Chat is not a room.
 """
 from __future__ import annotations
 
+from src.console_read_operations_v1 import require_document_store, review_command_heads
 from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error
 
 import asyncio
@@ -4193,13 +4194,12 @@ def create_console_app(
         interaction_id: str = Form(""),
     ) -> RedirectResponse:
         account = _require(request)
+        documents = require_document_store(state)
         if review_path_for_klasse(state._envelope(snapshot_id)["class"]) != "boom":
             raise HTTPException(status_code=404)
         raw = [object_ids] if isinstance(object_ids, str) else list(object_ids or [])
         try:
-            documents = getattr(state, 'workflow_document_store', None)
-            current_rows = (documents.review_command_current_heads(snapshot_id, raw)
-                            if documents is not None else state.snapshot_objects(snapshot_id))
+            current_rows = review_command_heads(documents, snapshot_id, raw)
             by_id = {
                 str(row.get("object_id") or ""): row
                 for row in current_rows

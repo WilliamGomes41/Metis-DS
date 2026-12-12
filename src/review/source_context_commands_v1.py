@@ -10,6 +10,8 @@ from contextlib import nullcontext
 from copy import deepcopy
 from typing import Any, Iterable
 
+from src.console_read_operations_v1 import require_document_store
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.integrity_kernel import stable_hash, stamp_canonical_hashes, schema_errors
 from src.publication.publish_authorization_v1 import invalidate_for_object
 from src.review.review_ledger import append_event, read_events
@@ -146,6 +148,7 @@ def reset_source_group(console: Any, *, actor_id: str, snapshot_id: str, group_c
     payload_hash = stable_hash({"actor_id": actor_id, "snapshot_id": snapshot_id,
                                "group_command_id": group_command_id, "reason": reason.strip()})
 
+    documents = require_document_store(console)
     reviews = getattr(console, "workflow_review_store", None)
     def group_receipt():
         if reviews is not None:
@@ -161,11 +164,12 @@ def reset_source_group(console: Any, *, actor_id: str, snapshot_id: str, group_c
         if group is None:
             raise ConsoleError("source_group_unknown")
         changed = []
-        documents = getattr(console, "workflow_document_store", None)
-        history = {(row["object_id"], row["object_version"]): row for row in (
-            documents.review_command_versions(snapshot_id,
-                [(member["object_id"], member["old_version"]) for member in group["result"]["members"]])
-            if documents is not None else console._load_objects(snapshot_id, remember=False))}
+        identities = [(member["object_id"], member["old_version"]) for member in group["result"]["members"]]
+        try:
+            rows = documents.review_command_versions(snapshot_id, identities)
+        except (AttributeError, WorkflowDocumentStoreError) as exc:
+            raise ConsoleError("workflow_document_unavailable") from exc
+        history = {(row["object_id"], row["object_version"]): row for row in rows}
         for member in group["result"]["members"]:
             current = ctx["by_id"].get(member["object_id"])
             role = role_of(current) if current else {}
