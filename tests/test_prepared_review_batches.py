@@ -9,6 +9,7 @@ from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 import json
 import pytest
+from src.review.heading_batch_v1 import confirm_heading_batch
 from src.integrity_kernel import stable_hash, compute_canonical_object_hash
 from src.operations_console_v1 import ConsoleError
 from src.review.review_passage_read_v1 import _revision
@@ -328,16 +329,16 @@ def test_foreign_interaction_committed_between_phases_is_rejected(review_system,
 def test_independent_document_batches_both_commit_across_preparation(
     review_system,tmp_path,production_console,monkeypatch,
 ):
-    from tests.test_a08_heading_batch_atomic import _setup
+    from tests.test_a08_heading_batch_atomic import _setup_paths
     first,_client,sid,_actor,ids=review_system
     command=execute(review_system)
-    other,accounts,other_sid,other_ids=_setup(tmp_path/'independent',production_console=production_console)
+    other,accounts,other_sid,other_ids=_setup_paths(tmp_path/'independent',production_console=production_console)
     assert other_sid!=sid
     _,generation=other.workflow_document_store.review_document_input(other_sid)
     outcomes=[]
     def mutation():
         with ThreadPoolExecutor(max_workers=1) as pool:
-            outcomes.extend(pool.submit(other.batch_confirm_headings,
+            outcomes.extend(pool.submit(confirm_heading_batch, other,
                 actor_id=accounts['reviewer']['account_id'],snapshot_id=other_sid,
                 object_ids=other_ids,expected_revision=_revision(other_sid,generation)).result(timeout=10))
     before_commit(first,monkeypatch,mutation)
@@ -349,14 +350,33 @@ def test_independent_document_batches_both_commit_across_preparation(
     assert all(r['governance']['validation_status']=='approved' for r in result+outcomes)
 
 
-def test_canonical_commit_without_workflow_projection_seals_prepared_batch(
+def test_canonical_commit_seals_prepared_path_batch(tmp_path, production_console, monkeypatch):
+    from tests.complete_workflow_support import seed_canonical_release
+    from tests.test_a08_heading_batch_atomic import _setup_paths
+
+    console, accounts, sid, ids = _setup_paths(tmp_path, production_console=production_console)
+    _, generation = console.workflow_document_store.review_document_input(sid)
+    winner = []
+
+    def publish():
+        seed_canonical_release(console.canonical_publication_store, snapshot_id=sid, token="paths-" + sid)
+        winner.append(durable(console, sid))
+
+    before_commit(console, monkeypatch, publish)
+    with pytest.raises(ConsoleError, match="published_working_revision_immutable"):
+        confirm_heading_batch(console, actor_id=accounts["reviewer"]["account_id"], snapshot_id=sid,
+                              object_ids=ids, expected_revision=_revision(sid, generation))
+    assert winner and durable(console, sid) == winner[0]
+    assert console.workflow_review_store._buffer.get() is None
+
+
+def test_canonical_commit_without_workflow_projection_seals_prepared_review(
     tmp_path,production_console,monkeypatch,
 ):
     from tests.test_durable_publication_console_v1 import _ready_console
     console,accounts,receipt=_ready_console(tmp_path,production_console=production_console)
     sid=receipt['snapshot_id']
-    ids=[r['object_id'] for r in console.snapshot_objects(sid) if r.get('object_type')=='heading'][:2]
-    assert ids
+    heading = next(r for r in console.snapshot_objects(sid) if r.get('object_type') == 'heading')
     _,generation=console.workflow_document_store.review_document_input(sid)
     def no_projection(*args,**kwargs):raise ConsoleError('prepared_projection_failure')
     monkeypatch.setattr(console,'_apply_release_state',no_projection)
@@ -370,8 +390,9 @@ def test_canonical_commit_without_workflow_projection_seals_prepared_batch(
         winner.append(durable(console,sid))
     before_commit(console,monkeypatch,mutation)
     with pytest.raises(ConsoleError,match='published_working_revision_immutable'):
-        console.batch_confirm_headings(actor_id=accounts['reviewer']['account_id'],snapshot_id=sid,
-                                      object_ids=ids,expected_revision=_revision(sid,generation))
+        console.review_object(actor_id=accounts['reviewer']['account_id'],snapshot_id=sid,
+                              object_id=heading['object_id'],decision='reject',comment='Publicatie ingehaald',
+                              expected_revision=_revision(sid,generation))
     assert winner and durable(console,sid)==winner[0]
     assert console.workflow_review_store._buffer.get() is None
 
@@ -532,7 +553,7 @@ def test_generation_structure_batch_preserves_decision_tree_path_contract(tmp_pa
          if (r.get('proposed_object_type') or r.get('object_type'))=='path']
     assert ids
     _,generation=console.workflow_document_store.review_document_input(sid)
-    result=console.batch_confirm_headings(actor_id=accounts['reviewer']['account_id'],snapshot_id=sid,
+    result=confirm_heading_batch(console, actor_id=accounts['reviewer']['account_id'],snapshot_id=sid,
         object_ids=ids,expected_revision=_revision(sid,generation))
     assert {r['object_id'] for r in result}==set(ids)
     assert all(r['confirmed_object_type']=='path' for r in result)

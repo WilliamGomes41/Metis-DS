@@ -1,27 +1,19 @@
-"""Review command for atomic confirmation of selected headings."""
+"""Review command for atomic confirmation of selected decision-tree paths."""
 from __future__ import annotations
 
 import logging
 from contextlib import contextmanager, nullcontext
-from contextvars import ContextVar
 from copy import deepcopy
 from typing import Any, Iterable, Iterator
 
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
-from src.integrity_kernel import stamp_canonical_hashes
 from src.review.beslisboom_path_v1 import review_path_for_klasse
-from src.review.four_eyes_v1 import mark_four_eyes_on_object
-from src.review.knowledge_path_v1 import is_structural_projection
 from src.review.review_command_state_v1 import active_review_command
 from src.review.review_command_v1 import execute_review_batch
 from src.review.review_duty_v1 import reviewer_route_for
-from src.review.review_lane_v1 import review_lane
 from src.review.review_ledger import buffer_events
 from src.workflows.store_command_v1 import owned_store_command
 from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction
-
-
-STRUCTURE_CONFIRMATION = ContextVar("metis_structure_confirmation", default=False)
 
 
 def confirm_heading_batch(
@@ -33,7 +25,7 @@ def confirm_heading_batch(
     expected_revision: str | None = None,
     interaction_evidence: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Confirm structure using the existing review authority and four-eyes rules."""
+    """Confirm decision-tree paths using the existing review authority and four-eyes rules."""
     selection = list(dict.fromkeys(str(oid).strip() for oid in object_ids if str(oid).strip()))
     submitted = {
         "actor_id": actor_id,
@@ -62,58 +54,37 @@ def _confirm_selected(
         )
         if not object_ids:
             raise ConsoleError("fast_lane_heading_required")
-        if expected_revision is not None and console.objects_revision(snapshot_id) != expected_revision:
-            raise ConsoleError(
-                SNAPSHOT_OBJECT_WRITE_CONFLICT, current_revision=console.objects_revision(snapshot_id),
-            )
         review_path = review_path_for_klasse(console._envelope(snapshot_id)["class"])
-        structure_type = "path" if review_path == "boom" else "heading"
+        if review_path != "boom":
+            raise ConsoleError("fast_lane_heading_required")
+        current_revision = console.objects_revision(snapshot_id)
+        if not expected_revision or current_revision != expected_revision:
+            raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT, current_revision=current_revision)
         current = {row["object_id"]: row for row in console.snapshot_objects(snapshot_id)}
         bindings = console.object_review_bindings(snapshot_id)
         for object_id in object_ids:
             target = current.get(object_id)
             if target is None:
                 raise ConsoleError("unknown_object")
-            if review_path == "boom":
-                route = reviewer_route_for(
-                    target,
-                    review_path=review_path,
-                    reviewer_id=actor_id,
-                    bindings=bindings,
-                )
-                acceptable = bool(
-                    route
-                    and route.get("actionable")
-                    and route.get("canonical_task") == "structure"
-                )
-            else:
-                    acceptable = (
-                    review_lane(target, review_path=review_path) == "fast"
-                    and is_structural_projection(target)
-                )
-            if not acceptable:
+            route = reviewer_route_for(
+                target, review_path=review_path, reviewer_id=actor_id, bindings=bindings,
+            )
+            if not (route and route.get("actionable") and route.get("canonical_task") == "structure"):
                 raise ConsoleError("fast_lane_heading_required")
         updated: list[dict[str, Any]] = []
         pin = expected_revision
         for object_id in object_ids:
-            token = STRUCTURE_CONFIRMATION.set(review_path != "boom")
-            try:
-                rows = console.review_object(
-                    actor_id=actor_id,
-                    snapshot_id=snapshot_id,
-                    object_id=object_id,
-                    decision="approve",
-                    confirmed_object_type=structure_type,
-                    expected_revision=pin,
-                    interaction_evidence=interaction_evidence,
-                )
-            finally:
-                STRUCTURE_CONFIRMATION.reset(token)
-            if pin is not None:
-                pin = console.objects_revision(snapshot_id)
+            rows = console.review_object(
+                actor_id=actor_id,
+                snapshot_id=snapshot_id,
+                object_id=object_id,
+                decision="approve",
+                confirmed_object_type="path",
+                expected_revision=pin,
+                interaction_evidence=interaction_evidence,
+            )
+            pin = console.objects_revision(snapshot_id)
             refreshed = next(row for row in rows if row["object_id"] == object_id)
-            mark_four_eyes_on_object(refreshed, confirmed_type="heading")
-            stamp_canonical_hashes(refreshed)
             updated.append(deepcopy(refreshed))
         return updated
 

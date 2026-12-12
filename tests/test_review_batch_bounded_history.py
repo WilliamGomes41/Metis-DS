@@ -9,15 +9,17 @@ from copy import deepcopy
 from contextlib import contextmanager
 from time import perf_counter
 import gc
+from functools import partial
 import pytest
+from src.review.heading_batch_v1 import confirm_heading_batch
 
 from src.review.revision_workflow import revise_object
 from src.review.review_passage_read_v1 import _revision
-from tests.test_a08_heading_batch_atomic import _setup
+from tests.test_a08_heading_batch_atomic import _setup_paths
 
 
 def test_native_heading_batch_keeps_history_outside_command(tmp_path, production_console, monkeypatch):
-    console, accounts, sid, ids = _setup(tmp_path, production_console=production_console)
+    console, accounts, sid, ids = _setup_paths(tmp_path, production_console=production_console)
     current = console.snapshot_objects(sid)
     other = next(obj for obj in current if obj.get('proposed_object_type') not in {None,'document','heading','path'})
     previous = other
@@ -60,7 +62,7 @@ def test_native_heading_batch_keeps_history_outside_command(tmp_path, production
         patch.setattr(reviews, 'read_events', no_full)
         patch.setattr(console, '_verified_source_bytes', outside_lock)
         started = perf_counter()
-        result = console.batch_confirm_headings(actor_id=accounts['reviewer']['account_id'],
+        result = confirm_heading_batch(console, actor_id=accounts['reviewer']['account_id'],
             snapshot_id=sid, object_ids=ids, expected_revision=_revision(sid, generation))
         elapsed = perf_counter() - started
     assert {obj['object_id'] for obj in result} == set(ids)
@@ -99,9 +101,9 @@ def test_batch_rejects_foreign_snapshot_interaction_identity(
     from src.review.review_interaction_v1 import build_review_interaction_evidence, new_review_interaction_id
     from tests.test_review_command_bounded_http_v1 import physical_state
     if kind == 'heading':
-        console, accounts, sid, ids = _setup(tmp_path / 'headings', production_console=production_console)
+        console, accounts, sid, ids = _setup_paths(tmp_path / 'headings', production_console=production_console)
         actor = accounts['reviewer']['account_id']
-        operation, interaction_kind = console.batch_confirm_headings, 'structure'
+        operation, interaction_kind = partial(confirm_heading_batch, console), 'structure'
     else:
         console, _client, sid, actor, ids = review_system
         operation, interaction_kind = console.batch_review_normal_risk, 'batch'

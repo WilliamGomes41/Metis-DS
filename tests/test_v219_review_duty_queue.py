@@ -17,6 +17,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
+from src.review.heading_batch_v1 import confirm_heading_batch
 from fastapi.testclient import TestClient
 
 from src.retrieval.answerability_gate_v1 import evaluate_answerability
@@ -444,11 +445,11 @@ def test_leftover_unclassified_stays_in_store_and_is_openable_not_duty(tmp_path:
 
 
 # ---------------------------------------------------------------------------
-# 2. Koppen remain batch-confirmable as structure, never as advice
+# 2. Koppen blijven buiten Review en zijn geen advies
 # ---------------------------------------------------------------------------
 
 
-def test_koppen_remain_batch_confirmable_as_structure_never_advice(tmp_path: Path, *, production_app, production_console) -> None:
+def test_koppen_are_neither_batch_reviewable_nor_advice(tmp_path: Path, *, production_app, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     receipt = _ingest(
@@ -462,19 +463,19 @@ def test_koppen_remain_batch_confirmable_as_structure_never_advice(tmp_path: Pat
         f"/review?document={receipt['snapshot_id']}&task=structure"
     ).text
     assert "/review/headings/batch-confirm" not in html
-    confirmed = console.batch_confirm_headings(
-        actor_id=accounts["reviewer"]["account_id"],
-        snapshot_id=receipt["snapshot_id"],
-        object_ids=[obj["object_id"] for obj in koppen],
-    )
-    assert confirmed
+    with pytest.raises(ConsoleError, match="fast_lane_heading_required"):
+        confirm_heading_batch(console,
+            actor_id=accounts["reviewer"]["account_id"],
+            snapshot_id=receipt["snapshot_id"],
+            object_ids=[obj["object_id"] for obj in koppen],
+        )
     refreshed = {
         obj["object_id"]: obj
         for obj in console.snapshot_objects(receipt["snapshot_id"])
     }
     for obj in koppen:
         row = refreshed[obj["object_id"]]
-        assert row["confirmed_object_type"] == "heading"
+        assert row == obj
         assert row["object_type"] == "heading"
         assert is_advice_weight("action_advice", published_object_type(row)) is False
 
@@ -490,13 +491,13 @@ def test_batch_confirm_rejects_slow_duty_and_leftover_unclassified(tmp_path: Pat
     prose = next(obj for obj in objects if obj.get("object_type") != "heading")
     assert leftover
     with pytest.raises(ConsoleError, match="fast_lane_heading_required"):
-        console.batch_confirm_headings(
+        confirm_heading_batch(console,
             actor_id=accounts["reviewer"]["account_id"],
             snapshot_id=receipt["snapshot_id"],
             object_ids=[prose["object_id"]],
         )
     with pytest.raises(ConsoleError, match="fast_lane_heading_required"):
-        console.batch_confirm_headings(
+        confirm_heading_batch(console,
             actor_id=accounts["reviewer"]["account_id"],
             snapshot_id=receipt["snapshot_id"],
             object_ids=[leftover[0]["object_id"]],

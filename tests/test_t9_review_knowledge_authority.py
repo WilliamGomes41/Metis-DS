@@ -13,6 +13,7 @@ from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 
 import pytest
+from src.review.heading_batch_v1 import confirm_heading_batch
 
 from src.integrity_kernel import exact_review_snapshot_hash, stamp_canonical_hashes
 from src.review.knowledge_path_v1 import content_reviewable
@@ -123,9 +124,7 @@ def test_failed_review_store_commit_leaves_no_approval_ledger(tmp_path, monkeypa
 def test_stale_revision_does_not_commit_any_review_evidence(tmp_path, *, production_console):
     console, reviewer, sid, obj = _console(tmp_path, production_console=production_console)
     stale = console.objects_revision(sid)
-    heading = next(o for o in console.snapshot_objects(sid) if o["object_type"] == "heading")
-    console.batch_confirm_headings(actor_id=reviewer["account_id"], snapshot_id=sid,
-        object_ids=[heading["object_id"]], expected_revision=stale)
+    _approve(console, reviewer, sid, obj, expected_revision=stale)
     before = console.snapshot_objects(sid)
     bindings = console.object_review_bindings(sid)
     ledger = console._ledger_path.read_bytes() if console._ledger_path.exists() else b""
@@ -190,21 +189,35 @@ def test_content_queue_parity_uses_real_source_and_exact_bindings(tmp_path, *, p
     assert build(current, obj["governance"]["review_track"], **args) == []
 
 
-def test_structure_confirmation_is_qa_and_general_content_approve_is_denied(tmp_path, *, production_console):
+def test_guideline_review_refuses_heading_approval(tmp_path, *, production_console, production_app):
     from src.review.knowledge_path_v1 import is_structural_projection
     from src.review.review_duty_v1 import review_duty_for
     console, reviewer, sid, obj = _console(tmp_path, production_console=production_console)
     heading = next(o for o in console.snapshot_objects(sid) if is_structural_projection(o))
-    with pytest.raises(ConsoleError, match="structure_confirmation_command_required"):
-        console.review_object(actor_id=reviewer["account_id"], snapshot_id=sid,
-            object_id=heading["object_id"], decision="approve", confirmed_object_type="heading")
-    rows = console.batch_confirm_headings(actor_id=reviewer["account_id"], snapshot_id=sid,
-        object_ids=[heading["object_id"]], expected_revision=console.objects_revision(sid))
-    confirmed = rows[0]
-    assert not content_reviewable(confirmed)
-    assert review_duty_for(confirmed, review_path="richtlijn",
+    from tests.test_a08_heading_batch_atomic import _state as durable_state
+    client = _http(console, production_app=production_app)
+    before = durable_state(console, sid)
+    for target in (heading, obj):
+        with pytest.raises(ConsoleError, match="structure_confirmation_command_required"):
+            console.review_object(actor_id=reviewer["account_id"], snapshot_id=sid,
+                object_id=target["object_id"], decision="approve", confirmed_object_type="heading",
+                assessment=affirmative_assessment(), evidence_not_applicable=True, expected_revision=before[3])
+        response = client.post("/review", data={
+            "snapshot_id": sid, "object_id": target["object_id"], "decision": "approve",
+            "snapshot_revision": before[3], "structure_confirmation": "true", "suitability": "ja",
+            "confirmed_object_type": "heading", "applicable": "yes", "complete": "yes",
+            "placed_correctly": "yes", "evidence_not_applicable": "yes",
+        }, follow_redirects=False)
+        assert response.status_code in {400, 403, 422}
+        assert durable_state(console, sid) == before
+    with pytest.raises(ConsoleError, match="fast_lane_heading_required"):
+        confirm_heading_batch(console, actor_id=reviewer["account_id"], snapshot_id=sid,
+            object_ids=[heading["object_id"]], expected_revision=console.objects_revision(sid))
+    assert durable_state(console, sid) == before
+    assert not content_reviewable(heading)
+    assert review_duty_for(heading, review_path="richtlijn",
         bindings=console.object_review_bindings(sid), fragments=console.review_source_fragments(sid)) is None
-    assert any(event["event_type"] == "structure_approve" for event in
+    assert not any(event["event_type"] == "structure_approve" for event in
         read_events(console._ledger_path))
 
 

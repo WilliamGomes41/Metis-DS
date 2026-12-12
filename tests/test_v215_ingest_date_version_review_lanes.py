@@ -15,6 +15,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from src.review.heading_batch_v1 import confirm_heading_batch
 from fastapi.testclient import TestClient
 
 from src.retrieval.answerability_gate_v1 import evaluate_answerability
@@ -532,7 +533,7 @@ def test_review_lanes_from_type_without_speed_toggle(tmp_path: Path, *, producti
     assert "Documentenhiërarchie" not in dashboard
 
 
-def test_fast_lane_batch_confirms_headings_as_structure(tmp_path: Path, *, production_console) -> None:
+def test_fast_lane_batch_refuses_guideline_headings(tmp_path: Path, *, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     receipt = _ingest(console, accounts, data=_toc_html(), filename="toc.html", title="TOC richtlijn")
@@ -542,21 +543,21 @@ def test_fast_lane_batch_confirms_headings_as_structure(tmp_path: Path, *, produ
         if obj["object_type"] == "heading"
     ]
     assert headings
-    confirmed = console.batch_confirm_headings(
-        actor_id=accounts["reviewer"]["account_id"],
-        snapshot_id=receipt["snapshot_id"],
-        object_ids=[obj["object_id"] for obj in headings],
-    )
-    assert confirmed
+    with pytest.raises(ConsoleError, match="fast_lane_heading_required"):
+        confirm_heading_batch(console,
+            actor_id=accounts["reviewer"]["account_id"],
+            snapshot_id=receipt["snapshot_id"],
+            object_ids=[obj["object_id"] for obj in headings],
+        )
     refreshed = {
         obj["object_id"]: obj
         for obj in console.snapshot_objects(receipt["snapshot_id"])
     }
     for obj in headings:
         row = refreshed[obj["object_id"]]
-        assert row["confirmed_object_type"] == "heading"
+        assert row == obj
         assert row["object_type"] == "heading"
-        assert (row.get("governance") or {}).get("validation_status") == "approved"
+        assert row["governance"]["validation_status"] != "approved"
 
 
 def _compact_review_form(page):
@@ -598,7 +599,7 @@ def test_batch_confirm_rejects_slow_lane_objects(tmp_path: Path, *, production_c
         if obj["object_type"] != "heading"
     )
     with pytest.raises(ConsoleError, match="fast_lane_heading_required"):
-        console.batch_confirm_headings(
+        confirm_heading_batch(console,
             actor_id=accounts["reviewer"]["account_id"],
             snapshot_id=receipt["snapshot_id"],
             object_ids=[slow["object_id"]],
@@ -644,7 +645,7 @@ def test_human_can_reclassify_heading_that_is_advice_to_slow(tmp_path: Path, *, 
     if fast:
         assert heading["object_id"] not in fast.group(0)
     with pytest.raises(ConsoleError, match="fast_lane_heading_required"):
-        console.batch_confirm_headings(
+        confirm_heading_batch(console,
             actor_id=accounts["reviewer"]["account_id"],
             snapshot_id=receipt["snapshot_id"],
             object_ids=[heading["object_id"]],
@@ -779,17 +780,18 @@ def test_fast_lane_heading_accept_does_not_bypass_four_eyes(tmp_path: Path, *, p
             row.setdefault("risk", {})["risk_level"] = "high"
             row["risk"]["risk_fields"] = ["exception"]
     console._save_objects(receipt["snapshot_id"], rows)
-    console.batch_confirm_headings(
-        actor_id=accounts["reviewer"]["account_id"],
-        snapshot_id=receipt["snapshot_id"],
-        object_ids=[heading["object_id"]],
-    )
+    with pytest.raises(ConsoleError, match="fast_lane_heading_required"):
+        confirm_heading_batch(console,
+            actor_id=accounts["reviewer"]["account_id"],
+            snapshot_id=receipt["snapshot_id"],
+            object_ids=[heading["object_id"]],
+        )
     refreshed = next(
         obj
         for obj in console.snapshot_objects(receipt["snapshot_id"])
         if obj["object_id"] == heading["object_id"]
     )
-    assert refreshed["confirmed_object_type"] == "heading"
+    assert refreshed["governance"]["validation_status"] != "approved"
     assert content_requires_four_eyes(refreshed)
     assert not requires_four_eyes(refreshed)
     considered = console.consider_publish(
@@ -816,11 +818,6 @@ def test_reclassify_heading_as_exception_shows_four_eyes_advice(tmp_path: Path, 
         obj
         for obj in _non_document(console.snapshot_objects(receipt["snapshot_id"]))
         if obj["object_type"] == "heading"
-    )
-    console.batch_confirm_headings(
-        actor_id=accounts["reviewer"]["account_id"],
-        snapshot_id=receipt["snapshot_id"],
-        object_ids=[heading["object_id"]],
     )
     before = next(obj for obj in console.snapshot_objects(receipt['snapshot_id'])
                   if obj['object_id'] == heading['object_id'])

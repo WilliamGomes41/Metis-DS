@@ -55,7 +55,7 @@ def approve(console, sid, oid, actor):
         evidence_not_applicable=not has_literal_support(obj, console.review_source_fragments(sid)))
 
 
-def save_second_claim(console, actor, sid):
+def save_second_claim(console, actor, sid, *, with_evidence=True):
     view = annotation.overview(console, actor_id=actor, snapshot_id=sid)
     core = anchor(view, 'De beoordeling')
     fields = {key: {'span': None, 'missing_reason': 'not_applicable'} for key in FIELDS}
@@ -65,8 +65,11 @@ def save_second_claim(console, actor, sid):
         fields[field] = {'span': {'block_id': core['block_id'], 'start': start, 'end': start + len(text)},
                          'missing_reason': None, 'quote': text}
     fields.update(type_evidence_spans={'core': True}, support_span={'core': True})
-    request = command(view, ranges=[core, anchor(view, 'Onderzoek', role='evidence', function='supported_by')], status='ready')
-    request['selection'].update(object_type='explanation', evidence_not_applicable=False,
+    ranges = [core]
+    if with_evidence:
+        ranges.append(anchor(view, 'Onderzoek', role='evidence', function='supported_by'))
+    request = command(view, ranges=ranges, status='ready')
+    request['selection'].update(object_type='explanation', evidence_not_applicable=not with_evidence,
                                 field_evidence=fields)
     annotation.save(console, actor_id=actor, **request)
     return request
@@ -979,3 +982,64 @@ def test_pending_status_required_for_board_and_index(production_console, tmp_pat
                         lambda ids: pytest.fail('prepared input must not re-read pending annotations'))
     assert marker not in index(console, document)
     assert board(console, inputs)['actionable_review_duties'] == 0
+
+
+@pytest.mark.parametrize("route", ["individual", "batch"])
+def test_annotation_to_publication_needs_only_content_review(tmp_path, production_console, production_app, route):
+    from fastapi.testclient import TestClient
+    from src.publication.publish_authorization_v1 import still_matches
+    from src.review.proportionate_review_v1 import normal_risk_batch_queue
+    from src.review.review_ledger import read_events, verify_ledger
+    from tests.test_vsa_publish_readiness_ui_v1 import MemorySourceStore
+
+    console, actor, sid, _ = saved_source(
+        production_console, tmp_path, for_build=False, source_status="established",
+        immutable_source_store=MemorySourceStore(),
+        heading="<h1>Diagnostiek</h1><h2>Kenmerken</h2><p>De beoordeling betreft volwassenen.</p>",
+    )
+    save_second_claim(console, actor, sid, with_evidence=False)
+    execute_build(console, actor, sid)
+    queue = normal_risk_batch_queue(
+        console.snapshot_objects(sid), review_path="richtlijn", bindings=console.object_review_bindings(sid),
+        fragments=console.review_source_fragments(sid),
+    )
+    ids = [row["object_id"] for row in queue]
+    assert len(ids) == len(set(ids)) == 2
+    assert candidate(console, sid)["object_id"] in ids
+    readiness = console.publication_readiness(sid)
+    assert not readiness["publication_ready"]
+    assert "review_work_incomplete" in readiness["blockers"]
+    assert not console.object_review_bindings(sid)
+    reviewer = console._envelope(sid)["named_reviewers"][0]
+    if route == "individual":
+        for oid in ids:
+            approve(console, sid, oid, reviewer)
+    else:
+        client = TestClient(production_app(console), base_url="https://testserver")
+        login = client.post("/login", data={"username": "reviewer", "password": "human-build-secret"},
+                            follow_redirects=False)
+        assert login.status_code == 303
+        response = client.post("/review/normal-risk/batch-confirm", data={
+            "snapshot_id": sid, "snapshot_revision": console.objects_revision(sid),
+            "object_ids": ids, "applicable": "yes", "complete": "yes", "placed_correctly": "yes",
+            "evidence_not_applicable": "yes",
+        }, follow_redirects=False)
+        assert response.status_code == 303
+
+    restored = restart_production(console)
+    current = {row["object_id"]: row for row in restored.snapshot_objects(sid)}
+    bindings = restored.object_review_bindings(sid)
+    assert sorted(b["object_id"] for b in bindings) == sorted(ids)
+    assert all(b["decision"] == "approve" and b["reviewer_id"] == reviewer
+               and still_matches(b, current[b["object_id"]]) for b in bindings)
+    events = [e for e in read_events(restored._ledger_path)
+              if e["details"].get("snapshot_id") == sid and e["event_type"].endswith("_approve")]
+    assert sorted(e["object_id"] for e in events) == sorted(ids)
+    for event in events:
+        binding = next(b for b in bindings if b["object_id"] == event["object_id"])
+        assert event["object_version"] == binding["object_version"]
+        assert event["details"]["review_snapshot_hash"] == binding["canonical_object_hash"]
+        assert event["details"]["reviewer_id"] == reviewer
+        assert event["details"]["review_domain"] == "content"
+    assert verify_ledger(restored._ledger_path) == []
+    assert restored.publication_readiness(sid)["publication_ready"]
