@@ -38,7 +38,7 @@ def test_bend_console_comparison_provisions_and_requires_native_postgres():
 
 def test_browser_is_independent_and_the_test_check_uses_all_suite_shards():
     jobs = workflow('ci.yml')['jobs']
-    shard_count = 8
+    shard_count = 10
     assert jobs['suite']['strategy']['matrix'] == {'shard': list(range(shard_count))}
     measure = next(step['run'] for step in jobs['suite']['steps']
                    if 'scripts/measure_test_suite.py' in step.get('run', ''))
