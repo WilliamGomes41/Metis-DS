@@ -18,10 +18,6 @@ from src.workflows.workflow_remaining_postgres_v1 import (
     PostgresWorkflowRemainingStore,
     WorkflowRemainingStoreError,
 )
-from src.workflows.workflow_review_cutover_v1 import (
-    PostgresReviewWorkflowAzureAuthoritativePublicationConsole,
-    PostgresReviewWorkflowDurablePublicationConsole,
-)
 
 
 class PostgresAuditRegistry:
@@ -165,17 +161,3 @@ class _PostgresRemainingWorkflowMixin:
             ) == release_id:
                 return True
         return False
-
-
-class PostgresCompleteWorkflowDurablePublicationConsole(
-    _PostgresRemainingWorkflowMixin,
-    PostgresReviewWorkflowDurablePublicationConsole,
-):
-    pass
-
-
-class PostgresCompleteWorkflowAzureAuthoritativePublicationConsole(
-    _PostgresRemainingWorkflowMixin,
-    PostgresReviewWorkflowAzureAuthoritativePublicationConsole,
-):
-    pass

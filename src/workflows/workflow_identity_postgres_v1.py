@@ -18,9 +18,7 @@ from typing import Any, Iterable
 from src.azure_postgres_credential_v1 import (
     azure_postgres_tls_options, postgres_dsn_tls_options, shared_postgres_credential,
 )
-from src.publication.azure_authoritative_publication_console_v1 import AzureAuthoritativePublicationConsole
 from src.publication.canonical_publication_postgres_v1 import AZURE_POSTGRES_SCOPE, PostgresCanonicalConfig
-from src.publication.durable_publication_console_v1 import DurablePublicationConsole
 from src.operations_console_v1 import (
     ALLOWED_ROLES,
     DEFAULT_SESSION_TTL_SECONDS,
@@ -466,14 +464,3 @@ class _PostgresIdentityMixin:
             self.workflow_identity_store.revoke_session(token)
         except WorkflowIdentityStoreError as exc:
             raise ConsoleError("workflow_identity_unavailable", str(exc)) from exc
-
-
-class PostgresIdentityDurablePublicationConsole(_PostgresIdentityMixin, DurablePublicationConsole):
-    pass
-
-
-class PostgresIdentityAzureAuthoritativePublicationConsole(
-    _PostgresIdentityMixin,
-    AzureAuthoritativePublicationConsole,
-):
-    pass

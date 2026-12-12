@@ -26,7 +26,6 @@ from src.operations_console_v1 import ConsoleError, review_lane
 from src.vorming.passage_register_v1 import passage_register_of
 from src.review.review_disposition_v1 import definitive_review_disposition
 from src.workflows.workflow_document_concurrency_v1 import PostgresConcurrentWorkflowDocumentStore
-from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDurablePublicationConsole
 from src.workflows.workflow_badge_counts_postgres_v1 import FastBadgePostgresCompleteWorkflowDurablePublicationConsole
 from tests.complete_workflow_support import complete_console
 from src.workflows.workflow_postgres_migration_v1 import apply_migrations, migration_digest, migration_paths
@@ -74,7 +73,7 @@ def _console(
     source: MemorySourceStore,
     *,
     runtime_name: str,
-) -> PostgresWorkflowDurablePublicationConsole:
+) -> FastBadgePostgresCompleteWorkflowDurablePublicationConsole:
     return complete_console(
         tmp_path, config, source_store=tmp_path / "sources" / "private",
         runtime=tmp_path / runtime_name, immutable_source_store=source,
@@ -83,7 +82,7 @@ def _console(
 
 
 def _complete_review(
-    console: PostgresWorkflowDurablePublicationConsole,
+    console: FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
     *,
     reviewer_id: str,
     snapshot_id: str,

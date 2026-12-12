@@ -53,9 +53,9 @@ HTTP-adressen bewijst op zichzelf geen dubbele domeinschrijver.
   autorisatiehandeling. Achtergrondtaken en directe callers horen wel bij HA-4b.
 - **Broncontext volgt cutover:** B3 is onderdeel van HA-4b en komt na HA-4a,
   niet vóór de overgang. Menselijke correctie blijft naar de bronannotatie gaan.
-- **Consoleklassen zijn actief door overerving:** acht tussenklassen dragen
-  mixins aan de productieklasse over. Eventueel afvlakken is een refactor met
-  MRO-/`super()`-equivalentiebewijs, geen dode-codeverwijdering.
+- **Consoleklassen (MET-261)** gebruiken de vijf workflowmixins rechtstreeks.
+  [B10](verwijderlijst-na-annotatie-en-reviewkaart.md) beschrijft welke implementatie
+  per handeling wordt gekozen en waarom Azure een extra controle behoudt.
 - **Operatorstatus hergebruiken:** het levenscyclusregister benoemt onder meer
   `protocol_approval_manifest`, `register_source_binary`, `azure_step9_cutover_v1`
   en `g2_azure_preflight` als `ACTIVE-OPERATOR`. De oude registerpaden moeten naar

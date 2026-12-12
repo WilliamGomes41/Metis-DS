@@ -322,15 +322,43 @@ scherm wordt bepaald.
 | `console_navigation_simplify_v1` verwijdert met reguliere expressies links uit elke HTML-respons | hele module, 100 regels | De links niet meer renderen; middleware weg |
 | `GET /publish` staat in `publish_readiness_ui_v1`, `POST /publish` in `operations_console_app`; de installer weigert alleen een dubbele GET | `publish_readiness_ui_v1.py:389`–`:397` | Het hele Publiceren-scherm bij één eigenaar |
 
-### B10. De ladder van consoleklassen
+### B10. Overerving van de productieconsoles (MET-261, #1455)
 
-`console_asgi` gebruikt alleen `FastBadgePostgresCompleteWorkflow…Console`. Daaronder
-staan vier tussenlagen met elk een Durable- en een Azure-variant
-(`PostgresIdentity…`, `PostgresWorkflow…`, `PostgresReviewWorkflow…`,
-`PostgresCompleteWorkflow…`). De productie-eindklassen erven via deze acht
-tussenklassen hun mixins. Het ontbreken van directe instanties maakt ze niet dood.
-Eventueel afvlakken is een afzonderlijke refactor met MRO-/`super()`-equivalentie,
-geen directe dode-codeverwijdering.
+De twee FastBadge-eindklassen in `workflow_badge_counts_postgres_v1.py` noemen
+hun basisklassen rechtstreeks. De acht lege Durable- en Azure-tussenklassen
+voor identiteit, documenten, Review en de overige workflowopslag vervallen.
+Ze hadden geen eigen methoden of initialisatie. De tests bouwen onvolledige
+combinaties alleen nog als negatieve proef in `tests/incomplete_console_support.py`.
+Externe Python-importeurs van de oude klassennamen zijn niet onderzocht.
+
+**Volgorde van methodekeuze** vanaf elke FastBadge-eindklasse, zonder Python
+`object`. Durable gaat van 18 naar 14 klassen en Azure van 19 naar 15.
+
+1. `_PostgresBadgeCountsMixin`, `_PostgresRemainingWorkflowMixin`,
+   `_PostgresWorkflowReviewMixin`, `_PostgresWorkflowDocumentsMixin`, `_PostgresIdentityMixin`.
+2. Alleen Azure voegt `AzureAuthoritativePublicationConsole` vóór
+   `DurablePublicationConsole` toe. Azure controleert de bronbytes en SHA-256
+   van actieve publicaties in Blob. Beide gebruiken dezelfde canonieke publicatieopslag.
+3. `DocumentStatusReadinessMixin`, `ReviewClosureConsole`, `PublicationReadinessMixin`,
+   `DeterministicRepairReviewConsole`, `ClosedLoopReviewConsole`,
+   `ProportionateReviewConsole`, `OperationsConsole`.
+
+| Handeling | Eerste implementatie en vervolg in beide varianten |
+| --- | --- |
+| Opstart | Remaining → Review → Documents → Identity → Durable → OperationsConsole. Review stelt de opslag beschikbaar voordat Documents de combinatie controleert. De schemacontroles blijven bij hun eigen opslag. |
+| Autorisatie | Identity roept voor `_require_role` de rolcontrole van OperationsConsole aan en weigert daarna ook een ingetrokken account. |
+| Review en correctie | ReviewClosure controleert de opslag en werkrevisie. De herstelroute bewaakt revisies. Bij een batch bewaakt ClosedLoop de opdracht en voert Proportionate de lidcontroles uit. |
+| Reviewkoppelingen | Review kiest voor `object_review_bindings` de actieve opdracht of PostgreSQL. OperationsConsole verwerkt de meegegeven koppelingen. Bij herladen ververst Documents eerst de documenten en Review daarna de koppelingen. |
+| Gereedheid | PublicationReadiness behandelt `consider_publish`. Voor `technical_publication_readiness` vult ClosedLoop de technische controle van OperationsConsole aan en blokkeert tegenstrijdige beoordelingen. |
+| Vraagselectie | ClosedLoop laat OperationsConsole via `super()` familie en klasse selecteren. Daarna vallen niet-goedgekeurde objecten en uitgesloten of onbeoordeelde passages af. |
+| Publicatie en herstel | Durable beheert de canonieke publicatie. Documents schrijft de uitkomst via `_apply_release_state`. Review bewaakt de opslagopdracht en laat herstel na correctiefouten alleen bij een zelfstandige actieve transactie door aan OperationsConsole. |
+| Verwijderen | OperationsConsole start de opdracht. Documents opent de onafhankelijke transactie, roept de controles van OperationsConsole aan en verwijdert via de documentopslag. Bij fouten ververst Review de toestand na rollback. |
+
+**Bewijs.** Vergelijk voor elke methodenaam de definities in `__mro__` met
+`4765cd01`. De volgorde van de implementaties bleef gelijk. De gedragstests in
+`test_665_tier_d_refused_postgres.py`, `test_708_reprocessing_guard_postgres.py`,
+`test_718_workflow_topology.py` en `test_vsa_publish_document_v1.py` vergelijken
+beide configuraties op PostgreSQL met lokaal gesimuleerde Blob-opslag.
 
 ### B11. Oude adressen die alleen doorverwijzen
 
@@ -364,7 +392,7 @@ De uitvoeringsvolgorde staat in het [verwijderplan](verwijderplan-na-annotatie-e
 Eerst vier A1-functies (#1047/MET-69); overige A-kandidaten vragen afzonderlijke
 contractcontrole. Reviewmigratie omvat ook foutweergave en gedeelde helpers.
 **B3 volgt samen met B1/B12 pas na de HA-4-praktijkcutover.** B5 blijft bij #942;
-B6 bij KO-6. B10 is een actieve overervingsrefactor. Werk het bestaande register
+B6 bij KO-6. B10 is uitgevoerd in MET-261. Werk het bestaande register
 per uitgevoerde stap bij, niet pas aan het einde.
 
 ## Besluiten die nodig zijn

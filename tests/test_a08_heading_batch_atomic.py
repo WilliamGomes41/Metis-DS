@@ -164,11 +164,11 @@ def _assert_tier_d_refused(config, root):
     # #665: PG documents without PG review authority (former storage
     # "postgres-local-review" and review_authority=False) is refused at
     # construction, before any write.
-    from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDurablePublicationConsole
+    from tests.incomplete_console_support import DocumentsOnly
     from src.workflows.workflow_document_concurrency_v1 import PostgresConcurrentWorkflowDocumentStore
     from src.workflows.workflow_identity_postgres_v1 import PostgresWorkflowIdentityStore
     with pytest.raises(RuntimeError) as refused:
-        PostgresWorkflowDurablePublicationConsole(
+        DocumentsOnly(
             root=root, source_store=root / "sources", runtime=root / "runtime",
             workflow_identity_store=PostgresWorkflowIdentityStore(config),
             workflow_document_store=PostgresConcurrentWorkflowDocumentStore(config),

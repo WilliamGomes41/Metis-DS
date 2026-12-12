@@ -188,9 +188,7 @@ from src.operations_console_v1 import OperationsConsole
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
 from src.publication.azure_authoritative_publication_console_v1 import AzureAuthoritativePublicationConsole
 from src.review.review_closure_v1 import ReviewClosureConsole
-from src.workflows.workflow_identity_postgres_v1 import PostgresIdentityDurablePublicationConsole
-from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDurablePublicationConsole
-from src.workflows.workflow_review_cutover_v1 import PostgresReviewWorkflowDurablePublicationConsole
+from tests.incomplete_console_support import IdentityOnly, DocumentsOnly, WithoutRemainingStore
 root = Path({str(tmp_path)!r})
 canonical = dict(canonical_publication_store=object())
 identity = dict(canonical, workflow_identity_store=object())
@@ -199,9 +197,9 @@ review = dict(documents, workflow_review_store=object())
 outcomes = {{}}
 for cls, stores in ((OperationsConsole, {{}}), (ReviewClosureConsole, {{}}),
                     (DurablePublicationConsole, canonical), (AzureAuthoritativePublicationConsole, canonical),
-                    (PostgresIdentityDurablePublicationConsole, identity),
-                    (PostgresWorkflowDurablePublicationConsole, documents),
-                    (PostgresReviewWorkflowDurablePublicationConsole, review)):
+                    (IdentityOnly, identity),
+                    (DocumentsOnly, documents),
+                    (WithoutRemainingStore, review)):
     try:
         cls(root=root, **stores)
         outcomes[cls.__name__] = "constructed"

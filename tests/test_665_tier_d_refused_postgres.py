@@ -7,7 +7,7 @@ T2  naad B: direct construction of the documents-only classes refuses.
 T3  naad B: an ad-hoc documents-mixin class without the review mixin refuses.
 T4  naad C: every documents-mixin writer refuses on store configuration
     (a) __class__ swap, (b) object.__new__, (c) wrong/foreign review store.
-T4b I10 introspection + construction spy: all 6 review classes build with 0 refusals.
+T4b I10 introspection + construction spy: both production consoles build with 0 refusals.
 T5  I8: no copy-write of bindings / ledger truncation by the documents mixin.
 T6  I4: workflow_review_write_failed carries only its code (:120 and :210).
 T7  diagnosis scenarios D1b/D4/D5/D6 now fail on construction (tier D).
@@ -53,15 +53,16 @@ from src.workflows import workflow_documents_cutover_v1 as docs_mod
 from src.workflows import workflow_transaction_v1 as tx_mod
 from src.workflows.workflow_document_concurrency_v1 import PostgresConcurrentWorkflowDocumentStore
 from src.workflows.workflow_documents_cutover_v1 import (
-    PostgresWorkflowAzureAuthoritativePublicationConsole,
-    PostgresWorkflowDurablePublicationConsole,
     WorkflowDocumentStoreError,
     _PostgresWorkflowDocumentsMixin,
 )
-from src.workflows.workflow_identity_postgres_v1 import PostgresWorkflowIdentityStore
+from src.workflows.workflow_badge_counts_postgres_v1 import (
+    FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
+    FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
+)
+from tests.incomplete_console_support import AzureDocumentsOnly, DocumentsOnly
+from src.workflows.workflow_identity_postgres_v1 import PostgresWorkflowIdentityStore, _PostgresIdentityMixin
 from src.workflows.workflow_review_cutover_v1 import (
-    PostgresReviewWorkflowAzureAuthoritativePublicationConsole,
-    PostgresReviewWorkflowDurablePublicationConsole,
     _PostgresWorkflowReviewMixin,
 )
 from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore, WorkflowReviewStoreError
@@ -83,7 +84,7 @@ def _assert_refused(exc: BaseException) -> None:
 
 
 def _docs_only(root, config):
-    return PostgresWorkflowDurablePublicationConsole(
+    return DocumentsOnly(
         root=root, source_store=root / "sources", runtime=root / "runtime",
         workflow_identity_store=PostgresWorkflowIdentityStore(config),
         workflow_document_store=PostgresConcurrentWorkflowDocumentStore(config),
@@ -197,8 +198,7 @@ def test_t1_build_app_refuses_tier_d_before_any_postgres_read(monkeypatch, tmp_p
 
 # ---------------------------------------------------------------- T2/T3 naad B
 
-@pytest.mark.parametrize("console_cls", [PostgresWorkflowDurablePublicationConsole,
-                                         PostgresWorkflowAzureAuthoritativePublicationConsole])
+@pytest.mark.parametrize("console_cls", [DocumentsOnly, AzureDocumentsOnly])
 def test_t2_documents_only_classes_refuse_on_construction(recovery_postgres, tmp_path, console_cls):
     before = _workflow_row_counts(recovery_postgres)
     with pytest.raises(BaseException) as info:
@@ -213,16 +213,15 @@ def test_t2_documents_only_classes_refuse_on_construction(recovery_postgres, tmp
 
 
 @pytest.mark.parametrize("console_cls", [
-    PostgresReviewWorkflowDurablePublicationConsole,
-    PostgresReviewWorkflowAzureAuthoritativePublicationConsole,
+    FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
+    FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
 ])
 @pytest.mark.parametrize("missing", [True, False], ids=["missing", "different_database"])
 def test_review_configuration_refused_before_runtime_init(console_cls, missing, tmp_path, monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("invalid storage reached identity or runtime initialization")
 
-    monkeypatch.setattr(docs_mod.PostgresIdentityDurablePublicationConsole, "__init__", forbidden)
-    monkeypatch.setattr(docs_mod.PostgresIdentityAzureAuthoritativePublicationConsole, "__init__", forbidden)
+    monkeypatch.setattr(_PostgresIdentityMixin, "__init__", forbidden)
     config = PostgresCanonicalConfig(host="test.invalid", database="documents", user="test")
     reviews = None if missing else PostgresWorkflowReviewStore(
         PostgresCanonicalConfig(host="test.invalid", database="other", user="test"))
@@ -230,7 +229,7 @@ def test_review_configuration_refused_before_runtime_init(console_cls, missing, 
         console_cls(root=tmp_path, source_store=tmp_path / "sources", runtime=tmp_path / "runtime",
                     workflow_identity_store=PostgresWorkflowIdentityStore(config),
                     workflow_document_store=PostgresConcurrentWorkflowDocumentStore(config),
-                    workflow_review_store=reviews)
+                    workflow_review_store=reviews, workflow_remaining_store=object())
     _assert_refused(info.value)
     assert not list(tmp_path.iterdir())
 
@@ -304,7 +303,7 @@ def _variant_console(variant, tmp_path, config):
         console.__class__ = type("SwappedDocumentsConsole", (_PostgresWorkflowDocumentsMixin, OperationsConsole), {})
         del console.workflow_review_store
     elif variant == "b_object_new":
-        console = object.__new__(PostgresWorkflowDurablePublicationConsole)
+        console = object.__new__(DocumentsOnly)
         console.workflow_document_store = documents
     elif variant == "c1_duck_store":
         console.workflow_review_store = _DuckReviewStore(config)
@@ -364,7 +363,7 @@ def test_t4_every_documents_writer_refuses_without_matching_review_store(
 @pytest.mark.parametrize("missing", [True, False], ids=["missing", "different_database"])
 def test_review_routes_refuse_invalid_pair_before_command(route, missing, monkeypatch):
     # Simulate storage removed or replaced after construction, before any command.
-    console = object.__new__(PostgresReviewWorkflowDurablePublicationConsole)
+    console = object.__new__(FastBadgePostgresCompleteWorkflowDurablePublicationConsole)
     console.workflow_document_store = PostgresConcurrentWorkflowDocumentStore(
         PostgresCanonicalConfig(host="test.invalid", database="documents", user="test"))
     if not missing:
@@ -403,16 +402,8 @@ def test_t4_documents_mixin_has_no_suppressed_workflow_write():
 
 # ---------------------------------------------------------------- T4b I10
 
-REVIEW_CLASS_PATHS = (
-    ("src.workflows.workflow_review_cutover_v1", "PostgresReviewWorkflowDurablePublicationConsole"),
-    ("src.workflows.workflow_review_cutover_v1", "PostgresReviewWorkflowAzureAuthoritativePublicationConsole"),
-    ("src.workflows.workflow_remaining_cutover_v1", "PostgresCompleteWorkflowDurablePublicationConsole"),
-    ("src.workflows.workflow_remaining_cutover_v1", "PostgresCompleteWorkflowAzureAuthoritativePublicationConsole"),
-    ("src.workflows.workflow_badge_counts_postgres_v1", "FastBadgePostgresCompleteWorkflowDurablePublicationConsole"),
-    ("src.workflows.workflow_badge_counts_postgres_v1",
-     "FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole"),
-)
-REFUSED_BASES = {PostgresWorkflowDurablePublicationConsole, PostgresWorkflowAzureAuthoritativePublicationConsole}
+REVIEW_CLASSES = (FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
+                  FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole)
 
 
 def _all_subclasses(cls):
@@ -431,11 +422,8 @@ def test_t4b_every_instantiable_documents_class_carries_review_authority():
     for module in pkgutil.iter_modules(importlib.import_module("src.workflows").__path__, "src.workflows."):
         importlib.import_module(module.name)
     production = [cls for cls in _all_subclasses(_PostgresWorkflowDocumentsMixin) if cls.__module__.startswith("src.")]
-    names = {(cls.__module__, cls.__name__) for cls in production}
-    assert set(REVIEW_CLASS_PATHS) <= names
-    offenders = [f"{cls.__module__}.{cls.__name__}" for cls in production
-                 if cls not in REFUSED_BASES and not issubclass(cls, _PostgresWorkflowReviewMixin)]
-    assert offenders == []
+    assert set(production) == set(REVIEW_CLASSES)
+    assert all(issubclass(cls, _PostgresWorkflowReviewMixin) for cls in production)
 
 
 def _review_store_matches(console) -> bool:
@@ -448,9 +436,9 @@ def _review_store_matches(console) -> bool:
         return False
 
 
-@pytest.mark.parametrize(("module_name", "class_name"), REVIEW_CLASS_PATHS)
+@pytest.mark.parametrize("console_cls", REVIEW_CLASSES)
 def test_t4b_all_review_classes_construct_with_zero_seam_c_refusals(
-        recovery_postgres, tmp_path, monkeypatch, module_name, class_name):
+        recovery_postgres, tmp_path, monkeypatch, console_cls):
     from src.workflows.workflow_identity_cutover_v1 import CutoverPostgresWorkflowIdentityStore
     from src.workflows.workflow_remaining_postgres_v1 import PostgresWorkflowRemainingStore
     from tests.test_durable_publication_console_v1 import MemorySourceStore
@@ -466,15 +454,14 @@ def test_t4b_all_review_classes_construct_with_zero_seam_c_refusals(
             raise
 
     monkeypatch.setattr(_PostgresWorkflowReviewMixin, "_require_review_store_configured", spy_helper)
-    console_cls = getattr(importlib.import_module(module_name), class_name)
+    azure = console_cls is FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole
     config = recovery_postgres
     from tests.production_support import production_application
     console = production_application(
-        tmp_path, config, azure="Azure" in class_name,
-        immutable_source_store=MemorySourceStore() if "Azure" in class_name else None,
+        tmp_path, config, azure=azure,
+        immutable_source_store=MemorySourceStore() if azure else None,
     ).state.operations_kernel
-    # Production constructs the supported leaf, exercising each historical ancestor.
-    assert isinstance(console, console_cls)
+    assert type(console) is console_cls
     assert isinstance(console, _PostgresWorkflowReviewMixin)
     assert refusals == []
 
@@ -940,3 +927,40 @@ def test_t13_file_is_read_only_by_construction():
         code_lines = [l for l in upper.splitlines() if not l.strip().startswith("--")]
         hits = [l for l in code_lines if keyword in l and "'" + keyword.strip() + "'" not in l]
         assert hits == [], keyword
+
+
+@pytest.mark.parametrize("cls", REVIEW_CLASSES, ids=["durable", "azure"])
+def test_console_decisions_across_review_and_delete(cls, tmp_path, workflow_postgres, monkeypatch):
+    from tests.test_durable_publication_console_v1 import MemorySourceStore
+
+    console = _review_tier(tmp_path, workflow_postgres, cls, immutable_source_store=MemorySourceStore())
+    accounts = _accounts(console)
+    sid, rid, queue = _ingest(console, accounts)
+    first, pending = queue[:2]
+    _approve(console, rid, sid, first)
+    selected = console.select_for_question(family="begrippen", asked_class="richtlijn")
+    assert first["object_id"] in {row["object_id"] for row in selected}
+    assert pending["object_id"] not in {row["object_id"] for row in selected}
+
+    # Force a disposition conflict after the technical checks and verify the veto.
+    with monkeypatch.context() as patch:
+        patch.setattr(console, "_disposition_conflicts", lambda *a, **kw: [first["object_id"]])
+        result = console.technical_publication_readiness(snapshot_id=sid)
+        assert not result["publish_allowed"]
+        assert result["disposition_conflict_object_ids"] == [first["object_id"]]
+
+    # A cached copy must not hide an unavailable Review authority.
+    def unavailable(*args, **kwargs):
+        raise WorkflowReviewStoreError("unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(console.workflow_review_store, "read_bindings", unavailable)
+        with pytest.raises(ConsoleError) as error:
+            console.object_review_bindings(sid)
+        assert error.value.code == "workflow_review_unavailable"
+
+    other, _, _ = _ingest(console, accounts, title="Tweede", family="tweede", filename="tweede.html")
+    console.delete_unpublished_snapshot(actor_id=accounts[0], snapshot_id=other, confirmed=True,
+                                        confirm_title=console._envelope(other)["title"])
+    assert console.workflow_document_store.get_envelope(other) is None
+    assert console.workflow_document_store.get_envelope(sid) is not None
