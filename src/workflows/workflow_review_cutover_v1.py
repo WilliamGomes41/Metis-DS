@@ -12,6 +12,7 @@ from src.operations_console_v1 import ConsoleError
 from src.request_diagnostics_v1 import diagnostic_phase
 from src.review.review_ledger import buffer_events, register_backend
 from src.workflows.workflow_documents_cutover_v1 import (
+    REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE,
     PostgresWorkflowAzureAuthoritativePublicationConsole,
     PostgresWorkflowDurablePublicationConsole,
 )
@@ -26,7 +27,9 @@ from src.workflows.store_command_v1 import (
     open_store_command,
     owned_store_command,
 )
-from src.workflows.workflow_transaction_v1 import workflow_transaction, workflow_transaction_active
+from src.workflows.workflow_transaction_v1 import (
+    WorkflowTransactionError, _config_identity, workflow_transaction, workflow_transaction_active,
+)
 
 
 _REFRESH_WARNED_ATTR = "_metis_review_refresh_warned"
@@ -62,8 +65,18 @@ def _refresh_warning_already_logged(original: BaseException) -> bool:
 
 class _PostgresWorkflowReviewMixin:
     workflow_review_store: PostgresWorkflowReviewStore
-    # #665 naad B: the documents mixin only constructs under review authority.
-    _metis_workflow_review_authority = True
+
+    def _require_review_store_configured(self) -> PostgresWorkflowReviewStore:
+        """Naad C (#665): documents writes need a PG review store on the same database (compared only, NOOIT logged)."""
+        review_store = getattr(self, "workflow_review_store", None)
+        try:
+            same_database = isinstance(review_store, PostgresWorkflowReviewStore) and _config_identity(
+                review_store) == _config_identity(self.workflow_document_store)
+        except WorkflowTransactionError:
+            same_database = False
+        if not same_database:
+            raise RuntimeError(REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE)
+        return review_store
 
     def __init__(
         self,
@@ -71,8 +84,8 @@ class _PostgresWorkflowReviewMixin:
         workflow_review_store: PostgresWorkflowReviewStore,
         **kwargs: Any,
     ) -> None:
-        super().__init__(*args, **kwargs)
         self.workflow_review_store = workflow_review_store
+        super().__init__(*args, **kwargs)
         self.workflow_review_store.verify_review_schema()
         self._bindings = self._refresh_review_runtime()
         self._bindings_baseline = deepcopy(self._bindings)

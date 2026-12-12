@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.review.review_command_v1 import can_start_review_command, execute_review_command, execute_source_resolution
 from src.review.deterministic_review_repair_v1 import (
     REPAIR_CLASSIFICATION,
     REPAIR_MERGE_OBJECTS,
@@ -23,13 +24,10 @@ class ReviewClosureConsole(PublicationReadinessMixin, DeterministicRepairReviewC
     """Route review and repair through their existing transaction owners."""
 
     def review_object(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
-        from src.review.review_command_state_v1 import active_review_command
-        from src.workflows.store_command_v1 import owned_store_command
-        if (not args and getattr(self, '_metis_workflow_review_authority', False)
-                and active_review_command(self) is None
-                and owned_store_command(self) is None
+        self._require_review_store_configured()
+        if (not args
+                and can_start_review_command(self)
                 and not getattr(self._objects_tls, 'heading_batch_snapshot', None)):
-            from src.review.review_command_v1 import execute_review_command
             return execute_review_command(
                 self, kwargs, lambda command: self._apply_review_submission(**command),
             )
@@ -41,6 +39,7 @@ class ReviewClosureConsole(PublicationReadinessMixin, DeterministicRepairReviewC
         return self._review_with_repair_gate(*args, **kwargs)
 
     def correct_object(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        self._require_review_store_configured()
         snapshot_id = str(kwargs.get("snapshot_id") or "")
         self._require_mutable_working_revision(snapshot_id)
         return self._correct_source_bound_object(*args, **kwargs)
@@ -90,14 +89,10 @@ class ReviewClosureConsole(PublicationReadinessMixin, DeterministicRepairReviewC
         return {}
 
     def submit_review_resolution(self, **kwargs: Any) -> dict[str, Any]:
-        from src.review.review_command_state_v1 import active_review_command
-        from src.workflows.store_command_v1 import owned_store_command
+        self._require_review_store_configured()
         if (kwargs.get('repair_kind') == REPAIR_SOURCE_UNITS
                 and kwargs.get('expected_revision')
-                and getattr(self, '_metis_workflow_review_authority', False)
-                and active_review_command(self) is None
-                and owned_store_command(self) is None):
-            from src.review.review_command_v1 import execute_source_resolution
+                and can_start_review_command(self)):
             return execute_source_resolution(self, kwargs, self._submit_review_resolution)
         return self._submit_review_resolution(**kwargs)
 

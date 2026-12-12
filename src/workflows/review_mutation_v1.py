@@ -14,7 +14,7 @@ from src.workflows.workflow_transaction_v1 import workflow_transaction
 @contextmanager
 def atomic_snapshot_mutation(console, snapshot_id: str) -> Iterator[None]:
     """Apply a mutation within the existing PostgreSQL owner's boundary."""
-    console._require_review_authority()
+    console._require_review_store_configured()
     command = active_review_command(console, snapshot_id)
     if command is not None:
         transaction = nullcontext() if command.preparing else workflow_transaction(console.workflow_review_store)
@@ -27,7 +27,6 @@ def atomic_snapshot_mutation(console, snapshot_id: str) -> Iterator[None]:
         yield
         return
 
-    console._require_review_store_configured()
     if console._store_command_applies():
         with console._store_command(snapshot_id):
             yield

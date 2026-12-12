@@ -9,10 +9,9 @@ from typing import Any, Iterable, Iterator
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.review.review_command_state_v1 import active_review_command
-from src.review.review_command_v1 import execute_review_batch
+from src.review.review_command_v1 import can_start_review_command, execute_review_batch
 from src.review.review_duty_v1 import reviewer_route_for
 from src.review.review_ledger import buffer_events
-from src.workflows.store_command_v1 import owned_store_command
 from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction
 
 
@@ -34,8 +33,8 @@ def confirm_heading_batch(
         "expected_revision": expected_revision,
         "interaction_evidence": interaction_evidence,
     }
-    if (selection and getattr(console, "_metis_workflow_review_authority", False)
-            and active_review_command(console) is None and owned_store_command(console) is None):
+    console._require_review_store_configured()
+    if selection and can_start_review_command(console):
         # The executor checks the current reviewer under the authorization and
         # document locks, then owns the native commit (or rollback) of the batch.
         return execute_review_batch(
@@ -91,12 +90,6 @@ def _confirm_selected(
 
 @contextmanager
 def _heading_batch_mutation(console, snapshot_id: str) -> Iterator[None]:
-    if not getattr(console, "_metis_workflow_review_authority", False):
-        boundary = _document_batch_transaction if hasattr(console, "workflow_document_store") else _working_revision
-        with boundary(console, snapshot_id):
-            yield
-        return
-
     command = active_review_command(console, snapshot_id)
     if command is not None:
         # Preparation is I/O-free. An already active command uses a savepoint
@@ -123,21 +116,19 @@ def _heading_batch_mutation(console, snapshot_id: str) -> Iterator[None]:
 @contextmanager
 def _document_batch_transaction(console, snapshot_id: str) -> Iterator[None]:
     """The document fallback takes authorization before the document row."""
-    console._require_review_store_configured()
+    review_store = console._require_review_store_configured()
     with console._store_write_lock():
         bind_workflow_stores(
             console.workflow_document_store,
             console.workflow_identity_store,
-            getattr(console, "workflow_review_store", None),
+            review_store,
         )
         try:
             with _working_revision(console, snapshot_id), workflow_transaction(
                 console.workflow_document_store,
             ) as connection:
-                review_store = getattr(console, "workflow_review_store", None)
-                if review_store is not None:
-                    # Ordinary review writes take this lock before the document row.
-                    review_store._lock_authorizations(connection)
+                # Take the authorization lock before the document row.
+                review_store._lock_authorizations(connection)
                 row = connection.execute(
                     "SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
                     (snapshot_id,),
