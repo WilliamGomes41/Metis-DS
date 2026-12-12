@@ -46,7 +46,7 @@ voor de beschermde stap uitgevoerd en daarna aan de actuele invoer gebonden.
 De oorspronkelijke bron- en toelatingsregels blijven beslissen.
 
 De runtime omvat gewone Review, broncontext met groepsbeslissingen en reset,
-en voorbereide koppen-/normale batches. Overige graph-/herstelroutes en de
+en voorbereide batches voor beslisboompaden en inhoudelijke review. Overige graph-/herstelroutes en de
 volledige migratie-/opschoningsacceptatie blijven open in #729. De bestaande `m2`-compatibiliteit blijft volledig documentgebonden;
 nieuwe HTTP-formulieren behouden hun generatievoorwaarde tot de commitcontrole.
 Intrekking van een account weigert het volgende commando; aanmelden hoeft geen
@@ -121,10 +121,14 @@ with no retained-history/global reads. The original member kernel still repeats
 CPU work inside the write boundary. Existing raw writer triggers in032 also
 serialize on the document row; native0 cannot change dependencies during commit.
 
-Usage stays `batch_review_normal_risk(...)` / `batch_confirm_headings(...)`.
-Explicit generation forms select this preparation path; m2/None and source
-receipt commands retain their existing precondition/replay order. No new public
-precondition, durable authority, candidate creator or publication gate is added.
+Use `batch_review_normal_risk(...)` for eligible content. Guideline authors
+confirm the outline during annotation. Review can still read historical
+structure approvals. The old `OperationsConsole.batch_confirm_headings`
+method has been removed. The existing `/review/headings/batch-confirm`
+endpoint returns 404 for guidelines and calls `confirm_heading_batch(console, ...)`
+only for decision trees. A path batch requires a current revision. Missing and
+stale revisions both yield 409. Generation forms select the prepared path.
+The existing m2 comparison and source receipt replay order remain unchanged.
 
 A compared shape keeps optimizing in-lock immutable reads. Measurements above
 falsify sufficiency for250ms. Another shape uses per-member read-only SQL
