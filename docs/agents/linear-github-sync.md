@@ -73,6 +73,8 @@ Bij een correctie verwijdert de beheerder het oude label en kent het juiste labe
 
 De eerdere koppelingen in `config/linear_github_sync.v1.json` blijven bij de overgang leesbaar. De PR leest de historische lijst op de basiscommit. Na invoering van een label op een bestaande opdracht bepaalt de registratie op het issue de koppeling. Verwijderen van het label laat de opdracht ongekoppeld. De synchronisatie leest de registratie nogmaals vlak vóór een gewijzigde Linear-comment.
 
+De hercontrole slaat kleur- en beschrijvingswijzigingen aan labels over. Ze wacht maximaal zes minuten op een herstartbare run, met tussenpozen van 10, 20 en daarna 30 seconden. Een geslaagde handoff die aantoonbaar ná het aanmaken van de sync-run begon, volstaat ook bij herhaalde levering. Bij gelijke tijdstempels volgt uit voorzorg een herstart. Een nieuwere mislukte controle, ontbrekend bewijs of een API-fout vraagt om controle van de registratie en een bewerking van de PR-beschrijving.
+
 Een herstart gebruikt de workflowversie van de oorspronkelijke run. Voor een PR die vóór invoering openstond, of als GitHub de run niet meer kan herstarten, bewerkt de beheerder uitsluitend de PR-beschrijving. GitHub maakt dan via `pull_request.edited` een nieuwe handoff-run op dezelfde head. De volledige suite volgt de eigen triggers in `ci.yml`. Het uitvoeren van Actions en het publiceren van de nieuwe uitslag zijn asynchroon.
 
 Gebruik het compacte PR-blok uit de canonieke
