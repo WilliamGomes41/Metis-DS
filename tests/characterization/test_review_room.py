@@ -105,10 +105,9 @@ def test_review_room_golden(case, tmp_path, monkeypatch, golden, production_cons
             raise failure
 
         monkeypatch.setattr(console, "object_review_bindings", missing)
-        with pytest.raises(ConsoleError) as blocked:
+        with pytest.raises(AttributeError) as blocked:
             ui._render_review_room(console, account, **args)
-        assert blocked.value.code == "workflow_review_unavailable"
-        assert blocked.value.__cause__ is failure
+        assert blocked.value is failure
         assert console._envelopes == before
 
         # Only a successful empty read may render the original HTML.

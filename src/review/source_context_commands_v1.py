@@ -166,8 +166,12 @@ def reset_source_group(console: Any, *, actor_id: str, snapshot_id: str, group_c
         changed = []
         identities = [(member["object_id"], member["old_version"]) for member in group["result"]["members"]]
         try:
-            rows = documents.review_command_versions(snapshot_id, identities)
-        except (AttributeError, WorkflowDocumentStoreError) as exc:
+            reader = documents.review_command_versions
+        except AttributeError as exc:
+            raise ConsoleError("workflow_document_unavailable") from exc
+        try:
+            rows = reader(snapshot_id, identities)
+        except WorkflowDocumentStoreError as exc:
             raise ConsoleError("workflow_document_unavailable") from exc
         history = {(row["object_id"], row["object_version"]): row for row in rows}
         for member in group["result"]["members"]:

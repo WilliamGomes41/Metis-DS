@@ -462,3 +462,36 @@ def test_batch_failure_rolls_back_all_selected_decisions_and_restart(tmp_path, m
     with pytest.raises(ConsoleError, match="normal_risk_batch_ineligible"):
         restarted.batch_review_normal_risk(actor_id=reviewer["account_id"], snapshot_id=sid, object_ids=ids[:2], assessment=affirmative_assessment(), evidence_not_applicable=True)
     assert read_events(restarted._ledger_path) == successful_events
+
+
+def test_readiness_never_retries_binding_failure_without_objects(monkeypatch):
+    from src.review.proportionate_review_v1 import ProportionateReviewConsole
+
+    console = object.__new__(ClosedLoopReviewConsole)
+    rows = [{"object_id": "current"}]
+    calls = []
+    failure = TypeError("binding projection failed")
+
+    def bindings(snapshot_id, *, objects=None):
+        calls.append((snapshot_id, objects))
+        if objects is not None:
+            raise failure
+        return []
+
+    monkeypatch.setattr(ProportionateReviewConsole, "technical_publication_readiness",
+                        lambda self, **kwargs: {"publish_allowed": True})
+    monkeypatch.setattr(console, "object_review_bindings", bindings)
+    with pytest.raises(TypeError) as caught:
+        console.technical_publication_readiness(snapshot_id="sid", objects=rows)
+    assert caught.value is failure
+    assert calls == [("sid", rows)]
+    assert calls[0][1][0] is rows[0]
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_disposition_checks_successful_binding_read(monkeypatch, conflict):
+    console = object.__new__(ClosedLoopReviewConsole)
+    binding = dict(valid=True, decision="approve", suitability="suitable", object_id="missing")
+    monkeypatch.setattr(console, "object_review_bindings",
+                        lambda sid, *, objects: [binding] if conflict else [])
+    assert console._disposition_conflicts("sid", objects=[]) == (["missing"] if conflict else [])

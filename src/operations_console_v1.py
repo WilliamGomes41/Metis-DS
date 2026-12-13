@@ -7,7 +7,7 @@ local ``sources/private/`` remains the G0 stand-in for local development.
 """
 from __future__ import annotations
 
-from src.console_read_operations_v1 import require_document_store
+from src.console_read_operations_v1 import read_current_document_objects, require_document_store
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, docling_console_error
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.workflows import review_mutation_v1 as review_mutation
@@ -1955,15 +1955,10 @@ class OperationsConsole:
         elif str(envelope.get("snapshot_id") or "") != snapshot_id:
             raise ConsoleError("unknown_snapshot")
         reads = self._document_reads()
-        def current():
-            try:
-                return documents.current_document_objects(snapshot_id)
-            except (AttributeError, WorkflowDocumentStoreError) as exc:
-                raise ConsoleError("workflow_document_unavailable") from exc
         if reads is None:
-            return current()
+            return read_current_document_objects(documents, snapshot_id)
         if snapshot_id not in reads.current_objects:
-            reads.current_objects[snapshot_id] = current()
+            reads.current_objects[snapshot_id] = read_current_document_objects(documents, snapshot_id)
         return reads.current_objects[snapshot_id]
 
     def _can_resume_formation(self, snapshot_id, *, envelope=None):
