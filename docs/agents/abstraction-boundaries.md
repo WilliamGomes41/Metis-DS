@@ -257,6 +257,7 @@ This captures the mixed definitions of `_public_account` and
 
 | Entry point | Effective owner and control order |
 | --- | --- |
+| `ingest` source validation | `src/ingest/source_validation_v1.py` normalizes filenames and checks source types after review selection and before registration. It calls the configured URL fetcher from `ingest_limits_v1` and the existing decision-tree freeze checks. The console keeps hashing and storage. |
 | `ingest` review choice | `src/review/ingest_review_v1.py` resolves the ordered reviewers, policy and configuration before fetching the source. It uses the existing configuration and policy rules. Account checks stay with the identity adapter and console. Registration, command hashing and retries stay with `OperationsConsole.ingest`. |
 | `confirm_relations` | `src/review/relation_confirmation_v1.py` checks the assigned reviewer and prepares relation revisions and invalidations. Direct confirmation and support repair use the console entry and the existing workflow commit. First review calls only the preparation function and commits with its review decision. |
 | `correct_object` | `ReviewClosureConsole` checks the review store and mutable revision. `ClosedLoopReviewConsole._correct_source_bound_object` checks a submitted patch against its source or delegates constructed units to the kernel. `OperationsConsole._correct_object_revision` binds the Review operation in `src/review/object_correction_v1.py`, which enforces roles, publication state and revision rules. |

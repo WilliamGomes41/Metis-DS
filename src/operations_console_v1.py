@@ -11,6 +11,11 @@ from src.console_read_operations_v1 import read_current_document_objects, requir
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, docling_console_error
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.ingest.ingest_limits_v1 import UrlFetcher, default_url_fetcher
+from src.ingest.source_validation_v1 import (
+    classify_official_file as classify_official_file,
+    normalize_upload_filename as normalize_upload_filename,
+    resolve_source, safe_path_token, safe_store_filename,
+)
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 from src.request_diagnostics_v1 import diagnostic_clock, diagnostic_phase, diagnostic_since
 from src.utc_clock import utc_now
@@ -23,10 +28,8 @@ import os
 import re
 import tempfile
 import threading
-import unicodedata
 import uuid
 import time
-import zipfile
 from contextlib import AbstractContextManager, contextmanager, suppress
 from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
@@ -48,11 +51,8 @@ from src.vorming.candidate_eligibility_v1 import candidate_eligibility_of
 from src.vorming.passage_register_v1 import apply_passage_register
 from src.review.beslisboom_path_v1 import (
     CLOSED_KLASSEN,
-    boom_freeze_errors,
     extract_boom_fragments,
     is_confirmable_type_for_path,
-    is_live_rest_sole_source,
-    is_live_rest_url,
     review_path_for_klasse,
     stamp_boom_flags,
 )
@@ -135,7 +135,6 @@ SOURCE_VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+)*$")
 YEAR_AS_VERSION_RE = re.compile(r"^(19|20)\d{2}$")
 ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 NL_DATE_RE = re.compile(r"^(\d{2})-(\d{2})-(\d{4})$")
-SAFE_PATH_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 SNAPSHOT_ID_RE = re.compile(r"^snap-[0-9a-f]{16}-[0-9a-f]{8}$")
 STORE_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 REVIEW_TYPE_NAMES = frozenset(
@@ -171,52 +170,9 @@ FORBIDDEN_REVIEWER_IDENTITIES = frozenset(
         "auditor",
     }
 )
-WORD_TYPES = {
-    "application/msword",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-}
-BOOM_MARKERS = (
-    'data-kennisplatform-player="boom"',
-    "kennisplatform-boom-player",
-    'class="boom-player"',
-    "articulate-rise",
-    "storyline-player",
-    "window.playerconfig",
-)
 PBKDF2_ROUNDS = 80_000
 DEFAULT_SESSION_TTL_SECONDS = 12 * 60 * 60
 SESSION_SAVE_RETRIES = 2
-
-
-def _has_path_escape(value: str) -> bool:
-    return (not value) or value in {".", ".."} or "/" in value or "\\" in value or ".." in value
-
-
-def safe_path_token(value: str, *, pattern: re.Pattern[str] | None = None, code: str = "invalid_store_path") -> str:
-    """Allowlist a single path component. Reject separators and ``..`` before any join."""
-    raw = "" if value is None else str(value)
-    if _has_path_escape(raw):
-        raise ConsoleError(code)
-    matched = (pattern or SAFE_PATH_TOKEN_RE).fullmatch(raw)
-    if matched is None:
-        raise ConsoleError(code)
-    return matched.group(0)
-
-
-def safe_store_filename(value: str) -> str:
-    """Freeze upload name must be a single basename. ``Path.name`` is not enough (``..``)."""
-    return safe_path_token(value, pattern=SAFE_PATH_TOKEN_RE, code="invalid_store_path")
-
-
-def normalize_upload_filename(value: str | None) -> str:
-    """Normalize browser names; keep stored names and path joins strictly validated."""
-    raw = value or ""
-    if ".." in raw:
-        raise ConsoleError("invalid_store_path")
-    basename = raw.replace("\\", "/").rsplit("/", 1)[-1]
-    ascii_name = unicodedata.normalize("NFKD", basename).encode("ascii", "ignore").decode("ascii")
-    normalized = re.sub(r"[^A-Za-z0-9._-]+", "-", ascii_name.strip())
-    return safe_store_filename(normalized)
 
 
 def safe_snapshot_id(snapshot_id: str) -> str:
@@ -449,50 +405,6 @@ def _atomic_write_bytes(path: Path, payload: bytes) -> None:
 
 def _objects_jsonl_bytes(rows: list[dict[str, Any]]) -> bytes:
     return "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows).encode("utf-8")
-
-
-def _is_word_bytes(data: bytes, filename: str, content_type: str | None) -> bool:
-    name = Path(filename).name.lower()
-    ctype = (content_type or "").split(";")[0].strip().lower()
-    if name.endswith(".docx") or name.endswith(".doc") or ctype in WORD_TYPES:
-        return True
-    if data.startswith(b"\xd0\xcf\x11\xe0"):
-        return True
-    if data.startswith(b"PK"):
-        try:
-            with zipfile.ZipFile(BytesIO(data)) as archive:
-                return any(item.startswith("word/") for item in archive.namelist())
-        except zipfile.BadZipFile:
-            return False
-    return False
-
-
-def _is_boom_player(data: bytes, filename: str) -> bool:
-    name = Path(filename).name.lower()
-    if name == "story.html":
-        return True
-    text = data.decode("utf-8", errors="replace").lower()
-    return any(marker in text for marker in BOOM_MARKERS)
-
-
-def classify_official_file(data: bytes, filename: str, content_type: str | None) -> str:
-    if _is_word_bytes(data, filename, content_type):
-        raise ConsoleError("word_not_first_wave")
-    if _is_boom_player(data, filename):
-        raise ConsoleError("story_html_boom_player_out_of_first_wave")
-    name = Path(filename).name.lower()
-    ctype = (content_type or "").split(";")[0].strip().lower()
-    if name.endswith(".pdf") or data.startswith(b"%PDF") or ctype == "application/pdf":
-        return "pdf"
-    if (
-        name.endswith(".html")
-        or name.endswith(".htm")
-        or ctype in {"text/html", "application/xhtml+xml"}
-        or data.lstrip().lower().startswith(b"<!doctype html")
-        or data.lstrip().lower().startswith(b"<html")
-    ):
-        return "html"
-    raise ConsoleError("unsupported_official_file")
 
 
 def unpublished_delete_permitted(account: dict[str, Any] | None, envelope: dict[str, Any]) -> bool:
@@ -1173,42 +1085,10 @@ class OperationsConsole:
             review_choice=review_choice, review_policy=review_policy,
         )
         review_path = review_path_for_klasse(class_)
-        candidate_url = url or live_url or ""
-        if review_path == "boom" and is_live_rest_url(candidate_url):
-            if data is None or is_live_rest_sole_source(
-                data=data or b"",
-                live_url=candidate_url,
-                filename=filename or "",
-            ):
-                raise ConsoleError("live_rest_not_sole_source")
-        if url:
-            data, fetched_type, fetched_name = self.url_fetcher(url)
-            filename = filename or fetched_name
-            content_type = content_type or fetched_type
-        if data is None:
-            raise ConsoleError("official_file_or_url_required")
-        filename = normalize_upload_filename(filename)
-        if review_path == "boom" and review_policy is not None and data.startswith(b"%PDF-"):
-            kind = classify_official_file(data, filename, content_type)
-        elif review_path == "boom":
-            freeze_errors = boom_freeze_errors(
-                data=data,
-                filename=filename,
-                live_url=live_url or url or "",
-            )
-            if "story_html_alone_insufficient" in freeze_errors:
-                raise ConsoleError("story_html_alone_insufficient")
-            if "live_rest_sole_source" in freeze_errors:
-                raise ConsoleError("live_rest_not_sole_source")
-            if freeze_errors:
-                raise ConsoleError(freeze_errors[0])
-            kind = "boom"
-        elif review_policy is not None and not boom_freeze_errors(data=data, filename=filename, live_url=live_url or ""):
-            kind = "boom"
-        else:
-            kind = classify_official_file(data, filename, content_type)
-        if url and kind == "html":
-            raise ConsoleError("live_url_html_not_allowed")
+        data, filename, kind = resolve_source(
+            data=data, filename=filename, content_type=content_type, url=url, live_url=live_url,
+            review_path=review_path, has_review_policy=review_policy is not None, fetch_url=self.url_fetcher,
+        )
         digest = safe_path_token(sha256_bytes(data), pattern=STORE_DIGEST_RE)
         ingest_command = None
         if command_id is not None:
