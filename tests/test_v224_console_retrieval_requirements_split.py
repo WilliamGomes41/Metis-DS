@@ -151,7 +151,7 @@ def _walk_console_import_graph() -> tuple[set[str], set[Path]]:
 
 
 def test_v224_console_requirements_exclude_sklearn_stack() -> None:
-    console = ROOT / CONSOLE_REQUIREMENTS_NAME
+    console = ROOT / "dependencies" / CONSOLE_REQUIREMENTS_NAME
     names = requirement_package_names(console)
     assert names
     assert names <= ALLOWED_CONSOLE_PACKAGES
@@ -161,14 +161,14 @@ def test_v224_console_requirements_exclude_sklearn_stack() -> None:
 
 
 def test_v224_console_pins_azure_linux_compatible_native_packages() -> None:
-    requirements = (ROOT / CONSOLE_REQUIREMENTS_NAME).read_text(encoding="utf-8")
+    requirements = (ROOT / "dependencies" / CONSOLE_REQUIREMENTS_NAME).read_text(encoding="utf-8")
     lines = requirements.splitlines()
     assert "cryptography==44.0.3" in lines
     assert "pydantic-core==2.46.5" in lines
 
 
 def test_v224_retrieval_extra_keeps_sklearn_stack() -> None:
-    retrieval = ROOT / "requirements-retrieval.txt"
+    retrieval = ROOT / "dependencies" / "requirements-retrieval.txt"
     names = requirement_package_names(retrieval)
     assert "scikit-learn" in names
     assert "numpy" in names
@@ -178,8 +178,8 @@ def test_v224_retrieval_extra_keeps_sklearn_stack() -> None:
     assert "scikit-learn==1.8.0" in pyproject
     assert "numpy==2.3.5" in pyproject
     assert "scipy==1.17.0" in pyproject
-    assert "scikit-learn==1.8.0" not in (ROOT / CONSOLE_REQUIREMENTS_NAME).read_text(encoding="utf-8")
-    assert "-r requirements-retrieval.txt" in (ROOT / "requirements-dev.lock").read_text(encoding="utf-8")
+    assert "scikit-learn==1.8.0" not in (ROOT / "dependencies" / CONSOLE_REQUIREMENTS_NAME).read_text(encoding="utf-8")
+    assert "-r requirements-retrieval.txt" in (ROOT / "dependencies" / "requirements-dev.lock").read_text(encoding="utf-8")
 
 
 def test_v224_keeps_two_products_and_retrieval_modules_in_repo() -> None:

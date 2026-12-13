@@ -7,7 +7,7 @@ ENV METIS_BUILD_COMMIT=${METIS_BUILD_COMMIT}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends fonts-urw-base35 \
  && rm -rf /var/lib/apt/lists/*
-COPY requirements-docling.txt requirements-docling.lock requirements-console.txt /app/
+COPY dependencies/requirements-docling.txt dependencies/requirements-docling.lock dependencies/requirements-console.txt /app/
 RUN python -m venv /opt/docling \
  && /opt/docling/bin/pip install --no-cache-dir torch==2.14.1+cpu torchvision==0.29.1+cpu --index-url https://download.pytorch.org/whl/cpu \
  && /opt/docling/bin/pip install --no-cache-dir -r requirements-docling.lock \

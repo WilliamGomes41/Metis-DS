@@ -291,7 +291,7 @@
         "src/g2_azure_preflight.py",
         "docs/G2_BLOB_ACTIVATION_RUNBOOK.md",
         "pyproject.toml",
-        "requirements.lock",
+        "dependencies/requirements.lock",
         "CONTRIBUTING.md",
         "docs/REPOSITORY_CONVENTIONS.md",
         "docs/PROTOCOL_V2_2.md#6-canonical-source-acquisition-and-identity",

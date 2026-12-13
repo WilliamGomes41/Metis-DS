@@ -162,11 +162,11 @@ def _requirement_files_declare_pin(paths: list[Path], pin: str) -> bool:
 
 def validate_g2_runtime_pins(errors: list[str]) -> None:
     pyproject = (ROOT / 'pyproject.toml').read_text(encoding='utf-8')
-    lock = ROOT / 'requirements.lock'
+    lock = ROOT / 'dependencies' / 'requirements.lock'
     requirements = ROOT / 'requirements.txt'
-    console = ROOT / 'requirements-console.txt'
-    retrieval = ROOT / 'requirements-retrieval.txt'
-    dev_lock = (ROOT / 'requirements-dev.lock').read_text(encoding='utf-8')
+    console = ROOT / 'dependencies' / 'requirements-console.txt'
+    retrieval = ROOT / 'dependencies' / 'requirements-retrieval.txt'
+    dev_lock = (ROOT / 'dependencies' / 'requirements-dev.lock').read_text(encoding='utf-8')
     for pin in G2_RUNTIME_PINS:
         if pin not in pyproject:
             errors.append(f'pyproject.toml missing required G2 runtime pin: {pin}')

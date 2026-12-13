@@ -84,3 +84,12 @@ def test_package_only_builds_on_main_after_all_existing_ci_gates():
     commands = '\n'.join(s.get('run','') for s in job['steps'])
     assert 'bash scripts/create_azure_deploy_package.sh' in commands
     assert 'verified_deploy_artifact.py seal' in commands
+
+
+def test_dependency_only_changes_trigger_docling_and_bend_proofs():
+    for name in ('docling-acceptance.yml', 'bend-proof.yml'):
+        events = workflow(name)[True]  # PyYAML reads the unquoted 'on' key as True.
+        for event in (('pull_request', 'push') if name == 'bend-proof.yml' else ('pull_request',)):
+            paths = events[event]['paths']
+            assert 'dependencies/**' in paths
+            assert 'requirements*.txt' in paths
