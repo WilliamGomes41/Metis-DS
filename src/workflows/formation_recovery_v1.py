@@ -339,6 +339,9 @@ def restore(con, state, store):
         for row in section['tables'][table]:
             con.execute(f'INSERT INTO workflow.{table} SELECT * FROM jsonb_populate_record(NULL::workflow.{table},%s::jsonb)',
                         (json.dumps(row,ensure_ascii=False),))
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    if any(row['document_storage_version'] == 1 for row in section['documents']):
+        FormationTaskStore.validate_staged_documents_before_restore(con)
     for document in section['documents']:
         # Generation was advanced by the ordinary object insertion triggers.
         # Restore the captured allocator/pins, never derive a fresh identity.
@@ -359,7 +362,6 @@ def restore(con, state, store):
         con.execute("SELECT setval(pg_get_serial_sequence('workflow.processing_checkpoints','checkpoint_id'),%s,true)", (checkpoint,))
     # Integrity is checked using the existing owner/read contract, not counts or
     # trusting a recomputed archive checksum as an authorization oracle.
-    from src.workflows.formation_task_store_v1 import FormationTaskStore
     from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
     from contextlib import nullcontext
     from types import SimpleNamespace
