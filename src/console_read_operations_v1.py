@@ -7,7 +7,7 @@ readers; summaries never load a full envelope or a full object.
 from contextlib import contextmanager
 from functools import wraps
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from src.console_error import ConsoleError
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
@@ -25,7 +25,42 @@ def require_document_store(console):
     return store
 
 
-def read_current_document_objects(documents, snapshot_id):
+class CurrentDocumentReader(Protocol):
+    """Return current rows, including an empty list. Never suppress a failed read."""
+
+    def current_document_objects(self, snapshot_id: str, /) -> list[dict[str, Any]]: ...
+
+
+class ReviewHeadReader(Protocol):
+    """Return selected current heads. Propagate storage failures."""
+
+    def review_command_current_heads(
+        self, snapshot_id: str, object_ids: list[str], /
+    ) -> list[dict[str, Any]]: ...
+
+
+class ReviewVersionReader(Protocol):
+    """Return only exact retained versions. Propagate storage failures."""
+
+    def review_command_versions(
+        self, snapshot_id: str, identities: list[tuple[str, str]], /
+    ) -> list[dict[str, Any]]: ...
+
+
+def read_review_versions(
+    documents: ReviewVersionReader, snapshot_id: str, identities: list[tuple[str, str]]
+) -> list[dict[str, Any]]:
+    try:
+        reader = documents.review_command_versions
+    except AttributeError as exc:
+        raise ConsoleError("workflow_document_unavailable") from exc
+    try:
+        return reader(snapshot_id, identities)
+    except WorkflowDocumentStoreError as exc:
+        raise ConsoleError("workflow_document_unavailable") from exc
+
+
+def read_current_document_objects(documents: CurrentDocumentReader, snapshot_id: str) -> list[dict[str, Any]]:
     try:
         reader = documents.current_document_objects
     except AttributeError as exc:
@@ -36,7 +71,9 @@ def read_current_document_objects(documents, snapshot_id):
         raise ConsoleError("workflow_document_unavailable") from exc
 
 
-def review_command_heads(store, snapshot_id, object_ids):
+def review_command_heads(
+    store: ReviewHeadReader, snapshot_id: str, object_ids: list[str]
+) -> list[dict[str, Any]]:
     """Capture only the selected heads for batch interaction evidence."""
     try:
         reader = store.review_command_current_heads

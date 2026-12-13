@@ -1,6 +1,6 @@
 """A passage's temporary read inputs; PostgreSQL and review commands still own truth."""
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal, Protocol
 import base64
 import json
 
@@ -68,7 +68,17 @@ class ReviewNavigationInputs:
     pending_object_ids: frozenset[str] = frozenset()
 
 
-def read_review_bindings(console, snapshot_id: str, *, objects=None) -> list:
+class ReviewBindingReader(Protocol):
+    """Use current objects only when omitted. Propagate failures, including storage errors."""
+
+    def object_review_bindings(
+        self, snapshot_id: str, /, *, objects: list[dict[str, Any]] | None = None
+    ) -> list[dict[str, Any]]: ...
+
+
+def read_review_bindings(
+    console: ReviewBindingReader, snapshot_id: str, *, objects: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
     """An empty list is authoritative only after a successful read."""
     try:
         reader = console.object_review_bindings

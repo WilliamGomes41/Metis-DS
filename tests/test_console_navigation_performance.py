@@ -19,7 +19,7 @@ import pytest
 from src.documents.document_status_v1 import derive_lifecycle_status
 from src.operations_console_v1 import PRE_REVIEW_BLOCKED, ConsoleError
 from src.review.proportionate_review_v1 import ProportionateReviewConsole
-from src.publication.publish_authorization_v1 import still_matches, tuple_record
+from src.publication.publish_authorization_v1 import current_review_bindings, tuple_record
 from src.review.review_policy_v1 import CONTRACT, project_policy
 from src.review.review_workboard_v1 import ReviewWorkInputs, review_work_item, review_workboard_items
 from src.workflows.workflow_badge_counts_postgres_v1 import _PostgresBadgeCountsMixin
@@ -105,11 +105,10 @@ class NavigationProbe(_PostgresBadgeCountsMixin, ProportionateReviewConsole):
         self.calls["legacy_objects"] += 1
         return deepcopy(self.objects[sid])
 
-    def object_review_bindings(self, sid):
+    def object_review_bindings(self, sid, *, objects=None):
         self.calls["legacy_bindings"] += 1
-        current = {obj["object_id"]: obj for obj in self.snapshot_objects(sid)}
-        return [{**row, "valid": bool(current.get(row["object_id"]))
-                 and still_matches(row, current[row["object_id"]])} for row in self.bindings[sid]]
+        rows = self.snapshot_objects(sid) if objects is None else objects
+        return current_review_bindings(rows, self.bindings[sid])
 
     def document_lifecycle_status(self, sid):
         self.calls["readiness"] += 1
