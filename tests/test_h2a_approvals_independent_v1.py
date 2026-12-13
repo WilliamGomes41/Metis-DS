@@ -216,7 +216,6 @@ def test_contract_reports_authorization_blockers_without_locator():
 def test_extra_contract_blocker_with_valid_locator_blocks_publication(tmp_path, monkeypatch, *, production_console):
     from tests import test_vsa_publish_readiness_ui_v1 as ready
     import src.review.four_eyes_v1 as four_eyes
-    import src.operations_console_v1 as kernel
     console, accounts, receipt, _source = ready._console_with_document(tmp_path, production_console=production_console)
     ready._complete_review(console, accounts, receipt)
     sid = receipt["snapshot_id"]
@@ -231,7 +230,6 @@ def test_extra_contract_blocker_with_valid_locator_blocks_publication(tmp_path, 
         return result
 
     monkeypatch.setattr(four_eyes, "publish_authorization_contract", with_extra)
-    monkeypatch.setattr(kernel, "publish_authorization_contract", with_extra, raising=False)
     readiness = console.publication_readiness(sid)
     assert readiness["publish_allowed"] is False
     assert "rt3_injected_contract_blocker" in readiness["blockers"]

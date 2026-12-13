@@ -61,13 +61,12 @@ from src.vorming.extract_html_v1 import extract as extract_html
 from src.vorming.extract_pdf_v2 import extract as extract_pdf
 from src.review.four_eyes_v1 import (
     mark_four_eyes_on_object,
-    publish_authorization_contract,
     content_requires_four_eyes,
 )
 from src.review.review_duty_v1 import is_slow_review_duty, next_ordinary_object_id, slow_review_kind
 from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, is_g2_locator
-from src.integrity_kernel import compute_canonical_object_hash, schema_errors, sha256_bytes, stamp_canonical_hashes
+from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes, stamp_canonical_hashes
 from src.documents.klasse_wijzigen_v1 import (
     DOCUMENT_CLASS_CHANGED_EVENT,
     is_cross_model_class_change,
@@ -78,6 +77,7 @@ from src.vorming.recommendation_semantics_v1 import (
     CONFIRMED_FIELD as CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD,
 )
 from src.review.open_original_v1 import OpenOriginalError, open_source_passage, researcher_visible_prose
+from src.publication import technical_readiness_v1
 from src.publication.publish_authorization_v1 import current_review_bindings, invalidate_for_object
 from src.review.review_ledger import append_event
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
@@ -3182,255 +3182,29 @@ class OperationsConsole:
         fragments: list[dict[str, Any]] | None = None,
         object_id: str | None = None,
     ) -> dict[str, Any]:
-        """Read the existing technical gates without action authorization."""
-        context_supplied = objects is not None
-        envelope = self._formation_envelope(snapshot_id,envelope=envelope)
-        if envelope.get('decision_graph'):
-            envelope=self._tree_envelope(snapshot_id,envelope=envelope)
-        if self.snapshot_is_published(snapshot_id):
-            return {
-                "snapshot_id": snapshot_id,
-                "publish_allowed": False,
-                "state": "published",
-                "blockers": ["already_published"],
-                "g2": "PASS",
-                "publishable_object_ids": [],
-                "publishable_object_count": 0,
-                "four_eyes_advice_count": self._four_eyes_advice_count(snapshot_id, envelope),
-            }
-        if envelope.get("publication_eligibility") == PRE_REVIEW_BLOCKED:
-            return {
-                "snapshot_id": snapshot_id,
-                "independence_satisfied": False,
-                "tuple_authorization": False,
-                "four_eyes_required": False,
-                "four_eyes_satisfied": True,
-                "envelope_review_passes_authorizes": False,
-                "publish_allowed": False,
-                "state": envelope["state"],
-                "blockers": ["pre_review_processing_incomplete"],
-                "g2": (
-                    "PASS"
-                    if is_g2_locator(envelope.get("immutable_storage_locator"))
-                    else "BLOCKED"
-                ),
-                "object_contracts": [],
-                "publishable_object_ids": [],
-                "publishable_object_count": 0,
-            }
-        objects = self.snapshot_objects(snapshot_id) if objects is None else list(objects)
-        all_bindings = (
-            self.object_review_bindings(snapshot_id, objects=objects)
-            if bindings is None
-            else list(bindings)
+        """Supply the identity check and source-store adapter to Publication."""
+        return technical_readiness_v1.evaluate(
+            self, snapshot_id=snapshot_id, envelope=envelope, objects=objects, bindings=bindings,
+            fragments=fragments, object_id=object_id, forbidden_identity=_is_forbidden_identity,
+            check_source=self._publication_source_blocker,
         )
-        bindings = [
-            row
-            for row in all_bindings
-            if row.get("valid") and row.get("decision") == "approve"
-            and (object_id is None or row.get("object_id") == object_id)
-        ]
-        from src.review.knowledge_path_v1 import is_structural_projection
-        review_path = review_path_for_klasse(envelope["class"])
-        approved_ids = {str(row.get("object_id") or "") for row in bindings}
-        publishable = [
-            obj
-            for obj in objects
-            if obj.get("object_type") != "document"
-            and not is_structural_projection(obj)
-            and str(obj.get("object_id") or "") in approved_ids
-            and (obj.get("governance") or {}).get("validation_status") == "approved"
-        ]
-        uploader = envelope.get("uploader_account_id")
-        uploader = uploader if isinstance(uploader, str) and uploader.strip() else ""
-        others = [
-            row
-            for row in bindings
-            if row.get("reviewer_id") != uploader
-        ]
-        blockers: list[str] = []
-        if not uploader:
-            # Sherlock-voorwaarde 3: lege of ontbrekende uploader MOET fail-closed.
-            blockers.append("uploader_identity_missing")
-        from src.vorming.recoverable_formation_v1 import incomplete
-        if incomplete(envelope) and fragments is None and not context_supplied:
-            from src.vorming.source_extraction_record_v1 import stored_extraction
-            try:
-                fragments = stored_extraction(envelope)
-            except ConsoleError:
-                fragments = None
-        if incomplete(envelope, objects=objects, bindings=all_bindings, fragments=fragments):
-            blockers.append("source_formation_incomplete")
-        independence = bool(others)
-        from src.review.review_policy_v1 import participants, object_policy, validate_policy
-        policy = envelope.get("review_policy")
-        if policy is not None:
-            try:
-                from src.review.review_policy_v1 import required_reviewers
-                policy = validate_policy(policy)
-                from src.review.review_policy_v1 import archived_required
-                if archived_required(policy):
-                    blockers.append("archived_required_review_unfilled")
-                for reviewer_id in required_reviewers(policy):
-                    account = self._require_role(reviewer_id, "reviewer")
-                    if account.get("retirement") or _is_forbidden_identity(account["username"]):
-                        raise ConsoleError("invalid_review_policy")
-                if set(envelope["named_reviewers"]) != set(participants(policy)):
-                    blockers.append("review_policy_membership_conflict")
-                if any(object_policy(obj) != policy for obj in objects):
-                    blockers.append("review_policy_projection_mismatch")
-            except (ValueError, ConsoleError):
-                blockers.append("invalid_review_policy")
-            independence = True
-        review_configuration = None
-        if policy is None and envelope.get("review_configuration") is not None:
-            # 2b-3: de poort leest de opgeslagen B10-configuratie; alleen ``chosen`` wijzigt het gedrag.
-            from src.review.review_configuration_v1 import effective_configuration
-            effective = effective_configuration({**envelope, "uploader_account_id": uploader})
-            if effective["needs_choice"]:
-                blockers.append("review_configuration_invalid")
-            elif effective["source"] == "chosen":
-                review_configuration = envelope["review_configuration"]
-                # Review #631 A/A2 (Metis optie b): elk publiceerbaar object én elk object met een
-                # open reviewplicht (dezelfde set als de readiness telt) MOET de regel van het contract halen.
-                from src.review.four_eyes_v1 import eligible_tuple_reviewers
-                from src.review.review_configuration_v1 import configured_approval
-                from src.review.review_duty_v1 import review_duties
-                duty_fragments = fragments
-                if duty_fragments is None and not context_supplied:
-                    from src.vorming.source_extraction_record_v1 import stored_extraction
-                    try:
-                        duty_fragments = stored_extraction(envelope)
-                    except ConsoleError:
-                        duty_fragments = None
-                # Zonder brontekst zijn open plichten onzichtbaar: dan MOET de check dicht (fail-closed).
-                if duty_fragments is None and review_path != "boom":
-                    blockers.append("review_configuration_source_text_unavailable")
-                counted = set() if duty_fragments is None and review_path != "boom" else {
-                    str(obj.get("object_id") or "") for obj in publishable} | {
-                    duty["object_id"] for duty in review_duties(
-                        objects, review_path=review_path, bindings=all_bindings, fragments=duty_fragments)
-                    if object_id is None or duty["object_id"] == object_id
-                }
-                independence = bool(counted) and all(
-                    configured_approval(effective, {str(row.get("reviewer_id") or "") for row in
-                                                    eligible_tuple_reviewers(all_bindings, object_id=object_id,
-                                                                             uploader_id=uploader)},
-                                        uploader_id=uploader)[0]
-                    for object_id in counted)
-        from src.vorming.decision_graph_v1 import publication_issues
-        blockers.extend(publication_issues(envelope, objects))
-        if any((o.get("metadata") or {}).get("decision_graph_contract") for o in objects) and "decision_graph" not in envelope:
-            blockers.append("decision_graph_missing")
-        try:
-            from src.vorming.decision_graph_v1 import verify_source_evidence
-            verify_source_evidence(self, envelope, fragments=fragments)
-        except (ValueError, OSError):
-            blockers.append("decision_graph_source_evidence_mismatch")
-        from src.review.source_context_review_v1 import context_issues
-        context_blockers = context_issues(objects)
-        if context_blockers if object_id is None else object_id in context_blockers:
-            blockers.append("source_context_review_incomplete")
-        if not independence:
-            blockers.append("second_named_reviewer_required")
-        if not bindings:
-            blockers.append("object_tuple_required")
-        four_eyes_needed = False
-        four_eyes_ok = True
-        contracts = []
-        if review_path != "boom" and publishable and fragments is None:
-            if context_supplied:
-                blockers.append("source_lineage_unavailable")
-            else:
-                try:
-                    source_path, _ = self._verified_source_bytes(envelope)
-                    fragments = self._read_source_fragments(envelope, source_path)
-                except (ConsoleError, ValueError, OSError):
-                    blockers.append("source_lineage_unavailable")
-        for obj in publishable:
-            if obj.get("object_type") == "document":
-                continue
-            contract = publish_authorization_contract(
-                obj=obj,
-                bindings=bindings,
-                uploader_id=uploader,
-                immutable_locator=envelope.get("immutable_storage_locator"),
-                review_path=review_path,
-                fragments=fragments,
-                review_configuration=review_configuration,
-            )
-            contracts.append(contract)
-            # D-SEC-3: het contract beslist; de console filtert NOOIT zelf.
-            blockers.extend(contract["authorization_blockers"])
-            if not contract["authorization_ok"] and not contract["authorization_blockers"]:
-                blockers.append("publish_authorization_contract_refused")
-            if contract["four_eyes_required"]:
-                four_eyes_needed = True
-                if not contract["four_eyes_satisfied"]:
-                    four_eyes_ok = False
-        if four_eyes_needed and not four_eyes_ok:
-            blockers.append("four_eyes_required")
+
+    def _publication_source_blocker(self, envelope, *, verify_bytes: bool) -> str | None:
+        """Check only the locator for pre-review blocks, otherwise verify the source bytes too."""
         locator = envelope.get("immutable_storage_locator")
         if not is_g2_locator(locator):
-            blockers.append("blocked_pending_immutable_locator")
-        elif self.immutable_source_store is None:
-            blockers.append("g2_source_store_unavailable")
-        else:
-            try:
-                source_bytes = self.immutable_source_store.load_verified(str(locator))
-                if sha256_bytes(source_bytes) != str(envelope.get("sha256") or ""):
-                    blockers.append("g2_source_checksum_mismatch")
-            except (G2SourceStoreError, ValueError):
-                blockers.append("g2_source_verification_failed")
-        if any(schema_errors(obj, self.schema_path) for obj in publishable):
-            blockers.append("prepublication_schema_invalid")
-        unique = list(dict.fromkeys(blockers))
-        g2_pass = not any(
-            code
-            in {
-                "blocked_pending_immutable_locator",
-                "g2_source_store_unavailable",
-                "g2_source_checksum_mismatch",
-                "g2_source_verification_failed",
-            }
-            for code in unique
-        )
-        return {
-            "snapshot_id": snapshot_id,
-            "independence_satisfied": independence,
-            "tuple_authorization": bool(contracts) and all(c["tuple_authorization"] for c in contracts),
-            "four_eyes_required": four_eyes_needed,
-            "four_eyes_satisfied": four_eyes_ok if four_eyes_needed else True,
-            "envelope_review_passes_authorizes": False,
-            "publish_allowed": not unique and bool(publishable),
-            "state": envelope["state"],
-            "blockers": unique,
-            "g2": "PASS" if g2_pass else "BLOCKED",
-            "object_contracts": contracts,
-            "four_eyes_advice_count": self._four_eyes_advice_count(
-                snapshot_id, envelope, objects=objects, bindings=bindings),
-            "publishable_object_ids": [obj["object_id"] for obj in publishable],
-            "publishable_object_count": len(publishable),
-        }
-
-
-    def _four_eyes_advice_count(self, snapshot_id, envelope, *, objects=None, bindings=None):
-        """Every current risky passage whose advice is not followed, whatever else blocks publication."""
-        from src.review.four_eyes_v1 import advice_applies, four_eyes_advice_unfollowed
-        from src.review.review_configuration_v1 import effective_configuration
-        objects = self.snapshot_objects(snapshot_id) if objects is None else objects
-        if bindings is None:
-            bindings = [row for row in self.object_review_bindings(snapshot_id)
-                        if row.get("valid") and row.get("decision") == "approve"]
-        uploader = envelope.get("uploader_account_id")
-        uploader = uploader if isinstance(uploader, str) and uploader.strip() else ""
+            return "blocked_pending_immutable_locator"
+        if not verify_bytes:
+            return None
+        if self.immutable_source_store is None:
+            return "g2_source_store_unavailable"
         try:
-            effective = effective_configuration({**envelope, "uploader_account_id": uploader})
-        except (ValueError, KeyError):
-            effective = {"source": None}
-        configuration = envelope.get("review_configuration") if effective.get("source") == "chosen" else None
-        return sum(four_eyes_advice_unfollowed(obj, bindings, uploader_id=uploader, review_configuration=configuration)
-                   for obj in objects if advice_applies(obj))
+            source_bytes = self.immutable_source_store.load_verified(str(locator))
+            if sha256_bytes(source_bytes) != str(envelope.get("sha256") or ""):
+                return "g2_source_checksum_mismatch"
+        except (G2SourceStoreError, ValueError):
+            return "g2_source_verification_failed"
+        return None
 
     def consider_publish(self, *, actor_id: str, snapshot_id: str, tree_input=None) -> dict[str, Any]:
         """Authorize the publisher action boundary, then run total readiness."""
