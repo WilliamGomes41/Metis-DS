@@ -339,6 +339,11 @@ def restore(con, state, store):
         for row in section['tables'][table]:
             con.execute(f'INSERT INTO workflow.{table} SELECT * FROM jsonb_populate_record(NULL::workflow.{table},%s::jsonb)',
                         (json.dumps(row,ensure_ascii=False),))
+    # The initial INSERT queued a layout-0 check while the row had no proof.
+    # Run it before attaching pins. The UPDATE below queues a fresh check
+    # with the archived layout, validated before the restore can commit.
+    con.execute('SET CONSTRAINTS workflow.guard_active_formation_evidence IMMEDIATE')
+    con.execute('SET CONSTRAINTS workflow.guard_active_formation_evidence DEFERRED')
     for document in section['documents']:
         # Generation was advanced by the ordinary object insertion triggers.
         # Restore the captured allocator/pins, never derive a fresh identity.
