@@ -55,7 +55,24 @@ def test_budget_exhausted_attempt_is_never_stored_as_succeeded(kind):
 
 
 def test_ingest_path_budget_exhaustion_is_never_succeeded(production_console, monkeypatch):
+    _check_budget_after_restart(production_console, monkeypatch, kind="ingest", azure=False)
+
+
+def test_reextract_execution_path_finishes_budget_aware(production_console, monkeypatch):
+    _check_budget_after_restart(production_console, monkeypatch, kind="reextract", azure=False)
+
+
+@pytest.mark.parametrize("kind", ["ingest", "reextract"])
+def test_azure_budget_exhaustion_after_restart(production_console, monkeypatch, kind):
+    _check_budget_after_restart(production_console, monkeypatch, kind=kind, azure=True)
+
+
+def _check_budget_after_restart(production_console, monkeypatch, *, kind, azure):
     calls = []
+    env = {
+        "METIS_PASSAGE_FORMATION_MODE": MODE, "METIS_LLM_API_KEY": "fixture",
+        "METIS_LLM_MODEL": "fixture",
+    }
 
     def provider(_url, _headers, payload, _timeout):
         text = json.loads(payload["input"][1]["content"])["source_blocks"][0]["text"]
@@ -65,16 +82,15 @@ def test_ingest_path_budget_exhaustion_is_never_succeeded(production_console, mo
             {"type": "output_text", "text": json.dumps(proposal)}]}]}
 
     def bind(console):
-        bind_pre_review_semantic_processing(console, environ={
-            "METIS_PASSAGE_FORMATION_MODE": MODE, "METIS_LLM_API_KEY": "fixture",
-            "METIS_LLM_MODEL": "fixture",
-        }, post_json=provider)
+        bind_pre_review_semantic_processing(console, environ=env, post_json=provider)
 
-    console = production_console(processing_binder=bind)
+    console = production_console(processing_binder=bind, azure=azure)
     author, reviewer = accounts(console)
     # Only the model budget expires after task one. The transaction clock stays live.
     elapsed = ModelCallLimits().total + 1
-    monkeypatch.setattr(bounded_formation_v1, "time", SimpleNamespace(monotonic=lambda: elapsed if calls else 0))
+    clock = SimpleNamespace(monotonic=lambda: elapsed if calls else 0)
+    if kind == "ingest":
+        monkeypatch.setattr(bounded_formation_v1, "time", clock)
     receipt = console.ingest(
         actor_id=author, named_reviewers=[reviewer], filename="budget.html", content_type="text/html",
         data=b"<html><body><h1>Een</h1><p>Gebruik geen zalf.</p>"
@@ -82,19 +98,24 @@ def test_ingest_path_budget_exhaustion_is_never_succeeded(production_console, mo
         ingest_kind="new", title="Budget", version="1", date="2026-10-24", live_url="",
         class_="richtlijn", family="test",
     )
+    sid = receipt["snapshot_id"]
+    if kind == "reextract":
+        # A new model forces fresh provider work instead of replaying the complete run.
+        env["METIS_LLM_MODEL"] = "fixture-v2"
+        calls.clear()
+        monkeypatch.setattr(bounded_formation_v1, "time", clock)
+        console.reextract_unpublished(actor_id=author, snapshot_id=sid)
     assert len(calls) == 1
-    history = restart_production(console)._processing_history_envelope(receipt["snapshot_id"])
-    attempt, = history["processing_attempts"]
-    assert attempt["kind"] == "ingest"
+    history = restart_production(console)._processing_history_envelope(sid)
+    attempts = history["processing_attempts"]
+    if kind == "reextract":
+        assert [(a["kind"], a["state"]) for a in attempts[:-1]] == [("ingest", "succeeded")]
+    else:
+        assert len(attempts) == 1
+    attempt = attempts[-1]
+    assert attempt["kind"] == kind
     assert attempt["stop_reason"] == "budget_exhausted"
     assert attempt["state"] == "incomplete_budget"
-
-
-def test_reextract_execution_path_finishes_budget_aware():
-    import inspect
-    from src.operations_console_v1 import OperationsConsole
-    source = inspect.getsource(OperationsConsole.reextract_unpublished)
-    assert 'state="succeeded", budget_aware=True' in source
 
 
 def test_complete_formation_still_succeeds():
