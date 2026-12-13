@@ -10,6 +10,10 @@ from __future__ import annotations
 from src.console_read_operations_v1 import read_current_document_objects, require_document_store
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, docling_console_error
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+from src.ingest.document_registration_v1 import (
+    CAPTURED, PROCESSING_NOT_STARTED, PendingFormation, ValidatedUpload, command_snapshot_id,
+    create_registration, existing_registration, register_source,
+)
 from src.ingest.ingest_limits_v1 import UrlFetcher, default_url_fetcher
 from src.ingest.source_validation_v1 import (
     classify_official_file as classify_official_file,
@@ -102,9 +106,7 @@ CONSOLE_VERSION = "operations-console-v1.0.0"
 # Open-original failures that mean the record cannot be shown from its source.
 OPEN_ORIGINAL_REQUIRED_CODES = frozenset({
     "source_locator_missing", "freeze_bytes_missing", "locator_kind_mismatch", "unsupported_locator"})
-CAPTURED = "captured_not_published"
 # These two normal progress reasons are written by receipt/formation below.
-PROCESSING_NOT_STARTED = "source_selection_not_started"
 PROCESSING_IN_PROGRESS = "pre_review_llm_processing_in_progress"
 NON_BLOCKING_PROCESSING_REASONS = frozenset({PROCESSING_NOT_STARTED, PROCESSING_IN_PROGRESS})
 
@@ -355,11 +357,6 @@ def remaining_not_duty(objects: Iterable[dict[str, Any]], *, bindings=None, frag
     ]
 
 
-def _slug(value: str) -> str:
-    text = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
-    return text or "document"
-
-
 def _normalize_identity(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip().lower()
 
@@ -401,6 +398,13 @@ def _atomic_write(path: Path, payload: Any) -> None:
 
 def _atomic_write_bytes(path: Path, payload: bytes) -> None:
     _atomic_replace_bytes(path, payload)
+
+
+def _cache_source(root: Path, digest: str, filename: str, data: bytes) -> Path:
+    path = safe_path_under(root, digest, filename)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_bytes(path, data)
+    return path
 
 
 def _objects_jsonl_bytes(rows: list[dict[str, Any]]) -> bytes:
@@ -999,14 +1003,12 @@ class OperationsConsole:
     def _ingest_operational(self, command):
         # New full-ingest requests use the same durable receipt/reservation/
         # worker lifecycle as HTTP; an old idempotent receipt stays untouched.
-        from src.integrity_kernel import stable_hash
         store=getattr(self,'workflow_document_store',None)
         if store is None:
             raise ConsoleError('document_inputs_postgres_required')
         existed=False
         if command.get('command_id'):
-            identity=stable_hash({'actor_id':command['actor_id'],'command_id':command['command_id']})
-            sid=f'snap-{identity[:16]}-{identity[16:24]}'
+            sid = command_snapshot_id(command["actor_id"], command["command_id"])
             with store._connect() as con:
                 existed=con.execute('SELECT 1 FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone() is not None
         receipt=self.ingest(**command,_receive_only=True)
@@ -1090,129 +1092,26 @@ class OperationsConsole:
             review_path=review_path, has_review_policy=review_policy is not None, fetch_url=self.url_fetcher,
         )
         digest = safe_path_token(sha256_bytes(data), pattern=STORE_DIGEST_RE)
-        ingest_command = None
-        if command_id is not None:
-            if not command_id.strip() or len(command_id) > 128:
-                raise ConsoleError("ingest_command_invalid")
-            from src.integrity_kernel import stable_hash
-            ingest_command = {"id": command_id, "actor_id": actor_id,
-                "payload_hash": stable_hash({"digest": digest, "filename": filename, "kind": kind,
-                    "title": title.strip(), "version": source_version, "date": source_date,
-                    "class": class_, "family": family_hook, "reviewers": reviewers, "policy": review_policy,
-                    "review_configuration": review_configuration,
-                    "source_status": source_status, "live_url": live_url or url or "", "ingest_kind": ingest_kind,
-                    "replaces_snapshot_id": replaces_snapshot_id, "revision_reason": revision_reason})}
-            identity_hash = stable_hash({"actor_id": actor_id, "command_id": command_id})
-            command_snapshot = f"snap-{identity_hash[:16]}-{identity_hash[16:24]}"
-            try:
-                prior = self._envelope(command_snapshot)
-            except ConsoleError as exc:
-                if exc.code != "unknown_snapshot":
-                    raise
-                prior = None
-            if prior is not None:
-                if prior.get("ingest_command") != ingest_command:
-                    raise ConsoleError("ingest_command_conflict")
-                return self._durable_receipt(prior) if _receive_only else self._receipt(prior)
-        immutable_locator = None
-        if self.immutable_source_store is not None:
-            try:
-                immutable_locator = self.immutable_source_store.store_verified(
-                    data=data,
-                    sha256=digest,
-                    filename=filename,
-                )
-            except (G2SourceStoreError, ValueError) as exc:
-                raise ConsoleError("immutable_source_storage_failed") from exc
-        stored_path = safe_path_under(self.source_store, digest, filename)
-        stored_path.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write_bytes(stored_path, data)
-        locator = immutable_locator or f"g0-local:sources/private/{digest}/{filename}"
-        snapshot_id = command_snapshot if ingest_command else f"snap-{digest[:16]}-{uuid.uuid4().hex[:8]}"
-        document_id = f"console-{_slug(family_hook)}-{_slug(title)}-{_slug(source_version)}-{digest[:8]}"
-        source_id = f"src-{digest[:16]}"
-        previous = None
-        if ingest_kind == "new_version":
-            if not replaces_snapshot_id:
-                raise ConsoleError("replaces_snapshot_id_required")
-            previous = self._envelope(replaces_snapshot_id)
-            if review_policy is not None and document_id == previous["document_id"]:
-                document_id = f"{document_id}-revision-{snapshot_id[5:]}"
-
-        envelope = {
-            "snapshot_id": snapshot_id,
-            "source_id": source_id,
-            "document_id": document_id,
-            "sha256": digest,
-            "locator": locator,
-            "binary_path": str(stored_path.resolve()),
-            "immutable_storage_locator": immutable_locator,
-            "state": CAPTURED,
-            "publication_eligibility": (
-                "eligible_for_transform_and_review"
-                if immutable_locator
-                else "blocked_pending_immutable_storage"
-            ),
-            "content_kind": kind,
-            "ingest_kind": ingest_kind,
-            "title": title.strip(),
-            "version": source_version,
-            "date": source_date,
-            "live_url": live_url or url or "",
-            "class": class_,
-            "family": family_hook,
-            "named_reviewers": reviewers,
-            "uploader_account_id": actor_id,
-            "source_declaration": {"status": source_status, "declared_by": actor_id, "declared_at": utc_now()},
-            "is_live_capture": ingest_kind == "new",
-            "replaces_snapshot_id": replaces_snapshot_id,
-            "revision_reason": revision_reason,
-            "object_diff": None,
-            "acquired_at": utc_now(),
-            "console_version": CONSOLE_VERSION,
-        }
-
-        if ingest_command:
-            envelope["ingest_command"] = ingest_command
-        if review_policy is not None:
-            envelope["review_policy"] = deepcopy(review_policy)
-        if review_configuration is not None:
-            envelope["review_configuration"] = deepcopy(review_configuration)
-        elif review_policy is not None:
-            # H2 2b-2: gedrag volgt de policy-mapping (H2-1); de herkomst MOET zichtbaar zijn.
-            envelope["configuration_source"] = "legacy_policy_mapping"
-        if _receive_only:
-            if operational_admission:
-                envelope["processing_storage"]="task-v1"
-            # Durable receipt is a separate command. No extractor/provider has
-            # run, and no attempt is implicitly authorized by receiving bytes.
-            envelope["received_source"] = {"filename": filename, "bytes": len(data)}
-            if class_ == "beslisboom":
-                from src.vorming.human_annotation_decision_tree_v1 import ROUTE
-                envelope["received_source"]["formation_route"] = ROUTE
-            envelope["publication_eligibility"] = PRE_REVIEW_BLOCKED
-            envelope["processing_blocker"] = PROCESSING_NOT_STARTED
-            boundary = _registration_boundary or self._store_write_lock
-            with boundary():
-                self._reload_store_locked()
-                prior = self._envelope(snapshot_id) if snapshot_id in self._envelopes else None
-                if prior is not None:
-                    if ingest_command and prior.get("ingest_command") == ingest_command:
-                        return self._durable_receipt(prior) if _receive_only else self._receipt(prior)
-                    raise ConsoleError("ingest_command_conflict")
-                self._require_role(actor_id, "researcher")
-                if _registration_guard is not None:
-                    _registration_guard(envelope)
-                try:
-                    self._commit_prepared_store(envelopes={snapshot_id: envelope}, objects=(snapshot_id, []),
-                                                expected_revision="", snapshot_id=snapshot_id,document_storage_admission=operational_admission)
-                except ConsoleError:
-                    self._reload_store_locked()
-                    prior = self._envelope(snapshot_id) if snapshot_id in self._envelopes else None
-                    if ingest_command and prior and prior.get("ingest_command") == ingest_command:
-                        return self._durable_receipt(prior) if _receive_only else self._receipt(prior)
-                    raise
-            return self._durable_receipt(self._envelope(snapshot_id))
+        upload = ValidatedUpload(
+            actor_id=actor_id, command_id=command_id, digest=digest, filename=filename,
+            kind=kind, data=data, title=title, source_version=source_version, source_date=source_date,
+            class_=class_, family_hook=family_hook, reviewers=reviewers, review_policy=review_policy,
+            review_configuration=review_configuration, source_status=source_status,
+            live_url=live_url or url or "", ingest_kind=ingest_kind, replaces_snapshot_id=replaces_snapshot_id,
+            revision_reason=revision_reason,
+        )
+        registration = register_source(
+            self, upload, receive_only=_receive_only, operational_admission=operational_admission,
+            boundary=_registration_boundary, guard=_registration_guard, cache_source=_cache_source,
+            clock=utc_now, console_version=CONSOLE_VERSION,
+        )
+        if not isinstance(registration, PendingFormation):
+            return registration
+        envelope = registration.envelope
+        stored_path, previous = registration.stored_path, registration.previous
+        snapshot_id = envelope["snapshot_id"]
+        document_id, source_id = envelope["document_id"], envelope["source_id"]
+        ingest_command = envelope.get("ingest_command")
         attempt_id = None
         attempt_deadline = None
         initial_eligibility = envelope["publication_eligibility"]
@@ -1222,12 +1121,9 @@ class OperationsConsole:
             limits = self._processing_limits()
             attempt_deadline = time.monotonic() + limits.attempt
             with self._store_write_lock():
-                self._reload_store_locked()
-                prior = self._envelope(snapshot_id) if snapshot_id in self._envelopes else None
+                prior = existing_registration(self, envelope)
                 if prior is not None:
-                    if ingest_command and prior.get("ingest_command") == ingest_command:
-                        return self._durable_receipt(prior) if _receive_only else self._receipt(prior)
-                    raise ConsoleError("ingest_command_conflict")
+                    return self._receipt(prior)
                 expected_revision = self.workflow_document_store.revision_for_rows([])
                 envelope["publication_eligibility"] = PRE_REVIEW_BLOCKED
                 envelope["processing_blocker"] = PROCESSING_IN_PROGRESS
@@ -1237,17 +1133,9 @@ class OperationsConsole:
                     revision=expected_revision, clock=now(), limits=limits, kind="ingest")
                 attempt["processing_configuration"] = deepcopy(envelope["processing_configuration"])
                 attempt_id = attempt["attempt_id"]
-                try:
-                    # Existing create-if-absent CAS/advisory lock also protects
-                    # reservation when another runtime has a different file lock.
-                    self._commit_prepared_store(envelopes={snapshot_id:envelope}, objects=(snapshot_id, []),
-                                                expected_revision="", snapshot_id=snapshot_id)
-                except ConsoleError:
-                    self._reload_store_locked()
-                    prior = self._envelope(snapshot_id) if snapshot_id in self._envelopes else None
-                    if ingest_command and prior and prior.get("ingest_command") == ingest_command:
-                        return self._durable_receipt(prior) if _receive_only else self._receipt(prior)
-                    raise
+                prior = create_registration(self, envelope)
+                if prior is not None:
+                    return self._receipt(prior)
                 expected_revision = self.objects_revision(snapshot_id)
             expected_envelope = deepcopy(self._envelope(snapshot_id))
         with self._source_attempt_failure(snapshot_id, attempt_id):
@@ -1372,7 +1260,7 @@ class OperationsConsole:
                         raise
                     prior = None
                 if prior and prior.get("ingest_command") == ingest_command:
-                    return self._durable_receipt(prior) if _receive_only else self._receipt(prior)
+                    return self._receipt(prior)
                 raise
             return self._receipt(envelope)
 
