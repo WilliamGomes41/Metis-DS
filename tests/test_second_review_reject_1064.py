@@ -204,3 +204,54 @@ def test_second_reviewer_rejects_from_the_review_card_and_the_first_reviewer_rea
     for view in (page, inventory):
         current = re.search(r'<li aria-current="step">([^<]+)</li>', view).group(1)
         assert current == 'Tweede review' and 'Afgewezen: dit kennisobject wordt niet gepubliceerd' in view
+
+
+@pytest.mark.parametrize("azure", [False, True], ids=["durable", "azure"])
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_second_decision_audit_failure_rolls_back_and_can_retry(
+    production_console, tmp_path, monkeypatch, azure, decision,
+):
+    from tests.test_publication_chain_recovery_v1 import FakeBlobStore
+
+    console, _, sid, _, first, second, oid, _ = four_eyes(
+        production_console, tmp_path, azure=azure,
+        immutable_source_store=FakeBlobStore() if azure else None,
+    )
+    approve(console, sid, oid, first)
+    revision = console.objects_revision(sid)
+
+    def state_of(app):
+        return (app.snapshot_objects_and_revision(sid), app.object_review_bindings(sid),
+                app.workflow_review_store.read_events())
+
+    def decide(app, expected):
+        command = dict(actor_id=second, snapshot_id=sid, object_id=oid, expected_revision=expected)
+        if decision == "approve":
+            return app.approve_second_review(**command, assessment=affirmative_assessment())
+        return app.reject_second_review(**command, comment="Geen zelfstandige kennis.")
+
+    before = state_of(console)
+    original_commit = console._commit_prepared_store
+
+    def fail_after_audit(*, ledger_fn, **kwargs):
+        def fail():
+            ledger_fn()
+            raise RuntimeError("simulated audit failure")
+
+        return original_commit(ledger_fn=fail, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(console, "_commit_prepared_store", fail_after_audit)
+        with pytest.raises(RuntimeError, match="simulated audit failure"):
+            decide(console, revision)
+    assert state_of(console) == before
+    restarted = restart_production(console)
+    assert state_of(restarted) == before
+    with pytest.raises(ConsoleError, match="snapshot_object_write_conflict"):
+        decide(restarted, "stale")
+    assert state_of(restarted) == before
+    result = decide(restarted, revision)
+    fresh = restart_production(restarted)
+    assert current(fresh, sid, oid) == result
+    events = fresh.workflow_review_store.read_events()[len(before[2]):]
+    assert [(e["event_type"], e["object_id"]) for e in events] == [(f"second_review_{decision}", oid)]
