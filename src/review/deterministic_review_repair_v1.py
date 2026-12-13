@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import RedirectResponse
 
+from src.review import source_continuation_v1
 from src.review.closed_review_loop_v1 import ClosedLoopReviewConsole
 from src.workflows import review_mutation_v1 as review_mutation
 from src.review.knowledge_object_state_v1 import FINAL_VALIDATION_STATUSES
@@ -122,7 +123,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
                     SNAPSHOT_OBJECT_WRITE_CONFLICT,
                     current_revision=self.objects_revision(snapshot_id),
                 )
-            return self._apply_source_continuation(**kwargs)
+            return source_continuation_v1.accept_source_continuation(self, **kwargs)
 
     @staticmethod
     def _verified_catalog_fragment(
