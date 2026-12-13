@@ -645,8 +645,6 @@ def test_boom_path_is_unchanged_and_publish_stays_blocked(tmp_path: Path, *, pro
     kinds = {obj.get("proposed_object_type") or obj.get("object_type") for obj in objects}
     assert "path" in kinds and "node" in kinds and "outcome" in kinds
     assert not (ROOT / "HANDOFF.md").exists()
-    source = (ROOT / "src/operations_console_v1.py").read_text(encoding="utf-8")
-    assert '"g2": "BLOCKED"' in source
     publisher = console.create_account(
         username="publisher.carla",
         password="carla-secret",
@@ -664,6 +662,9 @@ def test_boom_path_is_unchanged_and_publish_stays_blocked(tmp_path: Path, *, pro
         snapshot_id=receipt["snapshot_id"],
     )
     assert published["status"] == "BLOCKED"
+    assert published["g2"] == "BLOCKED"
+    assert published["cutover"] is False
+    assert not console.snapshot_is_published(receipt["snapshot_id"])
 
 
 def test_review_and_correction_do_not_change_sibling_canonical_hash(tmp_path: Path, *, production_app, production_console) -> None:

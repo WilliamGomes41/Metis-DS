@@ -467,7 +467,7 @@ def test_failed_unpublished_delete_rolls_back_postgres_and_local_state(
         def fail_audit(*args, **kwargs):
             raise RuntimeError("simulated_delete_followup_failure")
 
-        monkeypatch.setattr("src.operations_console_v1.append_event", fail_audit)
+        monkeypatch.setattr("src.ingest.unpublished_deletion_v1.append_event", fail_audit)
 
         with pytest.raises(RuntimeError, match="simulated_delete_followup_failure"):
             console.delete_unpublished_snapshot(

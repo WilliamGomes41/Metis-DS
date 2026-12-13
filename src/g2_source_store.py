@@ -214,3 +214,17 @@ class AzureBlobSourceStore:
                 return False
             raise G2SourceStoreError("canonical_source_delete_failed") from exc
         return True
+
+
+def cleanup_after_commit(store: ImmutableSourceStore | None, locator: str) -> bool:
+    """Best-effort cleanup of an unshared source after durable deletion."""
+    if not locator or store is None:
+        return False
+    delete = getattr(store, "delete_verified", None)
+    if not callable(delete):
+        return False
+    try:
+        return bool(delete(locator))
+    except G2SourceStoreError:
+        # The orphan remains recoverable. The committed deletion still stands.
+        return False
