@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 from src.console_error import ConsoleError
-from src.g2_source_store import G2SourceStoreError
 from src.integrity_kernel import stable_hash
 from src.vorming.decision_tree_contract_v1 import ANNOTATION_ROUTE
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
@@ -133,7 +132,7 @@ class ValidatedUpload:
 
 def register_source(
     console, upload: ValidatedUpload, *, receive_only, operational_admission,
-    boundary, guard, cache_source, clock, console_version,
+    boundary, guard, store_source, clock, console_version,
 ) -> PendingFormation | dict[str, Any]:
     """Return a receipt on replay or receipt-only upload, else hand off to formation."""
     ingest_command = upload.command()
@@ -150,17 +149,7 @@ def register_source(
                 raise ConsoleError("ingest_command_conflict")
             return console._durable_receipt(prior) if receive_only else console._receipt(prior)
 
-    immutable_locator = None
-    if console.immutable_source_store is not None:
-        try:
-            immutable_locator = console.immutable_source_store.store_verified(
-                data=upload.data,
-                sha256=upload.digest,
-                filename=upload.filename,
-            )
-        except (G2SourceStoreError, ValueError) as exc:
-            raise ConsoleError("immutable_source_storage_failed") from exc
-    stored_path = cache_source(console.source_store, upload.digest, upload.filename, upload.data)
+    immutable_locator, stored_path = store_source(upload)
     locator = immutable_locator or f"g0-local:sources/private/{upload.digest}/{upload.filename}"
     if ingest_command is None:
         snapshot_id = f"snap-{upload.digest[:16]}-{uuid.uuid4().hex[:8]}"

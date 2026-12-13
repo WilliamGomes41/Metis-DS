@@ -400,11 +400,21 @@ def _atomic_write_bytes(path: Path, payload: bytes) -> None:
     _atomic_replace_bytes(path, payload)
 
 
-def _cache_source(root: Path, digest: str, filename: str, data: bytes) -> Path:
-    path = safe_path_under(root, digest, filename)
+def _store_source(store: ImmutableSourceStore | None, root: Path, upload: ValidatedUpload) -> tuple[str | None, Path]:
+    immutable_locator = None
+    if store is not None:
+        try:
+            immutable_locator = store.store_verified(
+                data=upload.data,
+                sha256=upload.digest,
+                filename=upload.filename,
+            )
+        except (G2SourceStoreError, ValueError) as exc:
+            raise ConsoleError("immutable_source_storage_failed") from exc
+    path = safe_path_under(root, upload.digest, upload.filename)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write_bytes(path, data)
-    return path
+    _atomic_write_bytes(path, upload.data)
+    return immutable_locator, path
 
 
 def _objects_jsonl_bytes(rows: list[dict[str, Any]]) -> bytes:
@@ -1102,7 +1112,8 @@ class OperationsConsole:
         )
         registration = register_source(
             self, upload, receive_only=_receive_only, operational_admission=operational_admission,
-            boundary=_registration_boundary, guard=_registration_guard, cache_source=_cache_source,
+            boundary=_registration_boundary, guard=_registration_guard,
+            store_source=lambda source: _store_source(self.immutable_source_store, self.source_store, source),
             clock=utc_now, console_version=CONSOLE_VERSION,
         )
         if not isinstance(registration, PendingFormation):
