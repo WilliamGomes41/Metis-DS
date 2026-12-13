@@ -38,9 +38,12 @@ def pytest_configure(config):
     if index is None or count is None or not 0 <= index < count:
         raise ValueError('require 0 <= shard index < shard count')
     config._metis_shard_finished = []
+    config._metis_excluded = set()
 
 
-def pytest_collection_modifyitems(config, items):
+def pytest_collection_finish(session):
+    # Partition only after pytest has applied user filters.
+    config, items = session.config, session.items
     index, count = config.getoption('--metis-shard-index'), config.getoption('--metis-shard-count')
     timings = json.loads((ROOT/'config/test-suite-timings.json').read_text())['file_seconds']
     nodes = [item.nodeid for item in items]
@@ -52,7 +55,11 @@ def pytest_collection_modifyitems(config, items):
     for item, path in zip(items, files):
         (selected if plan[path] == index else deselected).append(item)
     items[:] = selected
-    config.hook.pytest_deselected(items=deselected)
+    config._metis_distributing = True
+    try:
+        config.hook.pytest_deselected(items=deselected)
+    finally:
+        config._metis_distributing = False
     config._metis_shard_selection = dict(shard_index=index, shard_count=count,
         collection_digest=collection_digest(nodes), collected=len(nodes),
         selected=[item.nodeid for item in selected])
@@ -61,6 +68,11 @@ def pytest_collection_modifyitems(config, items):
 class ExecutionRecorder:
     def __init__(self, config):
         self.config = config
+
+    def pytest_deselected(self, items):
+        # Exclude only real filters. Other shards own the partitioned cases.
+        if not getattr(self.config, '_metis_distributing', False):
+            self.config._metis_excluded.update(item.nodeid for item in items)
 
     def pytest_runtest_logfinish(self, nodeid, location):
         self.config._metis_shard_finished.append(nodeid)
@@ -73,7 +85,8 @@ def pytest_sessionstart(session):
 def pytest_sessionfinish(session, exitstatus):
     config = session.config
     selection = getattr(config, '_metis_shard_selection', {})
-    selection.update(finished=config._metis_shard_finished, pytest_exit_code=int(exitstatus))
+    selection.update(excluded=sorted(config._metis_excluded),
+                     finished=config._metis_shard_finished, pytest_exit_code=int(exitstatus))
     path = config.getoption('--metis-shard-manifest')
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(selection, indent=2)+'\n')

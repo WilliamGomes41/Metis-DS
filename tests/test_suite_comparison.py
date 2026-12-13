@@ -1,0 +1,123 @@
+"""PR evidence must cover the old test IDs, not just the current collection.
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+import pytest
+
+from scripts.ci_test_shards import collection_digest
+from scripts import compare_suite
+from scripts.compare_suite import compare, read_suite
+
+
+def report(tmp_path):
+    node = 'tests/test_demo.py::test_case[::1]'
+    xs = [node]
+    data = dict(commit='a'*40, python='3.13.5', postgres_version=160016,
+                collected=1, tests=1, collection_digest=collection_digest(xs),
+                skipped=0, errors=0, failures=0, exit_code=0, postgres_skips=[],
+                shards=[dict(shard_index=0, shard_count=1, selected=xs, finished=xs,
+                             commit='a'*40, exit_code=0, collection_digest=collection_digest(xs))])
+    path = tmp_path / 'result.json'
+    path.write_text(json.dumps(data))
+    xml = ET.Element('testsuite')
+    ET.SubElement(xml, 'testcase', classname='tests.test_demo', name='test_case[::1]')
+    ET.ElementTree(xml).write(path.with_suffix('.xml'))
+    return path
+
+
+def test_read_real_parameter_name(tmp_path):
+    suite = read_suite(report(tmp_path), 'a'*40, count=1)
+    assert suite.status == {'tests/test_demo.py::test_case[::1]': 'passed'}
+
+
+@pytest.mark.parametrize('bad', ['sha', 'missing', 'wrong_id', 'unfinished', 'skip', 'group'])
+def test_reject_unusable_evidence(tmp_path, bad):
+    path = report(tmp_path)
+    data = json.loads(path.read_text())
+    if bad == 'sha':
+        data['commit'] = 'b'*40
+    if bad == 'missing':
+        path.with_suffix('.xml').unlink()
+    if bad == 'wrong_id':
+        path.with_suffix('.xml').write_text('<testsuite><testcase name="other"/></testsuite>')
+    if bad == 'unfinished':
+        data['shards'][0]['finished'] = []
+    if bad == 'skip':
+        data['skipped'] = 1
+    if bad == 'group':
+        data['shards'] = []
+    path.write_text(json.dumps(data))
+    with pytest.raises((ValueError, FileNotFoundError)):
+        read_suite(path, 'a'*40, count=1)
+
+
+def test_reports_losses_separately_and_accepts_additions():
+    before = {'removed': 'passed', 'filtered': 'passed', 'skip': 'passed', 'old': 'skipped'}
+    after = {'skip': 'skipped', 'old': 'skipped', 'new': 'passed'}
+    assert compare(before, after, {'filtered'}, {}) == {
+        'missing': ['removed'], 'excluded': ['filtered'], 'new_skips': ['skip']}
+    assert not any(compare(before, dict(before, extra='passed'), set(), {}).values())
+
+
+def test_rename_cannot_hide_a_lost_test():
+    assert not any(compare({'a':'passed'}, {'b':'passed'}, set(), {'a':'b'}).values())
+    for bad in ({'a':'b', 'c':'b'}, {'a':'c'}, {'z':'b'}):
+        with pytest.raises(ValueError):
+            compare({'a':'passed','c':'passed'}, {'b':'passed'}, set(), bad)
+
+
+@pytest.mark.parametrize('name', ['Dockerfile', 'Dockerfile.product-api'])
+def test_lock_inputs_are_present_at_install_time(name, tmp_path):
+    # Stage only COPY inputs visible at the first pip install of requirements.lock.
+    root = Path(__file__).resolve().parents[1]
+    for line in (root/name).read_text().splitlines():
+        if line.startswith('COPY '):
+            for src in line.split()[1:-1]:
+                if (root/src).is_file():
+                    (tmp_path/src).write_bytes((root/src).read_bytes())
+        if '-r requirements.lock' in line:
+            break
+    else:
+        pytest.fail('lock installation missing')
+    assert (tmp_path/'requirements.lock').exists()
+    for line in (tmp_path/'requirements.lock').read_text().splitlines():
+        if line.startswith('-r '):
+            assert (tmp_path/line[3:]).is_file()
+
+
+def test_real_filter_recorded_before_sharding(tmp_path):
+    (tmp_path/'pytest.ini').write_text('[pytest]\n')
+    (tmp_path/'test_demo.py').write_text('def test_keep(): pass\ndef test_drop(): pass\n')
+    path = tmp_path/'ids.json'
+    subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'scripts.ci_test_shards',
+        '-c', str(tmp_path/'pytest.ini'), '--confcutdir', str(tmp_path), str(tmp_path),
+        '-k', 'keep', '--metis-shard-index', '0', '--metis-shard-count', '1',
+        '--metis-shard-manifest', str(path)], cwd=Path(__file__).resolve().parents[1],
+        check=True, timeout=30)
+    data = json.loads(path.read_text())
+    assert data['selected'] == data['finished'] == ['test_demo.py::test_keep']
+    assert data['excluded'] == ['test_demo.py::test_drop']
+
+
+def test_rename_requires_preserved_assertion(monkeypatch):
+    old, new = 'tests/test_demo.py::test_old', 'tests/test_demo.py::test_new'
+    source = {'base': 'def test_old(): assert ok()', 'head': 'def test_new(): assert ok()'}
+
+    def history(command, *args):
+        if command == 'log':
+            return f'Test-rename: {old} -> {new}'
+        return source[args[0].split(':')[0]]
+
+    monkeypatch.setattr(compare_suite, 'git', history)
+    assert compare_suite.verified_renames('base', 'head') == {old: new}
+    source['head'] = 'def test_new(): assert True'
+    with pytest.raises(ValueError, match='Unproven'):
+        compare_suite.verified_renames('base', 'head')
