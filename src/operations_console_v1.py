@@ -1118,15 +1118,10 @@ class OperationsConsole:
         from src.workflows.formation_task_store_v1 import FormationTaskStore
         from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
 
-        def prepare_result(envelope, objects, fragments, attempt_id):
-            store = self.workflow_document_store
-            if attempt_id:
-                envelope = FormationTaskStore(store).activation_envelope(envelope, attempt_id)
-            return envelope, prepare_activation(store, envelope, objects, fragments)
-
         return process_initial_source(
             self, registration, data=data, review_path=review_path,
-            review_policy=review_policy, clock=quality_instant, prepare_result=prepare_result,
+            review_policy=review_policy, clock=quality_instant,
+            task_store=FormationTaskStore, prepare_cards=prepare_activation,
         )
 
     def create_review_successor(self, **command: Any) -> dict[str, Any]:

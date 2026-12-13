@@ -17,7 +17,8 @@ from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 PROCESSING_IN_PROGRESS = "pre_review_llm_processing_in_progress"
 
 
-def process_initial_source(console, registration: PendingFormation, *, data, review_path, review_policy, clock, prepare_result):
+def process_initial_source(console, registration: PendingFormation, *, data, review_path,
+                           review_policy, clock, task_store, prepare_cards):
     """Reserve bounded work under lock, then prepare outside the write transaction."""
     envelope = registration.envelope
     stored_path, previous = registration.stored_path, registration.previous
@@ -101,7 +102,8 @@ def process_initial_source(console, registration: PendingFormation, *, data, rev
             envelope["quality_processing_runs"][-1]["attempt_id"] = attempt_id
             envelope["publication_eligibility"] = initial_eligibility
             envelope.pop("processing_blocker", None)
-        envelope, cards = prepare_result(envelope, objects, fragments, attempt_id)
+            envelope = task_store(console.workflow_document_store).activation_envelope(envelope, attempt_id)
+        cards = prepare_cards(console.workflow_document_store, envelope, objects, fragments)
         return _activate(
             console, envelope, objects, cards, replay_record,
             attempt_id=attempt_id, deadline=attempt_deadline,
