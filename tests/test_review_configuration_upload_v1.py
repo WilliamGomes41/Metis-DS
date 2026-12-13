@@ -82,8 +82,10 @@ def test_upload_replay_preserves_review_duty_after_restart(
 
     with monkeypatch.context() as patch:
         patch.setattr(console.workflow_identity_store, "list_accounts", unavailable)
-        with pytest.raises(ConsoleError, match="workflow_identity_unavailable"):
+        with pytest.raises(ConsoleError) as failure:
             upload(console)
+        assert failure.value.code == "workflow_identity_unavailable"
+        assert isinstance(failure.value.__cause__, WorkflowIdentityStoreError)
     assert not source.blobs
     assert console.list_document_cards() == []
 
@@ -101,8 +103,9 @@ def test_upload_replay_preserves_review_duty_after_restart(
 
     restarted = start()
     assert upload(restarted) == sid
-    with pytest.raises(ConsoleError, match="ingest_command_conflict"):
+    with pytest.raises(ConsoleError) as conflict:
         upload(restarted, four_eyes_required=True)
+    assert conflict.value.code == "ingest_command_conflict"
     assert restarted._envelope(sid) == stored
     assert [row["snapshot_id"] for row in restarted.list_document_cards()] == [sid]
 
