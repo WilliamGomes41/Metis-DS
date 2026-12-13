@@ -472,7 +472,7 @@ native tegenproeven aan dit contract koppelen; geen materiële aanname als bewij
 
 De inspectie blijft gebaseerd op `0bbd58f2`. Alleen de verwijzingen naar
 `src/operations_console_v1.py` en `src/publication/technical_readiness_v1.py` in §15 en §16 zijn bijgewerkt aan de hand van
-`0271a8e7` na de opsplitsing van de console. De oorspronkelijke bewijsgrenzen
+`8712e16f` na de opsplitsing van de console. De oorspronkelijke bewijsgrenzen
 blijven gelden.
 
 - `docs/agents/lifecycle-vsa.md`, `continuous-development.md`, `abstraction-boundaries.md` en `docs/SOURCE_CONTEXT_REVIEW_CONTRACT.md`.
@@ -530,8 +530,8 @@ vormings- en command/publicatie-inspecties hebben de grenzen hieronder getoetst.
 | Shared command en compatibiliteit | `src/workflows/workflow_review_cutover_v1.py:202`; `src/workflows/review_mutation_v1.py:18,25,30,38` | StoreCommand, scoped review, headingbatch en raw-transactionbranches onderscheiden |
 | Binding-only wijzigingen | `src/workflows/workflow_review_postgres_v1.py:542,560,638` | Snapshot/delta lockt document zonder bewezen counterbump; globale replace_bindings heeft alleen authorizationlock |
 | Rollen | `src/workflows/workflow_identity_postgres_v1.py:193,307` | update_roles wijzigt account; current=True kan FOR SHARE nemen; geen nieuwe historische approval-revocationregel |
-| Lifecycle/readiness | `src/publication/publication_readiness_v1.py`; `src/operations_console_v1.py:3175` (`technical_publication_readiness`) en `src/publication/technical_readiness_v1.py:140` (`evaluate`) | Bestaande gates/context-suppliedregels; één recoverable-formationoracle |
-| Publicatie en canonieke opslag | `src/operations_console_v1.py:3209` (`publish`); `src/publication/durable_publication_console_v1.py:219`; `src/publication/canonical_publication_postgres_v1.py:202,235,239` | Workflowdocumentbarrière en afzonderlijke canonieke verbinding/commit met logical-documentlock |
+| Lifecycle/readiness | `src/publication/publication_readiness_v1.py`; `src/operations_console_v1.py:3175` (`technical_publication_readiness`) en `src/publication/technical_readiness_v1.py:124` (`evaluate`) | Bestaande gates/context-suppliedregels; één recoverable-formationoracle |
+| Publicatie en canonieke opslag | `src/operations_console_v1.py:3227` (`publish`); `src/publication/durable_publication_console_v1.py:219`; `src/publication/canonical_publication_postgres_v1.py:202,235,239` | Workflowdocumentbarrière en afzonderlijke canonieke verbinding/commit met logical-documentlock |
 | Withdrawal/reconcile | `src/publication/durable_publication_console_v1.py:75,185,190,272`; `src/publication/canonical_publication_postgres_v1.py:529` | Canonieke commit leidend; projectiesynchronisatie kan pending blijven |
 | Gepubliceerde immutability | `src/operations_console_v1.py:657,683` (`_require_mutable_working_revision`, `_guard_prepared_working_revision_mutation`); `src/workflows/workflow_document_concurrency_v1.py:401,433,495` | Ook na canonical-success/projection-failure geen nieuwe mutatie aan de verzegelde revisie |
 | CLI/MCP/export | `src/cli.py:122,127`; `src/settings/metis_mcp_queries_v1.py:123`; `src/operations_console_app.py:3679`; `src/vorming/processing_evidence_export_v1.py:180,393` | Expliciete geautoriseerde status-/historieconsumers; geen herstel of nieuwe klinische besluiten bij export |
