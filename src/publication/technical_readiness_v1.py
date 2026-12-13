@@ -4,8 +4,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from src.console_error import ConsoleError
-from src.g2_source_store import G2SourceStoreError, is_g2_locator
-from src.integrity_kernel import schema_errors, sha256_bytes
+from src.integrity_kernel import schema_errors
 from src.review import four_eyes_v1
 from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.review.four_eyes_v1 import advice_applies, eligible_tuple_reviewers, four_eyes_advice_unfollowed
@@ -20,21 +19,6 @@ from src.vorming.decision_graph_v1 import publication_issues, verify_source_evid
 from src.vorming.recoverable_formation_v1 import incomplete
 from src.vorming.source_extraction_record_v1 import stored_extraction
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
-
-
-def _source_blocker(console, envelope):
-    locator = envelope.get("immutable_storage_locator")
-    if not is_g2_locator(locator):
-        return "blocked_pending_immutable_locator"
-    if console.immutable_source_store is None:
-        return "g2_source_store_unavailable"
-    try:
-        source_bytes = console.immutable_source_store.load_verified(str(locator))
-        if sha256_bytes(source_bytes) != str(envelope.get("sha256") or ""):
-            return "g2_source_checksum_mismatch"
-    except (G2SourceStoreError, ValueError):
-        return "g2_source_verification_failed"
-    return None
 
 
 def _policy_blockers(console, policy, envelope, objects, forbidden_identity):
@@ -66,6 +50,7 @@ def evaluate(
     console,
     *,
     forbidden_identity: Callable[[str], bool],
+    check_source: Callable[..., str | None],
     snapshot_id: str,
     envelope: dict[str, Any] | None = None,
     objects: list[dict[str, Any]] | None = None,
@@ -102,7 +87,7 @@ def evaluate(
             "blockers": ["pre_review_processing_incomplete"],
             "g2": (
                 "PASS"
-                if is_g2_locator(envelope.get("immutable_storage_locator"))
+                if check_source(console, envelope, verify_bytes=False) is None
                 else "BLOCKED"
             ),
             "object_contracts": [],
@@ -227,7 +212,7 @@ def evaluate(
                 four_eyes_ok = False
     if four_eyes_needed and not four_eyes_ok:
         blockers.append("four_eyes_required")
-    source_blocker = _source_blocker(console, envelope)
+    source_blocker = check_source(console, envelope, verify_bytes=True)
     if source_blocker:
         blockers.append(source_blocker)
     if any(schema_errors(obj, console.schema_path) for obj in publishable):

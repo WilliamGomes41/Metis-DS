@@ -77,7 +77,7 @@ from src.vorming.recommendation_semantics_v1 import (
     CONFIRMED_FIELD as CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD,
 )
 from src.review.open_original_v1 import OpenOriginalError, open_source_passage, researcher_visible_prose
-from src.publication import technical_readiness_v1
+from src.publication import source_store_verification_v1, technical_readiness_v1
 from src.publication.publish_authorization_v1 import current_review_bindings, invalidate_for_object
 from src.review.review_ledger import append_event
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
@@ -3182,10 +3182,11 @@ class OperationsConsole:
         fragments: list[dict[str, Any]] | None = None,
         object_id: str | None = None,
     ) -> dict[str, Any]:
-        """Supply the console account predicate to the technical publication checks."""
+        """Supply the identity check and source-store adapter to Publication."""
         return technical_readiness_v1.evaluate(
             self, snapshot_id=snapshot_id, envelope=envelope, objects=objects, bindings=bindings,
             fragments=fragments, object_id=object_id, forbidden_identity=_is_forbidden_identity,
+            check_source=source_store_verification_v1.source_blocker,
         )
 
     def consider_publish(self, *, actor_id: str, snapshot_id: str, tree_input=None) -> dict[str, Any]:
