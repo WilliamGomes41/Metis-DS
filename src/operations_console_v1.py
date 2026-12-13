@@ -65,7 +65,7 @@ from src.review.four_eyes_v1 import (
 )
 from src.review.review_duty_v1 import is_slow_review_duty, next_ordinary_object_id, slow_review_kind
 from src.review.review_lane_v1 import inferred_review_path, review_lane
-from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore
+from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, is_g2_locator
 from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes, stamp_canonical_hashes
 from src.documents.klasse_wijzigen_v1 import (
     DOCUMENT_CLASS_CHANGED_EVENT,
@@ -77,7 +77,7 @@ from src.vorming.recommendation_semantics_v1 import (
     CONFIRMED_FIELD as CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD,
 )
 from src.review.open_original_v1 import OpenOriginalError, open_source_passage, researcher_visible_prose
-from src.publication import source_store_verification_v1, technical_readiness_v1
+from src.publication import technical_readiness_v1
 from src.publication.publish_authorization_v1 import current_review_bindings, invalidate_for_object
 from src.review.review_ledger import append_event
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
@@ -3186,8 +3186,25 @@ class OperationsConsole:
         return technical_readiness_v1.evaluate(
             self, snapshot_id=snapshot_id, envelope=envelope, objects=objects, bindings=bindings,
             fragments=fragments, object_id=object_id, forbidden_identity=_is_forbidden_identity,
-            check_source=source_store_verification_v1.source_blocker,
+            check_source=self._publication_source_blocker,
         )
+
+    def _publication_source_blocker(self, envelope, *, verify_bytes: bool) -> str | None:
+        """Check only the locator for pre-review blocks, otherwise verify the source bytes too."""
+        locator = envelope.get("immutable_storage_locator")
+        if not is_g2_locator(locator):
+            return "blocked_pending_immutable_locator"
+        if not verify_bytes:
+            return None
+        if self.immutable_source_store is None:
+            return "g2_source_store_unavailable"
+        try:
+            source_bytes = self.immutable_source_store.load_verified(str(locator))
+            if sha256_bytes(source_bytes) != str(envelope.get("sha256") or ""):
+                return "g2_source_checksum_mismatch"
+        except (G2SourceStoreError, ValueError):
+            return "g2_source_verification_failed"
+        return None
 
     def consider_publish(self, *, actor_id: str, snapshot_id: str, tree_input=None) -> dict[str, Any]:
         """Authorize the publisher action boundary, then run total readiness."""

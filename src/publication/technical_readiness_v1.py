@@ -16,8 +16,7 @@ from src.review.review_policy_v1 import (
 )
 from src.review.source_context_review_v1 import context_issues
 from src.vorming.decision_graph_v1 import publication_issues, verify_source_evidence
-from src.vorming.recoverable_formation_v1 import incomplete
-from src.vorming.source_extraction_record_v1 import stored_extraction
+from src.vorming import recoverable_formation_v1, source_extraction_record_v1
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 
 
@@ -87,7 +86,7 @@ def evaluate(
             "blockers": ["pre_review_processing_incomplete"],
             "g2": (
                 "PASS"
-                if check_source(console, envelope, verify_bytes=False) is None
+                if check_source(envelope, verify_bytes=False) is None
                 else "BLOCKED"
             ),
             "object_contracts": [],
@@ -122,12 +121,12 @@ def evaluate(
     if not uploader:
         # Sherlock-voorwaarde 3: lege of ontbrekende uploader MOET fail-closed.
         blockers.append("uploader_identity_missing")
-    if incomplete(envelope) and fragments is None and not context_supplied:
+    if recoverable_formation_v1.incomplete(envelope) and fragments is None and not context_supplied:
         try:
-            fragments = stored_extraction(envelope)
+            fragments = source_extraction_record_v1.stored_extraction(envelope)
         except ConsoleError:
             fragments = None
-    if incomplete(envelope, objects=objects, bindings=all_bindings, fragments=fragments):
+    if recoverable_formation_v1.incomplete(envelope, objects=objects, bindings=all_bindings, fragments=fragments):
         blockers.append("source_formation_incomplete")
     independence = any(row.get("reviewer_id") != uploader for row in bindings)
     policy = envelope.get("review_policy")
@@ -147,7 +146,7 @@ def evaluate(
             duty_fragments = fragments
             if duty_fragments is None and not context_supplied:
                 try:
-                    duty_fragments = stored_extraction(envelope)
+                    duty_fragments = source_extraction_record_v1.stored_extraction(envelope)
                 except ConsoleError:
                     duty_fragments = None
             # Zonder brontekst zijn open plichten onzichtbaar: dan MOET de check dicht (fail-closed).
@@ -212,7 +211,7 @@ def evaluate(
                 four_eyes_ok = False
     if four_eyes_needed and not four_eyes_ok:
         blockers.append("four_eyes_required")
-    source_blocker = check_source(console, envelope, verify_bytes=True)
+    source_blocker = check_source(envelope, verify_bytes=True)
     if source_blocker:
         blockers.append(source_blocker)
     if any(schema_errors(obj, console.schema_path) for obj in publishable):
