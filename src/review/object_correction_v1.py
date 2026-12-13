@@ -8,7 +8,7 @@ from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.publication.publish_authorization_v1 import invalidate_for_object
 from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.review.correction_preparation_v1 import prepare_correction
-from src.review.ko_transitions_v1 import apply_ko_event
+from src.review import ko_transitions_v1
 from src.review.review_command_state_v1 import review_bindings_view, review_envelopes_view
 from src.review.review_ledger import append_event
 from src.settings.quality_evidence_v1 import review_evidence
@@ -99,9 +99,11 @@ def correct_object(
         try:
             with self._reprocessing_transaction(snapshot_id):
                 _recheck_before_commit(self, envelope, snapshot_id, revision, fragments, actor_id)
-                apply_ko_event(current=target, prepared=revised, event='correct',
-                    review_path=review_path_for_klasse(envelope['class']),
-                    after_bindings=new_bindings.get(snapshot_id, []))
+                ko_transitions_v1.apply_ko_event(
+                    current=target, prepared=revised, event="correct",
+                    review_path=review_path_for_klasse(envelope["class"]),
+                    after_bindings=new_bindings.get(snapshot_id, []),
+                )
                 self._commit_prepared_store(
                     objects=(snapshot_id, history),
                     envelopes=new_envelopes,
