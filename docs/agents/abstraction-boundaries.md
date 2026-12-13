@@ -257,6 +257,7 @@ This captures the mixed definitions of `_public_account` and
 
 | Entry point | Effective owner and control order |
 | --- | --- |
+| `confirm_relations` | `src/review/relation_confirmation_v1.py` checks the assigned reviewer and prepares relation revisions and invalidations. Direct confirmation and support repair use the console entry and the existing workflow commit. First review calls only the preparation function and commits with its review decision. |
 | `correct_object` | `ReviewClosureConsole` checks the review store and mutable revision. `ClosedLoopReviewConsole._correct_source_bound_object` checks a submitted patch against its source or delegates constructed units to the kernel. `OperationsConsole._correct_object_revision` binds the Review operation in `src/review/object_correction_v1.py`, which enforces roles, publication state and revision rules. |
 | `review_object` | `ReviewClosureConsole` checks configuration, selects the command context and checks mutability. `DeterministicRepairReviewConsole` gates structured repair. `ClosedLoopReviewConsole` passes the decision and any authorised repair to `OperationsConsole._apply_review_decision`, bound to `src/review/first_review_v1.py::apply_review_decision`. The base entry binds the same operation with no repair. |
 | `submit_review_resolution` | `ReviewClosureConsole` checks the store, chooses the command scope and checks mutability before explicitly invoking `DeterministicRepairReviewConsole` for repair validation. |

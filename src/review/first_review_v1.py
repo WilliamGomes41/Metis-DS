@@ -31,6 +31,7 @@ from src.review.knowledge_relation_review_v1 import (
     has_semantic_relation_review,
     plan_semantic_relation_review,
 )
+from src.review.relation_confirmation_v1 import prepare_relation_confirmation
 from src.review.review_authorization_v1 import recorded_authorization, require_interaction
 from src.review.review_cockpit_v1 import (
     SUITABILITY_VALUES,
@@ -273,8 +274,8 @@ def apply_review_decision(
         relation_history = None
         relation_bindings = None
         if parent_id and parent_id != object_id and not d4_relation_review:
-            target, relation_history, relation_bindings = self._prepare_relation_confirmation(
-                snapshot_id=snapshot_id, object_id=object_id, current=current, actor=reviewer["username"],
+            target, relation_history, relation_bindings = prepare_relation_confirmation(
+                self, snapshot_id=snapshot_id, object_id=object_id, current=current, actor=reviewer["username"],
                 relations=merge_heading_parent_relations(target.get("confirmed_relations"), parent_id))
             current = list({row["object_id"]: row for row in relation_history}.values())
         passage = (
