@@ -36,7 +36,7 @@ def test_no_active_caller_of_retired_entrypoint():
     paths = [ROOT / name for name in ("src", "scripts", ".github/workflows")]
     files = [p for parent in paths for p in parent.rglob("*")
              if p.is_file() and "__pycache__" not in p.parts]
-    files += [ROOT / "pyproject.toml", *ROOT.glob("Dockerfile*")]
+    files += [ROOT / "pyproject.toml", *ROOT.glob("Dockerfile*"), *ROOT.glob("deployment/docker/Dockerfile*")]
     callers = [str(p.relative_to(ROOT)) for p in files
                if "second_review_workflow_v3" in p.read_text(encoding="utf-8", errors="ignore")]
     assert callers == []

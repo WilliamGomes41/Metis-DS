@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the Metis console release image in Azure Container Registry.
-# Same recipe as production: Dockerfile.docling --target runtime, built from a
+# Same recipe as production: deployment/docker/Dockerfile.docling --target runtime, built from a
 # clean `git archive` of one exact main commit plus config/deployed_commit.txt,
 # so /health can prove the running commit. Adds a tag to the registry only;
 # never changes the web app. Swapping the app to the printed digest is a
@@ -48,6 +48,16 @@ if [ -f "${context}/src/console_release_v1.py" ]; then
   PYTHONPATH="${ROOT}${PYTHONPATH:+:${PYTHONPATH}}" "${PYTHON:-python3}" "${ROOT}/scripts/stamp_console_release.py" \
     --source "${ROOT}" --target "${context}" --commit "${commit}"
 fi
+# Resolve inside the archived release, including commits before the move.
+recipe=deployment/docker/Dockerfile.docling
+if [[ ! -f "$context/$recipe" ]]; then
+  recipe=Dockerfile.docling
+fi
+if [[ ! -f "$context/$recipe" || -L "$context/$recipe" ]]; then
+  echo "release_image_recipe_missing" >&2
+  exit 2
+fi
+echo "release_image_recipe=$recipe"
 image="${repository}:${commit}"
 
 echo "release_image_commit=${commit}"
@@ -60,7 +70,7 @@ fi
 az acr build \
   --registry "${registry}" \
   --image "${image}" \
-  --file Dockerfile.docling \
+  --file "$recipe" \
   --target runtime \
   --build-arg "METIS_BUILD_COMMIT=${commit}" \
   "${context}"

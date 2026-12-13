@@ -122,7 +122,7 @@ def test_route_keeps_history_but_no_form_when_the_scenario_is_unsupported(monkey
 
 
 def test_docling_image_pins_ci_playwright_and_guards_the_render_fonts():
-    dockerfile = (ROOT / "Dockerfile.docling").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "deployment/docker/Dockerfile.docling").read_text(encoding="utf-8")
     action = (ROOT / ".github/actions/install-test-browser/action.yml").read_text(encoding="utf-8")
     ci_version = re.search(r"playwright@([0-9.]+)", action).group(1)
     assert re.findall(r"playwright@([0-9.]+)", dockerfile) == [ci_version]
@@ -144,7 +144,7 @@ def test_docling_image_pins_ci_playwright_and_guards_the_render_fonts():
 
 def test_docling_model_preparation_imports_only_the_copied_contract(tmp_path):
     # Model preparation runs before `COPY src`, with only these files present.
-    dockerfile = (ROOT / "Dockerfile.docling").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "deployment/docker/Dockerfile.docling").read_text(encoding="utf-8")
     step = dockerfile[:dockerfile.index("RUN /opt/docling/bin/python scripts/prepare_docling_models.py")]
     copied = [name for line in step.splitlines() if line.startswith("COPY src/")
               for name in line.split()[1:-1]]

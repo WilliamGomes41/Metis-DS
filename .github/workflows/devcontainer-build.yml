@@ -1,0 +1,27 @@
+name: devcontainer-build
+on:
+  pull_request:
+    paths:
+      - '.devcontainer/**'
+      - '.dockerignore'
+      - '.github/workflows/devcontainer-build.yml'
+      - 'dependencies/**'
+      - 'scripts/prepare_docling_models.py'
+      - 'src/vorming/docling_*.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build both development targets without starting the sandbox
+        run: |
+          docker compose -p metis -f .devcontainer/compose.yml config --quiet
+          docker compose -p metis -f .devcontainer/compose.yml build workspace runner
+          docker run --rm --network none metis-workspace python -c "import pytest, psycopg"
+          docker run --rm --network none metis-runner /opt/docling/bin/python -c "import docling, torch"

@@ -91,6 +91,10 @@ SELECT
 
 ## 2. Image bouwen
 
+Controleer bij de dry-run `release_image_recipe`. Het script kiest in het archief van de releasecommit
+`deployment/docker/Dockerfile.docling` of, voor oudere commits, `Dockerfile.docling`.
+De context blijft de hoofdmap van dat archief en het target blijft `runtime`.
+
 ```bash
 bash scripts/build_azure_release_image.sh --registry "${acr_name:?}" \
   --repository "${image_repo:?}" --commit "${release_sha:?}" --dry-run

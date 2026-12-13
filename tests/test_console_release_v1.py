@@ -153,9 +153,13 @@ def test_container_builder_preserves_legacy_rebuild_and_requires_new_metadata(tm
     git("remote", "add", "origin", str(source))
     (source / "config").mkdir()
     (source / "config/legacy.json").write_text("{}")
+    recipe = "deployment/docker/Dockerfile.docling"
+    shutil.copyfile(repo / recipe, source / "Dockerfile.docling")
     git("add", ".")
     git("commit", "-m", "before version tracking")
     legacy = git("rev-parse", "HEAD")
+    (source / recipe).parent.mkdir(parents=True)
+    (source / "Dockerfile.docling").rename(source / recipe)
     for name in ("scripts/build_azure_release_image.sh", "scripts/stamp_console_release.py",
                  "src/console_release_v1.py", "config/console_release.json"):
         target = source / name
@@ -169,10 +173,16 @@ def test_container_builder_preserves_legacy_rebuild_and_requires_new_metadata(tm
         return subprocess.run(["bash", str(source / "scripts/build_azure_release_image.sh"),
                                "--registry", "fixture", "--repository", "metis", "--commit", commit, "--dry-run"],
                               cwd=source, env={**os.environ, "PYTHON": sys.executable}, capture_output=True, text=True)
-    for commit in (legacy, current):
+    for commit, expected in ((legacy, "Dockerfile.docling"), (current, recipe)):
         result = build(commit)
         assert result.returncode == 0, result.stderr
         assert "release_image_dry_run" in result.stdout
+        assert f"release_image_recipe={expected}" in result.stdout.splitlines()
+    git("rm", recipe)
+    git("commit", "-m", "missing recipe")
+    missing = build(git("rev-parse", "HEAD"))
+    assert missing.returncode != 0 and "release_image_recipe_missing" in missing.stderr
+    git("restore", "--source", current, "--", recipe)
     # A malformed new release must fail; only genuinely old code skips stamping.
     (source / "config/console_release.json").unlink()
     git("add", ".")
