@@ -225,17 +225,17 @@ jobs:
           for recipe in Dockerfile Dockerfile.product-api; do
             file="deployment/docker/$recipe"
             if ! git diff --quiet "$BASE_SHA" HEAD -- "$file" "${inputs[@]}"; then
-              mkdir -p "$RUNNER_TEMP/image-inputs"
-              git archive HEAD data/fixtures/baseline_v0_1 data/source_manifest.v2.json data/source_registry.json output/v2 \
-                | tar -x -C "$RUNNER_TEMP/image-inputs"
-              git archive HEAD | docker build -f "$file" -t "metis-check:${recipe,,}" -
+              context=$(mktemp -d)
+              git archive HEAD | tar -x -C "$context"
+              # A tar stream can bypass client-side .dockerignore filtering.
+              docker build -f "$context/$file" -t "metis-check:${recipe,,}" "$context"
               docker run --rm --network none "metis-check:${recipe,,}" vvn-data-service --help
               docker run --rm -i --network none "metis-check:${recipe,,}" python - /app \
                 < tests/check_image_inputs.py > "$RUNNER_TEMP/actual-inputs"
-              python tests/check_image_inputs.py "$RUNNER_TEMP/image-inputs" > "$RUNNER_TEMP/expected-inputs"
+              python tests/check_image_inputs.py "$context" --source > "$RUNNER_TEMP/expected-inputs"
               diff -u "$RUNNER_TEMP/expected-inputs" "$RUNNER_TEMP/actual-inputs"
               if [[ "$recipe" == Dockerfile ]]; then
-                docker build -t metis-check:default .
+                (cd "$context" && docker build -t metis-check:default .)
                 bash tests/check_service_image.sh metis-check:default 8000/health
               fi
               endpoint=8000/health

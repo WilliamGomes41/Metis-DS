@@ -14,6 +14,8 @@ inputs = [
 ]
 for name in inputs:
     print(name, hashlib.sha256((ROOT / name).read_bytes()).hexdigest())
+if sys.argv[2:] == ['--source']:
+    sys.exit(0)
 for name in ('.git', '.env', 'output/runtime', 'evidence', 'data/sources', 'config/.env.local'):
     if (ROOT / name).exists():
         raise SystemExit(f'Unexpected build input: {name}')
