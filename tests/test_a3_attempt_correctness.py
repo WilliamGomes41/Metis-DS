@@ -54,9 +54,20 @@ def test_budget_exhausted_attempt_is_never_stored_as_succeeded(kind):
     assert status(envelope)['stored_state'] == 'incomplete_budget'
 
 
-@pytest.mark.parametrize("azure", [False, True], ids=["durable", "azure"])
+def test_ingest_path_budget_exhaustion_is_never_succeeded(production_console, monkeypatch):
+    _check_budget_after_restart(production_console, monkeypatch, kind="ingest", azure=False)
+
+
+def test_reextract_execution_path_finishes_budget_aware(production_console, monkeypatch):
+    _check_budget_after_restart(production_console, monkeypatch, kind="reextract", azure=False)
+
+
 @pytest.mark.parametrize("kind", ["ingest", "reextract"])
-def test_budget_exhaustion_after_restart(production_console, monkeypatch, kind, azure):
+def test_azure_budget_exhaustion_after_restart(production_console, monkeypatch, kind):
+    _check_budget_after_restart(production_console, monkeypatch, kind=kind, azure=True)
+
+
+def _check_budget_after_restart(production_console, monkeypatch, *, kind, azure):
     calls = []
     env = {
         "METIS_PASSAGE_FORMATION_MODE": MODE, "METIS_LLM_API_KEY": "fixture",
