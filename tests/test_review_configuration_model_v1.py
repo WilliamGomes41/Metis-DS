@@ -10,6 +10,7 @@ in deze slice. De poort blijft op main-gedrag tot slice 2b-3.
 """
 from __future__ import annotations
 
+import ast
 from copy import deepcopy
 from pathlib import Path
 
@@ -183,11 +184,29 @@ def test_migration_017_defaults_to_pending_verification():
 
 
 def test_only_ingest_and_publish_gate_read_the_configuration():
-    """Vanaf 2b-3 leest alleen de ingest en de publicatiepoort (console + contract) de keuze.
-
-    Het uploadformulier gebruikt alleen de v2-contractnaam en de opties met een vierogenvraag.
-    """
-    users = sorted(str(path.relative_to(ROOT)) for path in (ROOT / "src").rglob("*.py")
-                   if "review_configuration_v1" in path.read_text(encoding="utf-8"))
+    """Keep ingest, the upload form and the two publication checks in their own roles."""
+    allowed = {
+        "src/operations_console_app.py": {"CONTRACT_V2", "FOUR_EYES_CHOICE_V2"},
+        "src/operations_console_v1.py": {
+            "CONTRACT", "CONTRACT_V2", "eligible_reviewers", "from_review_policy",
+            "legacy_default", "policy_for_configuration", "validate_configuration",
+        },
+        "src/publication/technical_readiness_v1.py": {"configured_approval", "effective_configuration"},
+        "src/review/four_eyes_v1.py": {"configured_approval", "effective_configuration", "validate_configuration"},
+    }
     assert (ROOT / "src/review/review_configuration_v1.py").exists()
-    assert users == ["src/operations_console_app.py", "src/operations_console_v1.py", "src/review/four_eyes_v1.py"]
+    users = {}
+    for path in (ROOT / "src").rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if "review_configuration_v1" not in source:
+            continue
+        members = set()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "review_configuration_v1":
+                members.update(alias.name for alias in node.names)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                # Importing the whole module would bypass the per-role limit.
+                members.update(alias.name for alias in node.names
+                               if alias.name.split(".")[-1] == "review_configuration_v1")
+        users[path.relative_to(ROOT).as_posix()] = members
+    assert users == allowed
