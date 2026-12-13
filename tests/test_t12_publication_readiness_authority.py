@@ -10,6 +10,8 @@
 from copy import deepcopy
 from pathlib import Path
 
+import pytest
+
 from src.integrity_kernel import stamp_canonical_hashes
 from src.review.knowledge_path_v1 import content_reviewable
 from src.publication import publication_readiness_v1 as readiness_module
@@ -210,3 +212,32 @@ def test_decision_tree_readiness_reuses_one_fragment_read(monkeypatch, tmp_path,
 
     assert reads == 1
 
+
+
+@pytest.mark.parametrize("azure", [False, True], ids=["durable", "azure"])
+def test_publish_checks_share_current_blockers_without_writing(tmp_path, production_console, azure):
+    from src.console_error import ConsoleError
+    from src.operations_console_v1 import OperationsConsole
+    from src.review.closed_review_loop_v1 import ClosedLoopReviewConsole
+    from tests.production_support import restart_production
+    from tests.test_publish_knowledge_object_postgres import _build_case
+    from tests.test_review_command_bounded_http_v1 import physical_state
+
+    console, sid, _, pending, publisher, reviewer, _, _ = _build_case(
+        production_console, tmp_path, azure=azure,
+    )
+
+    def stored(app):
+        return (physical_state(app, sid), app.objects_revision(sid),
+                app.workflow_review_store.read_events_for_snapshots([sid]))
+
+    before = deepcopy(stored(console))
+    expected = console.publication_readiness(sid)
+    assert not expected["publication_ready"]
+    assert pending["object_id"] in expected["unresolved_review_object_ids"]
+    for entry in (type(console), ClosedLoopReviewConsole, OperationsConsole):
+        with pytest.raises(ConsoleError, match="publisher_role_required"):
+            entry.consider_publish(console, actor_id=reviewer, snapshot_id=sid)
+        assert entry.consider_publish(console, actor_id=publisher, snapshot_id=sid) == expected
+        assert stored(console) == before
+    assert stored(restart_production(console)) == before
