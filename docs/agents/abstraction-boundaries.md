@@ -258,12 +258,21 @@ This captures the mixed definitions of `_public_account` and
 | Entry point | Effective owner and control order |
 | --- | --- |
 | `correct_object` | `ReviewClosureConsole` checks the review store and mutable revision. `ClosedLoopReviewConsole._correct_source_bound_object` checks a submitted patch against its source or delegates constructed units to the kernel. `OperationsConsole._correct_object_revision` binds the Review operation in `src/review/object_correction_v1.py`, which enforces roles, publication state and revision rules. |
-| `review_object` | `ReviewClosureConsole` checks configuration, selects the command context and checks mutability. `DeterministicRepairReviewConsole` gates structured repair. Ordinary decisions pass through follow-up handling in `ClosedLoopReviewConsole` to `OperationsConsole._apply_review_decision`. |
+| `review_object` | `ReviewClosureConsole` checks configuration, selects the command context and checks mutability. `DeterministicRepairReviewConsole` gates structured repair. `ClosedLoopReviewConsole` passes the decision and any authorised repair to `OperationsConsole._apply_review_decision`, bound to `src/review/first_review_v1.py::apply_review_decision`. The base entry binds the same operation with no repair. |
 | `submit_review_resolution` | `ReviewClosureConsole` checks the store, chooses the command scope and checks mutability before explicitly invoking `DeterministicRepairReviewConsole` for repair validation. |
 | `approve_second_review` and `reject_second_review` | Both consoles expose `src/review/second_review_v1.py` directly through `OperationsConsole`. Inside `atomic_snapshot_mutation`, Review checks the assigned independent reviewer, revision, policy and current approvals. Only approval supports decision trees. The KO transition, bindings and ledger share the existing write transaction. First and second decisions use `review_authorization_v1` for interaction identity and approval recording. Rollback and restart proof in `tests/test_second_review_reject_1064.py`. |
 | `batch_review_normal_risk` | `ClosedLoopReviewConsole` selects the atomic command or mutation scope. `ProportionateReviewConsole` checks reviewer assignment, revision and member eligibility before individual decisions. |
 | `consider_publish` | `PublicationReadinessMixin` checks the publisher role and reads current inputs. Technical checks include the base projection and the disposition check in `ClosedLoopReviewConsole`. Review duties and source accountability feed the verdict. The lower definitions in `ClosedLoopReviewConsole` and `OperationsConsole` are shadowed at this entry point. |
 | `publish` | `OperationsConsole` checks the role, locks and reloads the selection. `DurablePublicationConsole._publish_locked` reconciles existing releases and checks readiness before a new release. During publication-state validation Azure overrides the Durable source hook to read back active sources. |
+
+First review validates the original choices before preparing a detached object
+in `first_review_preparation_v1`. A revision consumes the repair permission for
+that exact object before `review_workflow_v3` applies the decision. The KO
+transition verifies the resulting state. `first_review_audit_v1` prepares the
+event for the same commit as the history and authorizations. Deferral returns
+through its existing separate path. Follow-up and repair evidence remain in
+the enclosing command. See `tests/test_pg_command_review_evidence.py` and
+`tests/test_ko_transitions_postgres.py` for rollback and restart evidence.
 
 The separate transaction, policy and persistence checks explain why some
 overrides remain. A shorter chain is safe only when its required checks still

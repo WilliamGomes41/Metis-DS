@@ -142,7 +142,8 @@ def test_absent_new_facts_preserve_a_historical_exact_command_replay(tmp_path, p
 
 
 def test_actual_command_refuses_wrong_prepared_poststate_before_commit(tmp_path, production_console, monkeypatch):
-    from src import operations_console_v1 as module
+    from src.review import review_workflow_v3 as module
+    from tests.production_support import restart_production
     console, sid = _console(tmp_path, production_console=production_console)
     target = next(row for row in console.snapshot_objects(sid) if content_reviewable(row))
     original = module._apply_review_state
@@ -160,6 +161,9 @@ def test_actual_command_refuses_wrong_prepared_poststate_before_commit(tmp_path,
     assert refused.value.code == 'ko_transition_result_invalid'
     assert physical_state(console, sid) == before
     assert console.workflow_review_store.read_events_for_snapshots([sid]) == events
+    restarted = restart_production(console)
+    assert physical_state(restarted, sid) == before
+    assert restarted.workflow_review_store.read_events_for_snapshots([sid]) == events
 
 
 @pytest.mark.parametrize('kind', ['missing_answers', 'missing_evidence', 'explicit_conversion', 'structure'])
