@@ -166,7 +166,7 @@ This inventory is derived from the current repository, especially:
 - `docs/PROTOCOL_V2_10_CONSOLE_NAV_ACCOUNTS_DELTA.md` — Documentenhierarchie heading, waiting-task badges, Accounts room; closed role set; publisher is MVP identity admin; CLI `console-account` bootstrap remains valid.
 - `docs/PROTOCOL_V2_11_HTML_FREEZE_LOCATOR_DELTA.md` — uploaded HTML freeze file; reject live URL-HTML at ingest; mandatory source locators; fail-closed Product API `supported` without a locator; no Azure/Vercel/Neon.
 - `docs/PROTOCOL_V2_12_OBJECT_TYPE_REVIEW_PROJECTION_DELTA.md` — unclassified default, closed object-type set, answerability × type, object-tuple publish binding, atomic published projection; Azure/G2 out of this delta.
-- `Dockerfile` and `Dockerfile.product-api` — Python/container runtime;
+- `deployment/docker/Dockerfile` and `deployment/docker/Dockerfile.product-api` — Python/container runtime;
 - `pyproject.toml` and lockfiles — pinned Python stack;
 - `src/operations_console_v1.py` and `src/operations_console_app.py` — PostgreSQL-backed console orchestration and HTML routes;
 - `src/publication/canonical_publication_postgres_v1.py` and `src/workflows/workflow_document_concurrency_v1.py` — existing PostgreSQL canonical/publication and workflow authorities;
@@ -180,3 +180,20 @@ This inventory is derived from the current repository, especially:
 ## 6. Maintenance rule
 
 This baseline should be updated in the same pull request whenever code or protocol introduces, removes or materially changes an external service, paid plan, durable data store, hosted model/provider, runtime platform, account-level permission requirement or operational dependency.
+
+## Docker builds
+
+Run from the root of a clean checkout. All four recipes use the repository root as the build context.
+
+| Image | Command |
+|---|---|
+| Service | `docker build -f deployment/docker/Dockerfile .` |
+| Product API | `docker build -f deployment/docker/Dockerfile.product-api .` |
+| Docling runtime | `docker build -f deployment/docker/Dockerfile.docling --target runtime .` |
+| Packaged PDF check | `docker build -f deployment/docker/Dockerfile.docling --target acceptance .` |
+| Standalone PDF check | `docker build -f deployment/docker/Dockerfile.docling-acceptance .` |
+
+The root symlink keeps `docker build .` available on checkouts with symlink support.
+Use the explicit service command on systems that check out symlinks as text files.
+For development, use `docker compose -f .devcontainer/compose.yml build workspace runner`.
+The development targets retain their own Dockerfile and ignore file.

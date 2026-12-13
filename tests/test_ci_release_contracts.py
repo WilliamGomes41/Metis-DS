@@ -42,7 +42,9 @@ def test_release_runtimes_match_the_ci_suite():
     expected = _setup_python(jobs["suite"])
     release = (ROOT / "scripts" / "build_azure_release_image.sh").read_text().replace("\\\n", " ")
     build = shlex.split(next(line for line in release.splitlines() if line.startswith("az acr build ")))
-    recipe = ROOT / build[build.index("--file") + 1]
+    assert build[build.index("--file") + 1] == "$recipe"
+    recipe = ROOT / re.search(r"^recipe=(.+)$", release, re.MULTILINE).group(1)
+    assert recipe == ROOT / "deployment/docker/Dockerfile.docling"
     target = build[build.index("--target") + 1]
     production = _workflow("deploy-production.yml")["jobs"]["deploy"]["steps"]
     zip_runtime, = re.findall(r"'PYTHON\|(\d+\.\d+)'\)", "\n".join(step.get("run", "") for step in production))
@@ -50,9 +52,9 @@ def test_release_runtimes_match_the_ci_suite():
         "test job": _setup_python(jobs["test"]),
         f"{recipe.name}:{target}": _image_python(recipe, target),
         f"{recipe.name}:acceptance": _image_python(recipe, "acceptance"),
-        "Dockerfile.docling-acceptance": _image_python(ROOT / "Dockerfile.docling-acceptance"),
+        "Dockerfile.docling-acceptance": _image_python(ROOT / "deployment/docker/Dockerfile.docling-acceptance"),
         "Docling acceptance host": _setup_python(_workflow("docling-acceptance.yml")["jobs"]["real-pdf"]),
-        "Dockerfile.product-api": _image_python(ROOT / "Dockerfile.product-api"),
+        "Dockerfile.product-api": _image_python(ROOT / "deployment/docker/Dockerfile.product-api"),
         "ZIP runtime gate": zip_runtime,
         "ZIP package job": _setup_python(jobs["package"]),
         "ZIP wheel target": AZURE_PYTHON_VERSION,
@@ -118,3 +120,13 @@ def test_only_ci_owns_the_consolidated_and_temporary_test_check_names():
             if collisions:
                 violations[f"{path.name}:{job_id}"] = sorted(collisions)
     assert violations == {}
+
+
+def test_default_build_and_service_recipes_share_one_root_context():
+    recipes = ROOT / 'deployment/docker'
+    assert (ROOT/'Dockerfile').resolve() == recipes/'Dockerfile'
+    for name in ('Dockerfile', 'Dockerfile.product-api', 'Dockerfile.docling', 'Dockerfile.docling-acceptance'):
+        for line in (recipes/name).read_text().splitlines():
+            if line.startswith('COPY '):
+                for source in shlex.split(line)[1:-1]:
+                    assert (ROOT/source).exists(), (name, source)

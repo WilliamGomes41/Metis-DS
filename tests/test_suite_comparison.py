@@ -78,7 +78,7 @@ def test_rename_cannot_hide_a_lost_test():
 def test_lock_inputs_are_present_at_install_time(name, tmp_path):
     # Stage only COPY inputs visible at the first pip install of requirements.lock.
     root = Path(__file__).resolve().parents[1]
-    for line in (root/name).read_text().splitlines():
+    for line in (root/'deployment/docker'/name).read_text().splitlines():
         if line.startswith('COPY '):
             for src in line.split()[1:-1]:
                 if (root/src).is_file():

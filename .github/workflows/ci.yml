@@ -218,14 +218,26 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git cat-file -e "$BASE_SHA^{commit}"
-          inputs=(dependencies/requirements.lock dependencies/requirements-console.txt
+          inputs=(Dockerfile dependencies/requirements.lock dependencies/requirements-console.txt
                   dependencies/requirements-retrieval.txt pyproject.toml .dockerignore
-                  tests/check_service_image.sh src/cli.py src/service_app.py
+                  tests/check_service_image.sh tests/check_image_inputs.py src/cli.py src/service_app.py
                   src/product_api_v1.py src/retrieval/)
           for recipe in Dockerfile Dockerfile.product-api; do
-            if ! git diff --quiet "$BASE_SHA" HEAD -- "$recipe" "${inputs[@]}"; then
-              git archive HEAD | docker build -f "$recipe" -t "metis-check:${recipe,,}" -
+            file="deployment/docker/$recipe"
+            if ! git diff --quiet "$BASE_SHA" HEAD -- "$file" "${inputs[@]}"; then
+              mkdir -p "$RUNNER_TEMP/image-inputs"
+              git archive HEAD data/fixtures/baseline_v0_1 data/source_manifest.v2.json data/source_registry.json output/v2 \
+                | tar -x -C "$RUNNER_TEMP/image-inputs"
+              git archive HEAD | docker build -f "$file" -t "metis-check:${recipe,,}" -
               docker run --rm --network none "metis-check:${recipe,,}" vvn-data-service --help
+              docker run --rm -i --network none "metis-check:${recipe,,}" python - /app \
+                < tests/check_image_inputs.py > "$RUNNER_TEMP/actual-inputs"
+              python tests/check_image_inputs.py "$RUNNER_TEMP/image-inputs" > "$RUNNER_TEMP/expected-inputs"
+              diff -u "$RUNNER_TEMP/expected-inputs" "$RUNNER_TEMP/actual-inputs"
+              if [[ "$recipe" == Dockerfile ]]; then
+                docker build -t metis-check:default .
+                bash tests/check_service_image.sh metis-check:default 8000/health
+              fi
               endpoint=8000/health
               if [[ "$recipe" == Dockerfile.product-api ]]; then endpoint=8080/v1/health; fi
               bash tests/check_service_image.sh "metis-check:${recipe,,}" "$endpoint"

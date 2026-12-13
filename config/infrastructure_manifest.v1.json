@@ -124,8 +124,8 @@
       "decision_deadline_gate": "G1",
       "evidence": [
         "pyproject.toml",
-        "Dockerfile",
-        "Dockerfile.product-api"
+        "deployment/docker/Dockerfile",
+        "deployment/docker/Dockerfile.product-api"
       ]
     },
     {
@@ -263,7 +263,7 @@
       "operational_owner": "TBD",
       "decision_deadline_gate": "G0-Azure-DEV before provisioning",
       "evidence": [
-        "Dockerfile.product-api",
+        "deployment/docker/Dockerfile.product-api",
         "docs/PROTOCOL_V2_2.md#13-protocol-v22-gates"
       ]
     },

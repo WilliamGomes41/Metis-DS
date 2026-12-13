@@ -77,7 +77,7 @@ De volledige lifecycleproef gebruikt de bestaande volledige PostgreSQL-backend, 
 - Receipt-commandkeys moeten door de aanroeper worden hergebruikt bij retry; de browserformulieren leveren deze key. Geen onbewezen exactly-once claim over een externe provider na onbekende netwerkafloop.
 - Artefacten hebben de bestaande GitHub-retentie. Hun IDs, hashes en runs zijn ontwikkelbewijs; Azure blijft autoriteit voor runtime-documenten, review, releases en serving.
 
-De brede CI voert daarnaast repository_preflight.py, release_control_preflight.py, product_api_contract.py (generatie en compatibiliteit), compileall, architectuur-/T5–T12-/lifecycle-regressies en pytest -q uit. De PDF-job gebruikt python -m pytest -q tests/test_docling_real_pdf.py op de host en dezelfde tests in Dockerfile.docling acceptance met 2 GiB en twee CPU’s.
+De brede CI voert daarnaast repository_preflight.py, release_control_preflight.py, product_api_contract.py (generatie en compatibiliteit), compileall, architectuur-/T5–T12-/lifecycle-regressies en pytest -q uit. De PDF-job gebruikt python -m pytest -q tests/test_docling_real_pdf.py op de host en dezelfde tests in deployment/docker/Dockerfile.docling acceptance met 2 GiB en twee CPU’s.
 
 Artefacthash native/browser: sha256:ed305d85fdd1332c9449fd4b41d6d19f8307c24c1209b7dc99b0b8b9c8004255. Rode-basisartefacthash: sha256:52492026c5cfe8b838b85723fc41558fa19d1124756589ce49b6c6565f0273a7.
 

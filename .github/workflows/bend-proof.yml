@@ -18,6 +18,8 @@ on:
       - 'requirements*.lock'
       - 'dependencies/**'
       - 'Dockerfile*'
+      - 'deployment/docker/**'
+      - '.dockerignore'
   push:
     paths:
       - 'experiments/bend/**'
@@ -34,6 +36,8 @@ on:
       - 'requirements*.lock'
       - 'dependencies/**'
       - 'Dockerfile*'
+      - 'deployment/docker/**'
+      - '.dockerignore'
 
 permissions:
   contents: read
