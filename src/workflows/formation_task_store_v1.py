@@ -25,6 +25,14 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
     def __init__(self, document_store):
         self.documents = document_store
 
+    @staticmethod
+    def validate_staged_documents_before_restore(con):
+        # The offline INSERT queued a layout-0 check while the row had no proof.
+        # Run it before attaching pins. The subsequent UPDATE queues a fresh
+        # check with the archived layout, validated before restore can commit.
+        con.execute("SET CONSTRAINTS workflow.guard_active_formation_evidence IMMEDIATE")
+        con.execute("SET CONSTRAINTS workflow.guard_active_formation_evidence DEFERRED")
+
     def retained_extraction(self, envelope, record_hash):
         from src.vorming.source_extraction_record_v1 import stored_extraction
         with self.documents._connect() as con:
