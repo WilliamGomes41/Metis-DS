@@ -38,7 +38,7 @@ migreer ze desgewenst eenmalig met `scripts/migrate_workflow_*_postgres.py`.
 
 ## Starten
 
-Activeer de Python-omgeving met `requirements-dev.lock`. `pytest` roept
+Activeer de Python-omgeving met `dependencies/requirements-dev.lock`. `pytest` roept
 `scripts/test_postgres.sh` tijdens het verzamelen aan zodra consoletests of
 PG-tests geselecteerd zijn. Een bereikbare `METIS_TEST_POSTGRES_DSN` wordt
 hergebruikt; de testrol moet `CREATEDB` hebben. Anders start het script een

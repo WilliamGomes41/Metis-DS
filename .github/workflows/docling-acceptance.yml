@@ -8,6 +8,7 @@ on:
       - 'schemas/**'
       - 'requirements*.txt'
       - 'requirements*.lock'
+      - 'dependencies/**'
       - 'pyproject.toml'
       - 'pytest.ini'
       - 'Dockerfile.docling-acceptance'
@@ -63,7 +64,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/docling-env"
           "$RUNNER_TEMP/docling-env/bin/pip" install torch==2.14.1+cpu torchvision==0.29.1+cpu --index-url https://download.pytorch.org/whl/cpu
-          "$RUNNER_TEMP/docling-env/bin/pip" install -r requirements-docling.lock
+          "$RUNNER_TEMP/docling-env/bin/pip" install -r dependencies/requirements-docling.lock
           "$RUNNER_TEMP/docling-env/bin/pip" check
           echo "METIS_DOCLING_PYTHON=$RUNNER_TEMP/docling-env/bin/python" >> "$GITHUB_ENV"
       - name: Prefetch and fingerprint real models before requests
@@ -72,7 +73,7 @@ jobs:
           "$RUNNER_TEMP/docling-env/bin/pip" freeze > "$RUNNER_TEMP/docling-models/python-dependencies.txt"
           echo "METIS_DOCLING_ARTIFACTS_PATH=$RUNNER_TEMP/docling-models" >> "$GITHUB_ENV"
       - name: Install lean kernel dependencies
-        run: pip install -r requirements-console.txt pytest httpx
+        run: pip install -r dependencies/requirements-console.txt pytest httpx
       - name: Genuine PDF conversion and PostgreSQL chain
         env:
           HF_HUB_OFFLINE: '1'

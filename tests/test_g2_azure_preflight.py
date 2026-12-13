@@ -197,10 +197,10 @@ def _requirement_declares_pin(path: Path, pin: str, *, _seen: set[Path] | None =
 def test_pyproject_and_lock_files_pin_the_same_azure_sdk() -> None:
     pins = ("azure-identity==1.25.3", "azure-storage-blob==12.30.1")
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    lock = ROOT / "requirements.lock"
+    lock = ROOT / "dependencies" / "requirements.lock"
     requirements = ROOT / "requirements.txt"
-    console = ROOT / "requirements-console.txt"
-    dev_lock = (ROOT / "requirements-dev.lock").read_text(encoding="utf-8")
+    console = ROOT / "dependencies" / "requirements-console.txt"
+    dev_lock = (ROOT / "dependencies" / "requirements-dev.lock").read_text(encoding="utf-8")
     for pin in pins:
         assert pin in pyproject
         assert _requirement_declares_pin(lock, pin)
