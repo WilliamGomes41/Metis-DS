@@ -508,12 +508,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
         )
         current = {row["object_id"]: row for row in current_rows}
         if bindings is None:
-            try:
-                binding_rows = self.object_review_bindings(
-                    snapshot_id, objects=current_rows
-                )
-            except TypeError:
-                binding_rows = self.object_review_bindings(snapshot_id)
+            binding_rows = self.object_review_bindings(snapshot_id, objects=current_rows)
         else:
             binding_rows = list(bindings)
         conflicts: list[str] = []

@@ -69,6 +69,13 @@ def test_current_objects_accepts_empty_but_never_caches_a_failed_read():
         read()
     assert isinstance(error.value.__cause__, WorkflowDocumentStoreError)
     assert reads.current_objects == {}
+    def broken(sid):
+        raise AttributeError("broken current projection")
+
+    store.current_document_objects = broken
+    with pytest.raises(AttributeError, match="broken current projection"):
+        read()
+    assert reads.current_objects == {}
     store.current_document_objects = lambda sid: []
     assert read() == []
     assert reads.current_objects == {"sid": []}
@@ -87,10 +94,17 @@ def test_reset_uses_only_recorded_predecessors_and_keeps_state(tmp_path, product
         assert identities == [(member["object_id"], member["object_version"])]
         raise WorkflowDocumentStoreError("offline")
 
-    for reader, code in [(failed, "workflow_document_unavailable"), (lambda *_: [], "source_group_members_changed")]:
+    def broken(snapshot_id, identities):
+        raise AttributeError("broken history")
+
+    for reader, error_type, code in [
+        (failed, ConsoleError, "workflow_document_unavailable"),
+        (lambda *_: [], ConsoleError, "source_group_members_changed"),
+        (broken, AttributeError, "broken history"),
+    ]:
         with monkeypatch.context() as patch:
             patch.setattr(console.workflow_document_store, "review_command_versions", reader)
-            with pytest.raises(ConsoleError, match=code):
+            with pytest.raises(error_type, match=code):
                 reset_source_group(console, actor_id=reviewer, snapshot_id=sid, group_command_id="group-1",
                                    reason="reset", command_id="reset", expected_revision=revision)
         assert physical_state(console, sid) == before

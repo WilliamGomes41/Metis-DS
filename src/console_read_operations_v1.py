@@ -25,11 +25,26 @@ def require_document_store(console):
     return store
 
 
+def read_current_document_objects(documents, snapshot_id):
+    try:
+        reader = documents.current_document_objects
+    except AttributeError as exc:
+        raise ConsoleError("workflow_document_unavailable") from exc
+    try:
+        return reader(snapshot_id)
+    except WorkflowDocumentStoreError as exc:
+        raise ConsoleError("workflow_document_unavailable") from exc
+
+
 def review_command_heads(store, snapshot_id, object_ids):
     """Capture only the selected heads for batch interaction evidence."""
     try:
-        return store.review_command_current_heads(snapshot_id, object_ids)
-    except (AttributeError, WorkflowDocumentStoreError) as exc:
+        reader = store.review_command_current_heads
+    except AttributeError as exc:
+        raise ConsoleError("workflow_document_unavailable") from exc
+    try:
+        return reader(snapshot_id, object_ids)
+    except WorkflowDocumentStoreError as exc:
         raise ConsoleError("workflow_document_unavailable") from exc
 
 

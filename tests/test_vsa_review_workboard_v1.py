@@ -367,8 +367,6 @@ def test_publisher_can_open_readonly_team_workboard(tmp_path: Path, *, productio
 
 
 def test_binding_failure_cannot_reopen_approved_work(monkeypatch):
-    from src.console_error import ConsoleError
-
     console = _QueueConsole([_obj("approved", "recommendation", validation_status="approved")])
     args = dict(account=_account(), envelope=_envelope())
     assert review_work_item(console, **args)["actionable_review_duties"] == 0
@@ -377,9 +375,8 @@ def test_binding_failure_cannot_reopen_approved_work(monkeypatch):
         raise AttributeError("broken binding projection")
 
     monkeypatch.setattr(console, "object_review_bindings", broken_reader)
-    with pytest.raises(ConsoleError, match="workflow_review_unavailable") as error:
+    with pytest.raises(AttributeError, match="broken binding projection"):
         review_work_item(console, **args)
-    assert isinstance(error.value.__cause__, AttributeError)
 
 
 @pytest.mark.parametrize("route", ["workboard", "inventory", "batch"])
@@ -425,10 +422,14 @@ def test_required_review_bindings(monkeypatch, route, failure):
         monkeypatch.setattr(type(console), "object_review_bindings", property(unavailable))
     else:
         monkeypatch.setattr(console, "object_review_bindings", unavailable)
+    if failure == "internal":
+        with pytest.raises(AttributeError, match="object_review_bindings"):
+            read()
+        return
     expected = "unknown_snapshot" if failure == "unknown_snapshot" else "workflow_review_unavailable"
     with pytest.raises(ConsoleError) as error:
         read()
     assert error.value.code == expected
-    if failure in ("missing", "internal", "storage"):
+    if failure in ("missing", "storage"):
         cause = WorkflowReviewStoreError if failure == "storage" else AttributeError
         assert isinstance(error.value.__cause__, cause)
