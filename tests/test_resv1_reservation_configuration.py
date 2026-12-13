@@ -117,8 +117,15 @@ def test_concurrent_ingests_each_record_active_configuration(tmp_path, *, produc
         assert attempt['processing_configuration'] == expected
 
 
-@pytest.mark.parametrize("azure", [False, True], ids=["durable", "azure"])
-def test_resume_duplicate_receipt_accepts_incomplete_budget(tmp_path, production_console, monkeypatch, azure):
+def test_resume_duplicate_receipt_accepts_incomplete_budget(tmp_path, production_console, monkeypatch):
+    _check_resume_duplicate(tmp_path, production_console, monkeypatch, azure=False)
+
+
+def test_azure_resume_duplicate_receipt_accepts_incomplete_budget(tmp_path, production_console, monkeypatch):
+    _check_resume_duplicate(tmp_path, production_console, monkeypatch, azure=True)
+
+
+def _check_resume_duplicate(tmp_path, production_console, monkeypatch, *, azure):
     def make():
         return production_console(root=tmp_path, azure=azure, processing_binder=lambda console: None)
 
