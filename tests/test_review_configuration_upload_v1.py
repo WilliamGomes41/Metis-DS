@@ -1,7 +1,8 @@
 """H2 slice 2b-2: B10-reviewkeuze bij uploaden (geen poortwijziging).
 
 # release-control-evidence: scope/belofte
-# release-control-evidence: opslag durable concurrent stale recovery
+# release-control-evidence: opslag durable recovery
+# release-control-evidence: beschikbaarheid
 # release-control-evidence: toegang
 # release-control-evidence: kwaliteit
 # release-control-evidence: slop
@@ -18,6 +19,7 @@ from fastapi.testclient import TestClient
 from src.operations_console_app import create_console_app
 from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.review.review_configuration_v1 import CONTRACT, CONTRACT_V2, effective_configuration
+from src.workflows.workflow_identity_postgres_v1 import WorkflowIdentityStoreError
 from tests.test_vsa_publish_readiness_ui_v1 import MemorySourceStore
 
 HTML = b"<html><body><h1>Bron</h1><p>Bespreek als verpleegkundige de sociale contacten.</p></body></html>"
@@ -48,7 +50,9 @@ def _kernel(console, ids, title, **extra):
 
 @pytest.mark.parametrize("azure", [False, True], ids=["durable", "azure"])
 @pytest.mark.parametrize("contract", [CONTRACT, CONTRACT_V2], ids=["v1", "v2"])
-def test_upload_replay_preserves_review_duty_after_restart(production_console, tmp_path, azure, contract):
+def test_upload_replay_preserves_review_duty_after_restart(
+    production_console, tmp_path, azure, contract, monkeypatch,
+):
     source = MemorySourceStore()
 
     def start():
@@ -72,6 +76,16 @@ def test_upload_replay_preserves_review_duty_after_restart(production_console, t
     def upload(kernel, **changes):
         return _kernel(kernel, ids, "Reviewkeuze", command_id="same-upload",
                        named_reviewers=[], review_choice={**choice, **changes})
+
+    def unavailable():
+        raise WorkflowIdentityStoreError("review accounts unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(console.workflow_identity_store, "list_accounts", unavailable)
+        with pytest.raises(ConsoleError, match="workflow_identity_unavailable"):
+            upload(console)
+    assert not source.blobs
+    assert console.list_document_cards() == []
 
     sid = upload(console)
     stored = console._envelope(sid)
