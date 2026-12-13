@@ -81,6 +81,7 @@ from src.publication import technical_readiness_v1
 from src.publication.document_publication_v1 import publish_document
 from src.publication.publish_authorization_v1 import current_review_bindings, invalidate_for_object
 from src.review.review_ledger import append_event
+from src.review import relation_confirmation_v1
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
 from src.review import first_review_v1, object_correction_v1, second_review_v1
 from src.review.revision_workflow import (bump_patch, revise_object, current_revisions,
@@ -89,11 +90,6 @@ from src.review.revision_workflow import (bump_patch, revise_object, current_rev
 from src.vorming.semantic_replay_v1 import SEMANTIC_REPLAY_SPEC_KEY
 from src.settings.quality_evidence_v1 import record_processing, instant as quality_instant
 from src.vorming.semantic_transform_generic_v1 import canonical_source_manifest, transform_generic
-from src.serving_relations_v1 import (
-    binding_relations,
-    confirm_relation_set,
-    is_closed_relation_type,
-)
 from src.documents.topic_identity_v1 import normalize_topic_label, topic_identity_key
 
 
@@ -988,120 +984,10 @@ class OperationsConsole:
         relations: list[dict[str, Any]],
         expected_revision: str | None = None,
     ) -> dict[str, Any]:
-        reviewer = self._require_role(actor_id, "reviewer")
-        self._require_mutable_working_revision(snapshot_id)
-        if actor_id not in self._envelope(snapshot_id)["named_reviewers"]:
-            raise ConsoleError("reviewer_not_named_on_snapshot")
-        current = self.snapshot_objects(snapshot_id, for_update=True)
-        target, history, new_bindings = self._prepare_relation_confirmation(
-            snapshot_id=snapshot_id, object_id=object_id, relations=relations, current=current, actor=reviewer["username"])
-        from src.review.ko_transitions_v1 import apply_ko_event
-        previous = next(row for row in current if row['object_id'] == object_id)
-        apply_ko_event(current=previous, prepared=target, event='confirm_relations',
-            review_path=review_path_for_klasse(self._envelope(snapshot_id)['class']),
-            after_bindings=new_bindings.get(snapshot_id, []))
-        self._commit_prepared_store(objects=(snapshot_id, history), bindings=new_bindings,
-                                    expected_revision=expected_revision)
-        return deepcopy(target)
-
-    def _prepare_relation_confirmation(self, *, snapshot_id, object_id, relations, current, actor):
-        """Existing relation validation prepares rows; the caller owns the commit."""
-        target = next((deepcopy(row) for row in current if row["object_id"] == object_id), None)
-        if target is None:
-            raise ConsoleError("unknown_object")
-        for row in relations:
-            if not is_closed_relation_type(row.get("relation_type")):
-                raise ConsoleError("unknown_relation_type")
-        try:
-            confirmed = confirm_relation_set(relations)
-        except ValueError as exc:
-            raise ConsoleError("unknown_relation_type") from exc
-        from src.vorming.heading_parent_list_v1 import is_heading_object, parent_proposal_may_bind
-
-        for row in confirmed:
-            if row.get("relation_type") not in {"parent", "child"}:
-                continue
-            peer = next((item for item in current if item.get("object_id") == row.get("target_object_id")), None)
-            if peer is None:
-                continue
-            if row["relation_type"] == "child":
-                child, parent = target, peer
-            else:
-                child, parent = peer, target
-            if is_heading_object(child) and is_heading_object(parent):
-                if not parent_proposal_may_bind(child, parent, current):
-                    raise ConsoleError("invalid_parent_structure")
-        original_target = deepcopy(target)
-        previous_relations = binding_relations(target)
-        previous_child_relations = [
-            row
-            for row in previous_relations
-            if row.get("relation_type") == "child"
-        ]
-        confirmed_parents = [
-            row["target_object_id"]
-            for row in confirmed
-            if row.get("relation_type") == "child"
-        ]
-        if len(confirmed_parents) > 1:
-            raise ConsoleError("multiple_parents_not_allowed")
-        canonical_parent_changed = False
-        if confirmed_parents:
-            canonical_parent_changed = target.get("parent_object_id") != confirmed_parents[0]
-            target["parent_object_id"] = confirmed_parents[0]
-        elif previous_child_relations:
-            canonical_parent_changed = target.get("parent_object_id") is not None
-            target["parent_object_id"] = None
-        if target.get("confirmed_relations") != confirmed or canonical_parent_changed:
-            target["object_version"] = bump_patch(str(target.get("object_version") or "1.0"))
-        target["confirmed_relations"] = confirmed
-        target = self._prepare_knowledge_revision(snapshot_id, original_target, target,
-            reason="relation confirmation", actor=actor)
-        stamp_canonical_hashes(target)
-
-        previous_children = {
-            row["target_object_id"]
-            for row in previous_relations
-            if row.get("relation_type") == "parent"
-        }
-        confirmed_children = {
-            row["target_object_id"]
-            for row in confirmed
-            if row.get("relation_type") == "parent"
-        }
-        peer_updates: list[dict[str, Any]] = []
-        for child_id in previous_children | confirmed_children:
-            peer = next((item for item in current if item.get("object_id") == child_id), None)
-            if peer is None:
-                continue
-            if child_id in confirmed_children:
-                desired_parent = object_id
-            else:
-                # Only undo the parent assignment that this relation created.
-                # The child may have been re-parented independently since then.
-                if peer.get("parent_object_id") != object_id:
-                    continue
-                desired_parent = None
-            if peer.get("parent_object_id") == desired_parent:
-                continue
-            updated_peer = deepcopy(peer)
-            updated_peer["parent_object_id"] = desired_parent
-            updated_peer["object_version"] = bump_patch(
-                str(updated_peer.get("object_version") or "1.0")
-            )
-            updated_peer = self._prepare_knowledge_revision(snapshot_id, peer, updated_peer,
-                reason="parent relation confirmation", actor=actor)
-            stamp_canonical_hashes(updated_peer)
-            peer_updates.append(updated_peer)
-        history = with_current_revision(self._load_objects(snapshot_id), target)
-        history.extend(peer_updates)
-        new_bindings = deepcopy(review_bindings_view(self))
-        new_bindings[snapshot_id] = invalidate_for_object(new_bindings.get(snapshot_id, []), object_id)
-        for peer in peer_updates:
-            new_bindings[snapshot_id] = invalidate_for_object(
-                new_bindings.get(snapshot_id, []), peer["object_id"]
-            )
-        return target, history, new_bindings
+        return relation_confirmation_v1.confirm_relations(
+            self, actor_id=actor_id, snapshot_id=snapshot_id, object_id=object_id,
+            relations=relations, expected_revision=expected_revision,
+        )
 
     def _source_cache_path(self, envelope: dict[str, Any]) -> Path:
         digest = safe_path_token(str(envelope["sha256"]), pattern=STORE_DIGEST_RE)
