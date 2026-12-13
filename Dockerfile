@@ -1,7 +1,7 @@
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 VVN_SERVICE_MODE=real
 WORKDIR /app
-COPY requirements.lock ./
+COPY requirements.lock requirements-console.txt ./
 RUN pip install --no-cache-dir setuptools==82.0.1
 RUN pip install --no-cache-dir -r requirements.lock
 COPY . .

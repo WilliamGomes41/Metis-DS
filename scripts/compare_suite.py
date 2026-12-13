@@ -1,0 +1,129 @@
+"""Compare complete CI reports for the exact PR base and tested merge commit."""
+import argparse
+import ast
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import subprocess
+import xml.etree.ElementTree as ET
+
+from scripts.ci_test_shards import collection_digest
+
+
+@dataclass
+class Suite:
+    runtime: tuple
+    status: dict
+    excluded: set
+
+
+def read_suite(path, commit, *, count=10):
+    data = json.loads(path.read_text())
+    groups = data['shards']
+    digest = data['collection_digest']
+    if (data['commit'] != commit or data['exit_code'] or data['failures']
+            or data['errors'] or data['postgres_skips']
+            or sorted(s['shard_index'] for s in groups) != list(range(count))):
+        raise ValueError(f'Invalid or incomplete CI report for {commit}')
+    ids = []
+    excluded = set()
+    for group in groups:
+        if (group['commit'] != commit or group['exit_code'] or group['shard_count'] != count
+                or group['collection_digest'] != digest
+                or sorted(group['selected']) != sorted(group['finished'])):
+            raise ValueError('Unfinished or mismatched test group')
+        ids.extend(group['selected'])
+        excluded.update(group.get('excluded', []))
+    if (not ids or len(ids) != len(set(ids)) or collection_digest(ids) != digest
+            or len(ids) != data['collected'] or len(ids) != data['tests']):
+        raise ValueError('Incomplete test collection')
+    status = {}
+    cases = ET.parse(path.with_suffix('.xml')).iter('testcase')
+    for node, case in zip(ids, cases, strict=True):
+        # Parameters can contain :: (for example IPv6 addresses).
+        parts = node.partition('[')[0].split('::')
+        module = parts[0].removesuffix('.py').replace('/', '.')
+        if (case.get('classname') != '.'.join([module, *parts[1:-1]])
+                or case.get('name') != node.split('::', len(parts)-1)[-1]
+                or case.find('failure') is not None or case.find('error') is not None):
+            raise ValueError(f'JUnit mismatch: {node}')
+        status[node] = 'skipped' if case.find('skipped') is not None else 'passed'
+    if list(status.values()).count('skipped') != data['skipped']:
+        raise ValueError('Inconsistent skip count')
+    return Suite((data['python'], data['postgres_version']), status, excluded)
+
+
+def compare(before, after, excluded, renames):
+    removed = before.keys() - after.keys()
+    added = after.keys() - before.keys()
+    if (not renames.keys() <= removed or not set(renames.values()) <= added
+            or len(set(renames.values())) != len(renames)):
+        raise ValueError('Test replacements must be one-to-one, old ID to new ID')
+    missing = removed - renames.keys()
+    previous = {renames.get(k, k): v for k, v in before.items()}
+    return dict(missing=sorted(missing - excluded), excluded=sorted(missing & excluded),
+                new_skips=sorted(k for k in after if after[k] == 'skipped'
+                                 and previous.get(k) != 'skipped'))
+
+
+def git(*args):
+    return subprocess.check_output(['git', *args], text=True)
+
+
+def normalized_test(module, name):
+    tree = ast.parse(module)
+    matches = [f for f in tree.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and f.name == name]
+    if len(matches) != 1:
+        raise ValueError('Expected one top-level test function')
+    matches[0].name = 'test_normalized'
+    return ast.dump(tree)
+
+
+def verified_renames(base, head):
+    # A claim alone cannot exempt a test. Accept only an otherwise unchanged
+    # module or a byte-identical file move, with an explicit old -> new ID.
+    messages = git('log', '--no-merges', '--format=%B', f'{base}..{head}')
+    mapping = {}
+    for line in messages.splitlines():
+        if not line.startswith('Test-rename: '):
+            continue
+        old, new = line.removeprefix('Test-rename: ').split(' -> ')
+        if old in mapping:
+            raise ValueError('Duplicate replacement')
+        left, right = old.split('::', 1), new.split('::', 1)
+        for path, _ in (left, right):
+            if not re.fullmatch(r'tests/(?:[\w-]+/)*[\w-]+\.py', path):
+                raise ValueError('Expected a test module')
+        a, b = git('show', f'{base}:{left[0]}'), git('show', f'{head}:{right[0]}')
+        if left[1] == right[1] and a == b:
+            mapping[old] = new
+            continue
+        if (left[0] != right[0] or left[1].partition('[')[2] != right[1].partition('[')[2]
+                or normalized_test(a, left[1].partition('[')[0])
+                != normalized_test(b, right[1].partition('[')[0])):
+            raise ValueError(f'Unproven replacement: {old} -> {new}')
+        mapping[old] = new
+    return mapping
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('base')
+    parser.add_argument('previous', type=Path)
+    parser.add_argument('candidate', type=Path)
+    args = parser.parse_args()
+    head = git('rev-parse', 'HEAD').strip()
+    before = read_suite(args.previous, args.base)
+    after = read_suite(args.candidate, head)
+    if before.runtime != after.runtime:
+        raise ValueError(f'Runtime mismatch: {before.runtime} vs {after.runtime}')
+    mapping = verified_renames(args.base, head)
+    losses = compare(before.status, after.status, after.excluded, mapping)
+    print(json.dumps(dict(base=args.base, candidate=head, renames=mapping, **losses), indent=2))
+    return int(any(losses.values()))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
