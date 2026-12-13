@@ -17,7 +17,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalConfig, PostgresCanonicalPublicationStore
+from src.publication.canonical_publication_postgres_v1 import (
+    CanonicalPublicationStoreError, PostgresCanonicalConfig, PostgresCanonicalPublicationStore,
+)
 from src.g2_source_store import G2SourceStoreError, build_g2_locator
 from src.operations_console_v1 import ConsoleError, review_lane
 from src.vorming.passage_register_v1 import passage_register_of
@@ -373,11 +375,68 @@ def test_restart_reads_published_state_from_postgres_document_authority(
     FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
     FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
 ], ids=["durable", "azure"])
+def test_failed_canonical_write_leaves_workflow_unchanged_and_retryable(
+    console_cls, tmp_path, workflow_postgres, monkeypatch,
+):
+    durable = canonical_store(workflow_postgres)
+    console, accounts, receipt = _ready_console(
+        tmp_path, workflow_postgres, durable, MemorySourceStore(), console_cls=console_cls,
+    )
+    sid = receipt["snapshot_id"]
+    publisher = accounts["publisher"]["account_id"]
+    documents = console.workflow_document_store
+    before = documents.get_envelope(sid)
+    events = console.workflow_review_store.read_events()
+
+    def unavailable(**payload):
+        raise CanonicalPublicationStoreError("simulated canonical outage")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(durable, "persist_published_release", unavailable)
+        with pytest.raises(ConsoleError) as caught:
+            console.publish(actor_id=publisher, snapshot_id=sid)
+    assert caught.value.code == "durable_publication_store_failed"
+    assert release_ids(durable) == []
+    assert documents.get_envelope(sid) == before
+    assert console.workflow_review_store.read_events() == events
+
+    result = console.publish(actor_id=publisher, snapshot_id=sid)
+    assert release_ids(durable) == [result["release_id"]]
+    assert documents.get_envelope(sid)["release_id"] == result["release_id"]
+
+
+@pytest.mark.parametrize("console_cls", [
+    FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
+    FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
+], ids=["durable", "azure"])
 def test_postcanonical_workflow_failure_retries_same_release_and_converges(
     console_cls,
     tmp_path: Path,
     workflow_postgres: PostgresCanonicalConfig,
     monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _assert_release_recovery(
+        console_cls, tmp_path, workflow_postgres, monkeypatch, after_write=False,
+    )
+
+
+@pytest.mark.parametrize("console_cls", [
+    FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
+    FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
+], ids=["durable", "azure"])
+def test_postcanonical_workflow_write_rolls_back_and_reuses_release(
+    console_cls,
+    tmp_path: Path,
+    workflow_postgres: PostgresCanonicalConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _assert_release_recovery(
+        console_cls, tmp_path, workflow_postgres, monkeypatch, after_write=True,
+    )
+
+
+def _assert_release_recovery(
+    console_cls, tmp_path, workflow_postgres, monkeypatch, *, after_write: bool,
 ) -> None:
     durable = canonical_store(workflow_postgres)
     source = MemorySourceStore()
@@ -387,6 +446,8 @@ def test_postcanonical_workflow_failure_retries_same_release_and_converges(
     # to reconcile, which would skip the still-unreconciled ingress window.
     restarted = _console(tmp_path, workflow_postgres, durable, source, console_cls=console_cls, runtime_name="runtime-b")
     documents = console.workflow_document_store
+    before_envelope = documents.get_envelope(snapshot_id)
+    original_events = console.workflow_review_store.read_events()
     real_write = documents.write_bundle
     failed = {"value": False}
 
@@ -394,6 +455,8 @@ def test_postcanonical_workflow_failure_retries_same_release_and_converges(
         envelope = kwargs["envelope"]
         if envelope.get("state") == "published" and not failed["value"]:
             failed["value"] = True
+            if after_write:
+                real_write(**kwargs)
             raise RuntimeError("simulated workflow envelope outage")
         return real_write(**kwargs)
 
@@ -407,6 +470,8 @@ def test_postcanonical_workflow_failure_retries_same_release_and_converges(
     assert durable.persist_calls == 1
     assert len(release_ids(durable)) == 1
     persisted_after_failure = real_write.__self__.get_envelope(snapshot_id)
+    assert persisted_after_failure == before_envelope
+    assert console.workflow_review_store.read_events() == original_events
     assert persisted_after_failure is not None
     assert persisted_after_failure["state"] == "captured_not_published"
 

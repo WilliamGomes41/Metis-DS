@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse
 from src.publication.canonical_publication_postgres_v1 import (
     PRODUCTION_OBJECT_CHANNEL, CanonicalPublicationStoreError, PostgresCanonicalPublicationStore,
 )
+from src.publication.document_publication_v1 import document_release_confirmation
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
 from src.publication.publication_readiness_v1 import READINESS_AUTHORITY_UNAVAILABLE
 from src.review.knowledge_object_state_v1 import is_definitively_approved
@@ -834,11 +835,9 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
             _apply_release_state(console, envelope, view)
             view["object_mode"] = bool(getattr(console, "object_release_sources", None))
             if view["object_mode"] and envelope["class"] == "beslisboom" and view["publish_form_allowed"]:
-                header = console._envelope(document)
-                if header.get("decision_graph"):
-                    if "_document_inputs" in header:
-                        header = console._tree_envelope(document, envelope=header)
-                    view["graph_release_revision"] = console._document_release_confirmation(document, header)
+                revision = document_release_confirmation(console, document)
+                if revision is not None:
+                    view["graph_release_revision"] = revision
             if view["object_mode"] and envelope["class"] != "beslisboom":
                 from src.publication import object_release_v1
                 try:
