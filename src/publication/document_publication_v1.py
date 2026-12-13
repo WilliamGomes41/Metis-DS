@@ -8,7 +8,17 @@ from src.integrity_kernel import stable_hash
 from src.workflows.workflow_transaction_v1 import workflow_transaction
 
 
-def document_release_confirmation(console, snapshot_id: str, envelope: dict[str, Any]) -> str:
+def document_release_confirmation(console, snapshot_id: str) -> str | None:
+    """Bind the form to the displayed graph, including compact document inputs."""
+    header = console._envelope(snapshot_id)
+    if not header.get("decision_graph"):
+        return None
+    if "_document_inputs" in header:
+        header = console._tree_envelope(snapshot_id, envelope=header)
+    return _confirmation(console, snapshot_id, header)
+
+
+def _confirmation(console, snapshot_id: str, envelope: dict[str, Any]) -> str:
     return stable_hash({
         "snapshot_id": snapshot_id,
         "working_revision_id": envelope.get("working_revision_id"),
@@ -37,10 +47,7 @@ def publish_document(
 
     with console._store_write_lock():
         with workflow_transaction(console.workflow_review_store) as connection:
-            connection.execute(
-                "SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
-                (snapshot_id,),
-            )
+            console._lock_document_row(connection, snapshot_id)
             console._reload_store_locked()
             if getattr(console, "object_release_sources", None):
                 header = console._envelope(snapshot_id)
@@ -48,7 +55,7 @@ def publish_document(
                     raise ConsoleError("object_publication_required")
                 tree_input = _prepare_tree(console, snapshot_id, header)
                 current = tree_input if tree_input is not None else header
-                if expected_document_revision != document_release_confirmation(console, snapshot_id, current):
+                if expected_document_revision != _confirmation(console, snapshot_id, current):
                     raise ConsoleError("document_release_selection_changed")
 
             # The canonical commit is independent of this workflow transaction.

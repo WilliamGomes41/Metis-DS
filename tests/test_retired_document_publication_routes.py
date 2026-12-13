@@ -12,6 +12,7 @@ import json
 
 import pytest
 
+from src.console_error import ConsoleError
 from src.publication import object_release_v1
 from src.publication.publish_readiness_ui_v1 import dashboard_publication_actions
 from tests.test_human_annotation_review_postgres import approve
@@ -22,6 +23,15 @@ pytestmark = [
     pytest.mark.release_control_toegang, pytest.mark.release_control_kwaliteit,
     pytest.mark.release_control_slop, pytest.mark.release_control_releasebewijs,
 ]
+
+
+def test_missing_document_cannot_start_a_release(production_console, tmp_path):
+    console, _, _, _, publisher, *_ = _build_case(production_console, tmp_path, azure=True)
+    assert console.object_release_sources
+    with pytest.raises(ConsoleError) as caught:
+        console.publish(actor_id=publisher, snapshot_id="missing-document")
+    assert caught.value.code == "unknown_snapshot"
+    assert console.canonical_publication_store.active_publication_rows() == []
 
 
 def test_old_forms_cannot_publish_or_withdraw_even_for_a_publisher(production_console, tmp_path):
