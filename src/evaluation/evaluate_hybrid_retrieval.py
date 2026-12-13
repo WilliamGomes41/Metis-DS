@@ -8,9 +8,10 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from src.jsonl_input import read_optional_jsonl as read_jsonl
 from src.retrieval.hybrid_retrieval_v1 import HybridIndex, HybridConfig
 from src.retrieval.lexical_retrieval_v1 import RetrievalConfig
-from src.retrieval.semantic_vector_retrieval_v1 import VectorConfig, read_jsonl
+from src.retrieval.semantic_vector_retrieval_v1 import VectorConfig
 
 EVALUATOR_VERSION = "hybrid-retrieval-eval-v1.0.0"
 

@@ -8,6 +8,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from .jsonl_input import read_required_jsonl as _read_jsonl
+else:
+    from jsonl_input import read_required_jsonl as _read_jsonl
+
 
 def normalize(text: str) -> str:
     text = text.replace("\u00ad", "")
@@ -67,10 +72,6 @@ def audit(rows: list[dict[str, Any]], spec: dict[str, Any]) -> dict[str, Any]:
         "spec_errors": spec_errors,
         "checks": checks,
     }
-
-
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def main() -> int:

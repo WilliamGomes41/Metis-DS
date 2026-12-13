@@ -20,6 +20,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from src.jsonl_input import read_optional_jsonl as read_jsonl
+else:
+    # Standalone CLI without an installed package. Scope the path to this import.
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    try:
+        from src.jsonl_input import read_optional_jsonl as read_jsonl
+    finally:
+        sys.path.pop(0)
+
 ENGINE_VERSION = "lexical-bm25-v1.0.0"
 
 # Function words and query boilerplate. Clinical/domain terms are deliberately
@@ -51,12 +62,6 @@ def normalize_text(text: str) -> str:
 
 def tokenize(text: str) -> list[str]:
     return [t for t in TOKEN_RE.findall(normalize_text(text)) if t not in STOPWORDS and (len(t) > 1 or t.isdigit())]
-
-
-def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 @dataclass(frozen=True)

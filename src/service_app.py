@@ -20,9 +20,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
+from src.jsonl_input import read_optional_jsonl as _read_jsonl
 from .retrieval.answerability_gate_v1 import AnswerabilityConfig
 from .retrieval.hybrid_retrieval_v1 import HybridConfig, HybridIndex
-from .retrieval.lexical_retrieval_v1 import RetrievalConfig, read_jsonl as read_lexical_jsonl
+from .retrieval.lexical_retrieval_v1 import RetrievalConfig
 from .retrieval.safe_retrieval_v1 import SafeRetrievalIndex
 from .retrieval.semantic_vector_retrieval_v1 import VectorConfig
 
@@ -68,12 +69,6 @@ def _read_json(path: Path, default: Any) -> Any:
     if not path.exists():
         return default
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 class InspectionState:
