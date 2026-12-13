@@ -26,5 +26,5 @@ if [ ! -x "${PGBIN:-/usr/lib/postgresql/16/bin}/initdb" ]; then
   fi
 fi
 if [ "${1:-}" = --postgres-only ]; then exit 0; fi
-python -m pip install -r requirements-dev.lock
+python -m pip install -r dependencies/requirements-dev.lock
 python -m pip install --no-deps --no-build-isolation -e .

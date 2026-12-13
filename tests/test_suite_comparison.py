@@ -82,7 +82,7 @@ def test_lock_inputs_are_present_at_install_time(name, tmp_path):
         if line.startswith('COPY '):
             for src in line.split()[1:-1]:
                 if (root/src).is_file():
-                    (tmp_path/src).write_bytes((root/src).read_bytes())
+                    (tmp_path/Path(src).name).write_bytes((root/src).read_bytes())
         if '-r requirements.lock' in line:
             break
     else:

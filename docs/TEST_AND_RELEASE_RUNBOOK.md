@@ -130,8 +130,8 @@ uitslag door als `test` totdat de beheerder de G1-omschakeling heeft teruggeleze
    `bash scripts/create_azure_deploy_package.sh`. De job `package` bouwt voor
    Python 3.13 en importeert applicatie en native dependencies op die versie
    uitsluitend uit het uitgepakte ZIP.
-   Het ZIP bevat vendored `.python_packages` uit `requirements-console.txt`
-   (Protocol v2.24; MUST NOT numpy/sklearn/scipy). `requirements-retrieval.txt`
+   Het ZIP bevat vendored `.python_packages` uit `dependencies/requirements-console.txt`
+   (Protocol v2.24; MUST NOT numpy/sklearn/scipy). `dependencies/requirements-retrieval.txt`
    blijft de zwaardere extra voor Product API / TF-IDF en gaat niet in het
    console-pakket.
 4. `--clean true` wist `wwwroot` en MUST NOT `/home/data` wissen.

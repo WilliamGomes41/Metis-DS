@@ -37,8 +37,6 @@ INCLUDE_DIRS = (
     "assets",
 )
 INCLUDE_FILES = (
-    CONSOLE_REQUIREMENTS_NAME,
-    "requirements.txt",
     "pyproject.toml",
 )
 INCLUDE_STATIC_FILES = (
@@ -81,7 +79,7 @@ class DeployPackageError(RuntimeError):
 
 
 def default_console_requirements(root: Path) -> Path:
-    return Path(root) / CONSOLE_REQUIREMENTS_NAME
+    return Path(root) / "dependencies" / CONSOLE_REQUIREMENTS_NAME
 
 
 def requirement_specs(path: Path, *, _seen: set[Path] | None = None) -> list[str]:
@@ -519,6 +517,9 @@ def write_deploy_zip(
             src = root / dirname
             if src.is_dir():
                 _copy_tree(src, stage / dirname)
+        # Keep the existing flat requirements layout inside the Azure ZIP.
+        shutil.copy2(default_console_requirements(root), stage / CONSOLE_REQUIREMENTS_NAME)
+        (stage / "requirements.txt").write_text(f"-r {CONSOLE_REQUIREMENTS_NAME}\n", encoding="utf-8")
         for filename in INCLUDE_FILES:
             src = root / filename
             if src.is_file() and not package_contains_runtime_data(filename):

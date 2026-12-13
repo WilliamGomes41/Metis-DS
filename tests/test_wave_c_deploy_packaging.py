@@ -54,7 +54,7 @@ def _read(path: Path) -> str:
 
 
 def test_packaging_defaults_to_console_requirements_not_retrieval_extra() -> None:
-    assert default_console_requirements(ROOT) == ROOT / CONSOLE_REQUIREMENTS_NAME
+    assert default_console_requirements(ROOT) == ROOT / "dependencies" / CONSOLE_REQUIREMENTS_NAME
     assert default_console_requirements(ROOT).is_file()
     script = _read(ROOT / "scripts" / "create_azure_deploy_package.sh")
     assert "requirements-console.txt" in script
@@ -93,6 +93,9 @@ def test_packaging_produces_fully_deployable_zip_with_dependencies(tmp_path: Pat
     assert output.is_file()
     with zipfile.ZipFile(output) as archive:
         names = set(archive.namelist())
+        assert archive.read("requirements.txt") == b"-r requirements-console.txt\n"
+        assert archive.read(CONSOLE_REQUIREMENTS_NAME) == default_console_requirements(ROOT).read_bytes()
+        assert not any(name.startswith("dependencies/") for name in names)
         cryptography_rust = archive.read(
             ".python_packages/cryptography/hazmat/bindings/_rust.abi3.so"
         )
@@ -161,7 +164,7 @@ def test_packaging_produces_fully_deployable_zip_with_dependencies(tmp_path: Pat
     assert not any(package_contains_runtime_data(name) for name in names)
     assert not any("git archive" in name for name in names)
     assert AZURE_MANYLINUX_PLATFORM == "manylinux2014_x86_64"
-    assert "pydantic-core==2.46.5" in _read(ROOT / CONSOLE_REQUIREMENTS_NAME)
+    assert "pydantic-core==2.46.5" in _read(ROOT / "dependencies" / CONSOLE_REQUIREMENTS_NAME)
     assert len(pydantic_core_extensions) == 1
     assert native_extensions
     assert all(

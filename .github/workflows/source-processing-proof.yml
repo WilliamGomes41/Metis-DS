@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements-dev.lock
+      - run: pip install -r dependencies/requirements-dev.lock
       - name: Reproduce actual audit failures on the pinned baseline
         shell: bash
         run: |
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements-dev.lock
+      - run: pip install -r dependencies/requirements-dev.lock
       - name: Require native PostgreSQL and browser tooling
         uses: ./.github/actions/install-test-browser
       - name: Reproduce A01 denied mutation on the pinned pre-fix code

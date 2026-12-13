@@ -8,7 +8,7 @@ USER root
 # it breaks apt-get update in devcontainer features (sshd). Yarn is not used.
 RUN rm -f /etc/apt/sources.list.d/yarn.list
 COPY .devcontainer/requirements-security.lock /tmp/requirements-security.lock
-COPY requirements-console.txt requirements.lock requirements-dev.lock requirements-retrieval.txt /tmp/metis-requirements/
+COPY dependencies/requirements-console.txt dependencies/requirements.lock dependencies/requirements-dev.lock dependencies/requirements-retrieval.txt /tmp/metis-requirements/
 RUN python -m venv /opt/metis-venv \
     && /opt/metis-venv/bin/pip install --no-cache-dir -r /tmp/metis-requirements/requirements-dev.lock \
     && python -m venv /opt/security-venv \
@@ -45,7 +45,7 @@ RUN python -m venv /opt/playwright-venv \
     && rm -rf /var/lib/apt/lists/* \
     && chmod -R a+rX /opt/ms-playwright
 # 2. Docling: same recipe/pins as Dockerfile.docling (torch CPU), models + manifest baked in.
-COPY requirements-docling.txt requirements-docling.lock /tmp/metis-requirements/
+COPY dependencies/requirements-docling.txt dependencies/requirements-docling.lock /tmp/metis-requirements/
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-urw-base35 \
     && rm -rf /var/lib/apt/lists/* \
