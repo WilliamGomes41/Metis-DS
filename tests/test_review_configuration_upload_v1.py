@@ -1,6 +1,7 @@
 """H2 slice 2b-2: B10-reviewkeuze bij uploaden (geen poortwijziging).
 
 # release-control-evidence: scope/belofte
+# release-control-evidence: opslag durable concurrent stale recovery
 # release-control-evidence: toegang
 # release-control-evidence: kwaliteit
 # release-control-evidence: slop
@@ -16,7 +17,8 @@ from fastapi.testclient import TestClient
 
 from src.operations_console_app import create_console_app
 from src.operations_console_v1 import ConsoleError, OperationsConsole
-from src.review.review_configuration_v1 import CONTRACT, effective_configuration
+from src.review.review_configuration_v1 import CONTRACT, CONTRACT_V2, effective_configuration
+from tests.test_vsa_publish_readiness_ui_v1 import MemorySourceStore
 
 HTML = b"<html><body><h1>Bron</h1><p>Bespreek als verpleegkundige de sociale contacten.</p></body></html>"
 
@@ -42,6 +44,53 @@ def _kernel(console, ids, title, **extra):
     command.setdefault("named_reviewers", [ids["first"]])
     command.update(extra)
     return console.receive_source(**command)["snapshot_id"]
+
+
+@pytest.mark.parametrize("azure", [False, True], ids=["durable", "azure"])
+@pytest.mark.parametrize("contract", [CONTRACT, CONTRACT_V2], ids=["v1", "v2"])
+def test_upload_replay_preserves_review_duty_after_restart(production_console, tmp_path, azure, contract):
+    source = MemorySourceStore()
+
+    def start():
+        return production_console(
+            root=tmp_path, azure=azure, immutable_source_store=source,
+            processing_binder=bind_fixture_selections,
+        )
+
+    console = start()
+    ids = {
+        name: console.create_account(name, token_urlsafe(24), roles=roles)["account_id"]
+        for name, roles in (
+            ("uploader", ("researcher",)), ("first", ("reviewer",)),
+            ("second", ("reviewer",)), ("reader", ("reviewer",)),
+        )
+    }
+    reviewers = [ids["first"], ids["second"]]
+    choice = dict(contract=contract, option="two_others", reviewers=reviewers,
+                  four_eyes_required=False, readers=[ids["reader"]])
+
+    def upload(kernel, **changes):
+        return _kernel(kernel, ids, "Reviewkeuze", command_id="same-upload",
+                       named_reviewers=[], review_choice={**choice, **changes})
+
+    sid = upload(console)
+    stored = console._envelope(sid)
+    assert stored["named_reviewers"] == reviewers
+    assert stored["review_configuration"]["readers"] == [ids["reader"]]
+    if contract == CONTRACT:
+        assert stored["review_policy"]["primary"] == reviewers[0]
+        assert stored["review_policy"]["assignments"] == [
+            {"reviewer_id": reviewers[1], "participation": "required"},
+        ]
+    else:
+        assert "review_policy" not in stored
+
+    restarted = start()
+    assert upload(restarted) == sid
+    with pytest.raises(ConsoleError, match="ingest_command_conflict"):
+        upload(restarted, four_eyes_required=True)
+    assert restarted._envelope(sid) == stored
+    assert [row["snapshot_id"] for row in restarted.list_document_cards()] == [sid]
 
 
 def _client(console, password, *, production_app):

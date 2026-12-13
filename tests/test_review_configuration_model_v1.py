@@ -187,7 +187,7 @@ def test_only_ingest_and_publish_gate_read_the_configuration():
     """Keep ingest, the upload form and the two publication checks in their own roles."""
     allowed = {
         "src/operations_console_app.py": {"CONTRACT_V2", "FOUR_EYES_CHOICE_V2"},
-        "src/operations_console_v1.py": {
+        "src/review/ingest_review_v1.py": {
             "CONTRACT", "CONTRACT_V2", "eligible_reviewers", "from_review_policy",
             "legacy_default", "policy_for_configuration", "validate_configuration",
         },
