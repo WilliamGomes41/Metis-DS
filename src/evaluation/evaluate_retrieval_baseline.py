@@ -13,7 +13,8 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from src.retrieval.lexical_retrieval_v1 import LexicalIndex, RetrievalConfig, read_jsonl
+from src.jsonl_input import read_optional_jsonl as read_jsonl
+from src.retrieval.lexical_retrieval_v1 import LexicalIndex, RetrievalConfig
 
 EVALUATOR_VERSION = "retrieval-eval-v1.0.0"
 
