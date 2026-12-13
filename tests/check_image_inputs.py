@@ -5,6 +5,8 @@ import sys
 
 ROOT = Path(sys.argv[1])
 inputs = [
+    "data/fixtures/baseline_v0_1/fractuurpreventie_page15_semantic_v21.jsonl",
+    "data/fixtures/baseline_v0_1/fractuurpreventie_page15_raw.jsonl",
     'data/fixtures/baseline_v0_1/baseline_fixture_records.jsonl',
     'data/source_manifest.v2.json', 'data/source_registry.json',
     'output/v2/fractuurpreventie_page15_semantic_v21.jsonl',

@@ -230,6 +230,7 @@ jobs:
               # A tar stream can bypass client-side .dockerignore filtering.
               docker build -f "$context/$file" -t "metis-check:${recipe,,}" "$context"
               docker run --rm --network none "metis-check:${recipe,,}" vvn-data-service --help
+              docker run --rm --network none "metis-check:${recipe,,}" vvn-data-service audit-current
               docker run --rm -i --network none "metis-check:${recipe,,}" python - /app \
                 < tests/check_image_inputs.py > "$RUNNER_TEMP/actual-inputs"
               python tests/check_image_inputs.py "$context" --source > "$RUNNER_TEMP/expected-inputs"

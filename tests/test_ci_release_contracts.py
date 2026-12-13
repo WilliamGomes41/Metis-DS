@@ -130,3 +130,23 @@ def test_default_build_and_service_recipes_share_one_root_context():
             if line.startswith('COPY '):
                 for source in shlex.split(line)[1:-1]:
                     assert (ROOT/source).exists(), (name, source)
+
+
+def test_pdf_container_budgets_match_in_both_acceptance_jobs():
+    jobs = _workflow('docling-acceptance.yml')['jobs']
+    recipe = (ROOT / 'deployment/docker/Dockerfile.docling').read_text()
+    assert 'METIS_DOCLING_MAX_RSS_MIB=1536' in recipe
+    for job in ('standalone-acceptance', 'real-pdf'):
+        command, = [step['run'] for step in jobs[job]['steps']
+                    if 'docker run --rm --network host' in step.get('run', '')]
+        assert '--memory=2g --memory-swap=2g --cpus=2' in command
+        if job == 'standalone-acceptance':
+            assert '-e METIS_DOCLING_MAX_RSS_MIB=1536' in command
+
+
+def test_service_images_exercise_the_default_audit():
+    steps = _workflow('ci.yml')['jobs']['preflight']['steps']
+    build, = [s['run'] for s in steps if s.get('name') == 'Build affected service images']
+    assert 'vvn-data-service audit-current' in build
+    assert 'tests/check_service_image.sh' in build
+    assert 'docker build -t metis-check:default .' in build

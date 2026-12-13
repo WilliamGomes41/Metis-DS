@@ -197,3 +197,9 @@ The root symlink keeps `docker build .` available on checkouts with symlink supp
 Use the explicit service command on systems that check out symlinks as text files.
 For development, use `docker compose -f .devcontainer/compose.yml build workspace runner`.
 The development targets retain their own Dockerfile and ignore file.
+
+Both PDF container checks use 2 GiB and two CPUs with a 1536 MiB converter limit.
+Set `METIS_DOCLING_MAX_RSS_MIB=1536` explicitly when reproducing the standalone
+acceptance job with a disposable PostgreSQL database. The default 768 MiB limit
+stopped the converter during the standalone test. This test profile does not
+establish capacity on a production host.
