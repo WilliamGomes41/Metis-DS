@@ -11,11 +11,14 @@ Rules (B18):
   (`processing_configuration_unavailable`); er MAG NIET een poging ontstaan.
 """
 import threading
+from types import SimpleNamespace
 
 import pytest
 
 import src.vorming.source_processing_configuration_v1 as selection
-from src.operations_console_v1 import ConsoleError, OperationsConsole
+from src.console_error import ConsoleError
+from src.vorming import bounded_formation_v1
+from tests.test_recoverable_formation_v1 import system
 from tests.test_attempt_diagnostics_postgres import bound, ingest
 
 
@@ -114,10 +117,33 @@ def test_concurrent_ingests_each_record_active_configuration(tmp_path, *, produc
         assert attempt['processing_configuration'] == expected
 
 
-def test_resume_duplicate_receipt_accepts_incomplete_budget():
-    import inspect
-    source = inspect.getsource(OperationsConsole.resume_formation)
-    assert 'attempt["state"] in {"succeeded", "incomplete_budget"}' in source
+@pytest.mark.parametrize("azure", [False, True], ids=["durable", "azure"])
+def test_resume_duplicate_receipt_accepts_incomplete_budget(tmp_path, production_console, monkeypatch, azure):
+    def make():
+        return production_console(root=tmp_path, azure=azure, processing_binder=lambda console: None)
+
+    console, sid, actor, _, calls, mode, _, bind = system(
+        tmp_path, make_console=make, production_console=production_console,
+    )
+    mode["broken"] = False
+    command = dict(actor_id=actor, snapshot_id=sid, command_id="resume-once",
+                   expected_revision=console.objects_revision(sid))
+    # Exhaust only the model budget before the next task can start.
+    elapsed = console._processing_limits().total + 1
+    ticks = iter([0])
+    with monkeypatch.context() as patch:
+        patch.setattr(bounded_formation_v1, "time", SimpleNamespace(monotonic=lambda: next(ticks, elapsed)))
+        receipt = console.resume_formation(**command)
+
+    restarted = make()
+    bind(restarted)
+    before = restarted._processing_history_envelope(sid)["processing_attempts"]
+    assert before[-1]["kind"] == "resume"
+    assert before[-1]["state"] == "incomplete_budget"
+    count = len(calls)
+    assert restarted.resume_formation(**command) == receipt
+    assert len(calls) == count
+    assert restarted._processing_history_envelope(sid)["processing_attempts"] == before
 
 
 def test_reextract_reserved_contract_follows_active_configuration_not_stale_envelope(tmp_path, *, production_console):
