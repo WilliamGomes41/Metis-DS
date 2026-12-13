@@ -1,9 +1,7 @@
 # Same Metis kernel and existing startup/authority guards, with an isolated
 # official Docling interpreter. This recipe does not create Azure resources.
-FROM python:3.13-slim AS runtime
+FROM python:3.13-slim AS converter
 WORKDIR /app
-ARG METIS_BUILD_COMMIT=unknown
-ENV METIS_BUILD_COMMIT=${METIS_BUILD_COMMIT}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends fonts-urw-base35 \
  && rm -rf /var/lib/apt/lists/*
@@ -11,8 +9,15 @@ COPY dependencies/requirements-docling.txt dependencies/requirements-docling.loc
 RUN python -m venv /opt/docling \
  && /opt/docling/bin/pip install --no-cache-dir torch==2.14.1+cpu torchvision==0.29.1+cpu --index-url https://download.pytorch.org/whl/cpu \
  && /opt/docling/bin/pip install --no-cache-dir -r requirements-docling.lock \
- && /opt/docling/bin/pip check \
- && python -m pip install --no-cache-dir -r requirements-console.txt
+ && /opt/docling/bin/pip check
+COPY scripts/prepare_docling_models.py /app/scripts/
+COPY src/__init__.py /app/src/__init__.py
+COPY src/vorming/__init__.py src/vorming/docling_contract_v1.py src/vorming/docling_render_fonts_v1.py /app/src/vorming/
+
+FROM converter AS runtime
+ARG METIS_BUILD_COMMIT=unknown
+ENV METIS_BUILD_COMMIT=${METIS_BUILD_COMMIT}
+RUN python -m pip install --no-cache-dir -r requirements-console.txt
 # View check (#807): the same pinned Playwright as CI with its headless Chromium,
 # installed at build time; runtime never downloads. npm is removed afterwards.
 # Chromium's font packages are skipped: the Docling render-font inventory
@@ -38,9 +43,6 @@ RUN fonts() { find /usr/share/fonts /usr/local/share/fonts /usr/share/texmf/font
  && node -e "const {chromium}=require('/opt/metis-browser/node_modules/playwright');chromium.launch({executablePath:'/opt/metis-browser/chrome-headless-shell'}).then(b=>{console.log('view-check browser', b.version());return b.close();})"
 ENV METIS_PLAYWRIGHT_MODULE=/opt/metis-browser/node_modules/playwright \
     METIS_BROWSER_EXECUTABLE=/opt/metis-browser/chrome-headless-shell
-COPY scripts/prepare_docling_models.py /app/scripts/
-COPY src/__init__.py /app/src/__init__.py
-COPY src/vorming/__init__.py src/vorming/docling_contract_v1.py src/vorming/docling_render_fonts_v1.py /app/src/vorming/
 RUN /opt/docling/bin/python scripts/prepare_docling_models.py /opt/docling-models
 COPY src /app/src
 COPY scripts /app/scripts
@@ -57,6 +59,19 @@ ENV METIS_DOCLING_PYTHON=/opt/docling/bin/python \
 # Existing PostgreSQL/Azure Blob environment requirements still apply.
 CMD ["bash", "scripts/azure_console_startup.sh"]
 
+# Independent PDF check without the console browser.
+FROM converter AS standalone
+RUN /opt/docling/bin/python scripts/prepare_docling_models.py /opt/docling-models \
+ && /opt/docling/bin/pip freeze > /opt/docling-models/python-dependencies.txt
+RUN pip install --no-cache-dir -r requirements-console.txt pytest httpx
+COPY . /app
+ENV METIS_DOCLING_PYTHON=/opt/docling/bin/python \
+    METIS_DOCLING_ARTIFACTS_PATH=/opt/docling-models \
+    METIS_PDF_EXTRACTOR=docling METIS_DOCLING_REAL_ACCEPTANCE=1 \
+    HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+CMD ["python", "-m", "pytest", "-q", "tests/test_docling_real_pdf.py"]
+
+# Preserve the packaged check as the default.
 FROM runtime AS acceptance
 RUN python -m pip install --no-cache-dir pytest httpx
 COPY tests /app/tests

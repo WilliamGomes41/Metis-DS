@@ -52,9 +52,10 @@ def test_release_runtimes_match_the_ci_suite():
         "test job": _setup_python(jobs["test"]),
         f"{recipe.name}:{target}": _image_python(recipe, target),
         f"{recipe.name}:acceptance": _image_python(recipe, "acceptance"),
-        "Dockerfile.docling-acceptance": _image_python(ROOT / "deployment/docker/Dockerfile.docling-acceptance"),
+        "Docling standalone": _image_python(recipe, "standalone"),
         "Docling acceptance host": _setup_python(_workflow("docling-acceptance.yml")["jobs"]["real-pdf"]),
-        "Dockerfile.product-api": _image_python(ROOT / "deployment/docker/Dockerfile.product-api"),
+        "Product API": _image_python(ROOT / "deployment/docker/Dockerfile", "product-api"),
+        "Inspection": _image_python(ROOT / "deployment/docker/Dockerfile", "inspection"),
         "ZIP runtime gate": zip_runtime,
         "ZIP package job": _setup_python(jobs["package"]),
         "ZIP wheel target": AZURE_PYTHON_VERSION,
@@ -125,7 +126,20 @@ def test_only_ci_owns_the_consolidated_and_temporary_test_check_names():
 def test_default_build_and_service_recipes_share_one_root_context():
     recipes = ROOT / 'deployment/docker'
     assert (ROOT/'Dockerfile').resolve() == recipes/'Dockerfile'
-    for name in ('Dockerfile', 'Dockerfile.product-api', 'Dockerfile.docling', 'Dockerfile.docling-acceptance'):
+    service = (recipes/'Dockerfile').read_text()
+    base, api, inspection = service.split('FROM service-base AS ')
+    assert 'VVN_SERVICE_MODE' not in base + api
+    assert 'ENV VVN_SERVICE_MODE=real' in inspection
+    for stage, name, command, port in ((api, 'product-api', 'serve-api', '8080'),
+                                       (inspection, 'inspection', 'serve', '8000')):
+        assert stage.splitlines()[0] == name
+        assert f'EXPOSE {port}' in stage.splitlines()
+        assert json.loads(stage.split('CMD ')[1].splitlines()[0]) == [
+            'vvn-data-service', command, '--mode', 'real', '--host', '0.0.0.0', '--port', port]
+    docling = (recipes/'Dockerfile.docling').read_text()
+    assert 'FROM converter AS standalone' in docling
+    assert docling.rsplit('FROM ', 1)[1].startswith('runtime AS acceptance\n')
+    for name in ('Dockerfile', 'Dockerfile.docling'):
         for line in (recipes/name).read_text().splitlines():
             if line.startswith('COPY '):
                 for source in shlex.split(line)[1:-1]:

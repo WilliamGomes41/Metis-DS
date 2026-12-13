@@ -222,28 +222,30 @@ jobs:
                   dependencies/requirements-retrieval.txt pyproject.toml .dockerignore
                   tests/check_service_image.sh tests/check_image_inputs.py src/cli.py src/service_app.py
                   src/product_api_v1.py src/retrieval/)
-          for recipe in Dockerfile Dockerfile.product-api; do
-            file="deployment/docker/$recipe"
-            if ! git diff --quiet "$BASE_SHA" HEAD -- "$file" "${inputs[@]}"; then
-              context=$(mktemp -d)
-              git archive HEAD | tar -x -C "$context"
-              # A tar stream can bypass client-side .dockerignore filtering.
-              docker build -f "$context/$file" -t "metis-check:${recipe,,}" "$context"
-              docker run --rm --network none "metis-check:${recipe,,}" vvn-data-service --help
-              docker run --rm --network none "metis-check:${recipe,,}" vvn-data-service audit-current
-              docker run --rm -i --network none "metis-check:${recipe,,}" python - /app \
+          file=deployment/docker/Dockerfile
+          if ! git diff --quiet "$BASE_SHA" HEAD -- "$file" "${inputs[@]}"; then
+            context=$(mktemp -d)
+            git archive HEAD | tar -x -C "$context"
+            # A tar stream can bypass client-side .dockerignore filtering.
+            for target in inspection product-api; do
+              docker build -f "$context/$file" --target "$target" -t "metis-check:$target" "$context"
+              docker run --rm --network none "metis-check:$target" vvn-data-service --help
+              docker run --rm --network none "metis-check:$target" vvn-data-service audit-current
+              docker run --rm -i --network none "metis-check:$target" python - /app \
                 < tests/check_image_inputs.py > "$RUNNER_TEMP/actual-inputs"
               python tests/check_image_inputs.py "$context" --source > "$RUNNER_TEMP/expected-inputs"
               diff -u "$RUNNER_TEMP/expected-inputs" "$RUNNER_TEMP/actual-inputs"
-              if [[ "$recipe" == Dockerfile ]]; then
+              if [[ "$target" == inspection ]]; then
                 (cd "$context" && docker build -t metis-check:default .)
                 bash tests/check_service_image.sh metis-check:default 8000/health
               fi
               endpoint=8000/health
-              if [[ "$recipe" == Dockerfile.product-api ]]; then endpoint=8080/v1/health; fi
-              bash tests/check_service_image.sh "metis-check:${recipe,,}" "$endpoint"
-            fi
-          done
+              if [[ "$target" == product-api ]]; then endpoint=8080/v1/health; fi
+              bash tests/check_service_image.sh "metis-check:$target" "$endpoint"
+              docker run --rm --network none "metis-check:$target" python -m pip freeze > "$RUNNER_TEMP/$target.freeze"
+            done
+            diff -u "$RUNNER_TEMP/inspection.freeze" "$RUNNER_TEMP/product-api.freeze"
+          fi
       - name: Generate Product API v1 contract
         run: python scripts/product_api_contract.py --write
       - name: Upload Product API contract evidence
