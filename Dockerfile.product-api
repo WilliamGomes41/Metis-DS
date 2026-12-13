@@ -1,9 +1,9 @@
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY dependencies/requirements.lock dependencies/requirements-console.txt ./
+COPY dependencies/requirements.lock dependencies/requirements-console.txt dependencies/requirements-retrieval.txt ./
 RUN pip install --no-cache-dir setuptools==82.0.1 \
- && pip install --no-cache-dir -r requirements.lock
+ && pip install --no-cache-dir -r requirements.lock -r requirements-retrieval.txt
 COPY . .
 RUN pip install --no-deps --no-build-isolation -e .
 EXPOSE 8080
