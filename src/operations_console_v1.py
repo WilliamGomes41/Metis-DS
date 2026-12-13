@@ -88,7 +88,7 @@ from src.review import first_review_v1, object_correction_v1, second_review_v1
 from src.review.revision_workflow import (bump_patch, revise_object, current_revisions,
                                    with_current_revision)
 from src.settings.quality_evidence_v1 import record_processing, instant as quality_instant
-from src.vorming import reextraction_v1
+from src.vorming import formation_recovery_commands_v1, reextraction_v1
 from src.ingest.initial_formation_v1 import PROCESSING_IN_PROGRESS, process_initial_source
 from src.documents.topic_identity_v1 import normalize_topic_label, topic_identity_key
 
@@ -1334,61 +1334,14 @@ class OperationsConsole:
         return reads.current_objects[snapshot_id]
 
     def _can_resume_formation(self, snapshot_id, *, envelope=None):
-        from src.vorming.recoverable_formation_v1 import incomplete, VERSION
-        from src.vorming.bounded_formation_v1 import VERSION as TASK_VERSION
-        envelope = self._processing_envelope(snapshot_id) if envelope is None else envelope
-        from src.vorming.prose_transition_contract_v1 import current
-        if current(envelope) is not None:
-            return False
-        if envelope.get("processing_storage") == "task-v1" and any(
-                (a.get("diagnostic") or {}).get("validator_input_ref") for a in envelope.get("processing_attempts") or []):
-            latest = next(reversed(envelope.get("processing_attempts") or []), {})
-            contract = ((latest.get("diagnostic") or {}).get("semantic_identity") or {}).get("components", {}).get("semantic_contract_version", "")
-            pending = bool((latest.get("diagnostic") or {}).get("validator_input_ref")
-                and (latest.get("state") != "succeeded" or incomplete(envelope))
-                and VERSION in contract and TASK_VERSION in contract)
-        else:
-            contract = ((envelope.get("semantic_replay") or {}).get("identity") or {}).get("components", {}).get("semantic_contract_version", "")
-            pending = incomplete(envelope) and VERSION in contract and TASK_VERSION in contract
-        # Legacy partial activation may have left unreviewed objects before
-        # cutover. Preserve the existing human-work guard for both formats.
-        return bool(pending
-            and not self.snapshot_is_published(snapshot_id)
-            and not self.object_review_bindings(snapshot_id)
-            and not reextraction_v1.has_review_work(self._read_current_objects(snapshot_id)))
+        return formation_recovery_commands_v1.can_resume_formation(self, snapshot_id, envelope=envelope)
 
     def resume_formation(self, *, actor_id, snapshot_id, command_id, expected_revision):
         """Resume open producer work; reviewed/published work requires successor."""
-        from src.vorming.processing_retry_v1 import reserve, now
-        limits = self._processing_limits()
-        deadline = time.monotonic() + limits.attempt
-        with self._reprocessing_transaction(snapshot_id):
-            envelope = deepcopy(self._processing_command_envelope(snapshot_id,command_id=command_id))
-            from src.vorming.source_selection_authorization_v1 import authorize
-            authorize(self, actor_id, envelope)
-            from src.vorming.human_annotation_decision_tree_v1 import require_annotation_command
-            require_annotation_command(envelope)
-            duplicate = next((a for a in envelope.get("processing_attempts", []) if a["command_id"] == command_id), None)
-            if duplicate is None:
-                if not self._can_resume_formation(snapshot_id):
-                    raise ConsoleError("pre_review_retry_existing_work")
-                if self.objects_revision(snapshot_id) != expected_revision:
-                    raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT, current_revision=self.objects_revision(snapshot_id))
-                from src.vorming.source_selection_v1 import assert_resume_configuration
-                envelope["processing_configuration"] = assert_resume_configuration(self, envelope)
-            attempt, fresh = reserve(envelope, command_id=command_id, actor_id=actor_id,
-                revision=expected_revision, clock=now(), limits=limits, kind="resume")
-            if fresh:
-                attempt["processing_configuration"] = deepcopy(envelope["processing_configuration"])
-            self._commit_prepared_store(envelopes={snapshot_id: envelope}, snapshot_id=snapshot_id)
-        if not fresh:
-            if attempt["kind"] != "resume" or attempt["expected_revision"] != expected_revision:
-                raise ConsoleError("processing_command_conflict")
-            if attempt["state"] in {"succeeded", "incomplete_budget"}:
-                return self._receipt(envelope)
-            raise ConsoleError("processing_attempt_in_progress" if attempt["state"] == "running"
-                               else attempt.get("error_code") or "processing_dependency_failed")
-        return self._execute_source_attempt(actor_id=actor_id, snapshot_id=snapshot_id, attempt=attempt, deadline=deadline)
+        return formation_recovery_commands_v1.recover(
+            self, actor_id=actor_id, snapshot_id=snapshot_id, command_id=command_id,
+            kind="resume", expected_revision=expected_revision,
+        )
 
     def _reprocessing_transaction(self, snapshot_id: str) -> AbstractContextManager[None]:
         return reprocessing_transaction(self, snapshot_id)
@@ -1420,48 +1373,11 @@ class OperationsConsole:
 
     def authorize_processing_recovery(self, *, actor_id, snapshot_id, reason, build_attempt_id=None):
         """One grant per blocked snapshot; consumption belongs to reservation."""
-        from src.vorming.processing_retry_v1 import now, expire_running, status as processing_retry_status
-        if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
-            raise ConsoleError("processing_recovery_reason_required")
-        with self._reprocessing_transaction(snapshot_id):
-            account = self._account(actor_id, current=True)
-            if account.get("retirement"):
-                raise ConsoleError("not_authenticated")
-            if "publisher" not in account["roles"]:
-                raise ConsoleError("publisher_role_required")
-            envelope = deepcopy(self._processing_command_envelope(snapshot_id))
-            if actor_id not in envelope.get("named_reviewers", []) and actor_id != envelope.get("uploader_account_id"):
-                raise ConsoleError("reviewer_not_named_on_snapshot")
-            if self.snapshot_is_published(snapshot_id):
-                raise ConsoleError("published_objects_must_not_be_rewritten")
-            objects, revision = self.snapshot_objects_and_revision(snapshot_id, include_blocked=True)
-            if build_attempt_id is not None:
-                from src.vorming.human_annotation_recovery_v1 import current_build_stop
-                from src.workflows.workflow_transaction_v1 import workflow_transaction_connection
-                con = workflow_transaction_connection()
-                if con is None or not current_build_stop(con, snapshot_id, build_attempt_id):
-                    raise ConsoleError("processing_recovery_not_required")
-            elif (not self._can_resume_formation(snapshot_id)
-                    and (envelope.get("publication_eligibility") != PRE_REVIEW_BLOCKED or objects
-                         or self._bindings.get(snapshot_id))):
-                raise ConsoleError("pre_review_retry_existing_work")
-            expire_running(envelope, now())
-            attempts = envelope.get("processing_attempts") or []
-            if attempts and attempts[-1].get("error_code") in {"pre_review_llm_input_limit_exceeded", "pre_review_llm_output_limit_exceeded"}:
-                raise ConsoleError("processing_structural_limit")
-            retry_policy = self._processing_limits()
-            retry_status = processing_retry_status(envelope, policy=retry_policy)
-            if retry_status["retry_attempts_used"] < retry_policy.max_attempts or any(a["state"] == "running" for a in attempts):
-                raise ConsoleError("processing_recovery_not_required")
-            if envelope.get("processing_recovery"):
-                raise ConsoleError("processing_recovery_already_authorized")
-            grant = {"authorization_id": "pra_" + uuid.uuid4().hex, "actor_id": actor_id,
-                     "reason": reason.strip(), "authorized_at": now().isoformat(),
-                     "source_hash": envelope["sha256"], "source_version": envelope["version"],
-                     "revision": revision, "consumed_by": None}
-            envelope["processing_recovery"] = grant
-            self._commit_prepared_store(envelopes={snapshot_id: envelope}, snapshot_id=snapshot_id)
-            return deepcopy(grant)
+        from src.workflows.workflow_transaction_v1 import workflow_transaction_connection
+        return formation_recovery_commands_v1.authorize_processing_recovery(
+            self, actor_id=actor_id, snapshot_id=snapshot_id, reason=reason,
+            build_attempt_id=build_attempt_id, connection=workflow_transaction_connection,
+        )
 
     def account_source_page(self, *, actor_id, snapshot_id, page, category, note):
         """Record why one unresolved source page holds no knowledge content.
@@ -1582,46 +1498,10 @@ class OperationsConsole:
 
     def retry_pre_review(self, *, actor_id: str, snapshot_id: str, command_id: str) -> dict[str, Any]:
         """Retry an empty blocked source without losing evidence or prior work."""
-        from src.vorming.processing_retry_v1 import KEY, reserve, now
-        limits = self._processing_limits()
-        deadline = time.monotonic() + limits.attempt
-        with self._reprocessing_transaction(snapshot_id):
-            envelope = deepcopy(self._processing_command_envelope(snapshot_id))
-            from src.vorming.source_selection_authorization_v1 import authorize
-            authorize(self, actor_id, envelope)
-            from src.vorming.human_annotation_decision_tree_v1 import require_annotation_command
-            require_annotation_command(envelope)
-            if self.snapshot_is_published(snapshot_id):
-                raise ConsoleError("published_objects_must_not_be_rewritten")
-            objects, revision = self.snapshot_objects_and_revision(snapshot_id, include_blocked=True)
-            duplicate = any(a["command_id"] == command_id for a in envelope.get(KEY, []))
-            if not duplicate:
-                if envelope.get("publication_eligibility") != PRE_REVIEW_BLOCKED:
-                    raise ConsoleError("pre_review_reprocess_not_required")
-                if objects or self._bindings.get(snapshot_id):
-                    raise ConsoleError("pre_review_retry_existing_work")
-                # Reservation MOET read the configuration in force now; fail closed if unreadable.
-                try:
-                    from src.vorming.source_processing_configuration_v1 import configuration
-                    envelope["processing_configuration"] = configuration(self)
-                except Exception as error:
-                    raise ConsoleError("processing_configuration_unavailable") from error
-            attempt, fresh = reserve(envelope, command_id=command_id, actor_id=actor_id, revision=revision, clock=now(), limits=limits)
-            if fresh:  # RESV-1 F3: pin on a NEW attempt only; a returned attempt MAG NIET be overwritten
-                if not envelope.get("processing_configuration"):
-                    raise ConsoleError("processing_configuration_unavailable")  # fail-closed, before commit
-                attempt["processing_configuration"] = deepcopy(envelope["processing_configuration"])
-            self._commit_prepared_store(envelopes={snapshot_id: envelope}, snapshot_id=snapshot_id)
-        if not fresh:
-            if attempt["state"] in {"succeeded", "incomplete_budget"}:
-                return self._receipt(envelope)
-            if attempt["state"] == "running":
-                raise ConsoleError("processing_attempt_in_progress")
-            error = ConsoleError(attempt["error_code"], attempt.get("validation_code") or attempt["error_code"])
-            error.pre_review_diagnostics = {"reference": attempt.get("processing_reference"), "reason_code": attempt.get("validation_code")}
-            raise error
-        return self._execute_source_attempt(actor_id=actor_id, snapshot_id=snapshot_id,
-                                            attempt=attempt, deadline=deadline)
+        return formation_recovery_commands_v1.recover(
+            self, actor_id=actor_id, snapshot_id=snapshot_id, command_id=command_id,
+            kind="retry",
+        )
 
     def reextract_unpublished(self, *, actor_id: str, snapshot_id: str, _attempt_id: str | None = None, _attempt_deadline: float | None = None, _claim_token: str | None = None) -> dict[str, Any]:
         """Replace unpublished object identities with a new extract of the same freeze.
