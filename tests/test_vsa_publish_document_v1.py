@@ -409,13 +409,34 @@ def test_failed_canonical_write_leaves_workflow_unchanged_and_retryable(
     FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
     FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
 ], ids=["durable", "azure"])
-@pytest.mark.parametrize("after_write", [False, True], ids=["before_write", "after_write"])
 def test_postcanonical_workflow_failure_retries_same_release_and_converges(
-    after_write,
     console_cls,
     tmp_path: Path,
     workflow_postgres: PostgresCanonicalConfig,
     monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _assert_release_recovery(
+        console_cls, tmp_path, workflow_postgres, monkeypatch, after_write=False,
+    )
+
+
+@pytest.mark.parametrize("console_cls", [
+    FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
+    FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
+], ids=["durable", "azure"])
+def test_postcanonical_workflow_write_rolls_back_and_reuses_release(
+    console_cls,
+    tmp_path: Path,
+    workflow_postgres: PostgresCanonicalConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _assert_release_recovery(
+        console_cls, tmp_path, workflow_postgres, monkeypatch, after_write=True,
+    )
+
+
+def _assert_release_recovery(
+    console_cls, tmp_path, workflow_postgres, monkeypatch, *, after_write: bool,
 ) -> None:
     durable = canonical_store(workflow_postgres)
     source = MemorySourceStore()
