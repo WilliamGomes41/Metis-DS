@@ -13,10 +13,19 @@ Rules (B18):
 - 'Hervatten' MAG NIET worden aangeboden na een wijziging van de semantische
   contractversie.
 """
+import json
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
+from src.vorming import bounded_formation_v1
 from src.vorming.bounded_model_call_v1 import ModelCallLimits
+from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
+from src.vorming.source_bound_fields_v3 import MODE
+from tests.production_support import restart_production
+from tests.test_availability_repair import accounts
+from tests.test_recommendation_context_v3 import response_for
 from src.operations_console_v1 import ConsoleError, PRE_REVIEW_BLOCKED
 from src.vorming.processing_retry_v1 import finish, now, reserve, status
 from tests.test_recoverable_formation_v1 import system
@@ -45,11 +54,40 @@ def test_budget_exhausted_attempt_is_never_stored_as_succeeded(kind):
     assert status(envelope)['stored_state'] == 'incomplete_budget'
 
 
-def test_ingest_path_budget_exhaustion_is_never_succeeded():
-    import inspect
-    from src.operations_console_v1 import OperationsConsole
-    source = inspect.getsource(OperationsConsole.ingest)
-    assert 'finish(envelope, attempt_id, state="succeeded", budget_aware=True)' in source
+def test_ingest_path_budget_exhaustion_is_never_succeeded(production_console, monkeypatch):
+    calls = []
+
+    def provider(_url, _headers, payload, _timeout):
+        text = json.loads(payload["input"][1]["content"])["source_blocks"][0]["text"]
+        calls.append(text)
+        proposal = response_for(payload, text)
+        return {"status": "completed", "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": json.dumps(proposal)}]}]}
+
+    def bind(console):
+        bind_pre_review_semantic_processing(console, environ={
+            "METIS_PASSAGE_FORMATION_MODE": MODE, "METIS_LLM_API_KEY": "fixture",
+            "METIS_LLM_MODEL": "fixture",
+        }, post_json=provider)
+
+    console = production_console(processing_binder=bind)
+    author, reviewer = accounts(console)
+    # Only the model budget expires after task one. The transaction clock stays live.
+    elapsed = ModelCallLimits().total + 1
+    monkeypatch.setattr(bounded_formation_v1, "time", SimpleNamespace(monotonic=lambda: elapsed if calls else 0))
+    receipt = console.ingest(
+        actor_id=author, named_reviewers=[reviewer], filename="budget.html", content_type="text/html",
+        data=b"<html><body><h1>Een</h1><p>Gebruik geen zalf.</p>"
+             b"<h1>Twee</h1><p>Controleer dagelijks de huid.</p></body></html>",
+        ingest_kind="new", title="Budget", version="1", date="2026-10-24", live_url="",
+        class_="richtlijn", family="test",
+    )
+    assert len(calls) == 1
+    history = restart_production(console)._processing_history_envelope(receipt["snapshot_id"])
+    attempt, = history["processing_attempts"]
+    assert attempt["kind"] == "ingest"
+    assert attempt["stop_reason"] == "budget_exhausted"
+    assert attempt["state"] == "incomplete_budget"
 
 
 def test_reextract_execution_path_finishes_budget_aware():

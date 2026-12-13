@@ -12,7 +12,7 @@ from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, docl
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.ingest.document_registration_v1 import (
     CAPTURED, PROCESSING_NOT_STARTED, PendingFormation, ValidatedUpload, command_snapshot_id,
-    create_registration, existing_registration, register_source,
+    register_source,
 )
 from src.ingest.ingest_limits_v1 import UrlFetcher, default_url_fetcher
 from src.ingest.source_validation_v1 import (
@@ -48,17 +48,14 @@ if TYPE_CHECKING:
 from src.vorming.admission_gate_v1 import (
     GATE_BLOCKED,
     admission_of,
-    apply_admission_gate,
     is_admission_blocked,
 )
 from src.vorming.candidate_eligibility_v1 import candidate_eligibility_of
-from src.vorming.passage_register_v1 import apply_passage_register
 from src.review.beslisboom_path_v1 import (
     CLOSED_KLASSEN,
     extract_boom_fragments,
     is_confirmable_type_for_path,
     review_path_for_klasse,
-    stamp_boom_flags,
 )
 from src.vorming.source_preparation_context_v1 import build_formation_context
 from src.vorming.extract_html_v1 import extract as extract_html
@@ -94,7 +91,8 @@ from src.review.revision_workflow import (bump_patch, revise_object, current_rev
                                    with_current_revision)
 from src.vorming.semantic_replay_v1 import SEMANTIC_REPLAY_SPEC_KEY
 from src.settings.quality_evidence_v1 import record_processing, instant as quality_instant
-from src.vorming.semantic_transform_generic_v1 import canonical_source_manifest, transform_generic
+from src.vorming.source_objects_v1 import prepare_source_objects
+from src.ingest.initial_formation_v1 import PROCESSING_IN_PROGRESS, process_initial_source
 from src.documents.topic_identity_v1 import normalize_topic_label, topic_identity_key
 
 
@@ -107,7 +105,6 @@ CONSOLE_VERSION = "operations-console-v1.0.0"
 OPEN_ORIGINAL_REQUIRED_CODES = frozenset({
     "source_locator_missing", "freeze_bytes_missing", "locator_kind_mismatch", "unsupported_locator"})
 # These two normal progress reasons are written by receipt/formation below.
-PROCESSING_IN_PROGRESS = "pre_review_llm_processing_in_progress"
 NON_BLOCKING_PROCESSING_REASONS = frozenset({PROCESSING_NOT_STARTED, PROCESSING_IN_PROGRESS})
 
 
@@ -1118,162 +1115,14 @@ class OperationsConsole:
         )
         if not isinstance(registration, PendingFormation):
             return registration
-        envelope = registration.envelope
-        stored_path, previous = registration.stored_path, registration.previous
-        snapshot_id = envelope["snapshot_id"]
-        document_id, source_id = envelope["document_id"], envelope["source_id"]
-        ingest_command = envelope.get("ingest_command")
-        attempt_id = None
-        attempt_deadline = None
-        initial_eligibility = envelope["publication_eligibility"]
-        expected_revision = None
-        if self._bounded_semantic_preparation(kind, class_):
-            from src.vorming.processing_retry_v1 import reserve, now
-            limits = self._processing_limits()
-            attempt_deadline = time.monotonic() + limits.attempt
-            with self._store_write_lock():
-                prior = existing_registration(self, envelope)
-                if prior is not None:
-                    return self._receipt(prior)
-                expected_revision = self.workflow_document_store.revision_for_rows([])
-                envelope["publication_eligibility"] = PRE_REVIEW_BLOCKED
-                envelope["processing_blocker"] = PROCESSING_IN_PROGRESS
-                from src.vorming.source_processing_configuration_v1 import active_configuration
-                envelope["processing_configuration"] = active_configuration(self)
-                attempt, _ = reserve(envelope, command_id=uuid.uuid4().hex, actor_id=actor_id,
-                    revision=expected_revision, clock=now(), limits=limits, kind="ingest")
-                attempt["processing_configuration"] = deepcopy(envelope["processing_configuration"])
-                attempt_id = attempt["attempt_id"]
-                prior = create_registration(self, envelope)
-                if prior is not None:
-                    return self._receipt(prior)
-                expected_revision = self.objects_revision(snapshot_id)
-            expected_envelope = deepcopy(self._envelope(snapshot_id))
-        with self._source_attempt_failure(snapshot_id, attempt_id):
-            processing_started = quality_instant()
-            try:
-                fragments, spec = self._fragments_and_spec(
-                    kind,
-                    stored_path,
-                    data=data,
-                    document_id=document_id,
-                    source_id=source_id,
-                    title=title.strip(),
-                    family=family_hook,
-                    class_=class_,
-                    formation_context=build_formation_context(self, envelope=envelope,
-                        actor_id=actor_id, expected_revision=expected_revision,
-                        attempt=attempt if attempt_id else None, deadline=attempt_deadline,
-                        expected_envelope=expected_envelope if attempt_id else None),
-                )
-            except ConsoleError as exc:
-                if not exc.code.startswith(("pre_review_llm_", "docling_")):
-                    raise
-                if attempt_id:
-                    self._record_processing_failure(snapshot_id, attempt_id, exc)
-                    return self._receipt(self._envelope(snapshot_id))
-                blocked_envelope = deepcopy(envelope)
-                blocked_envelope["publication_eligibility"] = PRE_REVIEW_BLOCKED
-                blocked_envelope["processing_blocker"] = exc.code
-                record_processing(blocked_envelope, [], fragments=[], replay=None,
-                                  started_at=processing_started, outcome="blocked", reason=exc.code)
-                self._commit_prepared_store(
-                    envelopes={snapshot_id: blocked_envelope},
-                    snapshot_id=snapshot_id,
-                )
-                return self._receipt(blocked_envelope)
+        from src.workflows.formation_task_store_v1 import FormationTaskStore
+        from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
 
-            replay_record = spec.pop(SEMANTIC_REPLAY_SPEC_KEY, None)
-            if isinstance(replay_record, dict):
-                envelope["semantic_replay"] = deepcopy(replay_record)
-
-            manifest = {
-                "canonical_source": {
-                    "source_id": source_id,
-                    "title": title.strip(),
-                    "publisher": "V&VN",
-                    "source_url": live_url or url or f"urn:vvn:freeze:{digest}",
-                    "source_type": "interactive_tree" if kind == "boom" else kind,
-                    "source_level": 1,
-                    "canonicality": "canonical",
-                    "source_checksum": digest,
-                    "checksum_algorithm": "sha256",
-                    "integrity_status": "verified",
-                    "publication_date": source_date,
-                    "version": source_version,
-                }
-            }
-            objects = transform_generic(spec, manifest, fragments)
-            if review_path == "boom":
-                stamp_boom_flags(objects, fragments)
-            else:
-                objects = apply_admission_gate(
-                    objects,
-                    klasse=class_,
-                    fragments=fragments,
-                    document_version=source_version,
-                    source_hash=digest,
-                )
-            objects = apply_passage_register(objects)
-            if review_policy is not None:
-                from src.review.review_policy_v1 import project_policy
-                project_policy(objects, review_policy)
-            if previous:
-                envelope["object_diff"] = self._diff_objects(
-                    self.snapshot_objects(previous["snapshot_id"]),
-                    objects,
-                )
-            record_processing(envelope, objects, fragments=fragments, replay=replay_record,
-                              started_at=processing_started)
-            if attempt_id:
-                envelope["quality_processing_runs"][-1]["attempt_id"] = attempt_id
-                envelope["publication_eligibility"] = initial_eligibility
-                envelope.pop("processing_blocker", None)
-            prepared_envelopes = {snapshot_id: envelope}
-            if attempt_id:
-                from src.workflows.formation_task_store_v1 import FormationTaskStore
-                envelope = FormationTaskStore(self.workflow_document_store).activation_envelope(envelope, attempt_id)
-                prepared_envelopes[snapshot_id] = envelope
-            from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
-            review_card_preparation = prepare_activation(self.workflow_document_store, envelope, objects, fragments)
-            try:
-                transaction = self._reprocessing_transaction(snapshot_id) if attempt_id else self._store_write_lock()
-                with transaction:
-                    if attempt_id:
-                        from src.vorming.processing_retry_v1 import assert_active, finish, attach_transport, now
-                        assert_active(self._envelope(snapshot_id), attempt_id, now())
-                        if time.monotonic() >= attempt_deadline:
-                            raise ConsoleError("processing_attempt_expired")
-                        self._assert_source_work_unchanged(expected_envelope, expected_revision, "published_objects_must_not_be_rewritten")
-                        self._require_role(actor_id, "researcher")
-                        self._verified_source_bytes(expected_envelope)
-                        assert_active(self._envelope(snapshot_id), attempt_id, now())
-                        if time.monotonic() >= attempt_deadline:
-                            raise ConsoleError("processing_attempt_expired")
-                        from src.vorming.attempt_diagnostics_v1 import merge_diagnostics
-                        merge_diagnostics(envelope, self._envelope(snapshot_id))
-                        finish(envelope, attempt_id, state="succeeded", budget_aware=True)
-                        attach_transport(next(a for a in envelope["processing_attempts"] if a["attempt_id"] == attempt_id),
-                                         (replay_record or {}).get("provider_evidence", {}).get("transport", {}))
-                    self._commit_prepared_store(
-                        objects=(snapshot_id, objects), envelopes=prepared_envelopes,
-                        expected_revision=expected_revision if attempt_id else "" if ingest_command else None,
-                        review_card_preparation=review_card_preparation,
-                        formation_activation_ref=(next(reversed(envelope.get('processing_attempts') or []), {}).get('diagnostic') or {}).get('formation_evidence_ref'),
-                    )
-            except ConsoleError:
-                if not ingest_command or attempt_id:
-                    raise
-                try:
-                    prior = self._envelope(snapshot_id)
-                except ConsoleError as exc:
-                    if exc.code != "unknown_snapshot":
-                        raise
-                    prior = None
-                if prior and prior.get("ingest_command") == ingest_command:
-                    return self._receipt(prior)
-                raise
-            return self._receipt(envelope)
+        return process_initial_source(
+            self, registration, data=data, review_path=review_path,
+            review_policy=review_policy, clock=quality_instant,
+            task_store=FormationTaskStore, prepare_cards=prepare_activation,
+        )
 
     def create_review_successor(self, **command: Any) -> dict[str, Any]:
         from src.review.decision_successor_v1 import execute
@@ -1870,27 +1719,15 @@ class OperationsConsole:
                 attempt=attempt if _attempt_id else None, deadline=_attempt_deadline),
         )
         replay_record = spec.pop(SEMANTIC_REPLAY_SPEC_KEY, None)
-        manifest = canonical_source_manifest(envelope)
-        objects = transform_generic(spec, manifest, fragments)
-        if envelope["class"] == "beslisboom":
-            stamp_boom_flags(objects, fragments)
-        else:
-            objects = apply_admission_gate(
-                objects,
-                klasse=envelope["class"],
-                fragments=fragments,
-                document_version=envelope["version"],
-                source_hash=envelope["sha256"],
-            )
-        objects = apply_passage_register(objects)
+        objects = prepare_source_objects(
+            envelope, spec, fragments, tree=envelope["class"] == "beslisboom",
+            review_policy=envelope.get("review_policy") or None,
+        )
         prepared_envelope = deepcopy(envelope)
         if '_document_inputs' in envelope:
             # Source-only legacy input is a read projection. Committed runs
             # already belong to the archive; this producer emits only its run.
             prepared_envelope.pop('quality_processing_runs',None)
-        if envelope.get("review_policy"):
-            from src.review.review_policy_v1 import project_policy
-            project_policy(objects, envelope["review_policy"])
         if _attempt_id is not None and attempt.get("kind") == "resume":
             from src.vorming.recoverable_formation_v1 import preserve_unchanged
             objects = preserve_unchanged(objects, self.snapshot_objects(snapshot_id))
