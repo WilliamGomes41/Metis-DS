@@ -209,6 +209,22 @@ jobs:
       - run: python -m pip install --upgrade pip
       - run: pip install -r dependencies/requirements-dev.lock
       - run: pip install --no-deps --no-build-isolation -e .
+      - name: Guard production console ownership
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          path=scripts/check_console_ownership.py
+          test -f "$path"
+          checker="$(mktemp)"
+          entry="$(git ls-tree "$BASE_SHA" -- "$path")"
+          if [[ -n "$entry" ]]; then
+            git show "$BASE_SHA:$path" > "$checker"
+          else
+            # Initial rollout only. Always measure the actual base as well.
+            cp "$path" "$checker"
+          fi
+          python -I "$checker" --base "$BASE_SHA"
       - run: python scripts/repository_preflight.py
       - name: Release-control skill mapping
         run: python scripts/release_control_preflight.py --base origin/main
