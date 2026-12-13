@@ -74,11 +74,14 @@ def test_rename_cannot_hide_a_lost_test():
             compare({'a':'passed','c':'passed'}, {'b':'passed'}, set(), bad)
 
 
-@pytest.mark.parametrize('name', ['Dockerfile', 'Dockerfile.product-api'])
-def test_lock_inputs_are_present_at_install_time(name, tmp_path):
+# Preserve existing collection IDs for suite comparison.
+@pytest.mark.parametrize('target', ['inspection', 'product-api'], ids=['Dockerfile', 'Dockerfile.product-api'])
+def test_lock_inputs_are_present_at_install_time(target, tmp_path):
     # Stage only COPY inputs visible at the first pip install of requirements.lock.
     root = Path(__file__).resolve().parents[1]
-    for line in (root/'deployment/docker'/name).read_text().splitlines():
+    recipe = (root/'deployment/docker/Dockerfile').read_text()
+    assert f'FROM service-base AS {target}' in recipe.splitlines()
+    for line in recipe.split('\nFROM ', 1)[0].splitlines():
         if line.startswith('COPY '):
             for src in line.split()[1:-1]:
                 if (root/src).is_file():

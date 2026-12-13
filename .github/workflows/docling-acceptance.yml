@@ -128,7 +128,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: docker build -f deployment/docker/Dockerfile.docling-acceptance -t metis-standalone .
+      - run: docker build -f deployment/docker/Dockerfile.docling --target standalone -t metis-standalone .
+      - run: docker run --rm --network none metis-standalone test -s /opt/docling-models/python-dependencies.txt
       # Match the packaged acceptance target's child limit inside the same 2 GiB container.
       - name: Run the standalone PDF command with the packaged acceptance budget
         run: |
