@@ -7,19 +7,17 @@ from src.console_error import ConsoleError
 from src.ingest.document_registration_v1 import PendingFormation, create_registration, existing_registration
 from src.settings.quality_evidence_v1 import record_processing
 from src.vorming.attempt_diagnostics_v1 import merge_diagnostics
-from src.vorming.processing_retry_v1 import assert_active, attach_transport, finish, now, reserve
+from src.vorming import processing_retry_v1 as retry
 from src.vorming.semantic_replay_v1 import SEMANTIC_REPLAY_SPEC_KEY
 from src.vorming.source_objects_v1 import prepare_source_objects
 from src.vorming.source_preparation_context_v1 import build_formation_context
 from src.vorming.source_processing_configuration_v1 import active_configuration
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
-from src.workflows.formation_task_store_v1 import FormationTaskStore
-from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
 
 PROCESSING_IN_PROGRESS = "pre_review_llm_processing_in_progress"
 
 
-def process_initial_source(console, registration: PendingFormation, *, data, review_path, review_policy, clock):
+def process_initial_source(console, registration: PendingFormation, *, data, review_path, review_policy, clock, prepare_result):
     """Reserve bounded work under lock, then prepare outside the write transaction."""
     envelope = registration.envelope
     stored_path, previous = registration.stored_path, registration.previous
@@ -42,8 +40,8 @@ def process_initial_source(console, registration: PendingFormation, *, data, rev
             envelope["publication_eligibility"] = PRE_REVIEW_BLOCKED
             envelope["processing_blocker"] = PROCESSING_IN_PROGRESS
             envelope["processing_configuration"] = active_configuration(console)
-            attempt, _ = reserve(envelope, command_id=uuid.uuid4().hex, actor_id=actor_id,
-                revision=expected_revision, clock=now(), limits=limits, kind="ingest")
+            attempt, _ = retry.reserve(envelope, command_id=uuid.uuid4().hex, actor_id=actor_id,
+                revision=expected_revision, clock=retry.now(), limits=limits, kind="ingest")
             attempt["processing_configuration"] = deepcopy(envelope["processing_configuration"])
             attempt_id = attempt["attempt_id"]
             prior = create_registration(console, envelope)
@@ -103,27 +101,25 @@ def process_initial_source(console, registration: PendingFormation, *, data, rev
             envelope["quality_processing_runs"][-1]["attempt_id"] = attempt_id
             envelope["publication_eligibility"] = initial_eligibility
             envelope.pop("processing_blocker", None)
+        envelope, cards = prepare_result(envelope, objects, fragments, attempt_id)
         return _activate(
-            console, envelope, objects, fragments, replay_record,
+            console, envelope, objects, cards, replay_record,
             attempt_id=attempt_id, deadline=attempt_deadline,
             expected_envelope=expected_envelope, expected_revision=expected_revision,
         )
 
 
 def _assert_current(console, snapshot_id, attempt_id, deadline):
-    assert_active(console._envelope(snapshot_id), attempt_id, now())
+    retry.assert_active(console._envelope(snapshot_id), attempt_id, retry.now())
     if time.monotonic() >= deadline:
         raise ConsoleError("processing_attempt_expired")
 
 
-def _activate(console, envelope, objects, fragments, replay_record, *,
+def _activate(console, envelope, objects, cards, replay_record, *,
               attempt_id, deadline, expected_envelope, expected_revision):
     snapshot_id = envelope["snapshot_id"]
     actor_id = envelope["uploader_account_id"]
     ingest_command = envelope.get("ingest_command")
-    if attempt_id:
-        envelope = FormationTaskStore(console.workflow_document_store).activation_envelope(envelope, attempt_id)
-    review_card_preparation = prepare_activation(console.workflow_document_store, envelope, objects, fragments)
     try:
         transaction = console._reprocessing_transaction(snapshot_id) if attempt_id else console._store_write_lock()
         with transaction:
@@ -134,13 +130,13 @@ def _activate(console, envelope, objects, fragments, replay_record, *,
                 console._verified_source_bytes(expected_envelope)
                 _assert_current(console, snapshot_id, attempt_id, deadline)
                 merge_diagnostics(envelope, console._envelope(snapshot_id))
-                finish(envelope, attempt_id, state="succeeded", budget_aware=True)
-                attach_transport(next(a for a in envelope["processing_attempts"] if a["attempt_id"] == attempt_id),
+                retry.finish(envelope, attempt_id, state="succeeded", budget_aware=True)
+                retry.attach_transport(next(a for a in envelope["processing_attempts"] if a["attempt_id"] == attempt_id),
                                  (replay_record or {}).get("provider_evidence", {}).get("transport", {}))
             console._commit_prepared_store(
                 objects=(snapshot_id, objects), envelopes={snapshot_id: envelope},
                 expected_revision=expected_revision if attempt_id else "" if ingest_command else None,
-                review_card_preparation=review_card_preparation,
+                review_card_preparation=cards,
                 formation_activation_ref=(next(reversed(envelope.get('processing_attempts') or []), {}).get('diagnostic') or {}).get('formation_evidence_ref'),
             )
     except ConsoleError:

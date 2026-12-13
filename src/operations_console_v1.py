@@ -92,7 +92,7 @@ from src.review.revision_workflow import (bump_patch, revise_object, current_rev
 from src.vorming.semantic_replay_v1 import SEMANTIC_REPLAY_SPEC_KEY
 from src.settings.quality_evidence_v1 import record_processing, instant as quality_instant
 from src.vorming.source_objects_v1 import prepare_source_objects
-from src.workflows.initial_formation_store_v1 import PROCESSING_IN_PROGRESS, process_initial_source
+from src.ingest.initial_formation_v1 import PROCESSING_IN_PROGRESS, process_initial_source
 from src.documents.topic_identity_v1 import normalize_topic_label, topic_identity_key
 
 
@@ -1115,9 +1115,18 @@ class OperationsConsole:
         )
         if not isinstance(registration, PendingFormation):
             return registration
+        from src.workflows.formation_task_store_v1 import FormationTaskStore
+        from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
+
+        def prepare_result(envelope, objects, fragments, attempt_id):
+            store = self.workflow_document_store
+            if attempt_id:
+                envelope = FormationTaskStore(store).activation_envelope(envelope, attempt_id)
+            return envelope, prepare_activation(store, envelope, objects, fragments)
+
         return process_initial_source(
             self, registration, data=data, review_path=review_path,
-            review_policy=review_policy, clock=quality_instant,
+            review_policy=review_policy, clock=quality_instant, prepare_result=prepare_result,
         )
 
     def create_review_successor(self, **command: Any) -> dict[str, Any]:

@@ -150,7 +150,7 @@ def test_response_cannot_activate_after_concurrent_change(workflow_postgres,tmp_
             monkeypatch.setattr('src.vorming.processing_retry_v1.now',lambda:future)
         elif change=='monotonic':
             future=time.monotonic()+120
-            monkeypatch.setattr('src.operations_console_v1.time',SimpleNamespace(monotonic=lambda:future))
+            monkeypatch.setattr('src.ingest.initial_formation_v1.time',SimpleNamespace(monotonic=lambda:future))
         elif change=='source':
             console._source_cache_path(envelope).write_bytes(b'changed-source')
         else:
