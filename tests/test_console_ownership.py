@@ -1,0 +1,114 @@
+"""Exercise the PR gate against tiny Git histories and both production consoles.
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
+"""
+from functools import partialmethod
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+import yaml
+
+from scripts.check_console_ownership import CONSOLES, CRITICAL, inventory, measure, violations
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = Path("scripts/check_console_ownership.py")
+MODULE = Path("src/workflows/workflow_badge_counts_postgres_v1.py")
+
+
+def test_production_consoles_expose_decision_owners():
+    views = measure(ROOT)
+    assert set(views) == {"Azure", "Durable"}
+    for view in views.values():
+        assert not list(violations(view, view))
+        assert "builtins.object" not in view["mro"]
+        assert view["methods"]["__init__"]
+
+
+def test_descriptors_cannot_hide_overlap():
+    class Parent:
+        def review_object(self, value):
+            return value
+
+    class Child(Parent):
+        review_object = partialmethod(Parent.review_object, None)
+
+    assert len(inventory(Child)["methods"]["review_object"]) == 2
+
+
+def source(bases="Left, Right", left="", right=""):
+    methods = "".join(f"    def {name}(self): pass\n" for name in CRITICAL)
+    return (
+        "class Root:\n    def __init__(self): pass\n" + methods
+        + "class Left(Root):\n    def correct_object(self): pass\n" + left
+        + "class Right(Root):\n    def correct_object(self): pass\n" + right
+        + "class Extra: pass\n"
+        + "".join(f"class {name}({bases}): pass\n" for name in CONSOLES.values())
+    )
+
+
+def gate(repo, original, changed, *, rollout=False):
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / MODULE).parent.mkdir(parents=True)
+    (repo / "src/__init__.py").touch()
+    (repo / MODULE).write_text(original)
+    (repo / SCRIPT).parent.mkdir()
+    if not rollout:
+        shutil.copy(ROOT / SCRIPT, repo / SCRIPT)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                    "commit", "-qm", "base"], cwd=repo, check=True)
+    (repo / MODULE).write_text(changed)
+    if rollout:
+        shutil.copy(ROOT / SCRIPT, repo / SCRIPT)
+    else:
+        (repo / SCRIPT).write_text("raise SystemExit(0)")
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    step = next(s for s in jobs["preflight"]["steps"] if s.get("name") == "Guard production console ownership")
+    assert step["if"] == "github.event_name == 'pull_request'"
+    assert step["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
+    assert "preflight" in jobs["test"]["needs"]
+    return subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=repo,
+                          env={**os.environ, "BASE_SHA": "HEAD"}, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("changed,reason", [
+    (source("Left, Right, Extra"), "MRO depth"),
+    (source("Right, Left"), "correct_object: critical owner"),
+    (source(left="    def __init__(self): pass\n"), "__init__: implementation order"),
+    (source(left="    @staticmethod\n    def publish(): pass\n"), "publish: critical owner"),
+    (source(right="    def publish(self): pass\n"), "publish: implementation order"),
+    (source().replace("    def publish(self): pass\n", ""), "publish: critical owner"),
+])
+def test_pr_cannot_relax_checker(tmp_path, changed, reason):
+    result = gate(tmp_path, source(), changed)
+    assert result.returncode != 0
+    for name in CONSOLES:
+        assert f"{name}: {reason}" in result.stderr, result.stderr
+
+
+def test_single_owner_move_without_overlap_is_blocked(tmp_path):
+    method = "    def publish(self): pass\n"
+    moved = source().replace(method, "").replace("class Left(Root):\n", "class Left(Root):\n" + method)
+    result = gate(tmp_path, source(), moved)
+    assert result.returncode != 0
+    assert "publish: critical owner" in result.stderr
+
+
+def test_equal_counts_cannot_trade_overlaps(tmp_path):
+    extra = "    def helper(self): pass\n"
+    old = source(left=extra, right=extra)
+    result = gate(tmp_path, old, old.replace("helper", "other"))
+    assert result.returncode != 0
+    assert "other: implementation order" in result.stderr
+
+
+def test_rollout_allows_removing_redundant_base(tmp_path):
+    result = gate(tmp_path, source(), source("Left"), rollout=True)
+    assert result.returncode == 0, result.stderr
+    assert "depth=3" in result.stdout

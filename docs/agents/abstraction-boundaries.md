@@ -231,3 +231,44 @@ no editable inventory. Review workflow and policy edits separately. The
 independent cycle check stays in the PR handoff job. Static classification
 cannot establish semantic ownership, see arbitrary dynamic dispatch, or
 distinguish every non-SQL execute method. Review these cases explicitly.
+
+## Production console ownership (MET-295)
+
+Run `python -I scripts/check_console_ownership.py --base origin/main` from the
+repository root with the development dependencies installed. Use `--snapshot`
+alone for every method and its defining classes in Python lookup order. The
+first class owns dispatch. The remaining classes may supply explicit delegates
+or compatibility entry points. Python does not automatically invoke them all.
+
+The two classes selected by `src/console_asgi.py` were measured at `2f28ef01`.
+Depth excludes `object`. A name counts once when at least two classes define it.
+
+| Console | Depth | Overlapping function names | Including method descriptors | Constructors |
+| --- | ---: | ---: | ---: | ---: |
+| Azure | 15 | 27 | 29 | 6 |
+| Durable | 14 | 26 | 28 | 6 |
+
+The function count uses `inspect.isfunction` on each class dictionary for
+comparison with the audit. CI also includes static, class and partial methods.
+This captures the mixed definitions of `_public_account` and
+`repair_kind_for_submission` and all four implementations of `review_object`.
+
+### Decision paths
+
+| Entry point | Effective owner and control order |
+| --- | --- |
+| `correct_object` | `ReviewClosureConsole` checks the review store and mutable revision. `ClosedLoopReviewConsole._correct_source_bound_object` checks a submitted patch against its source or delegates constructed units to the kernel. `OperationsConsole._correct_object_revision` enforces roles, publication state and revision rules. |
+| `review_object` | `ReviewClosureConsole` checks configuration, selects the command context and checks mutability. `DeterministicRepairReviewConsole` gates structured repair. Ordinary decisions pass through follow-up handling in `ClosedLoopReviewConsole` to `OperationsConsole._apply_review_decision`. |
+| `submit_review_resolution` | `ReviewClosureConsole` checks the store, chooses the command scope and checks mutability before explicitly invoking `DeterministicRepairReviewConsole` for repair validation. |
+| `batch_review_normal_risk` | `ClosedLoopReviewConsole` selects the atomic command or mutation scope. `ProportionateReviewConsole` checks reviewer assignment, revision and member eligibility before individual decisions. |
+| `consider_publish` | `PublicationReadinessMixin` checks the publisher role and reads current inputs. Technical checks include the base projection and the disposition check in `ClosedLoopReviewConsole`. Review duties and source accountability feed the verdict. The lower definitions in `ClosedLoopReviewConsole` and `OperationsConsole` are shadowed at this entry point. |
+| `publish` | `OperationsConsole` checks the role, locks and reloads the selection. `DurablePublicationConsole._publish_locked` reconciles existing releases and checks readiness before a new release. During publication-state validation Azure overrides the Durable source hook to read back active sources. |
+
+The separate transaction, policy and persistence checks explain why some
+overrides remain. A shorter chain is safe only when its required checks still
+run. The preflight compares both consoles independently against the PR base.
+It rejects deeper chains, new or reordered overlaps and changes to the first
+owner of a critical method, including a move between two single owners.
+Removing redundant lower definitions is allowed. A deliberate critical
+handover requires a separately reviewed change to the base policy first.
+Behavioral tests remain necessary for changes inside method bodies.
