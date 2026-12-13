@@ -18,7 +18,12 @@ from src.ingest.ingest_limits_v1 import UrlFetcher, default_url_fetcher
 from src.ingest.source_validation_v1 import (
     classify_official_file as classify_official_file,
     normalize_upload_filename as normalize_upload_filename,
-    resolve_source, safe_path_token, safe_store_filename,
+    resolve_source, safe_path_token, safe_store_filename, safe_path_under, STORE_DIGEST_RE,
+)
+from src.ingest import unpublished_deletion_v1
+from src.ingest.unpublished_deletion_v1 import (
+    UNPUBLISHED_DELETE_EVENT as UNPUBLISHED_DELETE_EVENT,
+    unpublished_delete_permitted as unpublished_delete_permitted,
 )
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 from src.request_diagnostics_v1 import diagnostic_clock, diagnostic_phase, diagnostic_since
@@ -65,7 +70,7 @@ from src.review.four_eyes_v1 import (
 )
 from src.review.review_duty_v1 import is_slow_review_duty, next_ordinary_object_id, slow_review_kind
 from src.review.review_lane_v1 import inferred_review_path, review_lane
-from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, is_g2_locator
+from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, cleanup_after_commit, is_g2_locator
 from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes, stamp_canonical_hashes
 from src.documents.klasse_wijzigen_v1 import (
     DOCUMENT_CLASS_CHANGED_EVENT,
@@ -122,7 +127,6 @@ def stored_processing_blocked(envelope):
 
 
 PUBLISHED_ENVELOPE_STATES = frozenset({"published", "superseded", "withdrawn"})
-UNPUBLISHED_DELETE_EVENT = "unpublished_snapshot_deleted"
 PUBLICATION_PROTOCOL_VERSION = "4.5.0"
 ALLOWED_DELETE_NEXT = frozenset({"/ingest", "/review", "/tree"})
 ALLOWED_ROLES = frozenset({"researcher", "reviewer", "publisher"})
@@ -132,7 +136,6 @@ YEAR_AS_VERSION_RE = re.compile(r"^(19|20)\d{2}$")
 ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 NL_DATE_RE = re.compile(r"^(\d{2})-(\d{2})-(\d{4})$")
 SNAPSHOT_ID_RE = re.compile(r"^snap-[0-9a-f]{16}-[0-9a-f]{8}$")
-STORE_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 REVIEW_TYPE_NAMES = frozenset(
     {
         "unclassified",
@@ -173,21 +176,6 @@ SESSION_SAVE_RETRIES = 2
 
 def safe_snapshot_id(snapshot_id: str) -> str:
     return safe_path_token(snapshot_id, pattern=SNAPSHOT_ID_RE, code="unknown_snapshot")
-
-
-def safe_path_under(root: Path, *parts: str) -> Path:
-    """Resolve ``root/parts`` and require the result to stay under ``root``."""
-    if not parts:
-        raise ConsoleError("invalid_store_path")
-    resolved_root = Path(os.path.realpath(os.fspath(root)))
-    tokens = [safe_path_token(part) for part in parts]
-    joined = os.path.join(os.fspath(resolved_root), *tokens)
-    resolved = Path(os.path.realpath(joined))
-    root_s = os.fspath(resolved_root)
-    resolved_s = os.fspath(resolved)
-    if os.path.commonpath([root_s, resolved_s]) != root_s:
-        raise ConsoleError("invalid_store_path")
-    return resolved
 
 
 def utc_after(seconds: int) -> str:
@@ -413,16 +401,6 @@ def _store_source(store: ImmutableSourceStore | None, root: Path, upload: Valida
 
 def _objects_jsonl_bytes(rows: list[dict[str, Any]]) -> bytes:
     return "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows).encode("utf-8")
-
-
-def unpublished_delete_permitted(account: dict[str, Any] | None, envelope: dict[str, Any]) -> bool:
-    """D-DEL-1: de rol publisher of de uploader van dit document; NOOIT een ander account."""
-    if not account or account.get("retirement"):
-        return False
-    if "publisher" in set(account.get("roles") or []):
-        return True
-    uploader = str(envelope.get("uploader_account_id") or "")
-    return bool(uploader) and str(account.get("account_id") or "") == uploader
 
 
 # Why a page may be left out of the source; each still requires a written note.
@@ -1518,45 +1496,9 @@ class OperationsConsole:
         )
 
     def _maybe_remove_unpublished_freeze_bytes(self, envelope: dict[str, Any]) -> bool:
-        """Remove unshared unpublished source bytes from local cache and immutable storage.
-
-        MUST NOT walk ``/home/data``. MUST NOT rmtree the source store.
-        Published snapshots never reach this path.
-        """
-        digest = safe_path_token(str(envelope["sha256"]), pattern=STORE_DIGEST_RE)
-        still_used = any(
-            row.get("sha256") == digest and row.get("snapshot_id") != envelope["snapshot_id"]
-            for row in self._envelopes.values()
+        return unpublished_deletion_v1.remove_unshared_bytes(
+            self, envelope, cleanup_remote=lambda locator: cleanup_after_commit(self.immutable_source_store, locator),
         )
-        if still_used:
-            return False
-
-        remote_removed = False
-        locator = str(envelope.get("immutable_storage_locator") or "").strip()
-        immutable = self.immutable_source_store
-        if locator and immutable is not None:
-            delete_verified = getattr(immutable, "delete_verified", None)
-            if callable(delete_verified):
-                try:
-                    remote_removed = bool(delete_verified(locator))
-                except G2SourceStoreError:
-                    # Snapshot deletion must not become half-applied because external
-                    # source cleanup failed. The orphan remains recoverable/operator-visible.
-                    remote_removed = False
-
-        filename = safe_store_filename(Path(str(envelope.get("binary_path") or "")).name)
-        stored = safe_path_under(self.source_store, digest, filename)
-        local_removed = False
-        if stored.is_file():
-            stored.unlink()
-            local_removed = True
-        parent = stored.parent
-        try:
-            if parent.is_dir() and parent != self.source_store.resolve() and not any(parent.iterdir()):
-                parent.rmdir()
-        except OSError:
-            pass
-        return local_removed or remote_removed
 
     def _delete_unpublished_snapshot_authority(self, snapshot_id: str) -> None:
         """Delete the workflow-authoritative snapshot when a durable authority is configured."""
@@ -1585,28 +1527,9 @@ class OperationsConsole:
             raise ConsoleError("forbidden_reviewer_identity")
         if not confirmed:
             raise ConsoleError("delete_confirmation_required")
-        with self._store_write_lock():
-            self._reload_store_locked()
-            envelope = deepcopy(self._envelope(token))
-            # D-DEL-1: alleen de rol publisher en de uploader MOETEN verwijderen;
-            # elk ander account MAG NIET verwijderen.
-            if not unpublished_delete_permitted(account, envelope):
-                raise ConsoleError("unpublished_delete_not_permitted")
-            result = self._delete_unpublished_snapshot_locked(
-                actor_id=actor_id,
-                token=token,
-                account=account,
-                confirm_title=confirm_title,
-            )
-            # Durable implementations commit before returning. Irreversible source
-            # cleanup must never participate in the rollback-capable transition.
-            try:
-                result["freeze_bytes_removed"] = self._maybe_remove_unpublished_freeze_bytes(envelope)
-            except OSError:
-                # The document is already deleted; a cache cleanup failure must
-                # not report a failed domain transition or resurrect the snapshot.
-                result["freeze_bytes_removed"] = False
-            return result
+        return unpublished_deletion_v1.delete_unpublished_snapshot(
+            self, actor_id=actor_id, token=token, account=account, confirm_title=confirm_title,
+        )
 
     def _delete_unpublished_snapshot_locked(
         self,
@@ -1616,44 +1539,9 @@ class OperationsConsole:
         account: dict[str, Any],
         confirm_title: str,
     ) -> dict[str, Any]:
-        envelope = self._envelope(token)
-        if self.snapshot_is_published(token):
-            raise ConsoleError("published_projection_must_not_be_deleted")
-        title = str(envelope["title"])
-        if confirm_title != title:
-            raise ConsoleError("delete_title_confirmation_required")
-        digest = str(envelope["sha256"])
-        self._delete_unpublished_snapshot_authority(token)
-        self._envelopes.pop(token, None)
-        self._bindings.pop(token, None)
-        self._save_envelopes()
-        self._save_bindings()
-        append_event(
-            self._ledger_path,
-            event_type=UNPUBLISHED_DELETE_EVENT,
-            object_id=token,
-            object_version=str(envelope.get("version") or ""),
-            actor=account["username"],
-            details={
-                "snapshot_id": token,
-                "sha256": digest,
-                "title": title,
-                "actor_id": actor_id,
-                "display_name": account["display_name"],
-            },
+        return unpublished_deletion_v1.delete_locked(
+            self, actor_id=actor_id, token=token, account=account, confirm_title=confirm_title,
         )
-        return {
-            "deleted": True,
-            "snapshot_id": token,
-            "sha256": digest,
-            "title": title,
-            "actor": account["username"],
-            "freeze_bytes_removed": False,
-            "four_eyes_required": False,
-            "second_named_reviewer_required": False,
-            "capture_is_publication": False,
-            "g2": "BLOCKED",
-        }
 
     def _extract(self, kind: str, path: Path, *, document_id: str, source_id: str, deadline=None,
                  assess_pages: bool = False, accounted_pages=None) -> list[dict[str, Any]]:

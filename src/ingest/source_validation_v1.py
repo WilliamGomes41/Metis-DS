@@ -1,6 +1,7 @@
 """Validate source material before computing the command identity or writing files."""
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 import zipfile
@@ -12,6 +13,7 @@ from src.ingest.ingest_limits_v1 import UrlFetcher
 from src.review.beslisboom_path_v1 import boom_freeze_errors, is_live_rest_sole_source, is_live_rest_url
 
 
+STORE_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 SAFE_PATH_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 WORD_TYPES = {
     "application/msword",
@@ -144,3 +146,18 @@ def resolve_source(
     if url and kind == "html":
         raise ConsoleError("live_url_html_not_allowed")
     return data, filename, kind
+
+
+def safe_path_under(root: Path, *parts: str) -> Path:
+    """Resolve ``root/parts`` and require the result to stay under ``root``."""
+    if not parts:
+        raise ConsoleError("invalid_store_path")
+    resolved_root = Path(os.path.realpath(os.fspath(root)))
+    tokens = [safe_path_token(part) for part in parts]
+    joined = os.path.join(os.fspath(resolved_root), *tokens)
+    resolved = Path(os.path.realpath(joined))
+    root_s = os.fspath(resolved_root)
+    resolved_s = os.fspath(resolved)
+    if os.path.commonpath([root_s, resolved_s]) != root_s:
+        raise ConsoleError("invalid_store_path")
+    return resolved
