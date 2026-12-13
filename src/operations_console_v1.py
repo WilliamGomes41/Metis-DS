@@ -78,6 +78,7 @@ from src.vorming.recommendation_semantics_v1 import (
 )
 from src.review.open_original_v1 import OpenOriginalError, open_source_passage, researcher_visible_prose
 from src.publication import technical_readiness_v1
+from src.publication.document_publication_v1 import publish_document
 from src.publication.publish_authorization_v1 import current_review_bindings, invalidate_for_object
 from src.review.review_ledger import append_event
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
@@ -3212,51 +3213,12 @@ class OperationsConsole:
         from src.publication.publication_readiness_v1 import derive_publication_readiness
         return derive_publication_readiness(self, snapshot_id, tree_input=tree_input)
 
-    def _document_release_confirmation(self, snapshot_id: str, envelope: dict[str, Any]) -> str:
-        from src.integrity_kernel import stable_hash
-
-        return stable_hash({
-            "snapshot_id": snapshot_id,
-            "working_revision_id": envelope.get("working_revision_id"),
-            "objects_revision": self.objects_revision(snapshot_id),
-            "graph": envelope.get("decision_graph"),
-            "graph_reviews": envelope.get("decision_graph_reviews"),
-            "review_policy": envelope.get("review_policy"),
-        })
-
     def publish(self, *, actor_id: str, snapshot_id: str,
                 expected_document_revision: str | None = None) -> dict[str, Any]:
-        self._require_role(actor_id,'publisher')
-
-        def prepare_tree(header):
-            if (header.get('decision_graph') and '_document_inputs' in header
-                    and not self.snapshot_is_published(snapshot_id)):
-                return self._tree_envelope(snapshot_id, envelope=header)
-            return None
-
-        def apply(tree_input):
-            self._reload_store_locked()
-            if getattr(self, "object_release_sources", None):
-                header = self._envelope(snapshot_id)
-                if header.get("class") != "beslisboom" or not header.get("decision_graph"):
-                    raise ConsoleError("object_publication_required")
-                tree_input = prepare_tree(header)
-                current = tree_input if tree_input is not None else header
-                if expected_document_revision != self._document_release_confirmation(snapshot_id, current):
-                    raise ConsoleError("document_release_selection_changed")
-            return self._publish_locked(actor_id=actor_id, snapshot_id=snapshot_id, tree_input=tree_input)
-
-        tree_input = None
-        if not getattr(self, "object_release_sources", None):
-            tree_input = prepare_tree(self._envelope(snapshot_id))
-        from src.workflows.workflow_transaction_v1 import workflow_transaction
-
-        with self._store_write_lock():
-            # Context review and publication share this snapshot barrier.
-            with workflow_transaction(self.workflow_review_store) as connection:
-                connection.execute("SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
-                                   (snapshot_id,))
-                return apply(tree_input)
+        return publish_document(
+            self, actor_id=actor_id, snapshot_id=snapshot_id,
+            expected_document_revision=expected_document_revision,
+        )
 
     def live_snapshot(self, *, family: str, class_: str) -> dict[str, Any] | None:
         envelopes = self.list_document_cards()
