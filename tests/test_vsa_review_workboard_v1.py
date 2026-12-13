@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
 from src.g2_source_store import G2SourceStoreError, build_g2_locator
 from src.operations_console_v1 import review_stacks
+from src.publication.publish_authorization_v1 import current_review_bindings
 from src.review.proportionate_review_v1 import ProportionateReviewConsole
 from src.review.review_workboard_v1 import review_work_item
 
@@ -45,9 +46,10 @@ class _QueueConsole(ProportionateReviewConsole):
     def snapshot_objects(self, _snapshot_id: str, *, envelope=None) -> list[dict[str, Any]]:
         return deepcopy(self._test_objects)
 
-    def object_review_bindings(self, _snapshot_id: str, **kwargs) -> list[dict[str, Any]]:
+    def object_review_bindings(self, _snapshot_id: str, *, objects=None) -> list[dict[str, Any]]:
         from tests.review_authority_fixture_support import approved_bindings
-        return approved_bindings(self._test_objects)
+        rows = self._test_objects if objects is None else objects
+        return current_review_bindings(rows, approved_bindings(self._test_objects))
 
     def review_source_fragments(self, _snapshot_id, **kwargs):
         from test_t4_single_knowledge_path_invariants import _allowed_source
