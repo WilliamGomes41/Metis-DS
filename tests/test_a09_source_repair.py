@@ -459,3 +459,40 @@ def _assert_failed_command_readback(console, fresh, sid, before, events=None):
         if events is not None:
             from src.review.review_ledger import read_events
             assert read_events(restarted._ledger_path) == events
+
+
+@pytest.mark.parametrize("azure", [False, True], ids=["durable", "azure"])
+def test_correction_replay_keeps_one_revision_and_audit_pair(tmp_path, production_console, azure):
+    from src.console_error import ConsoleError
+    from tests.test_publication_chain_recovery_v1 import FakeBlobStore
+
+    blobs = FakeBlobStore() if azure else None
+
+    def factory():
+        return production_console(
+            root=ROOT, azure=azure, immutable_source_store=blobs,
+            processing_binder=lambda console: None,
+            source_store=tmp_path / "sources", runtime=tmp_path / "runtime",
+        )
+
+    console, sid, obj, reviewer, fresh = setup_repair(
+        tmp_path, factory=factory, production_console=production_console,
+    )
+    command = dict(
+        actor_id=reviewer["account_id"], snapshot_id=sid, object_id=obj["object_id"],
+        expected_revision=console.objects_revision(sid),
+        patch={"reason": "Hercontrole", "operations": [
+            {"op": "set", "path": "content.clean_text", "value": obj["content"]["clean_text"]},
+        ]},
+    )
+    before = console.workflow_review_store.read_events()
+    revised = console.correct_object(**command)
+    assert revised["object_version"] != obj["object_version"]
+    restarted = fresh()
+    with pytest.raises(ConsoleError, match="snapshot_object_write_conflict"):
+        restarted.correct_object(**command)
+    assert restarted._current_object(sid, obj["object_id"]) == revised
+    events = restarted.workflow_review_store.read_events()[len(before):]
+    assert [event["event_type"] for event in events] == ["revision_created", "quality_object_corrected"]
+    assert all(event["object_version"] == revised["object_version"] for event in events)
+    assert events[0]["details"]["previous_object_version"] == obj["object_version"]
