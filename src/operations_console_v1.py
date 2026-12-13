@@ -71,11 +71,7 @@ from src.review.review_duty_v1 import is_slow_review_duty, next_ordinary_object_
 from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, cleanup_after_commit, is_g2_locator
 from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes, stamp_canonical_hashes
-from src.documents.klasse_wijzigen_v1 import (
-    DOCUMENT_CLASS_CHANGED_EVENT,
-    is_cross_model_class_change,
-    source_identity_fields,
-)
+from src.documents import klasse_wijzigen_v1
 from src.object_taxonomy_v1 import review_priority_rank
 from src.vorming.recommendation_semantics_v1 import (
     CONFIRMED_FIELD as CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD,
@@ -84,7 +80,6 @@ from src.review.open_original_v1 import OpenOriginalError, open_source_passage
 from src.publication import technical_readiness_v1
 from src.publication.document_publication_v1 import publish_document
 from src.publication.publish_authorization_v1 import current_review_bindings, invalidate_for_object
-from src.review.review_ledger import append_event
 from src.review.ingest_review_v1 import resolve_ingest_review
 from src.review import relation_confirmation_v1
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
@@ -1925,96 +1920,7 @@ class OperationsConsole:
             )
         return self._receipt(envelope)
 
-    def _full_rereview_rows(self, rows: list[dict[str, Any]]) -> None:
-        for row in current_revisions(rows):
-            governance = row.setdefault("governance", {})
-            governance["validation_status"] = "needs_review"
-            governance["validated_by"] = None
-            governance["validation_date"] = None
-            governance["review_snapshot_hash"] = None
-
-    def _record_class_change_event(
-        self,
-        *,
-        account: dict[str, Any],
-        envelope: dict[str, Any],
-        from_class: str,
-        to_class: str,
-        model: str,
-    ) -> None:
-        append_event(
-            self._ledger_path,
-            event_type=DOCUMENT_CLASS_CHANGED_EVENT,
-            object_id=envelope["snapshot_id"],
-            object_version=str(envelope.get("version") or ""),
-            actor=account["username"],
-            details={
-                "snapshot_id": envelope["snapshot_id"],
-                "sha256": envelope["sha256"],
-                "title": envelope["title"],
-                "from_class": from_class,
-                "to_class": to_class,
-                "actor_id": account["account_id"],
-                "display_name": account["display_name"],
-                "model": model,
-            },
-        )
-
-    def promote_class(
-        self,
-        *,
-        actor_id: str,
-        snapshot_id: str,
-        new_class: str,
-    ) -> dict[str, Any]:
-        account = self._require_role(actor_id, "reviewer")
-        if new_class not in ALLOWED_CLASSES:
-            raise ConsoleError("invalid_class")
-        live = self._envelope(snapshot_id)
-        if self.snapshot_is_published(snapshot_id):
-            raise ConsoleError("published_class_change_blocked")
-        from_class = live["class"]
-        if new_class == from_class:
-            raise ConsoleError("class_unchanged")
-        if is_cross_model_class_change(from_class, new_class):
-            # Re-forming the source for another model is new formation work. It
-            # never rewrites this WorkingRevision in place (T11): it is created as
-            # an explicit successor (create_review_successor with class_).
-            raise ConsoleError("decision_graph_class_change_requires_successor" if live.get("decision_graph")
-                               else "knowledge_class_change_requires_successor")
-        identity_before = source_identity_fields(live)
-        original_rows, expected_revision = self.snapshot_objects_and_revision(snapshot_id, include_blocked=True)
-        _, freeze_bytes = self._verified_source_bytes(live)
-        envelope = deepcopy(live)
-        new_envelopes = deepcopy(review_envelopes_view(self))
-        new_bindings = deepcopy(review_bindings_view(self))
-        rows = deepcopy(original_rows)
-        envelope["class"] = new_class
-        self._full_rereview_rows(rows)
-        new_envelopes[snapshot_id] = envelope
-        new_bindings[snapshot_id] = invalidate_for_object(new_bindings.get(snapshot_id, []), "")
-        new_bindings[snapshot_id] = [{**row, "valid": False} for row in new_bindings.get(snapshot_id, [])]
-        with self._store_write_lock():
-            self._reload_store_locked()
-            self._require_role(actor_id, "reviewer")
-            self._assert_source_work_unchanged(live, expected_revision, "published_class_change_blocked")
-            self._commit_prepared_store(
-                objects=(snapshot_id, rows),
-                envelopes=new_envelopes,
-                bindings=new_bindings,
-                expected_revision=expected_revision,
-                ledger_fn=lambda: self._record_class_change_event(
-                    account=account,
-                    envelope=envelope,
-                    from_class=from_class,
-                    to_class=new_class,
-                    model="same_model",
-                ),
-            )
-        receipt = self._receipt(envelope)
-        if source_identity_fields(receipt) != identity_before:
-            raise ConsoleError("source_identity_must_not_change")
-        return receipt
+    promote_class = klasse_wijzigen_v1.promote_class
 
     def next_review_object_id(self, snapshot_id: str, object_id: str) -> str:
         envelope = self._envelope(snapshot_id)
