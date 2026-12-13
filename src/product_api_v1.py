@@ -21,6 +21,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.openapi.utils import get_openapi
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.jsonl_input import read_optional_jsonl as _read_jsonl
 from .abstain_catalog_v1 import sentence_for
 from .settings.api_access_v1 import CHECK_SCOPE, ApiAccessPrincipal, ApiAccessStoreError, PostgresApiAccessStore
 from .retrieval.answerability_gate_v1 import AnswerabilityConfig
@@ -321,12 +322,6 @@ def _read_json(path: Path, default: Any) -> Any:
     if not path.exists():
         return default
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
 def _read_presented_credential(authorization: str | None, header_credential: str | None) -> str | None:

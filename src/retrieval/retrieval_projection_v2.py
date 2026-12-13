@@ -26,6 +26,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Iterable
 
+from src.jsonl_input import read_optional_jsonl, read_required_jsonl as read_jsonl
 from src.integrity_kernel import stable_hash as canonical_hash
 from src.object_taxonomy_v1 import published_object_type
 from src.knowledge_relations_v1 import (
@@ -80,10 +81,6 @@ CONTEXT_LABELS = {
     "parent": "Bovenliggende context",
     "child": "Onderdeel",
 }
-
-
-def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def write_jsonl(rows: Iterable[dict[str, Any]], path: Path) -> None:
@@ -449,7 +446,7 @@ def main() -> int:
     ap.add_argument("--report", type=Path, required=True)
     args = ap.parse_args()
 
-    envelopes = read_jsonl(args.input) if args.input.exists() else []
+    envelopes = read_optional_jsonl(args.input)
     records, blocked = build_projection(envelopes)
     write_jsonl(records, args.out)
     report = {

@@ -4,11 +4,12 @@ from __future__ import annotations
 import argparse, json
 from pathlib import Path
 from typing import Any
+from src.jsonl_input import read_required_jsonl
 from src.integrity_kernel import exact_review_snapshot_hash
 from src.review.review_duty_v1 import review_duty_for
 
 def read_jsonl(p:Path)->list[dict[str,Any]]:
-    return [json.loads(x) for x in p.read_text(encoding='utf-8').splitlines() if x.strip()]
+    return read_required_jsonl(p)
 
 def build(rows:list[dict[str,Any]], track:str, *, review_path="richtlijn", bindings=(), fragments=None)->list[dict[str,Any]]:
     bindings=tuple(bindings)

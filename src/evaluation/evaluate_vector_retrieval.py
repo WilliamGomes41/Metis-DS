@@ -8,7 +8,8 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from src.retrieval.semantic_vector_retrieval_v1 import LocalVectorIndex, VectorConfig, read_jsonl
+from src.jsonl_input import read_optional_jsonl as read_jsonl
+from src.retrieval.semantic_vector_retrieval_v1 import LocalVectorIndex, VectorConfig
 
 EVALUATOR_VERSION = "vector-retrieval-eval-v1.0.0"
 

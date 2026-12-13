@@ -20,14 +20,15 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Any
 
+from src.jsonl_input import read_optional_jsonl as read_jsonl
 from src.integrity_kernel import stable_hash
 
 try:
     from .lexical_retrieval_v1 import LexicalIndex, RetrievalConfig
-    from .semantic_vector_retrieval_v1 import LocalVectorIndex, VectorConfig, read_jsonl
+    from .semantic_vector_retrieval_v1 import LocalVectorIndex, VectorConfig
 except ImportError:  # direct script execution
     from lexical_retrieval_v1 import LexicalIndex, RetrievalConfig
-    from semantic_vector_retrieval_v1 import LocalVectorIndex, VectorConfig, read_jsonl
+    from semantic_vector_retrieval_v1 import LocalVectorIndex, VectorConfig
 
 ENGINE_VERSION = "hybrid-rrf-v1.0.0"
 
