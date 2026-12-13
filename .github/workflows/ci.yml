@@ -218,10 +218,17 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git cat-file -e "$BASE_SHA^{commit}"
+          inputs=(dependencies/requirements.lock dependencies/requirements-console.txt
+                  dependencies/requirements-retrieval.txt pyproject.toml .dockerignore
+                  tests/check_service_image.sh src/cli.py src/service_app.py
+                  src/product_api_v1.py src/retrieval/)
           for recipe in Dockerfile Dockerfile.product-api; do
-            if ! git diff --quiet "$BASE_SHA" HEAD -- "$recipe" dependencies/requirements.lock dependencies/requirements-console.txt .dockerignore; then
+            if ! git diff --quiet "$BASE_SHA" HEAD -- "$recipe" "${inputs[@]}"; then
               git archive HEAD | docker build -f "$recipe" -t "metis-check:${recipe,,}" -
               docker run --rm --network none "metis-check:${recipe,,}" vvn-data-service --help
+              endpoint=8000/health
+              if [[ "$recipe" == Dockerfile.product-api ]]; then endpoint=8080/v1/health; fi
+              bash tests/check_service_image.sh "metis-check:${recipe,,}" "$endpoint"
             fi
           done
       - name: Generate Product API v1 contract

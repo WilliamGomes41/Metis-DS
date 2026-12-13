@@ -84,6 +84,9 @@ def test_lock_inputs_are_present_at_install_time(name, tmp_path):
                 if (root/src).is_file():
                     (tmp_path/Path(src).name).write_bytes((root/src).read_bytes())
         if '-r requirements.lock' in line:
+            assert '-r requirements-retrieval.txt' in line.split('#', 1)[0]
+            assert (tmp_path/'requirements-retrieval.txt').read_bytes() == (
+                root/'dependencies/requirements-retrieval.txt').read_bytes()
             break
     else:
         pytest.fail('lock installation missing')
