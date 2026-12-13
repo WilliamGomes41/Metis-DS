@@ -1,7 +1,11 @@
 """MET-43: real protected Review after another runtime wins preparation.
 
-# release-control-evidence: scope/belofte opslag concurrent stale recovery
-# release-control-evidence: toegang kwaliteit slop releasebewijs
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale recovery
+# release-control-evidence: toegang
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 
 from tests.ko_review_fixture_support import affirmative_assessment
@@ -252,3 +256,28 @@ def test_composed_review_final_event_failure_rolls_back_all_participants(system,
     after = durable(restart_production(b), sid)
     assert after['objects'] != before['objects']
     assert after['bindings'] and after['events'] != before['events']
+
+
+def test_concurrent_first_approval_commits_one_decision_and_one_audit(system, monkeypatch):
+    a, b, accounts, sid, focal = system
+    revision = a.objects_revision(sid)
+    with prepared_handoff(a, monkeypatch) as (pool, prepared, resume):
+        pending = pool.submit(approve, a, accounts, sid, focal, expected_revision=revision)
+        assert prepared.wait(15)
+        approve(b, accounts, sid, focal, expected_revision=revision)
+        winner = durable(b, sid)
+        resume.set()
+        with pytest.raises(ConsoleError, match='snapshot_object_write_conflict'):
+            pending.result(timeout=15)
+
+    fresh = restart_production(b)
+    assert durable(fresh, sid) == winner
+    events = [event for event in winner['events'] if event.get('object_id') == focal['object_id']]
+    track = focal['governance']['review_track']
+    approvals = [event for event in events if event['event_type'] == f'{track}_review_approve']
+    assert len(approvals) == 1
+    saved = next(obj for obj in fresh.snapshot_objects(sid) if obj['object_id'] == focal['object_id'])
+    assert approvals[0]['details']['reviewer_id'] == accounts['researcher']['account_id']
+    assert approvals[0]['details']['review_snapshot_hash'] == compute_canonical_object_hash(saved)
+    bindings = [row for row in fresh.object_review_bindings(sid) if row['object_id'] == focal['object_id']]
+    assert [row['reviewer_id'] for row in bindings] == [accounts['researcher']['account_id']]

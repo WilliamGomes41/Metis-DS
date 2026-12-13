@@ -177,7 +177,30 @@ def test_toc_crumb_must_not_bind_as_dit_klopt_parent() -> None:
     assert _resolve("Preventie van vallen", headings) == ""
 
 
-def test_dit_klopt_caller_still_uses_resolve_found_under_parent() -> None:
-    source = (ROOT / "src/operations_console_v1.py").read_text(encoding="utf-8")
-    assert "resolve_found_under_parent" in source
-    assert 'documentpositie_action == "dit_klopt"' in source
+def test_dit_klopt_caller_still_uses_resolve_found_under_parent(tmp_path, production_console, monkeypatch):
+    from src.review import first_review_v1
+    from src.review.knowledge_path_v1 import content_reviewable
+    from tests.ko_review_fixture_support import affirmative_assessment
+    from tests.production_support import restart_production
+    from tests.test_t12_publication_readiness_authority import _console
+
+    console, sid = _console(tmp_path, production_console=production_console)
+    target = next(row for row in console.snapshot_objects(sid) if content_reviewable(row))
+    resolved = []
+
+    def record_parent(obj, objects):
+        parent = resolve_found_under_parent(obj, objects)
+        resolved.append((obj["object_id"], parent))
+        return parent
+
+    monkeypatch.setattr(first_review_v1, "resolve_found_under_parent", record_parent)
+    console.review_object(
+        actor_id=console._envelope(sid)["named_reviewers"][0], snapshot_id=sid,
+        object_id=target["object_id"], expected_revision=console.objects_revision(sid),
+        decision="approve", confirmed_object_type="definition", documentpositie_action="dit_klopt",
+        assessment=affirmative_assessment(), evidence_not_applicable=True,
+    )
+    saved = restart_production(console)._current_object(sid, target["object_id"])
+    passage = saved["metadata"]["review_passage"]
+    assert passage["documentpositie_action"] == "dit_klopt"
+    assert resolved == [(target["object_id"], passage["documentpositie"]["parent_object_id"])]
