@@ -1,4 +1,9 @@
-"""PR evidence must cover the old test IDs, not just the current collection."""
+"""PR evidence must cover the old test IDs, not just the current collection.
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
+"""
 import json
 import subprocess
 import sys
