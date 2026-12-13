@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from tests.test_azure_source_processing import ImmutableBlobFixture
 from tests.ko_review_fixture_support import affirmative_assessment
 from tests.semantic_fixture_support import bind_fixture_selections
 
@@ -199,8 +200,7 @@ def test_sentence_boundary_rule_covers_the_reported_break() -> None:
     assert is_truncated_sentence(MERGED) is False
 
 
-def test_reviewer_can_create_new_version_from_literal_source_context(tmp_path: Path, monkeypatch, *, production_app, production_console) -> None:
-    console, researcher, reviewer = _console(tmp_path, production_console=production_console)
+def _ingest_sentence(console, researcher, reviewer):
     source = f"<html><body><h1>Eenzaamheid</h1><p>{FIRST}</p><p>{CONTINUATION}</p></body></html>"
     receipt = console.ingest(
         actor_id=researcher["account_id"],
@@ -216,7 +216,51 @@ def test_reviewer_can_create_new_version_from_literal_source_context(tmp_path: P
         family="eenzaamheid",
         named_reviewers=[reviewer["account_id"]],
     )
-    snapshot_id = receipt["snapshot_id"]
+    return receipt["snapshot_id"]
+
+
+@pytest.mark.parametrize("azure", [False, True], ids=["durable", "azure"])
+def test_continuation_audit_rollback_and_retry(tmp_path, production_console, monkeypatch, azure):
+    source = ImmutableBlobFixture()
+
+    def start(**options):
+        return production_console(azure=azure, immutable_source_store=source, **options)
+
+    console, researcher, reviewer = _console(tmp_path, production_console=start)
+    sid = _ingest_sentence(console, researcher, reviewer)
+    oid = _split_existing_object(console, sid)
+    command = dict(snapshot_id=sid, object_id=oid, expected_revision=console.objects_revision(sid))
+    before = console.snapshot_objects(sid, include_blocked=True)
+    events = console.workflow_review_store.read_events()
+    with pytest.raises(ConsoleError, match="reviewer_role_required"):
+        console.accept_source_continuation(actor_id=researcher["account_id"], **command)
+    command["actor_id"] = reviewer["account_id"]
+    with pytest.raises(ConsoleError, match="snapshot_object_write_conflict"):
+        console.accept_source_continuation(**{**command, "expected_revision": "stale"})
+
+    def interrupt(*args, **kwargs):
+        raise RuntimeError("interrupted continuation audit")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("src.review.object_correction_v1.append_event", interrupt)
+        with pytest.raises(RuntimeError, match="interrupted continuation audit"):
+            console.accept_source_continuation(**command)
+
+    retry = start(root=tmp_path / "restart", processing_binder=bind_fixture_selections)
+    assert retry.snapshot_objects(sid, include_blocked=True) == before
+    assert retry.workflow_review_store.read_events() == events
+    revised = retry.accept_source_continuation(**command)
+    assert revised["content"]["clean_text"] == MERGED
+    assert revised["governance"]["validation_status"] == "needs_review"
+    assert revised["governance"]["publication_status"] == "unpublished"
+    written = [e["event_type"] for e in retry.workflow_review_store.read_events()
+               if e["object_id"] == oid and e["object_version"] == revised["object_version"]]
+    assert written.count("revision_created") == written.count("quality_object_corrected") == 1
+
+
+def test_reviewer_can_create_new_version_from_literal_source_context(tmp_path: Path, monkeypatch, *, production_app, production_console) -> None:
+    console, researcher, reviewer = _console(tmp_path, production_console=production_console)
+    snapshot_id = _ingest_sentence(console, researcher, reviewer)
     initial = console.snapshot_objects(snapshot_id)
     initial_texts = [str((row.get("content") or {}).get("clean_text") or "") for row in initial]
     assert any("Jong Gierveld 6-item versie voor wijkverpleegkundigen" in text for text in initial_texts)

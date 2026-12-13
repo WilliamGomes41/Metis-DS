@@ -52,7 +52,6 @@ if TYPE_CHECKING:
 
 from src.vorming.admission_gate_v1 import (
     GATE_BLOCKED,
-    admission_of,
     is_admission_blocked,
 )
 from src.vorming.candidate_eligibility_v1 import candidate_eligibility_of
@@ -81,7 +80,7 @@ from src.object_taxonomy_v1 import review_priority_rank
 from src.vorming.recommendation_semantics_v1 import (
     CONFIRMED_FIELD as CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD,
 )
-from src.review.open_original_v1 import OpenOriginalError, open_source_passage, researcher_visible_prose
+from src.review.open_original_v1 import OpenOriginalError, open_source_passage
 from src.publication import technical_readiness_v1
 from src.publication.document_publication_v1 import publish_document
 from src.publication.publish_authorization_v1 import current_review_bindings, invalidate_for_object
@@ -89,7 +88,7 @@ from src.review.review_ledger import append_event
 from src.review.ingest_review_v1 import resolve_ingest_review
 from src.review import relation_confirmation_v1
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
-from src.review import first_review_v1, object_correction_v1, second_review_v1
+from src.review import first_review_v1, object_correction_v1, second_review_v1, source_continuation_v1
 from src.review.revision_workflow import (bump_patch, revise_object, current_revisions,
                                    with_current_revision)
 from src.settings.quality_evidence_v1 import record_processing, instant as quality_instant
@@ -2060,95 +2059,7 @@ class OperationsConsole:
             logging.getLogger(__name__).warning(
                 "correction_recovery_failed error_type=%s", type(recovery_exc).__name__)
 
-    def accept_source_continuation(
-        self,
-        *,
-        actor_id: str,
-        snapshot_id: str,
-        object_id: str,
-        expected_revision: str | None = None,
-    ) -> dict[str, Any]:
-        """Create a reviewable revision from one literal adjacent continuation."""
-        reviewer = self._require_role(actor_id, "reviewer")
-        envelope = self._envelope(snapshot_id)
-        if actor_id not in envelope["named_reviewers"]:
-            raise ConsoleError("reviewer_not_named_on_snapshot")
-        current = self.snapshot_objects(snapshot_id, for_update=True)
-        index = next((i for i, row in enumerate(current) if row.get("object_id") == object_id), -1)
-        if index < 0:
-            raise ConsoleError("unknown_object")
-        target = current[index]
-        if (target.get('metadata') or {}).get('human_annotation'):
-            raise ConsoleError('annotation_source_owned')
-        proposal = admission_of(target).get("expand_merge") or {}
-        parts = list(proposal.get("parts") or [])
-        if (
-            proposal.get("kind") != "sentence_continuation"
-            or not proposal.get("source_bound")
-            or len(parts) != 2
-        ):
-            raise ConsoleError("source_continuation_not_available")
-        neighbor = None
-        for row in current[index + 1 :]:
-            if row.get("object_type") == "document" or row.get("object_type") == "heading" or row.get("proposed_object_type") == "heading":
-                continue
-            neighbor = row
-            break
-        neighbor_text = re.sub(r"\s+", " ", str((neighbor or {}).get("content", {}).get("clean_text") or "")).strip()
-        if neighbor is None or not neighbor_text.startswith(parts[1]):
-            raise ConsoleError("source_continuation_changed")
-        merged_text = re.sub(r"\s+", " ", str(proposal.get("merged_text") or "")).strip()
-        target_text = re.sub(r"\s+", " ", str((target.get("content") or {}).get("clean_text") or "")).strip()
-        if parts[0] != target_text or merged_text != f"{parts[0]} {parts[1]}":
-            raise ConsoleError("source_continuation_changed")
-        target_source = researcher_visible_prose(
-            str(self.open_source_passage(snapshot_id=snapshot_id, object_id=object_id).get("passage") or "")
-        )
-        neighbor_source = researcher_visible_prose(
-            str(self.open_source_passage(snapshot_id=snapshot_id, object_id=str(neighbor["object_id"])).get("passage") or "")
-        )
-        if parts[0] not in target_source or parts[1] not in neighbor_source:
-            raise ConsoleError("source_continuation_not_literal")
-
-        # Validate the expanded selection before writing review or revision evidence.
-        from src.vorming.knowledge_materialisation_v1 import materialise_knowledge_candidates, MaterialisationError
-        source_path, _ = self._verified_source_bytes(envelope)
-        fragments = self._read_source_fragments(envelope, source_path)
-        spans = deepcopy((target.get("metadata") or {}).get("semantic_passage", {}).get("spans") or [])
-        following = deepcopy((neighbor.get("metadata") or {}).get("semantic_passage", {}).get("spans") or [])
-        if not spans or len(following) != 1:
-            raise ConsoleError("materialisation_span_invalid")
-        following[0]["end"] -= len(neighbor_text) - len(parts[1])
-        if (spans[-1]["block_id"] == following[0]["block_id"]
-                and following[0]["start"] == spans[-1]["end"] + 1):
-            spans[-1]["end"] = following[0]["end"]
-        else:
-            spans.extend(following)
-        selection = {"decision_kind": "semantic_selection", "selection_origin": "proposal_selected",
-                     "spans": spans, "source_text": merged_text}
-        try:
-            materialise_knowledge_candidates([selection], document_id=envelope["document_id"], fragments=fragments)
-        except MaterialisationError as exc:
-            raise ConsoleError("pre_review_llm_proposal_rejected", exc.code) from exc
-
-        return self.correct_object(
-            actor_id=reviewer["account_id"],
-            snapshot_id=snapshot_id,
-            object_id=object_id,
-            patch={
-                "reason": "Afgebroken zin aangevuld met direct aansluitende brontekst.",
-                "operations": [
-                    {"op": "set", "path": "content.clean_text", "value": merged_text},
-                    {"op": "set", "path": "content.raw_text", "value": merged_text},
-                ],
-            },
-            additional_source_fragments=list((neighbor.get("provenance") or {}).get("source_fragments") or []),
-            materialisation_decision=selection,
-            rereview_scope="object",
-            expected_revision=expected_revision,
-        )
-
-    _apply_source_continuation = accept_source_continuation
+    accept_source_continuation = source_continuation_v1.accept_source_continuation
 
     def silently_edit_object(self, snapshot_id: str, object_id: str, _patch: dict[str, Any]) -> None:
         self._envelope(snapshot_id)
