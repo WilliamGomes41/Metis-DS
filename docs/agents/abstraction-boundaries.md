@@ -257,7 +257,7 @@ This captures the mixed definitions of `_public_account` and
 
 | Entry point | Effective owner and control order |
 | --- | --- |
-| `correct_object` | `ReviewClosureConsole` checks the review store and mutable revision. `ClosedLoopReviewConsole._correct_source_bound_object` checks a submitted patch against its source or delegates constructed units to the kernel. `OperationsConsole._correct_object_revision` enforces roles, publication state and revision rules. |
+| `correct_object` | `ReviewClosureConsole` checks the review store and mutable revision. `ClosedLoopReviewConsole._correct_source_bound_object` checks a submitted patch against its source or delegates constructed units to the kernel. `OperationsConsole._correct_object_revision` binds the Review operation in `src/review/object_correction_v1.py`, which enforces roles, publication state and revision rules. |
 | `review_object` | `ReviewClosureConsole` checks configuration, selects the command context and checks mutability. `DeterministicRepairReviewConsole` gates structured repair. Ordinary decisions pass through follow-up handling in `ClosedLoopReviewConsole` to `OperationsConsole._apply_review_decision`. |
 | `submit_review_resolution` | `ReviewClosureConsole` checks the store, chooses the command scope and checks mutability before explicitly invoking `DeterministicRepairReviewConsole` for repair validation. |
 | `batch_review_normal_risk` | `ClosedLoopReviewConsole` selects the atomic command or mutation scope. `ProportionateReviewConsole` checks reviewer assignment, revision and member eligibility before individual decisions. |
@@ -272,3 +272,24 @@ owner of a critical method, including a move between two single owners.
 Removing redundant lower definitions is allowed. A deliberate critical
 handover requires a separately reviewed change to the base policy first.
 Behavioral tests remain necessary for changes inside method bodies.
+
+### Object corrections (MET-272)
+
+Both console compositions use the same operation. The direct
+`OperationsConsole.correct_object` entry remains available for existing callers.
+Source continuation uses the public entry, including the source check.
+Structured source repairs and merges already bind their evidence and call
+`_correct_object_revision` directly. Both names on the base console bind the
+same function. Do not remove the intermediate source check from
+`ClosedLoopReviewConsole` while its base offers direct revision access.
+
+* `review/object_correction_v1.py` checks the actor, assignment, scope,
+  publication state and expected revision. It owns the write decision.
+* `review/correction_preparation_v1.py` prepares a successor using the existing
+  revision, materialisation, evidence and admission rules. Preparation writes
+  neither object history nor audit records.
+* Under the existing write lock and reprocessing transaction, Review reloads
+  the state and checks source, revision, mutability, applicable fragments and
+  actor permissions again. The existing store commits history, any envelope
+  update, invalidated bindings and the two audit events together. A stale
+  caller must reload. A failed write uses the existing recovery path.
