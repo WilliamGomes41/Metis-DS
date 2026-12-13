@@ -765,13 +765,16 @@ def test_block_a_parent_choice_command_confirms_the_selected_relation(tmp_path: 
     )
 
 
-def test_block_a_does_not_open_publish_or_recreate_handoff() -> None:
+def test_block_a_does_not_open_publish_or_recreate_handoff(tmp_path: Path, *, production_console) -> None:
+    console = _console(tmp_path, production_console=production_console)
+    accounts = _accounts(console)
+    sid = _ingest(console, accounts)["snapshot_id"]
+    result = console.publish(actor_id=accounts["publisher"]["account_id"], snapshot_id=sid)
+    assert result["status"] == "BLOCKED"
+    assert result["g2"] == "BLOCKED"
+    assert result["cutover"] is False
+    assert not console.snapshot_is_published(sid)
     assert not (ROOT / "HANDOFF.md").exists()
-    source = (ROOT / "src/operations_console_v1.py").read_text(encoding="utf-8")
-    assert '"g2": "BLOCKED"' in source
-    # Since D6b the publish refusal lives only in the PostgreSQL publication console.
-    durable = (ROOT / "src/publication/durable_publication_console_v1.py").read_text(encoding="utf-8")
-    assert '"status":"BLOCKED"' in durable and '"g2":considered.get("g2","BLOCKED")' in durable
 
 
 # === ACCEPTANCE BLOCK B ===

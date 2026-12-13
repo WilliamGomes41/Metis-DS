@@ -58,6 +58,8 @@ def test_unpublished_deletion_after_restart(production_console, tmp_path, monkey
     assert source.blobs[locator] == upload["data"]
     result = retry.delete_unpublished_snapshot(actor_id=author, **args)
     assert result["deleted"] and result["freeze_bytes_removed"]
+    assert result["g2"] == "BLOCKED"
+    assert result["capture_is_publication"] is False
     assert removed == [locator]
     restarted = start("after")
     assert restarted.workflow_document_store.get_envelope(sid) is None
