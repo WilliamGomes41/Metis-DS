@@ -509,3 +509,26 @@ def test_configuration_excludes_diagnostics_and_review_links_to_insight(tmp_path
     other = _client(console, production_app=production_app)
     _login(other, "reviewer.other")
     assert snapshot_id not in other.get("/settings").text
+
+
+def test_document_insight_does_not_retry_or_send_partial_data_on_read_error(
+    tmp_path, monkeypatch, *, production_app, production_console,
+):
+    console, _, _, _, snapshot_id = _system(tmp_path, production_console=production_console)
+    client = _client(console, production_app=production_app)
+    _login(client, "reviewer.d2a1")
+    calls = []
+
+    def fail_read(snapshot_id):
+        calls.append(snapshot_id)
+        raise TypeError("internal read failure")
+
+    monkeypatch.setattr(console, "snapshot_objects_and_revision", fail_read)
+    monkeypatch.setattr(console, "snapshot_objects", fail_read)
+    for endpoint in ("passages", "verwerkingsbewijs", "diagnostiek", "detaildiagnostiek"):
+        calls.clear()
+        response = client.get(f"/inzicht/document/{endpoint}", params={"document": snapshot_id})
+        assert response.status_code == 500
+        assert calls == [snapshot_id]
+        assert "content-disposition" not in response.headers
+        assert "internal read failure" not in response.text
