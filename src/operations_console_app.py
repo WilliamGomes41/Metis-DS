@@ -12,9 +12,9 @@ import html
 import os
 import re
 from typing import Any
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
-from fastapi import Depends, FastAPI, Form, Request
+from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -48,13 +48,15 @@ from src.review.knowledge_relation_review_v1 import (
 )
 from src.review.review_duty_v1 import authoritative_review_type, review_duty_for, reviewer_route_for
 from src.review import review_interaction_v1
-from src.review.review_interaction_v1 import build_review_interaction_evidence
+from src.review.review_card_context_ui_v1 import (
+    _context_resolution_copy, _decision_paths_html, _knowledge_review_html,
+    _ko_state_reasons_html, _review_context_block,
+)
+from src.review.second_review_ui_v1 import _render_second_review_card, install_second_review_route
 from src.review.review_context_v1 import (
-    AUTHORITY_CONFIRMED,
     DIRECTION_OUTGOING,
     RESOLUTION_CURRENT,
     RESOLUTION_MISSING,
-    RESOLUTION_VERSION_MISMATCH,
     review_context,
 )
 from src.settings.document_insight_ui_v1 import install_document_insight_routes
@@ -90,7 +92,7 @@ from src.operations_console_v1 import (
 from src.review.review_source_ui_v1 import install_review_source_routes
 from src.review.source_group_ui_v1 import install_source_group_routes
 from src.review.review_task_v1 import REVIEW_TASKS, normalize_review_task
-from src.review.review_submit_ui_v1 import install_review_submit_route, submitted_review_assessment
+from src.review.review_submit_ui_v1 import install_review_submit_route
 from src.console_accounts_ui_v1 import install_account_routes, install_session_routes
 from src.review.proportionate_review_v1 import (
     ProportionateReviewConsole,
@@ -223,121 +225,6 @@ def _review_validation_script() -> str:
       });
     });
     </script>"""
-
-
-def _context_resolution_copy(endpoint: dict[str, Any]) -> str:
-    resolution = str(endpoint.get("resolution") or "")
-    expected = str(endpoint.get("expected_version") or "")
-    current = str(endpoint.get("current_version") or "")
-    if resolution == RESOLUTION_CURRENT:
-        return f"versie {expected}"
-    if resolution == RESOLUTION_VERSION_MISMATCH:
-        return (
-            f"verwacht versie {expected}; actuele versie {current}. "
-            "Deze relatie is niet automatisch aangepast."
-        )
-    if resolution == RESOLUTION_MISSING:
-        return f"verwacht versie {expected}; passage ontbreekt in deze werkversie"
-    return f"versie {expected}"
-
-
-def _review_context_block(
-    obj: dict[str, Any],
-    objects: list[dict[str, Any]],
-    *,
-    snapshot_id: str,
-    review_path: str,
-    bindings=(),
-    fragments=None,
-    task: str = "",
-) -> str:
-    context = review_context(
-        obj,
-        objects=objects,
-        review_path=review_path, bindings=bindings, fragments=fragments
-    )
-    links = context.get("links") or []
-    if not links:
-        return ""
-
-    snap = quote(str(snapshot_id), safe="")
-    normalized_task = normalize_review_task(task)
-    task_query = f"&task={quote(normalized_task, safe='')}" if normalized_task else ""
-    rows: list[str] = []
-    for link in links:
-        outgoing = link.get("direction") == DIRECTION_OUTGOING
-        related = link.get("target") if outgoing else link.get("source")
-        related = related if isinstance(related, dict) else {}
-        relation_type = str(link.get("relation_type") or "")
-        label = RELATION_LABELS.get(relation_type, relation_type)
-        authority = str(link.get("authority") or "")
-        authority_label = (
-            "Bevestigde relatie"
-            if authority == AUTHORITY_CONFIRMED
-            else "Voorstel van Metis"
-        )
-        direction_label = "uitgaand" if outgoing else "inkomend"
-        text = str(related.get("text") or related.get("object_id") or "")
-        object_id = str(related.get("object_id") or "")
-        object_type = _object_type_label(str(related.get("object_type") or ""))
-        resolution = str(link.get("resolution") or RESOLUTION_CURRENT)
-        stale_endpoint = (
-            link.get("stale_endpoint")
-            if isinstance(link.get("stale_endpoint"), dict)
-            else None
-        )
-        resolution_copy = _context_resolution_copy(
-            stale_endpoint if stale_endpoint is not None else related
-        )
-        stale_class = " relation-context-stale" if resolution != RESOLUTION_CURRENT else ""
-        warning = ""
-        if resolution != RESOLUTION_CURRENT:
-            warning = (
-                '<p class="banner warn relation-context-warning">'
-                f'{_esc(resolution_copy)}</p>'
-            )
-        duty = related.get("review_duty")
-        duty_copy = ""
-        if isinstance(duty, dict):
-            stage = str(duty.get("stage") or "")
-            duty_copy = (
-                "Tweede beoordeling open"
-                if stage == "second_review"
-                else "Nog te beoordelen"
-            )
-        else:
-            duty_copy = "Geen open reviewplicht"
-
-        open_link = ""
-        if object_id and resolution != RESOLUTION_MISSING:
-            location = f'/review?document={snap}&object={quote(object_id, safe="")}{task_query}'
-            open_link = (
-                f'<a class="btn-secondary relation-context-open" '
-                f'href="{_esc(location)}">'
-                "Open passage</a>"
-            )
-
-        rows.append(
-            f'<article class="relation-context-item{stale_class}" '
-            f'data-relation-authority="{_esc(authority)}" '
-            f'data-relation-direction="{_esc(direction_label)}" '
-            f'data-relation-resolution="{_esc(resolution)}">'
-            f'<p class="eyebrow">{_esc(authority_label)}</p>'
-            f'<p><b>{_esc(label)}</b> · {_esc(direction_label)}</p>'
-            f'<p>{_esc(text)}</p>'
-            f'<p class="meta"><span>type <b>{_esc(object_type)}</b></span> '
-            f'<span>{_esc(resolution_copy)}</span> '
-            f'<span>{_esc(duty_copy)}</span></p>'
-            f'{warning}{open_link}'
-            "</article>"
-        )
-
-    return f"""
-      <section class="review-card-context review-step" data-review-step="context" aria-label="Samenhang met andere kennisobjecten">
-        <h4>Samenhang met andere kennisobjecten</h4>
-        <div class="relation-context-list">{"".join(rows)}</div>
-      </section>
-    """
 
 
 def _knowledge_relation_review_block(
@@ -769,182 +656,6 @@ def _review_route_objects(
             continue
         rows.append(obj)
     return sorted(rows, key=review_priority_rank)
-
-
-def _decision_paths_html(console: OperationsConsole, snapshot_id: str, obj: dict[str, Any], objects: list[dict[str, Any]]) -> str:
-    from src.vorming.decision_graph_v1 import ordered_paths, publication_issues
-    envelope = console._tree_envelope(snapshot_id)
-    if "decision_graph" not in envelope:
-        return ""
-    result = ordered_paths(envelope["decision_graph"], objects, envelope["decision_graph_evidence"], str(obj["object_id"]))
-    if result["issues"]:
-        return '<section data-decision-paths><h4>Beslispad</h4><p class="banner warn">Pad nog niet vastgesteld. Controleer de beslisroutes.</p></section>'
-    by_id = {row["object_id"]: row for row in objects}
-    paths = []
-    for index, path in enumerate(result["paths"], 1):
-        steps = ''.join('<li>' + _esc((by_id[step["object_id"]].get("content") or {}).get("clean_text"))
-                        + ('<p><b>Antwoord: ' + _esc(step["label"]) + '</b></p>' if step["label"] else '<p>Onvoorwaardelijke vervolgstap</p>')
-                        + '<p>Vervolg: ' + _esc((by_id[step["next_object_id"]].get("content") or {}).get("clean_text")) + '</p></li>'
-                        for step in path["steps"])
-        paths.append(f'<article data-path-alternative><h5>Pad {index}</h5><ol>{steps}</ol></article>')
-    unresolved = publication_issues(envelope, objects)
-    notice = '<p class="banner warn">Deze routes zijn nog niet door alle vereiste reviewers bevestigd.</p>' if unresolved else ''
-    return '<section data-decision-paths><h4>Afzonderlijke paden naar deze uitkomst</h4>' + notice + ''.join(paths) + '</section>'
-
-
-def _ko_state_reasons_html(derived):
-    copy = {
-        'validation_superseded': 'Een opvolgende versie vervangt dit voorstel.',
-        'validation_rejected': 'Dit voorstel is afgewezen.',
-        'legacy_revise': 'Dit oudere correctieverzoek vraagt opnieuw beoordeling.',
-        'review_stage_first': 'De inhoudelijke beoordeling staat nog open.',
-        'review_stage_second': 'De onafhankelijke tweede beoordeling staat nog open.',
-        'approved': 'De vereiste goedkeuringen zijn vastgelegd; dit is geen publicatie.',
-        'materialisation_failed': 'De vorming van dit voorstel vraagt herstel.',
-        'context_necessary_unresolved': 'Noodzakelijke betekeniscontext is nog niet geldig verbonden.',
-        'admission_blocked': 'Bronbewijs of verplichte inhoud vraagt eerst herstel.',
-        'no_supporting_evidence': 'Er is nog geen onderbouwing gekoppeld.',
-        'provenance_unresolved': 'De herkomst kan nog niet worden bevestigd.',
-        'package_complete_no_open_review': 'De onderdelen hangen samen; er staat geen reviewtaak open.',
-        'release_published': 'Deze versie is gepubliceerd.',
-        'release_superseded': 'Een gepubliceerde opvolger vervangt deze versie.',
-        'release_withdrawn': 'Deze gepubliceerde versie is ingetrokken.',
-    }
-    reasons = [copy[code] for code in derived['reasons'] if code in copy]
-    return '<ul class="ko-state-reasons">' + ''.join('<li>' + _esc(text) + '</li>' for text in reasons) + '</ul>' if reasons else ''
-
-
-def _knowledge_review_html(obj: dict[str, Any], objects: list[dict[str, Any]], *, state_label='', include_context=True, reason_html='') -> str:
-    from src.review.review_cockpit_v1 import knowledge_review_projection
-    projected = knowledge_review_projection(obj, objects)
-    essential = "".join(
-        f'<li data-context-status="{_esc(row["status"])}"><b>{_esc({"condition": "Voorwaarde", "exception": "Uitzondering", "scope": "Toepassingsgebied", "support": "Onderbouwing"}.get(row["role"], _object_type_label(row["role"])))}</b>: '
-        f'{_esc(row["text"])} '
-        + ('<strong> — nog niet geldig verbonden</strong>' if row["status"] in {"unresolved", "stale"} else '')
-        + '</li>' for row in projected["essential_context"])
-    issues = ('<p class="banner warn" data-unresolved-meaning>Er staan nog controles open: '
-              + _esc("Betekeniscontext, bronbinding of verplichte velden vragen nog controle.") + '</p>'
-              if projected["unresolved_reasons"] else '')
-    proposal = ('<aside class="object-expand-merge" data-context-proposal><h4>Voorgestelde wijziging — nog niet opgeslagen</h4>'
-                f'<p>{_esc(projected["proposal"])}</p></aside>' if projected["proposal"] else '')
-    return f'''<section class="review-card-object review-step" data-review-step="a" aria-label="Geselecteerde passage"
-        data-reviewed-version="{_esc(projected['object_version'])}">
-      <p class="meta">type <b>{_esc(_object_type_label(str(projected['object_type'] or '')))}</b> ·
-        status <b data-ko-state>{_esc(state_label or review_row_status(obj))}</b> · versie <b>{_esc(projected['object_version'])}</b></p>
-      {reason_html}<h3 data-full-knowledge-passage>{_esc(projected['text'])}</h3>
-      {('<section data-essential-context><h4>Voorwaarden, uitzonderingen en scope</h4>'
-        + (f'<ul>{essential}</ul>' if essential else '<p>Geen afzonderlijke betekeniscontext vastgelegd.</p>')
-        + '</section>') if include_context else ''}
-      {issues}{proposal}
-    </section>'''
-
-
-def _render_second_review_card(
-    console: OperationsConsole,
-    snapshot_id: str,
-    obj: dict[str, Any],
-    snapshot_objects: list[dict[str, Any]],
-    review_path: str,
-    *,
-    reviewer_id: str,
-    snapshot_revision: str,
-    read_inputs=None,
-) -> str:
-    bindings = (read_inputs.bindings if read_inputs is not None else
-                console.object_review_bindings(snapshot_id, objects=snapshot_objects))
-    fragments = (read_inputs.fragments if read_inputs is not None else
-                 console.review_source_fragments(snapshot_id))
-    route = reviewer_route_for(
-        obj,
-        review_path=review_path,
-        reviewer_id=reviewer_id,
-        bindings=bindings, fragments=fragments
-    )
-    if not route or route.get("canonical_task") != "second_review":
-        raise ConsoleError("second_review_not_available")
-    if not route.get("actionable"):
-        raise ConsoleError("independent_second_reviewer_required")
-
-    semantics = confirmed_recommendation_semantics_of(obj)
-    semantics_html = ""
-    if semantics:
-        semantics_html = (
-            '<section class="review-step">'
-            '<h4>Bevestigde aanbevelingssemantiek</h4>'
-            f'<p>Richting: <b>{_esc(semantics.get("direction") or "")}</b> · '
-            f'Sterkte: <b>{_esc(semantics.get("strength") or semantics.get("strength_status") or "")}</b></p>'
-            '</section>'
-        )
-    relations = confirmed_knowledge_relations_of(obj)
-    relations_html = ""
-    if relations:
-        items = "".join(
-            f'<li><b>{_esc(RELATION_LABELS.get(str(row.get("relation_type") or ""), str(row.get("relation_type") or "")))}</b> '
-            f'→ {_esc(row.get("target_object_id") or "")} '
-            f'(versie {_esc(row.get("target_object_version") or "")})</li>'
-            for row in relations
-        )
-        relations_html = (
-            '<section class="review-step"><h4>Bevestigde relaties</h4>'
-            f'<ul>{items}</ul></section>'
-        )
-
-    first_reviewers = [
-        str(row.get("reviewer") or row.get("reviewer_id") or "")
-        for row in bindings
-        if row.get("valid")
-        and row.get("decision") == "approve"
-        and row.get("object_id") == obj.get("object_id")
-        and row.get("object_version") == obj.get("object_version")
-        and row.get("canonical_object_hash") == (obj.get("provenance") or {}).get("canonical_object_hash")
-        and row.get("confirmed_object_type") == obj.get("confirmed_object_type")
-    ]
-    first_copy = ", ".join(dict.fromkeys(first_reviewers)) or "eerste reviewer"
-    from src.review.ko_document_context_ui_v1 import read_document_context, render_document_context
-    from src.review.ko_receipt_ui_v1 import knowledge_connections_html
-    from src.review.knowledge_object_state_v1 import derive_ko_state
-    derived = derive_ko_state(obj, review_path=review_path, bindings=bindings, fragments=fragments)
-    return f"""
-      <p><a class="btn-secondary" href="/review?document={_esc(snapshot_id)}&amp;task=second_review">← Terug naar kennisvoorstellen</a></p>
-      <article class="object review-card-two-column second-review-card" data-object-id="{_esc(obj.get("object_id"))}">
-        <div class="review-decision-layout"><div class="review-source-column">
-        {render_document_context(snapshot_id, obj, snapshot_objects, task='second_review',
-            source=read_document_context(console, read_inputs, obj))}
-        <details><summary>Bronbewijs bij het voorstel</summary>{_source_bound_fields_html(obj)}</details>
-        </div><div class="review-choices-column">
-        {_knowledge_review_html(obj, snapshot_objects, state_label=derived['state'], include_context=False,
-            reason_html=_ko_state_reasons_html(derived))}
-        {knowledge_connections_html(obj, snapshot_objects, include_proposals=True)}
-        <div class="review-cockpit-copy">
-          <h3>Onafhankelijke tweede beoordeling</h3>
-          <p>Versie {_esc(obj.get("object_version"))}</p>
-        </div>
-        {_decision_paths_html(console, snapshot_id, obj, snapshot_objects)}
-        {_review_context_block(
-            obj,
-            snapshot_objects,
-            snapshot_id=snapshot_id,
-            review_path=review_path,
-            task="second_review", bindings=bindings, fragments=fragments
-        )}
-        {semantics_html}
-        {relations_html}
-        <form method="post" action="/review/second-review" class="review-decision-form">
-          <input type="hidden" name="snapshot_id" value="{_esc(snapshot_id)}">
-          <input type="hidden" name="object_id" value="{_esc(obj.get("object_id") or "")}">
-          <input type="hidden" name="interaction_id" value="{_esc(review_interaction_v1.new_review_interaction_id())}">
-          {_snapshot_revision_input(snapshot_revision)}
-          <section class="review-step">
-            <h4>Tweede beoordeling</h4>
-            <button class="btn-primary" type="submit" name="action" value="approve">Tweede beoordeling goedkeuren</button>
-            <label for="second-review-comment-{_esc(obj.get("object_id") or "")}">Correctie nodig</label>
-            <textarea id="second-review-comment-{_esc(obj.get("object_id") or "")}" name="comment"></textarea>
-            <button class="btn-secondary" type="submit" name="action" value="revise">Correctie nodig</button>
-          </section>
-        </form>
-        </div></div>
-      </article>
-    """
 
 
 def _source_context_panel(obj, objects, snapshot_id, *, projection):
@@ -1730,113 +1441,7 @@ def create_console_app(
 
     install_review_structure_routes(app, state, require=_require, render_review_room=_render_review_room)
 
-    @app.post("/review/second-review")
-    def second_review_post(
-        request: Request,
-        snapshot_id: str = Form(...),
-        object_id: str = Form(...),
-        snapshot_revision: str = Form(""),
-        action: str = Form(""),
-        comment: str = Form(""),
-        interaction_id: str = Form(""),
-        review_ui: str = Form(""),
-        review_action: str = Form(""),
-        applicable: str = Form(""),
-        complete: str = Form(""),
-        placed_correctly: str = Form(""),
-        evidence_not_applicable: str = Form(""),
-        submitted_assessment: dict[str, Any] | None = Depends(submitted_review_assessment),
-    ) -> RedirectResponse:
-        account = _require(request)
-        if review_ui == "compact-v1":
-            from src.review.ko_review_page_v1 import handle_compact_review
-            return handle_compact_review(state, account, snapshot_id, object_id,
-                snapshot_revision, interaction_id, 'second_review', review_action,
-                dict(applicable=applicable, complete=complete, placed_correctly=placed_correctly), comment, second=True,
-                evidence_not_applicable=evidence_not_applicable == 'yes')
-        if not snapshot_revision.strip():
-            raise ConsoleError("snapshot_revision_required")
-        from src.review.review_passage_read_v1 import resolve_review_revision
-        snapshot_revision = resolve_review_revision(state, snapshot_id, snapshot_revision.strip())
-        current_rows = state.snapshot_objects(snapshot_id)
-        focal = next(
-            (row for row in current_rows if row.get("object_id") == object_id),
-            None,
-        )
-        if focal is None:
-            raise ConsoleError("unknown_object")
-        review_path = review_path_for_klasse(state._envelope(snapshot_id)["class"])
-        evidence = (
-            build_review_interaction_evidence(
-                interaction_id=interaction_id,
-                interaction_kind="second_review",
-                reviewer_account_id=str(account["account_id"]),
-                snapshot_id=snapshot_id,
-                review_stage="second_review",
-                focal=focal,
-                objects=current_rows,
-                review_path=review_path,
-            )
-            if interaction_id.strip()
-            else None
-        )
-        if action == "approve":
-            state.approve_second_review(
-                actor_id=account["account_id"],
-                snapshot_id=snapshot_id,
-                object_id=object_id,
-                expected_revision=snapshot_revision.strip() or None,
-                interaction_evidence=evidence,
-                assessment=submitted_assessment,
-                evidence_not_applicable=evidence_not_applicable == 'yes',
-            )
-        elif action == "revise":
-            if not comment.strip():
-                raise ConsoleError("review_comment_required")
-            state.review_object(
-                actor_id=account["account_id"],
-                snapshot_id=snapshot_id,
-                object_id=object_id,
-                decision="revise",
-                comment=comment.strip(),
-                expected_revision=snapshot_revision.strip() or None,
-                interaction_evidence=evidence,
-            )
-        else:
-            raise ConsoleError("invalid_review_decision")
-
-        current = state.snapshot_objects(snapshot_id)
-        review_path = review_path_for_klasse(state._envelope(snapshot_id)["class"])
-        bindings = state.object_review_bindings(snapshot_id)
-        nxt = next(
-            (
-                str(row.get("object_id") or "")
-                for row in current
-                if str(row.get("object_id") or "") != object_id
-                and (
-                    route := reviewer_route_for(
-                        row,
-                        review_path=review_path,
-                        reviewer_id=str(account.get("account_id") or ""),
-                        bindings=bindings, fragments=state.review_source_fragments(snapshot_id)
-                    )
-                )
-                and route.get("actionable")
-                and route.get("canonical_task") == "second_review"
-            ),
-            "",
-        )
-        from src.review.ko_receipt_ui_v1 import receipt_location
-        if nxt:
-            return RedirectResponse(
-                receipt_location(_review_location(state, snapshot_id, nxt, task="second_review"), interaction_id, object_id),
-                status_code=303,
-            )
-        return RedirectResponse(
-            receipt_location(_review_location(state, snapshot_id), interaction_id, object_id),
-            status_code=303,
-        )
-
+    install_second_review_route(app, state, require=_require)
 
     @app.post("/publish/document-release")
     def publish_document_release(
