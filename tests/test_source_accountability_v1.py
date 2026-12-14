@@ -78,7 +78,7 @@ def test_metadata_batch_preserves_unselected_condition_history_and_restart(tmp_p
     assert all(r["governance"]["review_track"] == "technical" for r in source)
     assert all(review_duty_for(r, review_path="richtlijn", bindings=None) is None for r in source)
     assert not source_passage_closure(before)["source_passage_review_complete"]
-    from src.operations_console_app import _render_review_index
+    from src.review.review_index_ui_v1 import _render_review_index
     page = _render_review_index(command["snapshot_id"], before, "richtlijn",
         snapshot_revision=command["expected_revision"], task="disposition")
     assert 'data-source-accountability' in page and 'task=disposition' in page
