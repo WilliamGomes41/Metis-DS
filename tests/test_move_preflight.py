@@ -82,3 +82,17 @@ def test_relative_import_and_aliased_patch():
         "tests/support.py": {"src.group.reader.lookup"},
         "tests/test_client.py": {"tests/support.py"},
     }
+
+
+def test_moved_post_route_selects_documented_routes_contract():
+    contract = "tests/test_domain_workplaces_contract.py"
+    tests = {contract: "import ast"}
+    original = '@app.post("/review/source-exclusions")\ndef exclude(): pass'
+    indirect = 'PATH = "/review/source-exclusions"\n@app.post(PATH)\ndef exclude(): pass'
+    changes = {"src/app.py": (original, ""), "src/routes.py": ("", indirect)}
+    assert contract in guard.select(changes, tests)
+    assert contract in guard.select({"src/app.py": (original, indirect)}, tests)
+    registered = 'app.add_api_route("/save", save, methods=["POST"])'
+    assert contract in guard.select({"src/app.py": ("", registered)}, tests)
+    unrelated = original + '\nclient.post("/outbound")'
+    assert contract not in guard.select({"src/app.py": (original, unrelated)}, tests)

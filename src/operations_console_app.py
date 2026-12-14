@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
@@ -89,6 +89,7 @@ from src.operations_console_v1 import (
     review_row_title,
 )
 from src.review.review_source_ui_v1 import install_review_source_routes
+from src.review.source_group_ui_v1 import install_source_group_routes
 from src.review.review_task_v1 import REVIEW_TASKS, normalize_review_task
 from src.review.review_submit_ui_v1 import install_review_submit_route, submitted_review_assessment
 from src.console_accounts_ui_v1 import install_account_routes, install_session_routes
@@ -1600,7 +1601,7 @@ def create_console_app(
                 return await call_next(request)
         return await call_next(request)
 
-    from src.vorming.source_selection_ui_v1 import install as install_source_selection, require_decision_tree
+    from src.vorming.source_selection_ui_v1 import install as install_source_selection
     source_dispatcher = install_source_selection(app, state, _require, _page, _nav, _esc)
     # The controlled stop stays until the old AI start and worker paths are retired (#1017).
     from src.vorming.prose_transition_api_v1 import install as install_prose_transition
@@ -1726,50 +1727,7 @@ def create_console_app(
 
     install_review_submit_route(app, state, require=_require, render_review_card=_render_review_card)
 
-    @app.post("/review/source-exclusions")
-    def review_source_exclusions(request: Request, snapshot_id: str = Form(...),
-            source_object_ids: list[str] = Form(default=[]), reason: str = Form(""),
-            command_id: str = Form(""), snapshot_revision: str = Form(""),
-            source_checked: str = Form("")) -> Response:
-        account = _require(request)
-        require_decision_tree(state._envelope(snapshot_id))
-        if source_checked != "1":
-            raise ConsoleError("source_context_check_required")
-        from src.review.source_context_commands_v1 import confirm_source_exclusions
-        confirm_source_exclusions(state, actor_id=account["account_id"], snapshot_id=snapshot_id,
-            source_object_ids=source_object_ids, reason=reason, command_id=command_id,
-            expected_revision=snapshot_revision)
-        return RedirectResponse('/source-selection?' + urlencode({'document': snapshot_id, 'task': 'disposition'}), status_code=303)
-
-    @app.post("/review/source-group")
-    def review_source_group(request: Request, snapshot_id: str = Form(...),
-            section_path: list[str] = Form(default=[]), group_reason: str = Form(""),
-            shown_object_ids: list[str] = Form(default=[]),
-            source_object_ids: list[str] = Form(default=[]), members_hash: str = Form(""),
-            reason: str = Form(""), command_id: str = Form(""), snapshot_revision: str = Form(""),
-            source_checked: str = Form("")) -> Response:
-        account = _require(request)
-        require_decision_tree(state._envelope(snapshot_id))
-        if source_checked != "1":
-            raise ConsoleError("source_context_check_required")
-        from src.review.source_context_commands_v1 import confirm_source_group
-        confirm_source_group(state, actor_id=account["account_id"], snapshot_id=snapshot_id,
-            section_path=section_path, group_reason=group_reason, shown_object_ids=shown_object_ids,
-            source_object_ids=source_object_ids,
-            members_hash=members_hash, reason=reason, command_id=command_id, expected_revision=snapshot_revision)
-        return RedirectResponse('/source-selection?' + urlencode({'document': snapshot_id, 'task': 'disposition'}), status_code=303)
-
-    @app.post("/review/source-group/reset")
-    def review_source_group_reset(request: Request, snapshot_id: str = Form(...),
-            group_command_id: str = Form(""), reason: str = Form(""), command_id: str = Form(""),
-            snapshot_revision: str = Form("")) -> Response:
-        account = _require(request)
-        require_decision_tree(state._envelope(snapshot_id))
-        from src.review.source_context_commands_v1 import reset_source_group
-        reset_source_group(state, actor_id=account["account_id"], snapshot_id=snapshot_id,
-            group_command_id=group_command_id, reason=reason, command_id=command_id,
-            expected_revision=snapshot_revision)
-        return RedirectResponse('/source-selection?' + urlencode({'document': snapshot_id, 'task': 'disposition'}), status_code=303)
+    install_source_group_routes(app, state, require=_require)
 
     @app.post("/review/headings/batch-confirm")
     def review_headings_batch_confirm(
