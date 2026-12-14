@@ -18,7 +18,7 @@ import pytest
 import src.vorming.pre_review_semantic_v1 as semantic_module
 
 from src.vorming.llm_provider_v1 import LLM_API_KEY_ENV, LLM_MODEL_ENV
-from src.operations_console_app import _broncontext_html
+from src.review.review_source_context_ui_v1 import _broncontext_html
 from src.operations_console_v1 import PRE_REVIEW_BLOCKED, ConsoleError
 from src.vorming.passage_register_v1 import passage_register_of
 from src.review.review_cockpit_v1 import why_selected

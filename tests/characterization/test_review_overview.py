@@ -17,7 +17,7 @@ CASES = ["guideline_index", "guideline_inventory", "guideline_disposition", "gui
 
 @pytest.mark.parametrize("case", CASES)
 def test_review_overview_golden(case, tmp_path, monkeypatch, golden, production_console):
-    import src.operations_console_app as ui
+    from src.review import review_room_ui_v1 as ui
     import src.review.review_workboard_v1 as board
 
     console, sid, account = (tree_document if case.startswith("tree") else guideline_document)(tmp_path, production_console=production_console)

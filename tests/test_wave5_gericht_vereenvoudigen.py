@@ -400,8 +400,9 @@ def test_named_console_and_admission_hotspots_are_locally_simpler() -> None:
     gate = _read(GATE_SOURCE)
     assert _complexity(gate, "admit_candidate") < 70
     assert _complexity(gate, "_enrich_from_text") < 50
-    assert _complexity(app, "_render_review_room") < 45
-    assert app.count('data-heading-role="body"') <= 2
+    room = _read(ROOT / "src/review/review_room_ui_v1.py")
+    assert _complexity(room, "_render_review_room") < 45
+    assert (app + room).count('data-heading-role="body"') <= 2
     assert gate.count('"exception_target_missing"') <= 2
     assert "PROTOCOL.md" not in APP_SOURCE.read_text(encoding="utf-8")[:80]
     assert not (ROOT / "HANDOFF.md").exists()

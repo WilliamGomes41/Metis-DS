@@ -385,7 +385,7 @@ def test_binding_failure_cannot_reopen_approved_work(monkeypatch):
 @pytest.mark.parametrize("failure", ["missing", "internal", "storage", "unknown_snapshot", "invalid_result"])
 def test_required_review_bindings(monkeypatch, route, failure):
     from src.console_error import ConsoleError
-    from src.operations_console_app import _review_document_source_inputs
+    from src.review.review_room_ui_v1 import _review_document_source_inputs
     from src.review.proportionate_review_v1 import render_normal_risk_batch_panel
     from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
 

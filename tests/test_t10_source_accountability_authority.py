@@ -224,7 +224,7 @@ def test_confirm_reset_duplicate_conflict_restart_and_projection(tmp_path, *, pr
 
 
 def test_corrupt_source_detail_requests_repair_not_a_human_disposition():
-    from src.operations_console_app import _source_context_panel
+    from src.review.review_source_context_ui_v1 import _source_context_panel
     rows = context_story()
     source = _linked(rows)
     source["metadata"][KEY]["binding_hash"] = "bad"
@@ -292,7 +292,7 @@ def test_malformed_machine_context_target_requires_repair(raw):
 
 def test_machine_context_target_repair_has_inventory_priority_over_review_duty():
     from src.vorming.source_containers_v1 import source_accountability
-    from src.operations_console_app import _source_context_panel
+    from src.review.review_source_context_ui_v1 import _source_context_panel
     from src.review.review_index_ui_v1 import _render_review_index
     rows, fragments = _context_inputs()
     target = partition(rows)["knowledge"][0]
@@ -321,7 +321,7 @@ def test_legacy_explicit_context_follows_current_target(status, tmp_path, *, pro
 
 def test_admission_blocked_keeps_existing_correction_card(tmp_path, *, production_console):
     from tests.test_t9_review_knowledge_authority import _console
-    from src.operations_console_app import _source_context_panel, _source_context_card
+    from src.review.review_source_context_ui_v1 import _source_context_panel, _source_context_card
     from src.review.first_review_card_ui_v1 import _render_review_card
     from src.vorming.source_containers_v1 import source_accountability
     console, reviewer, sid, target = _console(tmp_path, production_console=production_console)
@@ -335,7 +335,7 @@ def test_admission_blocked_keeps_existing_correction_card(tmp_path, *, productio
     card = _render_review_card(console, sid, current, rows, "richtlijn", {}, "")
     assert "task=repair" not in card
 
-    from src.operations_console_app import _render_review_room
+    from src.review.review_room_ui_v1 import _render_review_room
     page = _render_review_room(console, reviewer, document=sid, object=current["object_id"],
         task="inventory", snapshot=(rows, console.objects_revision(sid)))
     assert "task=repair" not in page

@@ -21,7 +21,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src import operations_console_app as console_ui
+from src.review import review_room_ui_v1 as console_ui
 from src.documents.document_status_ui_v1 import install_document_status_ui
 from src.documents.document_status_v1 import (
     DocumentStatusReadinessMixin,

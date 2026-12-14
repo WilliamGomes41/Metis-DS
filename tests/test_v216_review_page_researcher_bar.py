@@ -282,7 +282,11 @@ def test_beoordeel_is_the_single_door_openen_and_reviewen_are_gone(tmp_path: Pat
     assert "envelope" not in html.lower()
     assert "Documenten" in html
     assert "Documentenhiërarchie" not in html
-    source = (ROOT / "src/operations_console_app.py").read_text(encoding="utf-8")
+    source = "\n".join((ROOT / path).read_text(encoding="utf-8") for path in (
+        "src/operations_console_app.py",
+        "src/review/review_room_ui_v1.py",
+        "src/review/review_source_context_ui_v1.py",
+    ))
     assert ">Openen<" not in source
     assert ">Reviewen<" not in source
     assert "Beoordeel" in source

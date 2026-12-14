@@ -11,7 +11,7 @@ def selected(console, sid):
 
 def test_passage_notice_never_reloads_archives_or_evaluates_global_status(incomplete_document, monkeypatch):
     from src.review.review_passage_read_v1 import read_review_passage
-    from src.operations_console_app import _review_formation_notice
+    from src.console_presentation_v1 import _review_formation_notice
     console, sid, _, reviewer = incomplete_document
     obj = selected(console, sid)
     expected = console.processing_status(sid)
@@ -34,7 +34,7 @@ def test_passage_notice_never_reloads_archives_or_evaluates_global_status(incomp
 
 def test_explicit_document_notice_keeps_complete_formation_owner(incomplete_document, monkeypatch):
     from src.review.review_passage_read_v1 import read_review_document, ReviewPassageInputs
-    from src.operations_console_app import _review_formation_notice
+    from src.console_presentation_v1 import _review_formation_notice
     console, sid, _, reviewer = incomplete_document
     expected = console.processing_status(sid)
     assert expected['formation_incomplete']
@@ -94,7 +94,7 @@ def test_http_partial_formation_does_not_reload_25mb_processing_history(incomple
 
 def test_compact_document_assessment_uses_captured_immutable_inputs_without_full_envelope(incomplete_document, monkeypatch):
     from src.review.review_passage_read_v1 import read_review_document
-    from src.operations_console_app import _review_formation_notice
+    from src.console_presentation_v1 import _review_formation_notice
     console, sid, _, reviewer = incomplete_document
     store = console.workflow_document_store
     expected = console.processing_status(sid)
@@ -115,7 +115,7 @@ def test_compact_document_assessment_uses_captured_immutable_inputs_without_full
 def test_complete_document_attempts_remain_bound_to_captured_snapshot(incomplete_document, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from src.review.review_passage_read_v1 import read_review_document
-    from src.operations_console_app import _review_formation_notice
+    from src.console_presentation_v1 import _review_formation_notice
     console, sid, author, reviewer = incomplete_document
     store = console.workflow_document_store
     store.activate_operational_inputs(store.prepare_operational_inputs(sid))
