@@ -235,3 +235,28 @@ def test_multifragment_html_marks_all_source_fragments(tmp_path, monkeypatch, *,
     marked = re.findall(r'<mark[^>]*>(.*?)</mark>', full_text, re.S)
     assert marked == ['Eerste bronzin.', 'Tweede bronzin.']
     assert 'Niet geselecteerd.' in full_text
+
+
+def test_review_source_routes_require_login_before_reading_and_propagate_read_errors(
+    tmp_path, monkeypatch, *, production_app, production_console,
+):
+    console, client, _, _, query = setup_source(
+        tmp_path, production_app=production_app, production_console=production_console,
+    )
+    anonymous = TestClient(client.app, base_url="https://testserver")
+    calls = []
+
+    def fail_read(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise TypeError("source read failed")
+
+    monkeypatch.setattr(console, "open_source_passage", fail_read)
+    monkeypatch.setattr(console, "review_source_fragments", fail_read)
+    for endpoint in ("context-section", "bronpassage", "brondocument"):
+        url = f"/review/{endpoint}?{query}"
+        calls.clear()
+        assert anonymous.get(url, follow_redirects=False).status_code == 401
+        assert not calls
+        with pytest.raises(TypeError, match="source read failed"):
+            client.get(url)
+        assert len(calls) == 1
