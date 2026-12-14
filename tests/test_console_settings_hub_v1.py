@@ -35,6 +35,7 @@ def test_settings_routes_require_login(production_app) -> None:
     client = TestClient(production_app())
 
     assert client.get("/settings").status_code == 401
+    assert client.get("/settings/api-access").status_code == 401
     assert client.get("/settings/llm").status_code == 401
 
 
