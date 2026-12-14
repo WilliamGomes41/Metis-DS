@@ -59,6 +59,7 @@ from src.review.review_context_v1 import (
     review_context,
 )
 from src.settings.document_insight_ui_v1 import install_document_insight_routes
+from src.vorming.processing_evidence_store_v1 import read_processing_evidence
 from src.vorming.source_label_hint_v1 import source_label_hint
 from src.review.source_context_review_v1 import projections as source_context_projections, role_of
 from src.review.review_disposition_choices_ui_v1 import (
@@ -1724,7 +1725,7 @@ def create_console_app(
 
     install_document_routes(app, state, require=_require)
 
-    install_document_insight_routes(app, state, require=_require)
+    install_document_insight_routes(app, state, require=_require, read_evidence=read_processing_evidence)
 
     @app.get("/review/context-section", response_class=HTMLResponse)
     def review_context_section(request: Request, document: str, object: str, task: str = ""):
