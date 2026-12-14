@@ -286,16 +286,21 @@ def test_unpublished_delete_stays_on_documenten_tree_room_only(tmp_path: Path, *
     assert client.get("/delete").status_code in {404, 405}
 
 
-def test_app_source_still_wires_delete_only_on_tree() -> None:
-    source = APP_SOURCE.read_text(encoding="utf-8")
+def test_app_source_still_wires_delete_only_on_tree(tmp_path: Path, *, production_app, production_console) -> None:
     review = (APP_SOURCE.parent / "review" / "review_workboard_v1.py").read_text(encoding="utf-8").split("def review_get", 1)[1].split("\n    @app.", 1)[0]
     publish = (APP_SOURCE.parent / "publication/publish_readiness_ui_v1.py").read_text(encoding="utf-8").split("def publish_get", 1)[1].split("\n    @app.", 1)[0]
-    tree = source.split("def tree(", 1)[1].split("\n    @app.", 1)[0]
+    console = _console(tmp_path, production_console=production_console)
+    receipt = _ingest(console, _accounts(console), title="Boomcontrole")
+    client = _client(console, production_app=production_app)
+    response = client.get("/tree")
+    assert response.status_code == 200
+    tree = response.text
+    assert receipt["snapshot_id"] in tree
     assert "_unpublished_delete_control" not in review
     assert "_unpublished_delete_control" not in publish
-    assert "_unpublished_delete_control" in tree
-    assert TITLE_FIELD in source
-    assert DELETE_LABEL in source
+    assert _has_delete_control(tree)
+    assert TITLE_FIELD in tree
+    assert DELETE_LABEL in tree
 
 
 # ---------------------------------------------------------------------------
@@ -331,3 +336,17 @@ def test_post_auth_redirect_lands_on_home_not_ingest(tmp_path: Path, *, producti
     home = client.get("/", follow_redirects=False)
     assert home.status_code == 200
     assert "Mijn werk" in home.text
+
+
+def test_document_management_requires_login(tmp_path: Path, *, production_app, production_console) -> None:
+    console = _console(tmp_path, production_console=production_console)
+    receipt = _ingest(console, _accounts(console), title="Afgeschermd")
+    snapshot = receipt["snapshot_id"]
+    before = console.snapshot_objects(snapshot)
+    client = _fresh_client(console, production_app=production_app)
+    assert client.get("/tree", follow_redirects=False).status_code == 401
+    response = client.post("/documents/delete", data={
+        "snapshot_id": snapshot, "confirm": "1", "confirm_title": "Afgeschermd",
+    }, follow_redirects=False)
+    assert response.status_code == 401
+    assert console.snapshot_objects(snapshot) == before

@@ -245,12 +245,18 @@ def test_delete_control_absent_for_published_projection(tmp_path: Path, *, produ
     assert DELETE_LABEL not in ingest_html
 
 
-def test_delete_label_is_researcher_dutch() -> None:
-    source = APP_SOURCE.read_text(encoding="utf-8")
-    assert DELETE_LABEL in source
-    assert "Verwijder unpublished document" in source
-    assert 'name="confirm"' in source
-    assert 'name="confirm_title"' in source
+def test_delete_label_is_researcher_dutch(tmp_path: Path, *, production_app, production_console) -> None:
+    console = _console(tmp_path, production_console=production_console)
+    receipt = _ingest(console, _accounts(console), title="Boomcontrole")
+    client = _client(console, production_app=production_app)
+    response = client.get("/tree")
+    assert response.status_code == 200
+    tree = response.text
+    assert receipt["snapshot_id"] in tree
+    assert DELETE_LABEL in tree
+    assert "Verwijder unpublished document" in tree
+    assert 'name="confirm"' in tree
+    assert 'name="confirm_title"' in tree
 
 
 # ---------------------------------------------------------------------------
@@ -533,10 +539,20 @@ def test_hide_selected_objects_in_staying_freeze_is_forbidden(tmp_path: Path, *,
     assert 'href="/help/review"' in before
 
 
-def test_delete_is_whole_unpublished_snapshot_only() -> None:
+def test_delete_is_whole_unpublished_snapshot_only(tmp_path: Path, *, production_app, production_console) -> None:
     kernel = KERNEL_SOURCE.read_text(encoding="utf-8")
-    app = APP_SOURCE.read_text(encoding="utf-8")
-    assert "hide_selected_objects_forbidden" in app
+    console = _console(tmp_path, production_console=production_console)
+    receipt = _ingest(console, _accounts(console), title="Boomcontrole")
+    client = _client(console, production_app=production_app)
+    snapshot = receipt["snapshot_id"]
+    before = console.snapshot_objects(snapshot)
+    response = client.post("/documents/delete", data={
+        "snapshot_id": snapshot, "confirm": "1", "confirm_title": "Boomcontrole",
+        "object_ids": before[0]["object_id"],
+    }, follow_redirects=False)
+    assert response.status_code == 400
+    assert "Losse passages kunnen niet worden verborgen" in response.text
+    assert console.snapshot_objects(snapshot) == before
     assert "object-picker-delete" not in kernel
     assert "delete_unpublished_snapshot" in kernel
 

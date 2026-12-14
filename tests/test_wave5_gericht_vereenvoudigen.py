@@ -31,10 +31,8 @@ from src.vorming.admission_gate_v1 import (
     is_admission_blocked,
 )
 from src.review.review_duty_v1 import ordinary_review_queue
-from src.operations_console_app import (
-    _unpublished_delete_control,
-    create_console_app,
-)
+from src.documents.document_tree_ui_v1 import _unpublished_delete_control
+from src.operations_console_app import create_console_app
 from src.operations_console_v1 import OperationsConsole
 
 
