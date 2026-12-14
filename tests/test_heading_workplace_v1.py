@@ -1,6 +1,11 @@
-"""Legacy headings are read-only in the guideline review workflow.
+"""Review structure commands and the read-only guideline heading boundary.
 
-# release-control-evidence: scope/belofte opslag concurrent stale toegang kwaliteit slop releasebewijs
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale
+# release-control-evidence: toegang
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 from tests.test_a08_heading_batch_atomic import _client, _setup, _state
 
