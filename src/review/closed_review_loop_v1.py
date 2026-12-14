@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse
 from src.review.review_command_v1 import can_start_review_command, execute_review_batch
 from src.integrity_kernel import compute_canonical_object_hash, stamp_canonical_hashes
 from src.workflows import review_mutation_v1 as review_mutation
-from src.documents import document_selection_v1
+from src.review import question_selection_v1
 from src.review.review_command_state_v1 import review_bindings_view
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.review.review_submission_contract_v1 import ALLOWED_FINAL_BY_SUITABILITY, ReviewDispositionConflict
@@ -566,30 +566,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             considered["disposition_conflict_object_ids"] = conflicts
         return considered
 
-    def select_for_question(self, *, family: str, asked_class: str) -> list[dict[str, Any]]:
-        """Do not expose pending, revise or rejected objects to question selection."""
-        selected = document_selection_v1.select_for_question(self, family=family, asked_class=asked_class)
-        out: list[dict[str, Any]] = []
-        for item in selected:
-            obj = next(
-                (
-                    row
-                    for row in self.snapshot_objects(str(item.get("snapshot_id") or ""))
-                    if row.get("object_id") == item.get("object_id")
-                ),
-                None,
-            )
-            if obj is None:
-                continue
-            if (obj.get("governance") or {}).get("validation_status") != "approved":
-                continue
-            if passage_register_of(obj).get("status") in {
-                "excluded_with_reason",
-                "not_yet_assessed",
-            }:
-                continue
-            out.append(item)
-        return out
+    select_for_question = question_selection_v1.select_for_question
 
     def audit_review_signals(self) -> list[dict[str, Any]]:
         return [
