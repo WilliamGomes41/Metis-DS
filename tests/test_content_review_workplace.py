@@ -28,15 +28,15 @@ def test_one_mixed_workplace_actor_routes_exact_commands_and_restart(tmp_path, m
     before = deepcopy(snapshot(console, docs))
     import src.review.review_passage_read_v1 as reads
     original = reads.read_review_document
-    import src.operations_console_app as ui
-    route_owner = ui.reviewer_route_for
+    from src.review import review_index_ui_v1
+    route_owner = review_index_ui_v1.reviewer_route_for
     route_calls = Counter()
     def route_once(row, **kwargs):
         route_calls[row['object_id']] += 1
         return route_owner(row, **kwargs)
     count = []
     with monkeypatch.context() as patch:
-        patch.setattr(ui, 'reviewer_route_for', route_once)
+        patch.setattr(review_index_ui_v1, 'reviewer_route_for', route_once)
         patch.setattr(reads, 'read_review_document', lambda *args, **kwargs: (count.append(1) or original(*args, **kwargs)))
         for task in ('contextual', 'batch', 'second_review'):
             route_calls.clear()
