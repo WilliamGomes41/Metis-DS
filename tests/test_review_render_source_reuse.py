@@ -8,7 +8,6 @@
 """
 from copy import deepcopy
 import json
-from uuid import UUID
 
 from src.vorming import source_block_reads_v1
 import pytest
@@ -111,7 +110,6 @@ def test_http_review_render_reuses_source_and_matches_uncached_read(review_clien
             if (obj.get("metadata") or {}).get("semantic_passage", {}).get("spans"))}
     # Only generated form identifiers differ between identical read requests.
     monkeypatch.setattr(review_interaction_v1, "new_review_interaction_id", lambda: "fixture-interaction")
-    monkeypatch.setattr(ui.uuid, "uuid4", lambda: UUID(int=1))
     if task == 'structure':
         assert client.get('/review', params=params, follow_redirects=False).status_code == 404
         assert console.snapshot_objects(sid) == before

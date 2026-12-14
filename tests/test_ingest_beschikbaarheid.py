@@ -266,3 +266,28 @@ def test_two_users_overlap_ingest_and_other_request(tmp_path: Path, *, productio
         assert ingest_response.headers["location"].startswith("/annotations?document=")
 
     asyncio.run(_run())
+
+
+def test_upload_requires_login_and_redirects_to_annotation_without_delete(tmp_path, production_app, production_console):
+    console = _console(tmp_path, production_console=production_console)
+    accounts = _accounts(console)
+    form = _ingest_form(accounts)
+    files = {"file": ("bron.html", b"<html><body><p>Een bronpassage.</p></body></html>", "text/html")}
+
+    async def submit():
+        transport = ASGITransport(app=production_app(console))
+        async with httpx.AsyncClient(transport=transport, base_url="https://test") as client:
+            assert (await client.get("/ingest")).status_code == 401
+            assert (await client.post("/ingest", data=form, files=files)).status_code == 401
+            assert console.list_envelopes() == []
+            await _login(client, "researcher.anne", "anne-secret")
+            response = await client.post("/ingest", data=form, files=files)
+            assert response.status_code == 303
+            document, = console.list_envelopes()
+            assert response.headers["location"] == f'/annotations?document={document["snapshot_id"]}&received=yes'
+            for path in (response.headers["location"], "/ingest"):
+                page = await client.get(path)
+                assert page.status_code == 200
+                assert "/documents/delete" not in page.text
+
+    asyncio.run(submit())
