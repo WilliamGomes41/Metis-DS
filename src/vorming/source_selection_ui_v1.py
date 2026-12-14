@@ -11,7 +11,7 @@ from fastapi import HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from src.console_error import ConsoleError
-from src.vorming.page_accounting_v1 import SOURCE_PAGE_ACCOUNTING_CATEGORIES
+from src.vorming.source_accounting_v1 import SOURCE_PAGE_ACCOUNTING_CATEGORIES
 from src.vorming.source_selection_v1 import (
     UNCHECKED, comparable_observations, progress_attempt_key, projection, summary_projection,
 )

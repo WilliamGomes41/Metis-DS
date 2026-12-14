@@ -63,8 +63,8 @@ from src.review.review_duty_v1 import is_slow_review_duty, next_ordinary_object_
 from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, cleanup_after_commit, is_g2_locator
 from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes
-from src.vorming import page_accounting_v1, processing_status_v1
-from src.vorming.page_accounting_v1 import SOURCE_PAGE_ACCOUNTING_CATEGORIES as SOURCE_PAGE_ACCOUNTING_CATEGORIES
+from src.vorming import source_accounting_v1, processing_status_v1
+from src.vorming.source_accounting_v1 import SOURCE_PAGE_ACCOUNTING_CATEGORIES as SOURCE_PAGE_ACCOUNTING_CATEGORIES
 from src.documents import document_families_v1, klasse_wijzigen_v1
 from src.object_taxonomy_v1 import CLASS_ORDER, review_priority_rank
 from src.review import source_passages_v1, source_views_v1
@@ -1161,7 +1161,7 @@ class OperationsConsole:
             build_attempt_id=build_attempt_id, connection=workflow_transaction_connection,
         )
 
-    account_source_page = page_accounting_v1.account_source_page
+    account_source_page = source_accounting_v1.account_source_page
 
     def _record_processing_failure(self, snapshot_id, attempt_id, error, *, claim_token=None):
         from src.vorming.processing_retry_v1 import KEY, finish
