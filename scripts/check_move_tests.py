@@ -107,9 +107,27 @@ def references(path, text, patches):
                     yield f"{prefix}.{attr.value}"
 
 
+def route_declarations(source):
+    """Track route calls per file, including paths replaced by a variable."""
+    routes = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for decorator in node.decorator_list:
+                if (isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute)
+                        and decorator.func.attr == "post"):
+                    routes.add(ast.dump(decorator))
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and node.func.attr == "add_api_route"):
+            routes.add(ast.dump(node))
+    return routes
+
+
 def select(changes, tests, changed_tests=()):
     symbols, eager = affected(changes)
     selected = defaultdict(set)
+    # This contract scans all production files without importing the handlers.
+    if any(route_declarations(old) != route_declarations(new) for old, new in changes.values()):
+        selected["tests/test_domain_workplaces_contract.py"].add("POST route declaration")
     consumers = defaultdict(set)
     for path, text in tests.items():
         if path in changed_tests:

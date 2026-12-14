@@ -89,7 +89,7 @@ from src.operations_console_v1 import (
     review_row_title,
 )
 from src.review.review_source_ui_v1 import install_review_source_routes
-from src.review.source_group_ui_v1 import SOURCE_GROUP_PATHS, install_source_group_routes
+from src.review.source_group_ui_v1 import install_source_group_routes
 from src.review.review_task_v1 import REVIEW_TASKS, normalize_review_task
 from src.review.review_submit_ui_v1 import install_review_submit_route, submitted_review_assessment
 from src.console_accounts_ui_v1 import install_account_routes, install_session_routes
@@ -1627,7 +1627,8 @@ def create_console_app(
         # Only the body read is async; the session lookup and page rendering
         # are synchronous and must not hold the single worker's event loop.
         submitted_revision = None
-        if exc.code == SNAPSHOT_OBJECT_WRITE_CONFLICT and _request.url.path in SOURCE_GROUP_PATHS:
+        if (exc.code == SNAPSHOT_OBJECT_WRITE_CONFLICT and _request.url.path in {
+                '/review/source-exclusions', '/review/source-group', '/review/source-group/reset'}):
             form = await _request.form()
             submitted_revision = str(form.get('snapshot_revision') or '')
         return await run_in_threadpool(_console_error_page, _request, exc, submitted_revision)

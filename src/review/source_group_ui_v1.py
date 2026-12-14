@@ -13,11 +13,6 @@ from src.operations_console_v1 import OperationsConsole
 from src.review import source_context_commands_v1 as commands
 from src.vorming.source_selection_ui_v1 import require_decision_tree
 
-EXCLUDE = "/review/source-exclusions"
-CONFIRM = "/review/source-group"
-RESET = "/review/source-group/reset"
-SOURCE_GROUP_PATHS = frozenset({EXCLUDE, CONFIRM, RESET})
-
 
 def require_source_check(source_checked: str) -> None:
     if source_checked != "1":
@@ -37,7 +32,7 @@ def install_source_group_routes(
         require_decision_tree(state._envelope(snapshot_id))
         return account
 
-    @app.post(EXCLUDE)
+    @app.post("/review/source-exclusions")
     def review_source_exclusions(request: Request, snapshot_id: str = Form(...),
             source_object_ids: list[str] = Form(default=[]), reason: str = Form(""),
             command_id: str = Form(""), snapshot_revision: str = Form(""),
@@ -49,7 +44,7 @@ def install_source_group_routes(
             expected_revision=snapshot_revision)
         return disposition_redirect(snapshot_id)
 
-    @app.post(CONFIRM)
+    @app.post("/review/source-group")
     def review_source_group(request: Request, snapshot_id: str = Form(...),
             section_path: list[str] = Form(default=[]), group_reason: str = Form(""),
             shown_object_ids: list[str] = Form(default=[]),
@@ -64,7 +59,7 @@ def install_source_group_routes(
             members_hash=members_hash, reason=reason, command_id=command_id, expected_revision=snapshot_revision)
         return disposition_redirect(snapshot_id)
 
-    @app.post(RESET)
+    @app.post("/review/source-group/reset")
     def review_source_group_reset(request: Request, snapshot_id: str = Form(...),
             group_command_id: str = Form(""), reason: str = Form(""), command_id: str = Form(""),
             snapshot_revision: str = Form("")) -> Response:
