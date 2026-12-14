@@ -10,9 +10,7 @@ from src.console_read_operations_v1 import require_document_store, review_comman
 from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error
 
 import asyncio
-import hashlib
 import html
-import json
 import os
 import re
 import uuid
@@ -29,10 +27,9 @@ from src.review.review_passage_read_v1 import read_pending_review_ids, read_revi
 from src.review.heading_batch_v1 import confirm_heading_batch
 from src.review.four_eyes_v1 import requires_four_eyes, content_requires_four_eyes
 from src.settings.api_access_v1 import ApiAccessConflict, ApiAccessError, ApiAccessStoreError, PostgresApiAccessStore, DEFAULT_SCOPES, VALID_SCOPES
-from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES, review_path_for_klasse
+from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.vorming.heading_parent_list_v1 import heading_visible_text
 from src.object_taxonomy_v1 import (
-    CLOSED_OBJECT_TYPES,
     recommendation_strength_sentence,
     recommendation_strength_ui_applies,
     review_priority_rank,
@@ -51,19 +48,17 @@ from src.review.knowledge_relation_review_v1 import (
     has_semantic_relation_review,
     relation_choice_value,
 )
-from src.review.review_duty_v1 import authoritative_review_type, review_duty_for, review_duty_lane, reviewer_route_for
+from src.review.review_duty_v1 import authoritative_review_type, review_duty_for, reviewer_route_for
 from src.review import review_interaction_v1
 from src.review.review_interaction_v1 import build_review_interaction_evidence
 from src.review.review_context_v1 import (
     AUTHORITY_CONFIRMED,
-    DIRECTION_INCOMING,
     DIRECTION_OUTGOING,
     RESOLUTION_CURRENT,
     RESOLUTION_MISSING,
     RESOLUTION_VERSION_MISMATCH,
     review_context,
 )
-from src.review.domain_dimensions_v1 import processing_issue_objects
 from src.vorming.processing_diagnostics_v1 import (
     passage_export_rows,
     passage_export_csv,
@@ -72,7 +67,7 @@ from src.vorming.processing_diagnostics_v1 import (
 )
 from src.vorming.processing_evidence_export_v1 import processing_evidence_zip
 from src.vorming.source_label_hint_v1 import source_label_hint
-from src.review.source_context_review_v1 import projections as source_context_projections, role_of, links_of
+from src.review.source_context_review_v1 import projections as source_context_projections, role_of
 from src.review.review_disposition_choices_ui_v1 import (
     conflict_message as disposition_conflict_message,
     decision_choices_html,
@@ -87,11 +82,8 @@ from src.review.review_cockpit_v1 import (
     found_under_path,
     map_eindoordeel,
     proposed_type_of,
-    why_selected,
 )
 from src.ingest.ingest_limits_v1 import (
-    INGEST_PAYLOAD_TOO_LARGE,
-    URL_DESTINATION_NOT_ALLOWED,
     install_ingest_limits,
     read_upload_limited,
 )
@@ -105,45 +97,34 @@ from src.operations_console_v1 import (
     PROCESSING_NOT_STARTED,
     ConsoleError,
     OperationsConsole,
-    REPO_ROOT,
     SNAPSHOT_OBJECT_WRITE_CONFLICT,
     review_card_sentence,
     review_lane,
     review_row_status,
     review_row_title,
-    review_stacks,
-    slow_review_duty,
 )
 from src.review.open_original_v1 import OpenOriginalError, full_document_segments, parse_page_bbox, researcher_visible_prose
-from src.review.review_disposition_v1 import definitive_review_disposition
-from src.publication.publication_readiness_v1 import review_followup_queues
 from src.product_security_v1 import SlidingWindowRateLimiter
 from src.review.proportionate_review_v1 import (
     ProportionateReviewConsole,
-    regular_individual_review_queue,
     render_normal_risk_batch_panel,
     review_queue_page as _review_queue_page,
 )
-from src.serving_relations_v1 import CLOSED_RELATION_TYPES, proposed_relations
 from src.settings.metis_dictionary_ui import render as render_metis_dictionary
-from src.review.review_inventory_read_v1 import (
-    _review_inventory_selection, review_check_rows,
-)
 from src.review.review_inventory_ui_v1 import (
-    _SOURCE_KIND_LABELS, _review_inventory, _review_task_header,
-    _snapshot_revision_input, _source_category_tiles,
+    _review_inventory, _review_task_header,
+    _snapshot_revision_input,
 )
 from src.console_presentation_v1 import (
     BLOCKER_LABELS, BRAND_DIR, COOKIE, ERROR_COPY,
-    OBJECT_TYPE_LABELS, PAGE_FINDING_COPY, RELATION_LABELS, REVIEW_TASKS,
-    STATUS_LABELS, _CONSOLE_NAV_END, _RECOMMENDATION_DIRECTION_VALUES, _RECOMMENDATION_STRENGTH_LEVEL_VALUES,
-    _REVIEW_DRAFT_DEFAULTS, _REVIEW_DRAFT_SETS, _brand_stylesheet_url, _care_companion,
-    _document_card_heading, _document_list_page, _document_status, _document_summary,
-    _esc, _formation_incomplete_banner, _lane_total, _metis_mark,
+    OBJECT_TYPE_LABELS, RELATION_LABELS, REVIEW_TASKS,
+    STATUS_LABELS,
+    _document_card_heading, _document_list_page, _document_status,
+    _esc, _lane_total,
     _nav, _object_type_label, _page, _review_conflict_html,
-    _review_formation_notice, _review_is_final, _review_location, _review_progress_summary,
-    _review_was_revised, _sanitize_review_draft, _semantic_selection_markup, _session_warning,
-    _source_bound_fields_html, _status_label, _task_links, count_scope_label,
+    _review_formation_notice, _review_is_final, _review_location,
+    _sanitize_review_draft, _semantic_selection_markup,
+    _source_bound_fields_html, _status_label, _task_links,
     knowledge_progress, requested_review_task,
 )
 
@@ -1087,16 +1068,6 @@ def _individual_review_reason(obj: dict[str, Any], *, priority: bool = False) ->
     if uncertainty.get("has_uncertainty"):
         return "Deze passage vraagt een eigen beoordeling, omdat de betekenis of context nog niet zeker genoeg is."
     return "Deze passage kan niet veilig samen met andere passages worden bevestigd. Beoordeel haar daarom afzonderlijk."
-
-
-_PROCESSING_FAMILY_LABELS = {
-    "source_binding": "Bronkoppeling",
-    "unit_completeness": "Zelfstandigheid van passage",
-    "semantic_contract": "Semantisch contract",
-    "dependency_resolution": "Ontbrekende afhankelijkheid of context",
-    "processing_completeness": "Verwerking niet volledig",
-    "unclassified": "Nog niet ingedeeld",
-}
 
 
 def _review_route_objects(
