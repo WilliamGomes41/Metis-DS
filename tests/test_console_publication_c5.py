@@ -230,3 +230,51 @@ def _prepare_ready_console(console, store, *, leave_second_candidate_open=False)
             comment="Testfixture: bronpassage definitief afgehandeld.",
         )
     return console, accounts, receipt, store
+
+
+@pytest.mark.parametrize("azure", [False, True])
+def test_console_route_owners_are_unique_and_only_health_stays_in_composition(production_app, azure):
+    app = production_app(azure=azure, immutable_source_store=MemoryImmutableStore())
+    owners = {}
+    for route in app.routes:
+        for method in getattr(route, "methods", None) or ("MOUNT",):
+            key = method, route.path
+            assert key not in owners, f"Duplicate registration for {key}"
+            owners[key] = getattr(getattr(route, "endpoint", None), "__module__", None)
+
+    assert {key for key, owner in owners.items() if owner == create_console_app.__module__} == {("GET", "/health")}
+    assert owners["GET", "/publicaties"] == "src.publication.publication_routes_ui_v1"
+    assert owners["POST", "/publish/document-release"] == "src.publication.publication_routes_ui_v1"
+    assert TestClient(app).get("/health").json()["status"] == "ok"
+
+
+def test_publication_routes_require_session_and_propagate_internal_errors_once(
+        tmp_path, production_app, production_console, monkeypatch):
+    from unittest.mock import Mock
+
+    console, accounts, receipt, _store = _ready_console(tmp_path, production_console=production_console)
+    client = TestClient(production_app(console), base_url="https://testserver")
+    read = Mock(side_effect=TypeError("catalog failure"))
+    write = Mock(side_effect=TypeError("publish failure"))
+    monkeypatch.setattr(console.canonical_publication_store, "active_publication_catalog", read)
+    monkeypatch.setattr(console, "publish", write)
+    data = {"snapshot_id": receipt["snapshot_id"], "publish_confirmed": "yes",
+            "expected_document_revision": "submitted-revision"}
+    path = "/publish/document-release"
+    assert client.get("/publicaties", follow_redirects=False).status_code == 401
+    assert client.post(path, data=data, follow_redirects=False).status_code == 401
+    read.assert_not_called()
+    write.assert_not_called()
+
+    login = client.post("/login", data={"username": "publisher.carla", "password": TEST_PASSWORD},
+                        follow_redirects=False)
+    assert login.status_code == 303
+    with pytest.raises(TypeError, match="catalog failure"):
+        client.get("/publicaties", follow_redirects=False)
+    read.assert_called_once_with()
+    assert client.post(path, data={"snapshot_id": data["snapshot_id"]}, follow_redirects=False).status_code == 400
+    write.assert_not_called()
+    with pytest.raises(TypeError, match="publish failure"):
+        client.post(path, data=data, follow_redirects=False)
+    write.assert_called_once_with(actor_id=accounts["publisher"]["account_id"], snapshot_id=data["snapshot_id"],
+                                  expected_document_revision=data["expected_document_revision"])

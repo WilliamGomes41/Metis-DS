@@ -6,19 +6,20 @@ Chat is not a room.
 """
 from __future__ import annotations
 
-from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error
+from src.request_diagnostics_v1 import note_handled_error
 
 import os
 import re
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
-from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
+from src.publication.publication_routes_ui_v1 import install_active_publications_route, install_document_release_route
 from src.review.review_structure_ui_v1 import install_review_structure_routes
 from src.settings.api_access_v1 import ApiAccessStoreError, PostgresApiAccessStore
 from src.settings.settings_ui_v1 import install_settings_routes
@@ -235,11 +236,7 @@ def create_console_app(
         document_error=WorkflowDocumentStoreError, publication_error=CanonicalPublicationStoreError,
     )
 
-    @app.get("/publicaties", response_class=HTMLResponse, include_in_schema=False)
-    def active_publications(request: Request) -> HTMLResponse:
-        from src.publication.publish_readiness_ui_v1 import active_publications_page
-
-        return active_publications_page(state, _require(request))
+    install_active_publications_route(app, state, require=_require)
 
     install_task_instructions(app, require=_require)
 
@@ -268,23 +265,7 @@ def create_console_app(
 
     install_second_review_route(app, state, require=_require)
 
-    @app.post("/publish/document-release")
-    def publish_document_release(
-        request: Request,
-        snapshot_id: str = Form(...),
-        publish_confirmed: str = Form(""),
-        expected_document_revision: str = Form(""),
-    ) -> RedirectResponse:
-        account = _require(request)
-        if publish_confirmed != "yes":
-            raise ConsoleError("publish_confirmation_required")
-        with diagnostic_phase("publish_commit"):
-            kwargs = {"expected_document_revision": expected_document_revision} if expected_document_revision else {}
-            result = state.publish(actor_id=account["account_id"], snapshot_id=snapshot_id, **kwargs)
-        if result.get("status") != "PASS":
-            blockers = result.get("blockers") or ["object_tuple_required"]
-            raise ConsoleError(str(blockers[0]))
-        return RedirectResponse("/publish?published=yes", status_code=303)
+    install_document_release_route(app, state, require=_require)
 
     install_account_routes(app, state, entra, require=_require)
 
