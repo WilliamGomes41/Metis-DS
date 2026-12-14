@@ -1,4 +1,8 @@
-# release-control-evidence: scope/belofte opslag toegang slop releasebewijs
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale
+# release-control-evidence: toegang
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 from copy import deepcopy
 
 import pytest
@@ -78,10 +82,7 @@ def test_legacy_first_form_distinguishes_absent_from_supplied_answers(
         assert console.workflow_review_store.read_events_for_snapshots([sid]) == events
 
 
-@pytest.mark.parametrize('answers', [{}, {'applicable': ''}, {'applicable': 'adjust'}])
-@pytest.mark.parametrize('endpoint', ['/review/second-review', '/review/decision-passage'])
-def test_legacy_required_second_path_form_keeps_structural_exemption_strict(
-        tmp_path, production_console, production_app, answers, endpoint):
+def _second_path_form(tmp_path, production_console, production_app):
     console, people, sid, client = _setup(tmp_path, production_console, production_app, required=True)
     obj = next(row for row in console.snapshot_objects(sid) if authoritative_review_type(row) == 'path')
     console.review_object(actor_id=people['researcher']['account_id'], snapshot_id=sid, object_id=obj['object_id'],
@@ -91,6 +92,37 @@ def test_legacy_required_second_path_form_keeps_structural_exemption_strict(
     page = client.get('/review', params={'document': sid, 'object': obj['object_id'], 'task': 'second_review'})
     assert page.status_code == 200
     data = form_data(page, '/review/second-review')
+    return console, people, sid, client, obj, data
+
+
+@pytest.mark.parametrize("action,method", [("approve", "approve_second_review"), ("revise", "review_object")])
+def test_second_path_submission_requires_session_and_never_retries_a_write(
+        tmp_path, production_console, production_app, monkeypatch, action, method):
+    from unittest.mock import Mock
+
+    console, people, sid, client, obj, data = _second_path_form(tmp_path, production_console, production_app)
+    data.update(action=action, comment="Check the original path")
+    before = physical_state(console, sid)
+    events = console.workflow_review_store.read_events_for_snapshots([sid])
+    write = Mock(side_effect=TypeError("internal second review failure"))
+    monkeypatch.setattr(console, method, write)
+    anonymous = TestClient(client.app)
+    assert anonymous.post("/review/second-review", data=data, follow_redirects=False).status_code == 401
+    write.assert_not_called()
+    with pytest.raises(TypeError, match="internal second review failure"):
+        client.post("/review/second-review", data=data, follow_redirects=False)
+    assert write.call_count == 1
+    assert write.call_args.kwargs["actor_id"] == people["reviewer"]["account_id"]
+    assert write.call_args.kwargs["object_id"] == obj["object_id"]
+    assert physical_state(console, sid) == before
+    assert console.workflow_review_store.read_events_for_snapshots([sid]) == events
+
+
+@pytest.mark.parametrize('answers', [{}, {'applicable': ''}, {'applicable': 'adjust'}])
+@pytest.mark.parametrize('endpoint', ['/review/second-review', '/review/decision-passage'])
+def test_legacy_required_second_path_form_keeps_structural_exemption_strict(
+        tmp_path, production_console, production_app, answers, endpoint):
+    console, people, sid, client, obj, data = _second_path_form(tmp_path, production_console, production_app)
     assert not {'applicable', 'complete', 'placed_correctly'} & data.keys()
     data.update(action='approve', **answers)
     if endpoint == '/review/decision-passage':
