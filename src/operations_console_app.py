@@ -6,7 +6,6 @@ Chat is not a room.
 """
 from __future__ import annotations
 
-from src.console_read_operations_v1 import require_document_store, review_command_heads
 from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error
 
 import html
@@ -15,14 +14,14 @@ import re
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
 from src.review.review_passage_read_v1 import read_pending_review_ids, read_review_bindings
-from src.review.heading_batch_v1 import confirm_heading_batch
+from src.review.review_structure_ui_v1 import install_review_structure_routes
 from src.review.four_eyes_v1 import requires_four_eyes, content_requires_four_eyes
 from src.settings.api_access_v1 import ApiAccessStoreError, PostgresApiAccessStore
 from src.settings.settings_ui_v1 import install_settings_routes
@@ -1729,94 +1728,7 @@ def create_console_app(
 
     install_source_group_routes(app, state, require=_require)
 
-    @app.post("/review/headings/batch-confirm")
-    def review_headings_batch_confirm(
-        request: Request,
-        snapshot_id: str = Form(...),
-        object_ids: list[str] = Form(default=[]),
-        snapshot_revision: str = Form(""),
-        interaction_id: str = Form(""),
-    ) -> RedirectResponse:
-        account = _require(request)
-        documents = require_document_store(state)
-        if review_path_for_klasse(state._envelope(snapshot_id)["class"]) != "boom":
-            raise HTTPException(status_code=404)
-        raw = [object_ids] if isinstance(object_ids, str) else list(object_ids or [])
-        try:
-            current_rows = review_command_heads(documents, snapshot_id, raw)
-            by_id = {
-                str(row.get("object_id") or ""): row
-                for row in current_rows
-            }
-            members = [by_id[oid] for oid in raw if oid in by_id]
-            evidence = (
-                build_review_interaction_evidence(
-                    interaction_id=interaction_id,
-                    interaction_kind="structure",
-                    reviewer_account_id=str(account["account_id"]),
-                    snapshot_id=snapshot_id,
-                    review_stage="first_review",
-                    members=members,
-                )
-                if interaction_id.strip()
-                else None
-            )
-            confirm_heading_batch(
-                state,
-                actor_id=account["account_id"],
-                snapshot_id=snapshot_id,
-                object_ids=raw,
-                expected_revision=snapshot_revision.strip() or None,
-                interaction_evidence=evidence,
-            )
-        except ConsoleError as exc:
-            if exc.code != SNAPSHOT_OBJECT_WRITE_CONFLICT:
-                raise
-            return HTMLResponse(
-                _render_review_room(
-                    state,
-                    account,
-                    html.escape(snapshot_id, quote=True),
-                    task="structure",
-                    conflict=True,
-                ),
-                status_code=409,
-            )
-        return RedirectResponse(_review_location(state, snapshot_id, task="structure"), status_code=303)
-
-    @app.post("/review/relations")
-    def review_relations_post(
-        request: Request,
-        snapshot_id: str = Form(...),
-        object_id: str = Form(...),
-        relation: list[str] = Form(default=[]),
-        parent_choice: str = Form(default=""),
-        snapshot_revision: str = Form(""),
-    ) -> RedirectResponse:
-        account = _require(request)
-        raw = [relation] if isinstance(relation, str) else list(relation or [])
-        rows = []
-        for item in raw:
-            rel_type, sep, target = item.partition(":")
-            if not sep or not rel_type or not target:
-                raise ConsoleError("unknown_relation_type")
-            rows.append({"relation_type": rel_type, "target_object_id": target})
-        chosen_parent = (parent_choice or "").strip()
-        if chosen_parent and chosen_parent != object_id:
-            already = any(
-                row.get("relation_type") == "child" and row.get("target_object_id") == chosen_parent
-                for row in rows
-            )
-            if not already:
-                rows.append({"relation_type": "child", "target_object_id": chosen_parent})
-        state.confirm_relations(
-            actor_id=account["account_id"],
-            snapshot_id=snapshot_id,
-            object_id=object_id,
-            relations=rows,
-            expected_revision=snapshot_revision.strip() or None,
-        )
-        return RedirectResponse(_review_location(state, snapshot_id, object_id), status_code=303)
+    install_review_structure_routes(app, state, require=_require, render_review_room=_render_review_room)
 
     @app.post("/review/second-review")
     def second_review_post(
