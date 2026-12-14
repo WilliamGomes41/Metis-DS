@@ -534,7 +534,7 @@ vormings- en command/publicatie-inspecties hebben de grenzen hieronder getoetst.
 | Publicatie en canonieke opslag | `src/operations_console_v1.py:1505` (`publish`); `src/publication/document_publication_v1.py:39` (`publish_document`); `src/publication/durable_publication_console_v1.py:219`; `src/publication/canonical_publication_postgres_v1.py:202,235,239` | Workflowdocumentbarrière en afzonderlijke canonieke verbinding/commit met logical-documentlock |
 | Withdrawal/reconcile | `src/publication/durable_publication_console_v1.py:75,185,190,272`; `src/publication/canonical_publication_postgres_v1.py:529` | Canonieke commit leidend; projectiesynchronisatie kan pending blijven |
 | Gepubliceerde immutability | `src/operations_console_v1.py:520,546` (`_require_mutable_working_revision`, `_guard_prepared_working_revision_mutation`); `src/workflows/workflow_document_concurrency_v1.py:401,433,495` | Ook na canonical-success/projection-failure geen nieuwe mutatie aan de verzegelde revisie |
-| CLI/MCP/export | `src/cli.py:122,127`; `src/settings/metis_mcp_queries_v1.py:123`; `src/operations_console_app.py:2483`; `src/vorming/processing_evidence_export_v1.py:180,393` | Expliciete geautoriseerde status-/historieconsumers; geen herstel of nieuwe klinische besluiten bij export |
+| CLI/MCP/export | `src/cli.py:122,127`; `src/settings/metis_mcp_queries_v1.py:123`; `src/operations_console_app.py:2488`; `src/vorming/processing_evidence_export_v1.py:180,393` | Expliciete geautoriseerde status-/historieconsumers; geen herstel of nieuwe klinische besluiten bij export |
 
 De volledige generatie-/freshnessdekking van deze ingangen is **niet** bewezen
 door deze tabel. Concreet ontbreekt een algemene counterdekking voor

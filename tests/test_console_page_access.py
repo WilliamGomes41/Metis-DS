@@ -71,7 +71,9 @@ def test_console_help_access(production_console, azure):
         status = client.get("/mijn-werk/status")
         assert status.status_code == 200
         assert status.headers["cache-control"] == "no-store"
-        assert client.get("/help/review").status_code == 200
+        for path in ("/", "/help/review", "/over-console", "/wat-is-nieuw"):
+            page = client.get(path)
+            assert page.status_code == 200
+            assert '<details class="help">' not in page.text
         assert client.get("/help/unknown").status_code == 400
-        assert client.get("/over-console").status_code == 200
         assert client.get("/over-console?section=unknown").status_code == 404

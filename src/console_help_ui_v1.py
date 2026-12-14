@@ -15,7 +15,7 @@ from src.review.review_task_copy_v1 import REVIEW_TASK_COPY
 from src.settings.metis_dictionary_ui import render as render_metis_dictionary
 
 
-def install_task_help(app: FastAPI, *, require: Callable[[Request], dict[str, Any]]) -> None:
+def install_task_instructions(app: FastAPI, *, require: Callable[[Request], dict[str, Any]]) -> None:
     @app.get("/help/{topic}", response_class=HTMLResponse)
     def task_instructions(request: Request, topic: str) -> str:
         account = require(request)

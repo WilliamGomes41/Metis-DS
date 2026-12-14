@@ -13,12 +13,10 @@ from src.console_error import ConsoleError
 from src.console_presentation_v1 import COOKIE, _esc, _nav, _page
 from src.operations_console_v1 import OperationsConsole
 from src.request_diagnostics_v1 import note_handled_error
-from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError
 from src.publication.publish_readiness_ui_v1 import dashboard_publication_actions
 from src.review.review_workboard_v1 import dashboard_review
 from src.vorming.human_annotation_recovery_v1 import dashboard_actions as build_recovery_actions
 from src.vorming.source_selection_v1 import dashboard_formation_actions
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 
 
 _MY_WORK_UNAVAILABLE = "Tijdelijk niet beschikbaar"
@@ -212,6 +210,7 @@ _MY_WORK_REFRESH = """
 def install_home_routes(
     app: FastAPI, state: OperationsConsole, entra: EntraIdentity | None,
     *, current: Callable[[Request], dict[str, Any] | None],
+    document_error: type[RuntimeError], publication_error: type[RuntimeError],
 ) -> None:
     def _home_dashboard(account):
         roles = set(account["roles"])
@@ -227,19 +226,19 @@ def install_home_routes(
         if review_visible:
             try:
                 review_count, review_actions = dashboard_review(state, account)
-            except (ConsoleError, WorkflowDocumentStoreError) as exc:
+            except (ConsoleError, document_error) as exc:
                 note_handled_error(getattr(exc, "code", None) or str(exc))
             if review_count is None:
                 unavailable_workplaces.add("review")
         if roles & {"researcher", "reviewer"}:
             try:
                 formation_actions = dashboard_formation_actions(state, account)
-            except (ConsoleError, WorkflowDocumentStoreError) as exc:
+            except (ConsoleError, document_error) as exc:
                 note_handled_error(getattr(exc, "code", None) or str(exc))
                 unavailable_workplaces.add("formation")
         try:
             formation_actions.extend(build_recovery_actions(state, account["account_id"]))
-        except (ConsoleError, WorkflowDocumentStoreError) as exc:
+        except (ConsoleError, document_error) as exc:
             note_handled_error(getattr(exc, "code", None) or str(exc))
             unavailable_workplaces.add("formation")
         try:
@@ -251,7 +250,7 @@ def install_home_routes(
             documents = None
         try:
             published_count = sum(row["object_count"] for row in state.canonical_publication_store.active_publication_catalog())
-        except CanonicalPublicationStoreError as exc:
+        except publication_error as exc:
             note_handled_error(str(exc))
         if "publisher" in roles:
             if documents is None:
@@ -261,7 +260,7 @@ def install_home_routes(
                     publication_actions, unavailable = dashboard_publication_actions(state, account, documents)
                     if unavailable:
                         unavailable_workplaces.add("publication")
-                except (ConsoleError, WorkflowDocumentStoreError) as exc:
+                except (ConsoleError, document_error) as exc:
                     note_handled_error(getattr(exc, "code", None) or str(exc))
                     unavailable_workplaces.add("publication")
         return {

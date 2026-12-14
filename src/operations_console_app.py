@@ -109,8 +109,10 @@ from src.review.proportionate_review_v1 import (
     render_normal_risk_batch_panel,
     review_queue_page as _review_queue_page,
 )
-from src.console_help_ui_v1 import install_console_info, install_task_help
+from src.console_help_ui_v1 import install_console_info, install_task_instructions
 from src.console_home_ui_v1 import install_home_routes
+from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.review.review_inventory_ui_v1 import (
     _review_inventory, _review_task_header,
     _snapshot_revision_input,
@@ -1836,7 +1838,10 @@ def create_console_app(
         )
         return HTMLResponse(body, status_code=status)
 
-    install_home_routes(app, state, entra, current=_current)
+    install_home_routes(
+        app, state, entra, current=_current,
+        document_error=WorkflowDocumentStoreError, publication_error=CanonicalPublicationStoreError,
+    )
 
     @app.get("/publicaties", response_class=HTMLResponse, include_in_schema=False)
     def active_publications(request: Request) -> HTMLResponse:
@@ -1844,7 +1849,7 @@ def create_console_app(
 
         return active_publications_page(state, _require(request))
 
-    install_task_help(app, require=_require)
+    install_task_instructions(app, require=_require)
 
     install_settings_routes(
         app, state=state, require=_require,
