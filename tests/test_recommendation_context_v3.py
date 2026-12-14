@@ -120,7 +120,8 @@ def test_external_scope_is_bound_revalidated_and_visible_in_review_export():
     a = obj["metadata"]["admission"]
     assert a["gate_result"] == "allowed", a["reason_codes"]
     assert a["scope_span"] == heading
-    from src.operations_console_app import _knowledge_review_html, _source_bound_fields_html
+    from src.console_presentation_v1 import _source_bound_fields_html
+    from src.review.review_card_context_ui_v1 import _knowledge_review_html
     assert heading in _knowledge_review_html(obj, rows)
     assert heading in _source_bound_fields_html(obj)
     from src.vorming.processing_evidence_export_v1 import processing_evidence_tables

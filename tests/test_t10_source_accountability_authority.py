@@ -320,7 +320,8 @@ def test_legacy_explicit_context_follows_current_target(status, tmp_path, *, pro
 
 def test_admission_blocked_keeps_existing_correction_card(tmp_path, *, production_console):
     from tests.test_t9_review_knowledge_authority import _console
-    from src.operations_console_app import _source_context_panel, _source_context_card, _render_review_card
+    from src.operations_console_app import _source_context_panel, _source_context_card
+    from src.review.first_review_card_ui_v1 import _render_review_card
     from src.vorming.source_containers_v1 import source_accountability
     console, reviewer, sid, target = _console(tmp_path, production_console=production_console)
     rows = console.snapshot_objects(sid)

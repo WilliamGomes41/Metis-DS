@@ -5,7 +5,8 @@ Model proposals are deterministic test doubles, not semantic validation evidence
 import json
 from pathlib import Path
 from fastapi.responses import HTMLResponse, JSONResponse
-from src.operations_console_app import _knowledge_review_html, _decision_paths_html, _page
+from src.console_presentation_v1 import _page
+from src.review.review_card_context_ui_v1 import _knowledge_review_html, _decision_paths_html
 PASSWORD="browser-fixture-secret"
 from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
 from src.vorming.source_bound_fields_v2 import MODE, FIELDS
