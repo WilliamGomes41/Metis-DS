@@ -63,7 +63,7 @@ def test_native_human_commands_cannot_commit_around_policy(tmp_path, production_
     if entry == 'approve':
         invoke = lambda: _approval(console, sid, target, assessment=YES, evidence_not_applicable=True)
     elif entry == 'direct_approve':
-        invoke = lambda: OperationsConsole.review_object(console, **common, decision='approve',
+        invoke = lambda: OperationsConsole._apply_review_decision(console, None, **common, decision='approve',
             confirmed_object_type='definition', suitability='ja', eindoordeel='goedkeuren',
             assessment=YES, evidence_not_applicable=True)
     elif entry in {'correct', 'direct_correct'}:

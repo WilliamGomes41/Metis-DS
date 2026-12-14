@@ -118,7 +118,7 @@ def _review(
     # Unit contract of the closed-loop owner on the production class and PG.
     # Structured runtime submission is covered by its dedicated HTTP probes.
     obj = next(row for row in console.snapshot_objects(sid) if row["object_id"] == oid)
-    return ClosedLoopReviewConsole.review_object(console,
+    return ClosedLoopReviewConsole._review_with_follow_up(console, None,
         actor_id=reviewer["account_id"],
         snapshot_id=sid,
         object_id=oid,

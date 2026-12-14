@@ -71,6 +71,7 @@ def test_decision_order_and_stale_replay(candidate, operation, monkeypatch):
         "review_object": [
             "_apply_review_submission", "_review_with_repair_gate", "_review_with_follow_up",
             "_apply_review_decision", "_require_human_reviewer", "_commit_prepared_store",
+            "_append_audit_evidence",
         ],
         "correct_object": [
             "_correct_source_bound_object", "_validate_source_bound_patch",
@@ -130,6 +131,26 @@ def test_internal_failure_rolls_back_without_retry(candidate, operation, monkeyp
     assert restarted.objects_revision(sid) == command["expected_revision"]
     assert restarted._current_object(sid, obj["object_id"]) == obj
     assert restarted.workflow_review_store.read_events() == before
+
+
+@pytest.mark.parametrize("field", ["repair", "repair_spec"])
+def test_ordinary_review_stops_at_forged_repair(candidate, monkeypatch, field):
+    console, sid, obj, reviewer, fresh = candidate
+    revision = console.objects_revision(sid)
+    events = console.workflow_review_store.read_events()
+    calls = observe(monkeypatch, console, [
+        "_review_with_repair_gate", "_review_with_follow_up", "_apply_review_decision",
+        "_commit_prepared_store", "_append_audit_evidence",
+    ])
+    with pytest.raises(ConsoleError, match="structured_repair_required"):
+        console.review_object(
+            actor_id=reviewer["account_id"], snapshot_id=sid, object_id=obj["object_id"],
+            expected_revision=revision, decision="reject", comment="Afwijzen", **{field: {}},
+        )
+    assert calls == ["_review_with_repair_gate"]
+    restarted = fresh()
+    assert restarted.objects_revision(sid) == revision
+    assert restarted.workflow_review_store.read_events() == events
 
 
 def test_each_constructor_participates_once_on_restart(candidate, monkeypatch):

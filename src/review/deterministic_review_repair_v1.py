@@ -75,7 +75,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
             )
         _ = reviewer
 
-    def _review_with_repair_gate(self, **kwargs: Any) -> list[dict[str, Any]]:
+    def _review_with_repair_gate(self, **kwargs: Any) -> None:
         if "repair" in kwargs or "repair_spec" in kwargs:
             raise ConsoleError("structured_repair_required")
         decision = map_eindoordeel(
@@ -84,7 +84,7 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
         )
         suitability = str(kwargs.get("suitability") or "").strip()
         if decision != "revise" or not suitability:
-            return self._review_with_follow_up(**kwargs)
+            return
         from src.review.closed_review_loop_v1 import (
             require_allowed_review_disposition, without_closed_follow_up,
         )
@@ -111,8 +111,6 @@ class DeterministicRepairReviewConsole(ClosedLoopReviewConsole):
         # a correction the suitability never permits also governs the repair.
         require_allowed_review_disposition(submission)
         raise StructuredRepairRequired(submission)
-
-    review_object = _review_with_repair_gate
 
     def accept_source_continuation(self, **kwargs: Any) -> dict[str, Any]:
         snapshot_id = str(kwargs.get("snapshot_id") or "")

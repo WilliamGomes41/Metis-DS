@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.review import first_review_v1
 from src.review.review_command_v1 import can_start_review_command, execute_review_command, execute_source_resolution
 from src.review.deterministic_review_repair_v1 import (
     REPAIR_CLASSIFICATION,
@@ -33,10 +34,7 @@ class ReviewClosureConsole(PublicationReadinessMixin, DeterministicRepairReviewC
             )
         return self._apply_review_submission(*args, **kwargs)
 
-    def _apply_review_submission(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
-        snapshot_id = str(kwargs.get("snapshot_id") or "")
-        self._require_mutable_working_revision(snapshot_id)
-        return self._review_with_repair_gate(*args, **kwargs)
+    _apply_review_submission = first_review_v1.apply_review_submission
 
     def correct_object(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         self._require_review_store_configured()

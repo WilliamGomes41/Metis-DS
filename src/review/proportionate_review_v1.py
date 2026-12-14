@@ -1,7 +1,7 @@
 """Protocol v2.33 proportionate review on top of the existing console kernel.
 
 This module adds no new review store or governance state. It reuses
-``OperationsConsole.review_object`` so every object in one human batch action
+``ReviewClosureConsole.review_object`` so every object in one human batch action
 still receives its own exact-hash review, ledger event and publish tuple.
 """
 from __future__ import annotations
