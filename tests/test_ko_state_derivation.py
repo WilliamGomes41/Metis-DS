@@ -156,7 +156,7 @@ def test_counts_carry_no_identifiers():
 
 
 def test_duplicated_final_sets_agree_with_the_single_definition():
-    from src.operations_console_app import _review_is_final
+    from src.console_presentation_v1 import _review_is_final
     from src.review.review_duty_v1 import _terminal_without_open_review
     from src.workflows.workflow_badge_counts_postgres_v1 import _LIST_FINAL_REVIEW_STATUSES
     statuses = ["approved", "rejected", "superseded", "revise", "needs_review", ""]
