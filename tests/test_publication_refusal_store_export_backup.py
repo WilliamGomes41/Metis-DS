@@ -80,7 +80,7 @@ def test_backup_includes_the_rotated_generation(tmp_path):
 
 
 def test_export_route_reads_postgres_table_when_present(monkeypatch):
-    from src import operations_console_app as app_module
+    from src.settings import document_insight_ui_v1 as document_insight
     calls = []
 
     class FakePg:
@@ -88,14 +88,14 @@ def test_export_route_reads_postgres_table_when_present(monkeypatch):
             calls.append(snapshot_id)
             return [{'snapshot_id': snapshot_id}]
     monkeypatch.setattr(store, 'postgres_store', lambda state: FakePg())
-    assert app_module._refusal_records(object(), 'snap-a') == [{'snapshot_id': 'snap-a'}] and calls == ['snap-a']
+    assert document_insight._refusal_records(object(), 'snap-a') == [{'snapshot_id': 'snap-a'}] and calls == ['snap-a']
 
 
 # --- Sherlock FAIL #641 (1): corrupt or unreadable refusal records MOETEN be reported, NOOIT silently dropped ---
 
 def test_unreadable_refusal_store_is_reported_not_swallowed(monkeypatch, caplog):
     import logging
-    from src import operations_console_app as app_module
+    from src.settings import document_insight_ui_v1 as document_insight
 
     class Broken:
         def records_for(self, snapshot_id):
@@ -103,7 +103,7 @@ def test_unreadable_refusal_store_is_reported_not_swallowed(monkeypatch, caplog)
     monkeypatch.setattr(store, 'postgres_store', lambda state: Broken())
     issues = []
     with caplog.at_level(logging.WARNING):
-        assert app_module._refusal_records(object(), 'snap-a', issues=issues) is None
+        assert document_insight._refusal_records(object(), 'snap-a', issues=issues) is None
     assert issues == ['store_unreadable:OSError']
     assert 'publication_refusal_export_issue' in caplog.text and 'hunter2' not in caplog.text
     tables, manifest = processing_evidence_tables(snapshot_id='snap-a', revision='rev', envelope={}, objects=[],
