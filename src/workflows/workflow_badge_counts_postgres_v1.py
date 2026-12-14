@@ -21,6 +21,7 @@ from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreEr
 from src.workflows.workflow_documents_cutover_v1 import (
     _DOCUMENT_CARD_COLUMNS, _document_cards_from_rows, _PostgresWorkflowDocumentsMixin,
 )
+from src.workflows.task_counts_v1 import visible_counts
 from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
 from src.workflows.workflow_identity_postgres_v1 import _PostgresIdentityMixin
 from src.workflows.workflow_review_cutover_v1 import _PostgresWorkflowReviewMixin
@@ -738,18 +739,8 @@ class _PostgresBadgeCountsMixin:
                     raise ConsoleError("durable_publication_lookup_failed", str(exc)) from exc
             publish = len(candidates - published)
 
-        review_count = int(row.get("review") or 0)
-        if "reviewer" in roles:
-            review_count = self._navigation_review_count(account)
-        return {
-            "ingest": int(row.get("ingest") or 0) if "researcher" in roles else 0,
-            # Compatibility response slot only: Documenten has no review queue.
-            # Assigned review work is counted by the existing review projection.
-            "tree": 0,
-            "review": review_count if "reviewer" in roles else 0,
-            "publish": publish,
-            "accounts": 0,
-        }
+        review = self._navigation_review_count(account) if "reviewer" in roles else 0
+        return visible_counts(roles, ingest=row.get("ingest"), review=review, publish=publish)
 
 
 # Review must precede Documents for the storage guard and the cooperative reload.

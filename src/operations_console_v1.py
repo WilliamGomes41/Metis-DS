@@ -65,7 +65,8 @@ from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, cleanu
 from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes
 from src.vorming import source_accounting_v1, processing_status_v1
 from src.vorming.source_accounting_v1 import SOURCE_PAGE_ACCOUNTING_CATEGORIES as SOURCE_PAGE_ACCOUNTING_CATEGORIES
-from src.documents import document_families_v1, klasse_wijzigen_v1
+from src.documents import document_families_v1, document_selection_v1, klasse_wijzigen_v1
+from src.workflows import task_counts_v1
 from src.object_taxonomy_v1 import CLASS_ORDER, review_priority_rank
 from src.review import source_passages_v1, source_views_v1
 from src.publication import technical_readiness_v1
@@ -679,71 +680,7 @@ class OperationsConsole:
         self._require_role(actor_id, "publisher")
         return self.create_account(username, password, roles, display_name=display_name)
 
-    def waiting_task_counts(self, account_id: str) -> dict[str, int]:
-        account = self._account(account_id)
-        roles = set(account["roles"])
-        envelopes = self.list_envelopes()
-        ingest = 0
-        review = 0
-        publish = 0
-        for envelope in envelopes:
-            objects = self._load_objects(envelope["snapshot_id"], remember=False)
-            statuses = {(row.get("governance") or {}).get("validation_status") for row in objects}
-            if envelope.get("uploader_account_id") == account_id and statuses & {"revise", "rejected"}:
-                ingest += 1
-            if account_id in (envelope.get("named_reviewers") or []) and "reviewer" in roles:
-                if "needs_review" in statuses or not objects:
-                    review += 1
-                elif objects and all(
-                    (row.get("governance") or {}).get("validation_status") == "needs_review"
-                    or row.get("object_type") == "document"
-                    for row in objects
-                ):
-                    review += 1
-                elif "needs_review" in statuses:
-                    review += 1
-            if (
-                "publisher" in roles
-                and envelope.get("state") == CAPTURED
-                and envelope.get("publication_eligibility") != PRE_REVIEW_BLOCKED
-                and not self.snapshot_is_published(envelope["snapshot_id"])
-            ):
-                publish += 1
-        if "reviewer" in roles:
-            from src.review.review_duty_v1 import reviewer_route_counts
-            from src.review.knowledge_path_v1 import is_structural_projection
-            from src.publication.publication_readiness_v1 import review_followup_queues
-            review = 0
-            for envelope in envelopes:
-                sid = envelope["snapshot_id"]
-                if account_id not in (envelope.get("named_reviewers") or []):
-                    continue
-                if envelope.get("publication_eligibility") == PRE_REVIEW_BLOCKED:
-                    continue
-                rows = self.snapshot_objects(sid)
-                path = review_path_for_klasse(envelope["class"])
-                bindings = self.object_review_bindings(sid)
-                fragments = self.review_source_fragments(sid)
-                routes = reviewer_route_counts(rows, review_path=path, reviewer_id=account_id,
-                                               bindings=bindings, fragments=fragments)
-                structure = path != "boom" and any(is_structural_projection(row)
-                    and (row.get("governance") or {}).get("validation_status") != "approved"
-                    for row in rows)
-                followups = review_followup_queues(rows, review_path=path, bindings=bindings,
-                                                  fragments=fragments)
-                if routes["actionable_review_duties"] or structure or any(followups.values()):
-                    review += 1
-        if "publisher" not in roles:
-            publish = 0
-        if "researcher" not in roles:
-            ingest = 0
-        return {
-            "ingest": ingest,
-            "tree": 0,  # Compatibility slot; review work belongs to the Review queue.
-            "review": review,
-            "publish": publish,
-            "accounts": 0,
-        }
+    waiting_task_counts = task_counts_v1.waiting_task_counts
 
     @diagnostic_phase("review_bindings")
     def object_review_bindings(self, snapshot_id: str, *, objects=None, bindings=None) -> list[dict[str, Any]]:
@@ -1572,67 +1509,14 @@ class OperationsConsole:
             expected_document_revision=expected_document_revision,
         )
 
-    def live_snapshot(self, *, family: str, class_: str) -> dict[str, Any] | None:
-        envelopes = self.list_document_cards()
-        live = [
-            envelope
-            for envelope in envelopes
-            if envelope["family"] == family and envelope["class"] == class_ and envelope.get("is_live_capture")
-        ]
-        if not live:
-            return None
-        live.sort(key=lambda row: row["acquired_at"])
-        return self._receipt(self._envelope(live[-1]["snapshot_id"]))
-
-    def select_for_question(self, *, family: str, asked_class: str) -> list[dict[str, Any]]:
-        envelopes = self.list_document_cards()
-        if asked_class not in ALLOWED_CLASSES:
-            raise ConsoleError("invalid_class")
-        matching = [
-            envelope
-            for envelope in envelopes
-            if envelope["family"] == family and envelope["class"] == asked_class
-        ]
-        heavier_present = any(
-            CLASS_ORDER[envelope["class"]] > CLASS_ORDER[asked_class]
-            for envelope in envelopes
-            if envelope["family"] == family
-        )
-        if not matching and heavier_present:
-            return []
-        # Never fill a heavier asked class with a lighter sibling.
-        out: list[dict[str, Any]] = []
-        for envelope in matching:
-            for obj in self.snapshot_objects(envelope["snapshot_id"]):
-                out.append(
-                    {
-                        "snapshot_id": envelope["snapshot_id"],
-                        "object_id": obj["object_id"],
-                        "class": envelope["class"],
-                        "family": envelope["family"],
-                        "sha256": envelope["sha256"],
-                    }
-                )
-        return out
+    live_snapshot = document_selection_v1.live_snapshot
+    select_for_question = document_selection_v1.select_for_question
 
     @diagnostic_phase("document_list")
     def list_envelopes(self) -> list[dict[str, Any]]:
         return [self._receipt(row) for row in self._envelopes.values()]
 
-    def resolve_document(self, *, title: str, version: str, family: str) -> dict[str, Any]:
-        """Map researcher-visible document identity onto the kernel snapshot."""
-        envelopes = self.list_document_cards()
-        wanted = (title.strip(), version.strip(), family.strip())
-        matches = [
-            row
-            for row in envelopes
-            if (row["title"], row["version"], row["family"]) == wanted
-        ]
-        if not matches:
-            raise ConsoleError("unknown_document")
-        if len(matches) > 1:
-            raise ConsoleError("document_not_unique")
-        return self._receipt(self._envelope(matches[0]["snapshot_id"]))
+    resolve_document = document_selection_v1.resolve_document
 
     def move_family_document(
         self,

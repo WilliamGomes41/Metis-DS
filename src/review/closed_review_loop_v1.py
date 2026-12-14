@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse
 from src.review.review_command_v1 import can_start_review_command, execute_review_batch
 from src.integrity_kernel import compute_canonical_object_hash, stamp_canonical_hashes
 from src.workflows import review_mutation_v1 as review_mutation
+from src.documents import document_selection_v1
 from src.review.review_command_state_v1 import review_bindings_view
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.review.review_submission_contract_v1 import ALLOWED_FINAL_BY_SUITABILITY, ReviewDispositionConflict
@@ -567,7 +568,7 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
 
     def select_for_question(self, *, family: str, asked_class: str) -> list[dict[str, Any]]:
         """Do not expose pending, revise or rejected objects to question selection."""
-        selected = super().select_for_question(family=family, asked_class=asked_class)
+        selected = document_selection_v1.select_for_question(self, family=family, asked_class=asked_class)
         out: list[dict[str, Any]] = []
         for item in selected:
             obj = next(
