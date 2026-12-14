@@ -28,7 +28,6 @@ pytestmark = [
 
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_SOURCE = ROOT / "src/operations_console_app.py"
 CSS_SOURCE = ROOT / "assets/brand/console.css"
 FORBIDDEN_LIVE_LABELS = (
     "Documentenhiërarchie",
@@ -261,16 +260,14 @@ def test_tree_documenten_unchanged_v232(tmp_path: Path, *, production_app, produ
 def test_mobile_nav_does_not_clip_publiceren_to_pub(tmp_path: Path, *, production_app, production_console) -> None:
     console = _console(tmp_path, production_console=production_console)
     _accounts(console)
-    html = _client(console, production_app=production_app).get("/tree").text
-    nav = _nav_html(html)
-    publish_label, _current = _nav_entry(html, "/publish")
-    assert "Publicatie" in publish_label
-    assert publish_label.strip() != "Pub"
-    assert re.search(r">\s*Pub\s*<", nav) is None
+    client = _client(console, production_app=production_app)
+    for path in ("/tree", "/", "/help/review"):
+        html = client.get(path).text
+        nav = _nav_html(html)
+        publish_label, _current = _nav_entry(html, "/publish")
+        assert "Publicatie" in publish_label
+        assert re.search(r">\s*Pub\s*<", nav) is None
     css = CSS_SOURCE.read_text(encoding="utf-8")
-    source = APP_SOURCE.read_text(encoding="utf-8")
-    assert '"Publicatie"' in source or ">Publicatie<" in source
-    assert re.search(r'["\']Pub["\']', source) is None
     mobile = _media_560(css)
     rooms = _rule(mobile, ".rooms")
     rooms_a = _rule(mobile, ".rooms a")

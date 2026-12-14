@@ -17,7 +17,7 @@ import uuid
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -103,13 +103,16 @@ from src.operations_console_v1 import (
     review_row_title,
 )
 from src.review.open_original_v1 import OpenOriginalError, full_document_segments, parse_page_bbox, researcher_visible_prose
-from src.console_accounts_ui_v1 import install_account_routes, install_session_routes, login_brand, render_login
+from src.console_accounts_ui_v1 import install_account_routes, install_session_routes
 from src.review.proportionate_review_v1 import (
     ProportionateReviewConsole,
     render_normal_risk_batch_panel,
     review_queue_page as _review_queue_page,
 )
-from src.settings.metis_dictionary_ui import render as render_metis_dictionary
+from src.console_help_ui_v1 import install_console_info, install_task_instructions
+from src.console_home_ui_v1 import install_home_routes
+from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.review.review_inventory_ui_v1 import (
     _review_inventory, _review_task_header,
     _snapshot_revision_input,
@@ -142,194 +145,6 @@ STATUS_LABELS.update(DOCUMENT_STATUS_LABELS)
 # Per page finding: what went wrong and the repair action, in that order.
 def _checked(selected: str, value: str) -> str:
     return " checked" if selected == value else ""
-
-
-_MY_WORK_UNAVAILABLE = "Tijdelijk niet beschikbaar"
-
-
-def _home_metric(label, href, key, value, *, hidden=False):
-    visibility = ' hidden' if hidden else ''
-    return f"""
-    <a class="my-work-document-card" href="{href}" data-my-work-metric="{key}"{visibility}>
-      <span>{label}</span>
-      <span data-my-work-count role="status">{_MY_WORK_UNAVAILABLE if value is None else value}</span>
-    </a>
-    """
-
-
-def _home_actions(formation, review, publication, *, unavailable):
-    groups = []
-    hidden_count = 0
-    for key, workplace, actions in (
-        ("formation", "Vorming", formation), ("review", "Review", review), ("publication", "Publicatie", publication)
-    ):
-        failed = key in unavailable
-        if not actions and not failed:
-            continue
-        rows = []
-        for index, action in enumerate(actions):
-            overflow = ' data-my-work-overflow' if index else ''
-            rows.append(
-                f'<li class="my-work-action"{overflow}>'
-                f'<span><strong>{_esc(action["title"])}</strong> <span class="muted">·&nbsp;{_esc(action["version"])}</span></span>'
-                f'<a class="btn-primary" href="{_esc(action["href"])}">{_esc(action["label"])}'
-                f'<span class="sr-only"> — {_esc(action["title"])}</span></a></li>'
-            )
-        count = "" if failed else f' <span class="muted">({len(rows)})</span>'
-        notice = (
-            '<div class="my-work-action"><span class="muted">Niet geladen</span>'
-            f'<form action="/" method="get" data-my-work-retry="{key}">'
-            '<button class="btn-secondary" type="submit">Opnieuw proberen</button></form></div>'
-            if failed else ""
-        )
-        tasks = f'<ul class="my-work-action-list" role="list">{"".join(rows)}</ul>' if rows else ""
-        groups.append(f'<div class="my-work-workplace"><h3>{workplace}{count}</h3>{notice}{tasks}</div>')
-        hidden_count += max(0, len(rows) - 1)
-    if not groups:
-        return ""
-    toggle = (
-        '<button class="my-work-toggle" type="button" aria-controls="my-work-groups" aria-expanded="false" '
-        f'data-my-work-toggle="{hidden_count}" hidden>Zie meer (nog {hidden_count})</button>'
-        if hidden_count else ""
-    )
-    return '<div id="my-work-groups">' + "".join(groups) + '</div>' + toggle
-
-
-_MY_WORK_REFRESH = """
-<script>
-(() => {
-  const panel = document.querySelector('.my-work');
-  const documents = panel.querySelector('[data-my-work-metric="documents"] [data-my-work-count]');
-  const published = panel.querySelector('[data-my-work-metric="published"] [data-my-work-count]');
-  const review = panel.querySelector('[data-my-work-metric="review"]');
-  const reviewCount = review.querySelector('[data-my-work-count]');
-  const actions = panel.querySelector('[data-my-work-actions]');
-  const signedOut = panel.querySelector('[data-my-work-signed-out]');
-  const freshness = panel.querySelector('[data-my-work-freshness]');
-  const updatedTime = freshness.querySelector('time');
-  const timeFormat = new Intl.DateTimeFormat('nl-NL', {dateStyle: 'short', timeStyle: 'short'});
-  const heading = panel.querySelector('#my-work-title');
-  let lastUpdated = new Date();
-  let inFlight = false;
-  let expired = false;
-  let expanded = false;
-  let renderedActions = actions.innerHTML;
-
-  const renderDisclosure = () => {
-    actions.toggleAttribute('data-my-work-collapsed', !expanded);
-    const toggle = actions.querySelector('[data-my-work-toggle]');
-    if (!toggle) return;
-    toggle.hidden = false;
-    toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.textContent = expanded ? 'Toon minder' : `Zie meer (nog ${toggle.dataset.myWorkToggle})`;
-  };
-  actions.addEventListener('click', event => {
-    if (!event.target.closest('[data-my-work-toggle]')) return;
-    expanded = !expanded;
-    renderDisclosure();
-  });
-  renderDisclosure();
-
-  const show = (node, value) => {
-    if (node.textContent !== value) node.textContent = value;
-  };
-  const showCount = (node, value) => {
-    if (Number.isSafeInteger(value)) show(node, String(value));
-  };
-  const updateActions = (html) => {
-    if (renderedActions === html) return;
-    const focused = actions.contains(document.activeElement) ? document.activeElement : null;
-    const href = focused?.getAttribute('href');
-    const retry = focused?.closest('[data-my-work-retry]')?.dataset.myWorkRetry;
-    renderedActions = html;
-    actions.innerHTML = html;
-    renderDisclosure();
-    if (focused) {
-      let replacement;
-      if (href) {
-        replacement = Array.from(actions.querySelectorAll('a')).find(node =>
-          node.getAttribute('href') === href && (expanded || !node.closest('[data-my-work-overflow]')));
-      } else if (retry) {
-        replacement = actions.querySelector(`[data-my-work-retry="${CSS.escape(retry)}"] button`);
-      } else {
-        replacement = actions.querySelector('[data-my-work-toggle]');
-      }
-      (replacement || heading).focus();
-    }
-  };
-  const clear = () => {
-    show(documents, '');
-    show(published, '');
-    show(reviewCount, '');
-    updateActions('');
-  };
-  const markStale = () => {
-    if (!freshness.hidden) return;
-    updatedTime.dateTime = lastUpdated.toISOString();
-    updatedTime.textContent = timeFormat.format(lastUpdated);
-    freshness.hidden = false;
-  };
-  const hideFreshness = () => {
-    if (freshness.contains(document.activeElement)) heading.focus();
-    freshness.hidden = true;
-  };
-
-  const refresh = async () => {
-    if (expired || inFlight || document.visibilityState !== 'visible') return;
-    inFlight = true;
-    try {
-      const response = await fetch('/mijn-werk/status', {
-        cache: 'no-store',
-        credentials: 'same-origin',
-        signal: AbortSignal.timeout(10000),
-      });
-      if (response.status === 401 || response.status === 403) {
-        expired = true;
-        clear();
-        review.hidden = true;
-        signedOut.hidden = false;
-        hideFreshness();
-        return;
-      }
-      if (!response.ok) {
-        markStale();
-        return;
-      }
-      const payload = await response.json();
-      if (typeof payload.actions_html !== 'string' || typeof payload.review_visible !== 'boolean'
-          || ![payload.documents, payload.published, payload.review].every(value =>
-            value === null || Number.isSafeInteger(value))) {
-        markStale();
-        return;
-      }
-      showCount(documents, payload.documents);
-      showCount(published, payload.published);
-      if (payload.review_visible) showCount(reviewCount, payload.review);
-      else show(reviewCount, '');
-      review.hidden = !payload.review_visible;
-      updateActions(payload.actions_html);
-      lastUpdated = new Date();
-      hideFreshness();
-    } catch (_) {
-      markStale();
-    } finally {
-      inFlight = false;
-    }
-  };
-
-  panel.addEventListener('submit', event => {
-    if (!event.target.matches('[data-my-work-retry]')) return;
-    event.preventDefault();
-    refresh();
-  });
-  window.setInterval(refresh, 15000);
-  document.addEventListener('visibilitychange', refresh);
-  window.addEventListener('pageshow', (event) => {
-    if (event.persisted) refresh();
-  });
-})();
-</script>
-"""
 
 
 def _document_evidence_link(account: dict[str, Any], envelope: dict[str, Any] | None) -> str:
@@ -2023,134 +1838,10 @@ def create_console_app(
         )
         return HTMLResponse(body, status_code=status)
 
-    def _home_dashboard(account):
-        from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError
-        from src.publication.publish_readiness_ui_v1 import dashboard_publication_actions
-        from src.review.review_workboard_v1 import dashboard_review
-        from src.vorming.human_annotation_recovery_v1 import dashboard_actions as build_recovery_actions
-        from src.vorming.source_selection_v1 import dashboard_formation_actions
-
-        roles = set(account["roles"])
-        review_visible = "reviewer" in roles
-        review_count = None
-        review_actions = []
-        formation_actions = []
-        publication_actions = []
-        published_count = None
-        unavailable_workplaces = set()
-        # A failing read (also a PostgreSQL store failure) only marks that part
-        # unknown; the rest of Mijn werk stays visible.
-        from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
-        if review_visible:
-            try:
-                review_count, review_actions = dashboard_review(state, account)
-            except (ConsoleError, WorkflowDocumentStoreError) as exc:
-                note_handled_error(getattr(exc, "code", None) or str(exc))
-            if review_count is None:
-                unavailable_workplaces.add("review")
-        if roles & {"researcher", "reviewer"}:
-            try:
-                formation_actions = dashboard_formation_actions(state, account)
-            except (ConsoleError, WorkflowDocumentStoreError) as exc:
-                note_handled_error(getattr(exc, "code", None) or str(exc))
-                unavailable_workplaces.add("formation")
-        try:
-            formation_actions.extend(build_recovery_actions(state, account["account_id"]))
-        except (ConsoleError, WorkflowDocumentStoreError) as exc:
-            note_handled_error(getattr(exc, "code", None) or str(exc))
-            unavailable_workplaces.add("formation")
-        try:
-            documents = state.list_document_cards()
-        except ConsoleError as exc:
-            if exc.code != "workflow_document_unavailable":
-                raise
-            note_handled_error(exc.code)
-            documents = None
-        try:
-            published_count = sum(row["object_count"] for row in state.canonical_publication_store.active_publication_catalog())
-        except CanonicalPublicationStoreError as exc:
-            note_handled_error(str(exc))
-        if "publisher" in roles:
-            if documents is None:
-                unavailable_workplaces.add("publication")
-            else:
-                try:
-                    publication_actions, unavailable = dashboard_publication_actions(state, account, documents)
-                    if unavailable:
-                        unavailable_workplaces.add("publication")
-                except (ConsoleError, WorkflowDocumentStoreError) as exc:
-                    note_handled_error(getattr(exc, "code", None) or str(exc))
-                    unavailable_workplaces.add("publication")
-        return {
-            "documents": None if documents is None else len({row["logical_document_id"] for row in documents}),
-            "review": review_count,
-            "review_visible": review_visible,
-            "published": published_count,
-            "actions_html": _home_actions(
-                formation_actions, review_actions, publication_actions, unavailable=unavailable_workplaces
-            ),
-        }
-
-    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-    def home(request: Request):
-        account = _current(request)
-        if not account:
-            return render_login(entra)
-        if entra is not None and getattr(request.state, "view_check_account", None) is None:
-            try:
-                entra.renew_session(request.cookies.get(COOKIE))
-            except ConsoleError as exc:
-                if exc.code != "not_authenticated":
-                    raise
-                return render_login(entra)
-        dashboard = _home_dashboard(account)
-        body = _page(
-            _nav(account, "home") + f"""
-            <section class="room my-work" aria-labelledby="my-work-title">
-              <div class="my-work-heading">
-                <h1 id="my-work-title" tabindex="-1">Mijn werk</h1>
-                <div class="my-work-freshness" data-my-work-freshness hidden>
-                  <span role="status">Niet bijgewerkt sinds <time></time></span>
-                  <form action="/" method="get" data-my-work-retry="dashboard">
-                    <button class="btn-secondary" type="submit">Opnieuw proberen</button>
-                  </form>
-                </div>
-              </div>
-              <nav class="my-work-metrics" aria-label="Overzichten">
-                {_home_metric("Documenten", "/tree", "documents", dashboard["documents"])}
-                {_home_metric("Kennisobjecten in review", "/review", "review", dashboard["review"],
-                              hidden=not dashboard["review_visible"])}
-                {_home_metric("Gepubliceerde kennisobjecten", "/publicaties", "published", dashboard["published"])}
-              </nav>
-              <section class="my-work-tasks" aria-labelledby="my-work-attention">
-                <h2 id="my-work-attention">Vraagt jouw aandacht</h2>
-                <div data-my-work-actions>{dashboard["actions_html"]}</div>
-                <p class="my-work-empty">Er zijn geen taken die jouw aandacht vragen.</p>
-                <p data-my-work-signed-out hidden>Je sessie is verlopen.
-                  <a href="/login">Meld opnieuw aan</a>.
-                </p>
-              </section>
-            </section>
-            """ + _MY_WORK_REFRESH,
-            title="Mijn werk — V&amp;VN Data Services",
-            stylesheets=("my-work.css",),
-        )
-        return HTMLResponse(body, headers={"Cache-Control": "no-store"})
-
-    @app.get("/mijn-werk/status", include_in_schema=False)
-    def home_status(request: Request) -> JSONResponse:
-        headers = {"Cache-Control": "no-store"}
-        try:
-            account = _current(request)
-        except ConsoleError as exc:
-            if exc.code != "workflow_identity_unavailable":
-                raise
-            note_handled_error(exc.code)
-            return JSONResponse({"documents": None}, status_code=503, headers=headers)
-        if not account:
-            return JSONResponse({"error": "not_authenticated"}, status_code=401, headers=headers)
-        dashboard = _home_dashboard(account)
-        return JSONResponse(dashboard, status_code=503 if dashboard["documents"] is None else 200, headers=headers)
+    install_home_routes(
+        app, state, entra, current=_current,
+        document_error=WorkflowDocumentStoreError, publication_error=CanonicalPublicationStoreError,
+    )
 
     @app.get("/publicaties", response_class=HTMLResponse, include_in_schema=False)
     def active_publications(request: Request) -> HTMLResponse:
@@ -2158,103 +1849,14 @@ def create_console_app(
 
         return active_publications_page(state, _require(request))
 
-    @app.get("/help/{topic}", response_class=HTMLResponse)
-    def task_instructions(request: Request, topic: str) -> str:
-        from src.review.review_task_copy_v1 import REVIEW_TASK_COPY
-        account = _require(request)
-        individual_title, individual_help = REVIEW_TASK_COPY["contextual"]
-        batch_title, batch_help = REVIEW_TASK_COPY["batch"]
-        topics = {
-            "ingest": ("Document inleveren", "/ingest", """
-              <h2>Documentgegevens</h2><p>Lever HTML, PDF of een vastgelegde beslisboom aan.
-              Gebruik het versienummer van het brondocument en de publicatiedatum uit het colofon.
-              Kies bij een opvolgende bronversie het bestaande document.</p>
-              <h2>Beoordelaars</h2><p>De verantwoordelijke beoordelaar kan de uploader zijn als die bevoegd is.
-              De gekozen reviewvorm bepaalt de aanvullende deelname; bestaande onafhankelijke
-              controles blijven gelden. Bij bestaande reviewregels mag de uploader niet de enige reviewer zijn.</p>
-              <h2>Verwerking</h2><p>Bij een richtlijn bevestig je de inhoudsopgave en annoteer je de bron. Rond Documentcontrole af en kies ‘Afronden en bouwen’.
-              Bij een beslisboom start of hervat je de verwerking op de documentkaart in Vorming. De diagnose staat in Inzicht.</p>"""),
-            "review": ("Beoordelen", "/review", f"""
-              <h2>{individual_title}</h2><p>{individual_help}</p>
-              <h2>{batch_title}</h2><p>{batch_help}</p>
-              <h2>Bron en betekenis</h2><p>Controleer de passage met de oorspronkelijke bron en de relevante context.
-              Metis doet een voorstel; jij bepaalt wat met de passage gebeurt.
-              Een zelfstandige passage is begrijpelijk zonder de rest van het document.
-              Een definitie legt een begrip uit; een toelichting beschrijft of verklaart iets;
-              een advies zegt wat iemand zou moeten doen. De kop van een richtlijn is al bevestigd in de inhoudsopgave. Controleer het type van het kennisobject.</p>
-              <h2>Richting en sterkte</h2><p>Neem de sterkte over uit de oorspronkelijke richtlijn.
-              Kies Sterk of Zwak alleen als de bron dit expliciet vermeldt.
-              ‘De werkgroep adviseert’ is geen sterkteaanduiding. Een klinische voorwaarde maakt een advies
-              niet automatisch zwak. Kies Niet vermeld in de bron wanneer geen sterkte wordt genoemd.</p>
-              <h2>Beslisboom</h2><p>Een pad beschrijft de route of resultaatbundel. Een pad is zelf geen advies. Een knoop is een vraag, beslispunt of scorelijstitem;
-              een uitkomst is het afsluitende advies. Een route bestaat uit opeenvolgende stappen: een verbinding legt één stap van een onderdeel naar het volgende vast. Controleer de voorwaarden en verbindingen met de bron.</p>
-              <h2>Voortgang en selecties</h2><p>Afwijzen, context, onderbouwing en gemotiveerd niet opnemen
-              tellen als afhandeling. Passageaantallen en aantallen handelingen kunnen overlappen.
-              Controleer iedere passage voordat je een selectie bevestigt; dezelfde kop of hetzelfde type
-              betekent niet dat passages hetzelfde zeggen. Geen beschikbaar werk betekent niet dat publicatie mogelijk is.</p>
-              <h2>Voorstellen uit verwerking</h2><p>PDF-fragmenten kunnen standaard het type Knoop hebben gekregen bij het inlezen. Dit is geen inhoudelijke classificatie. Opsommingen kunnen automatisch gegroepeerd zijn als resultaatbundel, met afzonderlijk afgesplitste uitkomsten. Bepaal het juiste type aan de hand van de bron.</p>
-              <h2>Broncontrole</h2><p>Bronbinding bewijst niet dat alle noodzakelijke context is herkend. Controleer ook de oorspronkelijke bron.</p>
-              <h2>Reviewdeelname</h2><p>Archiveren bewaart historie. Een verplichte plek blijft open tot vervanging. De vervanger beoordeelt zelf; geldig werk van anderen blijft behouden. Vervang de primaire reviewer in één handeling.</p>
-              <h2>Correctie en bronrol</h2><p>Een correctie maakt een nieuw voorstel voor beoordeling.
-              Open voor een correctie ‘Aanpassen in de kaart’, wijzig de annotatie en bouw de gewijzigde versie via Documentcontrole.
-              Alleen de geselecteerde passage wordt met het beoordelingsformulier beoordeeld. Metis doet relationele voorstellen; bevestig alleen relaties die volgens de bron bij deze passage horen. Een voorwaarde verandert de sterkte van een aanbeveling niet.
-              Koppel een bronlabel of context alleen aan passages waarvoor het aantoonbaar geldt.
-              Controleer daarbij ook tabellen en kolommen. Nabijheid alleen is onvoldoende.</p>"""),
-            "publish": ("Publiceren", "/publish", """
-              <h2>Publicatiebesluit</h2><p>De review, bronafhandeling en publicatiecontroles moeten gereed zijn.
-              Metis controleert deze voorwaarden opnieuw bij het besluit. Afgeronde review betekent
-              niet automatisch dat het document gepubliceerd kan worden.</p>
-              <h2>Beschikbaarheid</h2><p>Een historische publicatie kan vervangen, ingetrokken of niet actief zijn.
-              Na intrekking wordt een oudere versie niet automatisch opnieuw actief.</p>"""),
-            "documents": ("Documenten", "/tree", """
-              <h2>Documentbeheer</h2><p>Zoek een document en open de beschikbare taak.
-              Gepubliceerde versies blijven ongewijzigd. Een wijziging van documenttype kan een nieuwe
-              beoordeling of verwerking vereisen. Open de annotatiewerkplek voor een richtlijn. Een beslisboom start of hervat je in Vorming. Bewijs en downloads staan bij de documentversie.</p>"""),
-        }
-        if topic not in topics:
-            raise ConsoleError("unknown_document")
-        title, back, content = topics[topic]
-        return _page(f'{_nav(account, "settings")}<section class="room">'
-                     f'<h1>Uitleg: {_esc(title)}</h1>{content}'
-                     f'<p><a href="{back}">Terug naar {_esc(title)}</a></p></section>',
-                     title=f'Uitleg: {_esc(title)} — Metis')
+    install_task_instructions(app, require=_require)
 
     install_settings_routes(
         app, state=state, require=_require,
         access_store=access_store, access_store_error=access_store_error,
     )
 
-    @app.get("/over-console", response_class=HTMLResponse)
-    def about_console(request: Request, section: str = "start",
-                      q: str = Query(default="", max_length=200), model: str = "") -> str:
-        account = _require(request)
-        try:
-            explanation = render_metis_dictionary(_esc, section=section, query=q, model_id=model)
-        except ValueError as error:
-            raise HTTPException(status_code=404, detail=str(error)) from error
-        return _page(
-            f"""
-            {_nav(account, "about")}
-            {explanation}
-            """,
-            title="Metis uitgelegd — V&amp;VN Data Services",
-            stylesheets=("metis-explained.css",),
-            main_id="uitleg-inhoud",
-        )
-
-    @app.get("/wat-is-nieuw", response_class=HTMLResponse)
-    def release_notes() -> str:
-        from src.console_release_v1 import console_release
-        release = console_release()
-        changes = ''.join(f'<li>{_esc(change)}</li>' for change in release['changes'])
-        return _page(f"""
-            <section class="room login-card">
-              {login_brand()}
-              <h1>Wat is nieuw?</h1>
-              <p>{_esc(release['label'])}</p>
-              <ul>{changes}</ul>
-              <p><a href="/">Terug naar Metis</a></p>
-            </section>""", title="Wat is nieuw? — Metis", light=True)
+    install_console_info(app, require=_require)
 
     install_session_routes(app, state, entra)
 

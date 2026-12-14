@@ -8,9 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from psycopg import sql
 from psycopg.rows import tuple_row
 
-from src.publication import publish_readiness_ui_v1
-from src.review import review_workboard_v1
-from src.vorming import source_selection_v1
+from src import console_home_ui_v1
 from tests.browser_postgres_support import browser_application
 from tests.test_availability_repair import bind, provider
 
@@ -71,11 +69,11 @@ def fixture_dashboard(original, workplace):
     return dashboard
 
 
-source_selection_v1.dashboard_formation_actions = fixture_dashboard(
-    source_selection_v1.dashboard_formation_actions, 'formation')
-review_workboard_v1.dashboard_review = fixture_dashboard(review_workboard_v1.dashboard_review, 'review')
-publish_readiness_ui_v1.dashboard_publication_actions = fixture_dashboard(
-    publish_readiness_ui_v1.dashboard_publication_actions, 'publication')
+console_home_ui_v1.dashboard_formation_actions = fixture_dashboard(
+    console_home_ui_v1.dashboard_formation_actions, 'formation')
+console_home_ui_v1.dashboard_review = fixture_dashboard(console_home_ui_v1.dashboard_review, 'review')
+console_home_ui_v1.dashboard_publication_actions = fixture_dashboard(
+    console_home_ui_v1.dashboard_publication_actions, 'publication')
 
 
 @app.post('/browser-my-work-stage')
