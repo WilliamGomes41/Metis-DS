@@ -33,6 +33,12 @@ python -m pytest -q
 For console/PostgreSQL tests, first run `bash scripts/test_postgres.sh`; never count PostgreSQL skips as passing proof.
 For setup and test-database configuration, use [STACK_SETUP_BASELINE.md](docs/STACK_SETUP_BASELINE.md).
 
+### Before pushing a Python move or import change
+
+After committing, fetch the PR base and run `python scripts/check_move_tests.py --base origin/main` from the repository root before **every push** in that PR. Use the actual remote base for other targets. Push only the checked commit after a successful run. Fix failures and missing or skipped evidence first. Record the command, SHA and results in the handoff.
+
+Use `--list` only to preview the selection. Configure PostgreSQL as above and set `METIS_BROWSER_EXECUTABLE` and `METIS_PLAYWRIGHT_MODULE` for Chromium tests. The scan follows Python names, aliases, patch targets and fixture references. Also run the affected routes and tests using dynamic imports, generated names or JavaScript directly. Selection supplements the required checks and CI.
+
 ## Done means evidence
 
 Report the actual check results and tested commit, remaining uncertainty and next step. For UI changes, add rendered/browser evidence at relevant widths.
