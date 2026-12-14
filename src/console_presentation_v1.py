@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES
 from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
 from src.review.review_duty_v1 import review_duty_lane
+from src.review.review_task_v1 import REVIEW_TASKS
 from src.review.source_context_review_v1 import role_of
 from src.review.review_cockpit_v1 import SUITABILITY_VALUES
 from src.ingest.ingest_limits_v1 import INGEST_PAYLOAD_TOO_LARGE, URL_DESTINATION_NOT_ALLOWED
@@ -26,22 +27,6 @@ COOKIE = "console_session"
 
 
 BRAND_DIR = REPO_ROOT / "assets" / "brand"
-
-
-REVIEW_TASKS = frozenset({
-    "structure",
-    "contextual",
-    "batch",
-    "second_review",
-    "disposition",
-    "inventory",
-    "waiting",
-})
-
-
-def normalize_review_task(value: str) -> str:
-    task = str(value or "").strip()
-    return task if task in REVIEW_TASKS else ""
 
 
 def requested_review_task(value: str) -> str:

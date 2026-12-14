@@ -19,7 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.integrity_kernel import compute_canonical_object_hash, stamp_canonical_hashes
-from src.console_presentation_v1 import normalize_review_task
+from src.review.review_task_v1 import normalize_review_task
 from src.operations_console_app import create_console_app
 from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.publication.publish_authorization_v1 import tuple_record

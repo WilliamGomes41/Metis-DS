@@ -89,6 +89,7 @@ from src.operations_console_v1 import (
     review_row_title,
 )
 from src.review.review_source_ui_v1 import install_review_source_routes
+from src.review.review_task_v1 import REVIEW_TASKS, normalize_review_task
 from src.review.review_submit_ui_v1 import install_review_submit_route, submitted_review_assessment
 from src.console_accounts_ui_v1 import install_account_routes, install_session_routes
 from src.review.proportionate_review_v1 import (
@@ -106,7 +107,7 @@ from src.review.review_inventory_ui_v1 import (
 )
 from src.console_presentation_v1 import (
     BLOCKER_LABELS, BRAND_DIR, COOKIE, ERROR_COPY,
-    OBJECT_TYPE_LABELS, RELATION_LABELS, REVIEW_TASKS,
+    OBJECT_TYPE_LABELS, RELATION_LABELS,
     STATUS_LABELS,
     _document_card_heading,
     _esc, _lane_total,
@@ -114,7 +115,7 @@ from src.console_presentation_v1 import (
     _review_formation_notice, _review_is_final, _review_location,
     _sanitize_review_draft, _semantic_selection_markup,
     _source_bound_fields_html, _task_links,
-    knowledge_progress, normalize_review_task,
+    knowledge_progress,
 )
 
 SERVICE_VERSION = CONSOLE_VERSION

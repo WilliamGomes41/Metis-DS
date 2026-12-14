@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, Form, Request
 from fastapi.responses import RedirectResponse
 
 from src.console_error import ConsoleError
-from src.console_presentation_v1 import normalize_review_task
+from src.review.review_task_v1 import normalize_review_task
 from src.operations_console_v1 import OperationsConsole, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.review.ko_receipt_ui_v1 import receipt_location
 from src.review.ko_review_page_v1 import handle_compact_review
