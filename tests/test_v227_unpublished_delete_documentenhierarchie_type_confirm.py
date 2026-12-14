@@ -483,16 +483,22 @@ def test_g2_still_blocks_publish_after_v227_delete_surface(tmp_path: Path, *, pr
     assert DELETE_LABEL not in html
 
 
-def test_app_source_does_not_offer_delete_outside_tree() -> None:
+def test_app_source_does_not_offer_delete_outside_tree(tmp_path: Path, *, production_app, production_console) -> None:
     source = APP_SOURCE.read_text(encoding="utf-8")
     assert "def _ingested_document_list" not in source
     review = (APP_SOURCE.parent / "review" / "review_workboard_v1.py").read_text(encoding="utf-8").split("def review_get", 1)[1].split("\n    @app.", 1)[0]
     assert "_unpublished_delete_control" not in review
     publish = (APP_SOURCE.parent / "publication/publish_readiness_ui_v1.py").read_text(encoding="utf-8").split("def publish_get", 1)[1].split("\n    @app.", 1)[0]
     assert "_unpublished_delete_control" not in publish
-    tree = source.split("def tree(", 1)[1].split("\n    @app.", 1)[0]
-    assert "_unpublished_delete_control" in tree
-    assert TITLE_FIELD in source
-    assert DELETE_LABEL in source
+    console = _console(tmp_path, production_console=production_console)
+    receipt = _ingest(console, _accounts(console), title="Boomcontrole")
+    client = _client(console, production_app=production_app)
+    response = client.get("/tree")
+    assert response.status_code == 200
+    tree = response.text
+    assert receipt["snapshot_id"] in tree
+    assert _has_delete_control(tree)
+    assert TITLE_FIELD in tree
+    assert DELETE_LABEL in tree
     assert "PROTOCOL_V2_27" not in source
     assert "documentenhierarchie_type_confirm" not in source

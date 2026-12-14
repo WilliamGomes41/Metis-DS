@@ -78,7 +78,7 @@ def test_non_uploader_non_publisher_delete_is_refused(tmp_path, actor, *, produc
 
 
 def test_delete_control_follows_the_same_rule():
-    from src.operations_console_app import _can_delete_unpublished
+    from src.documents.document_tree_ui_v1 import _can_delete_unpublished
     row = {"uploader_account_id": "acct-up"}
     assert _can_delete_unpublished({"account_id": "acct-pub", "roles": ["publisher"]}, row)
     assert _can_delete_unpublished({"account_id": "acct-up", "roles": ["researcher"]}, row)
