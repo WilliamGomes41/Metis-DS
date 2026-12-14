@@ -50,46 +50,35 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator
 if TYPE_CHECKING:
     from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDocumentRuntimeStore
 
-from src.vorming.admission_gate_v1 import (
-    GATE_BLOCKED,
-    is_admission_blocked,
-)
+from src.vorming.admission_gate_v1 import GATE_BLOCKED
 from src.vorming.candidate_eligibility_v1 import candidate_eligibility_of
 from src.review.beslisboom_path_v1 import (
     CLOSED_KLASSEN,
     extract_boom_fragments,
-    is_confirmable_type_for_path,
     review_path_for_klasse,
 )
 from src.vorming.extract_html_v1 import extract as extract_html
 from src.vorming.extract_pdf_v2 import extract as extract_pdf
-from src.review.four_eyes_v1 import (
-    mark_four_eyes_on_object,
-    content_requires_four_eyes,
-)
+from src.review.four_eyes_v1 import content_requires_four_eyes
 from src.review.review_duty_v1 import is_slow_review_duty, next_ordinary_object_id, slow_review_kind
 from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, cleanup_after_commit, is_g2_locator
-from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes, stamp_canonical_hashes
-from src.documents import klasse_wijzigen_v1
-from src.object_taxonomy_v1 import review_priority_rank
-from src.vorming.recommendation_semantics_v1 import (
-    CONFIRMED_FIELD as CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD,
-)
+from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes
+from src.documents import document_families_v1, klasse_wijzigen_v1
+from src.object_taxonomy_v1 import CLASS_ORDER, review_priority_rank
 from src.review.open_original_v1 import OpenOriginalError, open_source_passage
 from src.publication import technical_readiness_v1
 from src.publication.document_publication_v1 import publish_document
 from src.publication.publish_authorization_v1 import current_review_bindings, invalidate_for_object
 from src.review.ingest_review_v1 import resolve_ingest_review
-from src.review import relation_confirmation_v1
+from src.review import object_type_confirmation_v1, relation_confirmation_v1
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
 from src.review import first_review_v1, object_correction_v1, second_review_v1, source_continuation_v1
-from src.review.revision_workflow import (bump_patch, revise_object, current_revisions,
+from src.review.revision_workflow import (revise_object, current_revisions,
                                    with_current_revision)
 from src.settings.quality_evidence_v1 import record_processing, instant as quality_instant
 from src.vorming import formation_recovery_commands_v1, reextraction_v1
 from src.ingest.initial_formation_v1 import PROCESSING_IN_PROGRESS, process_initial_source
-from src.documents.topic_identity_v1 import normalize_topic_label, topic_identity_key
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -145,14 +134,6 @@ REVIEW_TYPE_NAMES = frozenset(
         "outcome",
     }
 )
-CLASS_ORDER = {
-    "richtlijn": 4,
-    "handreiking": 3,
-    "artikel": 2,
-    "transcript": 1,
-    "podcast": 1,
-    "beslisboom": 0,
-}
 FORBIDDEN_REVIEWER_IDENTITIES = frozenset(
     {
         "ai",
@@ -798,56 +779,7 @@ class OperationsConsole:
                                     expected_revision=revision, snapshot_id=snapshot_id)
         return deepcopy(updated)
 
-    def confirm_object_type(
-        self,
-        *,
-        actor_id: str,
-        snapshot_id: str,
-        object_id: str,
-        confirmed_object_type: str,
-        expected_revision: str | None = None,
-    ) -> dict[str, Any]:
-        reviewer = self._require_role(actor_id, "reviewer")
-        self._require_mutable_working_revision(snapshot_id)
-        if actor_id not in self._envelope(snapshot_id)["named_reviewers"]:
-            raise ConsoleError("reviewer_not_named_on_snapshot")
-        review_path = review_path_for_klasse(self._envelope(snapshot_id)["class"])
-        if not is_confirmable_type_for_path(confirmed_object_type, review_path):
-            raise ConsoleError("unknown_object_type")
-        current = self.snapshot_objects(snapshot_id, for_update=True)
-        target = next((row for row in current if row["object_id"] == object_id), None)
-        if target is None:
-            raise ConsoleError("unknown_object")
-        previous = deepcopy(target)
-        if target.get("object_type") == "document":
-            raise ConsoleError("unknown_object_type")
-        if is_admission_blocked(target, review_path=review_path):
-            raise ConsoleError("blocked_candidate_not_reviewable")
-        self._require_open_original(snapshot_id, object_id)
-        if target.get("confirmed_object_type") != confirmed_object_type:
-            target["object_version"] = bump_patch(str(target.get("object_version") or "1.0"))
-        target["confirmed_object_type"] = confirmed_object_type
-        target["object_type"] = confirmed_object_type
-        if confirmed_object_type not in {"recommendation", "outcome"}:
-            target.pop("confirmed_recommendation_strength", None)
-        if confirmed_object_type != "recommendation":
-            target.pop(CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD, None)
-        mark_four_eyes_on_object(target, confirmed_type=confirmed_object_type)
-        target = self._prepare_knowledge_revision(snapshot_id, previous, target,
-            reason="type confirmation", actor=reviewer["username"])
-        stamp_canonical_hashes(target)
-        history = with_current_revision(self._load_objects(snapshot_id), target)
-        new_bindings = deepcopy(review_bindings_view(self))
-        new_bindings[snapshot_id] = invalidate_for_object(new_bindings.get(snapshot_id, []), object_id)
-        from src.review.ko_transitions_v1 import apply_ko_event
-        apply_ko_event(current=previous, prepared=target, event='confirm_type',
-            review_path=review_path, after_bindings=new_bindings.get(snapshot_id, []))
-        self._commit_prepared_store(
-            objects=(snapshot_id, history),
-            bindings=new_bindings,
-            expected_revision=expected_revision,
-        )
-        return deepcopy(target)
+    confirm_object_type = object_type_confirmation_v1.confirm_object_type
 
     def confirm_relations(
         self,
@@ -1852,73 +1784,9 @@ class OperationsConsole:
                          bindings=self.object_review_bindings(snapshot_id),
                          fragments=self.review_source_fragments(snapshot_id))
 
-    def resolve_family_label(self, value: str | None, *, required_code: str = "family_required") -> str:
-        """Reuse the first stored spelling for an equivalent Onderwerp.
-
-        The existing envelope family field remains the authority. Comparison
-        is Unicode-normalized, whitespace-collapsed and case-insensitive so
-        researcher input such as Delier, delier and DELIER does not create
-        separate branches. A genuinely new subject keeps the cleaned spelling.
-        """
-        label = normalize_topic_label(value)
-        if not label:
-            raise ConsoleError(required_code)
-        identity = topic_identity_key(label)
-        matches = [
-            row
-            for row in self.list_document_cards()
-            if topic_identity_key(str(row.get("family") or "")) == identity
-        ]
-        if not matches:
-            return label
-        first = min(
-            matches,
-            key=lambda row: (
-                str(row.get("acquired_at") or "9999"),
-                str(row.get("snapshot_id") or ""),
-            ),
-        )
-        return normalize_topic_label(str(first.get("family") or label)) or label
-
-    def family_tree(self) -> dict[str, Any]:
-        families: dict[str, dict[str, Any]] = {}
-        for envelope in self.list_document_cards():
-            family = envelope["family"]
-            bucket = families.setdefault(family, {"family": family, "children": []})
-            bucket["children"].append(
-                {
-                    "snapshot_id": envelope["snapshot_id"],
-                    "class": envelope["class"],
-                    "title": envelope["title"],
-                    "version": envelope["version"],
-                    "family": family,
-                    "status": envelope["state"],
-                    "publication_eligibility": envelope.get("publication_eligibility", ""),
-                    "processing_blocker": envelope.get("processing_blocker"),
-                    "sha256": envelope["sha256"],
-                    "parent": family,
-                    "is_live_capture": envelope["is_live_capture"],
-                    "uploader_account_id": envelope["uploader_account_id"],
-                }
-            )
-        for bucket in families.values():
-            bucket["children"].sort(key=lambda child: (CLASS_ORDER.get(child["class"], 0) * -1, child["title"]))
-        return {"axis": "family × class", "stable": True, "families": families}
-
-    def move_family(self, *, actor_id: str, snapshot_id: str, new_family: str) -> dict[str, Any]:
-        account = self._account(actor_id)
-        if "researcher" not in account["roles"] and "publisher" not in account["roles"]:
-            raise ConsoleError("curator_role_required")
-        with self._store_write_lock():
-            self._reload_store_locked()
-            family = self.resolve_family_label(new_family)
-            envelope = deepcopy(self._envelope(snapshot_id))
-            envelope["family"] = family
-            self._commit_prepared_store(
-                envelopes={snapshot_id: envelope},
-                snapshot_id=snapshot_id,
-            )
-        return self._receipt(envelope)
+    resolve_family_label = document_families_v1.resolve_family_label
+    family_tree = document_families_v1.family_tree
+    move_family = document_families_v1.move_family
 
     promote_class = klasse_wijzigen_v1.promote_class
 
