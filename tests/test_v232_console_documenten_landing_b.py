@@ -269,6 +269,12 @@ def test_unpublished_delete_stays_on_documenten_tree_room_only(tmp_path: Path, *
         assert DELETE_LABEL not in html
         assert not _has_delete_control(html)
 
+    publisher = _client(console, "publisher.carla", production_app=production_app)
+    managed = publisher.get("/accounts", follow_redirects=False)
+    assert managed.status_code == 200
+    assert 'action="/accounts/roles"' in managed.text
+    assert not _has_delete_control(managed.text)
+
     chosen = client.get(f"/review?document={snap}").text
     assert 'href="/help/review"' in chosen
     assert DELETE_LABEL not in chosen
@@ -285,12 +291,10 @@ def test_app_source_still_wires_delete_only_on_tree() -> None:
     ingest_get = source.split("def ingest_get", 1)[1].split("\n    @app.", 1)[0]
     review = (APP_SOURCE.parent / "review" / "review_workboard_v1.py").read_text(encoding="utf-8").split("def review_get", 1)[1].split("\n    @app.", 1)[0]
     publish = (APP_SOURCE.parent / "publication/publish_readiness_ui_v1.py").read_text(encoding="utf-8").split("def publish_get", 1)[1].split("\n    @app.", 1)[0]
-    accounts = source.split("def accounts_get", 1)[1].split("\n    @app.", 1)[0]
     tree = source.split("def tree(", 1)[1].split("\n    @app.", 1)[0]
     assert "_unpublished_delete_control" not in ingest_get
     assert "_unpublished_delete_control" not in review
     assert "_unpublished_delete_control" not in publish
-    assert "_unpublished_delete_control" not in accounts
     assert "_unpublished_delete_control" in tree
     assert TITLE_FIELD in source
     assert DELETE_LABEL in source
