@@ -12,6 +12,8 @@ pytestmark = [
 ]
 
 UI_FILES = (
+    ROOT / "src" / "console_help_ui_v1.py",
+    ROOT / "src" / "console_home_ui_v1.py",
     ROOT / "src" / "operations_console_app.py",
     ROOT / "src" / "publication/publish_readiness_ui_v1.py",
     ROOT / "src" / "review" / "closed_review_loop_v1.py",

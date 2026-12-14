@@ -1,4 +1,4 @@
-"""Access to the account, Review and publication pages on both console variants.
+"""Access to help, accounts, Review and publication on both console variants.
 
 # release-control-evidence: scope/belofte
 # release-control-evidence: toegang
@@ -54,3 +54,24 @@ def test_account_access_ends_on_logout(production_console, azure):
         assert "console_session" not in client.cookies
         client.cookies.set("console_session", old_session)
         assert client.get("/accounts").status_code == 401
+
+
+@pytest.mark.parametrize("azure", [False, True], ids=["durable", "azure"])
+def test_console_help_access(production_console, azure):
+    console = production_console(azure=azure, immutable_source_store=ImmutableBlobFixture())
+    origin = "https://console.example.test"
+    app = production_console.apps[console]
+    with TestClient(app, base_url=origin, headers={"Origin": origin}, follow_redirects=False) as client:
+        assert client.get("/wat-is-nieuw").status_code == 200
+        for path in ("/help/review", "/over-console", "/mijn-werk/status"):
+            assert client.get(path).status_code == 401
+        credentials = {"username": "helpprobe", "password": "fixture-only"}
+        console.create_account(**credentials, roles=("reviewer",))
+        assert client.post("/login", data=credentials).status_code == 303
+        status = client.get("/mijn-werk/status")
+        assert status.status_code == 200
+        assert status.headers["cache-control"] == "no-store"
+        assert client.get("/help/review").status_code == 200
+        assert client.get("/help/unknown").status_code == 400
+        assert client.get("/over-console").status_code == 200
+        assert client.get("/over-console?section=unknown").status_code == 404
