@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
 from tests.test_source_accountability_v1 import DEFINITION, proposal
 from tests.test_source_context_review_ui_v1 import Forms
@@ -269,3 +269,53 @@ def test_one_section_with_two_proposed_reasons_gets_two_groups_and_reset_stays_w
         assert client.get("/source-selection", params={"document":sid,"task":"disposition"}).status_code == 404
     remaining = source_group_candidates(state.snapshot_objects(sid))
     assert [key[1] for key in remaining] == ['uncertain_source_role']
+
+
+@pytest.mark.parametrize("route,operation,fields", [
+    ("/review/source-exclusions", "confirm_source_exclusions", {"source_object_ids": ["one", "two"]}),
+    ("/review/source-group", "confirm_source_group", {
+        "section_path": ["first", "second"], "group_reason": "metadata",
+        "shown_object_ids": ["one", "two"], "source_object_ids": ["two"], "members_hash": "digest",
+    }),
+    ("/review/source-group/reset", "reset_source_group", {"group_command_id": "previous"}),
+])
+def test_tree_source_command_is_checked_and_dispatched_once(
+    tmp_path, production_console, production_app, route, operation, fields,
+):
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    from src.review import source_context_commands_v1 as commands
+    from tests.decision_graph_native_support import receive_tree
+
+    state = production_console(root=tmp_path, source_store=tmp_path / "sources", runtime=tmp_path / "runtime")
+    author = state.create_account(username="author", password="long-test-password", roles=("researcher",))
+    reviewer = state.create_account(username="reviewer", password="long-test-password", roles=("reviewer",))
+    sid = receive_tree(state, author["account_id"], reviewer["account_id"], "groep")
+    revision = state.objects_revision(sid)
+    data = dict(fields, snapshot_id=sid, snapshot_revision=revision, reason="checked", command_id="cmd")
+    with TestClient(production_app(state)) as client, patch.object(commands, operation, autospec=True) as command:
+        assert client.post(route, data=data, follow_redirects=False).status_code == 401
+        assert client.post("/login", data={"username": "reviewer", "password": "long-test-password"},
+                           follow_redirects=False).status_code == 303
+        if operation != "reset_source_group":
+            assert client.post(route, data=data, follow_redirects=False).status_code == 400
+            data["source_checked"] = "1"
+        command.assert_not_called()
+        response = client.post(route, data=data, follow_redirects=False)
+        assert response.status_code == 303
+        assert response.headers["location"] == f"/source-selection?document={sid}&task=disposition"
+        command.assert_called_once_with(state, actor_id=reviewer["account_id"], snapshot_id=sid,
+                                        expected_revision=revision, reason="checked", command_id="cmd", **fields)
+        command.reset_mock()
+        command.side_effect = TypeError("internal source command failure")
+        with pytest.raises(TypeError, match="internal source command failure"):
+            client.post(route, data=data, follow_redirects=False)
+        assert command.call_count == 1
+
+        command.reset_mock()
+        command.side_effect = ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT, current_revision=revision)
+        stale = client.post(route, data={**data, "snapshot_revision": "review-generation-v1:old"},
+                            follow_redirects=False)
+        assert stale.status_code == 409
+        assert "location" not in stale.headers
+        assert command.call_count == 1
