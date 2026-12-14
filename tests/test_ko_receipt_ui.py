@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi.testclient import TestClient
 
 from src.review.ko_receipt_ui_v1 import read_saved_review, receipt_location, render_ko_receipt
-from tests.test_review_command_bounded_http_v1 import submission
+from tests.test_review_command_bounded_http_v1 import physical_state, submission
 from tests.test_review_formation_problems import received, execute
 from tests.test_availability_repair import login
 from tests.production_support import restart_production
@@ -132,9 +132,11 @@ def test_stale_save_has_no_receipt_and_complete_context_is_read_only(tmp_path, p
     assert console.objects_revision(sid) == before
     saved = client.post('/review', data=data, follow_redirects=False)
     assert saved.status_code == 303
+    after_save = physical_state(console, sid)
     stale = client.post('/review', data=data, follow_redirects=False)
     assert stale.status_code == 409, stale.text
     assert 'data-review-receipt' not in stale.text
+    assert physical_state(console, sid) == after_save
 
 
 def test_original_outline_and_adjacent_paragraphs_use_scoped_immutable_source(tmp_path, production_console, monkeypatch):
