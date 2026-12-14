@@ -8,7 +8,7 @@ from copy import deepcopy
 import pytest
 
 from src.review.knowledge_path_v1 import content_reviewable
-from src.operations_console_app import _lane_total
+from src.console_presentation_v1 import _lane_total
 from src.review.review_workboard_v1 import review_work_item
 from src.vorming.source_accountability_v1 import is_source_record
 from src.review.source_context_commands_v1 import confirm_source_exclusions

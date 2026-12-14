@@ -16,7 +16,7 @@ from src.vorming.source_bound_fields_v2 import FIELDS, KEY, MODE
 from src.vorming.pre_review_semantic_v1 import semantic_spec_from_fragments
 from src.vorming.semantic_transform_generic_v1 import transform
 from src.vorming.admission_gate_v1 import apply_admission_gate
-from src.operations_console_app import _source_bound_fields_html
+from src.console_presentation_v1 import _source_bound_fields_html
 from src.vorming.processing_evidence_export_v1 import processing_evidence_tables
 
 

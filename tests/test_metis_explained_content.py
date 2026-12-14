@@ -67,7 +67,7 @@ def test_the_knowledge_object_is_defined_first_and_matches_the_current_way_of_wo
     for part in ('uitspraak', 'letterlijk', 'onderbouwing', 'vindplaats', 'versie'):
         assert part in definition
     from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
-    from src.operations_console_app import OBJECT_TYPE_LABELS
+    from src.console_presentation_v1 import OBJECT_TYPE_LABELS
     kinds = terms['voorgesteld-en-bevestigd-type'].definition.casefold()
     assert all(OBJECT_TYPE_LABELS[kind].casefold() in kinds for kind in CLOSED_OBJECT_TYPES if kind != 'heading')
     from src.review.knowledge_object_state_v1 import KO_STATES

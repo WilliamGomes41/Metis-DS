@@ -924,7 +924,7 @@ def test_review_hides_only_object_waiting_for_rebuild(production_app, production
 
 def test_pending_status_required_for_board_and_index(production_console, tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from src.operations_console_app import _render_review_room
+    from src.review.review_room_ui_v1 import _render_review_room
     from src.review.review_workboard_v1 import review_work_item, ReviewWorkInputs
     from src.review.review_passage_read_v1 import read_review_document
     from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError

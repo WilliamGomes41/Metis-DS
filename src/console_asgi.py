@@ -22,7 +22,7 @@ from src.review.closed_review_loop_v1 import install_closed_review_routes
 from src.review.deterministic_review_repair_v1 import install_deterministic_review_repair_routes
 from src.documents.document_status_ui_v1 import install_document_status_ui
 from src.g2_source_store import AzureBlobSourceStore
-from src import operations_console_app
+from src.review import review_room_ui_v1
 from src.operations_console_app import COOKIE, _nav, _page, create_console_app
 from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
@@ -251,7 +251,7 @@ def build_console_app(console: OperationsConsole, *, trusted_origin=None, topolo
     install_publish_readiness_ui(app, console, trusted_origin=trusted_origin)
     install_document_status_ui(app, console, session_cookie_name=COOKIE)
     def render_review_room(*args, **kwargs):
-        return operations_console_app._render_review_room(*args, **kwargs)
+        return review_room_ui_v1._render_review_room(*args, **kwargs)
 
     install_review_workboard(app, console, render_review_room=render_review_room)
     install_proportionate_review_routes(app, console, render_review_room=render_review_room)

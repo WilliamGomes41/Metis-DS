@@ -89,7 +89,7 @@ def temporary_behavior_mutation(request, monkeypatch, offline_clock):
     import ast
     import inspect
     import textwrap
-    import src.operations_console_app as ui
+    from src.review import review_room_ui_v1 as ui
 
     owner, name, module = ui, "_render_review_room", ui
     function = inspect.unwrap(getattr(owner, name))

@@ -20,7 +20,7 @@ from tests.semantic_fixture_support import install_fixture_history
 
 
 def _room(console, account, sid, task=""):
-    import src.operations_console_app as ui
+    from src.review import review_room_ui_v1 as ui
     return ui._render_review_room(console, account, sid, task=task)
 
 
@@ -66,7 +66,7 @@ def test_workboard_counters_name_the_existing_version_and_observation_time(tmp_p
 
 
 def test_knowledge_progress_and_lane_total_exclude_excluded_source_record(tmp_path, *, production_console):
-    from src.operations_console_app import _lane_total
+    from src.console_presentation_v1 import _lane_total
     from src.review.source_context_commands_v1 import confirm_source_exclusions
     console, sid, account = guideline_document(tmp_path, production_console=production_console)
     rows = console.snapshot_objects(sid)
@@ -75,7 +75,7 @@ def test_knowledge_progress_and_lane_total_exclude_excluded_source_record(tmp_pa
         command_id="overview-exclusion", expected_revision=console.objects_revision(sid))
     rows = console.snapshot_objects(sid)
     html = _room(console, account, sid)
-    from src.operations_console_app import knowledge_progress
+    from src.console_presentation_v1 import knowledge_progress
     assert knowledge_progress(rows, review_path="richtlijn") == {"total": 1, "done": 0, "superseded": 0}
     assert 'data-knowledge-progress' not in html
     # #672: an excluded source record is source handling, never a finished knowledge review.

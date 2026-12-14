@@ -77,7 +77,8 @@ def document(title, *, reviewers=('reviewer',), waiting=False, closed=False):
 
 
 def client(console, *, login=True):
-    from src.operations_console_app import COOKIE, _render_review_room
+    from src.console_presentation_v1 import COOKIE
+    from src.review.review_room_ui_v1 import _render_review_room
     app = FastAPI()
 
     @app.exception_handler(ConsoleError)
@@ -187,7 +188,7 @@ def test_task_page_returns_to_selected_document(monkeypatch, task, current_heads
         assert queue_page == 1 and review_revision == ''
         assert overview_url == '' and expected_source_list == worklist
         return '<h1>Passages beoordelen</h1><a class="btn-secondary" href="/review">Ander document kiezen</a>'
-    monkeypatch.setattr('src.operations_console_app._render_review_room', render)
+    monkeypatch.setattr('src.review.review_room_ui_v1._render_review_room', render)
     console = Console(documents=[('one', document('One')), ('two', document('Two'))])
     params = {'document': 'two', 'task': task}
     if worklist:
@@ -213,7 +214,7 @@ def test_queue_navigation_does_not_backtrack_over_incomplete_hrefs():
         item = document('One')
         item['envelope']['class'] = 'beslisboom'
         console = Console(documents=[('one', item)])
-        with patch('src.operations_console_app._render_review_room', return_value=rendered):
+        with patch('src.review.review_room_ui_v1._render_review_room', return_value=rendered):
             response = client(console).get('/review', params={
                 'document': 'one', 'task': 'structure', 'q': 'keep', 'page': 2})
         assert response.status_code == 200
@@ -230,7 +231,7 @@ def test_queue_navigation_only_updates_complete_queue_links(monkeypatch):
 
     ordinary = '<a href="/review?document=one">Document</a>'
     queue = '<a href="/review?document=one&amp;queue_page=2">Volgende</a>'
-    monkeypatch.setattr('src.operations_console_app._render_review_room',
+    monkeypatch.setattr('src.review.review_room_ui_v1._render_review_room',
                         lambda *args, **kwargs: ordinary + queue)
     item = document('One')
     item['envelope']['class'] = 'beslisboom'
@@ -249,7 +250,7 @@ def test_queue_navigation_only_updates_complete_queue_links(monkeypatch):
 def test_prose_structure_task_is_absent_without_rendering_or_writing(monkeypatch):
     console = Console(documents=[('two', document('Two'))])
     before = deepcopy(console.documents)
-    monkeypatch.setattr('src.operations_console_app._render_review_room',
+    monkeypatch.setattr('src.review.review_room_ui_v1._render_review_room',
                         lambda *a, **kw: (_ for _ in ()).throw(AssertionError('old editor rendered')))
     response = client(console).get('/review?document=two&task=structure', follow_redirects=False)
     assert response.status_code == 404
@@ -260,7 +261,7 @@ def test_boom_structure_retains_its_existing_review_workplace(monkeypatch):
     value = document('Boom')
     value['envelope']['class'] = 'beslisboom'
     console = Console(documents=[('tree', value)])
-    monkeypatch.setattr('src.operations_console_app._render_review_room', lambda *a, **kw: 'Existing boom structure')
+    monkeypatch.setattr('src.review.review_room_ui_v1._render_review_room', lambda *a, **kw: 'Existing boom structure')
     response = client(console).get('/review?document=tree&task=structure')
     assert response.status_code == 200 and response.text == 'Existing boom structure'
 

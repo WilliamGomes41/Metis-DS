@@ -29,7 +29,7 @@ CASES = ["empty", "documents", "unknown_document", "index", "proportionate_index
 
 @pytest.mark.parametrize("case", CASES)
 def test_review_room_golden(case, tmp_path, monkeypatch, golden, production_console):
-    import src.operations_console_app as ui
+    from src.review import review_room_ui_v1 as ui
 
     console = console_at(tmp_path, production_console=production_console)
     account = deepcopy(console._accounts[REVIEWER])

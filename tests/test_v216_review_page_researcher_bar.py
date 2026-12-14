@@ -22,6 +22,7 @@ from src.retrieval.answerability_gate_v1 import evaluate_answerability
 from src.vorming.admission_gate_v1 import is_inhoudelijk_candidate
 from src.integrity_kernel import sha256_bytes
 from src.review.knowledge_path_v1 import content_reviewable
+from src.review.review_room_ui_v1 import _render_review_room
 from src.object_taxonomy_v1 import (
     extract_object_type,
     is_advice_weight,
@@ -282,10 +283,9 @@ def test_beoordeel_is_the_single_door_openen_and_reviewen_are_gone(tmp_path: Pat
     assert "envelope" not in html.lower()
     assert "Documenten" in html
     assert "Documentenhiërarchie" not in html
-    source = (ROOT / "src/operations_console_app.py").read_text(encoding="utf-8")
-    assert ">Openen<" not in source
-    assert ">Reviewen<" not in source
-    assert "Beoordeel" in source
+    cards = _render_review_room(console, accounts["reviewer"])
+    assert not re.search(r">\s*(Openen|Reviewen)\s*<", cards)
+    assert f'href="/review?document={receipt["snapshot_id"]}">Beoordeel</a>' in cards
 
 
 def test_first_review_screen_names_document_task_and_why(tmp_path: Path, *, production_app, production_console) -> None:

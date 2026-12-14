@@ -179,7 +179,7 @@ def test_passage_notice_does_not_mix_a_new_document_generation_into_captured_inp
     from copy import deepcopy
     from dataclasses import replace
     from src.integrity_kernel import stable_hash
-    from src.operations_console_app import _review_formation_notice
+    from src.console_presentation_v1 import _review_formation_notice
     from src.review.review_passage_read_v1 import read_review_passage
     from src.vorming.source_preparation_context_v1 import KEY
     from tests.test_review_formation_problems import received, execute
@@ -229,7 +229,7 @@ def test_passage_capture_keeps_bindings_stable_when_writer_commits(tmp_path, pro
     from concurrent.futures import ThreadPoolExecutor
     from copy import deepcopy
     from src.integrity_kernel import exact_review_snapshot_hash
-    from src.operations_console_app import _review_formation_notice
+    from src.console_presentation_v1 import _review_formation_notice
     from src.publication.publish_authorization_v1 import tuple_record
     from src.review.review_passage_read_v1 import read_review_passage
     from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore

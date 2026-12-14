@@ -98,7 +98,7 @@ def test_http_review_render_reuses_source_and_matches_uncached_read(review_clien
     import src.vorming.knowledge_materialisation_v1 as materialisation
     import src.vorming.semantic_passage_v1 as semantic
     import src.vorming.source_reconstruction_v1 as reconstruction
-    import src.operations_console_app as ui
+    from src.review import review_room_ui_v1 as ui
     from src.review import review_interaction_v1
 
     console, client, sid = review_client
