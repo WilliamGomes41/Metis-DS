@@ -13,7 +13,8 @@ import subprocess
 import pytest
 
 from tests.test_ko_receipt_ui import prepared
-from src.operations_console_app import _page, _render_review_card
+from src.console_presentation_v1 import _page
+from src.review.first_review_card_ui_v1 import _render_review_card
 from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.review.review_passage_read_v1 import read_review_passage
 

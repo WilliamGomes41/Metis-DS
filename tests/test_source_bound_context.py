@@ -48,7 +48,7 @@ def test_context_is_durable_source_bound_and_visible_without_changing_core(role)
     context = validated_context(obj, source, 'a'*64)[0]
     assert context['text'] == CONDITION and context['source_refs'][0]['fragment_id'] == 'f0'
     assert any(r['realization'] == 'source_bound_context' for r in obj['metadata']['admission']['context_realization']['realized'])
-    from src.operations_console_app import _knowledge_review_html
+    from src.review.review_card_context_ui_v1 import _knowledge_review_html
     html = _knowledge_review_html(obj, [obj])
     assert CONDITION in html.split('data-essential-context',1)[1]
     assert '<details' not in html

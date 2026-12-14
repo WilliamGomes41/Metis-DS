@@ -12,10 +12,8 @@ from tests.review_authority_fixture_support import materialised_row, source_frag
 from copy import deepcopy
 
 from src.knowledge_relations_v1 import build_knowledge_relation
-from src.operations_console_app import (
-    _knowledge_relation_review_block,
-    _review_context_block,
-)
+from src.review.first_review_card_ui_v1 import _knowledge_relation_review_block
+from src.review.review_card_context_ui_v1 import _review_context_block
 from src.review.review_context_v1 import (
     AUTHORITY_CONFIRMED,
     AUTHORITY_PROPOSED,
