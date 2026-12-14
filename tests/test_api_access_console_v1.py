@@ -152,3 +152,13 @@ def test_non_publisher_cannot_change_existing_application_grant(access):
     response = access.client('researcher.rik').post(_grant_path(item),data=_grant_payload(1))
     assert response.status_code==403 and access.calls==[]
     assert access.store.list_consumers()==before
+
+
+def test_provision_requires_login_before_writing(access):
+    with access.client() as client:
+        client.cookies.clear()
+        response = client.post('/settings/api-access/provision', data=_provision_payload(),
+                               follow_redirects=False)
+        assert response.status_code == 401
+    assert access.calls == []
+    assert access.store.list_consumers() == []
