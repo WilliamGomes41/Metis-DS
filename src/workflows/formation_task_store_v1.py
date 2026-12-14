@@ -10,7 +10,7 @@ from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreEr
 from src.workflows.review_source_records_v1 import ReviewSourceRecords
 from src.workflows.processing_archives_v1 import ProcessingArchives
 from src.workflows.processing_archive_inputs_v1 import ProcessingArchiveInputs
-from src.workflows.formation_evidence_v1 import FormationEvidence
+from src.workflows import formation_evidence_v1
 
 STORAGE_VERSION = 1
 
@@ -21,7 +21,7 @@ def integrity(value, expected, code="formation_record_integrity_failed"):
     return value
 
 
-class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, ProcessingArchives, FormationEvidence):
+class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, ProcessingArchives, formation_evidence_v1.FormationEvidence):
     def __init__(self, document_store):
         self.documents = document_store
 
@@ -512,3 +512,22 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
                         task_plan_summary=report(plan,proposal,_durable_targets(blocks,proposal),
                             selection_scope="attempt_recorded_proposals"))
         return diagnostic
+
+    def retain_review_extraction(self, snapshot_id, extraction):
+        with self.documents._connect() as con:
+            self._immutable(con, 'prepared_extraction_versions', 'record_hash', extraction['record_hash'],
+                            ['snapshot_id'], [snapshot_id], extraction)
+
+    def pin_review_source(self, snapshot_id, reference):
+        """Pin only the captured extraction in the caller's document transaction."""
+        with self.documents._connect() as con:
+            formation_evidence_v1.assert_source_reference(con, snapshot_id, reference)
+            pinned = con.execute(
+                "UPDATE workflow.documents SET review_source_ref=%s::jsonb, review_read_envelope=NULL "
+                "WHERE snapshot_id=%s AND CASE WHEN document_storage_version=1 THEN "
+                "(SELECT refs->>'extraction_hash' FROM workflow.document_inputs i "
+                "WHERE i.snapshot_id=workflow.documents.snapshot_id) "
+                "ELSE envelope_payload#>>'{prepared_source_extraction,record_hash}' END=%s",
+                (_json_text(reference), snapshot_id, reference['extraction_hash']),
+            )
+            return pinned.rowcount == 1
