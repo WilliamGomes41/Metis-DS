@@ -11,7 +11,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from src.review.domain_dimensions_v1 import processing_issue_objects
-from src.operations_console_app import _render_review_index
+from src.review.review_index_ui_v1 import _render_review_index
 from src.vorming.processing_diagnostics_v1 import (
     DEPENDENCY_RESOLUTION,
     SEMANTIC_CONTRACT,

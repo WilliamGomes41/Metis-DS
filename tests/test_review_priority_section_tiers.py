@@ -20,7 +20,7 @@ from src.object_taxonomy_v1 import (
     REVIEW_PRIORITY_SECONDARY,
     review_priority_for_path,
 )
-from src.operations_console_app import _render_review_index
+from src.review.review_index_ui_v1 import _render_review_index
 from src.operations_console_v1 import slow_review_duty
 from src.review.proportionate_review_v1 import (
     normal_risk_batch_queue,

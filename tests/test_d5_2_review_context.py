@@ -367,7 +367,7 @@ def test_review_context_ui_marks_stale_version_and_does_not_change_relation_choi
 
 
 def test_queue_context_resolves_outside_task_and_preserves_stale_warning():
-    from src.operations_console_app import _review_section_groups
+    from src.review.review_index_ui_v1 import _review_section_groups
 
     rec = _obj("rec", "recommendation")
     condition = _obj("condition", "condition", version="1.0")
@@ -384,7 +384,7 @@ def test_queue_context_resolves_outside_task_and_preserves_stale_warning():
 
 
 def test_queue_without_relations_does_not_invent_semantic_group():
-    from src.operations_console_app import _review_section_groups
+    from src.review.review_index_ui_v1 import _review_section_groups
 
     html = _review_section_groups([_obj("a", "recommendation")], "snapshot")
     assert "hetzelfde opgeslagen bronpad" not in html

@@ -5,7 +5,7 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
-from src.operations_console_app import _review_section_groups
+from src.review.review_index_ui_v1 import _review_section_groups
 
 
 def test_sections_keep_same_named_headings_in_separate_source_paths():

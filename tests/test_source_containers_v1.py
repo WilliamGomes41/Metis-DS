@@ -93,7 +93,7 @@ def test_kernel_ui_export_and_manual_reset_survive_restart(tmp_path, make_consol
     from src.review.review_closure_v1 import ReviewClosureConsole
     from src.review.source_context_commands_v1 import confirm_source_context
     from src.vorming.processing_evidence_export_v1 import processing_evidence_tables
-    from src.operations_console_app import _render_review_index
+    from src.review.review_index_ui_v1 import _render_review_index
     from tests.test_recommendation_context_v3 import response_for
     def make():
         return make_console() if make_console else production_console(processing_binder=lambda console: None, root=tmp_path, source_store=tmp_path/'sources', runtime=tmp_path/'runtime')

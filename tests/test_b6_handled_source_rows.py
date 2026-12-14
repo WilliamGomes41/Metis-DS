@@ -25,7 +25,7 @@ def test_excluded_rows_and_fully_handled_groups_are_marked_handled(tmp_path, *, 
         assert outsider.post("/login", data={"username": "author", "password": "long-test-password"},
                              follow_redirects=False).status_code == 303
         assert outsider.get(f"/source-selection?document={sid}&task=disposition").status_code == 404
-    from src.operations_console_app import _review_inventory
+    from src.review.review_inventory_ui_v1 import _review_inventory
     html = _review_inventory(sid, state.snapshot_objects(sid), review_path='richtlijn', bindings=None,
                              reviewer_id=reviewer, task='inventory', snapshot_revision=state.objects_revision(sid),
                              source_only=True, edit_exclusions=True)

@@ -23,7 +23,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.review.open_original_v1 import researcher_visible_prose
-from src.operations_console_app import _esc, _render_review_index
+from src.operations_console_app import _esc
+from src.review.review_index_ui_v1 import _render_review_index
 from src.operations_console_v1 import ConsoleError, OperationsConsole
 
 

@@ -107,7 +107,7 @@ def test_published_or_unnamed_viewers_get_no_group_form(tmp_path, monkeypatch, *
 def test_section_groups_key_on_the_raw_path_not_its_display_text(tmp_path, *, production_console):
     """["Risico / preventie"] and ["Risico", "preventie"] render as two separate forms."""
     from copy import deepcopy
-    from src.operations_console_app import _review_inventory
+    from src.review.review_inventory_ui_v1 import _review_inventory
     state, sid = _v3_document(tmp_path, production_console=production_console)
     rows = deepcopy(state.snapshot_objects(sid))
     colofon = next(r for r in rows if (r.get("content") or {}).get("clean_text") == COLOFON)

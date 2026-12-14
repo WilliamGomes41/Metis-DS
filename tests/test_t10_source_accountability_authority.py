@@ -135,7 +135,7 @@ def test_stale_context_binding_is_repair_even_with_old_approval():
 
 def test_projection_wrappers_ui_and_t9_duties_share_one_snapshot():
     from src.vorming.source_containers_v1 import source_accountability, source_closure
-    from src.operations_console_app import _render_review_index
+    from src.review.review_index_ui_v1 import _render_review_index
     from src.review.review_duty_v1 import review_duties
     rows, fragments = _context_inputs()
     source = _linked(rows)
@@ -292,7 +292,8 @@ def test_malformed_machine_context_target_requires_repair(raw):
 
 def test_machine_context_target_repair_has_inventory_priority_over_review_duty():
     from src.vorming.source_containers_v1 import source_accountability
-    from src.operations_console_app import _render_review_index, _source_context_panel
+    from src.operations_console_app import _source_context_panel
+    from src.review.review_index_ui_v1 import _render_review_index
     rows, fragments = _context_inputs()
     target = partition(rows)["knowledge"][0]
     target["metadata"]["source_bound_context"]["entries"][0]["text"] = "corrupt"

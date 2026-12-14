@@ -4,7 +4,7 @@ from tests.review_authority_fixture_support import materialised_row, source_frag
 # release-control-evidence: toegang
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
-from src.operations_console_app import _render_review_index
+from src.review.review_index_ui_v1 import _render_review_index
 
 
 def _obj(object_id: str, proposed: str, *, status: str = "needs_review", section: str = "Inhoud") -> dict:
