@@ -675,12 +675,10 @@ def test_unresolved_is_named_before_no_source_text_and_all_set_aside_is_no_sourc
                                             "source_sha256": "a" * 64}])
 
 
-def test_unresolved_page_blocks_formation_until_accounted_then_is_left_out(tmp_path, monkeypatch, *, production_app, production_console):
+def _unresolved_pdf(tmp_path, monkeypatch, production_console):
     import hashlib
     import fitz
-    from fastapi.testclient import TestClient
     import src.vorming.docling_pdf_v1 as adapter
-    from src.operations_console_v1 import ConsoleError
     payload = result()
     advice = "Beoordeel bij elke zorgvrager dagelijks de huidplooien op roodheid, vocht en schilfering."
     payload["document"]["texts"][0].update(text=advice, orig=advice)
@@ -712,6 +710,13 @@ def test_unresolved_page_blocks_formation_until_accounted_then_is_left_out(tmp_p
                              named_reviewers=[reviewer["account_id"]], command_id="unresolved-page")
     sid = receipt["snapshot_id"]
     assert calls == [True]
+    return create, sid, calls, author, reviewer, outsider
+
+
+def test_unresolved_page_blocks_formation_until_accounted_then_is_left_out(tmp_path, monkeypatch, *, production_app, production_console):
+    from fastapi.testclient import TestClient
+    from src.operations_console_v1 import ConsoleError
+    create, sid, calls, author, reviewer, outsider = _unresolved_pdf(tmp_path, monkeypatch, production_console)
     restarted = create()
     envelope = restarted._envelope(sid)
     attempt = envelope["processing_attempts"][-1]
