@@ -265,3 +265,27 @@ def test_other_review_destinations_keep_document_status_prefetch(tmp_path, produ
     response = client.get('/tree' if destination == 'tree' else '/review', params=params)
     assert response.status_code == 200
     assert calls and sid in calls[0]
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_review_submit_requires_login_and_never_retries_internal_write_errors(
+    tmp_path, production_console, monkeypatch, compact,
+):
+    console, sid, _, obj, client, page, data = prepared(tmp_path, production_console, monkeypatch)
+    if compact:
+        data = compact_submission(page)
+    before = physical_state(console, sid)
+    attempts = []
+
+    def fail_write(**kwargs):
+        attempts.append(kwargs["object_id"])
+        raise TypeError("internal review write failure")
+
+    monkeypatch.setattr(console, "review_object", fail_write)
+    anonymous = TestClient(client.app)
+    assert anonymous.post("/review", data=data, follow_redirects=False).status_code == 401
+    assert not attempts
+    with pytest.raises(TypeError, match="internal review write failure"):
+        client.post("/review", data=data, follow_redirects=False)
+    assert attempts == [obj["object_id"]]
+    assert physical_state(console, sid) == before

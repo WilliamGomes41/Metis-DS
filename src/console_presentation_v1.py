@@ -39,6 +39,11 @@ REVIEW_TASKS = frozenset({
 })
 
 
+def normalize_review_task(value: str) -> str:
+    task = str(value or "").strip()
+    return task if task in REVIEW_TASKS else ""
+
+
 def requested_review_task(value: str) -> str:
     task = value.strip()
     if task and task not in REVIEW_TASKS:
