@@ -10,7 +10,8 @@ from urllib.parse import urlencode
 from fastapi import HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
-from src.operations_console_v1 import ConsoleError
+from src.console_error import ConsoleError
+from src.vorming.page_accounting_v1 import SOURCE_PAGE_ACCOUNTING_CATEGORIES
 from src.vorming.source_selection_v1 import (
     UNCHECKED, comparable_observations, progress_attempt_key, projection, summary_projection,
 )
@@ -22,7 +23,6 @@ def _source_pages_html(envelope: dict, diagnostic: dict, document: str, *, edita
     draft = draft or {}
     from src.vorming.docling_contract_v1 import DoclingError, set_aside_pages
     from src.console_presentation_v1 import PAGE_FINDING_COPY
-    from src.operations_console_v1 import ConsoleError, SOURCE_PAGE_ACCOUNTING_CATEGORIES
     parts = []
     findings = diagnostic.get("page_findings") or []
     if findings:

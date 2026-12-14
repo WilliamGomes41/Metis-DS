@@ -63,6 +63,8 @@ from src.review.review_duty_v1 import is_slow_review_duty, next_ordinary_object_
 from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, cleanup_after_commit, is_g2_locator
 from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes
+from src.vorming import page_accounting_v1, processing_status_v1
+from src.vorming.page_accounting_v1 import SOURCE_PAGE_ACCOUNTING_CATEGORIES as SOURCE_PAGE_ACCOUNTING_CATEGORIES
 from src.documents import document_families_v1, klasse_wijzigen_v1
 from src.object_taxonomy_v1 import CLASS_ORDER, review_priority_rank
 from src.review import source_passages_v1, source_views_v1
@@ -375,13 +377,6 @@ def _objects_jsonl_bytes(rows: list[dict[str, Any]]) -> bytes:
 
 
 # Why a page may be left out of the source; each still requires a written note.
-SOURCE_PAGE_ACCOUNTING_CATEGORIES = {
-    "colofon_of_copyright": "Colofon, copyright of contactgegevens",
-    "lege_of_scheidingspagina": "Lege pagina of scheidingspagina",
-    "navigatie": "Inhoudsopgave of andere navigatie",
-    "geen_kennisinhoud": "Andere inhoud zonder kennis voor Metis",
-}
-
 POSTGRES_WORKFLOW_AUTHORITY_REQUIRED = "postgres_workflow_authority_required"
 
 
@@ -1090,64 +1085,12 @@ class OperationsConsole:
     def processing_status(self, snapshot_id: str, *, actor_id: str | None = None,
                           formation_fragments=None) -> dict[str, Any]:
         """Actuele detailcontrole; compacte overzichten gebruiken eigen expliciete invoer."""
-        from src.vorming.processing_retry_v1 import status
-        envelope=self._processing_envelope(snapshot_id)
-        if actor_id is not None:
-            from src.vorming.source_selection_authorization_v1 import authorize
-            authorize(self, actor_id, envelope)
-        result = status(envelope, policy=self._processing_limits())
-        if (self.snapshot_is_published(snapshot_id)
-                or self._read_current_objects(snapshot_id)
-                or self.object_review_bindings(snapshot_id, objects=self._read_current_objects(snapshot_id))):
-            result["retry_allowed"] = False
-        from src.vorming.recoverable_formation_v1 import incomplete
-        stored_incomplete = incomplete(envelope)
-        if not stored_incomplete:
-            # Zonder opgeslagen open vorming is de diepe controle identiek
-            # (``incomplete`` eindigt dan direct op False).
-            result["formation_incomplete"] = stored_incomplete
-            result["formation_checked"] = not stored_incomplete
-        else:
-            objects = self._read_current_objects(snapshot_id)
-            if formation_fragments is None:
-                from src.vorming.source_extraction_record_v1 import stored_extraction
-                try:
-                    formation_fragments = self._prepared_review_source(envelope)
-                    if formation_fragments is None:
-                        formation_fragments = stored_extraction(envelope)
-                except ConsoleError:
-                    formation_fragments = None
-            result["formation_incomplete"] = incomplete(envelope, objects=objects,
-                bindings=self.object_review_bindings(snapshot_id, objects=objects),
-                fragments=formation_fragments)
-            result["formation_checked"] = True
-        evidence = (envelope.get("semantic_replay") or {}).get("provider_evidence") or {}
-        result["formation_state"] = "pending" if result["formation_incomplete"] else "complete"
-        if evidence.get("task_policy"):
-            from src.vorming.bounded_formation_v1 import formation_progress as project_formation_progress
-            result["formation_progress"] = deepcopy(
-                evidence.get("formation_progress") or project_formation_progress(evidence)
-            )
-        else:
-            result["formation_progress"] = {}
-        if envelope.get("processing_storage") == "task-v1":
-            latest = next(reversed(envelope.get("processing_attempts") or []), {})
-            reference = (latest.get("diagnostic") or {}).get("validator_input_ref")
-            if reference:
-                from src.workflows.formation_task_store_v1 import FormationTaskStore
-                result["formation_progress"] = FormationTaskStore(self.workflow_document_store).progress(reference["context_id"], attempt=latest)
-                # A successful activation can contain independent review work
-                # and unresolved source findings. Attempt success is not closure.
-                activated = bool(envelope.get("semantic_replay")) and latest.get("state") in {"succeeded", "incomplete_budget"}
-                result["formation_incomplete"] = result["formation_incomplete"] or not activated
-                result["formation_state"] = "pending" if result["formation_incomplete"] else "complete"
-                result["formation_checked"] = bool(envelope.get("semantic_replay")) or not result["formation_incomplete"]
-        from src.vorming.source_selection_v1 import resume_contract_current
-        result["resume_allowed"] = bool(self._can_resume_formation(snapshot_id,envelope=envelope)
-            and resume_contract_current(envelope) and result["state"] != "running"
-            and (result["retry_attempts_used"] < result["max_attempts"] or result["recovery_available"])
-            and result["reason_code"] not in {"processing_retry_cooldown", "processing_structural_limit"})
-        return result
+        from src.workflows.formation_task_store_v1 import FormationTaskStore
+
+        return processing_status_v1.processing_status(
+            self, snapshot_id, actor_id=actor_id, formation_fragments=formation_fragments,
+            task_store=FormationTaskStore,
+        )
 
     def _read_current_objects(self, snapshot_id: str, *, envelope=None) -> list[dict[str, Any]]:
         """Borrow operation-owned immutable inputs for pure domain calculations.
@@ -1218,48 +1161,7 @@ class OperationsConsole:
             build_attempt_id=build_attempt_id, connection=workflow_transaction_connection,
         )
 
-    def account_source_page(self, *, actor_id, snapshot_id, page, category, note):
-        """Record why one unresolved source page holds no knowledge content.
-
-        Append-only and bound to the page's exact current findings and source
-        hash. Extraction then leaves that page out whole; a changed finding is
-        unresolved again. Only before any candidate exists, so no formed work
-        silently loses or gains source.
-        """
-        from src.vorming.docling_contract_v1 import PAGES_UNRESOLVED
-        from src.vorming.processing_retry_v1 import now
-        from src.vorming.source_selection_authorization_v1 import authorize
-        if category not in SOURCE_PAGE_ACCOUNTING_CATEGORIES:
-            raise ConsoleError("source_page_accounting_category_invalid")
-        if not isinstance(note, str) or not 10 <= len(note.strip()) <= 500:
-            raise ConsoleError("source_page_accounting_note_required")
-        with self._reprocessing_transaction(snapshot_id):
-            envelope = deepcopy(self._processing_command_envelope(snapshot_id))
-            authorize(self, actor_id, envelope)
-            if self.snapshot_is_published(snapshot_id):
-                raise ConsoleError("published_objects_must_not_be_rewritten")
-            objects, _ = self.snapshot_objects_and_revision(snapshot_id, include_blocked=True)
-            if objects:
-                raise ConsoleError("source_page_accounting_requires_unformed_source")
-            attempts = envelope.get("processing_attempts") or []
-            latest = attempts[-1] if attempts else {}
-            if latest.get("state") != "failed" or latest.get("error_code") != PAGES_UNRESOLVED:
-                raise ConsoleError("source_page_accounting_not_required")
-            finding = next((row for row in (latest.get("diagnostic") or {}).get("page_findings") or []
-                            if row.get("page") == page), None)
-            if finding is None:
-                raise ConsoleError("source_page_accounting_not_required")
-            accountings = envelope.setdefault("source_page_accountings", [])
-            if any(row["page"] == page and row["reasons"] == finding["reasons"]
-                   and row["source_sha256"] == envelope["sha256"] for row in accountings):
-                raise ConsoleError("source_page_accounting_already_recorded")
-            row = {"accounting_id": "spa_" + uuid.uuid4().hex, "page": page,
-                   "reasons": list(finding["reasons"]), "source_sha256": envelope["sha256"],
-                   "attempt_id": latest["attempt_id"], "category": category, "note": note.strip(),
-                   "actor_id": actor_id, "recorded_at": now().isoformat()}
-            accountings.append(row)
-            self._commit_prepared_store(envelopes={snapshot_id: envelope}, snapshot_id=snapshot_id)
-            return deepcopy(row)
+    account_source_page = page_accounting_v1.account_source_page
 
     def _record_processing_failure(self, snapshot_id, attempt_id, error, *, claim_token=None):
         from src.vorming.processing_retry_v1 import KEY, finish
