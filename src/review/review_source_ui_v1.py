@@ -8,6 +8,7 @@ from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, Response
+import fitz
 
 from src.console_error import ConsoleError
 from src.console_presentation_v1 import _nav, _page, requested_review_task
@@ -113,8 +114,6 @@ def install_review_source_routes(
         disposition = "inline" if inline_pdf else "attachment"
         display_bytes = opened["freeze_bytes"]
         if inline_pdf:
-            import fitz
-
             # Highlight every contributing fragment on a disposable display
             # copy; the immutable source and original download are unchanged.
             locators = opened.get("locators") or [{"locator_value": opened["locator_value"]}]
