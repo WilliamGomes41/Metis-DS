@@ -25,9 +25,7 @@ from src.operations_console_v1 import ConsoleError, review_lane
 from src.vorming.passage_register_v1 import passage_register_of
 from src.review.review_disposition_v1 import definitive_review_disposition
 from src.workflows.workflow_documents_cutover_v1 import _PostgresWorkflowDocumentsMixin
-from src.workflows.workflow_remaining_cutover_v1 import (
-    _PostgresRemainingWorkflowMixin,
-)
+from src.workflows.workflow_review_cutover_v1 import _PostgresWorkflowReviewMixin
 from src.workflows.workflow_badge_counts_postgres_v1 import (
     FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
     FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
@@ -509,10 +507,10 @@ def _assert_release_recovery(
 def test_all_postgres_document_workflow_modes_share_one_publication_followup() -> None:
     # #665 (besluit 10b): the tier D console is refused at construction and
     # is no longer a workflow mode; the shared implementation is the mixin's.
+    assert "_apply_release_state" not in _PostgresWorkflowReviewMixin.__dict__
     document_impl = _PostgresWorkflowDocumentsMixin._apply_release_state
     assert FastBadgePostgresCompleteWorkflowDurablePublicationConsole._apply_release_state is document_impl
     assert FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole._apply_release_state is document_impl
-    assert "_apply_release_state" not in _PostgresRemainingWorkflowMixin.__dict__
 
 
 @pytest.mark.parametrize("console_cls", [

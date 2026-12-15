@@ -995,8 +995,8 @@ class _PostgresWorkflowDocumentsMixin:
     ) -> None:
         self.workflow_document_store = workflow_document_store
         self._require_review_store_configured()
+        self._verify_workflow_schemas(**kwargs)
         super().__init__(*args, **kwargs)
-        self.workflow_document_store.verify_cutover_schema()
         self.refresh_workflow_documents()
 
     def _require_review_store_configured(self) -> PostgresWorkflowReviewStore:

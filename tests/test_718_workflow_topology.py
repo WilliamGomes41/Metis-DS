@@ -193,7 +193,7 @@ root = Path({str(tmp_path)!r})
 canonical = dict(canonical_publication_store=object())
 identity = dict(canonical, workflow_identity_store=object())
 documents = dict(identity, workflow_document_store=object())
-review = dict(documents, workflow_review_store=object())
+review = dict(documents, workflow_review_store=object(), workflow_remaining_store=None)
 outcomes = {{}}
 for cls, stores in ((OperationsConsole, {{}}), (ReviewClosureConsole, {{}}),
                     (DurablePublicationConsole, canonical), (AzureAuthoritativePublicationConsole, canonical),

@@ -1,0 +1,81 @@
+# MET-299 · Besluit na vier PR’s
+
+**Openhouden.** De eerste beoordeling en de correctie hebben elk één publieke ingang.
+De workflow start met één laag minder en controleert elk schema één keer.
+De resterende regels voor documentinvoer, menselijke beoordeling en versieverschillen
+staan nog in OperationsConsole. De volgorde van overerving bepaalt bovendien nog
+welke controles voorrang krijgen bij opslag en publicatie. Er is dus onvoldoende
+bewijs om MET-299 af te sluiten.
+
+## Metingen
+
+Elke cel vermeldt Azure gevolgd door Durable. De eerste drie stappen gebruiken
+de mergecommit op main. De vierde meting hoort bij de PR-versie van dit document.
+Gebruik de exacte head uit de PR-beschrijving. De [nulmeting](met299-console-beslisvolgorde.md)
+beschrijft de oorspronkelijke beslispaden.
+
+| Versie | Diepte zonder object | Overlap functies | Met descriptors | Extra kritieke definities | Constructors | review_object | correct_object |
+|---|---|---|---|---|---|---|---|
+| Voor de reeks, fe9dc87e | 15/14 | 27/26 | 29/28 | 13/12 | 6/6 | 4/4 | 3/3 |
+| #1521, c8099eca | 15/14 | 27/26 | 29/28 | 13/12 | 6/6 | 4/4 | 3/3 |
+| #1522, 53d2c4ba | 15/14 | 26/25 | 28/27 | 10/9 | 6/6 | 1/1 | 3/3 |
+| #1523, 1ef02240 | 15/14 | 25/24 | 27/26 | 8/7 | 6/6 | 1/1 | 1/1 |
+| Fase 4 | 14/13 | 25/24 | 27/26 | 8/7 | 5/5 | 1/1 | 1/1 |
+
+Gebruik per versie `python scripts/check_console_ownership.py --snapshot`.
+Tel voor elke naam in `CRITICAL` alle definities na de eerste. Een overlap kan
+een aanvullende controle zijn. Het aantal geeft geen oordeel over de noodzaak.
+
+## Eigenaren en resterende lagen
+
+De eerste eigenaar van alle 23 kritieke namen blijft gelijk. De tabel noemt
+elke kritieke naam eenmaal. Het getal tussen haakjes telt de definities
+per console waar er meer dan één is. Testnamen verwijzen naar bestanden in
+`tests/`. Een test dekt de taak van de laag. Hij bewijst op zichzelf niet dat
+overerving nodig is.
+
+| Laag van buiten naar binnen | Kritieke namen en risico bij weglaten | Gedragsproef |
+|---|---|---|
+| FastBadgePostgresCompleteWorkflow… | Alleen de complete productieklassen mogen de runtime starten | test_718_workflow_topology |
+| _PostgresBadgeCountsMixin | Tellingen en publicatiestatus bij de volgende leesopdracht | test_console_badge_counts_postgres |
+| _PostgresWorkflowReviewMixin | `object_review_bindings` (2), `_require_review_store_configured` (2). Verkeerde database, gemiste koppelingen of audit | test_665_tier_d_refused_postgres, test_workflow_remaining_cutover_v1 |
+| _PostgresWorkflowDocumentsMixin | Actuele documenten en versiecontrole. Weigert zelfstandige documentopslag zonder Review | test_workflow_documents_cutover_v1, test_665_tier_d_refused_postgres |
+| _PostgresIdentityMixin | `_require_role` (2). Intrekking van rechten op een andere instantie | test_workflow_identity_postgres_v1 |
+| AzureAuthoritativePublicationConsole | Alleen Azure heeft hier `_verify_publication_sources` (2). Controle van Blob-inhoud | test_console_publication_chain |
+| DurablePublicationConsole | `_publish_locked` en op Durable ook `_verify_publication_sources` (1). Hergebruik van bestaande uitgave | test_vsa_publish_document_v1 |
+| DocumentStatusReadinessMixin | Zichtbare status bij een blokkade | test_vsa_meaningful_document_status_v1 |
+| ReviewClosureConsole | `review_object`, `correct_object`, `submit_review_resolution` (2), `_apply_review_submission`, `_submit_review_resolution`. Gewone beoordeling mag geen herstel afdwingen | test_console_decision_order, test_review_closure_v1 |
+| PublicationReadinessMixin | `consider_publish` (2), `publication_readiness`, `_read_publication_readiness`. Uitgeversrol en actuele blokkades | test_t12_publication_readiness_authority |
+| DeterministicRepairReviewConsole | `_review_with_repair_gate`. Herstel en herbeoordeling moeten bij elkaar blijven | test_review_closure_v1 |
+| ClosedLoopReviewConsole | `batch_review_normal_risk` (2), `_correct_source_bound_object`, `_review_with_follow_up`, `_disposition_conflicts`, `technical_publication_readiness` (2). Bronbinding, opvolging, conflicten en rollback | test_console_decision_order, test_review_batch_atomic_postgres |
+| ProportionateReviewConsole | Volgorde van de werkvoorraad en geldige batchselectie | test_queue_selection, test_review_batch_atomic_postgres |
+| OperationsConsole | `_correct_object_revision`, `_apply_review_decision`, `_require_mutable_working_revision`, `publish`. Verbindt de domeinoperaties met runtime en opslag | test_console_publication_chain, test_console_decision_order |
+
+## Initialisatie en weigering
+
+De voormalige Remaining-laag bracht twee leesfuncties en een opslagcontrole mee.
+De leesfuncties blijven in workflow_remaining_cutover_v1. De Review-adapter
+bindt ze en vereist de auditopslag. De constructor van Remaining vervalt.
+Ook de tweede kopie van de bindings bij het starten vervalt.
+
+1. Review bindt de review- en auditopslag. Na terugkeer laadt de adapter de koppelingen en registreert hij het logboek.
+2. Documents controleert de gedeelde database en laat Review de vier schema’s toetsen. Na terugkeer ververst Documents de documentweergave.
+3. Identity bindt de identiteitsopslag voor rollen en sessies.
+4. Durable vereist de canonieke publicatieopslag. ASGI behoudt de afzonderlijke controle van het canonieke schema.
+5. OperationsConsole controleert de complete samenstelling, maakt mappen en initialiseert de sloten en tijdelijke weergaven.
+
+`test_console_workflow_startup.py` observeert per productieconsole de vier
+workflowcontroles voor identiteit, documenten, Review en audit. De nulmeting gaf
+acht aanroepen. Bij een fout op elk van de vier posities mag geen runtime ontstaan.
+`test_console_decision_order.py` telt bij herstart iedere constructor eenmaal.
+`test_console_publication_chain.py` loopt van invoer en beoordeling via blokkade
+en publicatie tot herstart en selectie. De Azure-proef gebruikt gesimuleerde Blob-opslag.
+
+## Afsluitcriteria en vervolg
+
+* **Gehaald voor beide ingangen.** De maxima van drie en twee definities zijn gehaald. De tests controleren volgorde, autorisatie, revisie, audit en rollback voor beide consoles.
+* **Gehaald voor regressiebewaking.** De bestaande controle in CI vergelijkt de definities met de basiscommit. De negatieve proeven in test_console_ownership laten ook het terugplaatsen van een verwijderde laag, constructor en overlap falen. De importcontrole blijft onafhankelijk.
+* **Gedeeltelijk gehaald voor eigenaarschap en lagen.** De resterende 8/7 extra kritieke definities zijn hierboven benoemd. De volgorde van Review en Documents bepaalt nog de opslagcontrole. De technische publicatiecontrole gebruikt de basiscontrole via super. Toets deze afhankelijkheden afzonderlijk voordat er nog een laag vervalt.
+* **Open voor domeinregels.** Plan eerst een gerichte wijziging voor `_require_human_reviewer` bij Review-autorisatie, met weigering op gebruikersnaam én weergavenaam. Plan daarna `_diff_objects` bij revisievergelijking met vervangen en documentversies, en de invoerregels van `ingest` bij documentontvangst met de beslisboomproef. Behoud de publieke aanroepers. Beoordeel daarna opnieuw de overblijvende controles en hun eigenaar.
+
+Deze evaluatie wijzigt geen rechten, opslaglayout of publicatievoorwaarden.

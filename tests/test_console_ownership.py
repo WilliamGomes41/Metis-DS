@@ -112,3 +112,13 @@ def test_rollout_allows_removing_redundant_base(tmp_path):
     result = gate(tmp_path, source(), source("Left"), rollout=True)
     assert result.returncode == 0, result.stderr
     assert "depth=3" in result.stdout
+
+
+def test_removed_layer_and_constructor_cannot_return(tmp_path):
+    reduced = source("Left")
+    restored = source(left="    def __init__(self): pass\n", right="    def review_object(self): pass\n")
+    result = gate(tmp_path, reduced, restored)
+    assert result.returncode != 0
+    for name in CONSOLES:
+        for reason in ("MRO depth", "__init__: implementation order", "review_object: implementation order"):
+            assert f"{name}: {reason}" in result.stderr, result.stderr
