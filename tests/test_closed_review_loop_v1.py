@@ -479,7 +479,7 @@ def test_readiness_never_retries_binding_failure_without_objects(monkeypatch):
 
     monkeypatch.setattr(technical_readiness_v1, "evaluate",
                         lambda console, **kwargs: {"publish_allowed": True})
-    monkeypatch.setattr(console, "object_review_bindings", bindings)
+    console.object_review_bindings = bindings
     with pytest.raises(TypeError) as caught:
         console.technical_publication_readiness(snapshot_id="sid", objects=rows)
     assert caught.value is failure
@@ -488,11 +488,10 @@ def test_readiness_never_retries_binding_failure_without_objects(monkeypatch):
 
 
 @pytest.mark.parametrize("conflict", [False, True])
-def test_disposition_checks_successful_binding_read(monkeypatch, conflict):
+def test_disposition_checks_successful_binding_read(conflict):
     console = object.__new__(ClosedLoopReviewConsole)
     binding = dict(valid=True, decision="approve", suitability="suitable", object_id="missing")
-    monkeypatch.setattr(console, "object_review_bindings",
-                        lambda sid, *, objects: [binding] if conflict else [])
+    console.object_review_bindings = lambda sid, *, objects: [binding] if conflict else []
     assert console._disposition_conflicts("sid", objects=[]) == (["missing"] if conflict else [])
 
 

@@ -330,7 +330,10 @@ class _PostgresIdentityMixin:
         return account
 
     def _require_role(self, account_id: str, role: str, *, current: bool = False, key_share: bool = False) -> dict[str, Any]:
-        account = super()._require_role(account_id, role, current=current, key_share=key_share)
+        account = (self._account(account_id, current=current, key_share=True) if key_share
+                   else self._account(account_id, current=current))
+        if role not in account["roles"]:
+            raise ConsoleError(f"{role}_role_required")
         if account.get("retirement"):
             raise ConsoleError("not_authenticated")
         return account
