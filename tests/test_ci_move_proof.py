@@ -92,3 +92,14 @@ def test_real_merge_requires_report_for_tested_revision(tmp_path, monkeypatch):
         proof.main(base, head, Path('suite.json'))
     with pytest.raises(ValueError, match='exact PR'):
         proof.main(head, base, Path('suite.json'))
+
+
+@pytest.mark.parametrize('before,after', [
+    ('import a; import b', 'import b; import a'),
+    ('if ready:\n import a', 'import a'),
+    ('if ready:\n import a', 'if other:\n import a'),
+    ('if ready:\n import a', 'if ready:\n pass\nelse:\n import a'),
+])
+def test_changed_import_execution_requires_proof(before, after):
+    with pytest.raises(ValueError, match='No test'):
+        proof.selection({'src/a.py': (before, after)}, TESTS)

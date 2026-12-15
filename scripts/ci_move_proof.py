@@ -19,16 +19,26 @@ def check_revision(base, head):
 
 def bindings(source):
     """Include nested definitions and imports even when the local selector has no old name."""
-    definitions, imports = Counter(), Counter()
+    definitions, imports = Counter(), []
 
     def visit(node, scope):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             scope += (node.name,)
             definitions[scope] += 1
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            imports[scope, ast.dump(node)] += 1
-        for child in ast.iter_child_nodes(node):
-            visit(child, scope)
+            imports.append((scope, ast.dump(node)))
+            return
+        # Preserve execution order and the enclosing branch, without line numbers.
+        guard = None
+        if isinstance(node, (ast.If, ast.While)):
+            guard = ast.dump(node.test)
+        elif isinstance(node, ast.ExceptHandler) and node.type:
+            guard = ast.dump(node.type)
+        for field, children in ast.iter_fields(node):
+            if isinstance(children, list):
+                for child in children:
+                    if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
+                        visit(child, scope + ((type(node).__name__, guard, field),))
 
     visit(ast.parse(source), ())
     return definitions, imports
@@ -80,7 +90,9 @@ def main(base, head, report):
     prior = set(git('ls-tree', '-r', '-z', '--name-only', base).split('\0'))
     changes = {p: (git('show', f'{base}:{p}') if p in prior else '',
                    Path(p).read_bytes() if Path(p).exists() else '') for p in changed if p}
-    tests = {p: Path(p).read_bytes() for p in git('ls-files', '-z', 'tests/*.py').split('\0') if p} if changes else {}
+    tests = {}
+    if changes:
+        tests = {p: Path(p).read_bytes() for p in git('ls-files', '-z', 'tests/*.py').split('\0') if p}
     paths = selection(changes, tests)
     if paths:
         suite = read_suite(report, merge)
