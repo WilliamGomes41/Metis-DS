@@ -59,6 +59,7 @@ from src.vorming.extract_html_v1 import extract as extract_html
 from src.vorming.extract_pdf_v2 import extract as extract_pdf
 from src.review.four_eyes_v1 import content_requires_four_eyes
 from src.review.review_duty_v1 import is_slow_review_duty, next_ordinary_object_id, slow_review_kind
+from src.review.reviewer_identity_v1 import is_forbidden_identity as _is_forbidden_identity
 from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, cleanup_after_commit, is_g2_locator
 from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes
@@ -130,16 +131,6 @@ REVIEW_TYPE_NAMES = frozenset(
         "path",
         "node",
         "outcome",
-    }
-)
-FORBIDDEN_REVIEWER_IDENTITIES = frozenset(
-    {
-        "ai",
-        "grok bot",
-        "grok",
-        "metis",
-        "implementation engineer",
-        "auditor",
     }
 )
 PBKDF2_ROUNDS = 80_000
@@ -310,14 +301,6 @@ def remaining_not_duty(objects: Iterable[dict[str, Any]], *, bindings=None, frag
         for obj in rows
         if review_lane(obj) != "fast" and not is_slow_review_duty(obj, bindings=bindings, fragments=fragments)
     ]
-
-
-def _normalize_identity(value: str) -> str:
-    return re.sub(r"\s+", " ", value).strip().lower()
-
-
-def _is_forbidden_identity(value: str) -> bool:
-    return _normalize_identity(value) in FORBIDDEN_REVIEWER_IDENTITIES
 
 
 def _hash_password(password: str, salt_hex: str | None = None) -> tuple[str, str]:
@@ -1422,12 +1405,6 @@ class OperationsConsole:
             bindings=self.object_review_bindings(snapshot_id),
             fragments=self.review_source_fragments(snapshot_id),
         )
-
-    def _require_human_reviewer(self, actor_id):
-        reviewer = self._require_role(actor_id, "reviewer")
-        if _is_forbidden_identity(reviewer["username"]) or _is_forbidden_identity(reviewer["display_name"]):
-            raise ConsoleError("forbidden_reviewer_identity")
-        return reviewer
 
     _apply_review_decision = first_review_v1.apply_review_decision
 

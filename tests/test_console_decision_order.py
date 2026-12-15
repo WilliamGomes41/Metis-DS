@@ -14,6 +14,7 @@ from functools import wraps
 import pytest
 
 from src.console_error import ConsoleError
+from src.review import review_authorization_v1
 from tests.test_a09_source_repair import PASSWORD, ROOT, setup_repair
 from tests.test_publication_chain_recovery_v1 import FakeBlobStore
 
@@ -60,7 +61,8 @@ def observe(monkeypatch, console, names):
         return record
 
     for name in names:
-        monkeypatch.setattr(console, name, spy(name, getattr(console, name)))
+        owner = review_authorization_v1 if name == "require_human_reviewer" else console
+        monkeypatch.setattr(owner, name, spy(name, getattr(owner, name)))
     return calls
 
 
@@ -70,7 +72,7 @@ def test_decision_order_and_stale_replay(candidate, operation, monkeypatch):
     steps = {
         "review_object": [
             "_apply_review_submission", "_review_with_repair_gate", "_review_with_follow_up",
-            "_apply_review_decision", "_require_human_reviewer", "_commit_prepared_store",
+            "_apply_review_decision", "require_human_reviewer", "_commit_prepared_store",
             "_append_audit_evidence",
         ],
         "correct_object": [
@@ -192,3 +194,38 @@ def test_unbound_text_stops_before_revision_and_audit(candidate, monkeypatch):
     assert restarted.objects_revision(sid) == revision
     assert restarted._current_object(sid, obj["object_id"]) == obj
     assert restarted.workflow_review_store.read_events() == before
+
+
+@pytest.mark.parametrize("method", ["review_object", "approve_second_review", "reject_second_review"])
+@pytest.mark.parametrize("field", ["username", "display_name"])
+def test_forbidden_reviewer_cannot_record_a_decision(candidate, monkeypatch, method, field):
+    console, sid, obj, reviewer, fresh = candidate
+    actor = reviewer["account_id"]
+    revision = console.objects_revision(sid)
+    events = console.workflow_review_store.read_events()
+    bindings = console.object_review_bindings(sid)
+    require_role = console._require_role
+    checks = []
+
+    def forbidden_account(account_id, role, **kwargs):
+        account = require_role(account_id, role, **kwargs)
+        checks.append((account_id, role))
+        return {**account, field: "  GroK\t BOT  "}
+
+    # Account creation already rejects these names. Exercise the decision boundary
+    # with a forbidden identity returned after a successful real role lookup.
+    monkeypatch.setattr(console, "_require_role", forbidden_account)
+    command = dict(actor_id=actor, snapshot_id=sid, object_id=obj["object_id"],
+                   expected_revision=revision)
+    if method != "approve_second_review":
+        command["comment"] = "Afgewezen."
+    if method == "review_object":
+        command["decision"] = "reject"
+    with pytest.raises(ConsoleError) as error:
+        getattr(console, method)(**command)
+    assert error.value.code == "forbidden_reviewer_identity"
+    assert checks == [(actor, "reviewer")] * (3 if method == "review_object" else 1)
+    restarted = fresh()
+    assert restarted.objects_revision(sid) == revision
+    assert restarted.object_review_bindings(sid) == bindings
+    assert restarted.workflow_review_store.read_events() == events

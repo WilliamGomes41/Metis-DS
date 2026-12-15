@@ -678,12 +678,20 @@ def test_publisher_is_a_delete_operator(tmp_path: Path, *, production_console) -
     assert receipt["snapshot_id"] not in {row["snapshot_id"] for row in console.list_envelopes()}
 
 
-def test_forbidden_identities_are_not_the_delete_operator() -> None:
-    kernel = KERNEL_SOURCE.read_text(encoding="utf-8")
-    assert "FORBIDDEN_REVIEWER_IDENTITIES" in kernel
-    assert "implementation engineer" in kernel
-    assert "metis" in kernel
-    assert "auditor" in kernel
+def test_forbidden_identities_are_not_the_delete_operator(tmp_path, production_console, monkeypatch):
+    console = _console(tmp_path, production_console=production_console)
+    accounts = _accounts(console)
+    receipt = _ingest(console, accounts, title="Geen verwijdering")
+    actor = accounts["researcher"]
+    for name in ("ai", "grok bot", "grok", "metis", "implementation engineer", "auditor"):
+        with monkeypatch.context() as patch:
+            patch.setattr(console, "_account", lambda account_id, value=name: {**actor, "display_name": value})
+            with pytest.raises(ConsoleError, match="forbidden_reviewer_identity"):
+                console.delete_unpublished_snapshot(
+                    actor_id=actor["account_id"], snapshot_id=receipt["snapshot_id"],
+                    confirmed=True, confirm_title="Geen verwijdering",
+                )
+    assert receipt["snapshot_id"] in {row["snapshot_id"] for row in console.list_envelopes()}
 
 
 # ---------------------------------------------------------------------------
