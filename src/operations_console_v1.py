@@ -1438,8 +1438,6 @@ class OperationsConsole:
         from src.review.source_context_commands_v1 import confirm_source_context
         return confirm_source_context(self, **command)
 
-    # The direct kernel entry and structured repairs share one Review operation.
-    correct_object = object_correction_v1.correct_object
     _correct_object_revision = object_correction_v1.correct_object
 
     def _recover_after_failed_correction(self) -> None:

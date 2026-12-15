@@ -36,11 +36,9 @@ class ReviewClosureConsole(PublicationReadinessMixin, DeterministicRepairReviewC
 
     _apply_review_submission = first_review_v1.apply_review_submission
 
-    def correct_object(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    def correct_object(self, **kwargs: Any) -> dict[str, Any]:
         self._require_review_store_configured()
-        snapshot_id = str(kwargs.get("snapshot_id") or "")
-        self._require_mutable_working_revision(snapshot_id)
-        return self._correct_source_bound_object(*args, **kwargs)
+        return self._correct_source_bound_object(**kwargs)
 
     def repair_kind_for_submission(self, submission: dict[str, Any]) -> str:
         suitability = str(submission.get("suitability") or "")

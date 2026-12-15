@@ -265,7 +265,7 @@ def test_direct_kernel_rejects_partial_materialisation_before_storage(repair_set
     patch = {'reason':'Expliciete correctie', 'operations':[{'op':'set', 'path':'content.clean_text',
                               'value':'Gebruik geen zalf. Bespreek de opties.'}]}
     with pytest.raises(ConsoleError, match='materialisation_text_mismatch'):
-        OperationsConsole.correct_object(console, actor_id=reviewer['account_id'], snapshot_id=sid,
+        OperationsConsole._correct_object_revision(console, actor_id=reviewer['account_id'], snapshot_id=sid,
             object_id=obj['object_id'], patch=patch, expected_revision=console.objects_revision(sid))
     _assert_failed_command_readback(console, fresh, sid, before, events)
 
@@ -318,7 +318,7 @@ def test_source_identity_rechecked_at_actual_commit(repair_setup, monkeypatch, *
             console.immutable_source_store.blobs[locator] = b'changed source bytes'
     monkeypatch.setattr('src.vorming.source_bound_fields_v2.rebind_revision_evidence', corrupt_source)
     with pytest.raises(ConsoleError, match='freeze_bytes_missing|immutable_source_recovery_failed'):
-        OperationsConsole.correct_object(console, actor_id=reviewer['account_id'], snapshot_id=sid,
+        OperationsConsole._correct_object_revision(console, actor_id=reviewer['account_id'], snapshot_id=sid,
             object_id=obj['object_id'], expected_revision=console.objects_revision(sid),
             patch={'reason':'Zelfde selectie', 'operations':[{'op':'set','path':'content.clean_text','value':obj['content']['clean_text']}]})
     _assert_failed_command_readback(console, fresh, sid, before, before_events)
@@ -339,7 +339,7 @@ def test_authorization_revoked_during_preparation_cannot_commit(repair_setup, mo
         peer.assign_roles(actor_id=publisher['account_id'], account_id=reviewer['account_id'], roles=['publisher'])
     monkeypatch.setattr('src.vorming.source_bound_fields_v2.rebind_revision_evidence', revoke)
     with pytest.raises(ConsoleError, match='correction_role_required'):
-        OperationsConsole.correct_object(console, actor_id=reviewer['account_id'], snapshot_id=sid,
+        OperationsConsole._correct_object_revision(console, actor_id=reviewer['account_id'], snapshot_id=sid,
             object_id=obj['object_id'], expected_revision=console.objects_revision(sid),
             patch={'reason':'Zelfde selectie', 'operations':[{'op':'set','path':'content.clean_text','value':obj['content']['clean_text']}]})
     _assert_failed_command_readback(console, fresh, sid, before, before_events)
@@ -375,7 +375,7 @@ def test_direct_correction_cannot_save_inconsistent_raw_text(repair_setup, entra
                   patch={'reason':'Raw text correction', 'operations':[{'op':'set','path':'content.raw_text','value':'Invented text'}]})
     with pytest.raises(ConsoleError, match='materialisation_raw_text_mismatch'):
         if entrance == 'kernel':
-            OperationsConsole.correct_object(console, **kwargs)
+            OperationsConsole._correct_object_revision(console, **kwargs)
         else:
             console.correct_object(**kwargs)
     _assert_failed_command_readback(console, fresh, sid, before)
@@ -405,13 +405,13 @@ def test_older_direct_preparation_cannot_overwrite_a_committed_winner(repair_set
     winner = []
     def commit_other_then_prepare(previous, revised, *, fragments):
         monkeypatch.setattr(fields, 'rebind_revision_evidence', rebind)
-        winner.append(OperationsConsole.correct_object(fresh(), actor_id=reviewer['account_id'],
+        winner.append(OperationsConsole._correct_object_revision(fresh(), actor_id=reviewer['account_id'],
             snapshot_id=sid, object_id=obj['object_id'], patch=patch,
             materialisation_decision=selection, expected_revision=revision))
         rebind(previous, revised, fragments=fragments)
     monkeypatch.setattr(fields, 'rebind_revision_evidence', commit_other_then_prepare)
     with pytest.raises(ConsoleError, match='snapshot_object_write_conflict'):
-        OperationsConsole.correct_object(console, actor_id=reviewer['account_id'], snapshot_id=sid,
+        OperationsConsole._correct_object_revision(console, actor_id=reviewer['account_id'], snapshot_id=sid,
             object_id=obj['object_id'], patch=patch, materialisation_decision=selection,
             expected_revision=revision)
     assert fresh()._current_object(sid, obj['object_id']) == winner[0]

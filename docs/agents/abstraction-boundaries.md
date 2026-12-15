@@ -240,19 +240,19 @@ alone for every method and its defining classes in Python lookup order. The
 first class owns dispatch. The remaining classes may supply explicit delegates
 or compatibility entry points. Python does not automatically invoke them all.
 
-The two classes selected by `src/console_asgi.py` were measured after the MET-299 review change.
+The two classes selected by `src/console_asgi.py` were measured after the MET-299 review and correction changes.
 Depth excludes `object`. A name counts once when at least two classes define it.
 
 | Console | Depth | Overlapping function names | Including method descriptors | Constructors |
 | --- | ---: | ---: | ---: | ---: |
-| Azure | 15 | 26 | 28 | 6 |
-| Durable | 14 | 25 | 27 | 6 |
+| Azure | 15 | 25 | 27 | 6 |
+| Durable | 14 | 24 | 26 | 6 |
 
 The function count uses `inspect.isfunction` on each class dictionary for
 comparison with the audit. CI also includes static, class and partial methods.
 This captures the mixed definitions of `_public_account` and
 `repair_kind_for_submission`. At the [MET-299 baseline](../change-contracts/met299-console-beslisvolgorde.md)
-four classes defined `review_object`. Only the production entry remains.
+four classes defined `review_object` and three defined `correct_object`. Each now has one production entry.
 The former direct probes in `test_closed_review_loop_v1.py` and `test_ko_single_way.py`
 now exercise the follow-up and decision steps with no repair authority.
 
@@ -276,7 +276,7 @@ now exercise the follow-up and decision steps with no repair authority.
 | Frozen source to review objects | `src/vorming/source_objects_v1.py` shares the canonical manifest, deterministic transformation, Admission or tree flags, passage registration and policy projection between initial processing and re-extraction. Candidate creation stays with materialisation. |
 | `ingest` review choice | `src/review/ingest_review_v1.py` resolves the ordered reviewers, policy and configuration before fetching the source. It uses the existing configuration and policy rules. Account checks stay with the identity adapter and console. Registration, command hashing and retries stay with `OperationsConsole.ingest`. |
 | `confirm_relations` | `src/review/relation_confirmation_v1.py` checks the assigned reviewer and prepares relation revisions and invalidations. Direct confirmation and support repair use the console entry and the existing workflow commit. First review calls only the preparation function and commits with its review decision. |
-| `correct_object` | `ReviewClosureConsole` checks the review store and mutable revision. `ClosedLoopReviewConsole._correct_source_bound_object` checks a submitted patch against its source or delegates constructed units to the kernel. `OperationsConsole._correct_object_revision` binds the Review operation in `src/review/object_correction_v1.py`, which enforces roles, publication state and revision rules. |
+| `correct_object` | `ReviewClosureConsole` checks the review store. `src/review/object_correction_v1.py::correct_source_bound_object` checks mutability, suppresses the legacy automatic proposal and validates source text. Constructed units use kernel validation. `OperationsConsole._correct_object_revision` binds the revision writer in the same module. |
 | `review_object` | `ReviewClosureConsole` checks storage and selects the command context. `src/review/first_review_v1.py::apply_review_submission` checks mutability, runs the repair gate and only then invokes follow-up. The gate can stop the command but cannot dispatch a decision. Follow-up calls `apply_review_decision` and appends the required audit evidence in the same mutation scope. Only structured resolution can pass an authorised repair directly to follow-up. |
 | `submit_review_resolution` | `ReviewClosureConsole` checks the store, chooses the command scope and checks mutability before explicitly invoking `DeterministicRepairReviewConsole` for repair validation. |
 | `approve_second_review` and `reject_second_review` | Both consoles expose `src/review/second_review_v1.py` directly through `OperationsConsole`. Inside `atomic_snapshot_mutation`, Review checks the assigned independent reviewer, revision, policy and current approvals. Only approval supports decision trees. The KO transition, bindings and ledger share the existing write transaction. First and second decisions use `review_authorization_v1` for interaction identity and approval recording. Rollback and restart proof in `tests/test_second_review_reject_1064.py`. |
@@ -304,13 +304,13 @@ Behavioral tests remain necessary for changes inside method bodies.
 
 ### Object corrections (MET-272)
 
-Both console compositions use the same operation. The direct
-`OperationsConsole.correct_object` entry remains available for existing callers.
-Source continuation uses the public entry, including the source check.
-Structured source repairs and merges already bind their evidence and call
-`_correct_object_revision` directly. Both names on the base console bind the
-same function. Do not remove the intermediate source check from
-`ClosedLoopReviewConsole` while its base offers direct revision access.
+Both production consoles and source continuation use the same keyword-only
+`ReviewClosureConsole.correct_object` entry. The closed-loop layer binds the
+source checks to Review functions. Structured repairs and merges already bind
+their evidence and call `_correct_object_revision` directly. The direct probes
+in `test_a09_source_repair.py` and `test_ko_single_way.py` exercise that writer
+without a second public entry. The production probes in
+`test_console_decision_order.py` check that unbound text never reaches it.
 
 * `review/object_correction_v1.py` checks the actor, assignment, scope,
   publication state and expected revision. It owns the write decision.
