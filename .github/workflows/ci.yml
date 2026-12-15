@@ -367,6 +367,8 @@ jobs:
 
   # Start the long browser proof before the ten shards compete for runners.
   browser:
+    outputs:
+      cases: ${{ steps.chromium.outputs.cases }}
     needs: [change-contract, architecture-boundaries]
     # Keep the OS compatible with the pinned Playwright in install-test-browser.
     runs-on: ubuntu-24.04
@@ -416,6 +418,7 @@ jobs:
       - name: Install isolated browser test tooling
         uses: ./.github/actions/install-test-browser
       - name: Verify desktop, mobile and document workflows independently
+        id: chromium
         run: |
           export METIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/metis-browser/node_modules/playwright"
           export METIS_BROWSER_EXECUTABLE="$(node -e 'process.stdout.write(require(process.env.METIS_PLAYWRIGHT_MODULE).chromium.executablePath())')"
@@ -427,9 +430,13 @@ jobs:
             tests/test_section_incident.py::test_real_authenticated_browser_route_exports_correlated_evidence
           python - <<'PYCODE'
           import xml.etree.ElementTree as ET
+          import json, os
           root = ET.parse('output/browser.xml')
           assert list(root.iter('testcase')), 'Missing executed browser proof'
           assert not list(root.iter('skipped')), 'Browser proof must execute'
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('cases=' + json.dumps([[c.attrib['classname'], c.attrib['name']]
+                                           for c in root.iter('testcase')]), file=out)
           PYCODE
       - name: Upload synthetic browser evidence
         if: always()
@@ -563,6 +570,8 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BROWSER_CASES: ${{ needs.browser.outputs.cases }}
         run: |
           checker=$(mktemp -d)
           mkdir "$checker/scripts"
@@ -576,6 +585,13 @@ jobs:
           fi
           PYTHONPATH="$checker" python -P -m scripts.compare_suite "$BASE_SHA" \
             "$RUNNER_TEMP/base-suite/d6a-after.json" output/d6a-after.json
+          git show "$BASE_SHA:scripts/check_move_tests.py" > "$checker/scripts/check_move_tests.py"
+          if git cat-file -e "$BASE_SHA:scripts/ci_move_proof.py" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/ci_move_proof.py" > "$checker/scripts/ci_move_proof.py"
+          else
+            cp scripts/ci_move_proof.py "$checker/scripts/"
+          fi
+          PYTHONPATH="$checker" python -P -m scripts.ci_move_proof "$BASE_SHA" "$HEAD_SHA" output/d6a-after.json
       - name: Require publication reference behavior on the tested commit
         if: ${{ !cancelled() }}
         run: |
