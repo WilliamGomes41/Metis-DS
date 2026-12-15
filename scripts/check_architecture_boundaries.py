@@ -141,6 +141,10 @@ def _hash_flows(tree, path, forwards, calls):
                     return sources(expr.func.value, aliases, values) | sources(expr.args[0], aliases, values)
         if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
             return sources(expr.left, aliases, values) | sources(expr.right, aliases, values)
+        if isinstance(expr, ast.IfExp):
+            return sources(expr.body, aliases, values) | sources(expr.orelse, aliases, values)
+        if isinstance(expr, ast.Starred):
+            return sources(expr.value, aliases, values)
         if isinstance(expr, ast.JoinedStr):
             return set().union(*(sources(item.value, aliases, values) for item in expr.values
                                  if isinstance(item, ast.FormattedValue)))
