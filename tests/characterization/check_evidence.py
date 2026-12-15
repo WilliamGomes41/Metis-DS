@@ -4,13 +4,12 @@ Usage:
   python tests/characterization/check_evidence.py coverage <coverage.json>
   python tests/characterization/check_evidence.py mutation review <exitcode> <junit.xml>
 
-coverage: when a product file still has the baseline sha256, its executed and
-missing lines/arcs within the range MUST equal the baseline exactly. When the
-file changed, the line numbers no longer apply; the check warns and does not
-claim coverage evidence (OPENVRAAG in the PR).
+coverage: all scoped modules must match their source and exact statement and
+branch evidence. See REPORT.md for deliberate remeasurement.
 mutation: pytest MUST exit 1 with zero errors/skips, and the set of red cases
 MUST equal the recorded `<name>-mutation` run.
 """
+import ast
 import hashlib
 import json
 import sys
@@ -19,7 +18,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-BASELINE = json.loads((HERE / "coverage_baseline.json").read_text(encoding="utf-8"))
+BASELINE_PATH = HERE / "coverage_baseline.json"
+
+
+def baseline():
+    return json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
 
 
 def _fail(message):
@@ -27,37 +30,72 @@ def _fail(message):
     return 1
 
 
+MODULES = (
+    "src/operations_console_v1.py",
+    "src/operations_console_app.py",
+    "src/review/review_room_ui_v1.py",
+    "src/review/review_index_ui_v1.py",
+    "src/review/review_inventory_ui_v1.py",
+    "src/review/first_review_card_ui_v1.py",
+    "src/review/second_review_ui_v1.py",
+    "src/review/review_source_context_ui_v1.py",
+    "src/review/proportionate_review_v1.py",
+    "src/review/review_workboard_v1.py",
+    "src/vorming/source_selection_ui_v1.py",
+)
+
+
+def source_identity(path):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return hashlib.sha256(ast.dump(tree).encode()).hexdigest()
+
+
+def measure(report_path):
+    report = json.loads(Path(report_path).read_text(encoding="utf-8"))
+    files = report["files"]
+    if not files or report["meta"]["branch_coverage"] is not True:
+        raise ValueError("empty report or missing --branch measurement")
+    modules = {}
+    for name in MODULES:
+        if name not in files:
+            raise ValueError(f"{name} missing from coverage report")
+        data = files[name]
+        evidence = {"ast_sha256": source_identity(ROOT / name)}
+        for field in ("executed_lines", "missing_lines", "executed_branches", "missing_branches"):
+            if not isinstance(data.get(field), list):
+                raise ValueError(f"{name} missing {field} (run with --branch)")
+            if field == "executed_lines" and not data[field]:
+                raise ValueError(f"{name} has no {field}")
+            # Keep exact positions reviewable without thousands of JSON array lines.
+            evidence[field] = " ".join(
+                f"{v[0]}:{v[1]}" if field.endswith("branches") else str(v)
+                for v in sorted(data[field])
+            )
+        modules[name] = evidence
+    return modules
+
+
 def check_coverage(report_path):
-    report = json.loads(Path(report_path).read_text(encoding="utf-8"))["files"]
-    errors = 0
-    for item in BASELINE["ranges"]:
-        name, (start, end) = item["file"], item["range"]
-        digest = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-        if digest != item["sha256"]:
-            print(f"::warning::{name} differs from baseline {BASELINE['base'][:7]}; "
-                  "range coverage NOT verified (re-measure deliberately)")
-            continue
-        data = report[name]
-        within = lambda values: sorted(v for v in values if start <= v <= end)
-        arcs = lambda values: sorted(list(a) for a in values if start <= a[0] <= end)
-        actual = {
-            "executed_lines": within(data["executed_lines"]),
-            "missing_lines": within(data["missing_lines"]),
-            "executed_arcs": arcs(data.get("executed_branches", [])),
-            "missing_arcs": arcs(data.get("missing_branches", [])),
-        }
-        for key, value in actual.items():
-            if value != sorted(item[key]):
-                errors += _fail(f"{name}:{start}-{end} {key} differs from baseline")
-        print(f"{name}:{start}-{end}: statements {len(actual['executed_lines'])}/"
-              f"{len(actual['executed_lines']) + len(actual['missing_lines'])}, "
-              f"arcs {len(actual['executed_arcs'])}/"
-              f"{len(actual['executed_arcs']) + len(actual['missing_arcs'])}")
-    return 1 if errors else 0
+    try:
+        actual = measure(report_path)
+        reference = baseline()
+        expected = reference["modules"]
+        if set(expected) != set(MODULES):
+            raise ValueError("coverage baseline scope differs from expected modules")
+        for name, evidence in actual.items():
+            for field, value in evidence.items():
+                if value != expected[name].get(field):
+                    raise ValueError(f"{name} {field} differs from baseline {reference['base']}")
+            print(f"{name}: {len(evidence['executed_lines'].split())} executed lines, "
+                  f"{len(evidence['executed_branches'].split())} executed branches")
+    except (OSError, KeyError, ValueError, TypeError, IndexError) as exc:
+        return _fail(f"Invalid coverage evidence: {exc}. See tests/characterization/REPORT.md "
+                     "to remeasure and review the baseline.")
+    return 0
 
 
 def check_mutation(name, exit_code, junit_path):
-    expected = BASELINE["runs"][f"{name}-mutation"]
+    expected = baseline()["runs"][f"{name}-mutation"]
     if int(exit_code) != 1:
         return _fail(f"{name} mutation: pytest exit code {exit_code}, expected 1")
     root = ET.parse(junit_path).getroot()
@@ -81,4 +119,10 @@ def check_mutation(name, exit_code, junit_path):
 
 if __name__ == "__main__":
     mode, *args = sys.argv[1:]
-    sys.exit(check_coverage(*args) if mode == "coverage" else check_mutation(*args))
+    if mode == "sources":
+        print(",".join(name[:-3].replace("/", ".") for name in MODULES))
+    elif mode == "reference":
+        report_path, commit = args
+        print(json.dumps({"base": commit, "modules": measure(report_path), "runs": baseline()["runs"]}, indent=2))
+    else:
+        sys.exit(check_coverage(*args) if mode == "coverage" else check_mutation(*args))

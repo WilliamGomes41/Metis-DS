@@ -173,7 +173,7 @@ jobs:
       - name: Characterization coverage against baseline (green after restore)
         if: ${{ !cancelled() }}
         run: |
-          python -m coverage run --branch --source=src.operations_console_v1,src.operations_console_app -m pytest -q tests/characterization
+          python -m coverage run --branch --source="$(python tests/characterization/check_evidence.py sources)" -m pytest -q tests/characterization
           python -m coverage json -o output/characterization-coverage.json
           python tests/characterization/check_evidence.py coverage output/characterization-coverage.json
       - name: Upload characterization evidence

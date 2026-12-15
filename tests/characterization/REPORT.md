@@ -1,5 +1,51 @@
 # Karakterisering ingest en reviewruimte
 
+## Huidige controle (MET-300)
+
+De referentie meet 35 scenario’s op PostgreSQL met de productcode van
+`131685bb774b3081c5389345a7f56075de1120be`. De elf modules onder `MODULES`
+in `check_evidence.py` bepalen zowel de meetopdracht als de verwachte bestanden.
+
+- `test_review_room.py` oefent de reviewruimte, index, eerste kaart en broncontext.
+- `test_review_overview.py` oefent de index, inventaris, werkbord en proportionele
+  review. De routetabel controleert de registratie in de app. Beide suites
+  gebruiken de console. Registratie bewijst geen uitvoering van elke handler.
+  Voor `second_review_ui_v1` zijn 26 regels en nul vertakkingen geraakt.
+- `test_source_selection.py` vraagt het overzicht via `source_selection_ui_v1`
+  op bij twee toestanden van de verwerking.
+
+De controle vergelijkt per bestand de Python-AST en alle geraakte en gemiste
+regels en vertakkingen (`van:naar`). Alleen opmaak wijzigen met dezelfde
+regelposities en logica vereist geen nieuwe referentie. Ontbrekend bewijs en
+afwijkingen blokkeren de controle. De mutatieproef behoudt haar eigen 23
+verwachte rode gevallen van 24. Het historische verslag hieronder verwijst
+naar de [oorspronkelijke bereiken](https://github.com/WilliamGomes41/Metis-DS/blob/131685bb774b3081c5389345a7f56075de1120be/tests/characterization/coverage_baseline.json).
+
+### Opnieuw meten
+
+Gebruik een schone commit, Python 3.12 en de vastgelegde ontwikkeldependencies.
+Voer in de hoofdmap met de tijdelijke PostgreSQL uit.
+
+```bash
+set -e
+mkdir -p output
+checker=tests/characterization/check_evidence.py
+report=output/characterization-coverage.json
+python -m coverage run --branch --source="$(python "$checker" sources)" -m pytest -q tests/characterization
+python -m coverage json -o "$report"
+python "$checker" reference "$report" "$(git rev-parse HEAD)" > output/candidate.json
+diff -u tests/characterization/coverage_baseline.json output/candidate.json
+```
+
+Een verschil geeft exitcode 1. Controleer in het rapport welke regels en takken
+veranderen. Herstel ontbrekende scenario’s en verantwoord de verschillen in de
+PR. Vervang de referentie alleen na deze beoordeling. Draai aansluitend
+`python tests/characterization/check_evidence.py coverage output/characterization-coverage.json`.
+CI publiceert het rapport in het artefact `characterization-evidence`. Koppel
+de run van de geteste commit bij de overdracht.
+
+## Historische meting
+
 Change class: C
 Promise: Het huidige gedrag van ingest en de reviewruimte vastleggen zonder productcode te wijzigen.
 Proof: 111 exacte golden-cases, gemeten takdekking, tijdelijke éénpuntsmutaties en opnieuw groene tests na herstel.
