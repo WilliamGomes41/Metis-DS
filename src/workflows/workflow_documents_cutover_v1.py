@@ -29,8 +29,9 @@ from src.workflows.workflow_documents_postgres_v1 import (
     _json_text,
     _read_legacy_runtime,
 )
-from src.workflows.workflow_review_cutover_v1 import _AuditSchema, _PostgresWorkflowReviewMixin
-from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
+from src.workflows.workflow_review_cutover_v1 import (
+    REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE, _PostgresWorkflowReviewMixin,
+)
 from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction, workflow_transaction_active
 
 
@@ -987,14 +988,12 @@ class _PostgresWorkflowDocumentsMixin:
     def __init__(
         self, *args: Any,
         workflow_document_store: PostgresWorkflowDocumentRuntimeStore,
-        workflow_review_store: PostgresWorkflowReviewStore | None = None,
-        workflow_remaining_store: _AuditSchema | None = None,
         **kwargs: Any,
     ) -> None:
+        if not isinstance(self, _PostgresWorkflowReviewMixin):
+            raise RuntimeError(REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE)
         self.workflow_document_store = workflow_document_store
-        self.workflow_review_store = workflow_review_store
-        self.workflow_remaining_store = workflow_remaining_store
-        self._require_review_store_configured()
+        kwargs = self._bind_review_stores(**kwargs)
         self._verify_workflow_schemas(**kwargs)
         super().__init__(*args, **kwargs)
         self.refresh_workflow_documents()

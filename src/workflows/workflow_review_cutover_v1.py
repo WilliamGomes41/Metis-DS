@@ -88,6 +88,18 @@ class _PostgresWorkflowReviewMixin:
             raise RuntimeError(REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE)
         return review_store
 
+    def _bind_review_stores(
+        self,
+        *,
+        workflow_review_store: PostgresWorkflowReviewStore,
+        workflow_remaining_store: _AuditSchema,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        self.workflow_review_store = workflow_review_store
+        self.workflow_remaining_store = workflow_remaining_store
+        self._require_review_store_configured()
+        return kwargs
+
     def _start_review_runtime(self) -> None:
         self._refresh_review_runtime()
         register_backend(self._ledger_path, self.workflow_review_store)
