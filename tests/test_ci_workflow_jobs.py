@@ -93,3 +93,27 @@ def test_dependency_only_changes_trigger_docling_and_bend_proofs():
             paths = events[event]['paths']
             assert 'dependencies/**' in paths
             assert 'requirements*.txt' in paths
+
+
+def test_parallel_preflight_still_blocks_suite_and_required_status():
+    jobs = workflow('ci.yml')['jobs']
+    early = {'change-contract', 'architecture-boundaries'}
+    assert not jobs['preflight'].get('needs')
+    assert set(jobs['browser']['needs']) == early
+    assert set(jobs['suite']['needs']) == early | {'preflight'}
+    for name in ('suite', 'browser'):
+        assert 'if' not in jobs[name]  # default success() on all dependencies
+    assert 'preflight' in jobs['test']['needs']
+
+
+def test_aggregation_only_starts_postgres_for_historical_reproductions():
+    jobs = workflow('ci.yml')['jobs']
+    for name in ('suite', 'browser', 'characterization-evidence'):
+        assert jobs[name]['services']['postgres']['image'] == 'postgres:16'
+    gate = jobs['test']
+    install = next(step for step in gate['steps']
+                   if step.get('name') == 'Install dependencies for conditional historical reproduction')
+    condition = ("github.event_name == 'pull_request' && "
+                 "(startsWith(github.head_ref, 'codex/d6a') || github.head_ref == 'fix/a08-review-completion')")
+    assert install['if'] == condition
+    assert gate['services']['postgres']['image'] == "${{ " + condition + " && 'postgres:16' || '' }}"
