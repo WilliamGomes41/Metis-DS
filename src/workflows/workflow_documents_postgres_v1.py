@@ -414,6 +414,13 @@ class PostgresWorkflowDocumentStore:
         except Exception as exc:
             raise WorkflowDocumentStoreError("workflow_document_bundle_write_failed") from exc
 
+    def document_exists(self, snapshot_id: str) -> bool:
+        """Check registration without loading the document or any formation payload."""
+        with self._connect() as con:
+            return con.execute(
+                "SELECT 1 FROM workflow.documents WHERE snapshot_id=%s", (snapshot_id,),
+            ).fetchone() is not None
+
     def get_document(self, snapshot_id: str) -> dict[str, Any] | None:
         try:
             with self._connect() as con:

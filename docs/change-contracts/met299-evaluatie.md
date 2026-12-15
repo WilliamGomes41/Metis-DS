@@ -112,3 +112,29 @@ De invoerregels van `ingest` blijven de volgende stap.
 
 Bij een fout in de vergelijking toont `test_successor_object_diff.py` na
 een herstart dat de vorige documentversie met dezelfde inhoud leesbaar blijft.
+
+## Documentontvangst na de revisievergelijking
+
+`OperationsConsole.ingest` behoudt de publieke parameters en verbindt de
+opslag, klok, transactiebewaking en verwerking met `document_intake_v1`.
+De invoermodule controleert eerst de rol, kiest de route en controleert
+bronstatus, invoersoort, klasse, familie en titel. `source_validation_v1`
+controleert de versie en zet de datum om naar ISO. De bestaande keuze van
+beoordelaars blijft vóór het ophalen van de bron staan. De registratie
+bewaart de opdrachtidentiteit. Alleen de PostgreSQL-adapter zoekt in SQL op
+of de opdracht al bestond.
+
+* `test_ingest_registration.py` bewijst op Azure en Durable dat een beslisboom
+  in beide opslagvarianten wacht op annotatie. Herhaling geeft hetzelfde
+  ontvangstbewijs. Een herhaalde gewone opdracht start na herstart geen
+  tweede verwerking.
+* `test_required_document_reads.py` toetst de weigering bij ontbrekende
+  opslag via de publieke ingang. `test_ingest_source_validation.py` toetst
+  weigering vóór opslag. `test_v215_ingest_date_version_review_lanes.py`
+  controleert dat een publicatiedatum en geldige versie verplicht blijven.
+* `test_initial_formation.py` toetst activering en rollback.
+  `test_decision_tree_annotation_route_v1.py` volgt de expliciete
+  annotatieopdracht tot en met publicatie.
+
+De drie geplande domeinregels zijn hiermee verplaatst. De evaluatie na merge
+moet nog bepalen welke resterende lagen en private afhankelijkheden nodig zijn.
