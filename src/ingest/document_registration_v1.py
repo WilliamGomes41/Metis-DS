@@ -10,12 +10,20 @@ from typing import Any
 
 from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
+from src.request_diagnostics_v1 import diagnostic_phase
 from src.vorming.decision_tree_contract_v1 import ANNOTATION_ROUTE
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 
 
 CAPTURED = "captured_not_published"
 PROCESSING_NOT_STARTED = "source_selection_not_started"
+
+
+@diagnostic_phase("document_summary")
+def document_receipt(envelope: dict[str, Any]) -> dict[str, Any]:
+    """Return a detached receipt without the internal semantic replay payload."""
+    with diagnostic_phase("payload_copy"):
+        return deepcopy({key: value for key, value in envelope.items() if key != "semantic_replay"})
 
 
 @dataclass(frozen=True)
@@ -147,7 +155,7 @@ def register_source(
         if prior is not None:
             if prior.get("ingest_command") != ingest_command:
                 raise ConsoleError("ingest_command_conflict")
-            return console._durable_receipt(prior) if receive_only else console._receipt(prior)
+            return console._durable_receipt(prior) if receive_only else document_receipt(prior)
 
     immutable_locator, stored_path = store_source(upload)
     locator = immutable_locator or f"g0-local:sources/private/{upload.digest}/{upload.filename}"

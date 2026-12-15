@@ -1,7 +1,7 @@
 """Route direct document uploads through receipt before any permitted processing."""
 from src.console_error import ConsoleError
 from src.ingest.document_registration_v1 import (
-    PendingFormation, ValidatedUpload, command_snapshot_id, register_source,
+    PendingFormation, ValidatedUpload, command_snapshot_id, document_receipt, register_source,
 )
 from src.ingest.initial_formation_v1 import process_initial_source
 from src.ingest.source_validation_v1 import (
@@ -65,7 +65,7 @@ def _ingest_operational(console, command, *, boundary, guard):
     )
     if fresh:
         console.execute_source_selection(actor_id=actor_id, snapshot_id=sid, attempt=attempt)
-    return console._receipt(console._envelope(sid))
+    return document_receipt(console._envelope(sid))
 
 
 def _prepare_upload(

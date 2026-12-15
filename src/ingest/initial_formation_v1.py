@@ -1,10 +1,13 @@
 """Reserve and activate the first processing attempt for a direct upload."""
 import time
 import uuid
+from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import dataclass
+from functools import partial
 
 from src.console_error import ConsoleError
-from src.ingest.document_registration_v1 import PendingFormation, create_registration, existing_registration
+from src.ingest.document_registration_v1 import PendingFormation, create_registration, document_receipt, existing_registration
 from src.review.revision_workflow import diff_objects
 from src.settings.quality_evidence_v1 import record_processing
 from src.vorming.attempt_diagnostics_v1 import merge_diagnostics
@@ -16,6 +19,18 @@ from src.vorming.source_processing_configuration_v1 import active_configuration
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 
 PROCESSING_IN_PROGRESS = "pre_review_llm_processing_in_progress"
+
+
+@dataclass(frozen=True)
+class _ReservedAttempt:
+    """Checks that only apply to a previously reserved formation."""
+    attempt_id: str
+    deadline: float
+    expected_envelope: dict
+    expected_revision: str
+    assert_unchanged: Callable
+    require_role: Callable
+    verify_source: Callable
 
 
 def process_initial_source(console, registration: PendingFormation, *, data, review_path,
@@ -37,7 +52,7 @@ def process_initial_source(console, registration: PendingFormation, *, data, rev
         with console._store_write_lock():
             prior = existing_registration(console, envelope)
             if prior is not None:
-                return console._receipt(prior)
+                return document_receipt(prior)
             expected_revision = console.workflow_document_store.revision_for_rows([])
             envelope["publication_eligibility"] = PRE_REVIEW_BLOCKED
             envelope["processing_blocker"] = PROCESSING_IN_PROGRESS
@@ -48,7 +63,7 @@ def process_initial_source(console, registration: PendingFormation, *, data, rev
             attempt_id = attempt["attempt_id"]
             prior = create_registration(console, envelope)
             if prior is not None:
-                return console._receipt(prior)
+                return document_receipt(prior)
             expected_revision = console.objects_revision(snapshot_id)
         expected_envelope = deepcopy(console._envelope(snapshot_id))
     with console._source_attempt_failure(snapshot_id, attempt_id):
@@ -73,7 +88,7 @@ def process_initial_source(console, registration: PendingFormation, *, data, rev
                 raise
             if attempt_id:
                 console._record_processing_failure(snapshot_id, attempt_id, exc)
-                return console._receipt(console._envelope(snapshot_id))
+                return document_receipt(console._envelope(snapshot_id))
             blocked_envelope = deepcopy(envelope)
             blocked_envelope["publication_eligibility"] = PRE_REVIEW_BLOCKED
             blocked_envelope["processing_blocker"] = exc.code
@@ -83,7 +98,7 @@ def process_initial_source(console, registration: PendingFormation, *, data, rev
                 envelopes={snapshot_id: blocked_envelope},
                 snapshot_id=snapshot_id,
             )
-            return console._receipt(blocked_envelope)
+            return document_receipt(blocked_envelope)
 
         replay_record = spec.pop(SEMANTIC_REPLAY_SPEC_KEY, None)
         if isinstance(replay_record, dict):
@@ -105,53 +120,62 @@ def process_initial_source(console, registration: PendingFormation, *, data, rev
             envelope.pop("processing_blocker", None)
             envelope = task_store(console.workflow_document_store).activation_envelope(envelope, attempt_id)
         cards = prepare_cards(console.workflow_document_store, envelope, objects, fragments)
+        reservation = None
+        if attempt_id:
+            reservation = _ReservedAttempt(
+                attempt_id, attempt_deadline, expected_envelope, expected_revision,
+                assert_unchanged=console._assert_source_work_unchanged,
+                require_role=console._require_role,
+                verify_source=console._verified_source_bytes,
+            )
         return _activate(
-            console, envelope, objects, cards, replay_record,
-            attempt_id=attempt_id, deadline=attempt_deadline,
-            expected_envelope=expected_envelope, expected_revision=expected_revision,
+            envelope, objects, cards, replay_record, reservation=reservation,
+            transaction=(partial(console._reprocessing_transaction, snapshot_id)
+                         if reservation else console._store_write_lock),
+            read_envelope=console._envelope, commit=console._commit_prepared_store,
         )
 
 
-def _assert_current(console, snapshot_id, attempt_id, deadline):
-    retry.assert_active(console._envelope(snapshot_id), attempt_id, retry.now())
-    if time.monotonic() >= deadline:
+def _assert_current(read_envelope, snapshot_id, reservation):
+    retry.assert_active(read_envelope(snapshot_id), reservation.attempt_id, retry.now())
+    if time.monotonic() >= reservation.deadline:
         raise ConsoleError("processing_attempt_expired")
 
 
-def _activate(console, envelope, objects, cards, replay_record, *,
-              attempt_id, deadline, expected_envelope, expected_revision):
+def _activate(envelope, objects, cards, replay_record, *, reservation: _ReservedAttempt | None,
+              transaction, read_envelope, commit):
     snapshot_id = envelope["snapshot_id"]
-    actor_id = envelope["uploader_account_id"]
     ingest_command = envelope.get("ingest_command")
     try:
-        transaction = console._reprocessing_transaction(snapshot_id) if attempt_id else console._store_write_lock()
-        with transaction:
-            if attempt_id:
-                _assert_current(console, snapshot_id, attempt_id, deadline)
-                console._assert_source_work_unchanged(expected_envelope, expected_revision, "published_objects_must_not_be_rewritten")
-                console._require_role(actor_id, "researcher")
-                console._verified_source_bytes(expected_envelope)
-                _assert_current(console, snapshot_id, attempt_id, deadline)
-                merge_diagnostics(envelope, console._envelope(snapshot_id))
+        with transaction():
+            if reservation:
+                attempt_id = reservation.attempt_id
+                _assert_current(read_envelope, snapshot_id, reservation)
+                reservation.assert_unchanged(reservation.expected_envelope, reservation.expected_revision,
+                                             "published_objects_must_not_be_rewritten")
+                reservation.require_role(envelope["uploader_account_id"], "researcher")
+                reservation.verify_source(reservation.expected_envelope)
+                _assert_current(read_envelope, snapshot_id, reservation)
+                merge_diagnostics(envelope, read_envelope(snapshot_id))
                 retry.finish(envelope, attempt_id, state="succeeded", budget_aware=True)
                 retry.attach_transport(next(a for a in envelope["processing_attempts"] if a["attempt_id"] == attempt_id),
-                                 (replay_record or {}).get("provider_evidence", {}).get("transport", {}))
-            console._commit_prepared_store(
+                                       (replay_record or {}).get("provider_evidence", {}).get("transport", {}))
+            commit(
                 objects=(snapshot_id, objects), envelopes={snapshot_id: envelope},
-                expected_revision=expected_revision if attempt_id else "" if ingest_command else None,
+                expected_revision=reservation.expected_revision if reservation else "" if ingest_command else None,
                 review_card_preparation=cards,
                 formation_activation_ref=(next(reversed(envelope.get('processing_attempts') or []), {}).get('diagnostic') or {}).get('formation_evidence_ref'),
             )
     except ConsoleError:
-        if not ingest_command or attempt_id:
+        if not ingest_command or reservation:
             raise
         try:
-            prior = console._envelope(snapshot_id)
+            prior = read_envelope(snapshot_id)
         except ConsoleError as exc:
             if exc.code != "unknown_snapshot":
                 raise
             prior = None
         if prior and prior.get("ingest_command") == ingest_command:
-            return console._receipt(prior)
+            return document_receipt(prior)
         raise
-    return console._receipt(envelope)
+    return document_receipt(envelope)
