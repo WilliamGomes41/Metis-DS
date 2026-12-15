@@ -3,11 +3,20 @@ from dataclasses import dataclass, replace
 from html import escape
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from src.integrity_kernel import canonical_object_payload, compute_canonical_object_hash, stable_hash
-from src.knowledge_relations_v1 import confirmed_knowledge_relations_of, proposed_knowledge_relations_of
-from src.review.review_cockpit_v1 import knowledge_review_projection, found_under_path
-from src.review.review_interaction_v1 import _is_decision_event
 from src.console_error import ConsoleError
+from src.integrity_kernel import canonical_object_payload, compute_canonical_object_hash, stable_hash
+from src.knowledge_relations_v1 import (
+    confirmed_knowledge_relations_of, proposed_knowledge_relations_of,
+)
+from src.review.beslisboom_path_v1 import review_path_for_klasse
+from src.review.knowledge_object_state_v1 import GOEDGEKEURD, derive_ko_state
+from src.review.ko_page_shell_v1 import review_page_shell, source_breadcrumb
+from src.review.review_assessment_v1 import ReviewAssessment
+from src.review.review_cockpit_v1 import found_under_path, knowledge_review_projection
+from src.review.review_interaction_v1 import _is_decision_event
+from src.review.revision_workflow import current_revisions
+from src.vorming import source_bound_fields_v2 as source_fields
+from src.workflows import workflow_transaction_v1 as transactions
 
 
 @dataclass(frozen=True)
@@ -33,8 +42,7 @@ def receipt_location(location, interaction_id, object_id):
 
 
 def read_saved_review(console, account, snapshot_id, object_id, interaction_id):
-    from src.workflows.workflow_transaction_v1 import workflow_read_transaction
-    with workflow_read_transaction(console.workflow_document_store):
+    with transactions.workflow_read_transaction(console.workflow_document_store):
         console._require_role(account['account_id'], 'reviewer')
         receipt = _read_saved_review(console, account, snapshot_id, object_id, interaction_id)
     if receipt is None:
@@ -82,7 +90,6 @@ def _read_saved_review(console, account, snapshot_id, object_id, interaction_id)
                               row['current_canonical_object_hash']))
     histories = console.workflow_document_store.review_command_histories(
         snapshot_id, sorted({item[0] for item in expected}))
-    from src.review.revision_workflow import current_revisions
     try:
         current_rows = current_revisions(histories, snapshot_id=snapshot_id)
     except ValueError:
@@ -97,8 +104,6 @@ def _read_saved_review(console, account, snapshot_id, object_id, interaction_id)
     if focal is None:
         return None
     related = tuple(canonical_object_payload(row) for key, row in resolved.items() if key[0] != object_id)
-    from src.review.knowledge_object_state_v1 import derive_ko_state
-    from src.review.beslisboom_path_v1 import review_path_for_klasse
     current = next(row for row in current_rows if row['object_id'] == object_id)
     bindings = console.workflow_review_store.read_bindings([snapshot_id], object_ids=[object_id]).get(snapshot_id, [])
     state = derive_ko_state(current, review_path=review_path_for_klasse(envelope['class']),
@@ -130,12 +135,11 @@ _APPLICATION_LABELS = {'target_group': 'Doelgroep', 'scope': 'Situatie', 'condit
 
 
 def _scope_connections(obj, *, annotated):
-    from src.vorming.source_bound_fields_v2 import KEY, bound_values
-    record = (obj.get('metadata') or {}).get(KEY)
+    record = (obj.get('metadata') or {}).get(source_fields.KEY)
     if not record:
         return []
     try:
-        values = bound_values(record, text=str((obj.get('content') or {}).get('clean_text') or ''),
+        values = source_fields.bound_values(record, text=str((obj.get('content') or {}).get('clean_text') or ''),
             proposed_type=str(obj.get('proposed_object_type') or 'unclassified'),
             context=((obj.get('metadata') or {}).get('source_bound_context') or {}).get('entries') or [])
     except ValueError:
@@ -355,9 +359,6 @@ def render_ko_receipt(receipt):
 
 
 def render_receipt_page(account, receipt, snapshot_id, continuation):
-    from src.review.ko_page_shell_v1 import review_page_shell, source_breadcrumb
-    from src.review.review_assessment_v1 import ReviewAssessment
-    from src.review.knowledge_object_state_v1 import GOEDGEKEURD
     from src.console_presentation_v1 import _object_type_label
     overview = '/review?' + urlencode({'document': snapshot_id})
     if receipt is None:

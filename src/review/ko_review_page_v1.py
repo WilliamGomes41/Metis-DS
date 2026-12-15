@@ -1,16 +1,34 @@
 """Focused review and saved-result pages over existing authorised read inputs."""
+from dataclasses import replace
 from html import escape
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
-from src.console_error import ConsoleError
-from src.review.review_cockpit_v1 import found_under_path, knowledge_review_projection
-from src.review.ko_page_shell_v1 import (
-    review_page_shell, source_breadcrumb,
+from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+from src.integrity_kernel import compute_canonical_object_hash
+from src.object_taxonomy_v1 import recommendation_strength_sentence
+from src.review import review_interaction_v1 as interactions
+from src.review.beslisboom_path_v1 import review_path_for_klasse
+from src.review.four_eyes_v1 import (
+    content_requires_four_eyes, requires_four_eyes, second_approval_required,
 )
+from src.review.knowledge_object_state_v1 import derive_ko_state, object_release_status
+from src.review.knowledge_route_v1 import review_route
+from src.review.ko_document_context_ui_v1 import read_document_context, render_document_context
+from src.review.ko_page_shell_v1 import review_page_shell, source_breadcrumb
+from src.review.ko_receipt_ui_v1 import _review_application, receipt_location
+from src.review.review_assessment_v1 import ReviewAssessment, displayed_review_descriptor
+from src.review.review_cockpit_v1 import found_under_path, knowledge_review_projection
+from src.review.review_duty_v1 import exact_current_approver_ids, reviewer_route_for
+from src.review.review_ledger import read_events
+from src.review.review_support_evidence_v1 import recorded_not_applicable
+from src.review.source_context_review_v1 import projection
+from src.vorming.admission_gate_v1 import admission_of
+from src.vorming.heading_parent_list_v1 import heading_visible_text
+from src.vorming.human_annotation_projection_v1 import has_literal_support
+from src.vorming.recommendation_semantics_v1 import annotation_strength_label_text
 
 
 def _source_panel(console, inputs, obj, *, task=''):
-    from src.review.ko_document_context_ui_v1 import read_document_context, render_document_context
     source = read_document_context(console, inputs, obj)
     assessment_path = '/source-selection' if inputs.envelope['class'] == 'beslisboom' else '/tree'
     assessment_url = (assessment_path + '?' + urlencode({'document': inputs.envelope['snapshot_id']})
@@ -21,7 +39,6 @@ def _source_panel(console, inputs, obj, *, task=''):
 
 
 def summary_rows(obj, objects, descriptor=None, *, review_path='richtlijn'):
-    from src.review.ko_receipt_ui_v1 import _review_application
     rows = {'Doelgroep': [], 'Voorwaarde': [], 'Uitzondering': [], 'Bij deze uitzondering': [], 'Onderbouwing': []}
     human = (obj.get('metadata') or {}).get('human_annotation')
     application, scopes, essential = _review_application(obj, knowledge_review_projection(obj, objects)['essential_context'])
@@ -89,7 +106,6 @@ def _completeness_signals(obj):
     Signals come from the admission owner's record of this exact object version.
     They inform the reviewer's own judgement and add no question, section or gate.
     """
-    from src.vorming.admission_gate_v1 import admission_of
     # #1067: an open direction/strength proposal is answered by the choice in the type line, not here.
     codes = set(admission_of(obj).get('signals') or []) - {'recommendation_semantics_open'}
     if not codes:
@@ -130,7 +146,6 @@ def _additional_relations(descriptor):
 
 
 def _context_evidence(obj, objects, shown):
-    from src.review.source_context_review_v1 import projection
     context = projection(obj, objects)
     by_id = {row['object_id']: row for row in objects}
     rows = []
@@ -158,7 +173,6 @@ def _rejection_event(console, obj):
     """The ledger event that rejected this exact version, if any."""
     if (obj.get('governance') or {}).get('validation_status') != 'rejected':
         return None
-    from src.review.review_ledger import read_events
     version = str(obj.get('object_version') or '')
     return next((row for row in reversed(read_events(console._ledger_path))
                  if row.get('object_id') == obj.get('object_id') and str(row.get('object_version') or '') == version
@@ -190,11 +204,6 @@ def _offers_route_type(console, sid, envelope, obj):
 def render_review_page(console, account, inputs, obj, *, task='', draft=None, error='', conflict=False,
                        origin_revision='', overview_url='', queue_page=1):
     from src.console_presentation_v1 import ERROR_COPY, _object_type_label, _source_bound_fields_html
-    from src.review.review_interaction_v1 import new_review_interaction_id
-    from src.review.review_assessment_v1 import displayed_review_descriptor
-    from src.review.knowledge_object_state_v1 import derive_ko_state
-    from src.review.review_duty_v1 import reviewer_route_for, exact_current_approver_ids
-    from src.review.beslisboom_path_v1 import review_path_for_klasse
     draft = draft or {}
     origin_changed = bool(origin_revision and origin_revision != inputs.revision)
     if origin_changed:
@@ -204,7 +213,6 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
     route = reviewer_route_for(obj, review_path=path, reviewer_id=account['account_id'],
                               bindings=inputs.bindings, fragments=inputs.fragments)
     annotation = (obj.get('metadata') or {}).get('human_annotation')
-    from src.vorming.human_annotation_projection_v1 import has_literal_support
     literal_support = has_literal_support(obj, inputs.fragments)
     reading = task == 'inventory' or bool(annotation and
         account['account_id'] in exact_current_approver_ids(obj, inputs.bindings))
@@ -250,12 +258,11 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
         correction_link = '<a href="' + escape(graph, quote=True) + '">Passagetype in de beslisboomreview bekijken</a>'
     parent = next((row for row in inputs.objects if row['object_id'] == descriptor.parent_id), None)
     if parent is not None:
-        from src.vorming.heading_parent_list_v1 import heading_visible_text
         placement = '<span data-current-parent="' + escape(descriptor.parent_id, quote=True) + '">Actuele kop: <strong>' + escape(heading_visible_text(parent)) + '</strong></span>'
     else:
         placement = 'Geen bovenliggende kop vastgelegd.' if not descriptor.parent_id else 'De actuele kop kon niet worden bevestigd.'
     fields = {'snapshot_id': sid, 'object_id': obj['object_id'], 'snapshot_revision': inputs.revision,
-              'interaction_id': new_review_interaction_id(), 'return_task': task,
+              'interaction_id': interactions.new_review_interaction_id(), 'return_task': task,
               'review_ui': 'compact-v1'}
     if second:
         fields['review_stage'] = 'second_review'
@@ -267,7 +274,6 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
     pair = ' · '.join(label for label in (
         direction_labels.get(descriptor.direction), strength_labels.get(descriptor.strength_choice)) if label)
     if choose_semantics:
-        from src.vorming.recommendation_semantics_v1 import annotation_strength_label_text
         label_evidence = annotation_strength_label_text(obj)
         picked_action = draft.get('recommendation_review_action') or 'skip'
         token = descriptor.recommendation_proposal_token
@@ -301,11 +307,9 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
     elif descriptor.optional_recommendation_review:
         semantics = '<p class="ko-interpretation">Richting en sterkte onbevestigd.</p>'
     if descriptor.legacy_recommendation_strength:
-        from src.object_taxonomy_v1 import recommendation_strength_sentence
         semantics = '<p class="ko-interpretation">' + escape(recommendation_strength_sentence(
             descriptor.legacy_recommendation_strength)) + '</p>'
     if descriptor.object_type == 'outcome':
-        from src.object_taxonomy_v1 import recommendation_strength_sentence
         meaning = recommendation_strength_sentence(descriptor.outcome_strength)
         if descriptor.outcome_no_action:
             meaning = 'Bronuitkomst: geen actie nodig. ' + meaning
@@ -340,14 +344,11 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
         notice = '<p class="ko-notice" role="status">' + message + '</p>'
     if origin_changed:
         notice += '<p class="ko-notice" data-review-return-changed role="status">De revisie is gewijzigd sinds je naar Vorming ging. Controleer het huidige voorstel en beoordeel deze versie opnieuw.</p>'
-    from src.review.four_eyes_v1 import content_requires_four_eyes, requires_four_eyes
     advice = ""
     if content_requires_four_eyes(obj):
         advice = '<p class="ko-notice" data-four-eyes-advice>Metis adviseert een tweede beoordeling voor deze passage.</p>'
-    from src.review.knowledge_route_v1 import review_route
     required_second = requires_four_eyes(obj)
     # The route also shows a second review the intake configuration requires; the publication gate applies it.
-    from src.review.four_eyes_v1 import second_approval_required
     route_second = required_second or second_approval_required(inputs.envelope)
     # The second approval of a four-eyes review is still missing for this exact version.
     second_pending = route_second and len(exact_current_approver_ids(obj, inputs.bindings)) < 2
@@ -355,9 +356,6 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
     shown = {text for values in rows.values() for text, _status, _origin in values}
     context_html, context_open = _context_evidence(obj, inputs.objects, shown)
     if reading:
-        from src.review.ko_transitions_v1 import recorded_not_applicable
-        from src.review.knowledge_object_state_v1 import object_release_status
-        from src.integrity_kernel import compute_canonical_object_hash
         identity = (str(obj['object_id']), str(obj['object_version']), compute_canonical_object_hash(obj))
         membership = console.canonical_publication_store.object_publication_membership(sid, [identity])
         state = derive_ko_state(obj, review_path=path, bindings=inputs.bindings, fragments=inputs.fragments,
@@ -487,10 +485,8 @@ for (const form of document.querySelectorAll('[data-ko-assessment-form]')) {
 
 
 def compact_review_error(console, account, snapshot_id, object_id, revision, task, draft, error):
-    from dataclasses import replace
     from fastapi.responses import HTMLResponse
     from src.console_presentation_v1 import ERROR_COPY
-    from src.operations_console_v1 import SNAPSHOT_OBJECT_WRITE_CONFLICT
     from src.review.review_passage_read_v1 import read_review_passage
     inputs = read_review_passage(console, account, snapshot_id, object_id)
     obj = next(row for row in inputs.objects if row['object_id'] == object_id)
@@ -523,11 +519,7 @@ def handle_compact_review(console, account, snapshot_id, object_id, revision, in
                           action, values, comment='', *, second=False, evidence_not_applicable=False,
                           recommendation_action='', proposal_token='', semantics_choice=('', '')):
     from fastapi.responses import RedirectResponse
-    from src.review.review_assessment_v1 import ReviewAssessment, displayed_review_descriptor
     from src.review.review_passage_read_v1 import read_review_passage, resolve_review_revision
-    from src.review.review_interaction_v1 import build_review_interaction_evidence, REVIEW_INTERACTION_PREFIX
-    from src.review.beslisboom_path_v1 import review_path_for_klasse
-    from src.review.ko_receipt_ui_v1 import receipt_location
     semantic_command = {}
     if not second and action == 'approve':
         semantic_command = {'recommendation_review_action': recommendation_action or 'skip',
@@ -542,7 +534,7 @@ def handle_compact_review(console, account, snapshot_id, object_id, revision, in
         if not interaction_id.strip():
             raise ConsoleError('review_assessment_required')
         interaction_id = interaction_id.strip()
-        if not interaction_id.startswith(REVIEW_INTERACTION_PREFIX):
+        if not interaction_id.startswith(interactions.REVIEW_INTERACTION_PREFIX):
             raise ConsoleError('review_interaction_id_invalid')
         try:
             assessment = ReviewAssessment.from_values(**values)
@@ -568,7 +560,7 @@ def handle_compact_review(console, account, snapshot_id, object_id, revision, in
                 fragments=inputs.fragments, stage='second_review')
             if action == 'approve' and not descriptor.can_confirm:
                 raise ConsoleError('review_assessment_unresolved_proposal')
-            evidence = build_review_interaction_evidence(interaction_id=interaction_id,
+            evidence = interactions.build_review_interaction_evidence(interaction_id=interaction_id,
                 interaction_kind='second_review',
                 reviewer_account_id=account['account_id'], snapshot_id=snapshot_id,
                 review_stage='second_review', focal=obj,

@@ -2,6 +2,7 @@
 from html import escape
 from urllib.parse import urlencode
 
+from src.object_taxonomy_v1 import extract_object_type
 from src.review.review_cockpit_v1 import broncontext_parts, found_under_path
 from src.vorming.heading_parent_list_v1 import heading_visible_text
 
@@ -29,7 +30,6 @@ def render_document_context(snapshot_id, obj, objects, *, task='', source=None, 
     original = source is not None
     neighbors = []
     if original:
-        from src.object_taxonomy_v1 import extract_object_type
         rows = source.fragments
         for row in rows:
             if extract_object_type(row)[0] == 'heading':
