@@ -187,3 +187,45 @@ De diepte blijft 14/13 met vier constructors per console.
 van blokkades, objectselectie en het doorgeven van een interne TypeError
 zonder tweede poging. De eindbeoordeling van rollen, bindings en
 Azure-broncontrole volgt na merge.
+
+## Afsluittoets na #1530 · rollen en reviewkoppelingen
+
+Op dbe209de kon een kunstmatig ingevoegde tussenklasse de rolcontrole
+en de geldigheidstoets in de basisklasse onderscheppen. Acht van de twaalf
+proeven in `test_console_role_binding_order.py` faalden. De proef simuleert
+een wijziging van de klassevolgorde. Er is geen incident in productie vastgesteld.
+
+* Identity controleert zelf de gevraagde rol en daarna de intrekking van
+  het account. De keuze voor een actuele lezing en de bestaande PostgreSQL-
+  vergrendeling blijven gelijk. Zie ook `test_workflow_identity_postgres_v1.py`.
+* Review kiest de koppelingen uit de actieve opdracht, anders uit de leesscope
+  of uit PostgreSQL. Elke route roept dezelfde functie aan die de momentopname
+  controleert en `current_review_bindings` gebruikt met de actuele objecten.
+  Zie `test_review_command_freshness_v1.py`. Beide controles blijven binnen
+  de bestaande aanroep en openen geen extra transactie.
+* De productieklassen behouden hun eigenaren. De twee basismethoden vervallen.
+  De losse testconsole voor foutdoorgifte krijgt de lezer rechtstreeks
+  aangeleverd. De controle op één aanroep en dezelfde fout blijft staan.
+
+| Maatstaf Azure / Durable | Voor MET-299 | Na #1530 | Afsluitende wijziging |
+|---|---|---|---|
+| Diepte | 15/14 | 14/13 | 14/13 |
+| Overlappende functienamen | 27/26 | 24/23 | 22/21 |
+| Extra kritieke definities | 13/12 | 7/6 | 5/4 |
+| Constructors | 6/6 | 4/4 | 4/4 |
+
+### Resterende overlap
+
+De batch en de herstelindiening kiezen expliciet hun uitvoerder na de
+opslagcontrole. Beide namen voor de opslagcontrole binden dezelfde functie
+om onvolledige consoles te weigeren. De twee ingangen van `consider_publish`
+vereisen de uitgeversrol en gebruiken dezelfde totale beoordeling
+(`test_t12_publication_readiness_authority.py`). Azure vereist bovendien
+verificatie van de Blob-bron. Deze adapter erft rechtstreeks van Durable.
+De proef met een beschadigde Blob in `test_d5_pg_recovery_and_source_v1.py`
+controleert de weigering bij publicatie en herstart.
+
+Het aantal definities is geen doel op zichzelf. De oorspronkelijke tabel
+beschrijft de taken van de behouden lagen. De gewijzigde constructorvolgorde
+en de verplaatste regels staan in de aanvullingen hierboven. Verdere afbouw
+van private consoleafhankelijkheden valt onder MET-301.

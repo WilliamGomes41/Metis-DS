@@ -9,7 +9,9 @@ from copy import deepcopy
 from typing import Any, Iterator, Protocol
 
 from src.operations_console_v1 import ConsoleError, POSTGRES_WORKFLOW_AUTHORITY_REQUIRED
+from src.publication.publish_authorization_v1 import current_review_bindings
 from src.request_diagnostics_v1 import diagnostic_phase
+from src.review.review_command_state_v1 import active_review_command, review_bindings_view
 from src.review.review_ledger import buffer_events, register_backend
 from src.workflows import workflow_remaining_cutover_v1
 from src.workflows.workflow_review_postgres_v1 import (
@@ -66,6 +68,16 @@ class _AuditSchema(Protocol):
 
 class _IdentitySchema(Protocol):
     def verify_schema(self) -> None: ...
+
+
+@diagnostic_phase("review_bindings")
+def _project_review_bindings(console, snapshot_id, objects, bindings):
+    console._envelope(snapshot_id)
+    if objects is None:
+        objects = console._read_current_objects(snapshot_id)
+    if bindings is None:
+        bindings = review_bindings_view(console).get(snapshot_id, [])
+    return current_review_bindings(objects, bindings)
 
 
 class _PostgresWorkflowReviewMixin:
@@ -148,7 +160,6 @@ class _PostgresWorkflowReviewMixin:
         self._bindings_baseline = deepcopy(current)
 
     def _reload_store_locked(self) -> None:
-        from src.review.review_command_state_v1 import active_review_command
         prepared = active_review_command(self)
         if prepared is not None and prepared.preparing:
             return
@@ -168,21 +179,19 @@ class _PostgresWorkflowReviewMixin:
 
     def object_review_bindings(self, snapshot_id: str, *, objects=None) -> list[dict[str, Any]]:
         """Own read bindings per operation; command maps refresh only on commands."""
-        from src.review.review_command_state_v1 import active_review_command
         command = active_review_command(self, snapshot_id)
         if command is not None:
-            return super().object_review_bindings(
-                snapshot_id, objects=objects, bindings=deepcopy(command.bindings))
+            return _project_review_bindings(self, snapshot_id, objects, deepcopy(command.bindings))
         reads = self._document_reads()
         try:
             if reads is not None:
                 if snapshot_id not in reads.bindings:
                     reads.bindings[snapshot_id] = self.workflow_review_store.read_bindings([snapshot_id]).get(snapshot_id, [])
-                return super().object_review_bindings(snapshot_id, objects=objects, bindings=reads.bindings[snapshot_id])
+                return _project_review_bindings(self, snapshot_id, objects, reads.bindings[snapshot_id])
             current = self.workflow_review_store.read_bindings()
         except WorkflowReviewStoreError as exc:
             raise ConsoleError("workflow_review_unavailable", str(exc)) from exc
-        return super().object_review_bindings(snapshot_id, objects=objects, bindings=current.get(snapshot_id, []))
+        return _project_review_bindings(self, snapshot_id, objects, current.get(snapshot_id, []))
 
     def _refresh_after_rollback(self, snapshot_id: str | None, original: BaseException) -> None:
         """Refresh disposable process views from PostgreSQL after a native rollback.
@@ -326,7 +335,6 @@ class _PostgresWorkflowReviewMixin:
         formation_activation_ref=None,
         document_storage_admission=False,
     ) -> None:
-        from src.review.review_command_state_v1 import active_review_command
         sid = snapshot_id or (objects[0] if objects is not None else None)
         command = active_review_command(self, sid)
         if command is not None:

@@ -69,7 +69,7 @@ from src.workflows import task_counts_v1
 from src.object_taxonomy_v1 import CLASS_ORDER, review_priority_rank
 from src.review import source_passages_v1, source_views_v1
 from src.publication.document_publication_v1 import publish_document
-from src.publication.publish_authorization_v1 import current_review_bindings, invalidate_for_object
+from src.publication.publish_authorization_v1 import invalidate_for_object
 from src.review import object_type_confirmation_v1, relation_confirmation_v1
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
 from src.review import first_review_v1, object_correction_v1, second_review_v1, source_continuation_v1
@@ -517,13 +517,6 @@ class OperationsConsole:
                     continue
                 raise
 
-    def _require_role(self, account_id: str, role: str, *, current: bool = False, key_share: bool = False) -> dict[str, Any]:
-        account = (self._account(account_id, current=current, key_share=True) if key_share
-                   else self._account(account_id, current=current))
-        if role not in account["roles"]:
-            raise ConsoleError(f"{role}_role_required")
-        return account
-
     @diagnostic_phase("document_load")
     def _envelope(self, snapshot_id: str) -> dict[str, Any]:
         envelope = review_envelopes_view(self).get(snapshot_id)
@@ -612,15 +605,6 @@ class OperationsConsole:
         return self.create_account(username, password, roles, display_name=display_name)
 
     waiting_task_counts = task_counts_v1.waiting_task_counts
-
-    @diagnostic_phase("review_bindings")
-    def object_review_bindings(self, snapshot_id: str, *, objects=None, bindings=None) -> list[dict[str, Any]]:
-        self._envelope(snapshot_id)
-        if objects is None:
-            objects = self._read_current_objects(snapshot_id)
-        if bindings is None:
-            bindings = review_bindings_view(self).get(snapshot_id, [])
-        return current_review_bindings(objects, bindings)
 
     def _prepare_knowledge_revision(self, snapshot_id, previous, proposed, *, reason, actor):
         return revise_object(previous, proposed, snapshot_id=snapshot_id,
