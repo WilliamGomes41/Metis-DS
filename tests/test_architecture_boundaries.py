@@ -205,3 +205,37 @@ def test_cli_rejects_an_imported_wrapper_defined_after_the_caller(repository, ca
         "import json\ndef copy(data):\n return wrap(json.dumps(data))\nfrom .checksum import wrap\n")
     assert main(["--root", str(repository)]) == 1
     assert "src/copy.py:3: use integrity_kernel.stable_hash" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("code", [
+    r'checksum("\n".join(map(json.dumps, rows)))',
+    r'checksum("".join(f"{json.dumps(r)}\n" for r in rows))',
+    'checksum(json.dumps(row).join(parts))',
+    r'checksum("".join(json.dumps(r) + "\n" for r in rows))',
+    r'checksum("\n".join([json.dumps(r) for r in rows]))',
+    'checksum(b"".join(json.dumps(r).encode() if r else b"" for r in rows))',
+    'checksum(b"".join(b"" if not r else json.dumps(r).encode() for r in rows))',
+    'checksum(b"".join([*(json.dumps(r).encode() for r in rows)]))',
+    'checksum(b"".join([prefix, json.dumps(record).encode()]))',
+    'parts = [json.dumps(r) for r in rows]\nchecksum("".join(parts))',
+    'def sign(prefix, data): return checksum("".join((prefix, data)))\nsign("tag", json.dumps(row))',
+    'def sign(data): return checksum("".join(data))\nsign([json.dumps(r) for r in rows])',
+])
+def test_joined_json_is_rejected_through_wrappers(repository, code):
+    (repository / "src/copy.py").write_text(
+        "import json\nfrom src.digest import checksum\n" + code)
+    (repository / "src/digest.py").write_text(
+        "import hashlib\ndef checksum(data):\n if isinstance(data, str): data = data.encode()\n return hashlib.sha256(data).hexdigest()")
+    assert check_boundaries(repository) == [
+        f"src/copy.py:{2 + len(code.splitlines())}: use integrity_kernel.stable_hash for JSON hashing"
+    ]
+
+
+def test_binary_join_and_unhashed_json_are_allowed(repository):
+    (repository / "src/binary.py").write_text(
+        "import hashlib, json\n"
+        "def checksum(parts): return hashlib.sha256(b''.join(parts))\n"
+        "def report(rows): return ''.join(json.dumps(r) for r in rows)\n"
+        "checksum([chunk.read_bytes() for chunk in chunks])\n"
+        "checksum([chunk if json.dumps(meta) else b'' for chunk in chunks])")
+    assert check_boundaries(repository) == []

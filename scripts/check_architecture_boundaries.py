@@ -12,6 +12,10 @@ SDK_OWNER = "src/docling_worker_v1.py"
 HASH_OWNER = "src/integrity_kernel.py"
 # One call per historical byte format. Never exempt a whole function.
 LEGACY_JSON_HASHES = {
+    # Provenance of ordered JSONL fragments, including the final LF.
+    ("src/vorming/semantic_transform_generic_v1.py", "transform",
+     "hashlib.sha256(''.join((json.dumps(r, ensure_ascii=False, sort_keys=True) + '\\n' "
+     "for r in raw_rows)).encode('utf-8'))"),
     # Persisted tree fragment and publication refusal keys.
     ("src/review/beslisboom_path_v1.py", "extract_boom_fragments",
      "hashlib.sha256(json.dumps({key: fragment[key] for key in ('fragment_id', 'clean_text', 'source_locator')}, "
@@ -120,20 +124,44 @@ def _hash_flows(tree, path, forwards, calls):
             return resolve(expr.value, aliases) + "." + expr.attr
         return ""
 
-    def source(expr, aliases, values):
+    def sources(expr, aliases, values):
+        """Track payloads, not arbitrary calls or comprehension filters."""
         if isinstance(expr, ast.Name):
-            return values.get(expr.id)
+            return values.get(expr.id, set())
         if isinstance(expr, ast.Call):
             if resolve(expr.func, aliases) == "json.dumps":
-                return "json"
-            if isinstance(expr.func, ast.Attribute) and expr.func.attr == "encode":
-                return source(expr.func.value, aliases, values)
-        return None
+                return {"json"}
+            if resolve(expr.func, aliases) == "map" and len(expr.args) == 2:
+                if resolve(expr.args[0], aliases) == "json.dumps":
+                    return {"json"}
+            if isinstance(expr.func, ast.Attribute):
+                if expr.func.attr == "encode":
+                    return sources(expr.func.value, aliases, values)
+                if expr.func.attr == "join" and len(expr.args) == 1:
+                    return sources(expr.func.value, aliases, values) | sources(expr.args[0], aliases, values)
+        if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+            return sources(expr.left, aliases, values) | sources(expr.right, aliases, values)
+        if isinstance(expr, ast.IfExp):
+            return sources(expr.body, aliases, values) | sources(expr.orelse, aliases, values)
+        if isinstance(expr, ast.Starred):
+            return sources(expr.value, aliases, values)
+        if isinstance(expr, ast.JoinedStr):
+            return set().union(*(sources(item.value, aliases, values) for item in expr.values
+                                 if isinstance(item, ast.FormattedValue)))
+        if isinstance(expr, (ast.List, ast.Tuple)):
+            return set().union(*(sources(item, aliases, values) for item in expr.elts))
+        if isinstance(expr, (ast.GeneratorExp, ast.ListComp)):
+            local = values.copy()
+            for generator in expr.generators:
+                if isinstance(generator.target, ast.Name):
+                    local[generator.target.id] = sources(generator.iter, aliases, local)
+            return sources(expr.elt, aliases, local)
+        return set()
 
     def bind_parameters(args, scope, aliases, values):
         for index, arg in enumerate([*args.posonlyargs, *args.args, *args.kwonlyargs]):
             aliases.pop(arg.arg, None)
-            values[arg.arg] = (scope, index)
+            values[arg.arg] = {(scope, index)}
             forwards.setdefault((scope, index), set()).add((scope, arg.arg))
 
     def scan(node, scope, aliases, values):
@@ -170,22 +198,22 @@ def _hash_flows(tree, path, forwards, calls):
                 bind_parameters(node.value.args, aliases[name], local, params)
                 scan(node.value.body, aliases[name], local, params)
                 return
-            origin = source(node.value, aliases, values)
+            origins = sources(node.value, aliases, values)
             name = resolve(node.value, aliases)
             for target in targets:
                 if isinstance(target, ast.Name):
-                    values[target.id] = origin
+                    values[target.id] = origins
                     aliases[target.id] = name
         elif isinstance(node, ast.Call):
             callee = resolve(node.func, aliases)
             arguments = list(enumerate(node.args)) + [(kw.arg, kw.value) for kw in node.keywords if kw.arg]
             for key, value in arguments:
-                origin = source(value, aliases, values)
+                origins = sources(value, aliases, values)
                 target = (callee, key)
-                if origin == "json":
+                if "json" in origins:
                     calls.append((target, path, scope.removeprefix(module + "."), node))
-                elif origin and callee:
-                    forwards.setdefault(target, set()).add(origin)
+                if origins and callee:
+                    forwards.setdefault(target, set()).update(origins - {"json"})
         for child in ast.iter_child_nodes(node):
             scan(child, scope, aliases, values)
 

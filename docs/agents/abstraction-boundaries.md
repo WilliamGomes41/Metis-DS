@@ -59,14 +59,20 @@ at https://github.com/mattpocock/skills; check availability before claiming to u
 `src/`, including imports inside functions and conditional branches.
 
 - Use `src/integrity_kernel.py::stable_hash` for canonical JSON identity. The
-  checker follows `json.dumps` through simple aliases, UTF-8 encoding and
+  checker follows `json.dumps` through simple aliases, UTF-8 encoding,
+  concatenation, `join` over lists, tuples, generators and `map(json.dumps, rows)`, and
   parameters of local or imported SHA-256 helpers. Binary checksums remain
   valid. Each entry in `LEGACY_JSON_HASHES` permits one historical expression.
+  The semantic transform hashes ordered records reserialized as UTF-8 JSONL
+  with sorted keys, default spaces, unescaped Unicode and a LF after **each**
+  record. Original whitespace and line endings disappear during parsing.
+  See `test_source_extract_hash_replays_jsonl` in `tests/test_t7_creator_cut.py`.
   Trace and diagnostic configuration hashes retain escaped JSON with spaces.
   The evidence export compares envelopes before and after a read. The view
   check store uses its persisted context fingerprint to deduplicate requests.
   See `tests/test_historical_hash_replay.py` and `tests/test_view_check_postgres.py`.
-  Dynamic dispatch and arbitrary serializer functions are outside this check.
+  The checker follows arguments into hash wrappers. It does not infer JSON
+  from return values of serializer helpers or resolve dynamic dispatch.
 - Only `src/docling_worker_v1.py` may import `docling` or `docling_core`. Other
   product modules may not import the worker itself; the controller starts it as
   a subprocess. Failure

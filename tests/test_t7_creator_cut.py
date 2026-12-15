@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from src.vorming.admission_gate_v1 import (
@@ -22,7 +24,7 @@ from src.vorming.semantic_passage_v1 import (
     semantic_units_from_proposal,
     source_coverage_records,
 )
-from src.vorming.semantic_transform_generic_v1 import transform
+from src.vorming.semantic_transform_generic_v1 import load_jsonl, transform
 
 
 _CANONICAL_OBJECT_KEYS = {
@@ -336,3 +338,37 @@ def test_changed_ordered_spans_change_identity_despite_forged_material() -> None
     assert left != right
     assert left.startswith("doc-t7-sem-")
     assert right.startswith("doc-t7-sem-")
+
+
+# Historical provenance vectors from 131685bb. Input formatting is discarded;
+# transform hashes sorted, unescaped UTF-8 JSON with a LF after every record.
+_FORWARD = "7efc9ec459f53fac4e8c47e4e5b6431b332371e07ddb997f9362e74ccd73ca4d"
+_REVERSE = "6c69335f8ff0148e89e7130cad8f8b8c6c63f79126bd24e2b855c99a9d0e71ff"
+
+
+@pytest.mark.parametrize("reverse_keys, escape, newline, trailing, reverse_rows, expected", [
+    (False, False, "\n", True, False, _FORWARD),
+    (True, False, "\n", True, False, _FORWARD),
+    (False, True, "\n", True, False, _FORWARD),
+    (False, False, "\r\n", True, False, _FORWARD),
+    (False, False, "\n", False, False, _FORWARD),
+    (False, False, "\n", True, True, _REVERSE),
+])
+def test_source_extract_hash_replays_jsonl(tmp_path, reverse_keys, escape, newline,
+                                           trailing, reverse_rows, expected):
+    first = _fragment("p1", "patiënt")
+    fragments = [first, _fragment("p2", "café")]
+    if reverse_rows:
+        fragments.reverse()
+    if reverse_keys:
+        fragments = [dict(reversed(row.items())) for row in fragments]
+    data = newline.join(json.dumps(row, ensure_ascii=escape) for row in fragments)
+    source = tmp_path / "source.jsonl"
+    source.write_bytes((data + (newline if trailing else "")).encode("utf-8"))
+    spec = {
+        "spec_version": "t7", "document_id": "doc-t7", "object_version": "1.0",
+        "target_group": [], "care_setting": [], "topic": ["test"],
+        "objects": [_historical_deterministic_row(first, document_id="doc-t7")],
+    }
+    [row] = transform(spec, _manifest(), load_jsonl(source))
+    assert row["provenance"]["source_extract_hash"] == expected
