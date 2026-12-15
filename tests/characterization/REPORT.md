@@ -3,7 +3,7 @@
 ## Huidige controle (MET-300)
 
 De referentie meet 35 scenario’s op PostgreSQL met de productcode van
-`131685bb774b3081c5389345a7f56075de1120be`. De elf modules onder `MODULES`
+`ab7a0cd76075ec859768d76ec0290f4ab46e05d4`. De elf modules onder `MODULES`
 in `check_evidence.py` bepalen zowel de meetopdracht als de verwachte bestanden.
 
 - `test_review_room.py` oefent de reviewruimte, index, eerste kaart en broncontext.
@@ -20,6 +20,17 @@ regelposities en logica vereist geen nieuwe referentie. Ontbrekend bewijs en
 afwijkingen blokkeren de controle. De mutatieproef behoudt haar eigen 23
 verwachte rode gevallen van 24. Het historische verslag hieronder verwijst
 naar de [oorspronkelijke bereiken](https://github.com/WilliamGomes41/Metis-DS/blob/131685bb774b3081c5389345a7f56075de1120be/tests/characterization/coverage_baseline.json).
+
+### Hermeting na MET-301
+
+In [#1536](https://github.com/WilliamGomes41/Metis-DS/pull/1536) verhuisde
+het maken van het ontvangstbewijs naar documentregistratie. Daardoor telt
+`operations_console_v1.py` 498 uitgevoerde regels in plaats van 500. De
+307 gemiste regels, 82 uitgevoerde en 154 gemiste vertakkingen blijven na
+correctie voor de verschoven regelnummers gelijk. De andere tien modules
+leverden identiek bewijs. De nieuwe locatie van de kopieerfunctie valt buiten
+deze elf modules. De publieke ontvangstproef in `tests/test_initial_formation.py`
+controleert de afscherming van replaygegevens en de onafhankelijkheid van de kopie.
 
 ### Opnieuw meten
 
