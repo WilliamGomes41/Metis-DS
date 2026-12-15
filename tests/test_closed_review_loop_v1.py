@@ -24,7 +24,8 @@ from src.vorming.pre_review_semantic_v1 import (
     SEMANTIC_MODE,
     bind_pre_review_semantic_processing,
 )
-from src.review.proportionate_review_v1 import normal_risk_batch_queue
+from src.publication import technical_readiness_v1
+from src.review.proportionate_review_v1 import ProportionateReviewConsole, normal_risk_batch_queue
 from src.review.review_cockpit_v1 import broncontext_parts, confirmable_proposed_type
 from src.review.review_ledger import read_events
 from src.serving_relations_v1 import binding_relations
@@ -465,8 +466,6 @@ def test_batch_failure_rolls_back_all_selected_decisions_and_restart(tmp_path, m
 
 
 def test_readiness_never_retries_binding_failure_without_objects(monkeypatch):
-    from src.review.proportionate_review_v1 import ProportionateReviewConsole
-
     console = object.__new__(ClosedLoopReviewConsole)
     rows = [{"object_id": "current"}]
     calls = []
@@ -478,8 +477,8 @@ def test_readiness_never_retries_binding_failure_without_objects(monkeypatch):
             raise failure
         return []
 
-    monkeypatch.setattr(ProportionateReviewConsole, "technical_publication_readiness",
-                        lambda self, **kwargs: {"publish_allowed": True})
+    monkeypatch.setattr(technical_readiness_v1, "evaluate",
+                        lambda console, **kwargs: {"publish_allowed": True})
     monkeypatch.setattr(console, "object_review_bindings", bindings)
     with pytest.raises(TypeError) as caught:
         console.technical_publication_readiness(snapshot_id="sid", objects=rows)
@@ -495,3 +494,52 @@ def test_disposition_checks_successful_binding_read(monkeypatch, conflict):
     monkeypatch.setattr(console, "object_review_bindings",
                         lambda sid, *, objects: [binding] if conflict else [])
     assert console._disposition_conflicts("sid", objects=[]) == (["missing"] if conflict else [])
+
+
+def test_technical_readiness_cannot_be_intercepted_by_queue_policy(monkeypatch):
+    console = object.__new__(ClosedLoopReviewConsole)
+
+    def intercept(self, **kwargs):
+        pytest.fail("queue policy intercepted publication checks")
+
+    monkeypatch.setattr(ProportionateReviewConsole, "technical_publication_readiness",
+                        intercept, raising=False)
+    monkeypatch.setattr(technical_readiness_v1, "evaluate",
+                        lambda console, **kwargs: {"publish_allowed": False, "blockers": ["source"]})
+    result = console.technical_publication_readiness(snapshot_id="sid", objects=[], bindings=[])
+    assert result["publish_allowed"] is False
+    assert result["blockers"] == ["source"]
+
+
+@pytest.mark.parametrize("selection, initial, expected", [
+    (None, [], [REVIEW_DISPOSITION_INCONSISTENT]),
+    ("missing", ["source"], ["source", REVIEW_DISPOSITION_INCONSISTENT]),
+    ("missing", [REVIEW_DISPOSITION_INCONSISTENT], [REVIEW_DISPOSITION_INCONSISTENT]),
+    ("current", [], []),
+    ("current", ["source"], ["source"]),
+])
+def test_technical_readiness_preserves_blockers_and_scopes_conflicts(
+        monkeypatch, selection, initial, expected):
+    console = object.__new__(ClosedLoopReviewConsole)
+    objects = [{"object_id": "current"}]
+    bindings = [dict(valid=True, decision="approve", suitability="suitable", object_id="missing")]
+    calls = []
+
+    def evaluate(subject, **kwargs):
+        assert subject is console
+        assert kwargs["objects"] is objects
+        assert kwargs["bindings"] is bindings
+        calls.append(kwargs["object_id"])
+        return {"publish_allowed": not initial, "blockers": list(initial)}
+
+    monkeypatch.setattr(technical_readiness_v1, "evaluate", evaluate)
+    result = console.technical_publication_readiness(
+        snapshot_id="sid", objects=objects, bindings=bindings, object_id=selection,
+    )
+    assert calls == [selection]
+    assert result["blockers"] == expected
+    assert result["publish_allowed"] is (not expected)
+    assert result["disposition_consistent"] is (selection == "current")
+    assert result.get("disposition_conflict_object_ids", []) == (
+        [] if selection == "current" else ["missing"]
+    )

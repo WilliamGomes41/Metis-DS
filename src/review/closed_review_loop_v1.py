@@ -12,6 +12,8 @@ from typing import Any, Callable
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 
+from src.publication import technical_readiness_v1
+from src.review.reviewer_identity_v1 import is_forbidden_identity
 from src.review.review_command_v1 import can_start_review_command, execute_review_batch
 from src.integrity_kernel import compute_canonical_object_hash, stamp_canonical_hashes
 from src.workflows import review_mutation_v1 as review_mutation
@@ -475,7 +477,10 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
         fragments: list[dict[str, Any]] | None = None,
         object_id: str | None = None,
     ) -> dict[str, Any]:
-        considered = super().technical_publication_readiness(
+        considered = technical_readiness_v1.evaluate(
+            self,
+            forbidden_identity=is_forbidden_identity,
+            check_source=self._publication_source_blocker,
             snapshot_id=snapshot_id,
             envelope=envelope,
             objects=objects,

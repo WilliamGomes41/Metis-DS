@@ -160,3 +160,30 @@ De volgordeproef in `test_665_tier_d_refused_postgres.py` toetst beide
 volgordes, de weigeringen vóór initialisatie, de vier schemacontroles en
 vervanging van de reviewopslag vóór een schrijfactie. De productieklassen
 behouden hun volgorde. Publicatie volgt in een afzonderlijke wijziging.
+
+## Technische gereedheid en Review-conflicten na #1529
+
+Voor zowel het document als één kennisobject blijft
+`ClosedLoopReviewConsole.technical_publication_readiness` de ingang.
+De aanroepers in `publication_readiness_v1` en `object_release_v1` geven
+de bestaande invoer door. De ingang roept `technical_readiness_v1.evaluate`
+rechtstreeks aan met de identiteitscontrole en broncontrole. Daarna toetst
+Review de beslissingen tegen dezelfde objecten en koppelingen. Bij selectie
+van één object tellen alleen conflicten voor dat object mee. Een conflict
+blokkeert publicatie en laat eerdere blokkades staan. Dit leespad schrijft
+niets en opent geen nieuwe transactie.
+
+De tussenliggende werkvoorraadklasse kan de technische stap niet meer
+onderscheppen. De dubbele adapter in OperationsConsole vervalt. Die klasse
+kan niet zelfstandig starten. De bestaande ingang `consider_publish` blijft
+bereikbaar op beide volledige consoles. De proef in
+`test_t12_publication_readiness_authority.py` roept ook de lagere ingangen
+aan en vergelijkt de opgeslagen toestand vóór en na het lezen.
+
+Ten opzichte van 872a54d4 daalt de functieoverlap van 25/24 naar 24/23
+en het aantal extra kritieke definities van 8/7 naar 7/6 (Azure/Durable).
+De diepte blijft 14/13 met vier constructors per console.
+`test_closed_review_loop_v1.py` bewaakt de expliciete aanroep, samenloop
+van blokkades, objectselectie en het doorgeven van een interne TypeError
+zonder tweede poging. De eindbeoordeling van rollen, bindings en
+Azure-broncontrole volgt na merge.
