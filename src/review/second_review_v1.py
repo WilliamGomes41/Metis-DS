@@ -12,7 +12,7 @@ from src.review import ko_transitions_v1
 from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.review.four_eyes_v1 import requires_four_eyes
 from src.review.knowledge_path_v1 import content_reviewable
-from src.review.review_authorization_v1 import recorded_authorization, require_interaction
+from src.review import review_authorization_v1 as authorization
 from src.review.review_command_state_v1 import review_bindings_view
 from src.review.review_duty_v1 import SECOND_REVIEW, exact_current_approver_ids, reviewer_route_for
 from src.review.review_ledger import append_event
@@ -22,12 +22,12 @@ from src.workflows import review_mutation_v1 as review_mutation
 
 def _second_review_scope(self, actor_id, snapshot_id, object_id, expected_revision, interaction_evidence):
     """Shared checks of both second-review decisions; callers hold the snapshot mutation lock."""
-    reviewer = self._require_human_reviewer(actor_id)
+    reviewer = authorization.require_human_reviewer(actor_id, require_role=self._require_role)
     envelope = self._envelope(snapshot_id)
     if actor_id not in set(envelope.get("named_reviewers") or []):
         raise ConsoleError("reviewer_not_named_on_snapshot")
     if interaction_evidence is not None:
-        require_interaction(interaction_evidence, self._ledger_path)
+        authorization.require_interaction(interaction_evidence, self._ledger_path)
 
     objects, revision = self.snapshot_objects_and_revision(snapshot_id)
     if expected_revision is not None and revision != expected_revision:
@@ -146,7 +146,7 @@ def approve_second_review(
             evidence_not_applicable=evidence_not_applicable)
         binding.update(transition_evidence)
         new_bindings = deepcopy(review_bindings_view(self))
-        rows = recorded_authorization(new_bindings.get(snapshot_id, []), binding, reviewer)
+        rows = authorization.recorded_authorization(new_bindings.get(snapshot_id, []), binding, reviewer)
         new_bindings[snapshot_id] = rows
 
         self._commit_prepared_store(

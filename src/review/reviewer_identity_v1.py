@@ -1,4 +1,5 @@
 """Identity predicates shared by review configuration and approval checks."""
+import re
 from typing import Any
 
 FORBIDDEN_REVIEWER_IDENTITIES = frozenset(
@@ -13,12 +14,13 @@ FORBIDDEN_REVIEWER_IDENTITIES = frozenset(
 )
 
 
-def _norm(value: str) -> str:
-    return " ".join(str(value or "").split()).strip().lower()
+def is_forbidden_identity(value: str) -> bool:
+    """Account fields must be strings. Never coerce malformed identities to an allowed name."""
+    return re.sub(r"\s+", " ", value).strip().lower() in FORBIDDEN_REVIEWER_IDENTITIES
 
 
 def is_forbidden_reviewer(value: str) -> bool:
-    return _norm(value) in FORBIDDEN_REVIEWER_IDENTITIES
+    return is_forbidden_identity(str(value or ""))
 
 
 def reviewer_is_agent(binding_or_account: dict[str, Any]) -> bool:

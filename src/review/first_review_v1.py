@@ -32,7 +32,7 @@ from src.review.knowledge_relation_review_v1 import (
     plan_semantic_relation_review,
 )
 from src.review.relation_confirmation_v1 import prepare_relation_confirmation
-from src.review.review_authorization_v1 import recorded_authorization, require_interaction
+from src.review import review_authorization_v1 as authorization
 from src.review.review_cockpit_v1 import (
     SUITABILITY_VALUES,
     confirmable_proposed_type,
@@ -93,7 +93,7 @@ def apply_review_decision(
 ) -> list[dict[str, Any]]:
     """Validate the command, prepare the revision and persist it with its review evidence."""
     with review_mutation.atomic_snapshot_mutation(self, snapshot_id):
-        reviewer = self._require_human_reviewer(actor_id)
+        reviewer = authorization.require_human_reviewer(actor_id, require_role=self._require_role)
         envelope = self._envelope(snapshot_id)
         if actor_id not in envelope["named_reviewers"]:
             raise ConsoleError("reviewer_not_named_on_snapshot")
@@ -103,7 +103,7 @@ def apply_review_decision(
         if decision == 'approve':
             assessment = ko_transitions_v1.command_assessment(assessment, interaction_evidence)
         if interaction_evidence is not None:
-            require_interaction(interaction_evidence, self._ledger_path)
+            authorization.require_interaction(interaction_evidence, self._ledger_path)
         if decision in {"revise", "reject"} and not str(comment or "").strip():
             raise ConsoleError("review_comment_required")
         discrepancy = source_discrepancy_v1.normalize(source_discrepancy)
@@ -446,7 +446,7 @@ def apply_review_decision(
                 binding["eindoordeel"] = passage_meta.get("eindoordeel")
                 binding["documentpositie"] = passage_meta.get("documentpositie")
             # Retain historical exact tuples. Current authority matches only this tuple.
-            rows = recorded_authorization(new_bindings.get(snapshot_id, []), binding, reviewer)
+            rows = authorization.recorded_authorization(new_bindings.get(snapshot_id, []), binding, reviewer)
             new_bindings[snapshot_id] = rows
         else:
             new_bindings[snapshot_id] = invalidate_for_object(

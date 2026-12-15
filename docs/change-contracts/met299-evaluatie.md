@@ -79,3 +79,18 @@ en publicatie tot herstart en selectie. De Azure-proef gebruikt gesimuleerde Blo
 * **Open voor domeinregels.** Plan eerst een gerichte wijziging voor `_require_human_reviewer` bij Review-autorisatie, met weigering op gebruikersnaam én weergavenaam. Plan daarna `_diff_objects` bij revisievergelijking met vervangen en documentversies, en de invoerregels van `ingest` bij documentontvangst met de beslisboomproef. Behoud de publieke aanroepers. Beoordeel daarna opnieuw de overblijvende controles en hun eigenaar.
 
 Deze evaluatie wijzigt geen rechten, opslaglayout of publicatievoorwaarden.
+
+## Vervolg na de vierde PR · menselijke beoordeling
+
+De eerste beoordeling en beide tweede beslissingen laten
+`review_authorization_v1.require_human_reviewer` de rol en de twee namen
+controleren binnen dezelfde snapshottransactie. De private afhankelijkheid
+`_require_human_reviewer` vervalt. Elke aanroeper geeft de bestaande
+`_require_role` expliciet mee. De identiteitslaag blijft verantwoordelijk
+voor ingetrokken accounts. De correctieroute verandert niet.
+
+De console en Review delen de lijst in `reviewer_identity_v1`.
+De proef in `test_console_decision_order.py` controleert voor beide consoles
+na herstart de revisie, koppelingen en audit bij een verboden gebruikersnaam
+of weergavenaam. De verwijderproef toetst de zes namen via de publieke
+ingang. Volgende stap is de revisievergelijking met `_diff_objects`.
