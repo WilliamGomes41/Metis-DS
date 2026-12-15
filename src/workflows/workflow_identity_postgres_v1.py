@@ -301,7 +301,6 @@ class _PostgresIdentityMixin:
     def __init__(self, *args: Any, workflow_identity_store: PostgresWorkflowIdentityStore, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.workflow_identity_store = workflow_identity_store
-        self.workflow_identity_store.verify_schema()
 
     @staticmethod
     def _public_account(record: dict[str, Any]) -> dict[str, Any]:

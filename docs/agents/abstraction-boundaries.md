@@ -240,13 +240,13 @@ alone for every method and its defining classes in Python lookup order. The
 first class owns dispatch. The remaining classes may supply explicit delegates
 or compatibility entry points. Python does not automatically invoke them all.
 
-The two classes selected by `src/console_asgi.py` were measured after the MET-299 review and correction changes.
+The two classes selected by `src/console_asgi.py` were measured after the MET-299 workflow startup change.
 Depth excludes `object`. A name counts once when at least two classes define it.
 
 | Console | Depth | Overlapping function names | Including method descriptors | Constructors |
 | --- | ---: | ---: | ---: | ---: |
-| Azure | 15 | 25 | 27 | 6 |
-| Durable | 14 | 24 | 26 | 6 |
+| Azure | 14 | 25 | 27 | 5 |
+| Durable | 13 | 24 | 26 | 5 |
 
 The function count uses `inspect.isfunction` on each class dictionary for
 comparison with the audit. CI also includes static, class and partial methods.
@@ -255,6 +255,12 @@ This captures the mixed definitions of `_public_account` and
 four classes defined `review_object` and three defined `correct_object`. Each now has one production entry.
 The former direct probes in `test_closed_review_loop_v1.py` and `test_ko_single_way.py`
 now exercise the follow-up and decision steps with no repair authority.
+
+The [fourth MET-299 assessment](../change-contracts/met299-evaluatie.md) records the remaining work.
+Only the two complete production classes declare PostgreSQL authority. The Review adapter
+requires the audit store. Documents checks the shared Review database before the four
+workflow schema checks. ASGI constructs the stores, while the console validates them
+once, including for direct construction. Canonical publication keeps its own check.
 
 ### Decision paths
 

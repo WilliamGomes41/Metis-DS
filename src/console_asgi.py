@@ -91,29 +91,20 @@ def _canonical_store(*, credential: Any | None = None) -> PostgresCanonicalPubli
 
 def _workflow_identity_store(*, credential: Any | None = None) -> PostgresWorkflowIdentityStore:
     if credential is None:
-        store = CutoverPostgresWorkflowIdentityStore()
-    else:
-        store = CutoverPostgresWorkflowIdentityStore(credential=credential)
-    store.verify_schema()
-    return store
+        return CutoverPostgresWorkflowIdentityStore()
+    return CutoverPostgresWorkflowIdentityStore(credential=credential)
 
 
 def _workflow_document_store(*, credential: Any | None = None) -> PostgresWorkflowDocumentRuntimeStore:
-    store = PostgresConcurrentWorkflowDocumentStore(credential=credential)
-    store.verify_cutover_schema()
-    return store
+    return PostgresConcurrentWorkflowDocumentStore(credential=credential)
 
 
 def _workflow_review_store(*, credential: Any | None = None) -> PostgresWorkflowReviewStore:
-    store = PostgresWorkflowReviewStore(credential=credential)
-    store.verify_review_schema()
-    return store
+    return PostgresWorkflowReviewStore(credential=credential)
 
 
 def _workflow_remaining_store(*, credential: Any | None = None) -> PostgresWorkflowRemainingStore:
-    store = PostgresWorkflowRemainingStore(credential=credential)
-    store.verify_remaining_schema()
-    return store
+    return PostgresWorkflowRemainingStore(credential=credential)
 
 
 def _immutable_source_store() -> AzureBlobSourceStore | None:

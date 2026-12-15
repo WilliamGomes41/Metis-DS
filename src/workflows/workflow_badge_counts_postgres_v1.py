@@ -25,7 +25,6 @@ from src.workflows.task_counts_v1 import visible_counts
 from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
 from src.workflows.workflow_identity_postgres_v1 import _PostgresIdentityMixin
 from src.workflows.workflow_review_cutover_v1 import _PostgresWorkflowReviewMixin
-from src.workflows.workflow_remaining_cutover_v1 import _PostgresRemainingWorkflowMixin
 from src.publication.azure_authoritative_publication_console_v1 import AzureAuthoritativePublicationConsole
 from src.publication.durable_publication_console_v1 import DurablePublicationConsole
 
@@ -747,21 +746,19 @@ class _PostgresBadgeCountsMixin:
 # Only the publication base differs: Azure verifies the source bytes in Blob.
 class FastBadgePostgresCompleteWorkflowDurablePublicationConsole(
     _PostgresBadgeCountsMixin,
-    _PostgresRemainingWorkflowMixin,
     _PostgresWorkflowReviewMixin,
     _PostgresWorkflowDocumentsMixin,
     _PostgresIdentityMixin,
     DurablePublicationConsole,
 ):
-    pass
+    _metis_complete_postgres_authority = True
 
 
 class FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole(
     _PostgresBadgeCountsMixin,
-    _PostgresRemainingWorkflowMixin,
     _PostgresWorkflowReviewMixin,
     _PostgresWorkflowDocumentsMixin,
     _PostgresIdentityMixin,
     AzureAuthoritativePublicationConsole,
 ):
-    pass
+    _metis_complete_postgres_authority = True

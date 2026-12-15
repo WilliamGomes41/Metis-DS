@@ -131,33 +131,23 @@ class PostgresAuditRegistry:
         raise RuntimeError("audit_id_collision")
 
 
+def prior_object_audit_history(self, snapshot_id: str) -> list[dict[str, Any]]:
+    envelope = self._envelope(snapshot_id)
+    out: list[dict[str, Any]] = []
+    for record in envelope.get("prior_processing_history") or []:
+        item = deepcopy(record)
+        objects = item.get("objects")
+        if not isinstance(objects, list):
+            raise ConsoleError("workflow_class_history_cutover_not_prepared")
+        item["objects"] = deepcopy(objects)
+        out.append(item)
+    return out
 
-class _PostgresRemainingWorkflowMixin:
-    workflow_remaining_store: PostgresWorkflowRemainingStore
-    # Completes the PostgreSQL authority; the only constructible console runtime (D6b).
-    _metis_complete_postgres_authority = True
 
-    def __init__(self, *args: Any, workflow_remaining_store: PostgresWorkflowRemainingStore, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.workflow_remaining_store = workflow_remaining_store
-        self.workflow_remaining_store.verify_remaining_schema()
-
-    def prior_object_audit_history(self, snapshot_id: str) -> list[dict[str, Any]]:
-        envelope = self._envelope(snapshot_id)
-        out: list[dict[str, Any]] = []
-        for record in envelope.get("prior_processing_history") or []:
-            item = deepcopy(record)
-            objects = item.get("objects")
-            if not isinstance(objects, list):
-                raise ConsoleError("workflow_class_history_cutover_not_prepared")
-            item["objects"] = deepcopy(objects)
-            out.append(item)
-        return out
-
-    def _local_ledger_has_release(self, release_id: str) -> bool:
-        for event in read_events(self._ledger_path):
-            if event.get("event_type") == "release_published" and str(
-                (event.get("details") or {}).get("release_id") or ""
-            ) == release_id:
-                return True
-        return False
+def local_ledger_has_release(self, release_id: str) -> bool:
+    for event in read_events(self._ledger_path):
+        if event.get("event_type") == "release_published" and str(
+            (event.get("details") or {}).get("release_id") or ""
+        ) == release_id:
+            return True
+    return False
