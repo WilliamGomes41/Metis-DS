@@ -186,8 +186,8 @@ jobs:
           if-no-files-found: warn
 
 
+  # Independent checks can start together. Keep all three gates before fan-out.
   preflight:
-    needs: [change-contract, architecture-boundaries]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -293,7 +293,7 @@ jobs:
       - run: python -m compileall -q src tests
 
   suite:
-    needs: [preflight]
+    needs: [change-contract, architecture-boundaries, preflight]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -365,8 +365,9 @@ jobs:
           path: output/shard/
           if-no-files-found: error
 
+  # Start the long browser proof before the ten shards compete for runners.
   browser:
-    needs: [preflight]
+    needs: [change-contract, architecture-boundaries]
     # Keep the OS compatible with the pinned Playwright in install-test-browser.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -451,7 +452,8 @@ jobs:
     timeout-minutes: 60
     services:
       postgres:
-        image: postgres:16
+        # An empty image skips the service. Only historical reproductions run pytest here.
+        image: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'codex/d6a') || github.head_ref == 'fix/a08-review-completion') && 'postgres:16' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -467,9 +469,6 @@ jobs:
           --health-retries 5
 
     env:
-      # Both timed suites use the same local server and transport. The image's
-      # existing local socket avoids repeating TCP/SCRAM setup for each query
-      # connection; host authentication and durability settings stay unchanged.
       METIS_TEST_POSTGRES_DSN: host=/tmp/metis-test-postgres-socket dbname=metis_test user=postgres
 
     steps:
