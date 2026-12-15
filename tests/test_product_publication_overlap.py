@@ -3,6 +3,7 @@
 # release-control-evidence: toegang
 # release-control-evidence: opslag concurrent stale recovery
 # release-control-evidence: scope/belofte
+# release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -118,6 +119,7 @@ def test_completed_second_read_and_fresh_reads(complete_postgres, tmp_path, monk
 
 @pytest.mark.parametrize("endpoint", ["knowledge", "retrieve"])
 @pytest.mark.parametrize("failure", ["product_source_readback_failed", "canonical_publication_store_unavailable"])
+@pytest.mark.release_control_slop
 def test_warm_projection_cannot_replace_missing_proof(complete_postgres, tmp_path, monkeypatch, endpoint, failure):
     s = Scenario(complete_postgres, tmp_path)
     publish(s, 1)
