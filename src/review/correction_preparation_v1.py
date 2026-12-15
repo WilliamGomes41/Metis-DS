@@ -16,6 +16,11 @@ from src.vorming.passage_register_v1 import apply_passage_register
 from src.vorming.semantic_transform_generic_v1 import _fragment_ref
 
 
+def has_legacy_unit_evidence(target):
+    """Legacy tree units require the revision kernel's retirement check."""
+    return bool((target.get("metadata") or {}).get(LEGACY_UNIT_KEY))
+
+
 def _prepare_revision(console, target, patch, account, additional_source_fragments, source_repair_spec):
     correction_input = deepcopy(target)
     if (target.get('metadata') or {}).get('human_annotation'):
@@ -59,7 +64,7 @@ def _admit_revision(console, envelope, target, current, revised, materialisation
     fragments = None
     tree = review_path_for_klasse(envelope["class"]) == "boom"
     decision_tree_unit = tree and _formed_by_route(target)
-    if (target.get("metadata") or {}).get(LEGACY_UNIT_KEY):
+    if has_legacy_unit_evidence(target):
         # Formation logic of the retired route is gone; a new selection needs a successor revision.
         raise ConsoleError("decision_unit_legacy_revision_retired")
     if not tree or decision_tree_unit:

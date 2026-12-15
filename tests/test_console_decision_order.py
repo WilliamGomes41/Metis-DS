@@ -170,3 +170,25 @@ def test_each_constructor_participates_once_on_restart(candidate, monkeypatch):
     restarted = fresh()
     assert calls == owners
     assert restarted.objects_revision(sid) == console.objects_revision(sid)
+
+
+def test_unbound_text_stops_before_revision_and_audit(candidate, monkeypatch):
+    console, sid, obj, reviewer, fresh = candidate
+    revision = console.objects_revision(sid)
+    before = console.workflow_review_store.read_events()
+    calls = observe(monkeypatch, console, [
+        "_validate_source_bound_patch", "_correct_object_revision", "_commit_prepared_store",
+    ])
+    with pytest.raises(ConsoleError, match="correction_not_source_bound"):
+        console.correct_object(
+            actor_id=reviewer["account_id"], snapshot_id=sid, object_id=obj["object_id"],
+            expected_revision=revision,
+            patch={"reason": "Hercontrole", "operations": [
+                {"op": "set", "path": "content.clean_text", "value": "Deze tekst ontbreekt in de bron."},
+            ]},
+        )
+    assert calls == ["_validate_source_bound_patch"]
+    restarted = fresh()
+    assert restarted.objects_revision(sid) == revision
+    assert restarted._current_object(sid, obj["object_id"]) == obj
+    assert restarted.workflow_review_store.read_events() == before

@@ -67,7 +67,7 @@ def test_native_human_commands_cannot_commit_around_policy(tmp_path, production_
             confirmed_object_type='definition', suitability='ja', eindoordeel='goedkeuren',
             assessment=YES, evidence_not_applicable=True)
     elif entry in {'correct', 'direct_correct'}:
-        method = console.correct_object if entry == 'correct' else lambda **values: OperationsConsole.correct_object(console, **values)
+        method = console.correct_object if entry == 'correct' else lambda **values: OperationsConsole._correct_object_revision(console, **values)
         invoke = lambda: method(**common, patch={'reason': 'Explicit correction',
             'operations': [{'op': 'set', 'path': 'uncertainty.has_uncertainty', 'value': True}]}, rereview_scope='object')
     elif entry in {'reject', 'later'}:

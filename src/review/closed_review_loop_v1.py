@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse
 from src.review.review_command_v1 import can_start_review_command, execute_review_batch
 from src.integrity_kernel import compute_canonical_object_hash, stamp_canonical_hashes
 from src.workflows import review_mutation_v1 as review_mutation
-from src.review import question_selection_v1
+from src.review import object_correction_v1, question_selection_v1
 from src.review.review_command_state_v1 import review_bindings_view
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.review.review_submission_contract_v1 import ALLOWED_FINAL_BY_SUITABILITY, ReviewDispositionConflict
@@ -29,7 +29,6 @@ from src.publication.publish_authorization_v1 import invalidate_for_object
 from src.review.review_cockpit_v1 import (
     EINDOORDEEL_TO_DECISION,
     EINDOORDEEL_VALUES,
-    broncontext_parts,
     map_eindoordeel,
 )
 from src.review.source_discrepancy_v1 import normalize as normalize_discrepancy
@@ -61,22 +60,8 @@ def suitabilities_allowing(decision: str) -> tuple[str, ...]:
     return tuple(s for s in SUITABILITY_VALUES if decision in ALLOWED_FINAL_BY_SUITABILITY.get(s, ()))
 
 
-def _norm(value: str) -> str:
-    return " ".join(str(value or "").split())
-
-
 def _esc(value: Any) -> str:
     return html.escape(str(value or ""), quote=True)
-
-
-def _source_context(obj: dict[str, Any]) -> str:
-    parts = broncontext_parts(obj)
-    return _norm(
-        " ".join(
-            str(parts.get(key) or "")
-            for key in ("previous_paragraph", "source_text_exact", "next_paragraph")
-        )
-    )
 
 
 def _source_locator(obj: dict[str, Any], fallback: str = "") -> Any:
@@ -274,58 +259,8 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             raise ConsoleError("unknown_object")
         return deepcopy(current)
 
-    def _validate_source_bound_patch(
-        self,
-        *,
-        snapshot_id: str,
-        object_id: str,
-        patch: dict[str, Any],
-    ) -> tuple[dict[str, Any], list[str]]:
-        current = self._current_object(snapshot_id, object_id)
-        candidates: list[str] = []
-        for op in patch.get("operations") or []:
-            if op.get("op") != "set" or op.get("path") != "content.clean_text":
-                continue
-            candidate = _norm(str(op.get("value") or ""))
-            if not candidate or candidate not in _source_context(current):
-                raise ConsoleError("correction_not_source_bound")
-            candidates.append(candidate)
-        return current, candidates
-
-    def _correct_source_bound_object(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        """Neutralize the legacy auto-apply call; explicit repair bypasses this."""
-        if args:
-            return self._correct_object_revision(*args, **kwargs)
-        snapshot_id = str(kwargs.get("snapshot_id") or "")
-        object_id = str(kwargs.get("object_id") or "")
-        patch = kwargs.get("patch") or {}
-        current = self._current_object(snapshot_id, object_id)
-        operations = list(patch.get("operations") or [])
-        signal = self._latest_review_signal(object_id, decision="revise")
-        proposed = _norm(
-            str(((signal or {}).get("details") or {}).get("proposed_correction") or "")
-        )
-        if (
-            proposed
-            and (current.get("governance") or {}).get("validation_status") == "revise"
-            and len(operations) == 1
-            and operations[0].get("op") == "set"
-            and operations[0].get("path") == "content.clean_text"
-            and _norm(str(operations[0].get("value") or "")) == proposed
-        ):
-            return deepcopy(current)
-        from src.vorming.decision_unit_construction_v1 import KEY
-        from src.review.beslisboom_path_v1 import review_path_for_klasse
-        if not (review_path_for_klasse(self._envelope(snapshot_id)["class"]) == "boom"
-                and (current.get("metadata") or {}).get(KEY)):
-            self._validate_source_bound_patch(
-                snapshot_id=snapshot_id, object_id=object_id, patch=patch
-            )
-        # Constructed units are validated by the kernel against immutable source
-        # fragments, including explicit merge refs unavailable in this text view.
-        return self._correct_object_revision(**kwargs)
-
-    correct_object = _correct_source_bound_object
+    _validate_source_bound_patch = object_correction_v1.validate_source_bound_patch
+    _correct_source_bound_object = object_correction_v1.correct_source_bound_object
 
     def _clear_pending_review_metadata(
         self, *, snapshot_id: str, object_id: str
