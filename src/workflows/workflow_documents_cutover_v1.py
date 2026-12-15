@@ -29,10 +29,9 @@ from src.workflows.workflow_documents_postgres_v1 import (
     _json_text,
     _read_legacy_runtime,
 )
+from src.workflows.workflow_review_cutover_v1 import _AuditSchema, _PostgresWorkflowReviewMixin
 from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
 from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction, workflow_transaction_active
-
-REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE = "workflow_review_store_required_for_document_store"
 
 
 # Shared compact card shape; every consumer retains the same metadata checks.
@@ -985,23 +984,24 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
 
 
 class _PostgresWorkflowDocumentsMixin:
-    workflow_document_store: PostgresWorkflowDocumentRuntimeStore
-
     def __init__(
-        self,
-        *args: Any,
+        self, *args: Any,
         workflow_document_store: PostgresWorkflowDocumentRuntimeStore,
+        workflow_review_store: PostgresWorkflowReviewStore | None = None,
+        workflow_remaining_store: _AuditSchema | None = None,
         **kwargs: Any,
     ) -> None:
         self.workflow_document_store = workflow_document_store
+        self.workflow_review_store = workflow_review_store
+        self.workflow_remaining_store = workflow_remaining_store
         self._require_review_store_configured()
         self._verify_workflow_schemas(**kwargs)
         super().__init__(*args, **kwargs)
         self.refresh_workflow_documents()
+        self._start_review_runtime()
 
-    def _require_review_store_configured(self) -> PostgresWorkflowReviewStore:
-        """A documents-only console cannot own a Review transaction (#665)."""
-        raise RuntimeError(REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE)
+    # Even incomplete consoles must refuse writes before entering a transaction.
+    _require_review_store_configured = _PostgresWorkflowReviewMixin._require_review_store_configured
 
     def refresh_workflow_documents(self) -> None:
         try:

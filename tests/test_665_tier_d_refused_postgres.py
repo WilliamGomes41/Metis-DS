@@ -234,6 +234,71 @@ def test_review_configuration_refused_before_runtime_init(console_cls, missing, 
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("documents_first", [False, True])
+def test_shared_review_storage_is_independent_of_mixin_order(documents_first, tmp_path, monkeypatch):
+    calls = []
+
+    class Runtime:
+        def __init__(self, *, workflow_identity_store):
+            calls.append("runtime")
+            self._ledger_path = tmp_path / "ledger"
+
+    class Schemas:
+        def verify_schema(self):
+            calls.append("identity")
+
+        def verify_remaining_schema(self):
+            calls.append("audit")
+
+    bases = (_PostgresWorkflowReviewMixin, _PostgresWorkflowDocumentsMixin)
+    if documents_first:
+        bases = bases[::-1]
+    console_cls = type("StorageProbe", (*bases, Runtime), {})
+    config = PostgresCanonicalConfig(host="test.invalid", database="documents", user="test")
+    documents = PostgresConcurrentWorkflowDocumentStore(config)
+    reviews = PostgresWorkflowReviewStore(config)
+    monkeypatch.setattr(documents, "verify_cutover_schema", lambda: calls.append("documents"))
+    monkeypatch.setattr(reviews, "verify_review_schema", lambda: calls.append("review"))
+    monkeypatch.setattr(documents, "list_envelopes", lambda: [])
+    monkeypatch.setattr(reviews, "read_bindings", lambda: {})
+    monkeypatch.setattr("src.workflows.workflow_review_cutover_v1.register_backend",
+                        lambda path, store: calls.append("ledger"))
+
+    def start(store):
+        return console_cls(workflow_document_store=documents, workflow_review_store=store,
+                           workflow_remaining_store=Schemas(), workflow_identity_store=Schemas())
+
+    other = PostgresWorkflowReviewStore(
+        PostgresCanonicalConfig(host="test.invalid", database="other", user="test"))
+    for invalid in (None, other):
+        with pytest.raises(RuntimeError) as info:
+            start(invalid)
+        _assert_refused(info.value)
+    assert calls == []
+    console = start(reviews)
+    assert calls == ["identity", "documents", "review", "audit", "runtime", "ledger"]
+    assert console._require_review_store_configured() is reviews
+    console.workflow_review_store = other
+    with pytest.raises(RuntimeError) as info:
+        console._save_envelopes()
+    _assert_refused(info.value)
+
+
+def test_matching_stores_alone_do_not_make_documents_a_review_authority():
+    config = PostgresCanonicalConfig(host="test.invalid", database="documents", user="test")
+    stores = dict(workflow_document_store=PostgresConcurrentWorkflowDocumentStore(config),
+                  workflow_review_store=PostgresWorkflowReviewStore(config))
+    with pytest.raises(RuntimeError) as info:
+        DocumentsOnly(**stores)
+    _assert_refused(info.value)
+    incomplete = object.__new__(DocumentsOnly)
+    incomplete.workflow_document_store = stores["workflow_document_store"]
+    incomplete.workflow_review_store = stores["workflow_review_store"]
+    with pytest.raises(RuntimeError) as info:
+        incomplete._save_envelopes()
+    _assert_refused(info.value)
+
+
 def test_t3_adhoc_documents_mixin_without_review_refuses(workflow_postgres, tmp_path):
     class AdHocDocumentsConsole(_PostgresWorkflowDocumentsMixin, OperationsConsole):
         pass
