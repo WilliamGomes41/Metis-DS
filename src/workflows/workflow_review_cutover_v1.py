@@ -11,7 +11,6 @@ from typing import Any, Iterator, Protocol
 from src.operations_console_v1 import ConsoleError, POSTGRES_WORKFLOW_AUTHORITY_REQUIRED
 from src.request_diagnostics_v1 import diagnostic_phase
 from src.review.review_ledger import buffer_events, register_backend
-from src.workflows.workflow_documents_cutover_v1 import REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE
 from src.workflows import workflow_remaining_cutover_v1
 from src.workflows.workflow_review_postgres_v1 import (
     PostgresWorkflowReviewStore,
@@ -29,6 +28,7 @@ from src.workflows.workflow_transaction_v1 import (
 )
 
 
+REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE = "workflow_review_store_required_for_document_store"
 _REFRESH_WARNED_ATTR = "_metis_review_refresh_warned"
 # Fallback for exceptions that reject attributes: identity match against the
 # most recent ones; holding the objects keeps their id() from being reused.
@@ -76,6 +76,8 @@ class _PostgresWorkflowReviewMixin:
 
     def _require_review_store_configured(self) -> PostgresWorkflowReviewStore:
         """Naad C (#665): documents writes need a PG review store on the same database (compared only, NOOIT logged)."""
+        if not isinstance(self, _PostgresWorkflowReviewMixin):
+            raise RuntimeError(REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE)
         review_store = getattr(self, "workflow_review_store", None)
         try:
             same_database = isinstance(review_store, PostgresWorkflowReviewStore) and _config_identity(
@@ -86,16 +88,19 @@ class _PostgresWorkflowReviewMixin:
             raise RuntimeError(REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE)
         return review_store
 
-    def __init__(
+    def _bind_review_stores(
         self,
-        *args: Any,
+        *,
         workflow_review_store: PostgresWorkflowReviewStore,
         workflow_remaining_store: _AuditSchema,
         **kwargs: Any,
-    ) -> None:
+    ) -> dict[str, Any]:
         self.workflow_review_store = workflow_review_store
         self.workflow_remaining_store = workflow_remaining_store
-        super().__init__(*args, **kwargs)
+        self._require_review_store_configured()
+        return kwargs
+
+    def _start_review_runtime(self) -> None:
         self._refresh_review_runtime()
         register_backend(self._ledger_path, self.workflow_review_store)
 

@@ -138,3 +138,25 @@ of de opdracht al bestond.
 
 De drie geplande domeinregels zijn hiermee verplaatst. De evaluatie na merge
 moet nog bepalen welke resterende lagen en private afhankelijkheden nodig zijn.
+
+## Gedeelde opslagcontrole na de evaluatie van #1528
+
+De [nameting op 2ecc779d](https://github.com/WilliamGomes41/Metis-DS/issues/1520#issuecomment-7743355589)
+liet zien dat Documents vóór Review ook een geldig opslagpaar weigerde.
+Documents bindt nu alle drie de stores in één constructor. Review controleert
+de combinatie en daarna de vier schema’s vóór de runtime start. Na de
+documentverversing laadt Review de koppelingen en registreert het logboek.
+
+De twee klassen bieden dezelfde functie van Review aan. Ook een onvolledige
+documentconsole die de constructor overslaat moet bij schrijven de vaste
+weigering geven. Een passend opslagpaar zonder Review volstaat niet.
+De controle wordt bij schrijven opnieuw uitgevoerd vóór de transactie.
+De schrijvers en hun transactiegrenzen blijven gelijk.
+
+Op Azure en Durable vervalt één constructor (vijf naar vier). De diepte
+blijft 14/13 en de eigendomscontrole telt de gedeelde functie nog op beide
+klassen. De 8/7 extra kritieke definities blijven dus zichtbaar.
+De volgordeproef in `test_665_tier_d_refused_postgres.py` toetst beide
+volgordes, de weigeringen vóór initialisatie, de vier schemacontroles en
+vervanging van de reviewopslag vóór een schrijfactie. De productieklassen
+behouden hun volgorde. Publicatie volgt in een afzonderlijke wijziging.
