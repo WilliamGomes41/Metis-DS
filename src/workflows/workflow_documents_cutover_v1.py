@@ -29,7 +29,6 @@ from src.workflows.workflow_documents_postgres_v1 import (
     _json_text,
     _read_legacy_runtime,
 )
-from src.workflows.workflow_identity_postgres_v1 import PostgresWorkflowIdentityStore
 from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
 from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction, workflow_transaction_active
 
@@ -992,13 +991,12 @@ class _PostgresWorkflowDocumentsMixin:
         self,
         *args: Any,
         workflow_document_store: PostgresWorkflowDocumentRuntimeStore,
-        workflow_identity_store: PostgresWorkflowIdentityStore | None = None,
         **kwargs: Any,
     ) -> None:
         self.workflow_document_store = workflow_document_store
         self._require_review_store_configured()
-        self._verify_workflow_schemas(workflow_identity_store)
-        super().__init__(*args, workflow_identity_store=workflow_identity_store, **kwargs)
+        self._verify_workflow_schemas(**kwargs)
+        super().__init__(*args, **kwargs)
         self.refresh_workflow_documents()
 
     def _require_review_store_configured(self) -> PostgresWorkflowReviewStore:

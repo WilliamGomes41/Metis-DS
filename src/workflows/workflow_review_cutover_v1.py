@@ -6,14 +6,12 @@ import threading
 from collections import deque
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
-from typing import Any, Iterator
+from typing import Any, Iterator, Protocol
 
 from src.operations_console_v1 import ConsoleError, POSTGRES_WORKFLOW_AUTHORITY_REQUIRED
 from src.request_diagnostics_v1 import diagnostic_phase
 from src.review.review_ledger import buffer_events, register_backend
 from src.workflows.workflow_documents_cutover_v1 import REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE
-from src.workflows.workflow_identity_postgres_v1 import PostgresWorkflowIdentityStore
-from src.workflows.workflow_remaining_postgres_v1 import PostgresWorkflowRemainingStore
 from src.workflows import workflow_remaining_cutover_v1
 from src.workflows.workflow_review_postgres_v1 import (
     PostgresWorkflowReviewStore,
@@ -62,9 +60,17 @@ def _refresh_warning_already_logged(original: BaseException) -> bool:
     return False
 
 
+class _AuditSchema(Protocol):
+    def verify_remaining_schema(self) -> None: ...
+
+
+class _IdentitySchema(Protocol):
+    def verify_schema(self) -> None: ...
+
+
 class _PostgresWorkflowReviewMixin:
     workflow_review_store: PostgresWorkflowReviewStore
-    workflow_remaining_store: PostgresWorkflowRemainingStore
+    workflow_remaining_store: _AuditSchema
     prior_object_audit_history = workflow_remaining_cutover_v1.prior_object_audit_history
     _local_ledger_has_release = workflow_remaining_cutover_v1.local_ledger_has_release
 
@@ -84,7 +90,7 @@ class _PostgresWorkflowReviewMixin:
         self,
         *args: Any,
         workflow_review_store: PostgresWorkflowReviewStore,
-        workflow_remaining_store: PostgresWorkflowRemainingStore,
+        workflow_remaining_store: _AuditSchema,
         **kwargs: Any,
     ) -> None:
         self.workflow_review_store = workflow_review_store
@@ -93,11 +99,11 @@ class _PostgresWorkflowReviewMixin:
         self._refresh_review_runtime()
         register_backend(self._ledger_path, self.workflow_review_store)
 
-    def _verify_workflow_schemas(self, identity: PostgresWorkflowIdentityStore | None) -> None:
+    def _verify_workflow_schemas(self, *, workflow_identity_store: _IdentitySchema, **_: Any) -> None:
         """Check each workflow authority once, before runtime or ledger creation."""
-        if self.workflow_remaining_store is None or identity is None:
+        if self.workflow_remaining_store is None or workflow_identity_store is None:
             raise RuntimeError(POSTGRES_WORKFLOW_AUTHORITY_REQUIRED)
-        identity.verify_schema()
+        workflow_identity_store.verify_schema()
         self.workflow_document_store.verify_cutover_schema()
         self.workflow_review_store.verify_review_schema()
         self.workflow_remaining_store.verify_remaining_schema()
