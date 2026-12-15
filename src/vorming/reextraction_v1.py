@@ -8,7 +8,7 @@ from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.ingest.document_registration_v1 import CAPTURED
 from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.review.decision_successor_v1 import assert_parent_current
-from src.review.revision_workflow import current_revisions, lineage_evidence, reprocessed_history
+from src.review.revision_workflow import current_revisions, diff_objects, lineage_evidence, reprocessed_history
 from src.settings.quality_evidence_v1 import record_processing
 from src.vorming import processing_retry_v1 as retry
 from src.vorming.attempt_diagnostics_v1 import merge_diagnostics
@@ -192,7 +192,7 @@ def reextract_unpublished(console, *, actor_id, snapshot_id, attempt_id, deadlin
             raise ConsoleError("pre_review_no_reviewable_candidates")
     replaces_snapshot_id = str(prepared_envelope.get("replaces_snapshot_id") or "")
     if replaces_snapshot_id:
-        prepared_envelope["object_diff"] = console._diff_objects(
+        prepared_envelope["object_diff"] = diff_objects(
             console.snapshot_objects(replaces_snapshot_id),
             objects,
         )

@@ -15,6 +15,7 @@ import pytest
 from src.integrity_kernel import compute_canonical_object_hash
 from src.operations_console_v1 import OperationsConsole, ConsoleError
 from src.review.review_duty_v1 import exact_current_approver_ids
+from src.review.revision_workflow import diff_objects
 from tests.test_t9_review_knowledge_authority import _console, _approve
 from tests.test_source_context_review_v1 import _system
 
@@ -335,12 +336,12 @@ def test_reprocessing_retirement_and_reappearance_preserve_strict_history(tmp_pa
 
 def test_successor_object_diff_reports_retired_candidate_as_removed(tmp_path, *, production_console):
     from src.review.revision_workflow import reprocessed_history
-    console, _, sid, candidate = _console(tmp_path, production_console=production_console)
+    _, _, sid, candidate = _console(tmp_path, production_console=production_console)
     history = reprocessed_history([candidate], [], snapshot_id=sid, actor="researcher")
     before = deepcopy(history)
     text = candidate["content"]["clean_text"]
 
-    diff = console._diff_objects([candidate], history)
+    diff = diff_objects([candidate], history)
 
     assert diff["removed"] == [text]
     assert text not in diff["changed"]
@@ -518,3 +519,30 @@ def test_identical_legacy_duplicate_ancestor_is_immutable_when_successor_is_adde
     validate_revision_write(rows, rows + [successor], snapshot_id=sid)
 
 
+
+
+def test_object_diff_compares_current_content_without_touching_history(tmp_path, *, production_console):
+    _, _, _, candidate = _console(tmp_path, production_console=production_console)
+
+    def row(oid, text):
+        return {"object_id": oid, "object_version": "1.0", "object_type": "recommendation",
+                "content": {"clean_text": text}}
+
+    previous = [candidate, row("a", "Oud"), row("b", "Gelijk"), row("c", "Verdwenen")]
+    current = [
+        {**candidate, "object_type": "document"},
+        row("a", "Oud"), {**row("a", "Nieuw"), "object_version": "1.1"},
+        {**row("b", "Gelijk"), "governance": {"validation_status": "approved"}},
+        row("d", "Extra"), row("e", ""),
+    ]
+    previous.append(row("f", "Gewijzigd"))
+    current.append({**row("f", "Gewijzigd"), "logic": {"operator": "and"}})
+    original = deepcopy((previous, current))
+
+    assert diff_objects(previous, current) == {
+        "added": ["Extra", "Nieuw"],
+        "removed": sorted(["Oud", "Verdwenen", candidate["content"]["clean_text"]]),
+        "changed": ["Gewijzigd"],
+        "unchanged": ["Gelijk"],
+    }
+    assert (previous, current) == original

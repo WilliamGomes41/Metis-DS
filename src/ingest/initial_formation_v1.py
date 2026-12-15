@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from src.console_error import ConsoleError
 from src.ingest.document_registration_v1 import PendingFormation, create_registration, existing_registration
+from src.review.revision_workflow import diff_objects
 from src.settings.quality_evidence_v1 import record_processing
 from src.vorming.attempt_diagnostics_v1 import merge_diagnostics
 from src.vorming import processing_retry_v1 as retry
@@ -92,7 +93,7 @@ def process_initial_source(console, registration: PendingFormation, *, data, rev
             envelope, spec, fragments, tree=review_path == "boom", review_policy=review_policy,
         )
         if previous:
-            envelope["object_diff"] = console._diff_objects(
+            envelope["object_diff"] = diff_objects(
                 console.snapshot_objects(previous["snapshot_id"]),
                 objects,
             )

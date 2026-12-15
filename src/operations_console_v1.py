@@ -62,7 +62,7 @@ from src.review.review_duty_v1 import is_slow_review_duty, next_ordinary_object_
 from src.review.reviewer_identity_v1 import is_forbidden_identity as _is_forbidden_identity
 from src.review.review_lane_v1 import inferred_review_path, review_lane
 from src.g2_source_store import G2SourceStoreError, ImmutableSourceStore, cleanup_after_commit, is_g2_locator
-from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes
+from src.integrity_kernel import sha256_bytes
 from src.vorming import source_accounting_v1, processing_status_v1
 from src.vorming.source_accounting_v1 import SOURCE_PAGE_ACCOUNTING_CATEGORIES as SOURCE_PAGE_ACCOUNTING_CATEGORIES
 from src.documents import document_families_v1, document_selection_v1, klasse_wijzigen_v1
@@ -1320,31 +1320,6 @@ class OperationsConsole:
         if strategy is None:
             raise ConsoleError("source_processing_strategy_unconfigured")
         return strategy.prepare(kind, path, **command)
-
-    def _diff_objects(self, previous: list[dict[str, Any]], current: list[dict[str, Any]]) -> dict[str, Any]:
-        def current_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-            # Reprocessing passes the complete append-only T11 history. Reuse
-            # its current-revision authority before deriving this projection.
-            if len({row["object_id"] for row in rows}) != len(rows):
-                rows = current_revisions(rows)
-            return [
-                row for row in rows
-                if (row.get("governance") or {}).get("validation_status") != "superseded"
-            ]
-
-        def key(row: dict[str, Any]) -> str:
-            return (row.get("content") or {}).get("clean_text") or ""
-
-        previous = current_candidates(previous)
-        current = current_candidates(current)
-        prev = {key(row): compute_canonical_object_hash(row) for row in previous if row.get("object_type") != "document" and key(row)}
-        curr = {key(row): compute_canonical_object_hash(row) for row in current if row.get("object_type") != "document" and key(row)}
-        return {
-            "added": sorted(text for text in curr if text not in prev),
-            "removed": sorted(text for text in prev if text not in curr),
-            "changed": sorted(text for text in curr if text in prev and curr[text] != prev[text]),
-            "unchanged": sorted(text for text in curr if text in prev and curr[text] == prev[text]),
-        }
 
     @diagnostic_phase("document_summary")
     def _receipt(self, envelope: dict[str, Any]) -> dict[str, Any]:
