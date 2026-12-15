@@ -130,8 +130,13 @@ def test_inventory_rechecks_revoked_role_and_refuses_read_failure(tmp_path, prod
 
 def test_ingest_and_deletion_keep_their_specific_refusals(monkeypatch):
     console = SimpleNamespace(_require_role=lambda *_: None, ingest=forbidden)
+    monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", "v1")
+    monkeypatch.setenv("METIS_FORMATION_TASK_STORAGE", "v1")
     with pytest.raises(ConsoleError, match="document_inputs_postgres_required"):
-        OperationsConsole._ingest_operational(console, {})
+        OperationsConsole.ingest(
+            console, actor_id="researcher", ingest_kind="new", title="Bron", version="1.0",
+            date="2026-01-01", live_url="", class_="richtlijn", family="Test", named_reviewers=[],
+        )
     monkeypatch.setenv("CONSOLE_TEST_DOCUMENT_DELETION", "on")
     with pytest.raises(ConsoleError, match="test_document_deletion_database_mismatch"):
         deletion._authorize(console, "publisher")

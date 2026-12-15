@@ -9,16 +9,15 @@ from __future__ import annotations
 
 from src.console_read_operations_v1 import read_current_document_objects, require_document_store
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, docling_console_error
+from src.workflows.operational_document_inputs_v1 import admission_requested
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
-from src.ingest.document_registration_v1 import (
-    CAPTURED, PROCESSING_NOT_STARTED, PendingFormation, ValidatedUpload, command_snapshot_id,
-    register_source,
-)
+from src.ingest.document_intake_v1 import receive_document
+from src.ingest.document_registration_v1 import CAPTURED, PROCESSING_NOT_STARTED, ValidatedUpload
 from src.ingest.ingest_limits_v1 import UrlFetcher, default_url_fetcher
 from src.ingest.source_validation_v1 import (
     classify_official_file as classify_official_file,
     normalize_upload_filename as normalize_upload_filename,
-    resolve_source, safe_path_token, safe_store_filename, safe_path_under, STORE_DIGEST_RE,
+    safe_path_token, safe_store_filename, safe_path_under, STORE_DIGEST_RE,
 )
 from src.ingest import unpublished_deletion_v1
 from src.ingest.unpublished_deletion_v1 import (
@@ -41,7 +40,7 @@ import uuid
 import time
 from contextlib import AbstractContextManager, contextmanager, suppress
 from copy import deepcopy
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator
 
@@ -72,7 +71,6 @@ from src.review import source_passages_v1, source_views_v1
 from src.publication import technical_readiness_v1
 from src.publication.document_publication_v1 import publish_document
 from src.publication.publish_authorization_v1 import current_review_bindings, invalidate_for_object
-from src.review.ingest_review_v1 import resolve_ingest_review
 from src.review import object_type_confirmation_v1, relation_confirmation_v1
 from src.review.review_command_state_v1 import active_review_command, review_bindings_view, review_envelopes_view
 from src.review import first_review_v1, object_correction_v1, second_review_v1, source_continuation_v1
@@ -80,7 +78,7 @@ from src.review.revision_workflow import (revise_object, current_revisions,
                                    with_current_revision)
 from src.settings.quality_evidence_v1 import record_processing, instant as quality_instant
 from src.vorming import formation_recovery_commands_v1, reextraction_v1
-from src.ingest.initial_formation_v1 import PROCESSING_IN_PROGRESS, process_initial_source
+from src.ingest.initial_formation_v1 import PROCESSING_IN_PROGRESS
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -113,10 +111,6 @@ PUBLICATION_PROTOCOL_VERSION = "4.5.0"
 ALLOWED_DELETE_NEXT = frozenset({"/ingest", "/review", "/tree"})
 ALLOWED_ROLES = frozenset({"researcher", "reviewer", "publisher"})
 ALLOWED_CLASSES = CLOSED_KLASSEN
-SOURCE_VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+)*$")
-YEAR_AS_VERSION_RE = re.compile(r"^(19|20)\d{2}$")
-ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
-NL_DATE_RE = re.compile(r"^(\d{2})-(\d{2})-(\d{4})$")
 SNAPSHOT_ID_RE = re.compile(r"^snap-[0-9a-f]{16}-[0-9a-f]{8}$")
 REVIEW_TYPE_NAMES = frozenset(
     {
@@ -161,50 +155,6 @@ def _parse_utc(value: str) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
-
-
-def normalize_ingest_source_date(value: str | None) -> str:
-    """Persist freeze colofon/publicatiedatum as ISO YYYY-MM-DD.
-
-    Screen locale may be DD-MM-YYYY. Stored bytes MUST be ISO, no time/tz.
-    Empty is rejected. Today and ingest-click MUST NOT be substituted.
-    """
-    raw = "" if value is None else str(value)
-    if not raw.strip():
-        raise ConsoleError("source_date_required")
-    if re.search(r"\s", raw):
-        raw = raw.strip()
-        if not raw:
-            raise ConsoleError("source_date_required")
-    iso = None
-    if ISO_DATE_RE.fullmatch(raw):
-        iso = raw
-    else:
-        matched = NL_DATE_RE.fullmatch(raw)
-        if matched:
-            day, month, year = matched.groups()
-            iso = f"{year}-{month}-{day}"
-    if iso is None:
-        raise ConsoleError("invalid_source_date")
-    try:
-        parsed = date.fromisoformat(iso)
-    except ValueError as exc:
-        raise ConsoleError("invalid_source_date") from exc
-    if parsed.isoformat() != iso:
-        raise ConsoleError("invalid_source_date")
-    return iso
-
-
-def validate_ingest_source_version(value: str | None) -> str:
-    """Require dotted non-negative integers. Reject year-as-version and spaces."""
-    raw = "" if value is None else str(value)
-    if not raw:
-        raise ConsoleError("source_version_required")
-    if re.search(r"\s", raw) or raw != raw.strip():
-        raise ConsoleError("invalid_source_version")
-    if YEAR_AS_VERSION_RE.fullmatch(raw) or not SOURCE_VERSION_RE.fullmatch(raw):
-        raise ConsoleError("invalid_source_version")
-    return raw
 
 
 def review_row_title(obj: dict[str, Any], *, max_len: int = 160) -> str:
@@ -757,27 +707,6 @@ class OperationsConsole:
     _require_open_original = source_passages_v1._require_open_original
     _open_original_reader = source_passages_v1._open_original_reader
 
-    def _ingest_operational(self, command):
-        # New full-ingest requests use the same durable receipt/reservation/
-        # worker lifecycle as HTTP; an old idempotent receipt stays untouched.
-        store=getattr(self,'workflow_document_store',None)
-        if store is None:
-            raise ConsoleError('document_inputs_postgres_required')
-        existed=False
-        if command.get('command_id'):
-            sid = command_snapshot_id(command["actor_id"], command["command_id"])
-            with store._connect() as con:
-                existed=con.execute('SELECT 1 FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone() is not None
-        receipt=self.ingest(**command,_receive_only=True)
-        if existed:
-            return receipt
-        sid=receipt['snapshot_id']
-        attempt,fresh=self.reserve_source_selection(actor_id=command['actor_id'],snapshot_id=sid,
-            command_id='ingest-'+sid,expected_revision=store.revision_for_rows([]))
-        if fresh:
-            self.execute_source_selection(actor_id=command['actor_id'],snapshot_id=sid,attempt=attempt)
-        return self._receipt(self._envelope(sid))
-
     def ingest(
         self,
         *,
@@ -804,73 +733,19 @@ class OperationsConsole:
         _registration_boundary: Any = None,
         _registration_guard: Any = None,
     ) -> dict[str, Any]:
-        self._require_role(actor_id, "researcher")
-        from src.workflows.operational_document_inputs_v1 import admission_requested
-        operational_admission=admission_requested()
-        if class_ == "beslisboom":
-            # Direct API ingestion and the upload form register the same immutable
-            # input. Building a tree begins with an explicit annotation command.
-            _receive_only = True
-        if operational_admission and not _receive_only:
-            return self._ingest_operational(dict(actor_id=actor_id,ingest_kind=ingest_kind,title=title,version=version,
-                date=date,live_url=live_url,class_=class_,family=family,named_reviewers=named_reviewers,
-                filename=filename,data=data,content_type=content_type,url=url,replaces_snapshot_id=replaces_snapshot_id,
-                review_policy=review_policy,review_choice=review_choice,source_status=source_status,
-                command_id=command_id,revision_reason=revision_reason,_registration_boundary=_registration_boundary,
-                _registration_guard=_registration_guard))
-        if source_status not in {"unknown", "established", "draft"}:
-            raise ConsoleError("invalid_source_status")
-        if ingest_kind not in {"new", "new_version"}:
-            raise ConsoleError("invalid_ingest_kind")
-        if class_ not in ALLOWED_CLASSES:
-            raise ConsoleError("invalid_class")
-        with self._store_write_lock():
-            self._reload_store_locked()
-            family_hook = self.resolve_family_label(family, required_code="ingest_fields_required")
-        if not title.strip():
-            raise ConsoleError("ingest_fields_required")
-        source_version = safe_path_token(
-            validate_ingest_source_version(version),
-            pattern=SOURCE_VERSION_RE,
-            code="invalid_source_version",
-        )
-        source_date = safe_path_token(
-            normalize_ingest_source_date(date),
-            pattern=ISO_DATE_RE,
-            code="invalid_source_date",
-        )
-        reviewers, review_policy, review_configuration = resolve_ingest_review(
-            self, actor_id=actor_id, class_=class_, named_reviewers=named_reviewers,
-            review_choice=review_choice, review_policy=review_policy,
-        )
-        review_path = review_path_for_klasse(class_)
-        data, filename, kind = resolve_source(
-            data=data, filename=filename, content_type=content_type, url=url, live_url=live_url,
-            review_path=review_path, has_review_policy=review_policy is not None, fetch_url=self.url_fetcher,
-        )
-        digest = safe_path_token(sha256_bytes(data), pattern=STORE_DIGEST_RE)
-        upload = ValidatedUpload(
-            actor_id=actor_id, command_id=command_id, digest=digest, filename=filename,
-            kind=kind, data=data, title=title, source_version=source_version, source_date=source_date,
-            class_=class_, family_hook=family_hook, reviewers=reviewers, review_policy=review_policy,
-            review_configuration=review_configuration, source_status=source_status,
-            live_url=live_url or url or "", ingest_kind=ingest_kind, replaces_snapshot_id=replaces_snapshot_id,
-            revision_reason=revision_reason,
-        )
-        registration = register_source(
-            self, upload, receive_only=_receive_only, operational_admission=operational_admission,
-            boundary=_registration_boundary, guard=_registration_guard,
-            store_source=lambda source: _store_source(self.immutable_source_store, self.source_store, source),
-            clock=utc_now, console_version=CONSOLE_VERSION,
-        )
-        if not isinstance(registration, PendingFormation):
-            return registration
         from src.workflows.formation_task_store_v1 import FormationTaskStore
         from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
 
-        return process_initial_source(
-            self, registration, data=data, review_path=review_path,
-            review_policy=review_policy, clock=quality_instant,
+        return receive_document(
+            self, actor_id=actor_id, ingest_kind=ingest_kind, title=title, version=version,
+            date=date, live_url=live_url, class_=class_, family=family, named_reviewers=named_reviewers,
+            filename=filename, data=data, content_type=content_type, url=url,
+            replaces_snapshot_id=replaces_snapshot_id, review_policy=review_policy,
+            review_choice=review_choice, source_status=source_status, command_id=command_id,
+            revision_reason=revision_reason, receive_only=_receive_only,
+            boundary=_registration_boundary, guard=_registration_guard,
+            store_source=lambda source: _store_source(self.immutable_source_store, self.source_store, source),
+            clock=utc_now, console_version=CONSOLE_VERSION, admission_requested=admission_requested,
             task_store=FormationTaskStore, prepare_cards=prepare_activation,
         )
 

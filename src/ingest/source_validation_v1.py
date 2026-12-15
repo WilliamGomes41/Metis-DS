@@ -5,6 +5,7 @@ import os
 import re
 import unicodedata
 import zipfile
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 
@@ -13,6 +14,10 @@ from src.ingest.ingest_limits_v1 import UrlFetcher
 from src.review.beslisboom_path_v1 import boom_freeze_errors, is_live_rest_sole_source, is_live_rest_url
 
 
+SOURCE_VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+)*$")
+YEAR_AS_VERSION_RE = re.compile(r"^(19|20)\d{2}$")
+ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+NL_DATE_RE = re.compile(r"^(\d{2})-(\d{2})-(\d{4})$")
 STORE_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 SAFE_PATH_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 WORD_TYPES = {
@@ -27,6 +32,50 @@ BOOM_MARKERS = (
     "storyline-player",
     "window.playerconfig",
 )
+
+
+def normalize_ingest_source_date(value: str | None) -> str:
+    """Persist freeze colofon/publicatiedatum as ISO YYYY-MM-DD.
+
+    Screen locale may be DD-MM-YYYY. Stored bytes MUST be ISO, no time/tz.
+    Empty is rejected. Today and ingest-click MUST NOT be substituted.
+    """
+    raw = "" if value is None else str(value)
+    if not raw.strip():
+        raise ConsoleError("source_date_required")
+    if re.search(r"\s", raw):
+        raw = raw.strip()
+        if not raw:
+            raise ConsoleError("source_date_required")
+    iso = None
+    if ISO_DATE_RE.fullmatch(raw):
+        iso = raw
+    else:
+        matched = NL_DATE_RE.fullmatch(raw)
+        if matched:
+            day, month, year = matched.groups()
+            iso = f"{year}-{month}-{day}"
+    if iso is None:
+        raise ConsoleError("invalid_source_date")
+    try:
+        parsed = date.fromisoformat(iso)
+    except ValueError as exc:
+        raise ConsoleError("invalid_source_date") from exc
+    if parsed.isoformat() != iso:
+        raise ConsoleError("invalid_source_date")
+    return iso
+
+
+def validate_ingest_source_version(value: str | None) -> str:
+    """Require dotted non-negative integers. Reject year-as-version and spaces."""
+    raw = "" if value is None else str(value)
+    if not raw:
+        raise ConsoleError("source_version_required")
+    if re.search(r"\s", raw) or raw != raw.strip():
+        raise ConsoleError("invalid_source_version")
+    if YEAR_AS_VERSION_RE.fullmatch(raw) or not SOURCE_VERSION_RE.fullmatch(raw):
+        raise ConsoleError("invalid_source_version")
+    return raw
 
 
 def _has_path_escape(value: str) -> bool:
