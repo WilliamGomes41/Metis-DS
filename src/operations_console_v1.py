@@ -68,7 +68,6 @@ from src.documents import document_families_v1, document_selection_v1, klasse_wi
 from src.workflows import task_counts_v1
 from src.object_taxonomy_v1 import CLASS_ORDER, review_priority_rank
 from src.review import source_passages_v1, source_views_v1
-from src.publication import technical_readiness_v1
 from src.publication.document_publication_v1 import publish_document
 from src.publication.publish_authorization_v1 import current_review_bindings, invalidate_for_object
 from src.review import object_type_confirmation_v1, relation_confirmation_v1
@@ -1284,23 +1283,6 @@ class OperationsConsole:
     def silently_edit_object(self, snapshot_id: str, object_id: str, _patch: dict[str, Any]) -> None:
         self._envelope(snapshot_id)
         raise ConsoleError("cannot_silently_mutate")
-
-    def technical_publication_readiness(
-        self,
-        *,
-        snapshot_id: str,
-        envelope: dict[str, Any] | None = None,
-        objects: list[dict[str, Any]] | None = None,
-        bindings: list[dict[str, Any]] | None = None,
-        fragments: list[dict[str, Any]] | None = None,
-        object_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Supply the identity check and source-store adapter to Publication."""
-        return technical_readiness_v1.evaluate(
-            self, snapshot_id=snapshot_id, envelope=envelope, objects=objects, bindings=bindings,
-            fragments=fragments, object_id=object_id, forbidden_identity=_is_forbidden_identity,
-            check_source=self._publication_source_blocker,
-        )
 
     def _publication_source_blocker(self, envelope, *, verify_bytes: bool) -> str | None:
         """Check only the locator for pre-review blocks, otherwise verify the source bytes too."""
