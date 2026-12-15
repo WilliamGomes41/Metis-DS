@@ -94,3 +94,21 @@ De proef in `test_console_decision_order.py` controleert voor beide consoles
 na herstart de revisie, koppelingen en audit bij een verboden gebruikersnaam
 of weergavenaam. De verwijderproef toetst de zes namen via de publieke
 ingang. Volgende stap is de revisievergelijking met `_diff_objects`.
+
+## Revisievergelijking bij documentvervanging
+
+De eerste vorming, annotatie en herverwerking lezen de vorige momentopname
+via de bestaande publieke ingang. Ze geven beide objectlijsten rechtstreeks
+aan `revision_workflow.diff_objects`. De private consolemethode vervalt.
+Bij meerdere versies van één object bepaalt `current_revisions` welke
+revisie geldt. De vergelijking negeert documentregels, lege teksten en
+vervallen revisies. Bij dezelfde tekst bepaalt de canonieke hash of de inhoud
+is gewijzigd. De invoer en de revisiegeschiedenis blijven intact.
+
+`test_t11_knowledge_revision_lineage.py` toetst de vier uitkomsten en het
+vervallen van een kandidaat. `test_operations_console_mvp.py` controleert
+de vergelijking bij een nieuwe documentversie via de console.
+De invoerregels van `ingest` blijven de volgende stap.
+
+Bij een fout in de vergelijking toont `test_successor_object_diff.py` na
+een herstart dat de vorige documentversie met dezelfde inhoud leesbaar blijft.

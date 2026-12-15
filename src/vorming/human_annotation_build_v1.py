@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 from src.integrity_kernel import stable_hash
+from src.review.revision_workflow import current_revisions, diff_objects, knowledge_revision, with_current_revision
 from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import human_annotation_v1 as annotations
 from src.vorming.annotation_storage_guards_v1 import require_revision_storage, require_storage
@@ -46,7 +47,6 @@ def _capture(con, snapshot_id, store, actor_id):
     producer = con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (snapshot_id,)).fetchone()['formation_evidence_id']
     if producer:
         require_revision_storage(con)
-        from src.review.revision_workflow import current_revisions
         history = [r['payload'] for r in con.execute('SELECT payload FROM workflow.document_objects WHERE snapshot_id=%s ORDER BY position', (snapshot_id,)).fetchall()]
         row['objects_revision'] = store.revision_for_rows(history)
         basis.update(objects_revision=row['objects_revision'], revision_basis={
@@ -247,7 +247,6 @@ def execute(console, *, actor_id, snapshot_id, attempt, deadline):
     import json
     objects = [json.loads(payload) for role, _, _, payload in prepared.members if role == 'result']
     if seal.get('revision_basis'):
-        from src.review.revision_workflow import with_current_revision, knowledge_revision
         rows = console._load_objects(snapshot_id, remember=False)
         # A tree's route review revises its document row; that history is immutable too.
         tree = 'tree_source' in seal
@@ -271,14 +270,13 @@ def execute(console, *, actor_id, snapshot_id, attempt, deadline):
         from src.vorming.human_annotation_decision_tree_v1 import build_graph
         _, graph_fields = build_graph(seal, entries, fragments)
         if graph_fields.get('decision_graph') and seal.get('revision_basis'):
-            from src.review.revision_workflow import current_revisions
             versions = {obj['object_id']: obj['object_version'] for obj in current_revisions(objects, snapshot_id=snapshot_id)}
             for node in graph_fields['decision_graph']['nodes']:
                 node['object_version'] = versions[node['object_id']]
         prepared_envelope.update(graph_fields)
     prepared_envelope.pop('processing_blocker', None)
     if prepared_envelope.get('replaces_snapshot_id'):
-        prepared_envelope['object_diff'] = console._diff_objects(
+        prepared_envelope['object_diff'] = diff_objects(
             console.snapshot_objects(prepared_envelope['replaces_snapshot_id']), objects)
     from src.settings.quality_evidence_v1 import record_processing
     record_processing(prepared_envelope, objects, fragments=fragments, replay=None, started_at=attempt['started_at'])
@@ -308,7 +306,6 @@ def execute(console, *, actor_id, snapshot_id, attempt, deadline):
         bindings = console.object_review_bindings(snapshot_id) if seal.get('revision_basis') else []
         def record_revisions():
             from src.review.review_ledger import append_event
-            from src.review.revision_workflow import current_revisions
             prior = {obj['object_id']: obj for obj in (seal.get('revision_basis') or {}).get('objects', [])}
             for obj in current_revisions(objects, snapshot_id=snapshot_id):
                 previous = prior.get(obj['object_id'])

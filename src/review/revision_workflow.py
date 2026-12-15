@@ -5,7 +5,7 @@ import argparse, json, re
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
-from src.integrity_kernel import stable_hash, stamp_canonical_hashes, schema_errors
+from src.integrity_kernel import compute_canonical_object_hash, stable_hash, stamp_canonical_hashes, schema_errors
 from src.review.review_ledger import append_event
 from src.review.revision_lineage_v1 import (
     LINEAGE_KEY, knowledge_revision, lineage_evidence,
@@ -96,7 +96,6 @@ def revise_object(previous, proposed, *, snapshot_id, reason, actor, force=False
     Pure preparation does not grant review authority or perform durable writes.
     The caller supplies the actual current row, never a reconstructed predecessor.
     """
-    from src.integrity_kernel import compute_canonical_object_hash
     from src.review.knowledge_path_v1 import is_structural_projection
     from src.review.knowledge_path_v1 import is_knowledge_object
     from src.review.beslisboom_path_v1 import is_boom_object
@@ -170,7 +169,6 @@ def current_revisions(rows, *, snapshot_id=None):
     Legacy rows retain their historical selection rule. Strict edges must refer
     to the exact immediately preceding stored revision in this WorkingRevision.
     """
-    from src.integrity_kernel import compute_canonical_object_hash
     from src.review.revision_window_v1 import RevisionWindow
     if isinstance(rows, RevisionWindow) and snapshot_id is not None and rows.snapshot_id != snapshot_id:
         raise ValueError('revision_scope_mismatch')
@@ -219,6 +217,31 @@ def current_revisions(rows, *, snapshot_id=None):
     return list(current.values())
 
 
+def diff_objects(previous: list[dict[str, Any]], current: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Compare active candidates by clean text, using only the latest revision of each object."""
+    def hashes(rows):
+        if len({row["object_id"] for row in rows}) != len(rows):
+            rows = current_revisions(rows)
+        result = {}
+        for row in rows:
+            if (row.get("governance") or {}).get("validation_status") == "superseded":
+                continue
+            if row.get("object_type") == "document":
+                continue
+            text = (row.get("content") or {}).get("clean_text")
+            if text:
+                result[text] = compute_canonical_object_hash(row)
+        return result
+
+    before, after = hashes(previous), hashes(current)
+    shared = before.keys() & after.keys()
+    return {
+        "added": sorted(after.keys() - before.keys()),
+        "removed": sorted(before.keys() - after.keys()),
+        "changed": sorted(text for text in shared if after[text] != before[text]),
+        "unchanged": sorted(text for text in shared if after[text] == before[text]),
+    }
+
 
 def with_current_revision(rows, revision):
     """Replace only the final occurrence, or append a genuinely new version."""
@@ -235,7 +258,6 @@ def with_current_revision(rows, revision):
 
 def validate_revision_write(previous, submitted, *, snapshot_id):
     """Called under the existing file lock / PostgreSQL row lock and CAS."""
-    from src.integrity_kernel import compute_canonical_object_hash
     old_current = {row["object_id"]: row for row in current_revisions(previous, snapshot_id=snapshot_id)}
     new_current = {row["object_id"]: row for row in current_revisions(submitted, snapshot_id=snapshot_id)}
     old = {(row["object_id"], row["object_version"]): row for row in previous}
@@ -290,7 +312,6 @@ def reprocessed_history(previous, generated, *, snapshot_id, actor):
     New identities remain initial candidates; this never matches text or sources.
     Removed knowledge candidates become terminal without erasing their history.
     """
-    from src.integrity_kernel import compute_canonical_object_hash
     prior = {row["object_id"]: row for row in current_revisions(previous, snapshot_id=snapshot_id)}
     retained_ids = {row["object_id"] for row in previous + generated if knowledge_revision(row)}
     retained = [deepcopy(row) for row in previous if row["object_id"] in retained_ids]
