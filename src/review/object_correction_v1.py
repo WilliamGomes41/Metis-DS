@@ -7,13 +7,12 @@ from typing import Any
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.publication.publish_authorization_v1 import invalidate_for_object
 from src.review.beslisboom_path_v1 import review_path_for_klasse
-from src.review.correction_preparation_v1 import prepare_correction
+from src.review.correction_preparation_v1 import has_legacy_unit_evidence, prepare_correction
 from src.review import ko_transitions_v1
 from src.review.review_cockpit_v1 import broncontext_parts
 from src.review.review_command_state_v1 import review_bindings_view, review_envelopes_view
 from src.review.review_ledger import append_event
 from src.settings.quality_evidence_v1 import review_evidence
-from src.vorming.decision_unit_construction_v1 import KEY as CONSTRUCTION_KEY
 from src.workflows.processing_archives_v1 import TREE_FIELDS
 
 
@@ -72,12 +71,11 @@ def correct_source_bound_object(self, **kwargs: Any) -> dict[str, Any]:
     ):
         return deepcopy(current)
     if not (review_path_for_klasse(self._envelope(snapshot_id)["class"]) == "boom"
-            and (current.get("metadata") or {}).get(CONSTRUCTION_KEY)):
+            and has_legacy_unit_evidence(current)):
         self._validate_source_bound_patch(
             snapshot_id=snapshot_id, object_id=object_id, patch=patch
         )
-    # Constructed units are validated by the kernel against immutable source
-    # fragments, including explicit merge refs unavailable in this text view.
+    # The kernel rejects retired units independently of the visible text.
     return self._correct_object_revision(**kwargs)
 
 
