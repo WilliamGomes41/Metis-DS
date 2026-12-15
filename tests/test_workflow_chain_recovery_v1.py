@@ -13,12 +13,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import zipfile
 from copy import deepcopy
 from pathlib import Path
 
 import pytest
 
+from scripts import migrate_workflow_identity_postgres
 from src.publication.canonical_publication_postgres_v1 import (
     PostgresCanonicalConfig,
     PostgresCanonicalPublicationStore,
@@ -364,13 +366,28 @@ def test_runtime_identity_store_never_imports_legacy_files(recovery_postgres: Po
     assert store.list_accounts() == []
 
 
-def test_identity_migration_is_explicit_operator_command() -> None:
-    script = (ROOT / "scripts" / "migrate_workflow_identity_postgres.py").read_text(encoding="utf-8")
-    asgi = (ROOT / "src" / "console_asgi.py").read_text(encoding="utf-8")
-    assert "--runtime" in script
-    assert "migrate_legacy_if_empty" in script
-    assert "store = CutoverPostgresWorkflowIdentityStore()" in asgi
-    assert "store = PostgresWorkflowIdentityStore()" not in asgi
+def test_identity_migration_is_explicit_operator_command(
+    tmp_path, production_console, complete_postgres, monkeypatch,
+) -> None:
+    runtime = tmp_path / "legacy"
+    runtime.mkdir()
+    account = {
+        "account_id": "acc-local", "username": "local-reviewer", "display_name": "Local Reviewer",
+        "roles": ["reviewer"], "password_salt": "00" * 16, "password_hash": "00" * 32,
+        "created_at": "2026-01-01T00:00:00Z",
+    }
+    (runtime / "accounts.json").write_text(json.dumps({"acc-local": account}), encoding="utf-8")
+
+    console = production_console(runtime=runtime)
+    store = console.workflow_identity_store
+    assert isinstance(store, CutoverPostgresWorkflowIdentityStore)
+    assert store.list_accounts() == []
+
+    # Invoke the operator command against the same disposable database.
+    monkeypatch.setenv("METIS_CANONICAL_DB_DSN", complete_postgres.dsn)
+    monkeypatch.setattr(sys, "argv", ["migrate_workflow_identity_postgres", "--runtime", str(runtime)])
+    assert migrate_workflow_identity_postgres.main() == 0
+    assert [row["account_id"] for row in store.list_accounts()] == ["acc-local"]
 
 
 def _successor(config: PostgresCanonicalConfig, sid: str, predecessor: str, *, number: int | None = None) -> None:
