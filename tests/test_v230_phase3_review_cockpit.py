@@ -10,7 +10,9 @@ from __future__ import annotations
 from tests.semantic_fixture_support import bind_fixture_selections
 
 import json
-import re
+from copy import deepcopy
+from html.parser import HTMLParser
+from xml.etree import ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -165,47 +167,107 @@ def _client(console: OperationsConsole, *, production_app) -> TestClient:
     return client
 
 
-def _card(html: str, object_id: str) -> str:
-    if 'class="ko-review-layout"' in html and object_id in html:
-        main = re.search(
-            r'<main(?=\s)[^>]*\sclass="(?:[^"]*\s)?ko-page(?:\s[^"]*)?"[^>]*>(.*?)</main>',
-            html,
-            re.S,
-        )
-        assert main is not None, "focused review main not found"
-        return main.group(1)
-    match = re.search(
-        rf'<article class="[^"]*review-card[^"]*"[^>]*>.*?</article>',
-        html,
-        flags=re.S,
-    )
-    if match and object_id in match.group(0):
-        return match.group(0)
-    raise AssertionError("review cockpit card not found")
+class _ReviewPage(HTMLParser):
+    """Read the server-rendered review fixture, independent of CSS and quoting."""
+
+    def __init__(self, html):
+        super().__init__()
+        self.tree = ET.TreeBuilder()
+        self.tree.start("root", {})
+        self.feed(html)
+        self.close()
+        self.tree.end("root")
+        self.root = self.tree.close()
+
+    def handle_starttag(self, tag, attrs):
+        self.tree.start(tag, {key: value or "" for key, value in attrs})
+        if tag in {"area", "base", "br", "col", "embed", "hr", "img", "input",
+                   "link", "meta", "param", "source", "track", "wbr"}:
+            self.tree.end(tag)
+
+    def handle_endtag(self, tag):
+        self.tree.end(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        self.tree.start(tag, dict(attrs))
+        self.tree.end(tag)
+
+    def handle_data(self, data):
+        self.tree.data(data)
 
 
-def _visible_text(html: str) -> str:
-    text = re.sub(r"<script\b[^>]*>.*?</script[^>]*>", " ", html, flags=re.S | re.IGNORECASE)
-    text = re.sub(r"<style\b[^>]*>.*?</style>", " ", text, flags=re.S | re.I)
-    text = re.sub(r"<[^>]+>", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
+def _text(node):
+    return " ".join(" ".join(node.itertext()).split())
 
 
-def _strip_hidden(html: str) -> str:
-    """Drop collapsed choosers from the primary surface. Hidden inputs stay."""
-    cleaned = re.sub(
-        r"<details\b[^>]*>.*?</details>",
-        " ",
-        html,
-        flags=re.S | re.I,
-    )
-    cleaned = re.sub(
-        r"<(div|section|aside|select)[^>]*\bhidden\b[^>]*>.*?</\1>",
-        " ",
-        cleaned,
-        flags=re.S | re.I,
-    )
-    return cleaned
+def _primary(node):
+    """Only for what is initially visible. Hidden controls can still be submitted."""
+    primary = deepcopy(node)
+    for parent in primary.iter():
+        if parent.tag == "details" and "open" not in parent.attrib:
+            parent.text = None
+            parent[:] = parent.findall("summary")[:1]
+            for summary in parent:
+                summary.tail = None
+        previous = None
+        for child in list(parent):
+            if (child.tag in {"script", "style", "template"}
+                    or "hidden" in child.attrib or child.get("aria-hidden") == "true"):
+                if previous is None:
+                    parent.text = (parent.text or "") + (child.tail or "")
+                else:
+                    previous.tail = (previous.tail or "") + (child.tail or "")
+                parent.remove(child)
+            else:
+                previous = child
+    return primary
+
+
+def _form(card):
+    form, = card.findall(".//form[@action='/review']")
+    assert form.get("method", "").lower() == "post"
+    return form
+
+
+def _card(html, object_id):
+    main, = _ReviewPage(html).root.iter("main")
+    identity, = _form(main).findall(".//input[@name='object_id']")
+    assert identity.get("value") == object_id
+    assert "disabled" not in identity.attrib
+    _form(_primary(main))
+    return main
+
+
+def _source(card):
+    source, = [d for d in card.iter("details") if _text(d.find("summary")) == "Bekijk in documentcontext"]
+    return source
+
+
+def _object_panel(card):
+    heading, = [h for h in card.iter("h2") if _text(h) == "Te beoordelen kennisobject"]
+    panel, = [s for s in card.iter("section") if heading.get("id") and s.get("aria-labelledby") == heading.get("id")]
+    return panel
+
+
+def _action(form, value, label, *, disabled=False):
+    buttons = form.findall(f".//button[@name='review_action'][@value='{value}']")
+    assert len(buttons) == 1, value
+    button = buttons[0]
+    assert "hidden" not in button.attrib
+    assert button.get("type", "submit") == "submit"
+    assert _text(button) == label
+    assert ("disabled" in button.attrib) == disabled
+
+
+def _assert_actions(form):
+    primary = _primary(form)
+    _action(primary, "approve", "Goedkeuren en opslaan", disabled=True)
+    _action(primary, "later", "Later beoordelen")
+    rejection, = [d for d in form.iter("details") if _text(d.find("summary")) == "Afwijzen"]
+    assert any(_text(d.find("summary")) == "Afwijzen" for d in primary.iter("details"))
+    _action(rejection, "reject", "Afwijzen met toelichting")
+    label, = [label for label in rejection.iter("label") if label.find(".//textarea[@name='comment']") is not None]
+    assert _text(label) == "Toelichting bij afwijzing"
 
 
 def _strip_locator(console: OperationsConsole, snapshot_id: str, object_id: str) -> None:
@@ -243,10 +305,11 @@ def _setup_adviseert(tmp_path: Path, *, production_app, production_console) -> t
         if obj.get("object_type") != "document"
     ]
     adviseert = _find_by_text(objects, "adviseert de verpleegkundige de risicofactoren")
-    html = _client(console, production_app=production_app).get(
+    response = _client(console, production_app=production_app).get(
         f"/review?document={receipt['snapshot_id']}&object={adviseert['object_id']}"
-    ).text
-    return console, accounts, receipt, adviseert, html
+    )
+    assert response.status_code == 200
+    return console, accounts, receipt, adviseert, response.text
 
 
 # ---------------------------------------------------------------------------
@@ -257,7 +320,7 @@ def _setup_adviseert(tmp_path: Path, *, production_app, production_console) -> t
 def test_review_cockpit_uses_fixed_ordinary_dutch_copy(tmp_path: Path, *, production_app, production_console) -> None:
     _console, _accounts, _receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
     card = _card(html, adviseert["object_id"])
-    visible = _visible_text(_strip_hidden(card))
+    visible = _text(_primary(card))
     for sentence in REVIEWER_COPY:
         assert sentence in visible, sentence
     assert "Full guideline remains unchanged" not in visible
@@ -270,30 +333,35 @@ def test_review_cockpit_uses_fixed_ordinary_dutch_copy(tmp_path: Path, *, produc
 def test_primary_surface_has_no_protocol_jargon_or_relation_chrome(tmp_path: Path, *, production_app, production_console) -> None:
     _console, _accounts, _receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
     card = _card(html, adviseert["object_id"])
-    primary = _strip_hidden(card)
-    visible = _visible_text(primary)
+    visible = _text(_primary(card))
     for token in PROTOCOL_JARGON:
-        assert token not in primary, token
         assert token not in visible, token
     assert "Relatie bevestigen" not in html
-    assert "data-parent-choice-list" not in primary
-    assert 'aria-label="Inhoudsopgave"' not in primary
-    assert "Koppen uit de hoofdtekst" not in primary
-    assert "toc-headings" not in primary
+    assert not any("data-parent-choice-list" in element.attrib for element in card.iter())
+    assert not any(element.get("aria-label") == "Inhoudsopgave" for element in card.iter())
+    assert "Koppen uit de hoofdtekst" not in visible
 
 
 def test_review_has_source_then_object_and_one_compact_confirmation(tmp_path: Path, *, production_app, production_console) -> None:
-    _console, _accounts, _receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
+    console, _, receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
+    url = f"/review?document={receipt['snapshot_id']}&object={adviseert['object_id']}"
+    credentials = {"username": "researcher.rita", "password": "rita-secret"}
+    console.create_account(**credentials, roles=("researcher",))
+    with TestClient(production_app(console), follow_redirects=False) as client:
+        assert client.get(url).status_code == 401
+        assert client.post("/login", data=credentials).status_code == 303
+        denied = client.get(url)
+        assert denied.status_code == 403
+        assert "adviseert de verpleegkundige" not in denied.text
     card = _card(html, adviseert['object_id'])
-    assert card.index('ko-document-context') < card.index('ko-object-panel')
-    form = re.search(r'<form[^>]*data-ko-assessment-form[^>]*>.*?</form>', card, re.S)
-    assert form
-    assert form.group().count('value="approve"') == 1
-    for field in ('applicable', 'complete', 'placed_correctly'):
-        assert form.group().count('name="' + field + '"') == 2
-    assert 'Goedkeuren en opslaan' in form.group()
-    for field in ('suitability', 'type_action', 'eindoordeel', 'documentpositie_action'):
-        assert 'name="' + field + '"' not in form.group()
+    nodes = list(card.iter())
+    assert nodes.index(_source(card)) < nodes.index(_object_panel(card))
+    form = _form(card)
+    _assert_actions(form)
+    for field in ("applicable", "complete", "placed_correctly"):
+        assert len(form.findall(f".//input[@name='{field}']")) == 2
+    for field in ("suitability", "type_action", "eindoordeel", "documentpositie_action"):
+        assert form.find(f".//*[@name='{field}']") is None
 
 
 # ---------------------------------------------------------------------------
@@ -304,11 +372,10 @@ def test_review_has_source_then_object_and_one_compact_confirmation(tmp_path: Pa
 def test_step_a_shows_selected_passage_without_selection_explanation(tmp_path: Path, *, production_app, production_console) -> None:
     _console, _accounts, _receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
     card = _card(html, adviseert['object_id'])
-    claim = re.search(r'<p class="ko-claim"[^>]*>(.*?)</p>', card, re.S).group(1)
-    assert 'adviseert de verpleegkundige' in claim
-    assert 'why-selected' not in card
-    assert 'Aanbeveling' in card
-    assert 'Geselecteerd omdat dit een volledige aanbeveling is.' not in card
+    panel = _text(_object_panel(_primary(card)))
+    assert "adviseert de verpleegkundige" in panel
+    assert "Aanbeveling" in panel
+    assert "Geselecteerd omdat dit een volledige aanbeveling is." not in _text(card)
 
 
 # ---------------------------------------------------------------------------
@@ -319,27 +386,17 @@ def test_step_a_shows_selected_passage_without_selection_explanation(tmp_path: P
 def test_step_b_broncontext_is_surrounding_freeze_not_card_enlarge(tmp_path: Path, *, production_app, production_console) -> None:
     console, _accounts, receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
     card = _card(html, adviseert["object_id"])
-    step = re.search(r'<details class="ko-document-context".*?</details>', card, re.S).group()
-    visible = _visible_text(step)
-    assert "Bekijk in documentcontext" in step
+    step = _source(card)
+    visible = _text(step)
     assert PREV_CONDITION in visible
     assert NEXT_OVERLEG in visible
     assert CURRENT_HEADING in visible
     assert ANCESTOR_HEADING in visible
-    marked = re.search(
-        r'<mark\b[^>]*>(.*?)</mark>',
-        step,
-        flags=re.S,
-    )
-    assert marked, "source_text_exact must be visually marked inside surrounding context"
-    assert "adviseert de verpleegkundige" in _visible_text(marked.group(1))
-    admission = _admission(adviseert)
-    source_exact = str(admission.get("source_text_exact") or "")
-    assert source_exact
-    assert source_exact in step or "adviseert de verpleegkundige" in marked.group(1)
-    # MUST NOT merely enlarge the same truncated card sentence.
+    source_exact = _admission(adviseert)["source_text_exact"]
+    assert source_exact and "adviseert de verpleegkundige" in source_exact
+    assert any(source_exact in _text(mark) for mark in step.iter("mark"))
     assert PREV_CONDITION != ADVISEERT
-    assert 'class="object-text"' not in step
+    admission = _admission(adviseert)
     scan = _scan_of(adviseert)
     assert PREV_CONDITION in str(admission.get("context_before") or scan.get("previous_paragraph") or "")
     opened = console.open_source_passage(
@@ -352,11 +409,13 @@ def test_step_b_broncontext_is_surrounding_freeze_not_card_enlarge(tmp_path: Pat
 def test_broncontext_is_not_a_css_zoom_of_the_card_snippet(tmp_path: Path, *, production_app, production_console) -> None:
     _console, _accounts, _receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
     card = _card(html, adviseert["object_id"])
-    step = re.search(r'<details class="ko-document-context".*?</details>', card, re.S).group()
-    assert "transform: scale" not in step.casefold()
-    assert "font-size: 2" not in step.casefold()
-    assert PREV_CONDITION in _visible_text(step)
-    assert _visible_text(step).count("adviseert de verpleegkundige") >= 1
+    step = _source(card)
+    for element in step.iter():
+        style = "".join(element.get("style", "").casefold().split())
+        assert "transform:scale" not in style
+        assert "font-size:2" not in style
+    assert PREV_CONDITION in _text(step)
+    assert "adviseert de verpleegkundige" in _text(step)
 
 
 # ---------------------------------------------------------------------------
@@ -367,12 +426,16 @@ def test_broncontext_is_not_a_css_zoom_of_the_card_snippet(tmp_path: Path, *, pr
 def test_step_c_suitability_options_are_ordinary_dutch(tmp_path: Path, *, production_app, production_console) -> None:
     _console, _accounts, _receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
     card = _card(html, adviseert['object_id'])
-    questions = re.findall(r'<fieldset class="ko-question">.*?</fieldset>', card, re.S)
+    questions = list(_form(_primary(card)).iter("fieldset"))
     assert len(questions) == 3
-    for question in questions:
-        assert '> Ja</label>' in question and '> Aanpassen</label>' in question
-        assert ' checked' not in question
-        assert ' required' in question
+    for field, copy in zip(("applicable", "complete", "placed_correctly"), REVIEWER_COPY, strict=True):
+        question, = [q for q in questions if _text(q.find("legend")) == copy]
+        for value, text in (("yes", "Ja"), ("adjust", "Aanpassen")):
+            label, = [label for label in question.iter("label") if _text(label) == text]
+            option, = label.iter("input")
+            assert option.get("type") == "radio" and option.get("name") == field
+            assert option.get("value") == value and "required" in option.attrib
+            assert "checked" not in option.attrib and "disabled" not in option.attrib
 
 
 # ---------------------------------------------------------------------------
@@ -383,20 +446,18 @@ def test_step_c_suitability_options_are_ordinary_dutch(tmp_path: Path, *, produc
 def test_source_position_does_not_invent_a_missing_current_parent(tmp_path: Path, *, production_app, production_console) -> None:
     _console, _accounts, _receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
     card = _card(html, adviseert['object_id'])
-    question = re.search(r'<fieldset class="ko-question"><legend>Staat dit op de juiste plek\?.*?</fieldset>', card, re.S).group()
-    assert adviseert.get('parent_object_id') is None
-    assert 'Geen bovenliggende kop vastgelegd.' in question
-    assert 'data-current-parent' not in question
-    source = re.search(r'<details class="ko-document-context"[^>]*>.*?</details>', card, re.S).group()
-    assert CURRENT_HEADING in _visible_text(source)
-    assert 'Andere plek kiezen' not in question
-    assert '/source-selection?' not in question
-    assert 'data-parent-choice-list' not in card
-    assert 'name="parent_choice"' not in card
+    question, = [q for q in _form(card).iter("fieldset") if _text(q.find("legend")) == REVIEWER_COPY[2]]
+    assert adviseert.get("parent_object_id") is None
+    assert "Geen bovenliggende kop vastgelegd." in _text(question)
+    assert not any("data-current-parent" in node.attrib for node in question.iter())
+    assert CURRENT_HEADING in _text(_source(card))
+    assert "Andere plek kiezen" not in _text(question)
+    assert not any("/source-selection?" in link.get("href", "") for link in question.iter("a"))
+    assert not any("data-parent-choice-list" in node.attrib for node in card.iter())
+    assert card.find(".//*[@name='parent_choice']") is None
 
 
 def test_heading_chooser_browse_does_not_silently_select(tmp_path: Path, *, production_app, production_console) -> None:
-    from copy import deepcopy
     from tests.test_formation_repair_workplace import classification_system
     console, client, _, _, sid, objects = classification_system(tmp_path, production_app=production_app, production_console=production_console)
     obj = objects[0]
@@ -416,9 +477,9 @@ def test_heading_chooser_browse_does_not_silently_select(tmp_path: Path, *, prod
 def test_step_e_starts_from_metis_proposal_not_only_unconfirmed(tmp_path: Path, *, production_app, production_console) -> None:
     _console, _accounts, _receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
     card = _card(html, adviseert['object_id'])
-    assert '<p class="ko-type">Aanbeveling</p>' in card
-    assert 'name="confirmed_object_type"' not in card
-    assert 'task=repair' not in card
+    assert any(_text(node) == "Aanbeveling" for node in _object_panel(_primary(card)).iter())
+    assert card.find(".//*[@name='confirmed_object_type']") is None
+    assert not any("task=repair" in node.get("href", "") for node in card.iter())
     assert adviseert.get('confirmed_object_type') != 'recommendation'
 
 
@@ -429,11 +490,10 @@ def test_unknown_strength_blocks_compact_confirmation_without_a_default(tmp_path
     descriptor = displayed_review_descriptor(adviseert, [adviseert], 'richtlijn')
     assert not descriptor.can_confirm
     assert 'recommendation_semantics_required' in descriptor.issues
-    button = re.search(r'<button[^>]+value="approve"[^>]*>', card).group()
-    assert 'disabled' in button
-    assert 'Sterkte niet vermeld' not in card
-    assert 'name="recommendation_strength"' not in card
-    assert not re.search(r'<input[^>]*checked', card)
+    _action(_form(card), "approve", "Goedkeuren en opslaan", disabled=True)
+    assert "Sterkte niet vermeld" not in _text(card)
+    assert card.find(".//*[@name='recommendation_strength']") is None
+    assert card.find(".//input[@checked]") is None
 
 
 # ---------------------------------------------------------------------------
@@ -444,11 +504,30 @@ def test_unknown_strength_blocks_compact_confirmation_without_a_default(tmp_path
 def test_step_f_eindoordeel_options(tmp_path: Path, *, production_app, production_console) -> None:
     _console, _accounts, _receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
     card = _card(html, adviseert['object_id'])
-    assert 'Goedkeuren en opslaan' in card
-    assert 'task=repair' not in card and 'Later beoordelen' in card
-    assert '<summary>Afwijzen</summary>' in card
-    assert 'value="reject"' in card and 'Toelichting bij afwijzing' in card
-    assert 'Revisie vragen' not in card
+    _assert_actions(_form(card))
+    assert not any("task=repair" in node.get("href", "") for node in card.iter())
+    assert "Revisie vragen" not in _text(card)
+
+
+def test_review_action_contract_survives_formatting_but_requires_rejection(tmp_path, *, production_app, production_console):
+    _, _, _, obj, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
+    form = _form(_card(html, obj["object_id"]))
+    for button in form.iter("button"):
+        attrs = dict(reversed(button.items()))
+        button.attrib.clear()
+        button.attrib.update(attrs)
+        button.attrib.pop("class", None)
+        button.text = "  " + button.text + "  "
+    updated, = _ReviewPage(ET.tostring(form, encoding="unicode", method="html")).root.iter("form")
+    _assert_actions(updated)
+    rejection, = [d for d in updated.iter("details") if _text(d.find("summary")) == "Afwijzen"]
+    rejection.set("hidden", "")
+    with pytest.raises(AssertionError):
+        _assert_actions(updated)
+    del rejection.attrib["hidden"]
+    updated.find(".//button[@value='reject']").set("type", "button")
+    with pytest.raises(AssertionError):
+        _assert_actions(updated)
 
 
 def test_one_save_stores_suitability_documentpositie_type_and_eindoordeel(tmp_path: Path, *, production_app, production_console) -> None:
@@ -574,8 +653,8 @@ def test_save_redirects_to_next_ordinary_object(tmp_path: Path, *, production_ap
     # task using fresh state rather than scanning the document in the POST.
     opened = client.get(location)
     assert opened.status_code == 200
-    assert f'name="object_id" value="{nxt["object_id"]}"' in opened.text
-    assert f'name="object_id" value="{adviseert["object_id"]}"' not in opened.text
+    card = _card(opened.text, nxt["object_id"])
+    assert not any(node.get("value") == adviseert["object_id"] for node in card.findall(".//input[@name='object_id']"))
 
 
 # ---------------------------------------------------------------------------
@@ -614,10 +693,10 @@ def test_ordinary_queue_and_index_remain_allowed_only(tmp_path: Path, *, product
     control = client.get(
         f"/review?document={receipt['snapshot_id']}&task=inventory"
     ).text
-    slow = index.split('class="review-lane-slow"', 1)[-1].split("review-blocked-audit", 1)[0]
+    slow = _text(_ReviewPage(index).root.find(".//main"))
     assert DJG not in slow
     assert "adviseert de verpleegkundige" in slow
-    assert "review-passage-inventory" in control
+    assert any(_text(title) == "Jouw open kennisobjecten" for title in _ReviewPage(control).root.iter("h2"))
 
 
 def test_boom_path_is_unchanged_and_publish_stays_blocked(tmp_path: Path, *, production_console) -> None:
@@ -870,8 +949,8 @@ def test_failed_review_does_not_persist_parent_relation(tmp_path: Path, *, produ
 def test_empty_suitability_is_rejected_and_creates_no_approval_binding(tmp_path: Path, *, production_app, production_console) -> None:
     console, accounts, receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
     card = _card(html, adviseert["object_id"])
-    assert 'name="applicable"' in card
-    assert not re.search(r'<input[^>]+name="suitability"', card)
+    assert _form(card).find(".//input[@name='applicable']") is not None
+    assert card.find(".//input[@name='suitability']") is None
     client = _client(console, production_app=production_app)
     posted = client.post(
         "/review",
@@ -917,11 +996,10 @@ def test_empty_suitability_is_rejected_and_creates_no_approval_binding(tmp_path:
 def test_compact_answers_do_not_silently_confirm_unknown_semantics(tmp_path: Path, *, production_app, production_console) -> None:
     _console, _accounts, _receipt, adviseert, html = _setup_adviseert(tmp_path, production_app=production_app, production_console=production_console)
     card = _card(html, adviseert['object_id'])
-    assert re.search(r'<button[^>]+value="approve"[^>]+disabled', card)
-    assert not re.search(r'<input[^>]*checked', card)
-    assert 'name="type_action"' not in card
-    assert 'name="recommendation_strength"' not in card
-    assert len(re.findall(r'<button[^>]+value="approve"', card)) == 1
+    _action(_form(card), "approve", "Goedkeuren en opslaan", disabled=True)
+    assert card.find(".//input[@checked]") is None
+    for field in ("type_action", "recommendation_strength"):
+        assert card.find(f".//*[@name='{field}']") is None
 
 
 def test_phase3_does_not_mutate_passage_register_or_add_gold_metrics() -> None:
