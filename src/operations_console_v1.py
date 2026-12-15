@@ -12,7 +12,7 @@ from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, docl
 from src.workflows.operational_document_inputs_v1 import admission_requested
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.ingest.document_intake_v1 import receive_document
-from src.ingest.document_registration_v1 import CAPTURED, PROCESSING_NOT_STARTED, ValidatedUpload
+from src.ingest.document_registration_v1 import CAPTURED, PROCESSING_NOT_STARTED, ValidatedUpload, document_receipt
 from src.ingest.ingest_limits_v1 import UrlFetcher, default_url_fetcher
 from src.ingest.source_validation_v1 import (
     classify_official_file as classify_official_file,
@@ -1179,10 +1179,8 @@ class OperationsConsole:
             raise ConsoleError("source_processing_strategy_unconfigured")
         return strategy.prepare(kind, path, **command)
 
-    @diagnostic_phase("document_summary")
     def _receipt(self, envelope: dict[str, Any]) -> dict[str, Any]:
-        with diagnostic_phase("payload_copy"):
-            return deepcopy({key: value for key, value in envelope.items() if key != "semantic_replay"})
+        return document_receipt(envelope)
 
     @diagnostic_phase("objects_read")
     def snapshot_objects(
