@@ -42,7 +42,6 @@ import time
 from contextlib import AbstractContextManager, contextmanager, suppress
 from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
-from functools import partialmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator
 
@@ -1431,7 +1430,6 @@ class OperationsConsole:
         return reviewer
 
     _apply_review_decision = first_review_v1.apply_review_decision
-    review_object = partialmethod(_apply_review_decision, None)
 
     approve_second_review = second_review_v1.approve_second_review
     reject_second_review = second_review_v1.reject_second_review

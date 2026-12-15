@@ -6,7 +6,6 @@ workflow store or service is introduced.
 from __future__ import annotations
 
 import html
-from functools import partialmethod
 from copy import deepcopy
 from typing import Any, Callable
 
@@ -260,8 +259,6 @@ class ClosedLoopReviewConsole(ProportionateReviewConsole):
             if repair is not None:
                 repair.recorded(self, self.objects_revision(snapshot_id))
             return deepcopy(self.snapshot_objects(snapshot_id))
-
-    review_object = partialmethod(_review_with_follow_up, None)
 
     def _current_object(self, snapshot_id: str, object_id: str) -> dict[str, Any]:
         # Borrow the current rows and copy only the one the caller owns.

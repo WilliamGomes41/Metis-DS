@@ -56,6 +56,13 @@ from src.vorming.recommendation_semantics_v1 import (
 from src.workflows import review_mutation_v1 as review_mutation
 
 
+def apply_review_submission(self, **command: Any) -> list[dict[str, Any]]:
+    """Run ordinary review inside the caller's command, without repair authority."""
+    self._require_mutable_working_revision(str(command.get("snapshot_id") or ""))
+    self._review_with_repair_gate(**command)
+    return self._review_with_follow_up(**command)
+
+
 def apply_review_decision(
     self, repair=None, /, *,
     actor_id: str,
