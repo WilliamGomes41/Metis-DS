@@ -183,7 +183,7 @@ This baseline should be updated in the same pull request whenever code or protoc
 
 ## Docker builds
 
-Run from the root of a clean checkout. All four recipes use the repository root as the build context.
+Run from the root of a clean checkout. Both recipes use the repository root as the build context.
 
 | Image | Command |
 |---|---|
@@ -203,6 +203,19 @@ The root symlink keeps `docker build .` available on checkouts with symlink supp
 Use the explicit service command on systems that check out symlinks as text files.
 For development, use `docker compose -f .devcontainer/compose.yml build workspace runner`.
 The development targets retain their own Dockerfile and ignore file.
+
+The service targets copy runtime inputs explicitly. Keep `tests/` available to
+Docling in the shared build context. The Product API smoke test mounts it
+read-only for schema setup. Service installs skip pip bytecode compilation
+to reduce layer size, which can increase cold-start time. Keep `openpyxl`
+while the public `retrieval` extra promises it to downstream consumers.
+
+For a size comparison, build both revisions with the same Python base digest.
+Record `docker image inspect --format '{{.Size}}' IMAGE` and compare
+`docker run --rm IMAGE python -m pip freeze --all` per target. Run the CI
+input hash check, `audit-current` and `tests/check_service_image.sh` on each.
+For rollback, select the saved previous image ID for each service and repeat
+the same audit and smoke tests with the matching revision's input checks.
 
 Both PDF container checks use 2 GiB and two CPUs with a 1536 MiB converter limit.
 Set `METIS_DOCLING_MAX_RSS_MIB=1536` explicitly when reproducing the standalone
