@@ -4,7 +4,10 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+import json
+import os
 from pathlib import Path
+import subprocess
 
 import yaml
 
@@ -117,3 +120,36 @@ def test_aggregation_only_starts_postgres_for_historical_reproductions():
                  "(startsWith(github.head_ref, 'codex/d6a') || github.head_ref == 'fix/a08-review-completion')")
     assert install['if'] == condition
     assert gate['services']['postgres']['image'] == "${{ " + condition + " && 'postgres:16' || '' }}"
+
+
+def test_baseline_requires_successful_main_push_on_exact_sha(tmp_path):
+    step = next(s for s in workflow("ci.yml")["jobs"]["test"]["steps"] if s.get("id") == "baseline")
+    sha = "a" * 40
+    good = dict(id=42, head_sha=sha, head_branch="main", event="push",
+                path=".github/workflows/ci.yml", status="completed", conclusion="success")
+    other = [dict(good, id=1, **change) for change in (
+        {"head_sha": "b" * 40}, {"event": "pull_request"}, {"head_branch": "topic"},
+        {"path": ".github/workflows/other.yml"}, {"status": "in_progress"},
+        {"conclusion": "failure"}, {"conclusion": "cancelled"}, {"conclusion": None},
+    )]
+    output = tmp_path / "output"
+    # Model the observed GitHub response for a successful run absent from the filtered list.
+    command = """
+    gh() {
+      case "$2" in
+        *status=success*) echo '{"workflow_runs":[]}' ;;
+        *) echo "$RESPONSE" ;;
+      esac
+    }
+    """ + step["run"]
+    for runs in ([], other, other + [good]):
+        output.write_text("")
+        env = dict(os.environ, GITHUB_OUTPUT=str(output), BASE_SHA=sha, GITHUB_REPOSITORY="test/repo",
+                   RESPONSE=json.dumps({"workflow_runs": runs}))
+        result = subprocess.run(["bash", "-ec", command], env=env, capture_output=True, text=True)
+        if good in runs:
+            assert result.returncode == 0, result.stderr
+            assert output.read_text().strip() == "run_id=42"
+        else:
+            assert result.returncode != 0
+            assert not output.read_text()

@@ -554,8 +554,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&head_sha=$BASE_SHA&status=success" \
-            --jq '.workflow_runs[0].id // empty')
+          # GitHub's status=success filter can omit a completed, successful push.
+          # Verify the returned run itself before downloading any evidence.
+          set -o pipefail
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&head_sha=$BASE_SHA" |
+            jq -r --arg sha "$BASE_SHA" '
+              first(.workflow_runs[] | select(
+                .head_sha == $sha and .head_branch == "main" and .event == "push" and
+                .path == ".github/workflows/ci.yml" and
+                .status == "completed" and .conclusion == "success"
+              ) | .id) // empty')
           [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "::error::Missing successful CI for $BASE_SHA"; exit 1; }
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
       - name: Download the base test evidence
