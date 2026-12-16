@@ -56,3 +56,9 @@ def test_synthetic_navigation_runs_without_a_database(tmp_path):
     previous, batched = report["results"]
     assert previous["review_documents"] == batched["review_documents"] == 2
     assert batched["read_calls"] == {"summaries": 1, "releases": 1, "objects": 1, "bindings": 1}
+
+
+def test_generated_rollback_fixture_is_valid_python():
+    from scripts.benchmarks.console_fixture import ROLLBACK
+
+    compile(ROLLBACK, "complete_workflow_support.py", "exec")

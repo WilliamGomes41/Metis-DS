@@ -18,7 +18,6 @@ PORTION = [
 ROLLBACK = '''@pytest.fixture
 def _isolated_console_postgres(monkeypatch):
     import os
-from pathlib import Path
     import psycopg
     from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalConfig
     from src.workflows.workflow_transaction_v1 import _ACTIVE_CONNECTION
