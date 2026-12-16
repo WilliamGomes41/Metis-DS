@@ -20,7 +20,7 @@ fi
 export PGSSLROOTCERT
 export PGDATABASE=metis PGCONNECT_TIMEOUT=10 PGOPTIONS='-c default_transaction_read_only=on'
 if [[ $(git rev-parse HEAD) != "$release_sha" ||
-      $(git rev-parse HEAD:db/migrations) != 8c6b7fc6dab5cf8fe4141e84da037480b0f1ef1d ||
+      $(git rev-parse HEAD:db/migrations) != 2e6040536b4036f934ddf3a2bec769ce2d4a07e9 ||
       $(git rev-parse HEAD:db/schema_v2.sql) != ef9cff973709767e090e889d7f0eb2c704499d37 ]]; then
     echo 'STOP: checkout or schema inputs differ from the verified reference' >&2
     exit 1
