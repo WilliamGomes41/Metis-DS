@@ -3,14 +3,13 @@
 import argparse
 import json
 import platform
-import statistics
 import subprocess
-import tempfile
+import sys
 from pathlib import Path
-from time import perf_counter
 
-from src.vorming.extract_html_v1 import extract
-from src.vorming.prepared_source_views_v1 import prepare
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.benchmarks.review_source_scaling import measure
 
 
 def main():
@@ -22,26 +21,9 @@ def main():
     args = parser.parse_args()
     if len(args.sizes) < 2 or min(args.sizes) <= 0 or args.repeats < 1:
         parser.error('at least two positive sizes and one repetition are required')
-    commit = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
-    dirty = bool(subprocess.run(['git', 'status', '--porcelain'], capture_output=True, text=True, check=True).stdout.strip())
-    results = []
-    with tempfile.TemporaryDirectory() as directory:
-        source = Path(directory) / 'source.html'
-        for continued in (False, True):
-            for size in args.sizes:
-                text = 'de patiënt heeft ondersteuning nodig bij dagelijkse verzorging' + ('' if continued else '.')
-                source.write_text('<html><body>' + ('<p>' + text + '</p>') * size + '</body></html>', encoding='utf-8')
-                fragments = extract(source, document_id='synthetic-document', source_id='synthetic-source')
-                times = []
-                for _ in range(args.repeats):
-                    start = perf_counter()
-                    prepared = prepare(fragments)
-                    times.append(perf_counter() - start)
-                blocks = len(prepared.fragments.blocks)
-                if continued and blocks != 1:
-                    raise RuntimeError('fixture no longer exercises a single continued source block')
-                results.append({'continued': continued, 'fragments': len(fragments), 'blocks': blocks,
-                                'samples_seconds': times, 'median_seconds': statistics.median(times)})
+    commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    dirty = bool(subprocess.run(['git', 'status', '--porcelain'], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip())
+    results = measure(args.sizes, args.repeats)
     print(json.dumps({'commit': commit, 'working_tree_dirty': dirty, 'python': platform.python_version(),
                       'scope': 'synthetic source preparation only; no HTTP, PostgreSQL or production data',
                       'results': results}, indent=2))

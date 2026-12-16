@@ -2,6 +2,17 @@
 
 Metis helpt V&VN om richtlijnen en andere brondocumenten om te zetten in kennis die mensen kunnen beoordelen, publiceren en terugvinden. Bij ieder kennisobject blijft zichtbaar uit welke bronpassage het komt en welke context erbij hoort.
 
+## Waar vind ik wat?
+
+| Onderdeel | Direct naar |
+| --- | --- |
+| Applicatie | [Broncode](src/) · [Huisstijl](assets/) · [Desktop](desktop/) |
+| Gegevens | [Invoer en testgegevens](data/) · [Schema’s](schemas/) · [Database](db/) |
+| Ontwikkeling | [Scripts](scripts/) · [Prestatiemetingen](scripts/benchmarks/) · [Tests](tests/) · [Voorbeelden](examples/) |
+| Configuratie en uitrol | [Instellingen](config/) · [Afhankelijkheden](dependencies/) · [Docker](deployment/docker/) · [GitHub Actions](.github/workflows/) |
+| Beleid en uitleg | [Protocol](PROTOCOL.md) · [Handleidingen](docs/README.md) · [Beveiliging](SECURITY.md) |
+| Onderzoek en controle | [Experimenten](experiments/) · [Bewijs](evidence/) · [Uitvoer en servicegegevens](output/) |
+
 ## Van bron naar gepubliceerde kennis
 
 1. **Inleveren** — het brondocument wordt opgeslagen. Verwerking start afzonderlijk.
