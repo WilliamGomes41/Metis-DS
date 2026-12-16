@@ -22,6 +22,8 @@ Onderzoekers, reviewers en publishers werken in de Metis-webomgeving, ieder met 
 
 ## Wegwijzer voor ontwerp en ontwikkeling
 
+De [documentatiewegwijzer](docs/README.md) bundelt handleidingen, voorbeeldclients en historisch bewijs.
+
 - [Geldende productregels](PROTOCOL.md) — wat Metis moet waarborgen bij verwerking, beoordeling, publicatie en beveiliging.
 - [Doelarchitectuur](docs/architecture/doelarchitectuur.md) — voorstel voor de verdeling van verantwoordelijkheden en de evaluatie na stabilisatie. De keuze over herbouw staat open.
 - [Werkvoorraad en opdrachten in Linear](docs/agents/issue-tracker.md) — projecten, afhankelijkheden en acceptatiecriteria.
