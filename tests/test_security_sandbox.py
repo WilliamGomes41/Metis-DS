@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from scripts import security_sandbox as sandbox
+from scripts.sandbox import control
 
 
 def test_application_does_not_inherit_production_credentials():
@@ -194,13 +195,13 @@ def test_root_readonly_check_uses_mount_flags_not_permissions():
 
 
 def test_runner_routes_rt_through_security_sandbox_gate():
-    runner = (sandbox.ROOT / "scripts/sandbox_runner.sh").read_text()
+    runner = (sandbox.ROOT / "scripts/sandbox/runner.sh").read_text()
     assert "python scripts/security_sandbox.py $cmd" in runner
     assert "subprocess.call" not in runner
 
 
 def test_probe_uses_mount_flags_and_explicit_egress_errors():
-    probe = (sandbox.ROOT / "scripts/sandbox_probe.sh").read_text()
+    probe = (sandbox.ROOT / "scripts/sandbox/probe.sh").read_text()
     assert "touch /.ro-probe" not in probe
     assert "mount_is_readonly" in probe and "egress_error_is_explicit" in probe
 
@@ -289,7 +290,6 @@ def test_runner_and_workspace_mount_control_volume_read_only():
 
 
 def test_tested_code_cannot_overwrite_control_files(tmp_path):
-    from scripts import sandbox_control as control
     jobs = tmp_path / "control" / "jobs"
     jobs.mkdir(parents=True)
     for name in ("ready", "jobs/1.exit", "jobs/1.log"):
@@ -306,7 +306,6 @@ def test_tested_code_cannot_overwrite_control_files(tmp_path):
 
 @pytest.mark.parametrize("rc", ["", "0 forged", "abc", "-1x"])
 def test_unparseable_runner_result_counts_as_failed(tmp_path, rc):
-    from scripts import sandbox_control as control
     ctl, art = tmp_path / "control", tmp_path / "artifacts"
     (ctl / "jobs").mkdir(parents=True); art.mkdir()
     (ctl / "jobs" / "7.request").write_text("test")
@@ -317,7 +316,6 @@ def test_unparseable_runner_result_counts_as_failed(tmp_path, rc):
 
 
 def test_valid_runner_result_is_copied_and_pending_job_has_no_verdict(tmp_path):
-    from scripts import sandbox_control as control
     ctl, art = tmp_path / "control", tmp_path / "artifacts"
     (ctl / "jobs").mkdir(parents=True); art.mkdir()
     assert control.publish(ctl, art, "8") is False and not (ctl / "jobs" / "8.exit").exists()
@@ -328,7 +326,6 @@ def test_valid_runner_result_is_copied_and_pending_job_has_no_verdict(tmp_path):
 
 
 def test_ready_only_with_fresh_runner_heartbeat(tmp_path):
-    from scripts import sandbox_control as control
     ctl, art = tmp_path / "control", tmp_path / "artifacts"
     ctl.mkdir(); art.mkdir()
     control.refresh_ready(ctl, art, now=1000.0)
@@ -341,7 +338,6 @@ def test_ready_only_with_fresh_runner_heartbeat(tmp_path):
 
 
 def test_dispatch_moves_requests_and_rt_into_control_volume(tmp_path):
-    from scripts import sandbox_control as control
     req, ctl = tmp_path / "requests", tmp_path / "control"
     (req / "rt").mkdir(parents=True); ctl.mkdir()
     (req / "rt" / "test_x.py").write_text("def test_x(): pass\n")
@@ -421,6 +417,19 @@ def _networks(block):
     return found
 
 
+def test_sandbox_entrypoints_resolve_in_the_mounted_checkout():
+    services = _compose_services()
+    for service, interpreter, script in (
+        ("runner", "bash", "runner.sh"),
+        ("control", "python", "control.py"),
+    ):
+        path = f"scripts/sandbox/{script}"
+        assert f'command: ["{interpreter}", "/workspaces/metis/{path}"]' in services[service]
+        assert (sandbox.ROOT / path).is_file()
+    runner = (sandbox.ROOT / "scripts/sandbox/runner.sh").read_text()
+    assert "bash /workspaces/metis/scripts/sandbox/probe.sh" in runner
+
+
 def test_only_egress_free_services_join_the_sandbox_network():
     # Sherlock P1 (f7e276b): rt-code MAG NIET een container met internet bereiken.
     services = _compose_services()
@@ -434,7 +443,6 @@ def test_only_egress_free_services_join_the_sandbox_network():
 
 def test_rt_request_without_fresh_payload_is_refused_and_old_tree_cleared(tmp_path):
     # Sherlock P2: een rt-job MAG NOOIT de testboom van een vorige job hergebruiken.
-    from scripts import sandbox_control as control
     req, ctl = tmp_path / "requests", tmp_path / "control"
     req.mkdir(); (ctl / "rt").mkdir(parents=True)
     (ctl / "rt" / "test_old.py").write_text("def test_old(): pass\n")
@@ -447,7 +455,6 @@ def test_rt_request_without_fresh_payload_is_refused_and_old_tree_cleared(tmp_pa
 
 
 def test_rt_payload_is_consumed_so_next_rt_request_cannot_reuse_it(tmp_path):
-    from scripts import sandbox_control as control
     req, ctl = tmp_path / "requests", tmp_path / "control"
     (req / "rt").mkdir(parents=True); ctl.mkdir()
     (req / "rt" / "test_x.py").write_text("def test_x(): pass\n")

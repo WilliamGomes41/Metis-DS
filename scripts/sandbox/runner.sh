@@ -24,7 +24,7 @@ while true; do
       *) echo "rejected: $cmd" > "$ART/$id.log"; echo 2 > "$ART/$id.rc"; continue ;;
     esac
     if [ "$cmd" = probe ]; then
-      bash /workspaces/metis/scripts/sandbox_probe.sh > "$ART/$id.log" 2>&1
+      bash /workspaces/metis/scripts/sandbox/probe.sh > "$ART/$id.log" 2>&1
     else
       # rt included: security_sandbox.py runs assert_isolated_network() in this job before pytest.
       # shellcheck disable=SC2086
