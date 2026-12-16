@@ -3,6 +3,12 @@
 Een offline Codespace voor lokale scans en automatische beveiligingstests van
 Metis. Gebruik alleen synthetische fixtures en zelfgemaakte testdocumenten.
 
+De interne scripts voor de runner, de controlecontainer en de netwerkproef staan
+in [scripts/sandbox/](../scripts/sandbox/). Start opdrachten via `scripts/sandbox_test.sh`.
+Kies na de overstap in een bestaande Codespace **Rebuild Container**.
+Doe dit ook bij terugkeer naar de vorige versie, zodat de startpaden in Compose
+bij de uitgecheckte scripts passen.
+
 ## Starten
 
 1. Open de sandboxbranch in GitHub en kies **Code → Codespaces → Create codespace**.

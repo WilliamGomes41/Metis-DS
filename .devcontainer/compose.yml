@@ -31,7 +31,7 @@ services:
       dockerfile: .devcontainer/Dockerfile
       # Offline test assets (Playwright, Docling+models, PI-05 model, osv DB) baked at build time.
       target: runner
-    command: ["bash", "/workspaces/metis/scripts/sandbox_runner.sh"]
+    command: ["bash", "/workspaces/metis/scripts/sandbox/runner.sh"]
     user: vscode
     working_dir: /workspaces/metis
     environment:
@@ -87,7 +87,7 @@ services:
       context: ..
       dockerfile: .devcontainer/Dockerfile
       target: runner
-    command: ["python", "/workspaces/metis/scripts/sandbox_control.py"]
+    command: ["python", "/workspaces/metis/scripts/sandbox/control.py"]
     user: vscode
     working_dir: /workspaces/metis
     network_mode: none
