@@ -1,9 +1,9 @@
 {
-  "generation": 1,
-  "release": 1,
+  "version": "2.0.0",
+  "release_date": null,
   "changes": [
-    "Je start de Microsoft-aanmelding direct vanaf het aanmeldscherm.",
-    "Het versienummer is zichtbaar bij aanmelden en tijdens het werken in Metis.",
-    "Via ‘Wat is nieuw?’ lees je welke verbeteringen bij deze versie horen."
+    "Onder ‘Wat is nieuw?’ vind je de productversie en de technische gegevens voor een supportvraag.",
+    "De API controleert vlak voor verzending opnieuw of de publicatie beschikbaar is en je toegang hebt.",
+    "Na herstel van een compact opgeslagen document kan de verwerking verdergaan waar die was gebleven."
   ]
 }

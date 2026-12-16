@@ -99,6 +99,18 @@ def install_console_info(app: FastAPI, *, require: Callable[[Request], dict[str,
     @app.get("/wat-is-nieuw", response_class=HTMLResponse)
     def release_notes() -> str:
         release = console_release()
+        technical = ""
+        if "build" in release:
+            issued = release["release_date"] or "Nog niet vastgesteld"
+            technical = f"""
+              <details>
+                <summary>Technische informatie</summary>
+                <dl>
+                  <dt>Build</dt><dd>{release['build']}</dd>
+                  <dt>Commit</dt><dd><code>{release['commit'][:12]}</code></dd>
+                  <dt>Releasedatum</dt><dd>{_esc(issued)}</dd>
+                </dl>
+              </details>"""
         changes = ''.join(f'<li>{_esc(change)}</li>' for change in release['changes'])
         return _page(f"""
             <section class="room login-card">
@@ -106,5 +118,6 @@ def install_console_info(app: FastAPI, *, require: Callable[[Request], dict[str,
               <h1>Wat is nieuw?</h1>
               <p>{_esc(release['label'])}</p>
               <ul>{changes}</ul>
+              {technical}
               <p><a href="/">Terug naar Metis</a></p>
             </section>""", title="Wat is nieuw? — Metis", light=True)

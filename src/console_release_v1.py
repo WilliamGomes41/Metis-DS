@@ -6,6 +6,7 @@ replaces it in stored diagnostics or historical reports.
 """
 from __future__ import annotations
 
+from datetime import date
 import json
 from pathlib import Path
 import re
@@ -19,11 +20,22 @@ def release_definition(root: Path | None = None) -> dict:
     root = root or ROOT
     data = json.loads((root / RELEASE_FILE).read_text(encoding="utf-8"))
     if (not isinstance(data, dict)
-            or type(data.get("generation")) is not int or data["generation"] < 1
-            or type(data.get("release")) is not int or data["release"] < 0
             or not isinstance(data.get("changes"), list) or not data["changes"]
             or any(not isinstance(item, str) or not item.strip() for item in data["changes"])):
         raise ValueError("console_release_invalid")
+    if set(data) == {"generation", "release", "changes"}:
+        # Exact pre-2.0 schema for rebuilding archived releases.
+        if (type(data["generation"]) is not int or data["generation"] != 1
+                or type(data["release"]) is not int or data["release"] < 0):
+            raise ValueError("console_release_invalid")
+    else:
+        if (set(data) != {"version", "release_date", "changes"}
+                or not isinstance(data["version"], str)
+                or not re.fullmatch(r"[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", data["version"])):
+            raise ValueError("console_release_invalid")
+        issued = data["release_date"]
+        if issued is not None and (not isinstance(issued, str) or date.fromisoformat(issued).isoformat() != issued):
+            raise ValueError("console_release_date_invalid")
     return data
 
 
@@ -38,14 +50,19 @@ def console_release(root: Path | None = None) -> dict:
     try:
         build = json.loads((root / BUILD_FILE).read_text(encoding="utf-8"))
         marker = (root / "config/deployed_commit.txt").read_text(encoding="ascii").strip()
-        prefix = f'{definition["generation"]}.{definition["release"]}.'
-        if (not isinstance(build, dict)
-                or not isinstance(build.get("version"), str)
-                or not re.fullmatch(re.escape(prefix) + r"[1-9][0-9]*", build["version"])
-                or not re.fullmatch(r"[0-9a-f]{40}", marker)
-                or build.get("commit") != marker):
+        if (not isinstance(build, dict) or not isinstance(build.get("version"), str)
+                or not re.fullmatch(r"[0-9a-f]{40}", marker) or build.get("commit") != marker):
             raise ValueError("console_build_invalid")
-        return {**result, "version": build["version"], "label": f'Versie {build["version"]}'}
+        if "generation" in definition:
+            prefix = f'{definition["generation"]}.{definition["release"]}.'
+            if not re.fullmatch(re.escape(prefix) + r"[1-9][0-9]*", build["version"]):
+                raise ValueError("console_build_invalid")
+            return {**result, "version": build["version"], "label": f'Versie {build["version"]}'}
+        if (build["version"] != definition["version"]
+                or type(build.get("build")) is not int or build["build"] < 1):
+            raise ValueError("console_build_invalid")
+        return {**result, "version": build["version"], "label": f'Metis {build["version"]}',
+                "build": build["build"], "commit": marker, "release_date": definition["release_date"]}
     except (OSError, ValueError, TypeError):
         if (root / BUILD_FILE).exists() or (root / "config/deployed_commit.txt").exists():
             result["label"] = "Versie niet beschikbaar"

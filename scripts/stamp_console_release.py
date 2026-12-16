@@ -22,7 +22,10 @@ def stamp_release(source: Path, target: Path, commit: str) -> dict:
     if count < 1:
         raise ValueError("console_build_number_invalid")
     definition = release_definition(target)
-    build = {"version": f'{definition["generation"]}.{definition["release"]}.{count}', "commit": commit}
+    if "version" in definition:
+        build = {"version": definition["version"], "build": count, "commit": commit}
+    else:
+        build = {"version": f'{definition["generation"]}.{definition["release"]}.{count}', "commit": commit}
     (target / BUILD_FILE).write_text(json.dumps(build, sort_keys=True) + "\n", encoding="utf-8")
     return build
 

@@ -5,6 +5,7 @@
 # release-control-evidence: slop package-only read projection, unchanged identity authority
 # release-control-evidence: releasebewijs native PostgreSQL HTTP and immutable package identity
 """
+from datetime import date
 import json
 from pathlib import Path
 import shutil
@@ -12,6 +13,7 @@ import subprocess
 
 import pytest
 
+from scripts.console_release_notes import release_notes
 from scripts.stamp_console_release import stamp_release
 from src.console_release_v1 import BUILD_FILE, console_release
 from tests.test_console_entra_v1 import app_client, login
@@ -188,3 +190,80 @@ def test_container_builder_preserves_legacy_rebuild_and_requires_new_metadata(tm
     git("add", ".")
     git("commit", "-m", "broken new release")
     assert build(git("rev-parse", "HEAD")).returncode != 0
+
+
+def _product_package(root, version="2.0.0", issued=None, number=819):
+    config = root / "config"
+    config.mkdir(exist_ok=True)
+    (config / "console_release.json").write_text(json.dumps({
+        "version": version, "release_date": issued, "changes": ["Verbeterde controle"]
+    }))
+    (root / BUILD_FILE).write_text(json.dumps({"version": version, "build": number, "commit": "a" * 40}))
+    (config / "deployed_commit.txt").write_text("a" * 40)
+
+
+@pytest.mark.parametrize("version, issued, number", [
+    ("2.01.0", None, 1), ("2.0", None, 1), ("2.0.0-beta", None, 1),
+    ("2.0.0", "2026-02-29", 1), ("2.0.0", "20261216", 1),
+    ("2.0.0", None, False), ("2.0.0", None, 0), ("2.0.0", None, "819"),
+])
+def test_invalid_product_identity_is_unavailable(tmp_path, version, issued, number):
+    _product_package(tmp_path, version, issued, number)
+    result = console_release(tmp_path)
+    assert result["version"] is None
+    assert "build" not in result
+
+
+def test_product_version_is_stable_across_builds(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=source, text=True).strip()
+    git("init", "-b", "main")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Build test")
+    config = source / "config"
+    config.mkdir()
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "config/console_release.json",
+                    config / "console_release.json")
+    version = json.loads((config / "console_release.json").read_text())["version"]
+    git("add", "config")
+    for number in (1, 2):
+        git("commit", "--allow-empty", "-m", "build")
+        sha = git("rev-parse", "HEAD")
+        target = tmp_path / str(number)
+        shutil.copytree(config, target / "config")
+        (target / "config/deployed_commit.txt").write_text(sha)
+        stamp_release(source, target, sha)
+        result = console_release(target)
+        assert (result["version"], result["build"], result["commit"]) == (version, number, sha)
+    assert console_release(tmp_path / "1")["build"] == 1
+
+
+def test_product_info_on_public_and_protected_pages(tmp_path, monkeypatch, production_app, production_console):
+    _product_package(tmp_path, issued="2026-12-16")
+    monkeypatch.setattr("src.console_release_v1.ROOT", tmp_path)
+    state = production_console()
+    client, _ = app_client(monkeypatch, state, production_app=production_app)
+    assert client.get("/health").json()["product_version"] == "2.0.0"
+    assert "Metis 2.0.0" in client.get("/login").text
+    notes = client.get("/wat-is-nieuw").text
+    for value in ("Metis 2.0.0", "819", "a" * 12, "2026-12-16"):
+        assert value in notes
+    assert login(client, state.workflow_identity_store).status_code == 303
+    assert "Metis 2.0.0" in client.get("/").text
+    _product_package(tmp_path, number=820)
+    assert "Nog niet vastgesteld" in client.get("/wat-is-nieuw").text
+    (tmp_path / BUILD_FILE).write_text(json.dumps({"version": "2.0.1", "build": 820, "commit": "a"*40}))
+    assert client.get("/health").json()["product_version"] is None
+
+
+def test_release_notes_bind_tag_and_confirmed_date_to_product():
+    today = date(2026, 12, 16)
+    definition = {"version": "2.0.0", "changes": ["Eerste", "Tweede"], "release_date": None}
+    with pytest.raises(ValueError, match="date_mismatch"):
+        release_notes("v2.0.0", definition, today)
+    definition["release_date"] = today.isoformat()
+    with pytest.raises(ValueError, match="tag_mismatch"):
+        release_notes("v2.0.819", definition, today)
+    assert release_notes("v2.0.0", definition, today).splitlines() == ["- Eerste", "- Tweede"]
