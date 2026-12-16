@@ -12,11 +12,13 @@ import json
 import os
 import time
 import uuid
-from dataclasses import dataclass
-from pathlib import Path
+from copy import copy, deepcopy
+from functools import partial
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, Security
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.openapi.utils import get_openapi
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,8 +28,12 @@ from .abstain_catalog_v1 import sentence_for
 from .settings.api_access_v1 import CHECK_SCOPE, ApiAccessPrincipal, ApiAccessStoreError, PostgresApiAccessStore
 from .retrieval.answerability_gate_v1 import AnswerabilityConfig
 from .publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError, PostgresCanonicalPublicationStore
-from .g2_source_store import AzureBlobSourceStore
-from .integrity_kernel import stable_hash
+from .g2_source_store import AzureBlobSourceStore, G2SourceStoreError
+from .product_api_config_v1 import ProductPaths, _read_json
+from .product_api_projection_v1 import (
+    _applicability_context, _attach_advice_bounds, _confirmed_knowledge_relations,
+    _confirmed_recommendation_semantics, _corpus_revision, knowledge_payload,
+)
 from .retrieval.hybrid_retrieval_v1 import HybridConfig
 from .retrieval.lexical_retrieval_v1 import RetrievalConfig
 from .object_taxonomy_v1 import serving_block_reason
@@ -40,7 +46,6 @@ from .retrieval.semantic_vector_retrieval_v1 import VectorConfig
 from .serving_relations_v1 import historical_type_must_not_serve
 from .usage_ledger_v1 import UsageLedger
 
-ROOT = Path(__file__).resolve().parents[1]
 API_VERSION = "v1"
 SERVICE_VERSION = "product-api-v1.6.0"
 
@@ -293,37 +298,6 @@ def _product_responses(
     return responses
 
 
-@dataclass(frozen=True)
-class ProductPaths:
-    real_records: Path
-    fixture_records: Path
-    real_published: Path
-    lexical_config: Path
-    vector_config: Path
-    hybrid_config: Path
-    tenant_config: Path
-    usage_db: Path
-
-    @classmethod
-    def defaults(cls, root: Path = ROOT) -> "ProductPaths":
-        return cls(
-            real_records=root / "output/v2/retrieval/real_current_retrieval_records.jsonl",
-            fixture_records=root / "data/fixtures/baseline_v0_1/baseline_fixture_records.jsonl",
-            real_published=root / "output/v2/retrieval/real_current_published.jsonl",
-            lexical_config=root / "config/retrieval_baseline_v1.json",
-            vector_config=root / "config/vector_retrieval_v1.json",
-            hybrid_config=root / "config/hybrid_retrieval_v1.json",
-            tenant_config=Path(os.getenv("VVN_TENANT_CONFIG", str(root / "config/tenants.v1.json"))),
-            usage_db=Path(os.getenv("VVN_USAGE_DB", str(root / "output/runtime/product_api_usage.sqlite"))),
-        )
-
-
-def _read_json(path: Path, default: Any) -> Any:
-    if not path.exists():
-        return default
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
 def _read_presented_credential(authorization: str | None, header_credential: str | None) -> str | None:
     if authorization:
         prefix = "Bearer "
@@ -332,31 +306,6 @@ def _read_presented_credential(authorization: str | None, header_credential: str
     if header_credential and header_credential.strip():
         return header_credential.strip()
     return None
-
-
-def _applicability_context(md: dict[str, Any]) -> dict[str, list[str]]:
-    """Expose the published target group and care setting as recorded (#1111).
-
-    Values come only from the published projection; an absent value is an
-    empty list, never an inferred group or setting.
-    """
-    return {
-        "target_group": [str(item) for item in (md.get("target_group") or [])],
-        "care_setting": [str(item) for item in (md.get("care_setting") or [])],
-    }
-
-
-def _corpus_revision(records: list[dict[str, Any]]) -> str:
-    identity = [
-        (
-            str((row.get("metadata") or {}).get("object_id") or ""),
-            str((row.get("metadata") or {}).get("object_version") or ""),
-            str((row.get("metadata") or {}).get("release_id") or ""),
-            str(row.get("projection_hash") or ""),
-        )
-        for row in records
-    ]
-    return stable_hash(identity)
 
 
 class ProductState:
@@ -392,7 +341,26 @@ class ProductState:
         self.hybrid_config = HybridConfig.from_dict(_read_json(paths.hybrid_config, {}))
         self.answerability_config = AnswerabilityConfig.from_dict(_read_json(paths.hybrid_config.parent / "answerability_gate_v1.json", {}))
         self._index_cache: dict[tuple[Any, ...], SafeRetrievalIndex] = {}
+        self._active_rows: list[dict[str, Any]] | None = None
+        self._source_proofs: dict[tuple[str, str], dict[str, Any]] | None = None
+        self._graph: dict[str, Any] | None = None
         self._reload_records(force=True)
+
+    def for_request(self) -> ProductState:
+        """Share adapters and configuration, never a REAL projection or index."""
+        if self.synthetic:
+            return self
+        view = copy(self)
+        view._corpus_revision = None
+        view.records = []
+        view.record_by_object = {}
+        view._object_document_ids = {}
+        view._index_cache = {}
+        view._active_rows = None
+        view._source_proofs = None
+        view._graph = None
+        view._delivery_confirmed = False
+        return view
 
     def _install_records(
         self,
@@ -433,17 +401,21 @@ class ProductState:
         self._records_mtime_ns = mtime
         return changed
 
-    def _reload_real_records(self) -> bool:
+    def _active_publications(self) -> list[dict[str, Any]]:
         store = self.canonical_publication_store
         if store is None:
             raise ProductCorpusError("canonical_publication_store_required")
         try:
-            authority_rows = store.active_publication_rows()
+            return store.active_publication_rows()
         except CanonicalPublicationStoreError as exc:
             raise ProductCorpusError("canonical_publication_store_unavailable") from exc
         except Exception as exc:
             raise ProductCorpusError("canonical_publication_store_unavailable") from exc
 
+    def _verified_proofs(
+        self, authority_rows: list[dict[str, Any]]
+    ) -> dict[tuple[str, str], dict[str, Any]]:
+        store = self.canonical_publication_store
         selectors = {(row["publication"]["release_id"], row["snapshot_id"]) for row in authority_rows}
         try:
             proofs = store.publication_source_proofs(selectors) if selectors else {}
@@ -459,6 +431,13 @@ class ProductState:
         except ProductSourceAuthorityError as exc:
             raise ProductCorpusError(str(exc)) from exc
 
+        return proofs
+
+    def _reload_real_records(self) -> bool:
+        authority_rows = self._active_publications()
+        proofs = self._verified_proofs(authority_rows)
+        self._active_rows = deepcopy(authority_rows)
+        self._source_proofs = deepcopy(proofs)
         envelopes = []
         for row in authority_rows:
             publication = dict(row["publication"])
@@ -488,6 +467,50 @@ class ProductState:
             revision="postgres+blob:" + _corpus_revision(records),
             object_document_ids=object_document_ids,
         )
+
+    def _verify_delivery(self, tenant: ProductAccessPrincipal, credential: str) -> None:
+        """Recheck after rendering. Read the registry last, after source I/O."""
+        unavailable = HTTPException(503, detail={"code": "publication_authority_unavailable"})
+        changed = HTTPException(503, detail={"code": "publication_authority_changed"})
+        if self._active_rows is None:
+            raise unavailable
+        try:
+            if self._graph is not None:
+                # The graph has its own immutable evidence and release reader.
+                try:
+                    current_graph = self.decision_graph(tenant, self._graph["snapshot_id"])
+                except HTTPException as exc:
+                    if exc.status_code == 404:
+                        raise changed from exc
+                    raise
+                if current_graph != self._graph:
+                    raise changed
+            elif self._verified_proofs(self._active_rows) != self._source_proofs:
+                raise changed
+        except ProductCorpusError as exc:
+            raise unavailable from exc
+
+    def _check_access(self, tenant: ProductAccessPrincipal, credential: str) -> None:
+        try:
+            current = self.access_authenticator.authenticate(credential)
+        except ApiAccessStoreError as exc:
+            raise HTTPException(503, detail={"code": "publication_authority_unavailable"}) from exc
+        if current is None:
+            raise HTTPException(401, detail={"code": "invalid_api_key"},
+                                headers={"WWW-Authenticate": "Bearer"})
+        if current != tenant:
+            raise HTTPException(503, detail={"code": "publication_authority_changed"})
+
+    def _confirm_active(self, tenant: ProductAccessPrincipal, credential: str) -> None:
+        # Bracket the registry observation with the same versioned policy.
+        self._check_access(tenant, credential)
+        try:
+            if self._active_publications() != self._active_rows:
+                raise HTTPException(503, detail={"code": "publication_authority_changed"})
+        except ProductCorpusError as exc:
+            raise HTTPException(503, detail={"code": "publication_authority_unavailable"}) from exc
+        self._check_access(tenant, credential)
+        self._delivery_confirmed = True
 
     def _reload_records(self, *, force: bool = False) -> bool:
         if self.mode == "real":
@@ -601,76 +624,7 @@ class ProductState:
             self._index_cache = {key: engine}
         return engine
 
-    @staticmethod
-    def _confirmed_knowledge_relations(record: dict[str, Any]) -> list[dict[str, Any]]:
-        """Expose only D4 new-format confirmed semantic relations from projection."""
-
-        md = record.get("metadata") or {}
-        value = md.get("confirmed_knowledge_relations")
-        if not isinstance(value, list):
-            return []
-        return [dict(row) for row in value if isinstance(row, dict)]
-
-    @staticmethod
-    def _confirmed_recommendation_semantics(record: dict[str, Any]) -> dict[str, Any] | None:
-        """Expose only persisted confirmed semantics carried by the projection.
-
-        Deliberately no proposal, source-text, or legacy-strength fallback lives
-        in the Product API. Absence therefore stays absence.
-        """
-        md = record.get("metadata") or {}
-        value = md.get("confirmed_recommendation_semantics")
-        return dict(value) if isinstance(value, dict) and value else None
-
-    def _bound_payload(self, record: dict[str, Any]) -> dict[str, Any]:
-        md = record.get("metadata") or {}
-        return {"knowledge_object_id": md.get("object_id"), "object_version": md.get("object_version"), "object_type": md.get("object_type") or md.get("confirmed_object_type"), "content": record.get("retrieval_text"), "advice_weight": False, "labels": ["V", "VN"]}
-
-    def _attach_advice_bounds(self, results: list[dict[str, Any]], records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        by_id = {(row.get("metadata") or {}).get("object_id"): row for row in records}
-        out: list[dict[str, Any]] = []
-        for item in results:
-            record = by_id.get(item.get("knowledge_object_id")) or {}
-            md = record.get("metadata") or {}
-            relations = self._confirmed_knowledge_relations(record)
-            applies_ids = [
-                str(row.get("target_object_id") or "")
-                for row in relations
-                if row.get("relation_type") == "applies_if"
-                and str(row.get("target_object_id") or "")
-            ]
-            except_ids = [
-                str(row.get("target_object_id") or "")
-                for row in relations
-                if row.get("relation_type") == "except_if"
-                and str(row.get("target_object_id") or "")
-            ]
-            item["applies_if"] = []
-            item["except_if"] = []
-            if item.get("object_type") != "recommendation" or not (applies_ids or except_ids):
-                out.append(item)
-                continue
-            applies, excepts = [], []
-            missing = False
-            for oid in applies_ids:
-                target = by_id.get(oid)
-                if not target:
-                    missing = True
-                    break
-                applies.append(self._bound_payload(target))
-            if not missing:
-                for oid in except_ids:
-                    target = by_id.get(oid)
-                    if not target:
-                        missing = True
-                        break
-                    excepts.append(self._bound_payload(target))
-            if missing:
-                continue
-            item["applies_if"] = applies
-            item["except_if"] = excepts
-            out.append(item)
-        return out
+    _attach_advice_bounds = staticmethod(_attach_advice_bounds)
 
     def retrieve(self, tenant: ProductAccessPrincipal, req: RetrieveRequest) -> dict[str, Any]:
         self.require_scope(tenant, "retrieve")
@@ -685,10 +639,10 @@ class ProductState:
                 continue
             md = record.get("metadata") or {}
             result = {"knowledge_object_id": item["object_id"], "object_version": item.get("object_version"), "document_id": md.get("document_id"), "object_type": item.get("object_type") or md.get("object_type"), "content": record.get("retrieval_text"), "structured_logic": record.get("structured_logic"), "source": {"title": md.get("source_title"), "url": md.get("source_url"), "page": md.get("source_page"), "version": md.get("source_version"), "locator": md.get("source_locator"), "publication_date": md.get("source_publication_date")}, **_applicability_context(md), "release": {"release_id": md.get("release_id"), "release_version": md.get("release_version"), "published_at": md.get("published_at")}, "scores": {"hybrid_rrf": item.get("rrf_score"), "lexical": item.get("lexical_score"), "vector": item.get("vector_score")}, "content_hash": md.get("content_hash"), "projection_hash": record.get("projection_hash"), "chunk_readiness": md.get("chunk_readiness"), "advice_weight": bool(item.get("advice_weight")), "labels": item.get("labels") or (["V", "VN"] if raw.get("answerability") == "supported" else [])}
-            semantics = self._confirmed_recommendation_semantics(record)
+            semantics = _confirmed_recommendation_semantics(record)
             if semantics is not None:
                 result["recommendation_semantics"] = semantics
-            relations = self._confirmed_knowledge_relations(record)
+            relations = _confirmed_knowledge_relations(record)
             if relations:
                 result["knowledge_relations"] = relations
             results.append(result)
@@ -705,7 +659,7 @@ class ProductState:
         from src.vorming.decision_graph_v1 import read_active_graph
         try:
             result = read_active_graph(store, self.immutable_source_store, snapshot_id)
-        except (ValueError, CanonicalPublicationStoreError) as exc:
+        except (ValueError, CanonicalPublicationStoreError, G2SourceStoreError) as exc:
             raise ProductCorpusError("decision_graph_unavailable") from exc
         if result is None or any(
             not tenant.allows_document(o.get("document_id")) or not tenant.allows_topics((o.get("content") or {}).get("topic") or [])
@@ -735,19 +689,7 @@ class ProductState:
         blocked = serving_block_reason(record)
         if blocked:
             raise HTTPException(status_code=404, detail={"code": "knowledge_object_not_servable", "reason": blocked, "status": "abstain", "answerability": "insufficient_evidence", "abstain_sentence": sentence_for(blocked)})
-        payload = {"api_version": API_VERSION, "synthetic_fixture": self.synthetic, "knowledge_object_id": object_id, "object_version": md.get("object_version"), "document_id": md.get("document_id"), "object_type": md.get("confirmed_object_type") or md.get("object_type"), "content": record.get("retrieval_text"), "structured_logic": record.get("structured_logic"), "source": {"title": md.get("source_title"), "url": md.get("source_url"), "page": md.get("source_page"), "version": md.get("source_version"), "publication_date": md.get("source_publication_date")}, **_applicability_context(md), "release": {"release_id": md.get("release_id"), "release_version": md.get("release_version"), "published_at": md.get("published_at")}, "content_hash": md.get("content_hash"), "projection_hash": record.get("projection_hash"), "chunk_readiness": md.get("chunk_readiness")}
-        object_release = md.get("object_release")
-        if object_release:
-            payload["source"].update(object_release["source"])
-            payload["release"]["channel"] = object_release["channel"]
-            payload["supporting_evidence_not_applicable"] = object_release["supporting_evidence_not_applicable"]
-        semantics = self._confirmed_recommendation_semantics(record)
-        if semantics is not None:
-            payload["recommendation_semantics"] = semantics
-        relations = self._confirmed_knowledge_relations(record)
-        if relations:
-            payload["knowledge_relations"] = relations
-        return payload
+        return knowledge_payload(record, object_id, API_VERSION, self.synthetic)
 
     def documents(self, tenant: ProductAccessPrincipal) -> list[dict[str, Any]]:
         self.require_scope(tenant, "documents:read")
@@ -898,8 +840,19 @@ def create_product_app(
     def current_tenant(credential: str | None = Depends(presented_credential)) -> ProductAccessPrincipal:
         return state.auth(credential)
 
-    def logged_response(*, request_id: str, tenant: ProductAccessPrincipal, endpoint: str, started: float, status_code: int, behavior: str | None = None, query: str | None = None, object_ids: list[str] | None = None) -> None:
-        state.ledger.record(request_id=request_id, tenant_id=tenant.tenant_id, endpoint=endpoint, status_code=status_code, behavior=behavior, result_count=len(object_ids or []), query=query, result_object_ids=object_ids, latency_ms=(time.perf_counter() - started) * 1000.0, synthetic_fixture=state.synthetic)
+    def logged_response(*, request_id: str, tenant: ProductAccessPrincipal, endpoint: str, started: float, status_code: int, behavior: str | None = None, query: str | None = None, object_ids: list[str] | None = None, before_commit=None) -> None:
+        state.ledger.record(request_id=request_id, tenant_id=tenant.tenant_id, endpoint=endpoint, status_code=status_code, behavior=behavior, result_count=len(object_ids or []), query=query, result_object_ids=object_ids, latency_ms=(time.perf_counter() - started) * 1000.0, synthetic_fixture=state.synthetic, before_commit=before_commit)
+
+    def deliver(view: ProductState, tenant: ProductAccessPrincipal, credential: str,
+                payload: dict[str, Any], **usage) -> JSONResponse:
+        response = JSONResponse(jsonable_encoder(payload), headers={"Cache-Control": "no-store"})
+        if not view.synthetic:
+            view._verify_delivery(tenant, credential)
+            usage["before_commit"] = partial(view._confirm_active, tenant, credential)
+        logged_response(tenant=tenant, status_code=200, **usage)
+        if not view.synthetic and not view._delivery_confirmed:
+            raise HTTPException(503, detail={"code": "publication_authority_unavailable"})
+        return response
 
     @app.middleware("http")
     async def request_id_middleware(request: Request, call_next):
@@ -914,8 +867,9 @@ def create_product_app(
 
     @app.get("/v1/health", response_model=None, responses=_product_responses(HealthResponse))
     def health() -> dict[str, Any]:
-        state.refresh()
-        return {"status": "ok", "api_version": API_VERSION, "service_version": SERVICE_VERSION, "mode": state.mode, "synthetic_fixture": state.synthetic, "published_retrieval_records": len(state.records) if state.synthetic else None, "published_corpus_ready": bool(state.records), "corpus_reload_policy": "postgres_active_registry_plus_blob_readback" if state.mode == "real" else "reload_fixture_on_file_change", "published_corpus_authority": "postgres+azure_blob" if state.mode == "real" else "fixture_jsonl", "generation_enabled": False, "deployed_commit": _deployed_commit() or "not_recorded"}
+        view = state.for_request()
+        view.refresh()
+        return {"status": "ok", "api_version": API_VERSION, "service_version": SERVICE_VERSION, "mode": state.mode, "synthetic_fixture": state.synthetic, "published_retrieval_records": len(view.records) if state.synthetic else None, "published_corpus_ready": bool(view.records), "corpus_reload_policy": "postgres_active_registry_plus_blob_readback" if state.mode == "real" else "reload_fixture_on_file_change", "published_corpus_authority": "postgres+azure_blob" if state.mode == "real" else "fixture_jsonl", "generation_enabled": False, "deployed_commit": _deployed_commit() or "not_recorded"}
 
     @app.post(
         "/v1/retrieve",
@@ -923,9 +877,16 @@ def create_product_app(
         responses=_product_responses(RetrieveResponse, 400, 401, 403, 429, 503),
         openapi_extra={"x-metis-required-scope": "retrieve"},
     )
-    def retrieve(req: RetrieveRequest, request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant)) -> dict[str, Any]:
-        started = time.perf_counter(); result = state.retrieve(tenant, req); result["request_id"] = request.state.request_id; result["tenant_id"] = tenant.tenant_id
-        ids = [x["knowledge_object_id"] for x in result["results"]]; logged_response(request_id=request.state.request_id, tenant=tenant, endpoint="/v1/retrieve", started=started, status_code=200, behavior=result["status"], query=req.query, object_ids=ids); return result
+    def retrieve(req: RetrieveRequest, request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant),
+            credential: str = Depends(presented_credential)) -> JSONResponse:
+        started = time.perf_counter()
+        view = state.for_request()
+        request_id = request.state.request_id
+        result = view.retrieve(tenant, req)
+        result.update(request_id=request_id, tenant_id=tenant.tenant_id)
+        return deliver(view, tenant, credential, result, request_id=request_id, endpoint="/v1/retrieve",
+                       started=started, behavior=result["status"], query=req.query,
+                       object_ids=[x["knowledge_object_id"] for x in result["results"]])
 
     @app.post("/v1/publication-references/check", response_model=ReferenceCheckResponse,
               responses=_product_responses(ReferenceCheckResponse, 401, 403, 429, 503),
@@ -943,13 +904,20 @@ def create_product_app(
     @app.get("/v1/decision-graphs/{snapshot_id}", response_model=None,
              responses=_product_responses(DecisionGraphResponse, 401, 403, 404, 429, 503),
              openapi_extra={"x-metis-required-scope": "knowledge:read"})
-    def decision_graph(snapshot_id: str, request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant)) -> dict[str, Any]:
+    def decision_graph(snapshot_id: str, request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant),
+            credential: str = Depends(presented_credential)) -> JSONResponse:
         started = time.perf_counter()
-        result = state.decision_graph(tenant, snapshot_id)
-        result["request_id"] = request.state.request_id
-        logged_response(request_id=request.state.request_id, tenant=tenant, endpoint="/v1/decision-graphs/{snapshot_id}",
-                        started=started, status_code=200, behavior="read", object_ids=[o["object_id"] for o in result["objects"]])
-        return result
+        view = state.for_request()
+        request_id = request.state.request_id
+        if not view.synthetic:
+            view._active_rows = deepcopy(view._active_publications())
+        result = view.decision_graph(tenant, snapshot_id)
+        if not view.synthetic:
+            view._graph = deepcopy(result)
+        result["request_id"] = request_id
+        return deliver(view, tenant, credential, result, request_id=request_id,
+                       endpoint="/v1/decision-graphs/{snapshot_id}", started=started, behavior="read",
+                       object_ids=[o["object_id"] for o in result["objects"]])
 
     @app.get(
         "/v1/knowledge/{object_id}",
@@ -957,8 +925,15 @@ def create_product_app(
         responses=_product_responses(KnowledgeResponse, 401, 403, 404, 429, 503),
         openapi_extra={"x-metis-required-scope": "knowledge:read"},
     )
-    def knowledge(object_id: str, request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant)) -> dict[str, Any]:
-        started = time.perf_counter(); result = state.knowledge(tenant, object_id); result["request_id"] = request.state.request_id; logged_response(request_id=request.state.request_id, tenant=tenant, endpoint="/v1/knowledge/{id}", started=started, status_code=200, behavior="read", object_ids=[object_id]); return result
+    def knowledge(object_id: str, request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant),
+            credential: str = Depends(presented_credential)) -> JSONResponse:
+        started = time.perf_counter()
+        view = state.for_request()
+        request_id = request.state.request_id
+        result = view.knowledge(tenant, object_id)
+        result["request_id"] = request_id
+        return deliver(view, tenant, credential, result, request_id=request_id, endpoint="/v1/knowledge/{id}",
+                       started=started, behavior="read", object_ids=[object_id])
 
     @app.get(
         "/v1/documents",
@@ -966,8 +941,15 @@ def create_product_app(
         responses=_product_responses(DocumentsResponse, 401, 403, 429, 503),
         openapi_extra={"x-metis-required-scope": "documents:read"},
     )
-    def documents(request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant)) -> dict[str, Any]:
-        started = time.perf_counter(); docs = state.documents(tenant); logged_response(request_id=request.state.request_id, tenant=tenant, endpoint="/v1/documents", started=started, status_code=200, behavior="read", object_ids=[]); return {"api_version": API_VERSION, "request_id": request.state.request_id, "tenant_id": tenant.tenant_id, "documents": docs}
+    def documents(request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant),
+            credential: str = Depends(presented_credential)) -> JSONResponse:
+        started = time.perf_counter()
+        view = state.for_request()
+        request_id = request.state.request_id
+        result = {"api_version": API_VERSION, "request_id": request_id, "tenant_id": tenant.tenant_id,
+                  "documents": view.documents(tenant)}
+        return deliver(view, tenant, credential, result, request_id=request_id,
+                       endpoint="/v1/documents", started=started, behavior="read")
 
     @app.get(
         "/v1/documents/{document_id}",
@@ -975,10 +957,17 @@ def create_product_app(
         responses=_product_responses(DocumentResponse, 401, 403, 404, 429, 503),
         openapi_extra={"x-metis-required-scope": "documents:read"},
     )
-    def document(document_id: str, request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant)) -> dict[str, Any]:
-        started = time.perf_counter(); docs = [d for d in state.documents(tenant) if d["document_id"] == document_id]
-        if not docs: raise HTTPException(status_code=404, detail={"code": "document_not_found"})
-        logged_response(request_id=request.state.request_id, tenant=tenant, endpoint="/v1/documents/{id}", started=started, status_code=200, behavior="read", object_ids=[]); return {"api_version": API_VERSION, "request_id": request.state.request_id, "tenant_id": tenant.tenant_id, **docs[0]}
+    def document(document_id: str, request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant),
+            credential: str = Depends(presented_credential)) -> JSONResponse:
+        started = time.perf_counter()
+        view = state.for_request()
+        request_id = request.state.request_id
+        docs = [d for d in view.documents(tenant) if d["document_id"] == document_id]
+        if not docs:
+            raise HTTPException(status_code=404, detail={"code": "document_not_found"})
+        result = {"api_version": API_VERSION, "request_id": request_id, "tenant_id": tenant.tenant_id, **docs[0]}
+        return deliver(view, tenant, credential, result, request_id=request_id,
+                       endpoint="/v1/documents/{id}", started=started, behavior="read")
 
     @app.get(
         "/v1/updates",
@@ -986,8 +975,15 @@ def create_product_app(
         responses=_product_responses(UpdatesResponse, 401, 403, 429, 503),
         openapi_extra={"x-metis-required-scope": "updates:read"},
     )
-    def updates(request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant)) -> dict[str, Any]:
-        started = time.perf_counter(); rows = state.updates(tenant); logged_response(request_id=request.state.request_id, tenant=tenant, endpoint="/v1/updates", started=started, status_code=200, behavior="read", object_ids=[]); return {"api_version": API_VERSION, "request_id": request.state.request_id, "tenant_id": tenant.tenant_id, "updates": rows}
+    def updates(request: Request, tenant: ProductAccessPrincipal = Depends(current_tenant),
+            credential: str = Depends(presented_credential)) -> JSONResponse:
+        started = time.perf_counter()
+        view = state.for_request()
+        request_id = request.state.request_id
+        result = {"api_version": API_VERSION, "request_id": request_id, "tenant_id": tenant.tenant_id,
+                  "updates": view.updates(tenant)}
+        return deliver(view, tenant, credential, result, request_id=request_id,
+                       endpoint="/v1/updates", started=started, behavior="read")
 
     @app.get(
         "/v1/usage",
