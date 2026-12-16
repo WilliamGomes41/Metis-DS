@@ -45,6 +45,7 @@ from src.review.review_submit_ui_v1 import install_review_submit_route
 from src.console.console_accounts_ui_v1 import install_account_routes, install_session_routes
 from src.console.console_help_ui_v1 import install_console_info, install_task_instructions
 from src.console.console_home_ui_v1 import install_home_routes
+from src.console.insight_routes import install_insight_workspace
 from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.console_presentation_v1 import BRAND_DIR, COOKIE, ERROR_COPY, STATUS_LABELS, _esc, _nav, _page
@@ -149,12 +150,7 @@ def create_console_app(
 
     from src.settings.metis_mcp_v1 import install_mcp
     install_mcp(app, state, entra, expected_origin, require_account=_require, render_page=_page, nav=_nav)
-    from src.telemetry.routes import install_telemetry_routes
-    install_telemetry_routes(app, require_account=_require)
-    from src.settings.insight_v1 import install_insight_routes
-    install_insight_routes(app, state, require_account=_require, render_page=_page, nav=_nav)
-    from src.settings.view_check import install as install_view_checks
-    install_view_checks(app, state, _require, _page, _nav)
+    install_insight_workspace(app, state, require_account=_require, render_page=_page, nav=_nav)
     from src.care_companion_v1 import install as install_care_companion
     install_care_companion(app, state, _require)
 
