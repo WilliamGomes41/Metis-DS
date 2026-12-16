@@ -7,7 +7,7 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS api_usage (
@@ -63,8 +63,12 @@ class UsageLedger:
         result_object_ids: list[str] | None,
         latency_ms: float,
         synthetic_fixture: bool,
+        before_commit: Callable[[], None] | None = None,
     ) -> None:
         with self._connect() as con:
+            if before_commit is not None:
+                # Wait for competing readers before checking the final authority.
+                con.isolation_level = "EXCLUSIVE"
             con.execute(
                 """INSERT INTO api_usage(
                     request_id,created_at,tenant_id,endpoint,status_code,behavior,result_count,
@@ -76,6 +80,11 @@ class UsageLedger:
                     float(latency_ms), 1 if synthetic_fixture else 0,
                 ),
             )
+
+            # Once the write lock has been acquired, a rejected delivery
+            # rolls back the uncommitted success entry with its object IDs.
+            if before_commit is not None:
+                before_commit()
 
     def summary(self, tenant_id: str) -> dict[str, Any]:
         with self._connect() as con:

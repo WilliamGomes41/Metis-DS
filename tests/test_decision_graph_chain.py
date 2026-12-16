@@ -7,6 +7,7 @@ import uuid
 
 import fitz
 import pytest
+from starlette.responses import JSONResponse
 
 from src.vorming.decision_graph_v1 import CONTRACT
 from src.operations_console_v1 import ConsoleError
@@ -229,7 +230,7 @@ def finish(console, accounts, sid):
     console.confirm_decision_graph(**command(console, accounts, sid, "confirmed"))
 
 
-def test_durable_release_keeps_graph_out_of_prose_and_restarts(tmp_path, *, production_console):
+def test_durable_release_keeps_graph_out_of_prose_and_restarts(tmp_path, monkeypatch, *, production_console):
     from src.vorming.decision_graph_v1 import read_active_graph
     from tests.test_durable_publication_console_v1 import MemorySourceStore
 
@@ -279,8 +280,19 @@ def test_durable_release_keeps_graph_out_of_prose_and_restarts(tmp_path, *, prod
     with pytest.raises(ConsoleError, match="published_working_revision_immutable"):
         restarted.change_review_policy(**command(restarted, accounts, sid, "new-policy", policy=policy(accounts, "required")))
     # Registry withdrawal removes the graph immediately; immutable evidence survives.
-    restarted.withdraw_document(actor_id=accounts['publisher']['account_id'], snapshot_id=sid,
-                                expected_release_id=result['release_id'], reason='Graph withdrawal proof')
+    render = JSONResponse.render
+
+    def withdraw_after_render(response, content):
+        body = render(response, content)
+        if response.status_code == 200 and "graph" in content:
+            restarted.withdraw_document(actor_id=accounts['publisher']['account_id'], snapshot_id=sid,
+                                        expected_release_id=result['release_id'], reason='Graph withdrawal proof')
+        return body
+
+    monkeypatch.setattr(JSONResponse, "render", withdraw_after_render)
+    blocked = client.get(endpoint, headers=headers)
+    assert blocked.status_code == 503
+    assert blocked.json() == {"detail": {"code": "publication_authority_changed"}}
     assert read_active_graph(store, source, sid) is None
     assert client.get(endpoint, headers=headers).status_code == 404
     assert store.release_for_snapshot(sid)["decision_graph_release"]["graph"] == graph["graph"]
