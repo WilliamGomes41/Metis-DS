@@ -3,7 +3,7 @@
   "release_date": null,
   "changes": [
     "Onder ‘Wat is nieuw?’ vind je de productversie en de technische gegevens voor een supportvraag.",
-    "Als een controle van de publicatiegereedheid mislukt, krijg je een foutmelding in plaats van een onvolledig oordeel.",
-    "Bij het herstellen van een compact opgeslagen document blijft eerder verwerkt werk behouden."
+    "De API controleert vlak voor verzending opnieuw of de publicatie beschikbaar is en je toegang hebt.",
+    "Na herstel van een compact opgeslagen document kan de verwerking verdergaan waar die was gebleven."
   ]
 }

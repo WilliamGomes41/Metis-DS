@@ -5,6 +5,7 @@
 # release-control-evidence: slop package-only read projection, unchanged identity authority
 # release-control-evidence: releasebewijs native PostgreSQL HTTP and immutable package identity
 """
+from datetime import date
 import json
 from pathlib import Path
 import shutil
@@ -12,6 +13,7 @@ import subprocess
 
 import pytest
 
+from scripts.console_release_notes import release_notes
 from scripts.stamp_console_release import stamp_release
 from src.console_release_v1 import BUILD_FILE, console_release
 from tests.test_console_entra_v1 import app_client, login
@@ -254,3 +256,14 @@ def test_product_info_on_public_and_protected_pages(tmp_path, monkeypatch, produ
     assert "Nog niet vastgesteld" in client.get("/wat-is-nieuw").text
     (tmp_path / BUILD_FILE).write_text(json.dumps({"version": "2.0.1", "build": 820, "commit": "a"*40}))
     assert client.get("/health").json()["product_version"] is None
+
+
+def test_release_notes_bind_tag_and_confirmed_date_to_product():
+    today = date(2026, 12, 16)
+    definition = {"version": "2.0.0", "changes": ["Eerste", "Tweede"], "release_date": None}
+    with pytest.raises(ValueError, match="date_mismatch"):
+        release_notes("v2.0.0", definition, today)
+    definition["release_date"] = today.isoformat()
+    with pytest.raises(ValueError, match="tag_mismatch"):
+        release_notes("v2.0.819", definition, today)
+    assert release_notes("v2.0.0", definition, today).splitlines() == ["- Eerste", "- Tweede"]
