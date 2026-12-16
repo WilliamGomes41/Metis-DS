@@ -137,7 +137,8 @@ def test_packaging_produces_fully_deployable_zip_with_dependencies(tmp_path: Pat
     assert packaged_build["commit"] == expected_commit
     count = subprocess.run(["git", "rev-list", "--first-parent", "--count", expected_commit],
                            cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
-    assert packaged_build["version"] == f'{packaged_release["generation"]}.{packaged_release["release"]}.{count}'
+    assert packaged_build["version"] == packaged_release["version"]
+    assert packaged_build["build"] == int(count)
     assert packaged_timestamps == {git_head_zip_datetime(ROOT)}
     assert (2026, 1, 1, 0, 0, 0) not in packaged_timestamps
     assert len(packaged_commit) == 40

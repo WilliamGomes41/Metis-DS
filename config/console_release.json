@@ -1,9 +1,9 @@
 {
-  "generation": 1,
-  "release": 1,
+  "version": "2.0.0",
+  "release_date": null,
   "changes": [
-    "Je start de Microsoft-aanmelding direct vanaf het aanmeldscherm.",
-    "Het versienummer is zichtbaar bij aanmelden en tijdens het werken in Metis.",
-    "Via ‘Wat is nieuw?’ lees je welke verbeteringen bij deze versie horen."
+    "Onder ‘Wat is nieuw?’ vind je de productversie en de technische gegevens voor een supportvraag.",
+    "Als een controle van de publicatiegereedheid mislukt, krijg je een foutmelding in plaats van een onvolledig oordeel.",
+    "Bij het herstellen van een compact opgeslagen document blijft eerder verwerkt werk behouden."
   ]
 }

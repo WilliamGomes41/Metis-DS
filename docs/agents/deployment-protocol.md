@@ -53,7 +53,7 @@ Een deployment is pas geverifieerd met alle vier:
 1. `scripts/verify_console_deployment.py` drukt `deployment_verified commit=<sha>` af. Gebruik de begrensde retry uit het runbook tijdens de opstart. Een commitmismatch binnen die pogingreeks houdt de verificatie open.
 2. De app staat op `Running` en de geconfigureerde image komt exact overeen met de nieuwe digest.
 3. De database toont geen hangende transacties van de app in `pg_stat_activity`. Leg de aantallen zichtbare appsessies, open transacties en actieve queries ouder dan één minuut vast. Bij nul appsessies beschrijft de uitslag alleen het meetmoment.
-4. De versie in de console (`generatie.release.build`, zie `config/console_release.json`) hoort bij de SHA.
+4. Controleer de [productversie en het afzonderlijke buildnummer](../change-contracts/1552-productversie.md) tegen de SHA en `config/console_release.json`.
 
 Start in Raad bewust een nieuwe **Controle na deploy** en leg tijdstip, versie, buildreferentie en uitkomsten vast. Raad kan de vorige uitslag per browsertabblad tonen. Gebruik voor de registratie de nieuw gestarte meting met de verwachte commit. Open ook één bekend document in Review. Voor een gewijzigde schrijf- of leesroute op grote documenten voer je één kleine handeling uit op een geschikt testdocument en noteer je de duur van `request_finished` in de logs.
 
