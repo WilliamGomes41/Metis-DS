@@ -3,7 +3,7 @@
 ## Huidige controle (MET-300)
 
 De referentie meet 35 scenario’s op PostgreSQL met de productcode van
-`ab7a0cd76075ec859768d76ec0290f4ab46e05d4`. De elf modules onder `MODULES`
+`593486272887ffa9cce787844d15d8367c06162e`. De twaalf modules onder `MODULES`
 in `check_evidence.py` bepalen zowel de meetopdracht als de verwachte bestanden.
 
 - `test_review_room.py` oefent de reviewruimte, index, eerste kaart en broncontext.
@@ -20,6 +20,18 @@ regelposities en logica vereist geen nieuwe referentie. Ontbrekend bewijs en
 afwijkingen blokkeren de controle. De mutatieproef behoudt haar eigen 23
 verwachte rode gevallen van 24. Het historische verslag hieronder verwijst
 naar de [oorspronkelijke bereiken](https://github.com/WilliamGomes41/Metis-DS/blob/131685bb774b3081c5389345a7f56075de1120be/tests/characterization/coverage_baseline.json).
+
+### Hermeting na de verhuizing van consoleroutes (MET-281)
+
+In [#1560](https://github.com/WilliamGomes41/Metis-DS/pull/1560) verhuisden drie
+imports en drie aanroepen voor Inzicht naar `src/console/insight_routes.py`.
+De meting volgt dit bestand nu ook. Alle negen uitvoerbare regels zijn geraakt,
+waaronder de drie registraties. In `operations_console_app.py` vervangen één
+import en één aanroep de zes verplaatste regels. Daardoor daalt het aantal
+uitgevoerde regels van 106 naar 102. Na correctie voor de verschoven
+regelnummers blijven alle overige regels, de 81 gemiste regels en de vier
+geraakte en 40 gemiste vertakkingen gelijk. De andere tien modules leveren
+identiek bewijs. De registratieproef meet geen afzonderlijke handleruitvoering.
 
 ### Hermeting na MET-301
 

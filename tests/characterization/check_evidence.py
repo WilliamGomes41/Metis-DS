@@ -33,6 +33,7 @@ def _fail(message):
 MODULES = (
     "src/operations_console_v1.py",
     "src/operations_console_app.py",
+    "src/console/insight_routes.py",
     "src/review/review_room_ui_v1.py",
     "src/review/review_index_ui_v1.py",
     "src/review/review_inventory_ui_v1.py",

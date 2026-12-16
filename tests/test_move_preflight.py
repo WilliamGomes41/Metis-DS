@@ -16,7 +16,7 @@ def test_1506_eager_import_selects_browser_via_fixture():
     changes = {
         "src/operations_console_app.py": (
             "def home():\n    from src.review.review_workboard_v1 import dashboard_review", ""),
-        "src/console_home_ui_v1.py": ("", "from src.review.review_workboard_v1 import dashboard_review"),
+        "src/console/console_home_ui_v1.py": ("", "from src.review.review_workboard_v1 import dashboard_review"),
     }
     fixture = "tests/browser_deploy_check_fixture.py"
     browser = "tests/test_browser_deploy_check.py"
