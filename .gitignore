@@ -27,7 +27,7 @@ Thumbs.db
 *.pfx
 *.p12
 
-# Runtime state (new generated output stays untracked; historical tracked artefacts under output/ remain)
+# Runtime state
 output/runtime/
 *.sqlite
 *.sqlite3
@@ -59,3 +59,40 @@ config/console_build.json
 output/v2/review_return/
 output/*_review.csv
 output/*_validation_form.csv
+
+# Generated CI reports only. Keep fixtures and reviewed evidence visible.
+/output/1293-inventory-baseline.json
+/output/1293-inventory-diff.json
+/output/1293-inventory-treatment.json
+/output/1293-native.xml
+/output/a08-before.xml
+/output/a08-native.xml
+/output/a10-native.xml
+/output/bend-pr-d2.xml
+/output/blockage-diagnostics.xml
+/output/browser.xml
+/output/char-mutation-review.xml
+/output/char-python312-compatibility.xml
+/output/char-worker-lease-[1-5].xml
+/output/characterization-coverage.json
+/output/d6a-after.json
+/output/d6a-after.xml
+/output/d6a-before.json
+/output/d6a-before.xml
+/output/d6a-database-benchmark.json
+/output/docling-real.xml
+/output/pg-without-mirrors.xml
+/output/processing-trace.xml
+/output/publication-references.xml
+/output/refusal-postgres.txt
+/output/refusal-postgres.xml
+/output/reprocessing-708.xml
+/output/review-post-902.json
+/output/review-post-902.xml
+/output/shard/d6a-database-benchmark.json
+/output/shard/result.json
+/output/shard/result.selection.json
+/output/shard/result.xml
+/output/vorming-cleanup/baseline.json
+/output/vorming-cleanup/change.json
+/output/vorming-cleanup/since-baseline.json

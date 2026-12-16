@@ -20,7 +20,9 @@ It is **not** the authoritative store for canonical clinical source binaries, pr
 | `db/` | Database schemas/migrations | yes |
 | `examples/` | Safe client examples | yes |
 | `scripts/` | Build, audit and repository tooling | yes |
-| `output/` | Historical pilot artifacts and generated outputs | transitional |
+| `experiments/` | Reproducible experiments and their verification records | yes |
+| `evidence/` | Executable probes, measurements and historical audit records | yes |
+| `output/` | Selected service inputs, evaluation reports and historical pilot artifacts | selected files |
 | `output/runtime/` | Local runtime state | no |
 | `sources/private/` | Canonical source binaries if mounted locally | no |
 
@@ -28,9 +30,17 @@ It is **not** the authoritative store for canonical clinical source binaries, pr
 
 The repository root is the operating surface: `PROTOCOL.md`, `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `SECURITY.md`, plus code, config and build files. The steering hierarchy remains `PROTOCOL.md → acceptatietests → code`. Start and track open work in a [Linear project](agents/issue-tracker.md). Current implementation progress is read from merged code, tests, CI and commit history on `main`. `docs/history/` holds one-off step, audit and repair writeups; those files do not add a steering layer and must not be treated as current steering documents.
 
-## Runtime output policy
+## Data, experiments and generated output
 
-Automated tests use reviewed deterministic fixtures under `data/fixtures/` and must not depend on `output/`. The `output/` directory contains transitional historical pilot artefacts only; it is not an authoritative baseline, fixture store or acceptance-evidence store. New runtime state must remain untracked under `output/runtime/` and must not become a source-controlled test dependency.
+Keep the following paths stable. The same directory can serve several purposes.
+
+- [Data](../data/) includes source manifests, the registry and audit inputs. Use reviewed fixtures for automated tests, golden and holdout sets for evaluation, and preserve the approval manifests in `data/assurance/` alongside the exact protocol versions they identify.
+- [Schemas](../schemas/) are versioned contracts for knowledge objects, raw fragments and proposals. The console, HTML extractor and [protocol tests](../tests/test_protocol_v2.py) select specific versions. Older versions and the example remain available to existing consumers.
+- [Bend](../experiments/bend/) contains the experiment, proof scripts and recorded results. The [Bend workflow](../.github/workflows/bend-proof.yml) uses this layout. Its D5 check reads the saved evidence.
+- [Evidence](../evidence/) includes scripts run by the [source processing workflow](../.github/workflows/source-processing-proof.yml) and inputs to the [performance audit](../tests/characterization/check_performance_audit_20261107.py). Preserve relative paths, hashes and original measurements.
+- [Output](../output/) contains four [service image inputs](../tests/check_image_inputs.py) under `v2/` used by the local inspection service. The [vector](../scripts/run_vector_retrieval_v1.sh) and [hybrid](../scripts/run_hybrid_retrieval_v1.sh) evaluations also read tracked fixtures and reports. [Publication verification](../output/verify-this/1293/) preserves historical results.
+
+Keep local state under `output/runtime/` untracked. Tests must run from a clean checkout without locally generated reports or historical pilot output. [Git exclusions](../.gitignore) cover named CI reports. For new reports, use a temporary directory or a CI artifact. Run legacy scripts that overwrite tracked reports in a disposable checkout, since Git still records changes to tracked files.
 
 ## Releases
 

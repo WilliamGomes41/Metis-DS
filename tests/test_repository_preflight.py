@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -37,3 +38,28 @@ def test_openai_key_patterns_still_block_repository_preflight(tmp_path: Path, mo
 
     assert repository_preflight.main() == 2
     assert "possible openai_key secret detected in: config.txt" in capsys.readouterr().out
+
+
+def test_generated_reports_are_ignored_without_hiding_inputs(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_bytes((repository_preflight.ROOT / ".gitignore").read_bytes())
+    reports = {
+        "output/runtime/local.json",
+        "output/browser.xml",
+        "output/shard/result.selection.json",
+        "output/char-worker-lease-2.xml",
+        "output/1293-inventory-diff.json",
+    }
+    inputs = {
+        "output/v2/retrieval/real_current_published.jsonl",
+        "output/verify-this/1293/baseline/slices1-3.xml",
+        "evidence/availability/probe_upload_response_lifetime.py",
+        "experiments/bend/pr-d5/evidence.json",
+        "data/source_registry.json",
+        "schemas/knowledge_object.schema.json",
+    }
+    ignored = subprocess.check_output(
+        ["git", "-c", "core.excludesFile=/dev/null", "check-ignore", "--stdin"],
+        input="\n".join(sorted(reports | inputs)) + "\n", text=True, cwd=tmp_path,
+    )
+    assert set(ignored.splitlines()) == reports
