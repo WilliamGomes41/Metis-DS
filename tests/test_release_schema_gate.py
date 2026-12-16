@@ -6,6 +6,7 @@
 """
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 import psycopg
@@ -60,3 +61,38 @@ def test_catalog_detects_sequence_table_and_collation_drift():
         assert next(row for row in drift if row[0] == "010")[3] == "1"
         assert drift[-2][3:5] == ['2', 'ONDERZOEK']
         assert all(row[5] != "0" for row in drift)
+
+
+def test_release_script_accepts_current_migrations_and_rejects_wrong_collation(tmp_path):
+    """Run the operator entry point, including its pinned Git trees and checksum."""
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    # Redirect both psql calls to the disposable database, never to the operator target.
+    psql = shutil.which("psql")
+    assert psql
+    wrapper = tmp_path / "psql"
+    # Use the test DSN's TLS policy. Local fixtures may only support plain loopback.
+    wrapper.write_text(
+        '#!/bin/sh\n'
+        'test "$PGSSLMODE" = verify-full || exit 1\n'
+        'unset PGSSLMODE\n'
+        'exec "$TEST_PSQL" -d "$TEST_DSN" "$@"\n'
+    )
+    wrapper.chmod(0o700)
+    with database(os.environ["METIS_TEST_POSTGRES_DSN"]) as db:
+        install_schema(db.dsn)
+        env = dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+                   PGHOST="example.invalid", PGUSER="operator", TEST_PSQL=psql, TEST_DSN=db.dsn)
+        with psycopg.connect(db.dsn) as con:
+            digest = con.execute(AUDIT.with_name("database_collation.sql").read_text()).fetchone()[0]
+
+        def verify(collation):
+            return subprocess.run(["bash", str(AUDIT.with_name("verify_schema.sh")), sha,
+                                   "compact", collation], cwd=ROOT, env=env,
+                                  capture_output=True, text=True)
+
+        clean = verify(digest)
+        assert clean.returncode == 0, (clean.stderr, clean.stdout)
+        assert clean.stdout.splitlines()[-1].startswith(f"schema_verified commit={sha} ")
+        wrong = verify("0" * 32)
+        assert wrong.returncode != 0
+        assert "collation differs" in wrong.stderr
