@@ -2,9 +2,19 @@ FROM python:3.13-slim AS service-base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY dependencies/requirements.lock dependencies/requirements-console.txt dependencies/requirements-retrieval.txt ./
-RUN pip install --no-cache-dir setuptools==82.0.1
-RUN pip install --no-cache-dir -r requirements.lock -r requirements-retrieval.txt
-COPY . .
+RUN pip install --no-cache-dir --no-compile setuptools==82.0.1
+RUN pip install --no-cache-dir --no-compile -r requirements.lock -r requirements-retrieval.txt
+# Docling acceptance still needs tests in the shared build context.
+COPY pyproject.toml README.md requirements.txt ./
+COPY src/ src/
+COPY scripts/ scripts/
+COPY config/ config/
+COPY schemas/ schemas/
+COPY assets/ assets/
+COPY db/ db/
+COPY dependencies/ dependencies/
+COPY data/ data/
+COPY output/ output/
 RUN pip install --no-deps --no-build-isolation -e .
 
 FROM service-base AS product-api

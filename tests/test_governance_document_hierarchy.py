@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -106,8 +107,6 @@ def test_repository_root_is_operating_surface_not_historical_reports() -> None:
 
 def test_audit_ids_still_resolve_to_their_registered_github_issues() -> None:
     """Retiring the status UI must retain the identity lookup promised by active docs."""
-    import re
-
     index = _read("docs/audit/README.md")
     rows = re.findall(
         r"\|\s*(A\d{2})\s*\|\s*\[#(\d+)\]"
@@ -119,3 +118,21 @@ def test_audit_ids_still_resolve_to_their_registered_github_issues() -> None:
     assert {audit_id: int(issue) for audit_id, issue, _ in rows} == expected
     assert all(label == target for _, label, target in rows)
     assert "](docs/audit/README.md)" in _read("README.md")
+
+
+def test_documentation_guide_connects_readers_to_existing_sources() -> None:
+    assert "](docs/README.md)" in _read("README.md")
+    guide = _read("docs/README.md")
+    targets = set(re.findall(r"\]\(([^)#]+)", guide))
+    assert {
+        "../PROTOCOL.md",
+        "architecture/doelarchitectuur.md",
+        "STACK_SETUP_BASELINE.md",
+        "audit/README.md",
+        "history/README.md",
+        "../examples/product_api_client.py",
+        "../examples/publication_reference_consumer.py",
+    } <= targets
+    for target in targets:
+        if "://" not in target:
+            assert (ROOT / "docs" / target).exists(), target
