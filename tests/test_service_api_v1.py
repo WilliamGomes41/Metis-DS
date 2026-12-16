@@ -91,3 +91,22 @@ def test_fixture_answerability_gate_matches_product_api():
     assert unsupported["behavior"] == "abstain"
     assert unsupported["answerability"] == "insufficient_evidence"
     assert unsupported["results"] == []
+
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
+def test_inspector_explanation_keeps_search_decision_separate_from_candidates():
+    query = {"query": "Hoe vaak moet een DXA-meting tijdens behandeling worden herhaald?", "top_k": 5}
+    for mode, scope in (("real", "published_only"), ("fixture", "synthetic_fixture_only")):
+        client = TestClient(create_app(mode))
+        health = client.get("/health").json()
+        assert health["mode"] == mode
+        assert health["synthetic_fixture_mode"] == (mode == "fixture")
+        explanation = client.post("/retrieval/explain", json=query).json()
+        assert explanation["policy"]["search_scope"] == scope
+        assert explanation["synthetic_fixture_mode"] == (mode == "fixture")
+        assert explanation["hybrid"]["behavior"] == ("retrieve" if mode == "fixture" else "abstain")
+        assert explanation["answerability"] == client.post("/search", json=query).json()
+        assert explanation["answerability"]["behavior"] == "abstain"
+        assert explanation["answerability"]["results"] == []

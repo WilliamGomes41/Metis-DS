@@ -17,6 +17,7 @@
 | --- | --- |
 | Een wijziging voorbereiden | [Werk in Linear](agents/issue-tracker.md), [bijdragen](../CONTRIBUTING.md) en [ontwikkelproces](DEVELOPMENT_WORKFLOW.md) |
 | De omgeving opzetten en testen | [Installatie, PostgreSQL en Docker](STACK_SETUP_BASELINE.md) en [repositoryafspraken](REPOSITORY_CONVENTIONS.md) |
+| Lokale zoekresultaten en zoekdrempels onderzoeken | [Inspectieservice en verschil met de Product API](change-contracts/1473-lokale-inspectie.md) |
 | Beveiliging controleren | [Beveiligingsbeleid](../SECURITY.md) en [lokale beveiligingsproeven](SECURITY_SANDBOX.md) |
 | Een release voorbereiden | [Testen en vrijgeven](TEST_AND_RELEASE_RUNBOOK.md) en [Azure-releases](AZURE_RELEASE_RUNBOOK.md) |
 

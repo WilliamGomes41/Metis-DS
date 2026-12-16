@@ -132,3 +132,16 @@ def test_missing_advice_bounds_has_closed_abstain_sentence(tmp_path):
     assert data["status"] == "abstain"
     assert data["reason"] == "advice_bounds_missing"
     assert data["abstain_sentence"]
+
+
+def test_product_api_keeps_inspection_diagnostics_private(tmp_path):
+    api, _ = client(tmp_path)
+    query = {"query": "Wanneer gebruik je de risicofactorenscore?"}
+    for path in ("/retrieval/explain", "/v1/retrieval/explain"):
+        assert api.post(path, headers=headers(), json=query).status_code == 404
+
+    response = api.post("/v1/retrieve", headers=headers(), json=query)
+    assert response.status_code == 200
+    assert response.json()["results"]
+    for field in ("lexical_thresholds", "vector_threshold", "internal_canonical_preview"):
+        assert f'"{field}"' not in response.text
