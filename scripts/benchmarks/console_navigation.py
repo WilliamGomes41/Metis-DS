@@ -1,12 +1,23 @@
 from __future__ import annotations
 
+from pathlib import Path
 import time
 
+import pytest
+
 from src.review.review_workboard_v1 import review_work_item
-from tests.test_console_navigation_performance import NavigationProbe
+from tests.test_console_navigation_performance import NavigationProbe, detach_read_transaction
 
 
 def measure(documents, objects, evidence_items):
+    # Match the pytest setup used by the synthetic stores, including fixture imports.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tests"))
+        detach_read_transaction(patch)
+        return _compare(documents, objects, evidence_items)
+
+
+def _compare(documents, objects, evidence_items):
     results = []
     for mode in ("previous_duplicate_route", "batched_navigation"):
         probe = NavigationProbe(objects, documents, evidence_items)

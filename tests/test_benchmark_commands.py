@@ -46,3 +46,13 @@ def test_source_measurement_reports_the_script_checkout(tmp_path):
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True,
     ).strip()
     assert [row["fragments"] for row in report["results"]] == [2, 8, 2, 8]
+
+
+def test_synthetic_navigation_runs_without_a_database(tmp_path):
+    result = run(tmp_path, "console_navigation", "--documents", "2", "--objects", "3")
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["synthetic"] is True
+    previous, batched = report["results"]
+    assert previous["review_documents"] == batched["review_documents"] == 2
+    assert batched["read_calls"] == {"summaries": 1, "releases": 1, "objects": 1, "bindings": 1}
