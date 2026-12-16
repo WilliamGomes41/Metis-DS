@@ -42,9 +42,9 @@ from src.operations_console_v1 import (
 from src.review.review_source_ui_v1 import install_review_source_routes
 from src.review.source_group_ui_v1 import install_source_group_routes
 from src.review.review_submit_ui_v1 import install_review_submit_route
-from src.console_accounts_ui_v1 import install_account_routes, install_session_routes
-from src.console_help_ui_v1 import install_console_info, install_task_instructions
-from src.console_home_ui_v1 import install_home_routes
+from src.console.console_accounts_ui_v1 import install_account_routes, install_session_routes
+from src.console.console_help_ui_v1 import install_console_info, install_task_instructions
+from src.console.console_home_ui_v1 import install_home_routes
 from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.console_presentation_v1 import BRAND_DIR, COOKIE, ERROR_COPY, STATUS_LABELS, _esc, _nav, _page

@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from src.console_accounts_ui_v1 import render_login
+from src.console.console_accounts_ui_v1 import render_login
 from src.console_entra_v1 import EntraIdentity
 from src.console_error import ConsoleError
 from src.console_presentation_v1 import COOKIE, _esc, _nav, _page

@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from psycopg import sql
 from psycopg.rows import tuple_row
 
-from src import console_home_ui_v1
+from src.console import console_home_ui_v1
 from tests.browser_postgres_support import browser_application
 from tests.test_availability_repair import bind, provider
 

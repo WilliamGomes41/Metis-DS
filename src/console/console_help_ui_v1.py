@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
-from src.console_accounts_ui_v1 import login_brand
+from src.console.console_accounts_ui_v1 import login_brand
 from src.console_error import ConsoleError
 from src.console_presentation_v1 import _esc, _nav, _page
 from src.console_release_v1 import console_release
