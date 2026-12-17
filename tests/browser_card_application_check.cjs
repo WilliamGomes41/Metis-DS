@@ -70,6 +70,13 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await proposal('evidence','Dit blijkt uit het onderzoek.').locator('[data-application=decline]').click();
     await proposal('population','patiënten in de thuiszorg').locator('[data-application=accept]').click();
     await row('population').locator('.annotation-line:not(.annotation-proposal)').filter({hasText:'patiënten in de thuiszorg'}).waitFor();
+    const signal='annotation_application_answer_delivery_failed';
+    function deliveryFailure(){
+      return page.waitForEvent('console',{predicate:m=>m.type()==='warning' && m.text()===signal,timeout:5000});
+    }
+    const delivery='**/annotations/application-proposal/answer';
+    await page.route(delivery,route=>route.fulfill({status:503}),{times:1});
+    const unavailable=deliveryFailure();
     const answeredAll=page.waitForRequest(request=>new URL(request.url()).pathname==='/annotations/application-proposal/answer');
     await page.getByRole('button',{name:'Alles accepteren',exact:true}).click();
     await row('condition').locator('.annotation-line:not(.annotation-proposal)').filter({hasText:'Alleen bij jeuk.'}).waitFor();
@@ -83,6 +90,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     stored=(await read()).entries[0];
     assert.deepEqual(stored.ranges.map(range=>range.role).sort(),['condition','core','population'],'only accepted rows are stored');
     assert.equal(stored.ranges.find(range=>range.role==='population').quote,'patiënten in de thuiszorg');
+    await unavailable;
     assert.deepEqual((await answeredAll).postDataJSON(),{accepted:{population:1,condition:1},declined:{evidence:1}},'B5 counts per row');
 
     // Weigeren in one go leaves the card as it is.
@@ -91,10 +99,13 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.getByText('1 voorstel van Metis.',{exact:false}).waitFor();
     await proposal('evidence','Dit blijkt uit het onderzoek.').waitFor();
     const before=(await read()).entries[0].revision;
+    await page.route(delivery,route=>route.abort(),{times:1});
+    const disconnected=deliveryFailure();
     const answeredNone=page.waitForRequest(request=>new URL(request.url()).pathname==='/annotations/application-proposal/answer');
     await page.getByRole('button',{name:'Weigeren',exact:true}).click();
     assert.equal(await page.locator('.annotation-proposal').count(),0);
     assert.equal((await read()).entries[0].revision,before,'declining writes nothing');
+    await disconnected;
     assert.deepEqual((await answeredNone).postDataJSON(),{accepted:{},declined:{evidence:1}});
     // Codex review #1263: text linked by hand while a proposal is open is never added a second time.
     await page.locator('#annotation-application-fill:enabled').waitFor({timeout:15000});
