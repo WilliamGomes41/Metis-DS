@@ -109,8 +109,10 @@ class ExternalAccess(ast.NodeVisitor):
         if isinstance(node.func, ast.Attribute):
             if node.func.attr in MUTATORS:
                 self.write(node.func.value, node)
-            if node.func.attr in {"execute", "executemany"} and node.args:
-                query = node.args[0]
+            if node.func.attr in {"execute", "executemany"}:
+                query = node.args[0] if node.args else next(
+                    (kw.value for kw in node.keywords if kw.arg == "query"), None
+                )
                 if isinstance(query, ast.Constant) and isinstance(query.value, str):
                     self.sql(node, query.value.lower().replace('"', ''))
         self.generic_visit(node)

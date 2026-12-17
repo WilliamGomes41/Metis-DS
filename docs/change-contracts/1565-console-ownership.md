@@ -39,7 +39,8 @@ afzonderlijk beoordeelde aanpassing van de regel.
   opdrachten `pin_source`, `save` en `finalize`. Alleen de genoemde lezers in
   `ANNOTATION_READERS` mogen daarnaast enkelvoudige SELECT-statements toevoegen,
   inclusief validatie bij herstel. De controle herkent de gekwalificeerde
-  tabel in het eerste letterlijke argument van execute en executemany.
+  tabel in het eerste argument of het benoemde argument `query` van execute
+  en executemany bij letterlijke SQL.
 - De workflowtransactie beheert de verbinding. Een deelnemer kan via
   `workflow_store_connection` een actieve verbinding lenen. Een verbinding
   openen of doorgeven aan bijvoorbeeld `read_heads` geeft geen eigen SQL-recht

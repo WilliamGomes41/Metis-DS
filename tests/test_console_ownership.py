@@ -135,6 +135,8 @@ def caller(body, name="change"):
     "console._bindings[sid].append(1)",
     "console._bindings.update({})",
     "con.execute('SELECT * FROM workflow.annotation_sets')",
+    "con.execute(query='DELETE FROM workflow.annotation_sets')",
+    "con.executemany(query='DELETE FROM workflow.annotation_sets', params_seq=[])",
     '''con.executemany('update "workflow"."annotation_sets" SET generation=1', [])''',
 ])
 def test_trusted_gate_blocks_new_external_access(tmp_path, body):
