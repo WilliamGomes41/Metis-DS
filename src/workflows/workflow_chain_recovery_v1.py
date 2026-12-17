@@ -23,7 +23,7 @@ from src.settings.api_access_v1 import (
     PostgresApiAccessStore,
 )
 from src.integrity_kernel import stable_hash
-from src.workflows.api_access_recovery_v1 import close_archived_access, verify_access_roundtrip
+from src.workflows.access_recovery_v1 import close_archived_access, validate_archived_access, verify_access_roundtrip
 from src.documents.topic_identity_v1 import topic_identity, topic_identity_key
 from src.publication.publication_chain_recovery_guard_v1 import (
     restore_publication_chain as _guarded_restore,
@@ -47,8 +47,9 @@ from src.publication.publication_chain_recovery_v1 import (
 
 WORKFLOW_RECOVERY_VERSION = 14  # Deleted test-snapshot fences must survive recovery.
 API_ACCESS_TABLES = tuple(API_ACCESS_COLUMNS)
-_API_ACCESS_ORDER_BY = {
-    table: ",".join(columns)
+# Only schema-owned names may enter the ordered projection, never archive keys.
+_API_ACCESS_SELECT = {
+    table: f"SELECT {','.join(API_ACCESS_COLUMNS[table])} FROM api_access.{table} ORDER BY {','.join(columns)}"
     for table, kind, columns, _parent, _parent_columns in API_ACCESS_KEYS
     if kind == "p"
 }
@@ -336,30 +337,8 @@ def _validate_workflow_shape(state: Mapping[str, Any]) -> None:
 def _validate_api_access(state: Mapping[str, Any]) -> None:
     """Use the existing access schema contract, without creating new grants."""
     tables = {table: _rows(state, table, group="api_access") for table in API_ACCESS_TABLES}
-    for table, rows in tables.items():
-        for row in rows:
-            if set(row) != set(API_ACCESS_COLUMNS[table]):
-                raise PublicationChainRecoveryError(f"api_access_backup_columns_invalid:{table}")
-            for column in API_ACCESS_COLUMNS[table]:
-                if row[column] is None and (table, column) not in API_ACCESS_NULLABLE_COLUMNS:
-                    raise PublicationChainRecoveryError(f"api_access_backup_value_missing:{table}:{column}")
-    for table, kind, columns, parent, parent_columns in API_ACCESS_KEYS:
-        values = [tuple(row[column] for column in columns) for row in tables[table]]
-        if kind in {"p", "u"}:
-            if any(any(not isinstance(value, str) or not value for value in key) for key in values):
-                raise PublicationChainRecoveryError(f"api_access_backup_key_invalid:{table}")
-            if len(set(values)) != len(values):
-                raise PublicationChainRecoveryError(f"api_access_backup_key_duplicate:{table}")
-        elif kind == "f":
-            targets = {tuple(row[column] for column in parent_columns) for row in tables[parent]}
-            if any(key not in targets for key in values):
-                raise PublicationChainRecoveryError(f"api_access_backup_reference_missing:{table}:{parent}")
-    for row in tables["credentials"]:
-        digest = row["secret_sha256"]
-        if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
-            raise PublicationChainRecoveryError("api_access_backup_credential_hash_invalid")
-    if any(not isinstance(row["details"], dict) for row in tables["audit_events"]):
-        raise PublicationChainRecoveryError("api_access_backup_audit_details_invalid")
+    validate_archived_access(tables, columns_by_table=API_ACCESS_COLUMNS, keys=API_ACCESS_KEYS,
+                             nullable=API_ACCESS_NULLABLE_COLUMNS)
 
 
 def _ordered_documents(state: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -632,14 +611,12 @@ def _insert_rows(con: Any, *, schema: str | None, table: str, rows: list[dict[st
         con.execute(sql, tuple(values))
 
 
-def _read_api_access(con):
-    access_tables: dict[str, list[dict[str, Any]]] = {}
+def _read_api_access(con: Any) -> dict[str, list[dict[str, Any]]]:
+    """Use one projection for snapshot export and readback before commit."""
+    access_tables = {}
     for table in API_ACCESS_TABLES:
-        rows = con.execute(
-            f"SELECT {','.join(API_ACCESS_COLUMNS[table])} FROM api_access.{table} "
-            f"ORDER BY {_API_ACCESS_ORDER_BY[table]}"
-        ).fetchall()
-        access_tables[table] = [_json_safe(dict(row)) for row in rows]
+        statement = _API_ACCESS_SELECT[table]
+        access_tables[table] = [_json_safe(dict(row)) for row in con.execute(statement).fetchall()]
     return access_tables
 
 
@@ -865,11 +842,13 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                     from src.workflows.formation_recovery_v1 import restore
                     restore(con, state, self.store)
                     archived_access = state["api_access_tables"]
-                    close_archived_access(con, self.store.config, archived_access)
+                    access = PostgresApiAccessStore(self.store.config, connection_factory=lambda: nullcontext(con))
+                    close_archived_access(access, archived_access)
                     # Validate deferred proof/FK bindings before trigger DDL;
                     # PostgreSQL refuses ALTER with pending constraint events.
                     con.execute('SET CONSTRAINTS ALL IMMEDIATE')
-                    verify_access_roundtrip(archived_access, _read_api_access(con))
+                    access_tables = _read_api_access(con)
+                    verify_access_roundtrip(archived_access, access_tables)
                     con.execute(
                         "ALTER TABLE workflow.documents ENABLE TRIGGER trg_workflow_documents_lifecycle_identity"
                     )

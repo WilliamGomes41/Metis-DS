@@ -1,19 +1,43 @@
 """Close archived API access under the workflow restore transaction's locks."""
 from collections import Counter
-from contextlib import nullcontext
 from copy import deepcopy
 
 from src.integrity_kernel import stable_hash
 from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError
-from src.settings.api_access_v1 import PostgresApiAccessStore
 
 _ACTOR = "system:workflow-restore"
 
 
-def close_archived_access(con, config, tables):
+def validate_archived_access(tables, *, columns_by_table, keys, nullable):
+    for table, rows in tables.items():
+        for row in rows:
+            if set(row) != set(columns_by_table[table]):
+                raise PublicationChainRecoveryError(f"api_access_backup_columns_invalid:{table}")
+            for column in columns_by_table[table]:
+                if row[column] is None and (table, column) not in nullable:
+                    raise PublicationChainRecoveryError(f"api_access_backup_value_missing:{table}:{column}")
+    for table, kind, columns, parent, parent_columns in keys:
+        values = [tuple(row[column] for column in columns) for row in tables[table]]
+        if kind in {"p", "u"}:
+            if any(any(not isinstance(value, str) or not value for value in key) for key in values):
+                raise PublicationChainRecoveryError(f"api_access_backup_key_invalid:{table}")
+            if len(set(values)) != len(values):
+                raise PublicationChainRecoveryError(f"api_access_backup_key_duplicate:{table}")
+        elif kind == "f":
+            targets = {tuple(row[column] for column in parent_columns) for row in tables[parent]}
+            if any(key not in targets for key in values):
+                raise PublicationChainRecoveryError(f"api_access_backup_reference_missing:{table}:{parent}")
+    for row in tables["credentials"]:
+        digest = row["secret_sha256"]
+        if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+            raise PublicationChainRecoveryError("api_access_backup_credential_hash_invalid")
+    if any(not isinstance(row["details"], dict) for row in tables["audit_events"]):
+        raise PublicationChainRecoveryError("api_access_backup_audit_details_invalid")
+
+
+def close_archived_access(access, tables):
     # Reuse the online transitions and audit writer. Their nested transactions
     # are savepoints on the borrowed connection, never separate commits.
-    access = PostgresApiAccessStore(config, connection_factory=lambda: nullcontext(con))
     tenants = {app["application_id"]: app["tenant_id"] for app in tables["applications"]}
     for key in tables["credentials"]:
         if key["state"] == "ACTIVE":
