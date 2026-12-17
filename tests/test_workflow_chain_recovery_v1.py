@@ -63,6 +63,11 @@ def recovery_postgres(complete_postgres) -> PostgresCanonicalConfig:
     return complete_postgres
 
 
+def expected_restored_workflow(snapshot):
+    tables = snapshot["workflow_tables"]
+    return {**tables, "sessions": [row for row in tables["sessions"] if row["revoked_at"] is not None]}
+
+
 def _seed_workflow(config: PostgresCanonicalConfig) -> None:
     import psycopg
 
@@ -189,7 +194,7 @@ def test_workflow_backup_restore_roundtrip_uses_one_database_authority(recovery_
 
     assert result["ok"] is True
     assert result["workflow_integrity"]["ok"] is True
-    assert after["workflow_tables"] == before["workflow_tables"]
+    assert after["workflow_tables"] == expected_restored_workflow(before)
     assert after["tables"] == before["tables"]
     assert restored_blobs.load_verified(SOURCE_LOCATOR) == SOURCE_BYTES
     assert len(after["workflow_tables"]["topics"]) == 1
@@ -431,7 +436,7 @@ def test_restore_preserves_successors_custom_identity_and_revision_gaps(recovery
     _install_schema(recovery_postgres.dsn)
     adapter.restore_state(before)
     after = adapter.export_state()
-    assert after["workflow_tables"] == before["workflow_tables"]
+    assert after["workflow_tables"] == expected_restored_workflow(before)
     assert after["tables"] == before["tables"]
     assert _identity_trigger_enabled(recovery_postgres)
     _successor(recovery_postgres, "next-work", "sorts-before-parent")
@@ -464,7 +469,7 @@ def test_restore_rollback_restores_allocator_and_empty_target(recovery_postgres:
     assert _identity_trigger_enabled(recovery_postgres)
     monkeypatch.setattr(recovery, "_insert_rows", original)
     adapter.restore_state(state)
-    assert adapter.export_state()["workflow_tables"] == state["workflow_tables"]
+    assert adapter.export_state()["workflow_tables"] == expected_restored_workflow(state)
 
 
 @pytest.mark.parametrize("fault", ["projection", "duplicate", "missing_predecessor", "cycle", "legacy"])

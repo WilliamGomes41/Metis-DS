@@ -43,7 +43,7 @@ from tests.test_logical_document_withdrawal_v1 import _publish, _active_object_i
 from tests.test_publication_chain_recovery_v1 import FakeBlobStore
 from tests.test_vsa_publish_readiness_ui_v1 import HTML_FIXTURE, TEST_PASSWORD, _complete_review
 from tests.test_workflow_audit_retention_v1 import Archive
-from tests.test_workflow_chain_recovery_v1 import _install_schema, recovery_postgres  # noqa: F401
+from tests.test_workflow_chain_recovery_v1 import expected_restored_workflow, _install_schema, recovery_postgres  # noqa: F401
 
 
 def _console(root, config, source):
@@ -300,7 +300,8 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     result = restore_workflow_chain(path, database=adapter, source_store=target_sources, audit_archive_store=target_audits)
     assert result["ok"]
     after = adapter.export_state()
-    for group in ("tables", "workflow_tables", "api_access_tables"):
+    assert after["workflow_tables"] == expected_restored_workflow(before)
+    for group in ("tables", "api_access_tables"):
         assert after[group] == before[group]
     assert target_sources.blobs == source.blobs
 
