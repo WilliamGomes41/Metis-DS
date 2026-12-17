@@ -157,3 +157,25 @@ def test_move_proof_rejects_lost_coverage(tmp_path, monkeypatch, options):
     path = tmp_path / "test_synthetic.py"
     path.write_text("import pytest\ndef test_ok(): pass\ndef test_case(): pytest.xfail('dynamic')\n")
     assert guard.run_tests([str(path)]) == 1
+
+
+def test_move_proof_rejects_lastfailed_filter(tmp_path, monkeypatch):
+    first = tmp_path / "test_first.py"
+    second = tmp_path / "test_second.py"
+    first.write_text("def test_ok(): pass\n")
+    second.write_text("def test_other(): pass\n")
+    cache = tmp_path / ".pytest_cache" / "v" / "cache"
+    cache.mkdir(parents=True)
+    (cache / "lastfailed").write_text('{"test_first.py::test_ok": true}')
+    monkeypatch.setenv("PYTEST_ADDOPTS", f"--rootdir={tmp_path} -o cache_dir={tmp_path}/.pytest_cache --lf")
+    assert guard.run_tests([str(first), str(second)]) == 1
+    assert guard.run_tests([str(first)]) == 1
+
+
+def test_move_proof_requires_cases_from_every_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    first = tmp_path / "test_first.py"
+    second = tmp_path / "test_second.py"
+    first.write_text("def test_ok(): pass\n")
+    second.write_text("# No collected tests\n")
+    assert guard.run_tests([str(first), str(second)]) == 1

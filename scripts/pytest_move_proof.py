@@ -40,6 +40,15 @@ def pytest_runtest_makereport(item, call):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    if not exitstatus and (_pending or session.config.getoption("runxfail")):
-        print(f"Incomplete proof: {len(_pending)} unverified tests or --runxfail enabled.")
+    if exitstatus:
+        return
+    config = session.config
+    requested = {(config.invocation_params.dir / path).resolve() for path in config.args}
+    collected = {item.path.resolve() for item in session.items}
+    if config.getoption("lf", default=False) or config.getoption("runxfail"):
+        print("Incomplete proof: --lf and --runxfail are not allowed.")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    if requested != collected or _pending:
+        print(f"Incomplete proof: {len(_pending)} unverified tests, "
+              f"file mismatch: {sorted(map(str, requested ^ collected))}.")
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
