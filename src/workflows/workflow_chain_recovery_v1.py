@@ -37,12 +37,14 @@ from src.publication.publication_chain_recovery_v1 import (
     _DB_COLUMNS,
     _DB_ORDER_BY,
     _json_safe,
+    _table_rows,
     _audit_entries_from_state,
     _audit_store,
     _verify_audit_data,
     _utc_now,
     backup_publication_chain as _backup_chain,
     check_chain_integrity,
+    require_valid_chain,
 )
 
 WORKFLOW_RECOVERY_VERSION = 14  # Deleted test-snapshot fences must survive recovery.
@@ -735,11 +737,9 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
             raise PublicationChainRecoveryError("workflow_database_restore_preflight_failed") from exc
 
     def restore_state(self, state: Mapping[str, Any]) -> None:
-        from src.publication.publication_chain_recovery_v1 import _validate_database_backup_shape, _table_rows
-
         original_state = state
         state = _upgrade_workflow_state(state)
-        _validate_database_backup_shape(state)
+        require_valid_chain(state)
         _validate_workflow_shape(state)
         # The legacy capability check must inspect the original format. An
         # internal v9->v10 upgrade with no producer records is not a new v10

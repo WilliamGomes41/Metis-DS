@@ -38,7 +38,12 @@ class DurablePublicationConsole(DocumentStatusReadinessMixin, ReviewClosureConso
 
     def _projection_from_authority(self) -> list[dict[str, Any]]:
         store = self.canonical_publication_store
-        try: authority_rows = store.active_publication_rows()
+        try:
+            authority_rows = store.active_publication_rows()
+            if authority_rows and isinstance(store, PostgresCanonicalPublicationStore):
+                selectors = {(row["publication"]["release_id"], row["snapshot_id"]) for row in authority_rows}
+                if store.publication_source_proofs(selectors).keys() != selectors:
+                    raise CanonicalPublicationStoreError("canonical_projection_proof_missing")
         except CanonicalPublicationStoreError as exc: raise ConsoleError("durable_publication_projection_read_failed", str(exc)) from exc
         authority_rows = [row for row in authority_rows if
             (row["knowledge_object"].get("metadata") or {}).get("decision_graph_contract") != "source-decision-graph-v1"]
@@ -107,7 +112,8 @@ class DurablePublicationConsole(DocumentStatusReadinessMixin, ReviewClosureConso
                     JOIN publication_releases rel ON rel.release_id=ev.entity_id
                     WHERE ev.entity_type='release'
                       AND ev.event_type='release_published'
-                      AND COALESCE(ev.details->>'release_scope','document')='document'
+                      AND NOT (ev.details ? 'object_release' OR starts_with(ev.entity_id,'release-ko-'))
+                               AND COALESCE(ev.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
                       AND ev.details->>'snapshot_id'=%s
                     ORDER BY rel.published_at DESC
                     LIMIT 1
@@ -159,7 +165,8 @@ class DurablePublicationConsole(DocumentStatusReadinessMixin, ReviewClosureConso
                         JOIN publication_releases rel ON rel.release_id=ev.entity_id
                         WHERE ev.entity_type='release'
                           AND ev.event_type='release_published'
-                          AND COALESCE(ev.details->>'release_scope','document')='document'
+                          AND NOT (ev.details ? 'object_release' OR starts_with(ev.entity_id,'release-ko-'))
+                               AND COALESCE(ev.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
                           AND rel.release_id<>%s
                           AND ev.details->>'logical_document_id'=%s
                           AND rel.published_at>%s

@@ -177,6 +177,20 @@ def test_code_rollback_rebuilds_copies_and_preserves_pg_and_product_api(complete
                 assert isinstance(tick['at'], str) and tick['at']
                 assert datetime.fromisoformat(tick['at'].replace('Z', '+00:00')).tzinfo is not None
             outcome = _normalise(raw, root)
+            # The pinned writer predates explicit document scope. Compare every
+            # pre-existing audit unchanged and isolate only the new decision.
+            existing = {e['event_id']: e for e in before['tables']['audit_events']}
+            actual = {e['event_id']: e for e in raw['state']['tables']['audit_events']}
+            assert {key: actual[key] for key in existing} == existing
+            [publication] = [event for event in outcome['state']['tables']['audit_events']
+                             if event['event_id'] not in existing and event['event_type'] == 'release_published']
+            assert publication['entity_type'] == 'release'
+            assert publication['details']['snapshot_id'] == receipt['snapshot_id']
+            assert 'object_release' not in publication['details']
+            if name == 'current':
+                assert publication['details'].pop('release_scope') == 'document'
+            else:
+                assert 'release_scope' not in publication['details']
             compared_envelope = next(row['envelope_payload'] for row in outcome['state']['workflow_tables']['documents']
                                      if row['snapshot_id'] == receipt['snapshot_id'])
             if name == 'rollback':

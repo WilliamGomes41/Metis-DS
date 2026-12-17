@@ -6,6 +6,8 @@ cut-over step. Publication authority remains separate.
 """
 from __future__ import annotations
 
+from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
+from src.publication.release_scope_postgres_v1 import snapshot_history
 from src.console_performance_v1 import connect_postgres
 
 import json
@@ -92,6 +94,24 @@ def _read_legacy_runtime(runtime: Path) -> list[dict[str, Any]]:
 
 class PostgresWorkflowDocumentStore:
     """Transactional authority for mutable document envelopes and work objects."""
+
+    @staticmethod
+    def _release_history_locked(con: Any, snapshot_id: str, *, include_objects: bool = False) -> Mapping[str, Any] | None:
+        """Read immutable publication history from canonical PostgreSQL authority.
+
+        Local/test workflow databases may exist without canonical tables. In that
+        topology there is no durable publication authority to seal against.
+        """
+        tables = con.execute(
+            "SELECT to_regclass('publication_releases') AS releases, "
+            "to_regclass('audit_events') AS events"
+        ).fetchone()
+        if not tables or tables["releases"] is None or tables["events"] is None:
+            return None
+        try:
+            return snapshot_history(con, snapshot_id, include_objects=include_objects)
+        except CanonicalPublicationStoreError as exc:
+            raise WorkflowDocumentStoreError(str(exc)) from exc
 
     def __init__(
         self,

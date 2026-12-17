@@ -28,6 +28,7 @@ def observe(store, selectors: list[tuple[str, str, str, str]]) -> PublicationObs
         if sources.keys() != selectors_for_source:
             raise CanonicalPublicationStoreError("reference_source_lineage_missing")
         release_ids, ids, versions, hashes = map(list, zip(*selectors))
+        store.verify_release_scopes(con, ids=release_ids)
         rows = con.execute("""
             WITH requested AS (
                 SELECT * FROM unnest(%s::text[],%s::text[],%s::text[],%s::text[])
@@ -77,14 +78,17 @@ def observe(store, selectors: list[tuple[str, str, str, str]]) -> PublicationObs
                               =pub.details#>>'{object_release,object_lineage_id}'
                           AND next.details#>>'{object_release,package,predecessor,snapshot_id}'
                               =pub.details->>'snapshot_id')
-                         OR (COALESCE(pub.details->>'release_scope','document')='document'
-                         AND COALESCE(next.details->>'release_scope','document')='document'
+                         OR (NOT (pub.details ? 'object_release' OR starts_with(pub.entity_id,'release-ko-'))
+                               AND COALESCE(pub.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                         AND NOT (next.details ? 'object_release' OR starts_with(next.entity_id,'release-ko-'))
+                               AND COALESCE(next.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
                          AND successor.published_at=(
                              SELECT min(later.published_at) FROM publication_releases later
                              JOIN audit_events event ON event.entity_type='release'
                                AND event.entity_id=later.release_id AND event.event_type='release_published'
                              WHERE later.published_at>rel.published_at
-                               AND COALESCE(event.details->>'release_scope','document')='document'
+                               AND NOT (event.details ? 'object_release' OR starts_with(event.entity_id,'release-ko-'))
+                               AND COALESCE(event.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
                                AND event.details->>'logical_document_id'=pub.details->>'logical_document_id'
                                AND EXISTS (SELECT 1 FROM audit_events activation
                                    WHERE activation.entity_type='object' AND activation.event_type='published'

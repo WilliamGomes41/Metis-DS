@@ -196,6 +196,16 @@ def _assert_review_projection(console, client, snapshot_id):
     return sorted(rows)
 
 
+def _as_historical_document(store, release):
+    with store._connect() as con:
+        row = con.execute("""
+            UPDATE audit_events SET details=details-'release_scope'
+            WHERE entity_id=%s AND event_type='release_published' AND details->>'release_scope'='document'
+            RETURNING details
+        """, (release["release_id"],)).fetchone()
+        assert row and "object_release" not in row["details"]
+
+
 def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgres, tmp_path, monkeypatch):
     config = recovery_postgres
     source = FakeBlobStore()
@@ -214,6 +224,7 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     review_client = _client(console, "reviewer.bert")
     _assert_review_projection(console, review_client, v1["snapshot_id"])
     r1 = _publish_http(console, client, accounts, v1)
+    _as_historical_document(console.canonical_publication_store, r1)
     published_v1 = deepcopy(console.snapshot_objects(v1["snapshot_id"]))
     assert console.snapshot_objects(v1["snapshot_id"]) == published_v1
     v2 = _ingest(console, accounts, "document-a", "2.0", v1["snapshot_id"])
@@ -221,6 +232,7 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     assert console.snapshot_objects(v1["snapshot_id"]) == published_v1
     assert console.document_release_serving_status(v1["snapshot_id"])["serving_status"] == "active"
     r2 = _publish_http(console, client, accounts, v2)
+    _as_historical_document(console.canonical_publication_store, r2)
     v3 = _ingest(console, accounts, "document-a", "3.0", v2["snapshot_id"])
     other = _ingest(console, accounts, "document-b", "1.0")
     other_release = _publish_http(console, client, accounts, other)
@@ -289,6 +301,8 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     }
     review_client.close()
     adapter = PostgresWorkflowRecoveryAdapter(console.canonical_publication_store)
+    active_before = console.canonical_publication_store.active_publication_rows()
+    assert {row["publication"]["release_id"] for row in active_before} == {other_release["release_id"]}
     before = adapter.export_state()
     path = tmp_path / "complete-lifecycle.zip"
     manifest = backup_workflow_chain(path, database=adapter, source_store=source, audit_archive_store=archive)
@@ -323,6 +337,11 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     assert _documents(restarted_api, active) == (401, [])
     assert _documents(restarted_api, replacement) == (200, [other["document_id"]])
     assert _documents(restarted_api, revoked) == (401, [])
+    assert fresh.canonical_publication_store.active_publication_rows() == active_before
+    restored_headers = {"Authorization": f"Bearer {replacement.credential}"}
+    assert restarted_api.get(target_url, headers=restored_headers).status_code == 404
+    restored_doc = restarted_api.get(other_url, headers=restored_headers).json()
+    assert restored_doc == {**kept, "request_id": restored_doc["request_id"]}
     assert fresh.document_release_serving_status(v2["snapshot_id"]) == {"release_status": "withdrawn", "serving_status": "inactive"}
     for receipt in (v1, v2):
         assert fresh.publish(actor_id=accounts["publisher"]["account_id"], snapshot_id=receipt["snapshot_id"])["status"] == "BLOCKED"
@@ -419,3 +438,26 @@ def test_withdrawal_audit_failure_rolls_back_release_registry_and_evidence(recov
         _kernel_withdraw(store)
     assert adapter.export_state()["tables"] == before["tables"]
     assert _active_object_ids(store) == {"o1"}
+
+
+@pytest.mark.parametrize("damage", [
+    '{"release_scope":"unknown"}', '{"release_scope":null}',
+    '{"object_release":{}}', '{"release_scope":"document","object_release":null}',
+    '{"release_scope":"knowledge_object"}',
+])
+def test_invalid_release_blocks_replay_successor_withdrawal_and_serving(recovery_postgres, damage):
+    store = PostgresCanonicalPublicationStore(recovery_postgres)
+    _kernel_publish(store, 1)
+    with store._connect() as con:
+        con.execute("""
+            UPDATE audit_events SET details=(details-'release_scope') || %s::jsonb
+            WHERE entity_id='r1' AND event_type='release_published'
+        """, (damage,))
+    adapter = PostgresWorkflowRecoveryAdapter(store)
+    before = adapter.export_state()["tables"]
+    for action in (lambda: _kernel_publish(store, 1), lambda: _kernel_publish(store, 2),
+                   lambda: _kernel_withdraw(store), lambda: store.publication_source_proofs({("r1", "s1")}),
+                   lambda: store.release_for_snapshot("s1")):
+        with pytest.raises(CanonicalPublicationStoreError, match="release_scope_invalid:r1"):
+            action()
+    assert adapter.export_state()["tables"] == before
