@@ -23,7 +23,7 @@ from src.review.revision_workflow import current_revisions
 from src.workflows.store_command_v1 import open_store_command, close_store_command, owned_store_command
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
-from src.workflows.workflow_transaction_v1 import connected_workflow_transaction, workflow_transaction
+from src.workflows.workflow_transaction_v1 import connected_workflow_transaction, workflow_transaction, workflow_transaction_active
 
 
 def can_start_review_command(console) -> bool:
@@ -44,6 +44,28 @@ def _review_write_error(exc):
             return ConsoleError('annotation_correction_pending')
         error = error.__cause__
     return ConsoleError('workflow_review_write_failed')
+
+
+def participation_bindings(console, snapshot_id):
+    """Read full evidence, including invalid rows, inside the owning store command."""
+    if owned_store_command(console) is None or not workflow_transaction_active():
+        raise ConsoleError("participation_independent_transaction_required")
+    try:
+        return console.workflow_review_store.read_bindings([snapshot_id]).get(snapshot_id, [])
+    except WorkflowReviewStoreError as exc:
+        raise ConsoleError("workflow_review_unavailable") from exc
+
+
+def commit_participation_bindings(console, snapshot_id, before, after, revision):
+    """Join the document and audit transaction without diffing any process map."""
+    if owned_store_command(console) is None or not workflow_transaction_active():
+        raise ConsoleError("participation_independent_transaction_required")
+    try:
+        console.workflow_review_store.apply_review_binding_delta(snapshot_id, before, after)
+    except WorkflowReviewStoreError as exc:
+        if str(exc) == SNAPSHOT_OBJECT_WRITE_CONFLICT:
+            raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT, current_revision=revision) from exc
+        raise _review_write_error(exc) from exc
 
 
 def generation_precondition(snapshot_id, token):
@@ -470,7 +492,7 @@ def _execute_prepared_command(console, command, invoke, *, compact=False, admiss
     """
     from src.review.revision_window_v1 import RevisionWindow
     from src.review.review_interaction_v1 import validate_review_interaction_identity
-    from src.workflows.workflow_transaction_v1 import workflow_read_transaction, without_workflow_io, workflow_transaction_active
+    from src.workflows.workflow_transaction_v1 import workflow_read_transaction, without_workflow_io
     from src.workflows.workflow_documents_postgres_v1 import _json_text
     sid, oid = command['snapshot_id'], command['object_id']
     generation = None if source_resolution else generation_precondition(sid, command.get('expected_revision'))

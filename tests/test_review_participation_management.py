@@ -18,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.operations_console_v1 import ConsoleError
+from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
 from src.integrity_kernel import canonical_object_payload
 from src.review.review_policy_v1 import object_policy, participants, missing_reviewers
 from tests.test_decision_graph_chain import _console, _accounts, ingest, finish, command
@@ -377,3 +378,73 @@ def test_participation_unavailable_flag_guard(flag):
     subject = SimpleNamespace(_require_role=lambda actor_id, role: account)
     with pytest.raises(ConsoleError, match='reviewer_unavailable'):
         _reviewer(subject, 'fixture-reviewer')
+
+
+def test_archive_uses_locked_bindings_despite_stale_projection(tmp_path, complete_postgres, monkeypatch):
+    from tests.decision_graph_native_support import native_state
+    state, _, _ = native_state(tmp_path, config=complete_postgres)
+    writer = state("writer")
+    accounts = _accounts(writer)
+    sid = ingest(writer, accounts)["snapshot_id"]
+    finish(writer, accounts, sid)
+    publisher = state("publisher")
+    stale = deepcopy(publisher._bindings)
+    old_revision = publisher.objects_revision(sid)
+    secondary = accounts["reviewer"]["account_id"]
+    change(writer, accounts, sid, "add_required", secondary)
+    approve_all(writer, accounts, sid, secondary)
+    store = writer.workflow_review_store
+    before = store.read_bindings([sid])[sid]
+    retired = [row for row in before if row["reviewer_id"] == secondary]
+    assert retired and all(row["valid"] for row in retired)
+    events = store.read_events()
+
+    failures = []
+
+    def failed_refresh():
+        failures.append(True)
+        raise OSError("participation_refresh_fault")
+
+    # Simulate a stale process projection even after the normal command reload.
+    # The transaction and the PostgreSQL adapter remain real.
+    reload_store = publisher._reload_store_locked
+
+    def stale_projection():
+        reload_store()
+        publisher._bindings = deepcopy(stale)
+        publisher._bindings_baseline = deepcopy(stale)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publisher, "_reload_store_locked", stale_projection)
+        patch.setattr(publisher, "_refresh_review_runtime", failed_refresh)
+        with pytest.raises(ConsoleError, match="snapshot_object_write_conflict"):
+            change(publisher, accounts, sid, "archive", secondary, expected_revision=old_revision)
+        assert failures
+        assert store.read_events() == events
+        assert publisher.object_review_bindings(sid) == writer.object_review_bindings(sid)
+        apply_delta = publisher.workflow_review_store.apply_review_binding_delta
+
+        def fail_after_delta(*args):
+            apply_delta(*args)
+            raise WorkflowReviewStoreError("snapshot_object_write_conflict")
+
+        revision = writer.objects_revision(sid)
+        with monkeypatch.context() as fault:
+            fault.setattr(publisher.workflow_review_store, "apply_review_binding_delta", fail_after_delta)
+            with pytest.raises(ConsoleError, match="snapshot_object_write_conflict"):
+                change(publisher, accounts, sid, "archive", secondary)
+        assert writer.objects_revision(sid) == revision
+        assert store.read_bindings([sid])[sid] == before
+        assert store.read_events() == events
+        result = change(publisher, accounts, sid, "archive", secondary)
+
+    restarted = state("after-archive")
+    expected = [dict(row, valid=False) if row["reviewer_id"] == secondary else row for row in before]
+    assert store.read_bindings([sid])[sid] == expected
+    assert restarted.object_review_bindings(sid) == writer.object_review_bindings(sid)
+    assert secondary not in restarted._envelope(sid)["named_reviewers"]
+    assert restarted._envelope(sid)["review_participation_history"][-1]["retired_bindings"] == retired
+    assert change(restarted, accounts, sid, "archive", secondary, command_id=result["command_id"])["idempotent"]
+    added = store.read_events()[len(events):]
+    assert [event["event_type"] for event in added] == ["review_participation_changed"]
+    assert added[0]["details"]["retired_bindings"] == retired
