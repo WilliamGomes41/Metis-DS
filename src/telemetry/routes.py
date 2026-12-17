@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from src.telemetry.analysis import request_detail, summarize
 from src.telemetry.hub import HUB, recent_events
 from src.telemetry.history import HISTORY_SECONDS
+from src.telemetry.export_fields import export_event
 
 WINDOWS = {"15m": 900, "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800}
 _FILTER_RE = {"route": r"[\x20-\x7e]{1,120}", "method": r"[A-Z]{3,7}", "status": r"[1-5]xx",
@@ -49,7 +50,7 @@ def install_telemetry_routes(app: FastAPI, *, require_account: Callable[[Request
         # reference, including work that straddles the reference's left boundary.
         scan_since = min(now - seconds, now - HISTORY_SECONDS) - 3600
         events, truncated = recent_events(scan_since, window_start=now - seconds, quality=quality)
-        body = summarize(events, filters=_filters(request), now=now, since=now - seconds, quality=quality)
+        body = summarize([export_event(row) for row in events], filters=_filters(request), now=now, since=now - seconds, quality=quality)
         body["window"]["key"] = key
         body["telemetry"].update({"store": "disk" if HUB.directory else "memory", "dropped": HUB.dropped,
                                   "truncated": truncated, "quality": quality})
@@ -65,7 +66,7 @@ def install_telemetry_routes(app: FastAPI, *, require_account: Callable[[Request
         events, truncated = recent_events(now - WINDOWS["7d"], quality=quality)
         telemetry = {"quality": quality, "truncated": truncated,
                      "store": "disk" if HUB.directory else "memory", "dropped": HUB.dropped}
-        detail = request_detail(events, request_id, now=now)
+        detail = request_detail([export_event(row) for row in events], request_id, now=now)
         if detail is None:
             return JSONResponse({"error": "unknown_request", "telemetry": telemetry}, status_code=404, headers=_HEADERS)
         detail["telemetry"] = telemetry
@@ -77,7 +78,7 @@ def install_telemetry_routes(app: FastAPI, *, require_account: Callable[[Request
         _key, seconds = _window(request)
         since = time.time() - seconds
         # Streamed one event at a time: memory stays bounded however large the window is.
-        lines = (json.dumps({k: v for k, v in event.items() if not k.startswith("_")},
+        lines = (json.dumps(export_event(event),
                             separators=(",", ":"), ensure_ascii=False) + "\n"
                  for event in HUB.events(since))
         return StreamingResponse(lines, media_type="application/x-ndjson",

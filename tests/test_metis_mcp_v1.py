@@ -369,3 +369,50 @@ def test_compact_document_queries_do_not_fetch_full_payloads(connection, monkeyp
     monkeypatch.setattr(console.workflow_document_store, 'get_envelope', forbidden)
     assert not call('search_documents').json()['result']['isError']
     assert not call('get_document', {'snapshot_id': first['snapshot_id']}).json()['result']['isError']
+
+
+def test_mcp_stored_fields_are_opt_in(connection, monkeypatch):
+    console, _, first, _, _, call, _, _ = connection
+    sid = first['snapshot_id']
+    extra = {'future_private': 'synthetic-only'}
+    locator = {'section_path': ['Intro'], 'page': 3}
+    event = {'event_type': 'review_audit_evidence', **extra,
+             'details': {'snapshot_id': sid, 'decision': 'approve',
+                         'source_locator': {**locator, **extra}, **extra}}
+    monkeypatch.setattr('src.settings.metis_mcp_queries_v1.read_events', lambda path: [event])
+    envelope = deepcopy(console._envelope(sid))
+    envelope['decision_graph_reviews'] = [{'at': '2026-01-01', **extra}]
+    monkeypatch.setattr(console, '_envelope', lambda snapshot: envelope)
+    objects, revision = console.snapshot_objects_and_revision(sid, include_blocked=True)
+    objects = deepcopy(objects)
+    objects[0]['metadata'] = {'section_path': ['Intro'], **extra}
+    objects[0]['governance'] = {'review_policy': {'primary': 'actor', **extra}, 'validated_by': extra}
+    relation = {'relation_type': 'supports', 'target_object_id': 'ref', 'target_object_version': '2', 'confirmed': True}
+    objects[0]['confirmed_relations'] = [{**relation, **extra}]
+    monkeypatch.setattr(console, 'snapshot_objects_and_revision', lambda *a, **k: (objects, revision))
+
+    def result(name):
+        response = call(name, {'snapshot_id': sid}).json()['result']
+        assert not response['isError']
+        assert 'synthetic-only' not in json.dumps(response)
+        return response['structuredContent']
+
+    details = result('get_review_history')['items'][0]['details']
+    assert details == {'snapshot_id': sid, 'decision': 'approve', 'source_locator': locator}
+    assert result('get_publication_status')['decision_graph_reviews'] == [{'at': '2026-01-01'}]
+    passage = result('get_passages')['items'][0]
+    assert passage['governance']['review_policy'] == {'primary': 'actor'}
+    assert passage['confirmed_relations'] == [relation]
+    assert passage['metadata']['section_path'] == ['Intro']
+    assert event['details']['future_private'] == 'synthetic-only'
+
+
+def test_mcp_historical_locator_only_returns_source_evidence(connection, monkeypatch):
+    _, _, first, _, _, call, _, _ = connection
+    locator = {'locator_type': 'page_bbox', 'locator_value': 'page:2', 'page': 2}
+    row = {'relation': 'stored_source_fragment', 'locator': {**locator, 'audit_extra': 'synthetic-only'}}
+    monkeypatch.setattr('src.settings.metis_mcp_queries_v1.processing_evidence_tables',
+                        lambda **kwargs: ({'lineage': [row]}, []))
+    response = call('get_processing_evidence', {'snapshot_id': first['snapshot_id'], 'table': 'lineage'})
+    assert 'synthetic-only' not in response.text
+    assert response.json()['result']['structuredContent']['items'][0]['locator'] == locator
