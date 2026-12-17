@@ -14,7 +14,7 @@ import subprocess
 import pytest
 import yaml
 
-from scripts.check_console_ownership import CONSOLES, CRITICAL, inventory, measure, violations
+from scripts.check_console_ownership import CONSOLES, CRITICAL, external_access, inventory, measure, violations
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path("scripts/check_console_ownership.py")
@@ -122,3 +122,65 @@ def test_removed_layer_and_constructor_cannot_return(tmp_path):
     for name in CONSOLES:
         for reason in ("MRO depth", "__init__: implementation order", "review_object: implementation order"):
             assert f"{name}: {reason}" in result.stderr, result.stderr
+
+
+def caller(body, name="change"):
+    return source() + f"def {name}(console, con, sid):\n    {body}\n"
+
+
+@pytest.mark.parametrize("body", [
+    "console._bindings = {}",
+    "other._bindings[sid]['a'] = 1",
+    "del console._bindings[sid]",
+    "console._bindings[sid].append(1)",
+    "console._bindings.update({})",
+    "con.execute('SELECT * FROM workflow.annotation_sets')",
+    "con.execute(query='DELETE FROM workflow.annotation_sets')",
+    "con.executemany(query='DELETE FROM workflow.annotation_sets', params_seq=[])",
+    '''con.executemany('update "workflow"."annotation_sets" SET generation=1', [])''',
+])
+def test_trusted_gate_blocks_new_external_access(tmp_path, body):
+    result = gate(tmp_path, source(), caller(body))
+    assert result.returncode == 1
+    assert f"{MODULE}:change" in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("old,new", [
+    ("console._bindings.pop(sid)", "other._bindings.pop(sid)"),
+    ("console._bindings[sid] = []", "console._bindings[sid] = rows"),
+    ("console._bindings.clear()", "console._bindings.clear(); console._bindings.clear()"),
+    ("con.execute('SELECT 1 FROM workflow.annotation_sets')",
+     "con.execute('DELETE FROM workflow.annotation_sets')"),
+])
+def test_external_access_cannot_be_traded_inside_one_function(tmp_path, old, new):
+    result = gate(tmp_path, caller(old), caller(new))
+    assert result.returncode == 1
+    assert f"{MODULE}:change" in result.stderr, result.stderr
+
+
+def test_removed_access_and_transaction_participation_are_allowed(tmp_path):
+    result = gate(tmp_path, caller("console._bindings.clear()"),
+                  caller("with console.workflow_document_store._connect() as c: read_heads(c, sid)"))
+    assert result.returncode == 0, result.stderr
+
+
+def test_authorized_storage_and_recovery_are_scoped_to_operations(tmp_path):
+    def module(path, code):
+        target = tmp_path / "src" / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(code)
+
+    module("vorming/human_annotation_v1.py",
+           "def save(con): con.execute('UPDATE workflow.annotation_sets SET generation=1')")
+    module("workflows/formation_recovery_v1.py",
+           "def _validate_annotations(con): con.execute('SELECT * FROM workflow.annotation_sets')")
+    module("workflows/workflow_review_cutover_v1.py",
+           "class _PostgresWorkflowReviewMixin:\n    def _save_bindings(self): self._bindings = {}")
+    assert not external_access(tmp_path)
+    module("workflows/formation_recovery_v1.py",
+           "def _validate_annotations(con): con.execute('DELETE FROM workflow.annotation_sets')")
+    module("vorming/human_annotation_v1.py",
+           "def foreign(con): con.execute('SELECT * FROM workflow.annotation_sets')")
+    module("workflows/workflow_review_cutover_v1.py",
+           "class _PostgresWorkflowReviewMixin:\n    def _save_bindings(self, console): console._bindings = {}")
+    assert external_access(tmp_path).total() == 3
