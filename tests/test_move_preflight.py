@@ -55,18 +55,47 @@ def test_moved_handler_in_source_contract_and_changed_fixture_are_selected():
     assert guard.select({}, tests) == {}
 
 
+VALID_REPORT = (
+    '<testsuites><testsuite tests="1" failures="0" errors="0" skipped="0">'
+    '<testcase><properties><property name="metis_move_proof" value="passed/1"/>'
+    '</properties></testcase></testsuite></testsuites>'
+)
+
+
+def _execute_with_report(monkeypatch, code, xml):
+    def execute(args):
+        assert args[-1] == "tests/test_browser.py"
+        report = next(arg.split("=", 1)[1] for arg in args if arg.startswith("--junitxml="))
+        if xml is not None:
+            Path(report).write_text(xml)
+        return SimpleNamespace(returncode=code)
+
+    monkeypatch.setattr(guard.subprocess, "run", execute)
+    return guard.run_tests(["tests/test_browser.py"])
+
+
 @pytest.mark.parametrize("code, cases, expected", [
     (1, "", 1), (0, "", 1), (0, "<testcase><skipped/></testcase>", 1), (0, "<testcase/>", 0),
 ])
 def test_required_run_needs_executed_tests(monkeypatch, code, cases, expected):
-    def execute(args):
-        assert args[-1] == "tests/test_browser.py"
-        report = next(arg.split("=", 1)[1] for arg in args if arg.startswith("--junitxml="))
-        Path(report).write_text(f"<testsuite>{cases}</testsuite>")
-        return SimpleNamespace(returncode=code)
+    xml = VALID_REPORT if cases == "<testcase/>" else (
+        f'<testsuites><testsuite tests="{int(bool(cases))}" failures="0" errors="0" '
+        f'skipped="{int("skipped" in cases)}">{cases}</testsuite></testsuites>'
+    )
+    assert _execute_with_report(monkeypatch, code, xml) == expected
 
-    monkeypatch.setattr(guard.subprocess, "run", execute)
-    assert guard.run_tests(["tests/test_browser.py"]) == expected
+
+@pytest.mark.parametrize("xml", [
+    None, "<invalid", "<testsuites><testsuite/></testsuites>",
+    VALID_REPORT.replace('tests="1"', 'tests="2"'),
+    VALID_REPORT.replace('passed/1', 'passed/2'),
+    VALID_REPORT.replace('metis_move_proof', 'other'),
+    VALID_REPORT.replace('<testcase>', '<testcase><skipped type="pytest.xfail"/>')
+                .replace('skipped="0"', 'skipped="1"'),
+    VALID_REPORT.replace('<testcase>', '<testcase><error/>'),
+])
+def test_move_proof_rejects_bad_reports(monkeypatch, xml):
+    assert _execute_with_report(monkeypatch, 0, xml) == 1
 
 
 def test_relative_import_and_aliased_patch():
@@ -96,3 +125,35 @@ def test_moved_post_route_selects_documented_routes_contract():
     assert contract in guard.select({"src/app.py": ("", registered)}, tests)
     unrelated = original + '\nclient.post("/outbound")'
     assert contract not in guard.select({"src/app.py": (original, unrelated)}, tests)
+
+
+@pytest.mark.parametrize("source, accepted", [
+    ("@pytest.mark.xfail(strict=True, raises=ValueError)\ndef test_case(): raise ValueError", True),
+    ("@pytest.mark.xfail(strict=True)\ndef test_case(): assert False", True),
+    ("@pytest.mark.xfail(strict=False)\ndef test_case(): assert False", False),
+    ("@pytest.mark.xfail(strict=True, run=False)\ndef test_case(): assert False", False),
+    ("@pytest.mark.xfail(strict=True)\ndef test_case(): pytest.xfail('dynamic')", False),
+    ("def test_case(): pytest.xfail('dynamic')", False),
+    ("def test_case(): pytest.skip('real skip')", False),
+    ("@pytest.mark.xfail(strict=True)\ndef test_case(): pass", False),
+    ("@pytest.mark.xfail(strict=False)\ndef test_case(): pass", False),
+    ("@pytest.fixture\ndef broken(): assert False\n"
+     "@pytest.mark.xfail(strict=True)\ndef test_case(broken): assert False", False),
+    ("def test_case(request):\n    request.node.add_marker(pytest.mark.xfail(strict=True))\n"
+     "    assert False", False),
+])
+def test_move_proof_requires_executed_strict_xfail(tmp_path, monkeypatch, capsys, source, accepted):
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    path = tmp_path / "test_synthetic.py"
+    path.write_text("import pytest\ndef test_ok(): pass\n" + source + "\n")
+    assert guard.run_tests([str(path)]) == (0 if accepted else 1)
+    if accepted:
+        assert "1 passed, 1 strict xfailed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("options", ["-k test_ok", "--runxfail"])
+def test_move_proof_rejects_lost_coverage(tmp_path, monkeypatch, options):
+    monkeypatch.setenv("PYTEST_ADDOPTS", options)
+    path = tmp_path / "test_synthetic.py"
+    path.write_text("import pytest\ndef test_ok(): pass\ndef test_case(): pytest.xfail('dynamic')\n")
+    assert guard.run_tests([str(path)]) == 1

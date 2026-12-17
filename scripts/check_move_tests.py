@@ -168,13 +168,39 @@ def run_tests(paths):
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "results.xml"
         result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs",
-                                 f"--junitxml={report}", *paths])
+                                 "-p", "scripts.pytest_move_proof", f"--junitxml={report}", *paths])
         if result.returncode:
             return result.returncode
-        cases = ET.parse(report).findall(".//testcase")
-        if not cases or any(case.find("skipped") is not None for case in cases):
-            print("Incomplete proof: no cases or skipped tests. Check PostgreSQL and Chromium.")
+        try:
+            root = ET.parse(report).getroot()
+        except (OSError, ET.ParseError):
+            print("Incomplete proof: missing or invalid pytest report.")
             return 1
+        suite = root.find("testsuite")
+        if root.tag != "testsuites" or len(root) != 1 or suite is None:
+            print("Incomplete proof: invalid pytest suite.")
+            return 1
+        cases = suite.findall("testcase")
+        xfailed = 0
+        for case in cases:
+            skips = case.findall("skipped")
+            proof = case.findall("./properties/property[@name='metis_move_proof']")
+            if case.find("failure") is not None or case.find("error") is not None:
+                return 1
+            if skips:
+                if len(skips) != 1 or skips[0].get("type") != "pytest.xfail":
+                    print("Incomplete proof: skipped test. Check PostgreSQL and Chromium.")
+                    return 1
+                xfailed += 1
+            outcome = "strict_xfail" if skips else "passed"
+            if len(proof) != 1 or proof[0].get("value") != f"{outcome}/{len(cases)}":
+                print("Incomplete proof: missing or inconsistent pytest call evidence.")
+                return 1
+        counts = {"tests": len(cases), "skipped": xfailed, "errors": 0, "failures": 0}
+        if not cases or any(suite.get(key) != str(value) for key, value in counts.items()):
+            print("Incomplete proof: missing or inconsistent test counts.")
+            return 1
+        print(f"Move proof: {len(cases) - xfailed} passed, {xfailed} strict xfailed.")
     return 0
 
 
