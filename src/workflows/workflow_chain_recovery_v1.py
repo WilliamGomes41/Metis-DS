@@ -23,6 +23,7 @@ from src.settings.api_access_v1 import (
     PostgresApiAccessStore,
 )
 from src.integrity_kernel import stable_hash
+from src.workflows.api_access_recovery_v1 import close_archived_access, verify_access_roundtrip
 from src.documents.topic_identity_v1 import topic_identity, topic_identity_key
 from src.publication.publication_chain_recovery_guard_v1 import (
     restore_publication_chain as _guarded_restore,
@@ -631,6 +632,17 @@ def _insert_rows(con: Any, *, schema: str | None, table: str, rows: list[dict[st
         con.execute(sql, tuple(values))
 
 
+def _read_api_access(con):
+    access_tables: dict[str, list[dict[str, Any]]] = {}
+    for table in API_ACCESS_TABLES:
+        rows = con.execute(
+            f"SELECT {','.join(API_ACCESS_COLUMNS[table])} FROM api_access.{table} "
+            f"ORDER BY {_API_ACCESS_ORDER_BY[table]}"
+        ).fetchall()
+        access_tables[table] = [_json_safe(dict(row)) for row in rows]
+    return access_tables
+
+
 class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
     """One logical backup/restore boundary for canonical + workflow PostgreSQL."""
 
@@ -694,13 +706,7 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                         entra_rows = [_json_safe(dict(r)) for r in con.execute(
                             "SELECT tenant_id::text AS tenant_id,object_id::text AS object_id,account_id,blocked,evidence FROM workflow.entra_identities ORDER BY account_id"
                         ).fetchall()]
-                    access_tables: dict[str, list[dict[str, Any]]] = {}
-                    for table in API_ACCESS_TABLES:
-                        rows = con.execute(
-                            f"SELECT {','.join(API_ACCESS_COLUMNS[table])} FROM api_access.{table} "
-                            f"ORDER BY {_API_ACCESS_ORDER_BY[table]}"
-                        ).fetchall()
-                        access_tables[table] = [_json_safe(dict(row)) for row in rows]
+                    access_tables = _read_api_access(con)
         except PublicationChainRecoveryError:
             raise
         except Exception as exc:
@@ -858,9 +864,12 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                             )
                     from src.workflows.formation_recovery_v1 import restore
                     restore(con, state, self.store)
+                    archived_access = state["api_access_tables"]
+                    close_archived_access(con, self.store.config, archived_access)
                     # Validate deferred proof/FK bindings before trigger DDL;
                     # PostgreSQL refuses ALTER with pending constraint events.
                     con.execute('SET CONSTRAINTS ALL IMMEDIATE')
+                    verify_access_roundtrip(archived_access, _read_api_access(con))
                     con.execute(
                         "ALTER TABLE workflow.documents ENABLE TRIGGER trg_workflow_documents_lifecycle_identity"
                     )
@@ -1002,9 +1011,9 @@ def restore_workflow_chain(archive: Any, *, database: PostgresWorkflowRecoveryAd
     expected["workflow_tables"]["sessions"] = [
         row for row in _rows(expected, "sessions") if row["revoked_at"] is not None
     ]
-    for group in ("workflow_tables", "api_access_tables"):
-        if stable_hash(restored[group]) != stable_hash(expected[group]):
-            raise PublicationChainRecoveryError(f"{group}_restore_roundtrip_mismatch")
+    if stable_hash(restored["workflow_tables"]) != stable_hash(expected["workflow_tables"]):
+        raise PublicationChainRecoveryError("workflow_tables_restore_roundtrip_mismatch")
+    verify_access_roundtrip(expected["api_access_tables"], restored["api_access_tables"])
     if expected.get('formation_recovery') is not None:
         if stable_hash(restored.get('formation_recovery')) != stable_hash(expected['formation_recovery']):
             raise PublicationChainRecoveryError('formation_restore_roundtrip_mismatch')

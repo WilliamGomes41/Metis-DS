@@ -38,6 +38,7 @@ from src.workflows.workflow_remaining_postgres_v1 import PostgresWorkflowRemaini
 from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
 from src.workflows.workflow_transaction_v1 import bind_workflow_stores
 from tests.test_api_access_lifecycle_v1 import _provision
+from tests.test_workflow_access_recovery_v1 import assert_restored_access
 from tests.test_api_access_product_v1 import _paths
 from tests.test_logical_document_withdrawal_v1 import _publish, _active_object_ids
 from tests.test_publication_chain_recovery_v1 import FakeBlobStore
@@ -301,8 +302,8 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     assert result["ok"]
     after = adapter.export_state()
     assert after["workflow_tables"] == expected_restored_workflow(before)
-    for group in ("tables", "api_access_tables"):
-        assert after[group] == before[group]
+    assert after["tables"] == before["tables"]
+    assert_restored_access(before, after)
     assert target_sources.blobs == source.blobs
 
     fresh = _console(tmp_path / "restored", config, target_sources)
@@ -314,13 +315,19 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
         assert _assert_review_projection(fresh, restored_review_client, sid) == inventory
     restored_review_client.close()
     restarted_api = _api(tmp_path / "api-restored", config, target_sources)
-    assert _documents(restarted_api, active) == (200, [other["document_id"]])
+    assert _documents(restarted_api, active) == (401, [])
+    scope = dict(actor_id=accounts["publisher"]["account_id"], tenant_id=active.tenant_id,
+                 application_id=active.application_id)
+    access.set_application_state(**scope, expected_version=2, target_state="ACTIVE")
+    replacement = access.issue_credential(**scope)
+    assert _documents(restarted_api, active) == (401, [])
+    assert _documents(restarted_api, replacement) == (200, [other["document_id"]])
     assert _documents(restarted_api, revoked) == (401, [])
     assert fresh.document_release_serving_status(v2["snapshot_id"]) == {"release_status": "withdrawn", "serving_status": "inactive"}
     for receipt in (v1, v2):
         assert fresh.publish(actor_id=accounts["publisher"]["account_id"], snapshot_id=receipt["snapshot_id"])["status"] == "BLOCKED"
     assert restarted_client.post("/publish/document-release/withdraw", data=payload).status_code == 200
-    assert _documents(restarted_api, active) == (200, [other["document_id"]])
+    assert _documents(restarted_api, replacement) == (200, [other["document_id"]])
     fresh_registry = PostgresAuditRegistry(fresh.workflow_remaining_store)
     restored_retention = AuditRetentionService(live_store=fresh_registry, archive_store=target_audits, runtime=fresh.runtime)
     assert fresh_registry.get_audit(live["audit_id"]) == live
@@ -337,7 +344,7 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     resumed_envelope = fresh._envelope(v3["snapshot_id"])
     for key in ("snapshot_id", "logical_document_id", "working_revision_id", "working_revision_number", "sha256"):
         assert resumed_envelope[key] == pending[key]
-    assert _documents(restarted_api, active) == (200, [other["document_id"]])
+    assert _documents(restarted_api, replacement) == (200, [other["document_id"]])
 
 
 def _kernel_publish(store, number):
