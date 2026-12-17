@@ -21,7 +21,8 @@ Azure-instantie of hostnaam vereisen de site.
 Kies uitsluitend in een goedgekeurde ontwikkel- of testomgeving buiten Azure
 expliciet `METIS_DEPLOY_ENVIRONMENT=development` of `test` en
 `METIS_CONSOLE_AUTH=local`. De Azure-testsite staat een expliciete lokale
-modus toe. Gebruik daar een geïsoleerde testdatabase. Geef ontwikkelprocessen
+modus toe. Een meegeleverde `WEBSITE_HOSTNAME` moet daarbij de standaard
+App Service-hostnaam van de testsite zijn, eventueel met unieke regiosuffix. Gebruik daar een geïsoleerde testdatabase. Geef ontwikkelprocessen
 geen productiegegevens, productierechten of productieverbindingsgegevens.
 
 ## Vóór iedere uitrol

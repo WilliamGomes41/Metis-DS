@@ -169,3 +169,22 @@ def test_production_restart_and_restore(production_environment, production, monk
     assert "synthetic-canary" not in captured.out + captured.err
     assert old not in captured.out + captured.err
     assert token not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("host", ["vvn-metis-console.azurewebsites.net", "metis.venvn.nl",
+                                  "vvn-metis-console-test.invalid", ""])
+def test_test_site_cannot_mask_conflicting_hostname(host, production, monkeypatch):
+    monkeypatch.setenv("WEBSITE_SITE_NAME", TEST_APP)
+    monkeypatch.setenv("WEBSITE_HOSTNAME", host)
+    monkeypatch.setenv("METIS_CONSOLE_AUTH", "local")
+    with pytest.raises(ValueError, match="console_deploy_environment_invalid"):
+        EntraConfig.from_environ(ORIGIN)
+
+
+@pytest.mark.parametrize("host", ["vvn-metis-console-test.azurewebsites.net",
+                                  "vvn-metis-console-test-abc123.westeurope-01.azurewebsites.net"])
+def test_recognised_test_site_with_matching_hostname(host, production, monkeypatch):
+    monkeypatch.setenv("WEBSITE_SITE_NAME", TEST_APP)
+    monkeypatch.setenv("WEBSITE_HOSTNAME", host)
+    monkeypatch.setenv("METIS_CONSOLE_AUTH", "local")
+    assert EntraConfig.from_environ(ORIGIN) is None

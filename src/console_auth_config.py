@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 from urllib.parse import urlsplit
@@ -20,6 +21,14 @@ def local_auth_enabled(settings: Mapping[str, str]) -> bool:
         expected = {PRODUCTION_APP: "production", TEST_APP: "test"}.get(site.strip())
         if not expected or ("METIS_DEPLOY_ENVIRONMENT" in settings and environment != expected):
             raise ValueError("console_deploy_environment_invalid")
+        if "WEBSITE_HOSTNAME" in settings:
+            # App Service default hostname, including the unique regional form.
+            hostname = settings["WEBSITE_HOSTNAME"].lower()
+            test_host = re.fullmatch(
+                rf"{re.escape(TEST_APP)}(?:-[a-z0-9]+[.][a-z0-9-]+)?[.]azurewebsites[.]net", hostname
+            )
+            if (expected == "test") != bool(test_host):
+                raise ValueError("console_deploy_environment_invalid")
         environment = expected
     elif "WEBSITE_INSTANCE_ID" in settings or "WEBSITE_HOSTNAME" in settings:
         raise ValueError("console_deploy_environment_required")
