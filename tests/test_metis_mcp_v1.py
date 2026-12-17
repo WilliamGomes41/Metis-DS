@@ -26,6 +26,7 @@ from src.settings.metis_mcp_auth_v1 import McpAuthenticator, McpConfig
 from src.settings.metis_mcp_queries_v1 import McpQueries, McpQueryError
 from src.settings.metis_mcp_v1 import TOOLS, redact
 from src.vorming.processing_evidence_export_v1 import processing_evidence_tables
+from src.vorming.recommendation_semantics_v1 import recommendation_semantics_errors
 from src.review.review_ledger import read_events
 from test_vsa_review_workboard_v1 import _system, _login
 
@@ -369,3 +370,99 @@ def test_compact_document_queries_do_not_fetch_full_payloads(connection, monkeyp
     monkeypatch.setattr(console.workflow_document_store, 'get_envelope', forbidden)
     assert not call('search_documents').json()['result']['isError']
     assert not call('get_document', {'snapshot_id': first['snapshot_id']}).json()['result']['isError']
+
+
+def test_mcp_stored_fields_are_opt_in(connection, monkeypatch):
+    console, _, first, _, _, call, _, _ = connection
+    sid = first['snapshot_id']
+    extra = {'future_private': 'synthetic-only'}
+    locator = {'section_path': ['Intro'], 'page': 3}
+    event = {'event_type': 'review_audit_evidence', **extra,
+             'details': {'snapshot_id': sid, 'decision': 'approve',
+                         'source_locator': {**locator, **extra}, **extra}}
+    monkeypatch.setattr('src.settings.metis_mcp_queries_v1.read_events', lambda path: [event])
+    envelope = deepcopy(console._envelope(sid))
+    envelope['decision_graph_reviews'] = [{'at': '2026-01-01', **extra}]
+    monkeypatch.setattr(console, '_envelope', lambda snapshot: envelope)
+    objects, revision = console.snapshot_objects_and_revision(sid, include_blocked=True)
+    objects = deepcopy(objects)
+    objects[0]['metadata'] = {'section_path': ['Intro'], **extra}
+    objects[0]['governance'] = {'review_policy': {'primary': 'actor', **extra}, 'validated_by': extra}
+    relation = {'relation_type': 'supports', 'target_object_id': 'ref', 'target_object_version': '2', 'confirmed': True}
+    objects[0]['confirmed_relations'] = [{**relation, **extra}]
+    monkeypatch.setattr(console, 'snapshot_objects_and_revision', lambda *a, **k: (objects, revision))
+
+    def result(name):
+        response = call(name, {'snapshot_id': sid}).json()['result']
+        assert not response['isError']
+        assert 'synthetic-only' not in json.dumps(response)
+        return response['structuredContent']
+
+    details = result('get_review_history')['items'][0]['details']
+    assert details == {'snapshot_id': sid, 'decision': 'approve', 'source_locator': locator}
+    assert result('get_publication_status')['decision_graph_reviews'] == [{'at': '2026-01-01'}]
+    passage = result('get_passages')['items'][0]
+    assert passage['governance']['review_policy'] == {'primary': 'actor'}
+    assert passage['confirmed_relations'] == [relation]
+    assert passage['metadata']['section_path'] == ['Intro']
+    assert event['details']['future_private'] == 'synthetic-only'
+
+
+def test_mcp_historical_locator_only_returns_source_evidence(connection, monkeypatch):
+    _, _, first, _, _, call, _, _ = connection
+    locator = {'locator_type': 'page_bbox', 'locator_value': 'page:2', 'page': 2}
+    row = {'relation': 'stored_source_fragment', 'locator': {**locator, 'audit_extra': 'synthetic-only'}}
+    monkeypatch.setattr('src.settings.metis_mcp_queries_v1.processing_evidence_tables',
+                        lambda **kwargs: ({'lineage': [row]}, []))
+    response = call('get_processing_evidence', {'snapshot_id': first['snapshot_id'], 'table': 'lineage'})
+    assert 'synthetic-only' not in response.text
+    assert response.json()['result']['structuredContent']['items'][0]['locator'] == locator
+
+
+def test_mcp_keeps_recommendation_evidence_and_compares_strength_status(connection, monkeypatch):
+    console, accounts, first, second, _, call, _, _ = connection
+    sid, other = first['snapshot_id'], second['snapshot_id']
+    # Give the signed reviewer access to both synthetic versions.
+    envelopes = {key: dict(console._envelope(key), named_reviewers=[accounts['reviewer_a']['account_id']])
+                 for key in (sid, other)}
+    monkeypatch.setattr(console, '_envelope', envelopes.__getitem__)
+    proposed = 'proposed_recommendation_semantics'
+    confirmed = 'confirmed_recommendation_semantics'
+    base = dict(version='recommendation-semantics-v1', direction='for',
+                direction_evidence_span='Adviseer', normalization_scheme='source_literal_v1', strength=None)
+    before = dict(base, strength_status='not_stated', strength_evidence_span=None, source_label=None)
+    after = dict(base, strength_status='unmapped', strength_evidence_span='Klasse Z', source_label='Klasse Z')
+    accepted = dict(base, strength_status='explicit', strength='strong',
+                    strength_evidence_span='Sterk advies', source_label='Sterk')
+    context = {
+        'content': {'context_text': 'Advies', 'target_group': ['ouderen'], 'topic': ['valpreventie']},
+        'structure': {'sequence': 1},
+        'governance': {'review_track': 'clinical', 'validation_status': 'draft'},
+        'provenance': {'source_extract_hash': 'a' * 64, 'source_fragments': [{'coordinate_status': 'available'}]},
+    }
+    rows = {}
+    for key, value in ((sid, before), (other, after)):
+        row = {'object_id': 'same-id', 'proposed_object_type': 'recommendation',
+               'confirmed_object_type': 'recommendation', proposed: value, confirmed: accepted, **context}
+        assert recommendation_semantics_errors(row) == []
+        rows[key] = deepcopy(row)
+        for field in (proposed, confirmed, *context):
+            rows[key][field]['future_private'] = {'secret': 'synthetic-only'}
+    monkeypatch.setattr(console, 'snapshot_objects_and_revision', lambda key, **kw: ([rows[key]], 'rev'))
+
+    def items(name, **args):
+        response = call(name, args).json()['result']
+        assert not response['isError']
+        assert 'synthetic-only' not in json.dumps(response)
+        assert json.loads(response['content'][0]['text']) == response['structuredContent']
+        return response['structuredContent']['items']
+
+    for key, expected in ((sid, before), (other, after)):
+        passage, = items('get_passages', snapshot_id=key)
+        assert passage[proposed] == expected
+        assert passage[confirmed] == accepted
+        assert {field: passage[field] for field in context} == context
+    change, = items('compare_versions', snapshot_id=sid, other_snapshot_id=other)
+    assert change['before'][proposed] == before
+    assert change['after'][proposed] == after
+    assert change['before'][confirmed] == change['after'][confirmed] == accepted

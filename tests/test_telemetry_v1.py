@@ -700,3 +700,56 @@ def test_concurrent_store_lock_wait_is_measured_and_stale_request_is_aborted(tmp
              _event(now - 100, 'request_running', 'stale', route='/review', phase='store_lock_wait')]
     detail = analysis.request_detail(stale, 'stale', now=now)
     assert detail['request']['state'] == 'aborted' and detail['request']['last_phase'] == 'store_lock_wait'
+
+
+def test_telemetry_export_filters_historical_and_new_events(monkeypatch):
+    from src.telemetry.routes import install_telemetry_routes
+
+    app = FastAPI()
+    install_telemetry_routes(app, require_account=lambda request: {})
+    sid = 'snap-1234567890abcdef-12345678'
+    extra = {'future_private': 'synthetic-only'}
+    rows = [
+        {'event': 'request_finished', 'snapshot_id': sid, 'request_id': 'a' * 32,
+         'error': {'causes': [{'sqlstate': '57014', **extra}], **extra}, **extra},
+        {'event': 'future_event', 'details': extra, 'status': 'synthetic-only'},
+        {'event': 'log_record', 'message': 'password=hunter2', 'error': extra},
+        {'event': 'publication_committed', 'items': [{'content_hash': 'b' * 64, **extra}]},
+    ]
+    monkeypatch.setattr(HUB, 'events', lambda since: iter(rows))
+    response = TestClient(app).get('/telemetry/api/export')
+    assert response.status_code == 200
+    assert all(value not in response.text for value in (sid, 'hunter2', 'synthetic-only'))
+    events = [json.loads(line) for line in response.text.splitlines()]
+    assert events[0]['doc_ref'] == doc_ref(sid)
+    assert events[0]['error']['causes'] == [{'sqlstate': '57014'}]
+    assert events[0]['request_id'] == 'a' * 32
+    assert events[3]['items'] == [{'content_hash': 'b' * 64}]
+
+
+def test_stored_jsonl_cannot_reintroduce_unknown_fields_on_request_detail(hub, tmp_path):
+    from src.telemetry.routes import install_telemetry_routes
+
+    app = FastAPI()
+    install_telemetry_routes(app, require_account=lambda request: {})
+    rid = 'a' * 32
+    common = dict(request_id=rid, ts=telemetry_hub._now(), kind='request', route='/review')
+    extra = {'future_private': 'synthetic-only'}
+    history = tmp_path / 'events-20261216-1-runtime.jsonl'
+    rows = [dict(common, event='request_started'),
+            dict(common, event='request_finished', status=500, db={'db_queries': 4, **extra},
+                 error=dict(type='ValueError', code='X', **extra))]
+    raw = ''.join(json.dumps(row) + '\n' for row in rows)
+    history.write_text(raw)
+    hub.configure(tmp_path)
+    try:
+        hub.record({'event': 'log_record', 'request_id': rid, 'level': 'WARNING', 'error': extra})
+        client = TestClient(app)
+        for endpoint in ('request/' + rid, 'summary', 'export'):
+            response = client.get('/telemetry/api/' + endpoint)
+            assert response.status_code == 200 and 'synthetic-only' not in response.text
+            if endpoint.startswith('request/'):
+                assert response.json()['db']['db_queries'] == 4
+        assert history.read_text() == raw
+    finally:
+        hub.configure(None)

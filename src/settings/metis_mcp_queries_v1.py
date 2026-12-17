@@ -6,24 +6,14 @@ from pathlib import Path
 from src.operations_console_v1 import ConsoleError, UNPUBLISHED_DELETE_EVENT
 from src.vorming.processing_evidence_export_v1 import processing_evidence_tables, SCHEMAS
 from src.review.review_ledger import read_events
+from src.output_fields import project
+from src.settings import metis_mcp_fields_v1 as output
 
-
-DOCUMENT_FIELDS = ('snapshot_id', 'document_id', 'source_id', 'title', 'version', 'date', 'family',
-                   'class', 'sha256', 'acquired_at', 'state', 'publication_eligibility',
-                   'processing_blocker', 'replaces_snapshot_id', 'review_policy', 'source_declaration')
-PASSAGE_FIELDS = ('object_id', 'object_version', 'object_type', 'proposed_object_type',
-                  'confirmed_object_type', 'content', 'structure', 'provenance', 'metadata',
-                  'relations', 'confirmed_relations', 'governance', 'canonical_hash',
-                  'proposed_recommendation_semantics', 'confirmed_recommendation_semantics')
 TABLES = tuple(k for k in SCHEMAS if k != 'model_calls')
 
 
 class McpQueryError(ValueError):
     """Safe, deliberately user-facing query failure."""
-
-
-def pick(row, fields):
-    return {key: row[key] for key in fields if key in row}
 
 
 def permitted(account, envelope):
@@ -77,7 +67,7 @@ class McpQueries:
         if name == 'search_documents':
             rows = self.console.list_document_cards()
             q = args.get('query', '').casefold()
-            rows = [pick(r, DOCUMENT_FIELDS) for r in rows if permitted(account, r)
+            rows = [project(r, output.DOCUMENT) for r in rows if permitted(account, r)
                     and q in ' '.join(str(r.get(k, '')) for k in ('title', 'family', 'snapshot_id')).casefold()
                     and (not args.get('state') or r.get('state') == args['state'])]
             rows.sort(key=lambda r: (r.get('acquired_at', ''), r['snapshot_id']), reverse=True)
@@ -94,12 +84,12 @@ class McpQueries:
             if not events:
                 raise
             return {**result, 'snapshot_id': sid, 'document_registered': False,
-                    'deletion_events': events, 'remote_source': {'status': 'not_checked'},
+                    'deletion_events': project(events, [output.EVENT]), 'remote_source': {'status': 'not_checked'},
                     'note': 'Deletion recorded; this does not prove physical source removal.'}
         result.update(snapshot_id=sid, source_sha256=envelope.get('sha256'),
                       source_url=self.origin + '/review?document=' + sid)
         if name == 'get_document':
-            return {**result, 'document': pick(envelope, DOCUMENT_FIELDS)}
+            return {**result, 'document': project(envelope, output.DOCUMENT)}
         if name == 'get_storage_status':
             # Do not call _verified_source_bytes: that may repair the local cache.
             store = self.console.immutable_source_store
@@ -108,7 +98,7 @@ class McpQueries:
             status = probe(locator) if locator and callable(probe) else {'status': 'not_checked'}
             return {**result, 'document_registered': True,
                     'local_cache_present': Path(envelope['binary_path']).is_file(),
-                    'remote_source': status, 'integrity': 'not_checked',
+                    'remote_source': project(status, output.REMOTE), 'integrity': 'not_checked',
                     'note': 'Existence is not checksum verification. No source is downloaded, restored or deleted.'}
         objects, revision = self.console.snapshot_objects_and_revision(sid, include_blocked=True)
         # Detect concurrent permission/source changes around the object read.
@@ -118,7 +108,7 @@ class McpQueries:
         result['objects_revision'] = revision
         if name == 'get_passages':
             selected = objects if args.get('include_history', False) else list({r['object_id']: r for r in objects}.values())
-            rows = [pick(r, PASSAGE_FIELDS) for r in selected if not args.get('object_id') or r['object_id'] == args['object_id']]
+            rows = [project(r, output.PASSAGE) for r in selected if not args.get('object_id') or r['object_id'] == args['object_id']]
             return {**result, **page(rows, args)}
         if name == 'get_processing_evidence':
             if '_document_inputs' in envelope:
@@ -134,29 +124,33 @@ class McpQueries:
                 task_evidence['source_reader'] = self.console._prepared_review_source
             tables, coverage = processing_evidence_tables(
                 snapshot_id=sid, revision=revision, envelope=envelope, objects=current_objects,**task_evidence)
-            rows = tables[args.get('table', 'runs')]
+            table = args.get('table', 'runs')
+            rows = tables[table]
             if args.get('object_id'):
                 rows = [r for r in rows if r.get('object_id') == args['object_id']]
-            return {**result, 'table': args.get('table', 'runs'), 'evidence_availability': coverage, **page(rows, args)}
+            selected = page(rows, args)
+            selected['items'] = [output.evidence_row(table, row, SCHEMAS[table]) for row in selected['items']]
+            return {**result, 'table': table, 'evidence_availability': coverage, **selected}
         if name == 'get_review_history':
             # Snapshot filter is mandatory: object IDs can recur across uploads.
             events = [r for r in read_events(self.console._ledger_path)
                       if (r.get('details') or {}).get('snapshot_id') == sid
                       and (not args.get('object_id') or r.get('object_id') == args['object_id'])]
-            return {**result, **page(events, args), 'note': 'Only events explicitly bound to this snapshot; unbound historical events excluded.'}
+            return {**result, **page(project(events, [output.EVENT]), args), 'note': 'Only events explicitly bound to this snapshot; unbound historical events excluded.'}
         if name == 'get_publication_status':
             if envelope.get('decision_graph') and '_document_inputs' in envelope:
                 envelope=self.console._tree_envelope(sid,envelope=envelope)
             current = list({r['object_id']: r for r in objects}.values())
             store = getattr(self.console, 'canonical_publication_store', None)
             active = None if store is None else store.active_registry_summary(sid)
-            return {**result, 'recorded_state': pick(envelope, ('state', 'publication_eligibility', 'processing_blocker', 'published')),
-                    'review_status_counts': dict(Counter(str((r.get('governance') or {}).get('validation_status') or 'not_recorded') for r in current)),
-                    'decision_graph': envelope.get('decision_graph'),
-                    'decision_graph_evidence': envelope.get('decision_graph_evidence'),
-                    'decision_graph_reviews': envelope.get('decision_graph_reviews'),
+            graph = project(envelope.get('decision_graph'), output.GRAPH)
+            return {**result, 'recorded_state': project(envelope, output.STATE),
+                    'review_status_counts': dict(Counter(output.validation_status(r) for r in current)),
+                    'decision_graph': graph,
+                    'decision_graph_evidence': output.graph_evidence(envelope.get('decision_graph_evidence'), graph),
+                    'decision_graph_reviews': project(envelope.get('decision_graph_reviews'), output.REVIEWS),
                     'active_registry_object_count': None if active is None else len(active),
-                    'active_registry_rows': None if active is None else page(active, args),
+                    'active_registry_rows': None if active is None else page(project(active, [output.REGISTRY]), args),
                     'canonical_content_integrity': 'not_checked',
                     'note': 'Active rows come only from the publication registry, or null if unavailable. No publication preflight or repair runs.'}
         if name == 'compare_versions':
@@ -165,8 +159,8 @@ class McpQueries:
             other_objects, other_revision = self.console.snapshot_objects_and_revision(other_sid)
             if self.document(account, other_sid) != other:
                 raise McpQueryError('Document gewijzigd tijdens het lezen. Vraag de gegevens opnieuw op.')
-            left = {r['object_id']: pick(r, PASSAGE_FIELDS) for r in objects}
-            right = {r['object_id']: pick(r, PASSAGE_FIELDS) for r in other_objects}
+            left = {r['object_id']: project(r, output.PASSAGE) for r in objects}
+            right = {r['object_id']: project(r, output.PASSAGE) for r in other_objects}
             differences = [{'object_id': key, 'before': left.get(key), 'after': right.get(key)}
                            for key in sorted(left.keys() | right.keys()) if left.get(key) != right.get(key)]
             return {**result, 'other_snapshot_id': other_sid, 'other_objects_revision': other_revision,
