@@ -6,7 +6,7 @@ from typing import Any
 
 from src.vorming.decision_graph_v1 import graph_issues, review_target
 from src.integrity_kernel import stable_hash, stamp_canonical_hashes
-from src.review.review_ledger import append_event, read_events
+from src.review.review_ledger import ReviewLedgerBackend
 from src.review.review_policy_v1 import project_policy
 from src.review.revision_workflow import bump_patch
 
@@ -18,9 +18,9 @@ def execute(console: Any, **command: Any) -> dict[str, Any]:
     if command.get("action") == "policy":
         raise ConsoleError("managed_participation_command_required")
     documents = console.workflow_document_store
-    reviews = getattr(console, "workflow_review_store", None)
+    reviews = console._require_review_store_configured()
     from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction_active
-    if reviews is None or workflow_transaction_active():
+    if workflow_transaction_active():
         raise ConsoleError("decision_review_independent_transaction_required")
     bind_workflow_stores(documents, reviews, getattr(console, "workflow_identity_store", None),
                          getattr(console, "workflow_remaining_store", None))
@@ -31,21 +31,21 @@ def execute(console: Any, **command: Any) -> dict[str, Any]:
     duplicate=any(event.get('event_type')==EVENT and
         (event.get('details') or {}).get('snapshot_id')==command['snapshot_id'] and
         (event.get('details') or {}).get('command_id')==command['command_id']
-        for event in read_events(console._ledger_path))
+        for event in reviews.read_events())
     if duplicate:
-        with console._store_command(command['snapshot_id'],lock_row=True):
-            return _execute(console,_receipt_only=True,**command)
+        with console._store_command(command['snapshot_id'], lock_row=True, audit_store=reviews):
+            return _execute(console, reviews, _receipt_only=True, **command)
     prepared_tree=console._tree_envelope(command["snapshot_id"],envelope=prepared_header)
     from src.vorming.decision_graph_v1 import verify_source_evidence
     try:
         verify_source_evidence(console,prepared_tree)
     except ValueError as error:
         raise ConsoleError(str(error)) from error
-    with console._store_command(command["snapshot_id"], lock_row=True):
-        return _execute(console, _prepared_header=prepared_header, _prepared_tree=prepared_tree, **command)
+    with console._store_command(command["snapshot_id"], lock_row=True, audit_store=reviews):
+        return _execute(console, reviews, _prepared_header=prepared_header, _prepared_tree=prepared_tree, **command)
 
 
-def _execute(console: Any, *, action: str, actor_id: str, snapshot_id: str,
+def _execute(console: Any, reviews: ReviewLedgerBackend, *, action: str, actor_id: str, snapshot_id: str,
              command_id: str, expected_revision: str, reason: str,
              policy: dict[str, Any] | None = None, graph: dict[str, Any] | None = None,
              _prepared_header=None, _prepared_tree=None, _receipt_only=False) -> dict[str, Any]:
@@ -65,7 +65,7 @@ def _execute(console: Any, *, action: str, actor_id: str, snapshot_id: str,
             raise ConsoleError("reviewer_not_named_on_snapshot")
         if console.snapshot_is_published(snapshot_id):
             raise ConsoleError("published_working_revision_immutable")
-        for event in read_events(console._ledger_path):
+        for event in reviews.read_events():
             d = event.get("details") or {}
             if event.get("event_type") == EVENT and d.get("snapshot_id") == snapshot_id and d.get("command_id") == command_id:
                 if d.get("payload_hash") != payload_hash:
@@ -178,7 +178,7 @@ def _execute(console: Any, *, action: str, actor_id: str, snapshot_id: str,
         result = {"snapshot_id": snapshot_id, "action": action, "command_id": command_id, "idempotent": False}
         console._commit_prepared_store(objects=(snapshot_id, history), envelopes=envelopes,
             bindings=bindings, expected_revision=revision, snapshot_id=snapshot_id,
-            ledger_fn=lambda: append_event(console._ledger_path, event_type=EVENT,
+            ledger_fn=lambda: reviews.append_event(event_type=EVENT,
                 object_id=snapshot_id, object_version="", actor=account["username"],
                 details={"snapshot_id": snapshot_id, "command_id": command_id, "payload_hash": payload_hash,
                          "prior_graph_hash": prior_graph_hash, "graph_hash": stable_hash(envelope.get("decision_graph")),
