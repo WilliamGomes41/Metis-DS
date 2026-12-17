@@ -8,6 +8,7 @@ from typing import Any
 
 from src.integrity_kernel import stable_hash, stamp_canonical_hashes
 from src.console_error import ConsoleError
+from src.review.review_command_v1 import participation_bindings, commit_participation_bindings
 from src.utc_clock import utc_now
 from src.review.review_ledger import read_events, append_event
 from src.review.review_policy_v1 import MANAGED_CONTRACT, participants, required_reviewers, validate_policy
@@ -132,11 +133,10 @@ def _execute(console, *, actor_id: str, snapshot_id: str, command_id: str,
             raise ConsoleError(str(exc)) from exc
         # An unavailable existing person may remain an outstanding duty so that
         # a publisher can resolve several absences in separate safe commands.
-        bindings = deepcopy(console._bindings)
-        retired = [deepcopy(b) for b in bindings.get(snapshot_id, []) if b.get("reviewer_id") in removed]
-        for b in bindings.get(snapshot_id, []):
-            if b.get("reviewer_id") in removed:
-                b["valid"] = False
+        # The store command already owns the authorization and document locks.
+        # Keep the original rows for audit and compare them again on write.
+        bindings = participation_bindings(console, snapshot_id) if removed else []
+        retired = [row for row in bindings if row.get("reviewer_id") in removed]
         graph_reviews = env.get("decision_graph_reviews", [])
         retired_graph = [deepcopy(r) for r in graph_reviews if r["reviewer_id"] in removed]
         env["decision_graph_reviews"] = [r for r in graph_reviews if r["reviewer_id"] not in removed]
@@ -162,9 +162,13 @@ def _execute(console, *, actor_id: str, snapshot_id: str, command_id: str,
         history.append(document)
         envelopes = deepcopy(console._envelopes); envelopes[snapshot_id] = env
         result = {"snapshot_id": snapshot_id, "command_id": command_id, "policy_revision": policy["revision"], "idempotent": False}
-        console._commit_prepared_store(objects=(snapshot_id, history), envelopes=envelopes, bindings=bindings,
+        console._commit_prepared_store(objects=(snapshot_id, history), envelopes=envelopes,
             expected_revision=revision, snapshot_id=snapshot_id,
             ledger_fn=lambda: append_event(console._ledger_path, event_type=EVENT, object_id=snapshot_id,
                 object_version="", actor=account["username"], details={**history_entry, "snapshot_id": snapshot_id,
                     "payload_hash": payload_hash, "result": result}))
+        if retired:
+            updated = [dict(row, valid=False) if row.get("reviewer_id") in removed else row
+                       for row in bindings]
+            commit_participation_bindings(console, snapshot_id, bindings, updated, revision)
         return result
