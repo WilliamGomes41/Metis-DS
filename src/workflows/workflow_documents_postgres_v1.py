@@ -6,6 +6,7 @@ cut-over step. Publication authority remains separate.
 """
 from __future__ import annotations
 
+from src.publication.release_scope_postgres_v1 import verify_release_scopes
 from src.console_performance_v1 import connect_postgres
 
 import json
@@ -92,6 +93,38 @@ def _read_legacy_runtime(runtime: Path) -> list[dict[str, Any]]:
 
 class PostgresWorkflowDocumentStore:
     """Transactional authority for mutable document envelopes and work objects."""
+
+    @staticmethod
+    def _release_history_locked(con: Any, snapshot_id: str, *, include_objects: bool = False) -> Mapping[str, Any] | None:
+        """Read immutable publication history from canonical PostgreSQL authority.
+
+        Local/test workflow databases may exist without canonical tables. In that
+        topology there is no durable publication authority to seal against.
+        """
+        tables = con.execute(
+            "SELECT to_regclass('publication_releases') AS releases, "
+            "to_regclass('audit_events') AS events"
+        ).fetchone()
+        if not tables or tables["releases"] is None or tables["events"] is None:
+            return None
+        verify_release_scopes(con, snapshot=snapshot_id)
+        return con.execute(
+            """
+            SELECT rel.release_id, rel.release_version, rel.release_owner,
+                   rel.status,
+                   rel.published_at
+            FROM audit_events ev
+            JOIN publication_releases rel ON rel.release_id=ev.entity_id
+            WHERE ev.entity_type='release'
+              AND ev.event_type='release_published'
+              AND (%s OR COALESCE(ev.details->>'release_scope','document')='document')
+              AND ev.details->>'snapshot_id'=%s
+              AND rel.status IN ('published','withdrawn')
+            ORDER BY rel.published_at DESC NULLS LAST
+            LIMIT 1
+            """,
+            (include_objects, snapshot_id),
+        ).fetchone()
 
     def __init__(
         self,

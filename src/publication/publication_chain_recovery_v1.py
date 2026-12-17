@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Mapping, Protocol
 
 from src.g2_source_store import G2SourceStoreError, parse_g2_locator
+from src.publication.release_scope_v1 import object_link_errors, release_scope
 from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes
 from src.runtime_data_inventory_v1 import export_runtime_data, restore_runtime_data
 
@@ -200,7 +201,7 @@ class PostgresPublicationBackupAdapter:
             raise PublicationChainRecoveryError("database_restore_target_not_empty:" + ",".join(nonempty))
 
     def restore_state(self, state: Mapping[str, Any]) -> None:
-        _validate_database_backup_shape(state)
+        require_valid_chain(state)
         self.assert_empty()
         rows = {table: _table_rows(state, table) for table in DB_TABLES}
         try:
@@ -348,8 +349,10 @@ def check_chain_integrity(
         if str(snapshot.get("source_checksum") or "").lower() != source_checksum:
             errors.append(f"canonical_source_checksum_conflict:{key[0]}@{key[1]}")
 
+    items_by_release = {}
     for key, row in release_items.items():
         release_id, object_id, object_version = key
+        items_by_release.setdefault(release_id, set()).add((object_id, object_version, str(row.get("content_hash") or "")))
         if (release_id,) not in releases:
             errors.append(f"release_item_release_missing:{release_id}")
         obj = objects.get((object_id, object_version))
@@ -377,19 +380,30 @@ def check_chain_integrity(
         if event.get("entity_type") != "release" or event.get("event_type") != "release_published":
             continue
         release_id = str(event.get("entity_id") or "")
+        if (release_id,) not in releases:
+            errors.append(f"release_published_audit_orphan:{release_id}")
         if release_id in release_audits:
             errors.append(f"release_published_audit_duplicate:{release_id}")
             continue
         release_audits[release_id] = event
 
+    object_proofs = {}
     for (release_id,), release in releases.items():
-        if release.get("status") != "published":
+        if release.get("status") not in ("published", "withdrawn"):
             continue
         event = release_audits.get(release_id)
         if event is None:
             errors.append(f"release_published_audit_missing:{release_id}")
             continue
         details = event.get("details") or {}
+        items = items_by_release.get(release_id, set())
+        scope = release_scope(release_id, details, items)
+        if scope == "knowledge_object":
+            object_proofs[release_id] = details
+        elif not scope:
+            errors.append(f"release_scope_invalid:{release_id}")
+            if not isinstance(details, Mapping):
+                continue
         snapshot_id = str(details.get("snapshot_id") or "")
         snapshot = snapshots.get((snapshot_id,))
         if snapshot is None:
@@ -399,13 +413,13 @@ def check_chain_integrity(
             errors.append(f"release_source_sha256_mismatch:{release_id}")
         if str(details.get("source_locator") or "") != str(snapshot.get("source_locator") or ""):
             errors.append(f"release_source_locator_mismatch:{release_id}")
-        for (rid, object_id, object_version), _item in release_items.items():
-            if rid != release_id:
-                continue
+        for object_id, object_version, _ in items:
             link = links.get((object_id, object_version))
             if link is None or str(link.get("snapshot_id") or "") != snapshot_id:
                 errors.append(f"release_item_source_snapshot_mismatch:{release_id}:{object_id}@{object_version}")
 
+    active = {str(row.get("release_id")) for row in registry.values() if row.get("state") == "active"}
+    errors.extend(object_link_errors(object_proofs, active))
     verified_blobs = 0
     if source_store is not None:
         for (snapshot_id,), snapshot in snapshots.items():
@@ -472,6 +486,12 @@ def check_chain_integrity(
         "verified_blobs": verified_blobs,
         "verified_release_manifests": verified_release_manifests,
     }
+
+
+def require_valid_chain(state: Mapping[str, Any]) -> None:
+    report = check_chain_integrity(state)
+    if not report["ok"]:
+        raise PublicationChainRecoveryError("chain_restore_integrity_failed:" + ";".join(report["errors"]))
 
 
 def _blob_entries_from_state(database_state: Mapping[str, Any]) -> list[dict[str, str]]:
@@ -762,6 +782,7 @@ def restore_publication_chain(
         manifest = json.loads(zipf.read("chain_manifest.json").decode("utf-8"))
         database_state = json.loads(zipf.read("database.json").decode("utf-8"))
 
+        require_valid_chain(database_state)
         restored_blobs = 0
         for entry in manifest.get("blobs") or []:
             locator = str(entry["locator"])

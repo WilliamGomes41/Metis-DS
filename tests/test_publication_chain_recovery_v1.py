@@ -289,3 +289,51 @@ def test_semantically_broken_registry_is_rejected_even_when_archive_hashes_are_r
             runtime_dest=tmp_path / "restore-broken",
         )
     assert target_db.restore_calls == 0
+
+
+@pytest.mark.parametrize("change", [
+    {"release_scope": "unknown"}, {"release_scope": None}, {"release_scope": ""},
+    {"object_release": {}}, {"object_release": None},
+    {"release_scope": "document", "object_release": {}},
+    {"release_scope": "knowledge_object"},
+    {"release_scope": "knowledge_object", "object_release": {"selection": {}}},
+])
+def test_reject_ambiguous_release_before_restore(change):
+    state, _, _, _ = _state()
+    state["tables"]["audit_events"][0]["details"].update(change)
+    assert "release_scope_invalid:release-1" in check_chain_integrity(state)["errors"]
+
+
+def test_resealed_ambiguous_archive_leaves_empty_postgres_and_sources_untouched(tmp_path, complete_postgres):
+    from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
+    from src.publication.publication_chain_recovery_v1 import PostgresPublicationBackupAdapter
+    from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter
+
+    target = PostgresCanonicalPublicationStore(complete_postgres)
+    database = PostgresPublicationBackupAdapter(target)
+    state, locator, data, _ = _state()
+    good = tmp_path / "good.zip"
+    backup_publication_chain(good, database=FakeDatabase(state), source_store=FakeBlobStore({locator: data}))
+    bad = tmp_path / "bad.zip"
+    state["tables"]["audit_events"][0]["details"]["object_release"] = {}
+    with zipfile.ZipFile(good) as src, zipfile.ZipFile(bad, "w") as dst:
+        entries = {key: src.read(key) for key in src.namelist()}
+        manifest = json.loads(entries["chain_manifest.json"])
+        entries["database.json"] = json.dumps(state).encode()
+        manifest["database"]["sha256"] = hashlib.sha256(entries["database.json"]).hexdigest()
+        entries["chain_manifest.json"] = json.dumps(manifest).encode()
+        for name, value in entries.items():
+            dst.writestr(name, value)
+    sources = FakeBlobStore()
+    before = database.export_state()["tables"]
+    with pytest.raises(PublicationChainRecoveryError, match="release_scope_invalid:release-1"):
+        restore_publication_chain(bad, database=database, source_store=sources)
+    with pytest.raises(PublicationChainRecoveryError, match="release_scope_invalid:release-1"):
+        database.restore_state(state)
+    workflow = PostgresWorkflowRecoveryAdapter(target)
+    combined = workflow.export_state()
+    combined["tables"] = state["tables"]
+    with pytest.raises(PublicationChainRecoveryError, match="release_scope_invalid:release-1"):
+        workflow.restore_state(combined)
+    assert database.export_state()["tables"] == before
+    assert sources.blobs == {}
