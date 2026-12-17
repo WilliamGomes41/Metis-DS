@@ -47,9 +47,8 @@ from src.publication.publication_chain_recovery_v1 import (
 
 WORKFLOW_RECOVERY_VERSION = 14  # Deleted test-snapshot fences must survive recovery.
 API_ACCESS_TABLES = tuple(API_ACCESS_COLUMNS)
-# Only schema-owned names may enter the ordered projection, never archive keys.
-_API_ACCESS_SELECT = {
-    table: f"SELECT {','.join(API_ACCESS_COLUMNS[table])} FROM api_access.{table} ORDER BY {','.join(columns)}"
+_API_ACCESS_ORDER_BY = {
+    table: ",".join(columns)
     for table, kind, columns, _parent, _parent_columns in API_ACCESS_KEYS
     if kind == "p"
 }
@@ -611,15 +610,6 @@ def _insert_rows(con: Any, *, schema: str | None, table: str, rows: list[dict[st
         con.execute(sql, tuple(values))
 
 
-def _read_api_access(con: Any) -> dict[str, list[dict[str, Any]]]:
-    """Use one projection for snapshot export and readback before commit."""
-    access_tables = {}
-    for table in API_ACCESS_TABLES:
-        statement = _API_ACCESS_SELECT[table]
-        access_tables[table] = [_json_safe(dict(row)) for row in con.execute(statement).fetchall()]
-    return access_tables
-
-
 class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
     """One logical backup/restore boundary for canonical + workflow PostgreSQL."""
 
@@ -652,38 +642,52 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                     f"workflow_recovery_columns_missing:{table}:" + ",".join(missing_columns)
                 )
 
-    def export_state(self) -> dict[str, Any]:
+    def export_state(self, *, _access_readback_connection=None) -> dict[str, Any]:
+        """Export the snapshot, or read only access rows inside the locked restore."""
         try:
-            self.store.verify_schema()
-            with self.store._connect() as con:
+            if _access_readback_connection is None:
+                self.store.verify_schema()
+                connection = self.store._connect()
+            else:
+                connection = nullcontext(_access_readback_connection)
+            with connection as con:
                 with con.transaction():
-                    con.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                    snapshot_at = _json_safe(con.execute("SELECT clock_timestamp() AS moment").fetchone()["moment"])
-                    self._verify_workflow_schema(con)
-                    from src.workflows.formation_recovery_v1 import export as export_formation
-                    formation = export_formation(con)
-                    tables: dict[str, list[dict[str, Any]]] = {}
-                    for table in DB_TABLES:
+                    if _access_readback_connection is None:
+                        con.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                        snapshot_at = _json_safe(con.execute("SELECT clock_timestamp() AS moment").fetchone()["moment"])
+                        self._verify_workflow_schema(con)
+                        from src.workflows.formation_recovery_v1 import export as export_formation
+                        formation = export_formation(con)
+                        tables: dict[str, list[dict[str, Any]]] = {}
+                        for table in DB_TABLES:
+                            rows = con.execute(
+                                f"SELECT {','.join(_DB_COLUMNS[table])} FROM {table} ORDER BY {_DB_ORDER_BY[table]}"
+                            ).fetchall()
+                            tables[table] = [_json_safe(dict(row)) for row in rows]
+                        workflow_tables: dict[str, list[dict[str, Any]]] = {}
+                        for table in WORKFLOW_TABLES:
+                            select_columns = [
+                                "source_date::text AS source_date" if table == "documents" and column == "source_date" else column
+                                for column in _WORKFLOW_COLUMNS[table]
+                            ]
+                            rows = con.execute(
+                                f"SELECT {','.join(select_columns)} FROM workflow.{table} ORDER BY {_WORKFLOW_ORDER_BY[table]}"
+                            ).fetchall()
+                            workflow_tables[table] = [_json_safe(dict(row)) for row in rows]
+                        entra_rows = []
+                        if con.execute("SELECT to_regclass('workflow.entra_identities') AS name").fetchone()["name"]:
+                            entra_rows = [_json_safe(dict(r)) for r in con.execute(
+                                "SELECT tenant_id::text AS tenant_id,object_id::text AS object_id,account_id,blocked,evidence FROM workflow.entra_identities ORDER BY account_id"
+                            ).fetchall()]
+                    access_tables: dict[str, list[dict[str, Any]]] = {}
+                    for table in API_ACCESS_TABLES:
                         rows = con.execute(
-                            f"SELECT {','.join(_DB_COLUMNS[table])} FROM {table} ORDER BY {_DB_ORDER_BY[table]}"
+                            f"SELECT {','.join(API_ACCESS_COLUMNS[table])} FROM api_access.{table} "
+                            f"ORDER BY {_API_ACCESS_ORDER_BY[table]}"
                         ).fetchall()
-                        tables[table] = [_json_safe(dict(row)) for row in rows]
-                    workflow_tables: dict[str, list[dict[str, Any]]] = {}
-                    for table in WORKFLOW_TABLES:
-                        select_columns = [
-                            "source_date::text AS source_date" if table == "documents" and column == "source_date" else column
-                            for column in _WORKFLOW_COLUMNS[table]
-                        ]
-                        rows = con.execute(
-                            f"SELECT {','.join(select_columns)} FROM workflow.{table} ORDER BY {_WORKFLOW_ORDER_BY[table]}"
-                        ).fetchall()
-                        workflow_tables[table] = [_json_safe(dict(row)) for row in rows]
-                    entra_rows = []
-                    if con.execute("SELECT to_regclass('workflow.entra_identities') AS name").fetchone()["name"]:
-                        entra_rows = [_json_safe(dict(r)) for r in con.execute(
-                            "SELECT tenant_id::text AS tenant_id,object_id::text AS object_id,account_id,blocked,evidence FROM workflow.entra_identities ORDER BY account_id"
-                        ).fetchall()]
-                    access_tables = _read_api_access(con)
+                        access_tables[table] = [_json_safe(dict(row)) for row in rows]
+                    if _access_readback_connection is not None:
+                        return {"api_access_tables": access_tables}
         except PublicationChainRecoveryError:
             raise
         except Exception as exc:
@@ -847,8 +851,8 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                     # Validate deferred proof/FK bindings before trigger DDL;
                     # PostgreSQL refuses ALTER with pending constraint events.
                     con.execute('SET CONSTRAINTS ALL IMMEDIATE')
-                    access_tables = _read_api_access(con)
-                    verify_access_roundtrip(archived_access, access_tables)
+                    readback = self.export_state(_access_readback_connection=con)
+                    verify_access_roundtrip(archived_access, readback["api_access_tables"])
                     con.execute(
                         "ALTER TABLE workflow.documents ENABLE TRIGGER trg_workflow_documents_lifecycle_identity"
                     )

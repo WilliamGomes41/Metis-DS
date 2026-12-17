@@ -205,7 +205,9 @@ def test_restore_never_reports_success_when_access_roundtrip_differs(recovery_po
     _install_schema(recovery_postgres.dsn)
     original = adapter.export_state
 
-    def different_access():
+    def different_access(**kwargs):
+        if kwargs:
+            return original(**kwargs)
         state = original()
         state["api_access_tables"]["tenants"][0]["policy_version"] += 1
         return state
@@ -284,7 +286,9 @@ def test_restore_detects_an_unexpected_session_in_readback(recovery_postgres, tm
     assert sessions and sessions[0]["revoked_at"] is None
     _install_schema(recovery_postgres.dsn)
 
-    def wrong_readback():
+    def wrong_readback(**kwargs):
+        if kwargs:
+            return export(**kwargs)
         snapshot = export()
         snapshot["workflow_tables"]["sessions"] = sessions
         return snapshot
