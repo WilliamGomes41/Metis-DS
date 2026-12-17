@@ -9,6 +9,7 @@
 # release-control-evidence: releasebewijs
 """
 from copy import deepcopy
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,6 +25,7 @@ from src.publication.publication_chain_recovery_v1 import (
     PostgresPublicationBackupAdapter, backup_publication_chain, check_chain_integrity, restore_publication_chain,
 )
 from src.settings.api_access_v1 import PostgresApiAccessStore
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from tests.postgres_support import database
 from tests.test_human_annotation_review_postgres import approve
 from tests.test_logical_document_withdrawal_v1 import _publish
@@ -131,7 +133,25 @@ def test_object_scope_restore_and_tampered_replay(production_console, postgres_t
         proof["selection"]["package_hash"] = stable_hash(package)
         assert error in check_chain_integrity(state)["errors"]
 
+    # A forged object marker must not exempt a snapshot from the workflow
+    # write guard. Even an older invalid event must survive a newer valid one.
+    workflow = console.workflow_document_store
+    envelope = workflow.get_envelope(sid)
+    original = workflow.list_document_objects(sid)
     with store._connect() as con:
+        con.execute("""UPDATE audit_events SET details=jsonb_set(details,'{object_release}','{}'::jsonb)
+                       WHERE entity_id=%s AND event_type='release_published'""", (first,))
+    with pytest.raises(WorkflowDocumentStoreError, match=f"release_scope_invalid:{first}"):
+        workflow.write_bundle(envelope=envelope, objects=[])
+    assert workflow.list_document_objects(sid) == original
+    with pytest.raises(CanonicalPublicationStoreError, match=f"release_scope_invalid:{first}"):
+        store.release_for_snapshot(sid)
+
+    first_details = next(e["details"] for e in before["tables"]["audit_events"]
+                         if e["entity_id"] == first and e["event_type"] == "release_published")
+    with store._connect() as con:
+        con.execute("""UPDATE audit_events SET details=%s::jsonb
+                       WHERE entity_id=%s AND event_type='release_published'""", (json.dumps(first_details), first))
         con.execute("""UPDATE audit_events SET details=details-'release_scope'-'object_release'
                        WHERE entity_id=%s AND event_type='release_published'""", (successor,))
     damaged = adapter.export_state()

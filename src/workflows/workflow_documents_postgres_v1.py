@@ -6,7 +6,8 @@ cut-over step. Publication authority remains separate.
 """
 from __future__ import annotations
 
-from src.publication.release_scope_postgres_v1 import verify_release_scopes
+from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
+from src.publication.release_scope_postgres_v1 import snapshot_history
 from src.console_performance_v1 import connect_postgres
 
 import json
@@ -107,24 +108,10 @@ class PostgresWorkflowDocumentStore:
         ).fetchone()
         if not tables or tables["releases"] is None or tables["events"] is None:
             return None
-        verify_release_scopes(con, snapshot=snapshot_id)
-        return con.execute(
-            """
-            SELECT rel.release_id, rel.release_version, rel.release_owner,
-                   rel.status,
-                   rel.published_at
-            FROM audit_events ev
-            JOIN publication_releases rel ON rel.release_id=ev.entity_id
-            WHERE ev.entity_type='release'
-              AND ev.event_type='release_published'
-              AND (%s OR COALESCE(ev.details->>'release_scope','document')='document')
-              AND ev.details->>'snapshot_id'=%s
-              AND rel.status IN ('published','withdrawn')
-            ORDER BY rel.published_at DESC NULLS LAST
-            LIMIT 1
-            """,
-            (include_objects, snapshot_id),
-        ).fetchone()
+        try:
+            return snapshot_history(con, snapshot_id, include_objects=include_objects)
+        except CanonicalPublicationStoreError as exc:
+            raise WorkflowDocumentStoreError(str(exc)) from exc
 
     def __init__(
         self,

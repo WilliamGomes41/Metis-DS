@@ -104,7 +104,6 @@ class DurablePublicationConsole(DocumentStatusReadinessMixin, ReviewClosureConso
             raise ConsoleError("canonical_snapshot_id_required")
         try:
             with store._connect() as con:
-                store.verify_release_scopes(con, snapshot=snapshot_id)
                 release = con.execute(
                     """
                     SELECT rel.release_id, rel.status, rel.published_at,

@@ -2,10 +2,10 @@
 from collections.abc import Mapping
 
 from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
-from src.publication.release_scope_v1 import active_scope_errors, release_scope
+from src.publication.release_scope_v1 import active_scope_errors, document_evidence, release_scope
 
 
-def verify_release_scopes(con, *, ids=(), snapshot="", document="", objects=(), active=False,
+def verify_release_scopes(con, *, ids=(), snapshot="", document="", objects=(),
                           required=False, expected_scope=None):
     """Check selected releases before filtering by scope, including historical retries."""
     rows = con.execute("""
@@ -21,7 +21,7 @@ def verify_release_scopes(con, *, ids=(), snapshot="", document="", objects=(), 
         LEFT JOIN source_snapshots s USING (snapshot_id)
         WHERE rel.release_id=ANY(%s) OR rel.release_id IN (
             SELECT release_id FROM publication_registry
-            WHERE state='active' AND (%s OR object_id=ANY(%s)))
+            WHERE state='active' AND object_id=ANY(%s))
             OR rel.release_id IN (
                 SELECT x.release_id FROM publication_release_items x
                 JOIN canonical_object_sources y USING (object_id, object_version)
@@ -31,7 +31,7 @@ def verify_release_scopes(con, *, ids=(), snapshot="", document="", objects=(), 
                 WHERE entity_type='release' AND event_type='release_published'
                   AND (details->>'snapshot_id'=NULLIF(%s,'')
                        OR details->>'logical_document_id'=NULLIF(%s,'')))
-        """, (list(ids), active, list(objects), snapshot, snapshot, document)).fetchall()
+        """, (list(ids), list(objects), snapshot, snapshot, document)).fetchall()
     evidence = {}
     for row in rows:
         rid = row["release_id"]
@@ -56,3 +56,41 @@ def verify_release_scopes(con, *, ids=(), snapshot="", document="", objects=(), 
             raise CanonicalPublicationStoreError("canonical_active_release_scope_conflict")
     for error in active_scope_errors({rid: details for rid, (_, details, _, serving) in evidence.items() if serving}):
         raise CanonicalPublicationStoreError(error)
+
+
+def snapshot_history(con, snapshot_id, *, include_objects=False, object_release_id=""):
+    """Find the newest matching seal without requiring registry or source access.
+
+    A historical document event can prevent edits even without serving proof.
+    Only a verified single-object decision can leave the working revision open.
+    """
+    rows = con.execute("""
+        SELECT rel.release_id, rel.release_version, rel.release_owner,
+               rel.status, rel.published_at, ev.details,
+               (SELECT count(*) FROM audit_events other
+                WHERE other.entity_type='release' AND other.event_type='release_published'
+                  AND other.entity_id=rel.release_id) AS decisions
+        FROM audit_events ev
+        JOIN publication_releases rel ON rel.release_id=ev.entity_id
+        WHERE ev.entity_type='release' AND ev.event_type='release_published'
+          AND ev.details->>'snapshot_id'=%s AND rel.status IN ('published','withdrawn')
+        ORDER BY rel.published_at DESC NULLS LAST, rel.release_id
+    """, (snapshot_id,)).fetchall()
+    object_items = {r["release_id"]: set() for r in rows if r["details"].get("release_scope") == "knowledge_object"}
+    if object_items:
+        for item in con.execute("""
+            SELECT release_id, object_id, object_version, content_hash
+            FROM publication_release_items WHERE release_id=ANY(%s)
+        """, (list(object_items),)).fetchall():
+            object_items[item["release_id"]].add((item["object_id"], item["object_version"], item["content_hash"]))
+    result = None
+    for row in rows:
+        rid, details = row["release_id"], row["details"]
+        is_object = rid in object_items
+        valid = (release_scope(rid, details, object_items[rid]) if is_object else document_evidence(rid, details))
+        if row["decisions"] != 1 or not valid:
+            raise CanonicalPublicationStoreError(f"release_scope_invalid:{rid}")
+        matches = rid == object_release_id if is_object else not object_release_id
+        if result is None and (include_objects or matches):
+            result = row
+    return result

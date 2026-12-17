@@ -28,7 +28,7 @@ from src.publication.release_scope_v1 import (
     INTERNAL_OBJECT_CHANNEL, PRODUCTION_OBJECT_CHANNEL, OBJECT_RELEASE_CHANNELS,
     release_scope,
 )
-from src.publication.release_scope_postgres_v1 import verify_release_scopes
+from src.publication.release_scope_postgres_v1 import snapshot_history, verify_release_scopes
 from src.publication.publication_store_error_v1 import (
     CanonicalPublicationStoreError,
 )
@@ -259,7 +259,6 @@ class PostgresCanonicalPublicationStore:
     def _object_release_cards(self, *, channel: str, where: str, scope: str) -> list[dict[str, Any]]:
         try:
             with self._connect() as con:
-                verify_release_scopes(con, snapshot=scope, document=scope)
                 return con.execute(
                     """
                     SELECT r.object_id, r.object_version, r.release_id,
@@ -291,7 +290,6 @@ class PostgresCanonicalPublicationStore:
         """Read active and historical entries once for the selected document."""
         try:
             with self._connect() as con:
-                verify_release_scopes(con, snapshot=snapshot_id)
                 return con.execute(
                     """
                     SELECT i.release_id, i.object_id, i.object_version,
@@ -1247,7 +1245,6 @@ class PostgresCanonicalPublicationStore:
         """Stored registry metadata only; no canonical-content/integrity preflight."""
         try:
             with self._connect() as con:
-                verify_release_scopes(con, snapshot=snapshot_id)
                 rows = con.execute("""
                     SELECT r.object_id,r.release_id,rel.release_version,r.published_at
                     FROM publication_registry r
@@ -1353,7 +1350,6 @@ class PostgresCanonicalPublicationStore:
         """Group the serving view by exact source and release without loading content."""
         try:
             with self._connect() as con:
-                verify_release_scopes(con, active=True)
                 rows = con.execute("""
                     SELECT s.snapshot_id, p.release_id, p.release_version,
                            MAX(p.published_at) AS published_at, COUNT(*) AS object_count
@@ -1374,7 +1370,6 @@ class PostgresCanonicalPublicationStore:
             raise CanonicalPublicationStoreError("canonical_release_selector_invalid")
         try:
             with self._connect() as con:
-                verify_release_scopes(con, ids=[release_id])
                 rows = con.execute(
                     """
                     SELECT r.object_id, r.object_version, c.content_hash
@@ -1402,27 +1397,7 @@ class PostgresCanonicalPublicationStore:
             scoped = _RELEASE_READER.get()
             reader = scoped[1] if scoped is not None and scoped[0] is self else self._connect
             with reader() as con:
-                verify_release_scopes(con, snapshot=snapshot_id)
-                release = con.execute(
-                    """
-                    SELECT rel.release_id,
-                           rel.release_version,
-                           rel.release_owner,
-                           rel.published_at,
-                           ev.details
-                    FROM audit_events ev
-                    JOIN publication_releases rel ON rel.release_id=ev.entity_id
-                    WHERE ev.entity_type='release'
-                      AND ev.event_type='release_published'
-                      AND ev.details->>'snapshot_id'=%s
-                      AND COALESCE(ev.details->>'release_scope','document')=%s
-                      AND (%s='' OR rel.release_id=%s)
-                    ORDER BY rel.published_at DESC
-                    LIMIT 1
-                    """,
-                    (snapshot_id, "knowledge_object" if object_release_id else "document",
-                     object_release_id, object_release_id),
-                ).fetchone()
+                release = snapshot_history(con, snapshot_id, object_release_id=object_release_id)
                 if not release:
                     return None
                 withdrawal = None

@@ -15,6 +15,12 @@ def _complete(row, fields):
     )
 
 
+def document_evidence(release_id, details):
+    """Only a missing discriminator with no object markers permits a legacy document."""
+    return (details.get("release_scope", "document") == "document"
+            and "object_release" not in details and not release_id.startswith("release-ko-"))
+
+
 def release_scope(release_id, details, items):
     """Return None for ambiguous evidence. Only absence admits legacy documents."""
     if (not items or not _complete(details, ("snapshot_id",))
@@ -22,7 +28,7 @@ def release_scope(release_id, details, items):
         return None
     scope = details.get("release_scope", "document")
     if scope == "document":
-        if "object_release" not in details and not release_id.startswith("release-ko-"):
+        if document_evidence(release_id, details):
             return scope
         return None
     if (scope != "knowledge_object" or details.get("item_count") != 1 or "decision_graph_release" in details
