@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="care-owl" viewBox="0 0 64 64" width="64" height="64" aria-hidden="true" focusable="false">
+  <defs>
+    <radialGradient id="nx-face" cx=".59" cy=".35" r=".72">
+      <stop stop-color="#fff0f8"/><stop offset=".56" stop-color="#efd2f2"/><stop offset=".87" stop-color="#d6a4de"/><stop offset="1" stop-color="#ab73b8"/>
+    </radialGradient>
+    <linearGradient id="nx-lock" x2=".28" y2="1">
+      <stop stop-color="#fff2f8"/><stop offset=".47" stop-color="#ebc4ee"/><stop offset="1" stop-color="#bc83ca"/>
+    </linearGradient>
+    <linearGradient id="nx-ruff" x2=".1" y2="1">
+      <stop stop-color="#b87ac0"/><stop offset=".6" stop-color="#f6dbf4"/><stop offset="1" stop-color="#fff1f4"/>
+    </linearGradient>
+    <radialGradient id="nx-coat" cx=".5" cy=".95" r=".72">
+      <stop stop-color="#a464c1"/><stop offset=".75" stop-color="#5d3297"/><stop offset="1" stop-color="#442362"/>
+    </radialGradient>
+    <linearGradient id="nx-wing" x2=".2" y2="1">
+      <stop stop-color="#b477c9"/><stop offset="1" stop-color="#6e379c"/>
+    </linearGradient>
+    <radialGradient id="nx-eye" cx=".48" cy=".28" r=".71">
+      <stop stop-color="#25121e"/><stop offset=".63" stop-color="#402023"/><stop offset=".91" stop-color="#784029"/><stop offset="1" stop-color="#54262a"/>
+    </radialGradient>
+    <linearGradient id="nx-beak" x1=".42" y1="0" x2=".6" y2="1">
+      <stop stop-color="#ffe29a"/><stop offset=".54" stop-color="#ffbf64"/><stop offset="1" stop-color="#ee873f"/>
+    </linearGradient>
+    <clipPath id="nx-look">
+      <path d="M17.9 32C14.3 27.1 18 21 23.1 21.1 28.1 21.2 31.1 26.8 28.5 31.1 25.3 32.8 20.5 33 17.9 32ZM39.3 26.7C36.1 22.8 37.9 16.4 42.8 15.6 47.8 14.6 52.3 18.3 51.2 23.7 49.2 26 42.5 27.3 39.3 26.7Z"/>
+    </clipPath>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M6.6 50.6C8.5 42.3 19 39 31 39s23.6 3.5 26.4 11.6C52.2 58.2 42.1 63 32 63S12.3 58.6 6.6 50.6Z" fill="url(#nx-coat)" stroke="#492560" stroke-width=".8"/>
+    <path d="M21 43C15 40.2 6 46.6 5.4 51.5q0 1.7 4.8-.6c-1.6 6.8 9.4-.2 10.8-7.9Zm22 0c6-2.8 15 3.6 15.6 8.5q0 1.7-4.8-.6c1.6 6.8-9.4-.2-10.8-7.9Z" fill="url(#nx-wing)" stroke="#572e7a" stroke-width=".8"/>
+    <path d="M10 51Q15 49 17 45M54 51Q49 49 47 45" stroke="#633284" stroke-width=".95" fill="none"/>
+    <path d="M12 52Q16.2 50.7 19 46M52 52Q47.8 50.7 45 46" fill="none" stroke="#d397df" stroke-dasharray="1 .95" stroke-width=".56"/>
+    <path d="M10.4 44.2Q13 38 25 37l18-.8q7 1.8 10.6 8-3.1 1-7.9-.5 2 4.7-5.2 1.2.6 5-4.8 1.7Q34 49 32 49.4q-2-.4-3.7-2.8-5.4 3.3-4.8-1.7-7.2 3.5-5.2-1.2-4.8 1.5-7.9.5Z" fill="url(#nx-ruff)" stroke="#925799" stroke-width=".75"/>
+    <g transform="translate(2.24 3.04) scale(.93)">
+      <circle cx="32" cy="56.4" r="5.95" stroke="#582572" fill="#f3d9f3" stroke-width=".9"/>
+      <path d="M29.5 54H31Q32 54 32.8 55.2T35 56.4H29.5M29.5 58.8H31Q32 58.8 32.8 57.6T35 56.4" fill="none" stroke="#60287e" stroke-width=".94"/>
+      <circle cx="35" cy="56.4" r="1.26" fill="#622785"/>
+      <g fill="#eaf8f8" stroke="#56256e" stroke-width=".5">
+        <circle cx="29.5" cy="54" r="1"/><circle cx="29.5" cy="56.4" r="1"/><circle cx="29.5" cy="58.8" r="1"/>
+      </g>
+    </g>
+    <path d="M9.6 18C18 6 29 4 39 6.9q2.4.3 3.2-1c1-.7 2.2 1.2 1.1 2.1Q54 9.9 57.6 21C62.3 38.3 46 41.3 34.1 41.5c-10.3.2-22.1 2.4-25.7-7.7q-2.5 2.2-2.5-6.7-1.6 3-2.4 1.1C1.4 24.7 6.4 20.5 9.6 18Z" fill="url(#nx-face)" stroke="#87518e" stroke-width=".95"/>
+    <path d="M35 10.8C33.4 6.1 27.1 9.1 21.3 6.2 16.3 6.2 12.8 11 10 14 8.4 15.9 6.9 16.7 5.4 15.7 3.9 14.7 3.3 17.4 4.3 19.1c1.9 3.7 7.6 3.2 11.4.5" fill="url(#nx-lock)" stroke="#985e9e" stroke-width=".9"/>
+    <path d="M28 10C24.8 6.3 12.1 5.8 14.7 4.1 16.5 2.7 21 2.1 24.4 4.7 25.3 1 28.1.5 30 1.8c-3.5 3.4 6.6 3.5 7.2 9.7" fill="url(#nx-lock)" stroke="#975c9e" stroke-width=".88"/>
+    <path d="M33.6 10.6c-7.1-1.9-11-6.7-18.9-4.7C7 7.8 6 15.2 8 14.5c6.6-2.8 10.4-2.2 15.8-1" fill="url(#nx-lock)" stroke="#96579b" stroke-width=".95"/>
+    <path d="M35.5 12.8C33.1 6.5 21.4 9.4 16.6 16.3 15.8 17.5 14.4 18.9 12.1 19.2 18.6 22.3 24.9 12 33.3 13.8Q36 14.2 35.5 12.8Z" fill="url(#nx-lock)" stroke="#aa6bae" stroke-width=".7"/>
+    <path d="M14.8 23.3Q17.8 15 26.2 19.2Q19 17.7 14.8 23.3M37.1 16.8Q41 7 50.7 13.8Q42 11.2 37.1 16.8" fill="#aa67a2" opacity=".8"/>
+    <path d="M14.8 22.7C16 17.3 23 14.5 26.2 18.8 20.7 17.6 17.7 19 14.8 22.7M37 16.3C38 11.3 45.9 7.7 50.7 13.4 45.1 11.1 40.7 12.5 37 16.3" fill="#fff1f4"/>
+    <path d="M17.9 32C14.3 27.1 18 21 23.1 21.1 28.1 21.2 31.1 26.8 28.5 31.1 25.3 32.8 20.5 33 17.9 32ZM39.3 26.7C36.1 22.8 37.9 16.4 42.8 15.6 47.8 14.6 52.3 18.3 51.2 23.7 49.2 26 42.5 27.3 39.3 26.7Z" fill="#fff4e9" stroke="#c78fbd" stroke-width=".45"/>
+    <g clip-path="url(#nx-look)">
+      <g class="care-owl-pupil">
+        <circle cx="24" cy="27.6" r="5.56" fill="url(#nx-eye)"/>
+        <circle cx="25.2" cy="25" r="1.34" fill="#fff3d4"/>
+      </g>
+      <g class="care-owl-pupil">
+        <circle cx="43.4" cy="21.9" r="5.56" fill="url(#nx-eye)"/>
+        <circle cx="44.9" cy="19.6" r="1.34" fill="#fff3d4"/>
+      </g>
+    </g>
+    <path d="M17.9 32C14.3 27.1 18 21 23.1 21.1 28.1 21.2 31.1 26.8 28.5 31.1M39.3 26.7C36.1 22.8 37.9 16.4 42.8 15.6 47.8 14.6 52.3 18.3 51.2 23.7" fill="none" stroke="#643052" stroke-width=".82"/>
+    <path d="M27.5 33.9Q39 29 44.2 29.8C42.5 38 32.3 39.5 27.5 33.9Z" fill="#e49047" stroke="#aa572c" stroke-width=".8"/>
+    <path d="M27.4 32.7C29.2 31.7 30.3 26.8 34.8 25.8 39.1 24.8 40.4 27.3 44 28.8q1.6 1.2-.5 2.5c-1.6 1.2-1.9 4.8-2.7 6.1q-.8 1.3-2 .1c-3-4.1-7.9-.5-10.3-3.8q-1 .1-1.2 1-1.2-.8.1-2Z" fill="url(#nx-beak)" stroke="#b46432" stroke-width=".62"/>
+    <path d="M32.4 29.6l.18.25m5.4-1.9 .18.25" stroke="#a8582c" stroke-width="1.08"/>
+  </g>
+</svg>
