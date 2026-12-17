@@ -139,12 +139,21 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await row('evidence').getByText('Vastgelegd als niet van toepassing.',{exact:true}).waitFor();
     await page.locator('#annotation-application-fill:enabled').waitFor({timeout:15000});
     await fill.click();
-    await proposal('evidence','Dit blijkt uit het onderzoek.').locator('[data-application=accept]').click();
-    await page.waitForFunction(async sid=>{
-      const entry=(await (await fetch('/annotations/api?document='+sid)).json()).entries[0];
-      return entry.ranges.some(r=>r.role==='evidence');
-    },sid,{timeout:15000});
-    assert.equal((await read()).entries[0].evidence_not_applicable,false,'linked evidence replaces not applicable');
+    // Wait for this save before reading back. A Promise in waitForFunction is itself truthy.
+    const [savedEvidence]=await Promise.all([
+      page.waitForResponse(response=>{
+        const request=response.request();
+        if(request.method()!=='POST' || new URL(request.url()).pathname!=='/annotations/api') return false;
+        const body=request.postDataJSON();
+        return body.annotation_id===cardId && body.selection.ranges.some(r=>r.role==='evidence');
+      },{timeout:15000}),
+      proposal('evidence','Dit blijkt uit het onderzoek.').locator('[data-application=accept]').click(),
+    ]);
+    assert.ok(savedEvidence.ok(),'evidence save accepted');
+    const linked=(await read()).entries.find(item=>item.annotation_id===cardId);
+    assert.equal(linked.revision,(await savedEvidence.json()).revision,'read the saved revision');
+    assert.ok(linked.ranges.some(r=>r.role==='evidence'),'linked evidence is stored');
+    assert.equal(linked.evidence_not_applicable,false,'linked evidence replaces not applicable');
     // The manual way stays: the selection menu still offers every row.
     await tasks.selectText(page,page.locator('[data-source-block]').filter({hasText:'Dit blijkt'}),'het onderzoek');
     await page.getByRole('button',{name:'Onderbouwing',exact:true}).waitFor();
