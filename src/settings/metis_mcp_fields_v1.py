@@ -1,5 +1,6 @@
 """Outbound evidence contracts, applied equally to current and historical rows."""
 from src.output_fields import fields, project
+from src.review.knowledge_object_state_v1 import FINAL_VALIDATION_STATUSES, RETIRED_VALIDATION_STATUSES
 
 
 def _scalar_or_record(shape):
@@ -9,7 +10,7 @@ def _scalar_or_record(shape):
 # Source locators document where evidence came from. Storage locators are not evidence.
 LOCATOR = fields("locator_type locator_value page source_page paragraph line start end heading fragment_id",
                  section_path=[None], bbox=[None])
-_FRAGMENT = fields("raw_object_id fragment_id page source_page start end raw_start raw_end raw_content_hash",
+_FRAGMENT = fields("raw_object_id fragment_id page source_page start end raw_start raw_end raw_content_hash coordinate_status",
                    source_locator=LOCATOR, bbox=[None])
 _BASIS = fields("contract revision primary", assignments=[fields("reviewer_id participation status")])
 _POLICY = fields("minimum_required", review_basis=_BASIS, **_BASIS)
@@ -32,15 +33,21 @@ _METADATA = fields(
     review_policy=_POLICY)
 _RELATION = fields("type relation relation_type target_id target_object_id source_object_id object_id "
                    "object_version reason status label target_object_version confirmed")
-_SEMANTICS = _scalar_or_record(fields("actor_of_scope recommended_action action_object_or_goal "
-                                     "strength direction modality rationale"))
+# D3.1 recommendation_semantics_v1. Keep this explicit so future fields require review.
+_SEMANTICS = fields("version direction strength strength_status direction_evidence_span "
+                    "strength_evidence_span source_label normalization_scheme")
 PASSAGE = fields(
     "object_id object_version object_type proposed_object_type confirmed_object_type canonical_hash",
-    content=fields("clean_text raw_text text title heading summary"),
-    structure=fields("parent_id order level heading", section_path=[None]),
-    provenance=fields("canonical_object_hash source_checksum source_hash", source_fragments=[_FRAGMENT]),
+    content=fields("clean_text raw_text text title heading summary context_text",
+                   target_group=[None], care_setting=[None], topic=[None]),
+    structure=fields("parent_id order level heading sequence", section_path=[None]),
+    provenance=fields("canonical_object_hash source_checksum source_hash transformation_mode created_by "
+                      "source_extract_hash semantic_spec_version semantic_spec_hash transform_version content_hash "
+                      "proposal_id previous_object_version revision_reason revision_patch_hash",
+                      source_fragments=[_FRAGMENT]),
     metadata=_METADATA, relations=[_RELATION], confirmed_relations=[_RELATION],
-    governance=fields("validation_status publication_status validated_by validation_date review_snapshot_hash",
+    governance=fields("validation_status publication_status validated_by validation_date review_snapshot_hash "
+                      "review_track release_owner release_date superseded_by",
                       review_policy=_POLICY, second_review=fields("required status reviewer review_date snapshot_hash")),
     proposed_recommendation_semantics=_SEMANTICS, confirmed_recommendation_semantics=_SEMANTICS)
 
@@ -73,9 +80,14 @@ def graph_evidence(inventory, graph):
     return project(inventory, fields("source_sha256", items=dict.fromkeys(ids, _EVIDENCE)))
 
 
+_KNOWN_STATUSES = FINAL_VALIDATION_STATUSES | RETIRED_VALIDATION_STATUSES | {
+    "draft", "machine_processed", "needs_review", "pending",
+}
+
+
 def validation_status(row):
     status = (row.get("governance") or {}).get("validation_status")
-    if status in ("approved", "rejected", "revise", "needs_review", "superseded", "pending"):
+    if isinstance(status, str) and status in _KNOWN_STATUSES:
         return status
     return "unknown" if status else "not_recorded"
 
