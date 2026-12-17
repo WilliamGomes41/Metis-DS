@@ -15,6 +15,8 @@ import psycopg
 import pytest
 
 from src.operations_console_v1 import ConsoleError
+from src.review.review_ledger import append_event, read_events, register_backend, unregister_backend, verify_ledger
+from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
 from src.workflows.workflow_badge_counts_postgres_v1 import (
     FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole,
     FastBadgePostgresCompleteWorkflowDurablePublicationConsole,
@@ -151,3 +153,71 @@ def test_decision_command_ignores_inaccessible_mirrors(prepared, monkeypatch, ca
                and event["details"].get("command_id") == "graph-1" for event in events)
     assert not any("remirror" in record.message for record in caplog.records)
     assert console.update_decision_graph(**graph_command)["idempotent"]
+
+
+def test_decision_receipt_uses_console_without_path_registration(prepared, monkeypatch, tmp_path, complete_postgres):
+    console, accounts, sid = prepared
+    store = console.workflow_review_store
+    path = console._ledger_path.with_name("unregistered.jsonl")
+    monkeypatch.setattr(console, "_ledger_path", path)
+    assert store.read_events() == []
+    request = command(console, accounts, sid, "fresh", graph=complete_graph(console, sid))
+    assert not console.update_decision_graph(**request)["idempotent"]
+    assert not path.exists()
+    event, = store.read_events()
+    assert event["details"]["command_id"] == "fresh"
+    assert console.update_decision_graph(**request)["idempotent"]
+    assert store.read_events() == [event]
+    restarted = complete_console(tmp_path, complete_postgres, type(console),
+                                 immutable_source_store=MemorySourceStore())
+    monkeypatch.setattr(restarted, "_ledger_path", path)
+    # An unrelated registration cannot supply even the nested event buffer.
+    register_backend(path, object())
+    try:
+        assert restarted.update_decision_graph(**request)["idempotent"]
+    finally:
+        unregister_backend(path)
+    assert restarted.workflow_review_store.read_events() == [event]
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("failure", ["missing", "unreachable", "flush"])
+def test_decision_ledger_failure_never_writes_local_receipt(prepared, monkeypatch, failure):
+    console, accounts, sid = prepared
+    request = command(console, accounts, sid, "fault", graph=complete_graph(console, sid))
+    before = _state(console, sid)
+    path = console._ledger_path.with_name("unregistered.jsonl")
+    store = console.workflow_review_store
+
+    def unreachable(*args, **kwargs):
+        raise psycopg.OperationalError("synthetic unavailable")
+
+    def flush_failure(events):
+        assert events[-1]["details"]["command_id"] == "fault"
+        raise WorkflowReviewStoreError("workflow_review_events_write_failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(console, "_ledger_path", path)
+        if failure == "missing":
+            patch.delattr(console, "workflow_review_store")
+            expected = "workflow_review_store_required_for_document_store"
+        elif failure == "unreachable":
+            patch.setattr(store, "_connect", unreachable)
+            expected = "workflow_review_events_read_failed"
+        else:
+            patch.setattr(store, "_flush_buffer", flush_failure)
+            expected = "workflow_review_events_write_failed"
+        with pytest.raises(RuntimeError, match=f"^{expected}$"):
+            console.update_decision_graph(**request)
+    assert _state(console, sid) == before
+    assert not path.exists()
+
+
+def test_offline_review_history_keeps_chain_validation(tmp_path):
+    path = tmp_path / "history.jsonl"
+    events = [append_event(path, event_type="historical", object_id=str(i), object_version="1",
+                           actor="synthetic", details={}) for i in range(2)]
+    assert read_events(path) == events
+    assert verify_ledger(path) == []
+    path.write_bytes(path.read_bytes().replace(b"synthetic", b"modified", 1))
+    assert verify_ledger(path) == ["event_hash_mismatch:0"]

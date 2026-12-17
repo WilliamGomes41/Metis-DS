@@ -17,10 +17,11 @@ from typing import Any
 class StoreCommand:
     """Ownership and process-view validity of one PostgreSQL command."""
 
-    __slots__ = ("owner", "fresh", "poisoned")
+    __slots__ = ("owner", "fresh", "poisoned", "audit_store")
 
-    def __init__(self, owner: Any) -> None:
+    def __init__(self, owner: Any, *, audit_store: Any = None) -> None:
         self.owner = owner
+        self.audit_store = audit_store
         self.fresh = False
         # A participant whose state refresh failed: the owner MAG NIET commit.
         self.poisoned = False
@@ -39,8 +40,8 @@ def owned_store_command(owner: Any) -> StoreCommand | None:
     return command if command is not None and command.owner is owner else None
 
 
-def open_store_command(owner: Any) -> tuple[StoreCommand, Token]:
-    command = StoreCommand(owner)
+def open_store_command(owner: Any, *, audit_store: Any = None) -> tuple[StoreCommand, Token]:
+    command = StoreCommand(owner, audit_store=audit_store)
     return command, _ACTIVE.set(command)
 
 

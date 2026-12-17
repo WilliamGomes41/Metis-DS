@@ -30,6 +30,14 @@ from src.workflows.workflow_transaction_v1 import (
 )
 
 
+def _event_buffer(command: StoreCommand, buffered: bool):
+    if not buffered:
+        return nullcontext()
+    if command.audit_store is not None:
+        return command.audit_store.buffered()
+    return buffer_events(command.owner._ledger_path)
+
+
 REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE = "workflow_review_store_required_for_document_store"
 _REFRESH_WARNED_ATTR = "_metis_review_refresh_warned"
 # Fallback for exceptions that reject attributes: identity match against the
@@ -245,6 +253,7 @@ class _PostgresWorkflowReviewMixin:
     @contextmanager
     def _store_command(
         self, snapshot_id: str | None, *, lock_row: bool = False, buffered: bool = True,
+        audit_store: PostgresWorkflowReviewStore | None = None,
     ) -> Iterator[StoreCommand]:
         """Own or join the Storeopdracht for one durable command.
 
@@ -254,13 +263,17 @@ class _PostgresWorkflowReviewMixin:
         """
         from src.console_read_snapshot_v1 import detached_document_reads
         with detached_document_reads():
+            if audit_store is not None and audit_store is not self.workflow_review_store:
+                raise ConsoleError("store_command_foreign_owner")
             command = owned_store_command(self)
             if command is not None:
+                if audit_store is not None and audit_store is not command.audit_store:
+                    raise ConsoleError("store_command_foreign_owner")
                 with self._join_store_command(command, snapshot_id, lock_row=lock_row, buffered=buffered):
                     yield command
                 return
             with self._store_write_lock():
-                command, token = open_store_command(self)
+                command, token = open_store_command(self, audit_store=audit_store)
                 try:
                     with diagnostic_phase("store_transaction"), \
                             workflow_transaction(self.workflow_review_store) as connection:
@@ -268,7 +281,7 @@ class _PostgresWorkflowReviewMixin:
                         if lock_row and snapshot_id:
                             self._lock_document_row(connection, snapshot_id)
                         self._reload_store_locked()
-                        with buffer_events(self._ledger_path) if buffered else nullcontext():
+                        with _event_buffer(command, buffered):
                             yield command
                         if command.poisoned:
                             # A caught participant fault left unverified process state.
@@ -287,7 +300,7 @@ class _PostgresWorkflowReviewMixin:
             with workflow_transaction(self.workflow_review_store) as connection:
                 if lock_row and snapshot_id:
                     self._lock_document_row(connection, snapshot_id)
-                with buffer_events(self._ledger_path) if buffered else nullcontext():
+                with _event_buffer(command, buffered):
                     yield
         except BaseException:
             # The savepoint rolled this level back: drop its ledger lines and
