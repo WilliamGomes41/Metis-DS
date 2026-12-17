@@ -272,3 +272,16 @@ def test_restore_validates_session_columns_before_filtering(recovery_postgres, f
     with pytest.raises(PublicationChainRecoveryError, match="workflow_session_columns_invalid"):
         adapter.restore_state(state)
     adapter.assert_empty()
+
+
+def test_restore_validates_unrevoked_session_expiry_before_discarding_it(recovery_postgres):
+    _seed_workflow(recovery_postgres)
+    adapter = _adapter(recovery_postgres)
+    state = adapter.export_state()
+    row = state["workflow_tables"]["sessions"][0]
+    assert row["revoked_at"] is None
+    row["expires_at"] = row["created_at"]
+    _install_schema(recovery_postgres.dsn)
+    with pytest.raises(PublicationChainRecoveryError, match="workflow_database_restore_failed"):
+        adapter.restore_state(state)
+    adapter.assert_empty()

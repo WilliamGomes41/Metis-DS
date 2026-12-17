@@ -454,6 +454,8 @@ def check_workflow_integrity(state: Mapping[str, Any]) -> dict[str, Any]:
     for row in _rows(state, "sessions"):
         if row.get("account_id") in retired and row.get("revoked_at") is None:
             errors.append("workflow_retired_account_session_active")
+        if str(row.get("account_id") or "") not in accounts:
+            errors.append(f"workflow_session_account_missing:{row.get('token_hash')}")
     entra_rows = state.get("entra_identities", [])
     if not isinstance(entra_rows, list):
         errors.append("entra_identity_backup_invalid")
@@ -499,10 +501,6 @@ def check_workflow_integrity(state: Mapping[str, Any]) -> dict[str, Any]:
     snapshots = {str(row.get("snapshot_id") or "") for row in _rows(state, "documents")}
     if "" in snapshots:
         errors.append("workflow_snapshot_id_missing")
-
-    for row in _rows(state, "sessions"):
-        if str(row.get("account_id") or "") not in accounts:
-            errors.append(f"workflow_session_account_missing:{row.get('token_hash')}")
 
     for row in _rows(state, "documents"):
         sid = str(row.get("snapshot_id") or "")
@@ -776,15 +774,12 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                         require_storage(con)
                     if state.get("entra_identities") and not has_entra:
                         raise PublicationChainRecoveryError("entra_restore_schema_required")
-                    if has_entra:
-                        con.execute("LOCK TABLE workflow.entra_identities,workflow.entra_sessions,workflow.entra_flows IN ACCESS EXCLUSIVE MODE")
-                        for table in ("entra_identities", "entra_sessions", "entra_flows"):
-                            if con.execute(f"SELECT 1 FROM workflow.{table} LIMIT 1").fetchone():
-                                raise PublicationChainRecoveryError("entra_restore_target_not_empty")
+                    entra = ("entra_identities", "entra_sessions", "entra_flows") if has_entra else ()
                     # Offline, empty-target import. Locks and trigger DDL share
                     # the data transaction: other writers cannot enter it, and
                     # a failed import restores the allocator automatically.
                     targets = (
+                        *(f"workflow.{table}" for table in entra),
                         *DB_TABLES, *(f"workflow.{table}" for table in WORKFLOW_TABLES),
                         *(f"api_access.{table}" for table in API_ACCESS_TABLES),
                     )
@@ -792,6 +787,9 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                     if available(con):
                         targets += tuple(f'workflow.{table}' for table in TABLES + FACT_TABLES)
                     con.execute("LOCK TABLE " + ",".join(targets) + " IN ACCESS EXCLUSIVE MODE")
+                    for table in entra:
+                        if con.execute(f"SELECT 1 FROM workflow.{table} LIMIT 1").fetchone():
+                            raise PublicationChainRecoveryError("entra_restore_target_not_empty")
                     self._assert_empty(con)
                     trigger = con.execute(
                         "SELECT tgenabled FROM pg_trigger WHERE tgrelid='workflow.documents'::regclass "
@@ -811,21 +809,13 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                             con, schema="workflow", table="entra_identities", rows=state["entra_identities"],
                             columns=("tenant_id", "object_id", "account_id", "blocked", "evidence"), json_columns={"evidence"},
                         )
-                    for table in ('test_document_deletions','deleted_test_snapshots'):
-                        _insert_rows(con,schema='workflow',table=table,rows=workflow_rows[table],
-                            columns=_WORKFLOW_COLUMNS[table],json_columns=_WORKFLOW_JSON_COLUMNS.get(table,set()))
-                    # Validate every archived row against the schema, including legacy
-                    # sessions. Only prior revocations are history. No live local or
-                    # Entra session can cross the empty-target transaction boundary.
-                    _insert_rows(
-                        con, schema="workflow", table="sessions", rows=workflow_rows["sessions"],
-                        columns=_WORKFLOW_COLUMNS["sessions"], json_columns=set(),
-                    )
+                    for table in ("test_document_deletions", "deleted_test_snapshots", "sessions", "topics"):
+                        _insert_rows(
+                            con, schema="workflow", table=table, rows=workflow_rows[table],
+                            columns=_WORKFLOW_COLUMNS[table], json_columns=_WORKFLOW_JSON_COLUMNS.get(table, set()),
+                        )
+                    # PostgreSQL checks every session before we retain only revocations.
                     con.execute("DELETE FROM workflow.sessions WHERE revoked_at IS NULL")
-                    _insert_rows(
-                        con, schema="workflow", table="topics", rows=workflow_rows["topics"],
-                        columns=_WORKFLOW_COLUMNS["topics"], json_columns=set(),
-                    )
 
                     _insert_rows(
                         con, schema="workflow", table="documents", rows=_ordered_documents(state),
