@@ -26,6 +26,7 @@ from src.publication.publication_chain_recovery_v1 import (
 from src.settings.api_access_v1 import PostgresApiAccessStore
 from tests.postgres_support import database
 from tests.test_human_annotation_review_postgres import approve
+from tests.test_logical_document_withdrawal_v1 import _publish
 from tests.test_product_api_postgres_authority_v1 import _paths
 from tests.test_publish_knowledge_object_postgres import _approve_successor_version, _build_case, _selection, _session
 from tests.test_vsa_publish_readiness_ui_v1 import MemorySourceStore
@@ -81,6 +82,20 @@ def test_object_scope_restore_and_tampered_replay(production_console, postgres_t
         reopened = PostgresCanonicalPublicationStore(config)
         assert reopened.active_publication_rows() == store.active_publication_rows()
         assert output(reopened, sources) == expected
+
+        _publish(reopened, logical_document_id="other", working_revision_id="other-revision",
+                 snapshot_id="other-snapshot", release_id="other-release", release_version="1",
+                 document_id="other-doc", checksum="b" * 64, published_at="2026-09-01T00:00:02+00:00",
+                 object_ids=["other-item"])
+        assert check_chain_integrity(target.export_state())["ok"]
+        with reopened._connect() as con:
+            con.execute("""UPDATE audit_events SET details=details || jsonb_build_object('logical_document_id', %s::text)
+                           WHERE entity_id='other-release' AND event_type='release_published'""",
+                        (console._envelope(sid)["logical_document_id"],))
+        report = check_chain_integrity(target.export_state())
+        assert any(error.startswith("canonical_active_release_scope_conflict:") for error in report["errors"])
+        with pytest.raises(CanonicalPublicationStoreError, match="canonical_active_release_scope_conflict"):
+            reopened.publication_source_proofs({(successor, sid), ("other-release", "other-snapshot")})
 
     for rid in (first, second, successor):
         for count in (None, True, 1.0):

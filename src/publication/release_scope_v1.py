@@ -97,3 +97,15 @@ def object_link_errors(proofs, active):
             elif (target["source_sha256"] != link["source_checksum"]
                   or rid in active and target_id not in active):
                 yield f"release_dependency_invalid:{rid}:{target_id}"
+
+
+def active_scope_errors(active_details):
+    """A snapshot or document line cannot simultaneously serve both publication modes."""
+    scopes = {}
+    for rid, details in active_details.items():
+        scope = details.get("release_scope", "document")
+        for field in ("logical_document_id", "snapshot_id"):
+            value = details.get(field)
+            if value and (not isinstance(value, str) or scopes.setdefault((field, value), scope) != scope):
+                yield f"canonical_active_release_scope_conflict:{rid}"
+                break

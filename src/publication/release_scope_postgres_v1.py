@@ -2,7 +2,7 @@
 from collections.abc import Mapping
 
 from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
-from src.publication.release_scope_v1 import release_scope
+from src.publication.release_scope_v1 import active_scope_errors, release_scope
 
 
 def verify_release_scopes(con, *, ids=(), snapshot="", document="", objects=(), active=False,
@@ -54,3 +54,5 @@ def verify_release_scopes(con, *, ids=(), snapshot="", document="", objects=(), 
         if (expected_scope and serving and scope != expected_scope
                 and (snapshot == details["snapshot_id"] or document and document == details.get("logical_document_id"))):
             raise CanonicalPublicationStoreError("canonical_active_release_scope_conflict")
+    for error in active_scope_errors({rid: details for rid, (_, details, _, serving) in evidence.items() if serving}):
+        raise CanonicalPublicationStoreError(error)

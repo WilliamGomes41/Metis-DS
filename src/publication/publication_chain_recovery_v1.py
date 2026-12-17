@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Mapping, Protocol
 
 from src.g2_source_store import G2SourceStoreError, parse_g2_locator
-from src.publication.release_scope_v1 import object_link_errors, release_scope
+from src.publication.release_scope_v1 import active_scope_errors, object_link_errors, release_scope
 from src.integrity_kernel import compute_canonical_object_hash, sha256_bytes
 from src.runtime_data_inventory_v1 import export_runtime_data, restore_runtime_data
 
@@ -420,6 +420,8 @@ def check_chain_integrity(
 
     active = {str(row.get("release_id")) for row in registry.values() if row.get("state") == "active"}
     errors.extend(object_link_errors(object_proofs, active))
+    errors.extend(active_scope_errors({rid: event["details"] for rid, event in release_audits.items()
+                                       if rid in active and isinstance(event.get("details"), Mapping)}))
     verified_blobs = 0
     if source_store is not None:
         for (snapshot_id,), snapshot in snapshots.items():
