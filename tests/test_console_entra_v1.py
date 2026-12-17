@@ -293,6 +293,7 @@ def test_recovery_preserves_binding_and_block_but_never_revives_entra_sessions(r
     assert 'must-not-export' not in json.dumps(snapshot)
     _install_schema(recovery_postgres.dsn)
     adapter.restore_state(snapshot)
+    assert store.session_account(admin["token"]) is None
     fresh = EntraIdentity(PostgresWorkflowIdentityStore(recovery_postgres), config())
     fresh.prepare()
     assert fresh.access_rows()[user['account_id']] is True

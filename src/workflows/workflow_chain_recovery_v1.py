@@ -311,7 +311,9 @@ def _validate_workflow_shape(state: Mapping[str, Any]) -> None:
     if missing:
         raise PublicationChainRecoveryError("workflow_backup_tables_missing:" + ",".join(missing))
     for table in WORKFLOW_TABLES:
-        _rows(state, table)
+        rows = _rows(state, table)
+        if table == "sessions" and any(set(row) != set(_WORKFLOW_COLUMNS[table]) for row in rows):
+            raise PublicationChainRecoveryError("workflow_session_columns_invalid")
     for table in ('test_document_deletions','deleted_test_snapshots'):
         if any(set(row) != set(_WORKFLOW_COLUMNS[table]) for row in _rows(state,table)):
             raise PublicationChainRecoveryError('workflow_test_deletion_columns_invalid:'+table)
@@ -812,11 +814,14 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                     for table in ('test_document_deletions','deleted_test_snapshots'):
                         _insert_rows(con,schema='workflow',table=table,rows=workflow_rows[table],
                             columns=_WORKFLOW_COLUMNS[table],json_columns=_WORKFLOW_JSON_COLUMNS.get(table,set()))
-                    # No Entra handshake/session markers restored: fresh sign-in required.
+                    # Validate every archived row against the schema, including legacy
+                    # sessions. Only prior revocations are history. No live local or
+                    # Entra session can cross the empty-target transaction boundary.
                     _insert_rows(
                         con, schema="workflow", table="sessions", rows=workflow_rows["sessions"],
                         columns=_WORKFLOW_COLUMNS["sessions"], json_columns=set(),
                     )
+                    con.execute("DELETE FROM workflow.sessions WHERE revoked_at IS NULL")
                     _insert_rows(
                         con, schema="workflow", table="topics", rows=workflow_rows["topics"],
                         columns=_WORKFLOW_COLUMNS["topics"], json_columns=set(),
@@ -1004,6 +1009,9 @@ def restore_workflow_chain(archive: Any, *, database: PostgresWorkflowRecoveryAd
     # A legacy (v6) archive is restored through _upgrade_workflow_state; the round-trip MOET
     # compare against that same upgraded state, NOOIT the raw legacy JSON (4291505161).
     expected = _upgrade_workflow_state(expected)
+    expected["workflow_tables"]["sessions"] = [
+        row for row in _rows(expected, "sessions") if row["revoked_at"] is not None
+    ]
     for group in ("workflow_tables", "api_access_tables"):
         if stable_hash(restored[group]) != stable_hash(expected[group]):
             raise PublicationChainRecoveryError(f"{group}_restore_roundtrip_mismatch")

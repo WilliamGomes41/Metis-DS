@@ -11,6 +11,7 @@ import zipfile
 
 import pytest
 
+from src.console_error import ConsoleError
 from src.settings.api_access_v1 import PostgresApiAccessStore
 from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
 from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError
@@ -19,7 +20,7 @@ from tests.test_api_access_lifecycle_v1 import _provision
 from tests.test_api_access_product_v1 import DOC, _client
 from tests.test_publication_chain_recovery_v1 import FakeBlobStore
 from tests.test_workflow_chain_recovery_v1 import (
-    SOURCE_BYTES, SOURCE_LOCATOR, _install_schema, _seed_workflow, recovery_postgres,
+    SOURCE_BYTES, SOURCE_LOCATOR, expected_restored_workflow, _install_schema, _seed_workflow, recovery_postgres,
 )
 
 
@@ -73,7 +74,8 @@ def test_access_archive_restore_preserves_http_decisions_and_exact_evidence(reco
     result = recovery.restore_workflow_chain(archive, database=_adapter(recovery_postgres), source_store=FakeBlobStore())
     assert result["ok"] is True
     after = _adapter(recovery_postgres).export_state()
-    for group in ("tables", "workflow_tables", "api_access_tables"):
+    assert after["workflow_tables"] == expected_restored_workflow(before)
+    for group in ("tables", "api_access_tables"):
         assert after[group] == before[group]
     assert responses(tmp_path / "after") == before_http
 
@@ -174,3 +176,99 @@ def test_restore_never_reports_success_when_access_roundtrip_differs(recovery_po
     monkeypatch.setattr(adapter, "export_state", different_access)
     with pytest.raises(PublicationChainRecoveryError, match="api_access_tables_restore_roundtrip_mismatch"):
         recovery.restore_workflow_chain(archive, database=adapter, source_store=FakeBlobStore())
+
+
+def test_api_revocation_after_export_is_absent_from_the_restored_snapshot(recovery_postgres):
+    access = PostgresApiAccessStore(recovery_postgres)
+    issued = _provision(access, name="Synthetic after export")
+    adapter = _adapter(recovery_postgres)
+    snapshot = adapter.export_state()
+    access.revoke_credential(
+        actor_id="publisher-test", tenant_id=issued.tenant_id,
+        application_id=issued.application_id, credential_id=issued.credential_id,
+    )
+    assert access.authenticate(issued.credential) is None
+    _install_schema(recovery_postgres.dsn)
+    adapter.restore_state(snapshot)
+    # Characterization only. Revisit when the API recovery policy is decided.
+    assert PostgresApiAccessStore(recovery_postgres).authenticate(issued.credential) is not None
+
+
+def test_restore_requires_fresh_local_sign_in(recovery_postgres, tmp_path, production_console):
+    _seed_workflow(recovery_postgres)
+    source = production_console(root=tmp_path / "source")
+    owner = source.create_account("local", "synthetic-password", ["reviewer"])
+
+    def sign_in(console):
+        return console.authenticate("local", "synthetic-password")["token"]
+
+    previous = sign_in(source)
+    source.logout(previous)
+    revoked = sign_in(source)
+    active = sign_in(source)
+    assert source.session_account(revoked)["account_id"] == owner["account_id"]
+    adapter = _adapter(recovery_postgres)
+    snapshot = adapter.export_state()["workflow_tables"]
+    archive = tmp_path / "sessions.zip"
+    recovery.backup_workflow_chain(
+        archive, database=adapter, source_store=FakeBlobStore({SOURCE_LOCATOR: SOURCE_BYTES}),
+    )
+    source.logout(revoked)
+    with pytest.raises(ConsoleError, match="not_authenticated"):
+        source.session_account(revoked)
+    assert source.session_account(active)["account_id"] == owner["account_id"]
+    _install_schema(recovery_postgres.dsn)
+    recovery.restore_workflow_chain(archive, database=adapter, source_store=FakeBlobStore())
+    fresh = production_console(root=tmp_path / "restored")
+    for old in (revoked, active, previous):
+        with pytest.raises(ConsoleError, match="not_authenticated"):
+            fresh.session_account(old)
+    restored = adapter.export_state()["workflow_tables"]
+    assert snapshot["review_events"]
+    assert restored["review_events"] == snapshot["review_events"]
+    assert restored["accounts"] == snapshot["accounts"]
+    assert len(restored["sessions"]) == 1
+    assert restored["sessions"] == [s for s in snapshot["sessions"] if s["revoked_at"] is not None]
+    new = sign_in(fresh)
+    restart = production_console(root=tmp_path / "restored")
+    assert restart.session_account(new)["account_id"] == owner["account_id"]
+    with pytest.raises(ConsoleError, match="not_authenticated"):
+        restart.session_account(revoked)
+
+
+def test_restore_detects_an_unexpected_session_in_readback(recovery_postgres, tmp_path, monkeypatch):
+    _seed_workflow(recovery_postgres)
+    adapter = _adapter(recovery_postgres)
+    archive = tmp_path / "session-readback.zip"
+    recovery.backup_workflow_chain(
+        archive, database=adapter, source_store=FakeBlobStore({SOURCE_LOCATOR: SOURCE_BYTES}),
+    )
+    export = adapter.export_state
+    sessions = export()["workflow_tables"]["sessions"]
+    assert sessions and sessions[0]["revoked_at"] is None
+    _install_schema(recovery_postgres.dsn)
+
+    def wrong_readback():
+        snapshot = export()
+        snapshot["workflow_tables"]["sessions"] = sessions
+        return snapshot
+
+    monkeypatch.setattr(adapter, "export_state", wrong_readback)
+    with pytest.raises(PublicationChainRecoveryError, match="workflow_tables_restore_roundtrip_mismatch"):
+        recovery.restore_workflow_chain(archive, database=adapter, source_store=FakeBlobStore())
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra"])
+def test_restore_validates_session_columns_before_filtering(recovery_postgres, fault):
+    _seed_workflow(recovery_postgres)
+    adapter = _adapter(recovery_postgres)
+    state = adapter.export_state()
+    row = state["workflow_tables"]["sessions"][0]
+    if fault == "missing":
+        del row["revoked_at"]
+    else:
+        row["unexpected"] = True
+    _install_schema(recovery_postgres.dsn)
+    with pytest.raises(PublicationChainRecoveryError, match="workflow_session_columns_invalid"):
+        adapter.restore_state(state)
+    adapter.assert_empty()
