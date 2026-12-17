@@ -42,7 +42,7 @@ ANNOTATION_READERS = {
 }
 BINDING_OWNERS = {
     "src/operations_console_v1.py": {"OperationsConsole.__init__"},
-    "src/review/review_command_state_v1.py": {"ReviewChangeSet.__init__", "ReviewChangeSet.savepoint"},
+    "src/review/review_command_state_v1.py": {"ReviewChangeSet.__init__", "ReviewChangeSet.savepoint", "ReviewChangeSet.stage"},
     "src/workflows/workflow_review_cutover_v1.py": {
         "_PostgresWorkflowReviewMixin._refresh_review_runtime", "_PostgresWorkflowReviewMixin._save_bindings",
         "_PostgresWorkflowReviewMixin._reload_store_locked", "_PostgresWorkflowReviewMixin._refresh_runtime_in_command",
