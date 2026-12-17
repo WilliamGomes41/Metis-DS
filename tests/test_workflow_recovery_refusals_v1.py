@@ -38,7 +38,7 @@ def test_version_6_restore_roundtrip_compares_against_the_upgraded_archive(monke
     # 4291505161: after a successful v6 restore the export is v7 (with publication_refusals);
     # the round-trip check MOET compare against the same upgraded state, NOOIT the raw v6 JSON.
     import io, json, zipfile
-    v6 = {'workflow_recovery_version': 6, 'workflow_tables': {'documents': []}, 'api_access_tables': {}}
+    v6 = {'workflow_recovery_version': 6, 'workflow_tables': {'documents': [], 'sessions': []}, 'api_access_tables': {}}
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w') as zipf:
         zipf.writestr('database.json', json.dumps(v6))
