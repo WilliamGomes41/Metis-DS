@@ -64,14 +64,14 @@ def test_unset_mode_reads_as_the_runtime_default():
 
 
 @pytest.mark.parametrize("change, finding", [
-    ({"METIS_CONSOLE_AUTH": "local"}, "production_entra_settings_invalid"),
-    ({"METIS_DEPLOY_ENVIRONMENT": "test"}, "production_entra_settings_invalid"),
-    ({"METIS_ENTRA_CLIENT_SECRET": " "}, "production_entra_settings_invalid"),
     ({"METIS_PASSAGE_FORMATION_MODE": "freeform"}, "passage_formation_mode_invalid"),
     ({"METIS_LLM_API_KEY": ""}, "llm_api_key_missing"),
     ({"METIS_LLM_MODEL": " "}, "llm_model_missing"),
     ({"METIS_PDF_EXTRACTOR": "pymupdf"}, "docling_route_invalid"),
     ({"CONSOLE_IMMUTABLE_SOURCE_STORE": "file"}, "azure_blob_source_store_required_in_azure"),
+    ({"METIS_CONSOLE_AUTH": "local"}, "production_entra_settings_invalid"),
+    ({"METIS_DEPLOY_ENVIRONMENT": "test"}, "production_entra_settings_invalid"),
+    ({"METIS_ENTRA_CLIENT_SECRET": " "}, "production_entra_settings_invalid"),
 ])
 def test_each_runtime_refusal_blocks_the_release(change, finding):
     code, result = run_preflight({**READY, **change})
