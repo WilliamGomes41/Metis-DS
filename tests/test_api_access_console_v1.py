@@ -162,3 +162,38 @@ def test_provision_requires_login_before_writing(access):
         assert response.status_code == 401
     assert access.calls == []
     assert access.store.list_consumers() == []
+
+
+def test_restored_application_requires_publisher_reactivation_before_reissue(access, complete_postgres):
+    from tests.test_workflow_chain_recovery_v1 import _install_schema
+    from tests.test_workflow_access_recovery_v1 import _adapter
+
+    item = access.provision()
+    adapter = _adapter(complete_postgres)
+    snapshot = adapter.export_state()
+    scope = dict(actor_id="publisher-test", tenant_id=item.tenant_id, application_id=item.application_id)
+    access.store.revoke_credential(**scope, credential_id=item.credential_id)
+    _install_schema(complete_postgres.dsn)
+    adapter.restore_state(snapshot)
+    path = f"/settings/api-access/tenants/{item.tenant_id}/applications/{item.application_id}"
+    activation = {"target_state": "ACTIVATE", "expected_version": 2}
+    with access.client("researcher.rik") as researcher:
+        assert researcher.post(path + "/state", data=activation).status_code == 403
+        assert researcher.post(path + "/credentials").status_code == 403
+    with access.client() as publisher:
+        listing = publisher.get("/settings/api-access")
+        assert listing.status_code == 200 and "SUSPENDED" in listing.text and "REVOKED" in listing.text
+        assert publisher.post(path + "/state", data={**activation, "expected_version": 1}).status_code == 409
+        assert publisher.post(path + "/credentials").status_code == 400
+        assert not access.issued
+        assert publisher.post(path + "/state", data=activation, follow_redirects=False).status_code == 303
+        assert publisher.post(path + "/credentials").status_code == 200
+    [replacement] = access.issued
+    assert access.store.authenticate(item.credential) is None
+    assert access.store.authenticate(replacement).application_id == item.application_id
+    _install_schema(complete_postgres.dsn)
+    adapter.restore_state(snapshot)
+    fresh = PostgresApiAccessStore(complete_postgres)
+    assert fresh.authenticate(item.credential) is None
+    assert fresh.authenticate(replacement) is None
+    assert fresh.list_consumers()[0]["application_state"] == "SUSPENDED"

@@ -6,13 +6,14 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+from copy import deepcopy
 import json
 import zipfile
 
 import pytest
 
 from src.console_error import ConsoleError
-from src.settings.api_access_v1 import PostgresApiAccessStore
+from src.settings.api_access_v1 import ApiAccessError, PostgresApiAccessStore
 from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
 from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError
 from src.workflows import workflow_chain_recovery_v1 as recovery
@@ -26,6 +27,31 @@ from tests.test_workflow_chain_recovery_v1 import (
 
 def _adapter(config):
     return recovery.PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(config))
+
+
+def assert_restored_access(before, after):
+    expected = deepcopy(before["api_access_tables"])
+    actual = after["api_access_tables"]
+    old_events = expected.pop("audit_events")
+    for event in old_events:
+        assert event in actual["audit_events"]
+    added = [event for event in actual["audit_events"] if event not in old_events]
+    assert all(event["actor_id"] == "system:workflow-restore" for event in added)
+    suspended, revoked = [], []
+    for app in expected["applications"]:
+        if app["state"] == "ACTIVE":
+            app["state"] = "SUSPENDED"
+            app["policy_version"] += 1
+            suspended.append(app["application_id"])
+    for key in expected["credentials"]:
+        if key["state"] == "ACTIVE":
+            [event] = [e for e in added if e["credential_id"] == key["credential_id"]]
+            assert event["event_type"] == "credential.revoked" and event["event_at"]
+            key.update(state="REVOKED", revoked_at=event["event_at"])
+            revoked.append(key["credential_id"])
+    assert sorted(e["application_id"] for e in added if e["event_type"] == "application.suspended") == sorted(suspended)
+    assert len(added) == len(suspended) + len(revoked)
+    assert {k: v for k, v in actual.items() if k != "audit_events"} == expected
 
 
 def test_access_archive_restore_preserves_http_decisions_and_exact_evidence(recovery_postgres, tmp_path):
@@ -50,7 +76,7 @@ def test_access_archive_restore_preserves_http_decisions_and_exact_evidence(reco
     )
     consumers = [active, restricted, suspended, revoked]
 
-    def responses(path):
+    def responses(path, consumers):
         with _client(path, PostgresApiAccessStore(recovery_postgres)) as client:
             output = []
             for item in consumers:
@@ -58,7 +84,7 @@ def test_access_archive_restore_preserves_http_decisions_and_exact_evidence(reco
                 output.append((response.status_code, [d["document_id"] for d in response.json().get("documents", [])]))
             return output
 
-    before_http = responses(tmp_path / "before")
+    before_http = responses(tmp_path / "before", consumers)
     assert before_http == [(200, [DOC]), (200, []), (401, []), (401, [])]
     adapter = _adapter(recovery_postgres)
     before = adapter.export_state()
@@ -75,9 +101,20 @@ def test_access_archive_restore_preserves_http_decisions_and_exact_evidence(reco
     assert result["ok"] is True
     after = _adapter(recovery_postgres).export_state()
     assert after["workflow_tables"] == expected_restored_workflow(before)
-    for group in ("tables", "api_access_tables"):
-        assert after[group] == before[group]
-    assert responses(tmp_path / "after") == before_http
+    assert after["tables"] == before["tables"]
+    assert_restored_access(before, after)
+    assert responses(tmp_path / "after", consumers) == [(401, [])] * 4
+    renewed = []
+    for item, version in ((active, 3), (restricted, 2), (suspended, 2)):
+        scope = dict(actor_id="publisher-test", tenant_id=item.tenant_id, application_id=item.application_id)
+        access.set_application_state(**scope, expected_version=version, target_state="ACTIVE")
+        if item is suspended:
+            with pytest.raises(ApiAccessError, match="tenant_not_active"):
+                access.issue_credential(**scope)
+        else:
+            renewed.append(access.issue_credential(**scope))
+    assert responses(tmp_path / "renewed", [*renewed, suspended, revoked]) == before_http
+    assert responses(tmp_path / "original", consumers) == [(401, [])] * 4
 
 
 def test_access_only_nonempty_target_is_never_overwritten(recovery_postgres):
@@ -132,7 +169,7 @@ def test_access_import_failure_rolls_back_workflow_and_access_together(recovery_
     _adapter(recovery_postgres).assert_empty()
     monkeypatch.setattr(recovery, "_insert_rows", original)
     _adapter(recovery_postgres).restore_state(state)
-    assert _adapter(recovery_postgres).export_state()["api_access_tables"] == state["api_access_tables"]
+    assert_restored_access(state, _adapter(recovery_postgres).export_state())
 
 
 def test_access_export_uses_same_snapshot_despite_concurrent_revocation(recovery_postgres, monkeypatch):
@@ -168,7 +205,9 @@ def test_restore_never_reports_success_when_access_roundtrip_differs(recovery_po
     _install_schema(recovery_postgres.dsn)
     original = adapter.export_state
 
-    def different_access():
+    def different_access(**kwargs):
+        if kwargs:
+            return original(**kwargs)
         state = original()
         state["api_access_tables"]["tenants"][0]["policy_version"] += 1
         return state
@@ -190,8 +229,7 @@ def test_api_revocation_after_export_is_absent_from_the_restored_snapshot(recove
     assert access.authenticate(issued.credential) is None
     _install_schema(recovery_postgres.dsn)
     adapter.restore_state(snapshot)
-    # Characterization only. Revisit when the API recovery policy is decided.
-    assert PostgresApiAccessStore(recovery_postgres).authenticate(issued.credential) is not None
+    assert PostgresApiAccessStore(recovery_postgres).authenticate(issued.credential) is None
 
 
 def test_restore_requires_fresh_local_sign_in(recovery_postgres, tmp_path, production_console):
@@ -248,7 +286,9 @@ def test_restore_detects_an_unexpected_session_in_readback(recovery_postgres, tm
     assert sessions and sessions[0]["revoked_at"] is None
     _install_schema(recovery_postgres.dsn)
 
-    def wrong_readback():
+    def wrong_readback(**kwargs):
+        if kwargs:
+            return export(**kwargs)
         snapshot = export()
         snapshot["workflow_tables"]["sessions"] = sessions
         return snapshot
@@ -284,4 +324,55 @@ def test_restore_validates_unrevoked_session_expiry_before_discarding_it(recover
     _install_schema(recovery_postgres.dsn)
     with pytest.raises(PublicationChainRecoveryError, match="workflow_database_restore_failed"):
         adapter.restore_state(state)
+    adapter.assert_empty()
+
+
+def test_interrupted_recovery_suspension_rolls_back_revocation_and_audit(recovery_postgres, monkeypatch):
+    item = _provision(PostgresApiAccessStore(recovery_postgres), name="Interrupted")
+    adapter = _adapter(recovery_postgres)
+    snapshot = adapter.export_state()
+    _install_schema(recovery_postgres.dsn)
+    original = PostgresApiAccessStore._audit
+    written = []
+
+    def interrupted(con, **event):
+        original(con, **event)
+        written.append(event["event_type"])
+        if event["event_type"] == "application.suspended":
+            raise RuntimeError("interrupted audit")
+
+    monkeypatch.setattr(PostgresApiAccessStore, "_audit", staticmethod(interrupted))
+    with pytest.raises(PublicationChainRecoveryError, match="workflow_database_restore_failed"):
+        adapter.restore_state(snapshot)
+    assert written == ["credential.revoked", "application.suspended"]
+    adapter.assert_empty()
+    assert PostgresApiAccessStore(recovery_postgres).authenticate(item.credential) is None
+
+
+def test_repeated_recovery_preserves_retired_and_suspended_apps_and_all_revocations(recovery_postgres):
+    access = PostgresApiAccessStore(recovery_postgres)
+    adapter = _adapter(recovery_postgres)
+    for state in ("SUSPENDED", "RETIRED"):
+        item = _provision(access, name=state)
+        scope = dict(actor_id="publisher-test", tenant_id=item.tenant_id, application_id=item.application_id)
+        access.issue_credential(**scope)
+        access.set_application_state(**scope, expected_version=1, target_state=state)
+    snapshot = adapter.export_state()
+    _install_schema(recovery_postgres.dsn)
+    adapter.restore_state(snapshot)
+    first = adapter.export_state()
+    assert_restored_access(snapshot, first)
+    _install_schema(recovery_postgres.dsn)
+    adapter.restore_state(first)
+    assert adapter.export_state()["api_access_tables"] == first["api_access_tables"]
+
+
+def test_missing_recovery_audit_prevents_commit(recovery_postgres, monkeypatch):
+    _provision(PostgresApiAccessStore(recovery_postgres), name="Missing audit")
+    adapter = _adapter(recovery_postgres)
+    snapshot = adapter.export_state()
+    _install_schema(recovery_postgres.dsn)
+    monkeypatch.setattr(PostgresApiAccessStore, "_audit", staticmethod(lambda con, **event: None))
+    with pytest.raises(PublicationChainRecoveryError, match="api_access_tables_restore_roundtrip_mismatch"):
+        adapter.restore_state(snapshot)
     adapter.assert_empty()

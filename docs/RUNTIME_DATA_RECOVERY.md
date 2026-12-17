@@ -136,11 +136,19 @@ maak een nieuwe export uit de oorspronkelijke authority.
 Een v2-archive mist de expliciete toegangsdekking en wordt met
 `workflow_backup_api_access_missing` afgewezen voor volledig herstel. De nieuwe
 export neemt toegang mee in dezelfde repeatable-read snapshot. Herstel schrijft
-de drie onderdelen in één transactie terug en vergelijkt ze exact. Ook een doel
-met uitsluitend bestaande `api_access`-gegevens geldt als niet leeg. Er worden
-geen nieuwe credentials of grants gegenereerd; ingetrokken/geschorste toegang
-blijft geweigerd. Archives bevatten credentialhashes en moeten als gevoelige
-hersteldata worden behandeld.
+de drie onderdelen in één transactie terug en vergelijkt het resultaat met de
+verwachte toestand na de sessie- en toegangscontroles. Ook een doel met alleen
+`api_access`-gegevens geldt als bezet. Bescherm het archief als gevoelige
+hersteldata omdat het hashes van sleutels bevat.
+
+Na [workflowherstel](change-contracts/1572-herstel-api.md) moet iedereen opnieuw
+aanmelden. Het herstel trekt alle actieve API-sleutels in en schorst elke actieve
+toepassing. De bestaande audit blijft behouden en krijgt per ingreep een nieuwe
+regel. Houd het doel afgeschermd. Een bevoegde publisher controleert eerst de
+actuele afnemer, scopes, documenten en limieten per tenant en toepassing. Activeer
+alleen goedgekeurde toepassingen via Instellingen → API Access en geef alleen
+daarvoor nieuwe sleutels uit. Controleer vóór openstelling dat oude sleutels HTTP
+401 geven en dat nieuwe sleutels uitsluitend de bedoelde toegang verlenen.
 
 Een archive bewijst de toestand op haar herstelpunt. Latere intrekkingen,
 revocations en verwijderingen staan niet vanzelf in een oudere backup. Houd een
@@ -240,8 +248,10 @@ De gecombineerde test in `tests/test_lifecycle_withdrawal_recovery_v1.py` gebrui
 de productieklasse met alle PostgreSQL-workflowstores: R1 wordt door R2 vervangen,
 R2 wordt via HTTP ingetrokken terwijl W3 open blijft, en een ander document blijft
 actief. Na backup verdwijnen database en oorspronkelijke Console-bestanden;
-restore naar lege database en Blob-teststores bewaart exacte IDs, hashes, audit
-en API-toegang. Een verse Console hervat vervolgens W3 zonder oude broncache.
+herstel naar een lege database en Blob-teststores bewaart de IDs, hashes en
+historische audit. Oude API-sleutels blijven geweigerd. Pas na heractivering
+geeft een nieuwe sleutel toegang tot het andere actieve document. Een verse
+Console hervat vervolgens W3 zonder oude broncache.
 Dit is gecontroleerd testbewijs; de afzonderlijke Azure-herstelproef blijft nodig.
 
 ## `--clean true`

@@ -23,6 +23,7 @@ from src.settings.api_access_v1 import (
     PostgresApiAccessStore,
 )
 from src.integrity_kernel import stable_hash
+from src.workflows.access_recovery_v1 import close_archived_access, validate_archived_access, verify_access_roundtrip
 from src.documents.topic_identity_v1 import topic_identity, topic_identity_key
 from src.publication.publication_chain_recovery_guard_v1 import (
     restore_publication_chain as _guarded_restore,
@@ -335,30 +336,8 @@ def _validate_workflow_shape(state: Mapping[str, Any]) -> None:
 def _validate_api_access(state: Mapping[str, Any]) -> None:
     """Use the existing access schema contract, without creating new grants."""
     tables = {table: _rows(state, table, group="api_access") for table in API_ACCESS_TABLES}
-    for table, rows in tables.items():
-        for row in rows:
-            if set(row) != set(API_ACCESS_COLUMNS[table]):
-                raise PublicationChainRecoveryError(f"api_access_backup_columns_invalid:{table}")
-            for column in API_ACCESS_COLUMNS[table]:
-                if row[column] is None and (table, column) not in API_ACCESS_NULLABLE_COLUMNS:
-                    raise PublicationChainRecoveryError(f"api_access_backup_value_missing:{table}:{column}")
-    for table, kind, columns, parent, parent_columns in API_ACCESS_KEYS:
-        values = [tuple(row[column] for column in columns) for row in tables[table]]
-        if kind in {"p", "u"}:
-            if any(any(not isinstance(value, str) or not value for value in key) for key in values):
-                raise PublicationChainRecoveryError(f"api_access_backup_key_invalid:{table}")
-            if len(set(values)) != len(values):
-                raise PublicationChainRecoveryError(f"api_access_backup_key_duplicate:{table}")
-        elif kind == "f":
-            targets = {tuple(row[column] for column in parent_columns) for row in tables[parent]}
-            if any(key not in targets for key in values):
-                raise PublicationChainRecoveryError(f"api_access_backup_reference_missing:{table}:{parent}")
-    for row in tables["credentials"]:
-        digest = row["secret_sha256"]
-        if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
-            raise PublicationChainRecoveryError("api_access_backup_credential_hash_invalid")
-    if any(not isinstance(row["details"], dict) for row in tables["audit_events"]):
-        raise PublicationChainRecoveryError("api_access_backup_audit_details_invalid")
+    validate_archived_access(tables, columns_by_table=API_ACCESS_COLUMNS, keys=API_ACCESS_KEYS,
+                             nullable=API_ACCESS_NULLABLE_COLUMNS)
 
 
 def _ordered_documents(state: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -663,37 +642,43 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                     f"workflow_recovery_columns_missing:{table}:" + ",".join(missing_columns)
                 )
 
-    def export_state(self) -> dict[str, Any]:
+    def export_state(self, *, _access_readback_connection=None) -> dict[str, Any]:
+        """Export the snapshot, or read only access rows inside the locked restore."""
         try:
-            self.store.verify_schema()
-            with self.store._connect() as con:
+            if _access_readback_connection is None:
+                self.store.verify_schema()
+                connection = self.store._connect()
+            else:
+                connection = nullcontext(_access_readback_connection)
+            with connection as con:
                 with con.transaction():
-                    con.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                    snapshot_at = _json_safe(con.execute("SELECT clock_timestamp() AS moment").fetchone()["moment"])
-                    self._verify_workflow_schema(con)
-                    from src.workflows.formation_recovery_v1 import export as export_formation
-                    formation = export_formation(con)
-                    tables: dict[str, list[dict[str, Any]]] = {}
-                    for table in DB_TABLES:
-                        rows = con.execute(
-                            f"SELECT {','.join(_DB_COLUMNS[table])} FROM {table} ORDER BY {_DB_ORDER_BY[table]}"
-                        ).fetchall()
-                        tables[table] = [_json_safe(dict(row)) for row in rows]
-                    workflow_tables: dict[str, list[dict[str, Any]]] = {}
-                    for table in WORKFLOW_TABLES:
-                        select_columns = [
-                            "source_date::text AS source_date" if table == "documents" and column == "source_date" else column
-                            for column in _WORKFLOW_COLUMNS[table]
-                        ]
-                        rows = con.execute(
-                            f"SELECT {','.join(select_columns)} FROM workflow.{table} ORDER BY {_WORKFLOW_ORDER_BY[table]}"
-                        ).fetchall()
-                        workflow_tables[table] = [_json_safe(dict(row)) for row in rows]
-                    entra_rows = []
-                    if con.execute("SELECT to_regclass('workflow.entra_identities') AS name").fetchone()["name"]:
-                        entra_rows = [_json_safe(dict(r)) for r in con.execute(
-                            "SELECT tenant_id::text AS tenant_id,object_id::text AS object_id,account_id,blocked,evidence FROM workflow.entra_identities ORDER BY account_id"
-                        ).fetchall()]
+                    if _access_readback_connection is None:
+                        con.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                        snapshot_at = _json_safe(con.execute("SELECT clock_timestamp() AS moment").fetchone()["moment"])
+                        self._verify_workflow_schema(con)
+                        from src.workflows.formation_recovery_v1 import export as export_formation
+                        formation = export_formation(con)
+                        tables: dict[str, list[dict[str, Any]]] = {}
+                        for table in DB_TABLES:
+                            rows = con.execute(
+                                f"SELECT {','.join(_DB_COLUMNS[table])} FROM {table} ORDER BY {_DB_ORDER_BY[table]}"
+                            ).fetchall()
+                            tables[table] = [_json_safe(dict(row)) for row in rows]
+                        workflow_tables: dict[str, list[dict[str, Any]]] = {}
+                        for table in WORKFLOW_TABLES:
+                            select_columns = [
+                                "source_date::text AS source_date" if table == "documents" and column == "source_date" else column
+                                for column in _WORKFLOW_COLUMNS[table]
+                            ]
+                            rows = con.execute(
+                                f"SELECT {','.join(select_columns)} FROM workflow.{table} ORDER BY {_WORKFLOW_ORDER_BY[table]}"
+                            ).fetchall()
+                            workflow_tables[table] = [_json_safe(dict(row)) for row in rows]
+                        entra_rows = []
+                        if con.execute("SELECT to_regclass('workflow.entra_identities') AS name").fetchone()["name"]:
+                            entra_rows = [_json_safe(dict(r)) for r in con.execute(
+                                "SELECT tenant_id::text AS tenant_id,object_id::text AS object_id,account_id,blocked,evidence FROM workflow.entra_identities ORDER BY account_id"
+                            ).fetchall()]
                     access_tables: dict[str, list[dict[str, Any]]] = {}
                     for table in API_ACCESS_TABLES:
                         rows = con.execute(
@@ -701,6 +686,8 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                             f"ORDER BY {_API_ACCESS_ORDER_BY[table]}"
                         ).fetchall()
                         access_tables[table] = [_json_safe(dict(row)) for row in rows]
+                    if _access_readback_connection is not None:
+                        return {"api_access_tables": access_tables}
         except PublicationChainRecoveryError:
             raise
         except Exception as exc:
@@ -858,9 +845,14 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                             )
                     from src.workflows.formation_recovery_v1 import restore
                     restore(con, state, self.store)
+                    archived_access = state["api_access_tables"]
+                    access = PostgresApiAccessStore(self.store.config, connection_factory=lambda: nullcontext(con))
+                    close_archived_access(access, archived_access)
                     # Validate deferred proof/FK bindings before trigger DDL;
                     # PostgreSQL refuses ALTER with pending constraint events.
                     con.execute('SET CONSTRAINTS ALL IMMEDIATE')
+                    readback = self.export_state(_access_readback_connection=con)
+                    verify_access_roundtrip(archived_access, readback["api_access_tables"])
                     con.execute(
                         "ALTER TABLE workflow.documents ENABLE TRIGGER trg_workflow_documents_lifecycle_identity"
                     )
@@ -1002,9 +994,9 @@ def restore_workflow_chain(archive: Any, *, database: PostgresWorkflowRecoveryAd
     expected["workflow_tables"]["sessions"] = [
         row for row in _rows(expected, "sessions") if row["revoked_at"] is not None
     ]
-    for group in ("workflow_tables", "api_access_tables"):
-        if stable_hash(restored[group]) != stable_hash(expected[group]):
-            raise PublicationChainRecoveryError(f"{group}_restore_roundtrip_mismatch")
+    if stable_hash(restored["workflow_tables"]) != stable_hash(expected["workflow_tables"]):
+        raise PublicationChainRecoveryError("workflow_tables_restore_roundtrip_mismatch")
+    verify_access_roundtrip(expected["api_access_tables"], restored["api_access_tables"])
     if expected.get('formation_recovery') is not None:
         if stable_hash(restored.get('formation_recovery')) != stable_hash(expected['formation_recovery']):
             raise PublicationChainRecoveryError('formation_restore_roundtrip_mismatch')
