@@ -16,6 +16,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SECRET = "sk-test-not-printed"
 READY = {
+    "METIS_CONSOLE_AUTH": "entra",
+    "METIS_ENTRA_TENANT_ID": "11111111-1111-4111-8111-111111111111",
+    "METIS_ENTRA_CLIENT_ID": "22222222-2222-4222-8222-222222222222",
+    "METIS_ENTRA_CLIENT_SECRET": SECRET,
+    "CONSOLE_PUBLIC_ORIGIN": "https://example.test",
     "METIS_PASSAGE_FORMATION_MODE": "semantic-source-bound-v3",
     "METIS_LLM_API_KEY": SECRET,
     "METIS_LLM_MODEL": "fixture-model",
@@ -59,6 +64,9 @@ def test_unset_mode_reads_as_the_runtime_default():
 
 
 @pytest.mark.parametrize("change, finding", [
+    ({"METIS_CONSOLE_AUTH": "local"}, "production_entra_settings_invalid"),
+    ({"METIS_DEPLOY_ENVIRONMENT": "test"}, "production_entra_settings_invalid"),
+    ({"METIS_ENTRA_CLIENT_SECRET": " "}, "production_entra_settings_invalid"),
     ({"METIS_PASSAGE_FORMATION_MODE": "freeform"}, "passage_formation_mode_invalid"),
     ({"METIS_LLM_API_KEY": ""}, "llm_api_key_missing"),
     ({"METIS_LLM_MODEL": " "}, "llm_model_missing"),

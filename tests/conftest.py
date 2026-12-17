@@ -273,3 +273,9 @@ def _https_init(self, app, base_url: str = "https://testserver", **kwargs):  # t
 
 
 TestClient.__init__ = _https_init  # type: ignore[method-assign]
+
+
+@pytest.fixture
+def local_console_auth(monkeypatch):
+    monkeypatch.setenv("METIS_DEPLOY_ENVIRONMENT", "test")
+    monkeypatch.setenv("METIS_CONSOLE_AUTH", "local")

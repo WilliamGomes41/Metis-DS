@@ -32,7 +32,7 @@ def _client(console):
     return client
 
 
-def test_http_batch_failure_retry_stale_and_restart(workflow_postgres, tmp_path, monkeypatch):
+def test_http_batch_failure_retry_stale_and_restart(local_console_auth, workflow_postgres, tmp_path, monkeypatch):
     console = _console(tmp_path, workflow_postgres)
     from tests.semantic_fixture_support import bind_fixture_selections
     bind_fixture_selections(console)

@@ -100,11 +100,21 @@ jobs:
             'PYTHON|3.13') echo "production_zip_runtime_verified" ;;
             *) echo "::error::production_zip_runtime_blocked: use the container release runbook or resolve the unknown hosting state."; exit 1 ;;
           esac
+      - name: Check production Entra settings before Azure mutations
+        shell: bash
+        env:
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          EXPECTED_CONSOLE_ORIGIN: ${{ vars.AZURE_PRODUCTION_APP_URL }}
+        run: |
+          set -eo pipefail
+          az webapp config appsettings list --resource-group "$AZURE_RESOURCE_GROUP" --name "$AZURE_PRODUCTION_WEBAPP_NAME" --output json |
+            python -m scripts.console_auth_preflight
       - name: Configure per-environment storage app settings (no secrets)
         run: >-
           az webapp config appsettings set
           --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}"
           --name "${{ vars.AZURE_PRODUCTION_WEBAPP_NAME }}"
+          --output none
           --settings
           G2_STORAGE_ACCOUNT="${{ vars.AZURE_PRODUCTION_STORAGE_ACCOUNT || 'aidataservice' }}"
           G2_BLOB_CONTAINER="${{ vars.AZURE_PRODUCTION_BLOB_CONTAINER || 'canonical-sources' }}"

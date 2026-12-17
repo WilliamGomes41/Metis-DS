@@ -25,8 +25,10 @@ def configure_production(patch, root, config):
     patch.setenv("WEB_CONCURRENCY", "1")
     for name in ("WEBSITE_SITE_NAME", "CONSOLE_BOOTSTRAP_USERNAME", "CONSOLE_BOOTSTRAP_PASSWORD",
                  "CONSOLE_BOOTSTRAP_REVIEWER_USERNAME", "CONSOLE_BOOTSTRAP_REVIEWER_PASSWORD",
-                 "CONSOLE_IMMUTABLE_SOURCE_STORE", "METIS_CONSOLE_AUTH"):
+                 "CONSOLE_IMMUTABLE_SOURCE_STORE", "METIS_DEPLOY_IDENTITY"):
         patch.delenv(name, raising=False)
+    patch.setenv("METIS_CONSOLE_AUTH", "local")
+    patch.setenv("METIS_DEPLOY_ENVIRONMENT", "test")
     patch.setattr(console_asgi, "ROOT", root)
     patch.setattr(console_asgi, "_postgres_credential", lambda: None)
 
@@ -55,7 +57,7 @@ def production_application(root, config, *, azure=False,
         patch.setattr(console_asgi, "_immutable_source_store", lambda: immutable_source_store)
         patch.setattr(console_asgi, "bind_pre_review_semantic_processing", processing_binder)
         if azure:
-            patch.setenv("WEBSITE_SITE_NAME", "d6a-test")
+            patch.setenv("WEBSITE_SITE_NAME", "vvn-metis-console-test")
             patch.setenv("CONSOLE_PUBLIC_ORIGIN", (environment or {}).get("CONSOLE_PUBLIC_ORIGIN", "https://console.example.test"))
         app = console_asgi.build_app()
         app.state.operations_kernel._metis_test_application = app

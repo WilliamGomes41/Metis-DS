@@ -1,4 +1,4 @@
-"""Opt-in Entra sign-in at the existing console identity boundary.
+"""Entra sign-in at the existing console identity boundary.
 
 Microsoft proves identity and grants app roles. PostgreSQL owns the stable Metis
 account binding and the emergency deny flag. No email linking, Graph privileges,
@@ -6,18 +6,15 @@ local fallback or refresh-token storage. See docs/ENTRA_SIGN_IN.md.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-import json
-import os
 import secrets
 import time
 from typing import Any
-from urllib.parse import urlsplit
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
+from src.console_auth_config import EntraConfig, _uuid
 from src.console_error import ConsoleError
 from src.workflows.workflow_identity_postgres_v1 import PostgresWorkflowIdentityStore, _token_hash
 
@@ -30,54 +27,6 @@ SESSION_WARNING_SECONDS = 2 * 60
 # remains authoritative and may end the session earlier through idle timeout,
 # revocation, blocking, retirement or role changes.
 SESSION_SECONDS = SESSION_ABSOLUTE_SECONDS
-
-
-def _uuid(value: Any) -> str:
-    return str(UUID(str(value)))
-
-
-@dataclass(frozen=True)
-class EntraConfig:
-    tenant_id: str
-    client_id: str
-    client_secret: str = field(repr=False)
-    origin: str = ""
-    bindings: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def authority(self) -> str:
-        return f"https://login.microsoftonline.com/{self.tenant_id}"
-
-    @property
-    def redirect_uri(self) -> str:
-        return self.origin + "/auth/microsoft/callback"
-
-    @classmethod
-    def from_environ(cls, origin: str | None) -> EntraConfig | None:
-        mode = os.getenv("METIS_CONSOLE_AUTH", "local").strip().lower()
-        if mode == "local":
-            return None
-        if mode != "entra":
-            raise ValueError("console_auth_mode_invalid")
-        try:
-            parsed = urlsplit(origin or "")
-            if (parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password
-                    or parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
-                raise ValueError()
-            bindings = json.loads(os.getenv("METIS_ENTRA_ACCOUNT_BINDINGS_JSON", "{}"))
-            if not isinstance(bindings, dict) or any(not isinstance(v, str) or not v for v in bindings.values()):
-                raise ValueError()
-            raw_count = len(bindings)
-            bindings = {_uuid(k): v for k, v in bindings.items()}
-            if len(bindings) != raw_count or len(set(bindings.values())) != len(bindings):
-                raise ValueError()
-            secret = os.environ["METIS_ENTRA_CLIENT_SECRET"].strip()
-            if not secret:
-                raise ValueError()
-            return cls(_uuid(os.environ["METIS_ENTRA_TENANT_ID"]), _uuid(os.environ["METIS_ENTRA_CLIENT_ID"]),
-                       secret, f"https://{parsed.netloc.lower()}", bindings)
-        except (KeyError, ValueError, TypeError) as exc:
-            raise ValueError("entra_configuration_invalid") from exc
 
 
 class MicrosoftLogin:

@@ -89,3 +89,32 @@ def test_active_runbooks_do_not_offer_an_unguarded_manual_zip_deployment():
             assert not (re.search(r'az\s+webapp\s+deploy\b', block) and
                         re.search(r'--type(?:\s+|=)[\"\']?zip\b', block)), name
         assert 'AZURE_RELEASE_RUNBOOK.md' in text or name == 'AZURE_RELEASE_RUNBOOK.md'
+
+
+@pytest.mark.parametrize("change,expected_origin,allowed", [
+    ({}, "https://example.test", True),
+    ({"METIS_ENTRA_CLIENT_SECRET": "@Microsoft.KeyVault(SecretUri=synthetic-canary)"}, "https://example.test", True),
+    ({}, "https://other.test", False),
+    ({"METIS_CONSOLE_AUTH": "local"}, "https://example.test", False),
+    ({"METIS_DEPLOY_IDENTITY": "synthetic-canary"}, "https://example.test", False),
+    ({"METIS_ENTRA_CLIENT_SECRET": ""}, "https://example.test", False),
+])
+def test_production_entra_gate_before_mutations(tmp_path, change, expected_origin, allowed):
+    import json
+    from tests.test_release_settings_preflight import READY, SECRET
+
+    steps, runtime_guard = production_steps()
+    gate, = [s for s in steps if "scripts.console_auth_preflight" in s.get("run", "")]
+    assert steps.index(runtime_guard) < steps.index(gate)
+    assert all(steps.index(gate) < steps.index(s) for s in steps
+               if "appsettings set" in s.get("run", "") or "webapp deploy" in s.get("run", ""))
+    az = tmp_path / "az"
+    az.write_text('#!/bin/sh\ntest "$1 $2 $3 $4" = "webapp config appsettings list" || exit 9\ncat\n')
+    az.chmod(0o755)
+    rows = [{"name": name, "value": value} for name, value in {**READY, **change}.items()]
+    result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, text=True, capture_output=True,
+                            input=json.dumps(rows), env={**os.environ, "EXPECTED_CONSOLE_ORIGIN": expected_origin,
+                                                        "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"]})
+    assert result.returncode == (0 if allowed else 2)
+    for value in (SECRET, "synthetic-canary"):
+        assert value not in result.stdout + result.stderr

@@ -10,7 +10,7 @@ from src.workflow_store_configuration import POSTGRES_STORE_SETTINGS
 
 
 def test_azure_build_defaults_to_persistent_data_outside_wwwroot(
-    tmp_path: Path, monkeypatch, complete_postgres
+    tmp_path: Path, monkeypatch, complete_postgres, local_console_auth
 ) -> None:
     from tests.test_publication_chain_recovery_v1 import FakeBlobStore
     azure_data = tmp_path / "home" / "data" / "metis-console"
@@ -23,7 +23,7 @@ def test_azure_build_defaults_to_persistent_data_outside_wwwroot(
     monkeypatch.setenv("METIS_CANONICAL_DB_DSN", complete_postgres.dsn)
     monkeypatch.setattr(console_asgi, "_postgres_credential", lambda: None)
     monkeypatch.setattr(console_asgi, "_immutable_source_store", lambda: FakeBlobStore({}))
-    monkeypatch.setenv("WEBSITE_SITE_NAME", "test-app")
+    monkeypatch.setenv("WEBSITE_SITE_NAME", "vvn-metis-console-test")
     monkeypatch.setenv("CONSOLE_PUBLIC_ORIGIN", "https://console.example.test")
     for key in ("CONSOLE_DATA_ROOT", "CONSOLE_SOURCE_STORE", "CONSOLE_RUNTIME",
                 "CONSOLE_BOOTSTRAP_USERNAME", "CONSOLE_BOOTSTRAP_PASSWORD"):

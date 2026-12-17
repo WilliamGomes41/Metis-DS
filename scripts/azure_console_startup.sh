@@ -27,4 +27,6 @@ if [ "${CONSOLE_IMMUTABLE_SOURCE_STORE:-}" != "azure" ]; then
   exit 1
 fi
 
+# A missing App Service site must never look like an off-cloud test run.
+: "${WEBSITE_SITE_NAME:?console_deploy_environment_required}"
 exec python -m gunicorn -w "${WORKERS}" -k uvicorn.workers.UvicornWorker src.console_asgi:app --bind "0.0.0.0:${PORT:-8000}"
