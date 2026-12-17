@@ -18,8 +18,9 @@ const tasks=require('./browser_annotation_tasks.cjs');
   }
   await login();
   await page.goto(base+'/ingest');
+  const later='Gebruik een schone doek.';
   const statement='De huid wordt dagelijks gecontroleerd.',support='Onderzoek beschrijft dit verband.',extra='Bij volwassenen in de thuiszorg.';
-  await page.locator('[name=file]').setInputFiles({name:'card.html',mimeType:'text/html',buffer:Buffer.from('<html><body><p>'+statement+'</p><p>'+support+'</p><p>'+extra+'</p></body></html>')});
+  await page.locator('[name=file]').setInputFiles({name:'card.html',mimeType:'text/html',buffer:Buffer.from('<html><body><p>'+statement+'</p><p>'+support+'</p><p>'+extra+'</p><p>'+later+'</p></body></html>')});
   for(const [name,value] of Object.entries({title:'Kaart veerkracht',version:'1',date:'2026-11-13',family:'test'}))await page.locator(`[name=${name}]`).fill(value);
   await page.locator('[name=class_]').selectOption('richtlijn');await page.locator('[name=review_option][value=uploader_sole]').check();
   await Promise.all([page.waitForURL(u=>u.pathname==='/annotations'),page.locator('#ingest-submit').click()]);
@@ -48,9 +49,49 @@ const tasks=require('./browser_annotation_tasks.cjs');
   assert.doesNotMatch(await page.locator('#annotation-status').innerText(),/Failed to fetch/);
   assert.equal((await read()).entries[0].ranges.some(a=>a.role==='evidence'),false);
   await page.screenshot({path:output+'/guided-failure-desktop.png',fullPage:true});
-  await page.unroute('**/annotations/api');await page.locator('#annotation-retry').click();
-  await stored(entry=>(entry.ranges||[]).some(a=>a.role==='evidence'));
-  assert.equal((await read()).entries[0].ranges.some(a=>a.role==='evidence' && a.quote===support),true);
+  const retry=page.locator('#annotation-retry'), message=page.locator('#annotation-status');
+  await page.unroute('**/annotations/api');
+  const writes=[];
+  const initial=(await read()).generation;
+  await page.route('**/annotations/api',async route=>{
+    writes.push(route.request().postDataJSON());
+    if(writes.length===1) return route.fulfill({status:422,json:{message:'Controleer de selectie.'}});
+    if(writes.length===2) {
+      const response=await route.fetch();
+      assert.ok(response.ok());
+      return route.abort(); // Only the reply is lost. The database already advanced.
+    }
+    return route.continue();
+  });
+  await retry.click();
+  await retry.waitFor();
+  assert.equal(await message.innerText(),'Opslaan mislukt. Controleer de selectie.');
+  assert.equal((await read()).generation,initial);
+  await retry.click();
+  await retry.waitFor();
+  const failure=await message.innerText();
+  assert.match(failure,/Geen verbinding/);
+  assert.equal((await read()).generation,initial+1);
+  await tasks.addAs(page,block(later),later,'context');
+  await row('context').getByText(later,{exact:true}).waitFor();
+  for(const width of [1440,390]){
+    await page.setViewportSize({width,height:900});
+    assert.equal(await message.innerText(),failure);
+    assert.ok(await message.isVisible() && await retry.isVisible());
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.screenshot({path:output+'/guided-retry-'+width+'.png',fullPage:true});
+  }
+  assert.equal(writes.length,2);
+  await retry.click();
+  await stored(entry=>entry.ranges?.some(a=>a.quote===later));
+  assert.deepEqual(writes[2],writes[1]);
+  assert.equal(writes.length,4);
+  assert.notEqual(writes[3].command_id,writes[2].command_id);
+  assert.equal((await read()).generation,initial+2);
+  assert.equal((await read()).entries[0].ranges.filter(a=>a.role==='evidence' && a.quote===support).length,1);
+  await retry.waitFor({state:'hidden'});
+  await page.unroute('**/annotations/api');
+  await page.setViewportSize({width:1440,height:1000});
   // 2. Another tab saves later; this tab's older edit is refused, never written over it.
   const other=await context.newPage();
   await other.goto(base+'/annotations?'+new URLSearchParams({document:sid,annotation}));

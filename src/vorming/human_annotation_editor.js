@@ -438,7 +438,10 @@ import {bindRange} from '/annotations/binding.mjs';
   function sendApplicationAnswers() {
     const body=appAnswers;appAnswers={accepted:{},declined:{}};
     if(!Object.keys(body.accepted).length && !Object.keys(body.declined).length) return;
-    fetch('/annotations/application-proposal/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).catch(()=>{});
+    // Optional counters never block a save. No content or identifiers in the diagnostic.
+    const missed=()=>console.warn('annotation_application_answer_delivery_failed');
+    fetch('/annotations/application-proposal/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+      .then(response=>{if(!response.ok) missed();},missed);
   }
   function finishDiscard() {
     load('');status('Weggehaald. Selecteer de volgende uitspraak.');
@@ -1701,8 +1704,22 @@ import {bindRange} from '/annotations/binding.mjs';
   // ---- Saving: one writer, the kernel's annotation command; every edit is a numbered version.
   function change() {
     entry.status = 'draft'; dirty += 1;check=null;renderCard();
-    status('Wijzigingen nog niet opgeslagen.'); clearTimeout(timer);
-    timer = setTimeout(() => { flush().catch(() => {}); },600);
+    clearTimeout(timer);
+    // Keep the original failure visible. Retry replays the uncertain command before this edit.
+    if(failed) return;
+    status('Wijzigingen nog niet opgeslagen.');
+    timer = setTimeout(saveDraft,600);
+  }
+  async function saveDraft() {
+    try { await flush(); }
+    catch {
+      // flush handles server and connection errors. Surface unexpected preparation failures too.
+      if(el('retry').hidden) {
+        status('Opslaan mislukt. Je werk staat nog hier. Probeer opnieuw.');
+        failed=true;
+        el('retry').hidden=false;
+      }
+    }
   }
   function requestForCurrent() {
     const reference = a => ({block_id:a.block_id,start:a.start,end:a.end,quote:a.quote,role:a.role,evidence_function:a.evidence_function,
@@ -1797,7 +1814,7 @@ import {bindRange} from '/annotations/binding.mjs';
     })();
     try { await running; } finally { running = null; }
   }
-  el('retry').addEventListener('click',() => { failed = false; el('retry').hidden = true; flush().catch(() => {}); });
+  el('retry').addEventListener('click',() => { failed = false; el('retry').hidden = true; saveDraft(); });
 
   // ---- The check: one at a time. An edit made while a check is running invalidates that
   // answer, so the same run checks again instead of leaving the card unchecked.
@@ -1817,7 +1834,11 @@ import {bindRange} from '/annotations/binding.mjs';
           if(entry.annotation_id===id && dirty===version) check=data;
           else checkAgain=true;
           if(check && !checkIsCurrent()) {check=null;status('Het opgeslagen werk is gewijzigd. Heropen de annotatie om de actuele versie te controleren.');}
-        } catch(error) {status((failed ? 'Opslaan mislukt. ' : 'Controle niet gelukt. ')+error.message);checkAgain=false;}
+        } catch(error) {
+          // A failed flush already explains how to retry, including a rejected selection.
+          if(el('retry').hidden) status('Controle niet gelukt. '+error.message);
+          checkAgain=false;
+        }
       } while(checkAgain);
     })().finally(()=>{checkRun=null;checking=false;render();});
     return checkRun;
