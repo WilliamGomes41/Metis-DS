@@ -14,12 +14,7 @@ on:
       - 'deployment/docker/Dockerfile.docling*'
       - '.dockerignore'
       - 'scripts/build_azure_release_image.sh'
-      - 'tests/test_docling*.py'
-      - 'tests/test_source_bound_fields_v2.py'
-      - 'tests/test_review_batch_atomic_postgres.py'
-      - 'tests/test_workflow_transaction_v1.py'
-      - 'tests/test_workflow_chain_recovery_v1.py'
-      - 'tests/conftest.py'
+      - 'tests/**'
       - 'scripts/prepare_docling_models.py'
       - '.github/workflows/docling-acceptance.yml'
   workflow_dispatch:
@@ -97,6 +92,30 @@ jobs:
             -v "$RUNNER_TEMP/docling-container-evidence:/evidence" \
             metis-docling-acceptance python -m pytest -q tests/test_docling_real_pdf.py \
               --junitxml=/evidence/packaged-real.xml
+      - name: Require executed acceptance cases without skips
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          import os
+          for report in ('output/docling-real.xml', os.environ['RUNNER_TEMP'] + '/docling-container-evidence/packaged-real.xml'):
+              root = ET.parse(report).getroot()
+              if not list(root.iter('testcase')):
+                  raise SystemExit(f'Missing evidence in {report}')
+              if list(root.iter('skipped')) or list(root.iter('failure')) or list(root.iter('error')):
+                  raise SystemExit(f'Unsuccessful acceptance case in {report}')
+          PY
+      - name: Record tested merge commit
+        if: github.event_name == 'pull_request'
+        run: git rev-parse HEAD > output/merge.txt
+      - name: Publish move proof
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: move-docling-${{ github.run_attempt }}
+          path: |
+            output/merge.txt
+            output/docling-real.xml
+          if-no-files-found: error
       - name: Preserve evidence; skipped/failing tests are not acceptance
         if: always()
         uses: actions/upload-artifact@v4

@@ -456,6 +456,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     if: ${{ always() }}
     needs: [preflight, suite, browser, characterization-evidence]
     runs-on: ubuntu-latest
@@ -582,6 +583,8 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          MOVE_PR: ${{ github.event.pull_request.number }}
           BROWSER_CASES: ${{ needs.browser.outputs.cases }}
         run: |
           checker=$(mktemp -d)
@@ -598,6 +601,9 @@ jobs:
             "$RUNNER_TEMP/base-suite/d6a-after.json" output/d6a-after.json
           git show "$BASE_SHA:scripts/check_move_tests.py" > "$checker/scripts/check_move_tests.py"
           if git cat-file -e "$BASE_SHA:scripts/ci_move_proof.py" 2>/dev/null; then
+            if git cat-file -e "$BASE_SHA:scripts/ci_move_evidence.py" 2>/dev/null; then
+              git show "$BASE_SHA:scripts/ci_move_evidence.py" > "$checker/scripts/ci_move_evidence.py"
+            fi
             git show "$BASE_SHA:scripts/ci_move_proof.py" > "$checker/scripts/ci_move_proof.py"
           else
             cp scripts/ci_move_proof.py "$checker/scripts/"
