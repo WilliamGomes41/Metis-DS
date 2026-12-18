@@ -1,9 +1,10 @@
 """Nox artwork for Metis and the existing Raad button."""
 from pathlib import Path
-from xml.etree import ElementTree
 
 import pymupdf
 import pytest
+
+from src import care_companion_v1
 
 
 BRAND = Path(__file__).resolve().parents[1] / "assets" / "brand"
@@ -24,12 +25,14 @@ def test_nox_illustration_has_transparent_background_and_visible_center():
     assert image.pixel(image.width // 2, image.height // 2)[-1] > 240
 
 
-def test_nox_icon_fits_raad_and_keeps_its_gaze_hooks():
-    icon = ElementTree.parse(BRAND / "nox-raad.svg").getroot()
-    assert icon.tag == "{http://www.w3.org/2000/svg}svg"
-    assert icon.get("viewBox") == "0 0 64 64"
-    assert icon.get("aria-hidden") == "true"
-    assert icon.get("focusable") == "false"
-    assert "care-owl" in icon.get("class", "").split()
-    pupils = [node for node in icon.iter() if "care-owl-pupil" in node.get("class", "").split()]
-    assert len(pupils) == 2
+def test_raad_button_uses_the_original_nox_png():
+    markup = care_companion_v1.markup()
+    assert 'class="care-nox"' in markup
+    assert 'src="/brand/nox.png?v=' in markup
+    assert 'width="1024" height="1536"' in markup
+    assert 'aria-label="Open Raad: hulp, meldingen en weergavecontrole"' in markup
+    assert "<svg" not in markup
+    assert not (BRAND / "nox-raad.svg").exists()
+    css = (BRAND / "console.css").read_text(encoding="utf-8")
+    assert ".care-nox" in css and "object-fit: contain" in css
+    assert ".care-owl" not in css
