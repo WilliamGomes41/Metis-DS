@@ -1,0 +1,251 @@
+"""One Linear assignment, one immutable test map, one checked branch update."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+from scripts import linear_github_sync as sync
+from scripts.compare_suite import read_suite
+from scripts.ci_move_proof import check_revision
+
+ASSIGNMENT = """query AgentAssignment($id: String!) {
+  issue(id: $id) { identifier description team { id } project { id }
+    state { type } assignee { id } archivedAt }
+}"""
+MAP = "docs/change-contracts/{}-agent-proof.json"
+BLOCKED = {"needs-info", "needs-triage", "ready-for-human", "wontfix"}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def unique(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "Duplicate proof field")
+    return result
+
+
+def read_json(raw):
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def criteria(description):
+    rows = []
+    for line in description.splitlines():
+        task = re.match(r"^\s*[-*] \[[ xX]\]\s+(.+)$", line)
+        if task:
+            rows.append(task[1])
+        elif rows and line.startswith(("  ", "\t")) and line.strip():
+            rows[-1] += " " + line.strip()
+    require(rows, "No Linear acceptance criteria")
+    # Hash rather than publish the Linear text. A reordered or edited row needs a new map.
+    return {f"AC{i}": hashlib.sha256(" ".join(row.split()).encode()).hexdigest()
+            for i, row in enumerate(rows, 1)}
+
+
+def assignment(linear, registration):
+    labels = {label["name"] for label in registration["labels"]}
+    require(registration["state"] == "open" and "ready-for-agent" in labels
+            and not labels & BLOCKED and not any(s.startswith("wayfinder:") for s in labels),
+            "GitHub registration is not ready")
+    require(linear["team"]["id"] == sync.TEAM_ID and linear["project"] and linear["project"]["id"]
+            and not linear["archivedAt"] and linear["state"]["type"] == "started"
+            and linear["assignee"] and linear["assignee"]["id"], "Missing active, assigned MET project")
+    description = linear["description"]
+    bindings = unique(re.findall(r"^(AC[1-9]\d*) = (.+)$", description, re.M))
+    require(set(bindings) == set(criteria(description)), "Missing Linear test mapping")
+    return {"linear": linear["identifier"], "github": registration["number"],
+            "tests": {k: v for k, v in bindings.items() if v != "after-deploy"},
+            "after_deploy": {k: "open" for k, v in bindings.items() if v == "after-deploy"},
+            "project": linear["project"]["id"], "criteria": criteria(linear["description"])}
+
+
+def live(api, identifier):
+    require(re.fullmatch(r"MET-[1-9]\d*", identifier), "Expected one MET issue")
+    github = sync.GitHub(api)
+    bindings = sync.issue_bindings(sync.load_bindings(), github, identifier)
+    require(len(bindings) == 1, "Missing or ambiguous issue registration")
+    registration = github.issue(bindings[0].github_issue)
+    row = api.linear(ASSIGNMENT, {"id": identifier})["issue"]
+    require(row["identifier"] == identifier, "Wrong Linear issue")
+    return assignment(row, registration)
+
+
+def validate_map(plan, expected):
+    require(set(plan) == {"linear", "github", "project", "criteria", "tests", "after_deploy"}
+            and plan == expected, "Assignment or criteria changed")
+    tests, later = plan["tests"], plan["after_deploy"]
+    require(isinstance(tests, dict) and tests and isinstance(later, dict)
+            and tests.keys().isdisjoint(later)
+            and tests.keys() | later.keys() == expected["criteria"].keys(), "Incomplete criterion map")
+    require(all(note == "open" for note in later.values()),
+            "Missing post-deploy observation")
+    require(all(isinstance(node, str) and re.fullmatch(
+        r"tests/(?:\w+/)*test_\w+\.py::(?:\w+::)*test_\w+(?:\[.+\])?", node)
+        for node in tests.values()), "Expected concrete pytest node IDs")
+    require(len(set(tests.values())) == len(tests), "Duplicate test evidence")
+    return tests
+
+
+def require_passes(tests, status):
+    for criterion, node in tests.items():
+        require(status.get(node) == "passed", f"{criterion}: missing, skipped or failed test")
+
+
+def junit_identity(node):
+    parts = node.partition("[")[0].split("::")
+    module = parts[0].removesuffix(".py").replace("/", ".")
+    return ".".join([module, *parts[1:-1]]), node.split("::", len(parts) - 1)[-1]
+
+
+def local_results(path, tests):
+    # Match exact pytest identities, including the class and parametrization.
+    cases = {}
+    for case in ET.parse(path).iter("testcase"):
+        skipped = case.find("skipped")
+        if skipped is not None and "postgres" in ET.tostring(case, encoding="unicode").lower():
+            # The lean suite collects the separate docling-acceptance job too.
+            # Only its explicit opt-in marker is expected here. It cannot satisfy an AC below.
+            separate_pdf = (case.get("classname") == "tests.test_docling_real_pdf"
+                            and os.environ.get("METIS_DOCLING_REAL_ACCEPTANCE") != "1"
+                            and skipped.get("type") == "pytest.skip"
+                            and skipped.get("message") == (
+                                "Real Docling/models acceptance environment required; not proven by unit tests"))
+            require(separate_pdf, "PostgreSQL evidence skipped")
+        key = case.get("classname"), case.get("name")
+        cases.setdefault(key, []).append(case)
+    passed = {}
+    for node in tests.values():
+        rows = cases.get(junit_identity(node), [])
+        if len(rows) == 1 and not any(rows[0].find(x) is not None for x in ("skipped", "failure", "error")):
+            passed[node] = "passed"
+    require_passes(tests, passed)
+
+
+def snapshot(head, base):
+    require(git("rev-parse", "HEAD") == head and not git("status", "--porcelain"),
+            "HEAD changed or uncommitted files present")
+    require(git("rev-parse", "origin/main") == base and git("merge-base", head, base) == base
+            and git("ls-remote", "--exit-code", "origin", "refs/heads/main").split()[0] == base,
+            "Stale base. Fetch and update the branch first")
+
+
+def target(lines, branch, head):
+    require(len(lines) == 1 and branch and branch != "main", "Expected one work branch")
+    source, oid, destination, _ = lines[0].split()
+    require(source == destination == "refs/heads/" + branch and oid == head,
+            "Push must match the checked branch and commit")
+
+
+def verify_local(tests, base):
+    commands = [
+        ["scripts/repository_preflight.py"],
+        ["scripts/release_control_preflight.py", "--base", base],
+        ["-m", "compileall", "-q", "src", "tests"],
+        ["scripts/check_architecture_boundaries.py"],
+        ["-m", "pytest", "-q", "tests/test_architecture_invariants.py"],
+        ["scripts/check_move_tests.py", "--base", base],
+    ]
+    for command in commands:
+        subprocess.run([sys.executable, *command], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        report = Path(tmp) / "suite.xml"
+        subprocess.run([sys.executable, "-m", "pytest", "-q", f"--junitxml={report}"], check=True)
+        local_results(report, tests)
+
+
+def assignment_path():
+    return Path(git("rev-parse", "--absolute-git-dir")) / "metis-assignment.json"
+
+
+def push(remote, url, lines):
+    require(remote == "origin" and url in {sync.REPO_URL, sync.REPO_URL + ".git",
+            f"git@github.com:{sync.REPOSITORY}.git"}, "Unexpected push target")
+    record = read_json(assignment_path().read_bytes())
+    head, base = record["head"], record["base"]
+    require(0 <= time.time() - record["issued"] <= 900, "Refresh assignment before push")
+    target(lines, record["branch"], head)
+    require(git("branch", "--show-current") == record["branch"], "Wrong checked out branch")
+    snapshot(head, base)
+    expected = record["assignment"]
+    plan = read_json(git("show", f"{head}:" + MAP.format(expected["github"])))
+    tests = validate_map(plan, expected)
+    require(not any(os.environ.get(key) for key in ("LINEAR_API_KEY", "GITHUB_TOKEN", "GH_TOKEN")),
+            "Run tests in a credential-free checkout")
+    verify_local(tests, base)
+    snapshot(head, base)
+    require(read_json(assignment_path().read_bytes()) == record, "Assignment changed")
+    print(f"PASS {expected['linear']} {head} base {base}", tests, "open after deploy", list(plan["after_deploy"]))
+
+
+def verify_suite(base, head, report):
+    merge = git("rev-parse", "HEAD")
+    check_revision(base, head)
+    paths = git("diff", "--name-only", base, head, "--", "docs/change-contracts/*-agent-proof.json").splitlines()
+    require(len(paths) == 1, "Expected exactly one changed proof map")
+    plan = read_json(git("show", f"{head}:{paths[0]}"))
+    require(paths[0] == MAP.format(plan["github"]), "Wrong proof filename")
+    tests = validate_map(plan, plan)
+    status = read_suite(report, merge).status.copy()
+    # The required browser job ran separately on this merge. Never replace
+    # a failed or absent result, or accept a partial parameter match.
+    browser = read_json(os.environ.get("BROWSER_CASES") or "[]")
+    require(isinstance(browser, list), "Invalid browser evidence")
+    if browser:
+        require(os.environ.get("BROWSER_COMMIT") == merge, "Stale browser evidence")
+        for node in tests.values():
+            if status.get(node) == "skipped" and browser.count(list(junit_identity(node))) == 1:
+                status[node] = "passed"
+    require_passes(tests, status)
+    print("Verified", head, tests, "open after deploy", list(plan["after_deploy"]))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    mapping = modes.add_parser("map")
+    mapping.add_argument("assigned_issue")
+    prepare = modes.add_parser("prepare")
+    prepare.add_argument("assigned_issue")
+    prepare.add_argument("worktree", type=Path, help="Clean candidate checkout without credentials")
+    hook = modes.add_parser("push")
+    hook.add_argument("remote")
+    hook.add_argument("url")
+    modes.add_parser("suite")
+    args = parser.parse_args()
+    if args.mode == "map":
+        api = sync.Api(os.environ["GITHUB_TOKEN"], os.environ["LINEAR_API_KEY"])
+        print(json.dumps(live(api, args.assigned_issue), sort_keys=True, indent=2))
+    elif args.mode == "prepare":
+        api = sync.Api(os.environ["GITHUB_TOKEN"], os.environ["LINEAR_API_KEY"])
+        expected = live(api, args.assigned_issue)
+        for key in ("GITHUB_TOKEN", "LINEAR_API_KEY", "GH_TOKEN"):
+            os.environ.pop(key, None)
+        os.chdir(args.worktree)
+        record = {"assignment": expected, "issued": int(time.time()),
+                  "head": git("rev-parse", "HEAD"), "base": git("rev-parse", "origin/main"),
+                  "branch": git("branch", "--show-current")}
+        require(not git("status", "--porcelain"), "Commit the test map before authorizing a push")
+        assignment_path().write_text(json.dumps(record))
+        print(json.dumps(record["assignment"], sort_keys=True, indent=2))
+    elif args.mode == "push":
+        push(args.remote, args.url, sys.stdin.readlines())
+    else:
+        verify_suite(os.environ["BASE_SHA"], os.environ["HEAD_SHA"], Path("output/d6a-after.json"))
+
+
+if __name__ == "__main__":
+    main()

@@ -33,6 +33,10 @@ python -m pytest -q
 For console/PostgreSQL tests, first run `bash scripts/test_postgres.sh`; never count PostgreSQL skips as passing proof.
 For setup and test-database configuration, use [STACK_SETUP_BASELINE.md](docs/STACK_SETUP_BASELINE.md).
 
+### Agent proof pilot
+
+For assignments with a Linear test map, follow the [agent proof procedure](docs/change-contracts/1340-agent-control.md) before pushing. Use an independent session for the required counterexample. Keep the existing checks below and report unverified deployment observations separately.
+
 ### Before pushing a Python move or import change
 
 After committing, fetch the PR base and run `python scripts/check_move_tests.py --base origin/main` from the repository root before **every push** in that PR. Use the actual remote base for other targets. Push only the checked commit after a successful run. Fix failures and missing or skipped evidence first. Record the command, SHA and results in the handoff.
