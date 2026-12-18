@@ -89,6 +89,9 @@ def test_required_run_needs_executed_tests(monkeypatch, code, cases, expected):
     None, "<invalid", "<testsuites><testsuite/></testsuites>",
     VALID_REPORT.replace('tests="1"', 'tests="2"'),
     VALID_REPORT.replace('passed/1', 'passed/2'),
+    VALID_REPORT.replace('<properties>', '<properties><property name="metis_subtest" value="passed"/>'),
+    VALID_REPORT.replace('<properties>', '<properties><property name="metis_subtest" value="skipped"/>')
+                .replace('tests="1"', 'tests="2"'),
     VALID_REPORT.replace('metis_move_proof', 'other'),
     VALID_REPORT.replace('<testcase>', '<testcase><skipped type="pytest.xfail"/>')
                 .replace('skipped="0"', 'skipped="1"'),
@@ -179,3 +182,22 @@ def test_move_proof_requires_cases_from_every_file(tmp_path, monkeypatch):
     first.write_text("def test_ok(): pass\n")
     second.write_text("# No collected tests\n")
     assert guard.run_tests([str(first), str(second)]) == 1
+
+
+@pytest.mark.parametrize("inner, after, accepted", [
+    ("pass", "pass", True),
+    ("pass", "pytest.skip('outer')", False),
+    ("pytest.skip('inner')", "pass", False),
+    ("assert False", "pass", False),
+    ("pass", "pytest.xfail('dynamic')", False),
+])
+def test_subtest_proof(tmp_path, monkeypatch, inner, after, accepted):
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    path = tmp_path / "test_nested.py"
+    path.write_text(
+        "import pytest\ndef test_nested(subtests):\n"
+        "    with subtests.test(): pass\n"
+        f"    with subtests.test(): {inner}\n"
+        f"    {after}\n"
+    )
+    assert guard.run_tests([str(path)]) == (0 if accepted else 1)

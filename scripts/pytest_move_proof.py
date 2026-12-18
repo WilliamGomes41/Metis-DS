@@ -5,6 +5,17 @@ import pytest
 
 # Keep deselected items and items that never reach the test body outstanding.
 _pending = {}
+_in_call = pytest.StashKey[bool]()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_call(item):
+    # Subtests make reports inside the call. The parent report follows it.
+    item.stash[_in_call] = True
+    try:
+        return (yield)
+    finally:
+        del item.stash[_in_call]
 
 
 def _strict_marker(item):
@@ -24,6 +35,12 @@ def pytest_itemcollected(item):
 def pytest_runtest_makereport(item, call):
     report = yield
     if call.when == "call":
+        if _in_call in item.stash:
+            if report.passed and not hasattr(report, "wasxfail"):
+                item.user_properties.append(("metis_subtest", "passed"))
+            else:
+                item.session.shouldfail = "Incomplete proof: unsuccessful subtest."
+            return report
         marker = _pending.get(item)
         if report.passed and not hasattr(report, "wasxfail"):
             item.user_properties.append(("metis_move_proof", f"passed/{item.session.testscollected}"))
