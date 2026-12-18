@@ -79,17 +79,49 @@ def test_actual_pytest_plugin_partitions_new_files_and_records_execution(tmp_pat
     (tmp_path/'pytest.ini').write_text('[pytest]\n')
     (tmp_path/'test_new_a.py').write_text('import pytest\ndef test_a(): pass\n@pytest.mark.xfail(reason="known")\ndef test_x(): assert False\n')
     (tmp_path/'test_new_b.py').write_text('import pytest\n@pytest.mark.skip(reason="optional")\ndef test_b(): pass\n')
+    (tmp_path/'test_strict.py').write_text("""
+import pytest
+
+@pytest.mark.xfail(strict=True, reason="known")
+def test_strict():
+    assert False
+
+@pytest.mark.xfail(strict=True, reason="known")
+def test_dynamic():
+    pytest.xfail("dynamic")
+
+def test_added(request):
+    request.node.add_marker(pytest.mark.xfail(strict=True, reason="late"))
+    assert False
+
+def test_skip():
+    pytest.skip("optional")
+""")
     reports = []
+    seen = set()
+    expected = {'test_a': 'passed', 'test_strict': 'strict_xfail'}
     for index in range(2):
         path = tmp_path/f'selection-{index}.json'
+        junit = path.with_suffix('.xml')
         result = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'scripts.ci_test_shards',
-            '-c', str(tmp_path/'pytest.ini'), '--confcutdir', str(tmp_path), str(tmp_path),
+            '--junitxml', str(junit), '-c', str(tmp_path/'pytest.ini'), '--confcutdir', str(tmp_path), str(tmp_path),
             '--metis-shard-index', str(index), '--metis-shard-count', '2',
             '--metis-shard-manifest', str(path)], cwd=Path(__file__).resolve().parents[1],
             capture_output=True, text=True, timeout=30)
         assert result.returncode == 0, result.stdout+result.stderr
         reports.append(json.loads(path.read_text()))
+        assert reports[-1]['strict_xfails'] == [node for node in reports[-1]['selected']
+                                                if node.endswith('::test_strict')]
+        count = len(reports[-1]['selected'])
+        for case in ET.parse(junit).iter('testcase'):
+            name = case.get('name')
+            props = case.findall("./properties/property[@name='metis_move_proof']")
+            assert [prop.get('value') for prop in props] == (
+                [f'{expected[name]}/{count}'] if name in expected else []
+            )
+            seen.add(name)
+    assert seen == {'test_a', 'test_x', 'test_b', 'test_strict', 'test_dynamic', 'test_added', 'test_skip'}
     assert reports[0]['collection_digest'] == reports[1]['collection_digest']
     selected = [node for r in reports for node in r['selected']]
-    assert len(selected) == len(set(selected)) == 3
+    assert len(selected) == len(set(selected)) == 7
     assert all(sorted(r['selected']) == sorted(r['finished']) for r in reports)
