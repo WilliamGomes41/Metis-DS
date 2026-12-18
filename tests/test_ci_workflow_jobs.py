@@ -6,6 +6,7 @@
 """
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 
@@ -153,3 +154,13 @@ def test_baseline_requires_successful_main_push_on_exact_sha(tmp_path):
         else:
             assert result.returncode != 0
             assert not output.read_text()
+
+
+def test_browser_job_executes_explainer_and_discrepancy_cases():
+    steps = workflow('ci.yml')['jobs']['browser']['steps']
+    script, = [step['run'] for step in steps if step.get('id') == 'chromium']
+    command, = [line for line in script.replace('\\\n', ' ').splitlines()
+                if line.strip().startswith('pytest ')]
+    args = shlex.split(command)
+    for module in ('test_browser_metis_explained', 'test_ko_review_discrepancy_browser'):
+        assert args.count(f'tests/{module}.py') == 1
