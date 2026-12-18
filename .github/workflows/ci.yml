@@ -600,6 +600,34 @@ jobs:
             cp scripts/ci_move_proof.py "$checker/scripts/"
           fi
           PYTHONPATH="$checker" python -P -m scripts.ci_move_proof "$BASE_SHA" "$HEAD_SHA" output/d6a-after.json
+      - name: Detect agent proof map during rollout
+        if: github.event_name == 'pull_request'
+        id: agent-map
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          paths=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- 'docs/change-contracts/*-agent-proof.json')
+          if [ -n "$paths" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Match agent criteria to executed tests
+        if: steps.agent-map.outputs.present == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          checker=$(mktemp -d)
+          mkdir "$checker/scripts"
+          touch "$checker/scripts/__init__.py"
+          for file in agent_proof linear_github_sync compare_suite ci_test_shards ci_move_proof check_move_tests; do
+            path="scripts/$file.py"
+            if git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
+              git show "$BASE_SHA:$path" > "$checker/$path"
+            else
+              test "$file" = agent_proof
+              cp "$path" "$checker/$path"
+            fi
+          done
+          PYTHONPATH="$checker" python -P -m scripts.agent_proof suite
       - name: Require publication reference behavior on the tested commit
         if: ${{ !cancelled() }}
         run: |

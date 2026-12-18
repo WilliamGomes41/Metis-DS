@@ -1,0 +1,52 @@
+# MET-211 · Controle van agentwerk
+
+Change class: C
+Rewrite risk: none
+Touches lifecycle invariants: no
+Promise: De gecontroleerde route weigert een andere revisie, onvolledig bewijs en een voortijdig GO.
+Proof: Vier proeven in [de toetslijst](1340-agent-proof.json) en de weigeringen in [de gedragstests](../../tests/test_agent_control.py).
+
+[Opdracht in Linear](https://linear.app/metis-phoenix/issue/MET-211) · [registratie #1340](https://github.com/WilliamGomes41/Metis-DS/issues/1340)
+
+William koos op 18 december 2026 voor één gedeeld GitHub-account. De inhoud van de proeven is doorslaggevend. Het account maakt geen onderscheid tussen William en een agent. Onafhankelijkheid vergt een tweede sessie. Een agent mag nooit zelf zijn werk goedkeuren of mergen.
+
+## Voorbereiden
+
+De regisseur selecteert één expliciete opdracht, controleert project, toewijzing en status In Progress en leest de overdracht. Een label start geen opdracht. Leg in de beschrijving van het werkpakket per selectievakje in volgorde een concrete pytest-proef vast. Plaats de regels in één tekstblok. Gebruik alleen voor een expliciete observatie na uitrol de waarde `after-deploy`. Die observatie blijft open.
+
+```text
+AC1 = tests/test_agent_control.py::test_push_ref_must_match_tested_branch_and_commit
+AC2 = after-deploy
+```
+
+Voer de opdrachten voor de planning uit vanuit een vertrouwde installatie van de scripts op main. Houd de GitHub- en Linear-leesgegevens van de regisseur buiten de testomgeving. Controleer het gegenereerde bestand voordat het aan de commit wordt toegevoegd. Publiceer nooit de bronbeschrijving of ruwe testgegevens. De toetslijst bevat alleen verwijzingen, samenvattingen in de vorm van hashes en testnamen. De regisseur kan ook dezelfde geverifieerde velden via de bestaande koppelingen aan `assignment()` leveren.
+
+1. Maak het bestand met `python -m scripts.agent_proof map MET-211`. Bewaar de JSON als `docs/change-contracts/1340-agent-proof.json`. Gebruik voor ander werk het bijbehorende Linear-ID en GitHub-nummer.
+2. Gebruik een schone werkbranch vanaf de actuele main. Commit de toetslijst samen met het werk. Activeer in de agentclone `git config --local core.hooksPath .githooks` als die geen andere hooks gebruikt. Bewaar bestaande hooks in installaties die er al hebben en laat die de controle mede uitvoeren.
+3. Haal main opnieuw op. Laat de vertrouwde regisseur voor die werkbranch `python -m scripts.agent_proof prepare MET-211 /pad/naar/werkbranch` uitvoeren. Het resultaat blijft in de gitdirectory en geldt voor één branch, basis en commit. De push moet binnen vijftien minuten starten.
+4. Push één gelijknamige werkbranch naar origin met de normale repositoryomgeving, PostgreSQL en Chromium. De hook draait de verplichte controles en koppelt de lokale JUnit-uitkomst per criterium aan de commit. Bij een fout, een gewijzigde basis of gewijzigde bestanden stopt de push. Wijzigingen vragen een nieuwe controle.
+
+De lokale hook beschermt deze route. Een andere clone, een API-aanroep of het overslaan van de hook valt daarbuiten. Laat de agent in een beheerde omgeving alleen via de regisseur schrijven. Onder het gedeelde account blijft die scheiding een operationele afspraak.
+
+## Beoordelen en besluiten
+
+Neem in de PR naast de verplichte velden een link op naar `https://github.com/WilliamGomes41/Metis-DS/blob/<volledige-head-SHA>/docs/change-contracts/1340-agent-proof.json` met het juiste GitHub-nummer. Houd de deelkoppeling en de resterende scope zichtbaar zolang de live-proef openstaat.
+
+De bestaande CI vergelijkt de toetslijst met de daadwerkelijk uitgevoerde tests voor de actuele PR. De controle op main leest de actuele Linear-opdracht en de GitHub-registratie opnieuw. Zij draait geen PR-code met toegang tot Linear. Een ontbrekende uitslag, een skip of een test van een andere revisie telt niet mee.
+
+Bij Class A, een hoog herschrijfrisico, gewijzigde levenscyclusregels of gevoelige bestanden voert een tweede sessie een tegenproef uit. De reviewer legt in een nieuwe PR-reactie vier regels vast. Gebruik een werkelijk uitgevoerde proef uit de toetslijst. Meld bij een probleem FAIL in plaats van PASS. Een nieuwere afkeuring blokkeert ook een eerder GO.
+
+```text
+REVIEW <volledige-head-SHA>
+PASS
+<exacte pytest-node uit de toetslijst>
+<getoetste foutconditie en waargenomen uitkomst>
+```
+
+Wacht tot de vereiste CI slaagt, blokkerende reviewpunten zijn afgehandeld en de tegenproef indien vereist is vastgelegd. Plaats daarna één nieuwe PR-reactie met `GO <volledige-head-SHA>`. Gebruik `STOP <volledige-head-SHA>` voor intrekking. Bewerk eerdere reacties niet. Een nieuwe commit vraagt een nieuwe toetslijstcontrole, review waar vereist en GO. GitHub bewaakt opgeloste threads via G1. Er volgt geen automatische merge of uitrol.
+
+## Invoering en herstel
+
+De workflow werkt vanaf main op voltooide CI en overdracht, PR-reacties en handmatige uitvoering. Wijzigingen in Linear vereisen een nieuwe controle via de handmatige actie. De bestaande geheimen blijven buiten PR-code. De enige extra schrijfhandeling is de commitstatus `metis/agent-control`. De workflow gebruikt de bestaande GitHub Actions en Linear-koppeling.
+
+Test eerst op een afzonderlijke PR. Laat een ontbrekende proef, verkeerde commit, mislukte tegenproef en voortijdig GO weigeren. Controleer ook een geldige route en een nieuwe commit na GO. Maak pas daarna in G1 de status verplicht met GitHub Actions als bron. Behoud alle bestaande tests, actuele branch, opgeloste threads en de bestaande uitzonderingslijst. Controleer de actieve regels opnieuw. Bij terugdraaien wordt alleen de nieuw toegevoegde status uit de verplichte lijst gehaald voordat de workflow wordt teruggedraaid. Herstel de vooraf vastgelegde hookinstelling in de betrokken clone. Samenvoegen, aanpassen van G1 en uitrollen blijven afzonderlijke acties.

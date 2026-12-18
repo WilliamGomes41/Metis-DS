@@ -1,0 +1,18 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "2c29c28b3788c3fbbf8aa2c12a03be9b04260f956b1fc24dc4ea6167eb2f38b2",
+    "AC2": "bbf58f4389c5eec026971c4980a316ff4caa5ab9c5c90dea86f09b1dbd26156a",
+    "AC3": "3b3a91efe7c90858c79cfbe8345c1287b19fc4caeed88e63f8786eaf7dcdd702",
+    "AC4": "46d75a6d70afa37080a9a0547a63d772654c9b5719fb3228a469c2f43f8759ae"
+  },
+  "github": 1340,
+  "linear": "MET-211",
+  "project": "4f11bdc9-93ae-4caf-816d-997f744b78d2",
+  "tests": {
+    "AC1": "tests/test_agent_control.py::test_push_stops_if_commit_or_assignment_changes_during_tests",
+    "AC2": "tests/test_agent_control.py::test_missing_duplicate_and_changed_acceptance_rows_are_rejected",
+    "AC3": "tests/test_agent_control.py::test_risk_requires_concrete_counterexample_on_current_revision",
+    "AC4": "tests/test_agent_control.py::test_go_is_commit_specific_and_follows_checks_and_review"
+  }
+}
