@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import time
 
-from scripts import check_move_tests
+from scripts import check_move_tests, ci_move_evidence
 from scripts.compare_suite import git, read_suite
 
 
@@ -62,7 +62,7 @@ def selection(changes, tests):
     return paths
 
 
-def verify(paths, status, browser):
+def verify(paths, status, browser, supplemental=()):
     executed = set()
     for node, result in status.items():
         path = node.partition('::')[0]
@@ -72,7 +72,7 @@ def verify(paths, status, browser):
             parts = node.partition('[')[0].split('::')
             module = path.removesuffix('.py').replace('/', '.')
             classname = '.'.join([module, *parts[1:-1]])
-            if [classname, node.split('::', len(parts)-1)[-1]] in browser:
+            if node in supplemental or [classname, node.split('::', len(parts)-1)[-1]] in browser:
                 result = 'passed'
         if result != 'passed':
             raise ValueError(f'Incomplete move evidence for {node}: {result}')
@@ -96,7 +96,8 @@ def main(base, head, report):
     paths = selection(changes, tests)
     if paths:
         suite = read_suite(report, merge)
-        verify(paths, suite.status, json.loads(os.environ['BROWSER_CASES']))
+        extra = ci_move_evidence.supplemental(report, suite.status, paths, head, merge, base)
+        verify(paths, suite.status, json.loads(os.environ['BROWSER_CASES']), extra)
         print('Executed selection:', *sorted(paths))
     else:
         print('Outside Python move/import scope')

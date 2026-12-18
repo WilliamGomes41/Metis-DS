@@ -79,12 +79,30 @@ class ExecutionRecorder:
 
 
 def pytest_sessionstart(session):
+    # Keep merge usable without pytest. Shards record proof but allow ordinary
+    # skips and deselections, so omit the local move check's sessionfinish.
+    from scripts import pytest_move_proof
+
+    class ShardProof:
+        pytest_itemcollected = staticmethod(pytest_move_proof.pytest_itemcollected)
+        pytest_runtest_call = staticmethod(pytest_move_proof.pytest_runtest_call)
+        pytest_runtest_makereport = staticmethod(pytest_move_proof.pytest_runtest_makereport)
+
+    session.config.pluginmanager.register(ShardProof())
     session.config.pluginmanager.register(ExecutionRecorder(session.config))
 
 
 def pytest_sessionfinish(session, exitstatus):
+    from scripts import pytest_move_proof
     config = session.config
     selection = getattr(config, '_metis_shard_selection', {})
+    # A test can set arbitrary JUnit properties. Require confirmation from
+    # the call hook as well, including successful setup and teardown.
+    selection['strict_xfails'] = [
+        item.nodeid for item in session.items
+        if item not in pytest_move_proof._pending
+        and ('metis_move_proof', f'strict_xfail/{session.testscollected}') in item.user_properties
+    ]
     selection.update(excluded=sorted(config._metis_excluded),
                      finished=config._metis_shard_finished, pytest_exit_code=int(exitstatus))
     path = config.getoption('--metis-shard-manifest')
