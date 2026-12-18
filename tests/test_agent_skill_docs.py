@@ -67,6 +67,25 @@ def test_root_navigation_and_verification_commands_resolve_to_real_targets() -> 
     assert (ROOT / 'scripts/test_postgres.sh').is_file()
 
 
+def test_local_verification_requires_explicit_pytest_targets() -> None:
+    guides = ("AGENTS.md", "CONTRIBUTING.md", ".github/pull_request_template.md",
+              ".github/agents/metis-engineer.agent.md", "docs/agents/execution-contract.md",
+              "docs/agents/publication-layout.md")
+    unscoped = []
+    for guide in guides:
+        text = (ROOT / guide).read_text(encoding="utf-8")
+        for command in re.findall(r"(?:^[ \t]*|`)((?:python(?:3)? -m )?pytest\b[^`\n]*)", text, re.M):
+            args = shlex.split(command)
+            if not any(arg.startswith("tests/") and arg != "tests/" for arg in args):
+                unscoped.append((guide, command))
+    assert not unscoped, unscoped
+
+    verify = (ROOT / "AGENTS.md").read_text().split("## Verify\n", 1)[1].split("\n## ", 1)[0]
+    assert "tests/test_architecture_invariants.py" in verify
+    assert "GitHub Actions" in verify and "full suite" in verify
+    assert "A, B and C" in verify and "focused tests" in verify
+
+
 def test_statechart_preparation_preserves_authority_and_requires_executable_proof() -> None:
     contract = (ROOT / "docs/agents/statechart-integration.md").read_text(encoding="utf-8")
     purpose = contract.split("## Purpose and boundaries\n", 1)[1].split("\n## ", 1)[0]

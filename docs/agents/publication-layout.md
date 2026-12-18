@@ -46,6 +46,6 @@ including the pinned pre-package publication, review and settings paths.
 Import/packaged-install checks detect missing modules and circular dependencies;
 CLI checks detect broken supported entry points. Existing publication,
 authorization/refusal, serving/withdrawal and real PostgreSQL backup/recovery
-tests prove the affected behavior. Run the repository preflights, architecture
-checks, compilation and full suite before submitting the PR. These checks do not
+tests prove the affected behavior. Follow the [local verification sequence](../../AGENTS.md#verify)
+before submitting the PR. GitHub Actions runs the full suite. These checks do not
 claim a deployment or production exercise.
