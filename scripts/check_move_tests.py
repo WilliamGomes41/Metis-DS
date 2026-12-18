@@ -182,7 +182,12 @@ def run_tests(paths):
             return 1
         cases = suite.findall("testcase")
         xfailed = 0
+        subtests = 0
         for case in cases:
+            for subtest in case.findall("./properties/property[@name='metis_subtest']"):
+                if subtest.get("value") != "passed":
+                    return 1
+                subtests += 1
             skips = case.findall("skipped")
             proof = case.findall("./properties/property[@name='metis_move_proof']")
             if case.find("failure") is not None or case.find("error") is not None:
@@ -196,11 +201,11 @@ def run_tests(paths):
             if len(proof) != 1 or proof[0].get("value") != f"{outcome}/{len(cases)}":
                 print("Incomplete proof: missing or inconsistent pytest call evidence.")
                 return 1
-        counts = {"tests": len(cases), "skipped": xfailed, "errors": 0, "failures": 0}
+        counts = {"tests": len(cases) + subtests, "skipped": xfailed, "errors": 0, "failures": 0}
         if not cases or any(suite.get(key) != str(value) for key, value in counts.items()):
             print("Incomplete proof: missing or inconsistent test counts.")
             return 1
-        print(f"Move proof: {len(cases) - xfailed} passed, {xfailed} strict xfailed.")
+        print(f"Move proof: {len(cases) - xfailed} passed, {xfailed} strict xfailed, {subtests} subtests passed.")
     return 0
 
 
