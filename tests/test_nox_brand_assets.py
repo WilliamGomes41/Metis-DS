@@ -25,7 +25,7 @@ def test_nox_illustration_has_transparent_background_and_visible_center():
     assert image.pixel(image.width // 2, image.height // 2)[-1] > 240
 
 
-def test_raad_button_uses_the_original_nox_png():
+def test_nox_icon_fits_raad_and_keeps_its_gaze_hooks():
     markup = care_companion_v1.markup()
     assert 'class="care-nox"' in markup
     assert 'src="/brand/nox.png?v=' in markup
