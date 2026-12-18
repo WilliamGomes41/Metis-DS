@@ -107,14 +107,22 @@ def local_description(pr, base, head):
     return '2 passed / legacy-comparison / sha256:' + hashlib.sha256(payload.encode()).hexdigest()
 
 
+def local_body(pr, base, head):
+    return (f'{LOCAL_CONTEXT}\nPR #{pr} / base {base} / head {head}\n'
+            + local_description(pr, base, head))
+
+
 def verify_local(base, head):
-    # GitHub returns newest first. Never fall back to an older success.
-    statuses = api(f'commits/{head}/statuses?per_page=100')
-    latest = next((s for s in statuses if s['context'].lower() == LOCAL_CONTEXT), None)
-    if (os.environ['GITHUB_REPOSITORY'] != 'WilliamGomes41/Metis-DS'
-            or not latest or latest['creator']['login'] != 'WilliamGomes41'
-            or latest['state'] != 'success' or latest['context'] != LOCAL_CONTEXT
-            or latest['description'] != local_description(os.environ['MOVE_PR'], base, head)):
+    pr = os.environ['MOVE_PR']
+    if os.environ['GITHUB_REPOSITORY'] != 'WilliamGomes41/Metis-DS' or not pr.isdecimal():
+        raise ValueError('Unexpected local source proof scope')
+    comments = api(f'issues/{pr}/comments?per_page=100')
+    if len(comments) >= 100:
+        raise ValueError('Incomplete local source proof history')
+    proofs = [c for c in comments if c['user']['login'] == 'WilliamGomes41'
+              and c['body'].startswith(LOCAL_CONTEXT)]
+    if (not proofs or proofs[-1]['created_at'] != proofs[-1]['updated_at']
+            or proofs[-1]['body'] != local_body(pr, base, head)):
         raise ValueError('Missing revision-bound local source proof')
 
 

@@ -130,25 +130,29 @@ def test_no_fallback_to_older_success(service, monkeypatch):
         evidence.dedicated('docling', 'head', 'merge')
 
 
-@pytest.mark.parametrize('bad', ['creator', 'pr', 'head', 'base', 'missing', 'retry', 'context', None])
+@pytest.mark.parametrize('bad', ['creator', 'pr', 'head', 'base', 'missing', 'retry', 'context', 'edited', 'truncated', None])
 def test_local_source_proof(tmp_path, monkeypatch, bad):
     monkeypatch.setenv('GITHUB_REPOSITORY', 'WilliamGomes41/Metis-DS')
     monkeypatch.setenv('MOVE_PR', '17')
-    status = dict(context=evidence.LOCAL_CONTEXT, creator={'login': 'WilliamGomes41'},
-                  state='success', description=evidence.local_description('17', 'base', 'head'))
-    history = [status]
+    comment = dict(user={'login': 'WilliamGomes41'}, created_at='then', updated_at='then',
+                   body=evidence.local_body('17', 'base', 'head'))
+    history = [comment]
     if bad == 'creator':
-        status['creator']['login'] = 'another'
+        comment['user']['login'] = 'another'
     if bad == 'context':
-        status['context'] = 'unrelated'
+        comment['body'] = 'unrelated'
     if bad == 'missing':
         history.clear()
     if bad == 'retry':
-        history.insert(0, dict(status, state='failure'))
+        history.append(dict(comment, body=evidence.LOCAL_CONTEXT + ' failed'))
+    if bad == 'edited':
+        comment['updated_at'] = 'later'
+    if bad == 'truncated':
+        history *= 100
     if bad in ('pr', 'head', 'base'):
         args = dict(pr='17', head='head', base='base')
         args[bad] = 'other'
-        status['description'] = evidence.local_description(**args)
+        comment['body'] = evidence.local_body(**args)
     monkeypatch.setattr(evidence, 'api', lambda path: history)
     report = tmp_path / 'suite.json'
     report.write_text('{"shards":[]}')
