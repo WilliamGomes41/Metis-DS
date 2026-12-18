@@ -32,7 +32,7 @@ De lokale hook beschermt deze route. Een andere clone, een API-aanroep of het ov
 
 Neem in de PR naast de verplichte velden een link op naar `https://github.com/WilliamGomes41/Metis-DS/blob/<volledige-head-SHA>/docs/change-contracts/1340-agent-proof.json` met het juiste GitHub-nummer. Houd de deelkoppeling en de resterende scope zichtbaar zolang de live-proef openstaat.
 
-De bestaande CI vergelijkt de toetslijst met de daadwerkelijk uitgevoerde tests voor de actuele PR. De controle op main leest de actuele Linear-opdracht en de GitHub-registratie opnieuw. Zij draait geen PR-code met toegang tot Linear. Een ontbrekende uitslag, een skip of een test van een andere revisie telt niet mee.
+De bestaande CI vergelijkt de toetslijst met de daadwerkelijk uitgevoerde tests voor de actuele PR. De controle op main leest de actuele Linear-opdracht en de GitHub-registratie opnieuw. Zij draait geen PR-code met toegang tot Linear. Een overgeslagen proef levert geen bewijs. Als de afzonderlijke browserjob die proef wel heeft uitgevoerd, telt alleen één geslaagde uitkomst op dezelfde mergecommit met de exacte testnaam, klasse en parameters. Een ontbrekende of mislukte proef kan hiermee niet worden vervangen.
 
 Bij Class A, een hoog herschrijfrisico, gewijzigde levenscyclusregels of gevoelige bestanden voert een tweede sessie een tegenproef uit. De reviewer legt in een nieuwe PR-reactie vier regels vast. Gebruik een werkelijk uitgevoerde proef uit de toetslijst. Meld bij een probleem FAIL in plaats van PASS. Een nieuwere afkeuring blokkeert ook een eerder GO.
 
@@ -43,7 +43,7 @@ PASS
 <getoetste foutconditie en waargenomen uitkomst>
 ```
 
-Wacht tot de vereiste CI slaagt, blokkerende reviewpunten zijn afgehandeld en de tegenproef indien vereist is vastgelegd. Plaats daarna één nieuwe PR-reactie met `GO <volledige-head-SHA>`. Gebruik `STOP <volledige-head-SHA>` voor intrekking. Bewerk eerdere reacties niet. Een nieuwe commit vraagt een nieuwe toetslijstcontrole, review waar vereist en GO. GitHub bewaakt opgeloste threads via G1. Er volgt geen automatische merge of uitrol.
+Wacht tot de vereiste CI slaagt, blokkerende reviewpunten zijn afgehandeld en de tegenproef indien vereist is vastgelegd. Plaats daarna één nieuwe PR-reactie met `GO <volledige-head-SHA>`. Gebruik `STOP <volledige-head-SHA>` voor intrekking. Laat eerdere reacties staan en plaats correcties in een nieuwe reactie. Na een bewerking door het gedeelde account vervallen eerdere besluiten omdat de oorspronkelijke tekst niet meer uit de actuele reactie valt af te leiden. Herhaal dan de vereiste tegenproef en geef daarna opnieuw een GO. Een nieuwe commit vraagt een nieuwe toetslijstcontrole, review waar vereist en GO. GitHub bewaakt opgeloste threads via G1. Er volgt geen automatische merge of uitrol.
 
 ## Invoering en herstel
 

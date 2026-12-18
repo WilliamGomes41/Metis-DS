@@ -31,13 +31,17 @@ def passed_at(checks, head):
 
 def decision(comments, head, green, risk, nodes):
     # A GitHub user id authenticates the shared account, not the person operating it.
-    reviews, decisions = [], []
+    reviews, decisions, edits = [], [], []
     for row in comments:
         if row["user"]["id"] != sync.OWNER_ID:
             continue
         body = row["body"].strip()
         edited = row["created_at"] != row["updated_at"]
         when = datetime.fromisoformat(row["updated_at"])
+        # A comment can be edited beyond recognition. The current text cannot
+        # establish whether it was a STOP or a failed review before the edit.
+        if edited:
+            edits.append(when)
         if body in (f"GO {head}", f"STOP {head}"):
             decisions.append((when, row["id"], "invalid" if edited else body))
         lines = body.splitlines()
@@ -45,9 +49,11 @@ def decision(comments, head, green, risk, nodes):
             accepted = (not edited and len(lines) == 4 and lines[1] == "PASS" and lines[2] in nodes
                         and len(lines[3].strip()) >= 12)
             reviews.append((when, row["id"], accepted))
-    if (risk and not reviews) or (reviews and not max(reviews)[2]):
-        return "pending", "Onafhankelijke tegenproef ontbreekt of afgekeurd"
-    threshold = max(green, max(reviews)[0]) if reviews else green
+    last_edit = max(edits, default=None)
+    if risk or reviews:
+        if not reviews or not max(reviews)[2] or (last_edit and max(reviews)[0] <= last_edit):
+            return "pending", "Onafhankelijke tegenproef ontbreekt of afgekeurd"
+    threshold = max([green, *edits, *(r[0] for r in reviews)])
     if not decisions or max(decisions)[0] <= threshold or max(decisions)[2] != f"GO {head}":
         return "pending", "GO voor deze commit na CI en review ontbreekt"
     return "success", "Bewijs en GO voor deze commit gecontroleerd"

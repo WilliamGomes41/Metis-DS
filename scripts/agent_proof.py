@@ -105,6 +105,12 @@ def require_passes(tests, status):
         require(status.get(node) == "passed", f"{criterion}: missing, skipped or failed test")
 
 
+def junit_identity(node):
+    parts = node.partition("[")[0].split("::")
+    module = parts[0].removesuffix(".py").replace("/", ".")
+    return ".".join([module, *parts[1:-1]]), node.split("::", len(parts) - 1)[-1]
+
+
 def local_results(path, tests):
     # Match exact pytest identities, including the class and parametrization.
     cases = {}
@@ -123,10 +129,7 @@ def local_results(path, tests):
         cases.setdefault(key, []).append(case)
     passed = {}
     for node in tests.values():
-        parts = node.partition("[")[0].split("::")
-        module = parts[0].removesuffix(".py").replace("/", ".")
-        key = ".".join([module, *parts[1:-1]]), node.split("::", len(parts) - 1)[-1]
-        rows = cases.get(key, [])
+        rows = cases.get(junit_identity(node), [])
         if len(rows) == 1 and not any(rows[0].find(x) is not None for x in ("skipped", "failure", "error")):
             passed[node] = "passed"
     require_passes(tests, passed)
@@ -196,7 +199,17 @@ def verify_suite(base, head, report):
     plan = read_json(git("show", f"{head}:{paths[0]}"))
     require(paths[0] == MAP.format(plan["github"]), "Wrong proof filename")
     tests = validate_map(plan, plan)
-    require_passes(tests, read_suite(report, merge).status)
+    status = read_suite(report, merge).status.copy()
+    # The required browser job ran separately on this merge. Never replace
+    # a failed or absent result, or accept a partial parameter match.
+    browser = read_json(os.environ.get("BROWSER_CASES") or "[]")
+    require(isinstance(browser, list), "Invalid browser evidence")
+    if browser:
+        require(os.environ.get("BROWSER_COMMIT") == merge, "Stale browser evidence")
+        for node in tests.values():
+            if status.get(node) == "skipped" and browser.count(list(junit_identity(node))) == 1:
+                status[node] = "passed"
+    require_passes(tests, status)
     print("Verified", head, tests, "open after deploy", list(plan["after_deploy"]))
 
 

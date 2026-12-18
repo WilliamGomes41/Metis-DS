@@ -10,6 +10,8 @@ import base64
 import json
 from pathlib import Path
 import subprocess
+import sys
+import os
 
 import pytest
 import yaml
@@ -350,3 +352,76 @@ def test_concurrent_withdrawal_prevents_publication_of_success(event):
         with pytest.raises(ValueError):
             control.reconcile(ConcurrentChange(), 20, callback)
         assert emitted == ["failure"]
+
+
+@pytest.mark.parametrize("body", [f"STOP {HEAD}\nExplanation added", "Withdrawn", f"Revised REVIEW {HEAD}\nFAIL"])
+def test_edit_cannot_erase_a_later_veto(body):
+    edited = dict(note(body, 4), updated_at="2026-12-18T12:00:05Z")
+    assert vote([review(), go(), edited]) == "pending"
+    assert vote([review(), go(), edited, note(f"GO {HEAD}", 6)]) == "pending"
+    renewed = note(review()["body"], 6)
+    assert vote([review(), go(), edited, renewed, note(f"GO {HEAD}", 7)]) == "success"
+    assert vote([go(), edited], risk=False) == "pending"
+    assert vote([review(), go(), dict(edited, user={"id": 123})]) == "success"
+
+
+def test_browser_proof_matches_exact_skipped_case_and_merge(monkeypatch, tmp_path):
+    path = proof.MAP.format(1340)
+    node = "tests/test_web.py::TestForm::test_submit[ipv6::1]"
+    expected = plan()
+    expected["tests"]["AC1"] = node
+    monkeypatch.setattr(proof, "git", lambda *args: {"show": json.dumps(expected), "diff": path,
+                                                      "rev-parse": HEAD}[args[0]])
+    monkeypatch.setattr(proof, "check_revision", lambda *_: None)
+    status = {node: "skipped"}
+    monkeypatch.setattr(proof, "read_suite", lambda *_: type("Suite", (), {"status": status}))
+    case = ["tests.test_web.TestForm", "test_submit[ipv6::1]"]
+    def verify():
+        proof.verify_suite(BASE, HEAD, tmp_path / "report.json")
+    monkeypatch.setenv("BROWSER_COMMIT", HEAD)
+    monkeypatch.setenv("BROWSER_CASES", json.dumps([case]))
+    verify()
+    for cases in ([], [case, case], [[case[0], "test_submit[other]"]], [["other", case[1]]]):
+        monkeypatch.setenv("BROWSER_CASES", json.dumps(cases))
+        with pytest.raises(ValueError):
+            verify()
+    monkeypatch.setenv("BROWSER_CASES", json.dumps([case]))
+    monkeypatch.setenv("BROWSER_COMMIT", BASE)
+    with pytest.raises(ValueError):
+        verify()
+    monkeypatch.setenv("BROWSER_COMMIT", HEAD)
+    for result in ("failed", "error", None):
+        status[node] = result
+        with pytest.raises(ValueError, match="AC1"):
+            verify()
+    status.clear()
+    with pytest.raises(ValueError, match="AC1"):
+        verify()
+
+
+def test_browser_evidence_comes_from_required_browser_job(tmp_path):
+    jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
+    assert "browser" in jobs["test"]["needs"]
+    step = next(s for s in jobs["test"]["steps"] if s.get("name") == control.STEP)
+    assert step["env"]["BROWSER_CASES"] == "${{ needs.browser.outputs.cases }}"
+    assert step["env"]["BROWSER_COMMIT"] == "${{ needs.browser.outputs.tested_commit }}"
+    assert jobs["browser"]["outputs"]["tested_commit"] == "${{ steps.chromium.outputs.tested_commit }}"
+
+    run = next(s["run"] for s in jobs["browser"]["steps"] if s.get("id") == "chromium")
+    script = run.split("python - <<'PYCODE'\n", 1)[1].split("\nPYCODE", 1)[0]
+    (tmp_path / "output").mkdir()
+    output = tmp_path / "github_output"
+    for tag in ("skipped", "failure", "error", ""):
+        result = f"<{tag}/>" if tag else ""
+        (tmp_path / "output/browser.xml").write_text(
+            f'<testsuite><testcase classname="mod" name="test_case">{result}</testcase></testsuite>'
+        )
+        process = subprocess.run(
+            [sys.executable, "-c", script], cwd=tmp_path,
+            env={**os.environ, "GITHUB_OUTPUT": str(output)}, capture_output=True,
+        )
+        if tag:
+            assert process.returncode != 0 and not output.exists()
+        else:
+            assert process.returncode == 0, process.stderr
+            assert json.loads(output.read_text().removeprefix("cases=")) == [["mod", "test_case"]]

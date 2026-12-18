@@ -369,6 +369,7 @@ jobs:
   browser:
     outputs:
       cases: ${{ steps.chromium.outputs.cases }}
+      tested_commit: ${{ steps.chromium.outputs.tested_commit }}
     needs: [change-contract, architecture-boundaries]
     # Keep the OS compatible with the pinned Playwright in install-test-browser.
     runs-on: ubuntu-24.04
@@ -420,6 +421,7 @@ jobs:
       - name: Verify desktop, mobile and document workflows independently
         id: chromium
         run: |
+          echo "tested_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           export METIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/metis-browser/node_modules/playwright"
           export METIS_BROWSER_EXECUTABLE="$(node -e 'process.stdout.write(require(process.env.METIS_PLAYWRIGHT_MODULE).chromium.executablePath())')"
           pytest -v --junitxml=output/browser.xml --basetemp="$RUNNER_TEMP/metis-browser-proof" \
@@ -434,6 +436,7 @@ jobs:
           root = ET.parse('output/browser.xml')
           assert list(root.iter('testcase')), 'Missing executed browser proof'
           assert not list(root.iter('skipped')), 'Browser proof must execute'
+          assert not list(root.iter('failure')) and not list(root.iter('error')), 'Browser proof must pass'
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print('cases=' + json.dumps([[c.attrib['classname'], c.attrib['name']]
                                            for c in root.iter('testcase')]), file=out)
@@ -612,6 +615,8 @@ jobs:
       - name: Match agent criteria to executed tests
         if: steps.agent-map.outputs.present == 'true'
         env:
+          BROWSER_CASES: ${{ needs.browser.outputs.cases }}
+          BROWSER_COMMIT: ${{ needs.browser.outputs.tested_commit }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
