@@ -57,8 +57,9 @@ def service(monkeypatch):
             return data
         if path.startswith('actions/workflows/'):
             return dict(workflow_runs=[dict(run, id=1), run])
-        if path == 'actions/runs/2/jobs?filter=latest':
-            return dict(jobs=[dict(name='real-pdf', conclusion='success', run_attempt=3)])
+        if path == 'actions/runs/2/jobs?filter=all&per_page=100':
+            return dict(total_count=2, jobs=[dict(name='real-pdf', conclusion='success', run_attempt=3),
+                                             dict(name='real-pdf', conclusion='failure', run_attempt=2)])
         assert path == 'actions/runs/2/artifacts?name=move-docling-3'
         return dict(artifacts=[artifact])
     monkeypatch.setattr(evidence, 'api', api)
@@ -112,3 +113,18 @@ def test_xfail_needs_real_call_and_shard_size(tmp_path):
 def test_partial_retry_uses_the_successful_producer_attempt(service):
     service[0]['run_attempt'] = 4
     assert (MODULE, 'test_pdf[mode::x]') in evidence.dedicated('docling', 'head', 'merge')
+
+
+def test_no_fallback_to_older_success(service, monkeypatch):
+    original = evidence.api
+
+    def failed(path, **kwargs):
+        response = original(path, **kwargs)
+        if '/jobs?' in path:
+            response['jobs'][0]['conclusion'] = 'failure'
+            response['jobs'][1]['conclusion'] = 'success'
+        return response
+
+    monkeypatch.setattr(evidence, 'api', failed)
+    with pytest.raises(ValueError, match='successful proof job'):
+        evidence.dedicated('docling', 'head', 'merge')

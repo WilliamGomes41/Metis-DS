@@ -74,9 +74,13 @@ def dedicated(kind, head, merge):
         raise ValueError(f"Unsuccessful {workflow} run {run['id']}")
     # A partial retry can leave the successful producer on an older attempt.
     job_name = 'real-pdf' if kind == 'docling' else 'proof'
-    jobs = api(f"actions/runs/{run['id']}/jobs?filter=latest")['jobs']
-    job, = [job for job in jobs if job['name'] == job_name]
-    if job['conclusion'] != 'success' or not 1 <= job['run_attempt'] <= run['run_attempt']:
+    page = api(f"actions/runs/{run['id']}/jobs?filter=all&per_page=100")
+    if len(page['jobs']) != page['total_count']:
+        raise ValueError('Incomplete job history')
+    jobs = [job for job in page['jobs'] if job['name'] == job_name]
+    latest = max(job['run_attempt'] for job in jobs)
+    job, = [job for job in jobs if job['run_attempt'] == latest]
+    if job['conclusion'] != 'success' or not 1 <= latest <= run['run_attempt']:
         raise ValueError('Missing successful proof job')
     name = f"move-{kind}-{job['run_attempt']}"
     artifacts = api(f"actions/runs/{run['id']}/artifacts?name={name}")['artifacts']
