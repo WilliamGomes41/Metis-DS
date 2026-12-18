@@ -369,6 +369,7 @@ jobs:
   browser:
     outputs:
       cases: ${{ steps.chromium.outputs.cases }}
+      tested_commit: ${{ steps.chromium.outputs.tested_commit }}
     needs: [change-contract, architecture-boundaries]
     # Keep the OS compatible with the pinned Playwright in install-test-browser.
     runs-on: ubuntu-24.04
@@ -420,6 +421,7 @@ jobs:
       - name: Verify desktop, mobile and document workflows independently
         id: chromium
         run: |
+          echo "tested_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           export METIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/metis-browser/node_modules/playwright"
           export METIS_BROWSER_EXECUTABLE="$(node -e 'process.stdout.write(require(process.env.METIS_PLAYWRIGHT_MODULE).chromium.executablePath())')"
           pytest -v --junitxml=output/browser.xml --basetemp="$RUNNER_TEMP/metis-browser-proof" \
@@ -434,6 +436,7 @@ jobs:
           root = ET.parse('output/browser.xml')
           assert list(root.iter('testcase')), 'Missing executed browser proof'
           assert not list(root.iter('skipped')), 'Browser proof must execute'
+          assert not list(root.iter('failure')) and not list(root.iter('error')), 'Browser proof must pass'
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print('cases=' + json.dumps([[c.attrib['classname'], c.attrib['name']]
                                            for c in root.iter('testcase')]), file=out)
@@ -606,6 +609,36 @@ jobs:
             cp scripts/ci_move_proof.py "$checker/scripts/"
           fi
           PYTHONPATH="$checker" python -P -m scripts.ci_move_proof "$BASE_SHA" "$HEAD_SHA" output/d6a-after.json
+      - name: Detect agent proof map during rollout
+        if: github.event_name == 'pull_request'
+        id: agent-map
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          paths=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- 'docs/change-contracts/*-agent-proof.json')
+          if [ -n "$paths" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Match agent criteria to executed tests
+        if: steps.agent-map.outputs.present == 'true'
+        env:
+          BROWSER_CASES: ${{ needs.browser.outputs.cases }}
+          BROWSER_COMMIT: ${{ needs.browser.outputs.tested_commit }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          checker=$(mktemp -d)
+          mkdir "$checker/scripts"
+          touch "$checker/scripts/__init__.py"
+          for file in agent_proof linear_github_sync compare_suite ci_test_shards ci_move_proof check_move_tests; do
+            path="scripts/$file.py"
+            if git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
+              git show "$BASE_SHA:$path" > "$checker/$path"
+            else
+              test "$file" = agent_proof
+              cp "$path" "$checker/$path"
+            fi
+          done
+          PYTHONPATH="$checker" python -P -m scripts.agent_proof suite
       - name: Require publication reference behavior on the tested commit
         if: ${{ !cancelled() }}
         run: |

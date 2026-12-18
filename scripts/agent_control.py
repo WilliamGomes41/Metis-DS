@@ -1,0 +1,162 @@
+"""Reconcile PR evidence using only trusted main code and read-only source data."""
+import base64
+from datetime import datetime
+import os
+from pathlib import Path
+import re
+import sys
+
+from scripts import linear_github_sync as sync
+from scripts.agent_proof import MAP, live, read_json, require, validate_map
+from scripts.validate_change_contract import parse_fields, validate_change_contract
+
+ROOT = f"/repos/{sync.REPOSITORY}"
+STEP = "Match agent criteria to executed tests"
+SENSITIVE = (".github/", ".githooks/", "scripts/", "db/", "config/", "deployment/",
+             "AGENTS.md", "src/auth", "src/security")
+ACTIONS = 15368
+
+
+def passed_at(checks, head):
+    times = []
+    for name in ("test", "handoff-contract"):
+        runs = [r for r in checks if r["name"] == name and r["app"]["id"] == ACTIONS]
+        require(len(runs) == 1, "Missing or ambiguous GitHub Actions check")
+        run = runs[0]
+        require(run["head_sha"] == head and run["status"] == "completed"
+                and run["conclusion"] == "success", "CI not green on PR head")
+        times.append(datetime.fromisoformat(run["completed_at"]))
+    return max(times)
+
+
+def decision(comments, head, green, risk, nodes):
+    # A GitHub user id authenticates the shared account, not the person operating it.
+    reviews, decisions, edits = [], [], []
+    for row in comments:
+        if row["user"]["id"] != sync.OWNER_ID:
+            continue
+        body = row["body"].strip()
+        edited = row["created_at"] != row["updated_at"]
+        when = datetime.fromisoformat(row["updated_at"])
+        # A comment can be edited beyond recognition. The current text cannot
+        # establish whether it was a STOP or a failed review before the edit.
+        if edited:
+            edits.append(when)
+        if body in (f"GO {head}", f"STOP {head}"):
+            decisions.append((when, row["id"], "invalid" if edited else body))
+        lines = body.splitlines()
+        if lines and lines[0] == f"REVIEW {head}":
+            accepted = (not edited and len(lines) == 4 and lines[1] == "PASS" and lines[2] in nodes
+                        and len(lines[3].strip()) >= 12)
+            reviews.append((when, row["id"], accepted))
+    last_edit = max(edits, default=None)
+    if risk or reviews:
+        if not reviews or not max(reviews)[2] or (last_edit and max(reviews)[0] <= last_edit):
+            return "pending", "Onafhankelijke tegenproef ontbreekt of afgekeurd"
+    threshold = max([green, *edits, *(r[0] for r in reviews)])
+    if not decisions or max(decisions)[0] <= threshold or max(decisions)[2] != f"GO {head}":
+        return "pending", "GO voor deze commit na CI en review ontbreekt"
+    return "success", "Bewijs en GO voor deze commit gecontroleerd"
+
+
+def evaluate(api, pr, github, files):
+    number, head = pr["number"], pr["head"]["sha"]
+    require(pr["base"]["sha"] == api.github(f"{ROOT}/branches/main")["commit"]["sha"]
+            and not pr["draft"] and pr["state"] == "open", "Inactive PR or stale main")
+    body = pr["body"] or ""
+    refs = sync.PRIMARY.findall(body)
+    require(len(refs) == 1 and not validate_change_contract(body), "Invalid PR contract")
+    expected = live(api, refs[0][1].upper())
+    sync.validate_pr_handoff(body, [sync.Binding(expected["github"], expected["linear"])],
+                             branch=pr["head"]["ref"])
+    path = MAP.format(expected["github"])
+    require(any(f["filename"] == path for f in files),
+            "Incomplete file list or missing criterion map")
+    item = api.github(f"{ROOT}/contents/{path}?ref={head}")
+    require(item["type"] == "file" and item["encoding"] == "base64" and item["size"] <= 65536,
+            "Invalid evidence file")
+    plan = read_json(base64.b64decode(item["content"]))
+    tests = validate_map(plan, expected)
+    require(f"{sync.REPO_URL}/blob/{head}/{path}" in body, "Link the tested map on this commit")
+    page = api.github(f"{ROOT}/commits/{head}/check-runs?filter=latest&per_page=100")
+    runs = page["check_runs"]
+    require(len(runs) == page["total_count"], "Incomplete check list")
+    green = passed_at(runs, head)
+    test = next(r for r in runs if r["name"] == "test" and r["app"]["id"] == ACTIONS)
+    job = api.github(f"{ROOT}/actions/jobs/{test['id']}")
+    require(job["head_sha"] == head and job["workflow_name"] == "ci" and job["name"] == "test"
+            and job["conclusion"] == "success" and
+            any(step["name"] == STEP and step["conclusion"] == "success" for step in job["steps"]),
+            "Missing proof from the test job")
+    fields = parse_fields(body)
+    risk = (fields["Change class"].upper() == "A" or fields["Rewrite risk"].lower() == "high"
+            or fields["Touches lifecycle invariants"].lower() == "yes"
+            or any(f.get(k, "").startswith(SENSITIVE) for f in files for k in ("filename", "previous_filename")))
+    comments = github.pages(f"issues/{number}/comments?")
+    return decision(comments, head, green, risk, set(tests.values()))
+
+
+def reconcile(api, number, publish):
+    pr = api.github(f"{ROOT}/pulls/{number}")
+    if (pr["state"] != "open" or pr["head"]["repo"]["full_name"] != sync.REPOSITORY
+            or pr["base"]["ref"] != "main"):
+        return
+    head = pr["head"]["sha"]
+    require(re.fullmatch(r"[a-f0-9]{40}", head), "Invalid PR head")
+    try:
+        github = sync.GitHub(api)
+        files = github.pages(f"pulls/{number}/files?")
+        require(len(files) == pr["changed_files"], "Truncated file list")
+        if not any(f["filename"].endswith("-agent-proof.json") for f in files):
+            # No green status for legacy PRs. Once required, its absence blocks.
+            return
+        state, message = evaluate(api, pr, github, files)
+        # A concurrent veto, map change or restarted CI invalidates a positive decision.
+        if state == "success":
+            state, message = evaluate(api, pr, sync.GitHub(api), files)
+        current = api.github(f"{ROOT}/pulls/{number}")
+        require(current["head"]["sha"] == head and current["base"]["sha"] == pr["base"]["sha"]
+                and current["body"] == pr["body"] and current["state"] == "open"
+                and not current["draft"] and current["base"]["ref"] == "main", "PR changed")
+    except Exception:
+        publish(head, "failure", "Controle mislukt of bewijs ontbreekt")
+        raise
+    publish(head, state, message)
+
+
+def main():
+    event = read_json(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+    api = sync.Api(os.environ["GITHUB_TOKEN"], os.environ["LINEAR_API_KEY"])
+    require(event["repository"]["full_name"] == sync.REPOSITORY
+            and os.environ["GITHUB_REF"] == "refs/heads/main", "Run on trusted main only")
+
+    def publish(head, state, message):
+        api._request(f"https://api.github.com{ROOT}/statuses/{head}",
+                     {"Authorization": "Bearer " + api.github_token,
+                      "Accept": "application/vnd.github+json"},
+                     {"state": state, "context": "metis/agent-control", "description": message,
+                      "target_url": f"{sync.REPO_URL}/actions/runs/{os.environ['GITHUB_RUN_ID']}"})
+        print(head, state, message)
+
+    if "issue" in event:
+        numbers = [event["issue"]["number"]] if "pull_request" in event["issue"] else []
+    elif "workflow_run" in event:
+        run = event["workflow_run"]
+        if run["event"] != "pull_request" or run["head_repository"]["full_name"] != sync.REPOSITORY:
+            return
+        numbers = [p["number"] for p in sync.GitHub(api).pages("pulls?state=open&base=main")
+                   if p["head"]["sha"] == run["head_sha"]]
+    else:
+        numbers = [int(event["inputs"]["pr"])]
+    for number in numbers:
+        require(type(number) is int and number > 0, "Invalid PR number")
+        reconcile(api, number, publish)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        # Never echo third-party text or private Linear fields into Actions logs.
+        print("Agent control failed:", type(error).__name__, file=sys.stderr)
+        sys.exit(1)
