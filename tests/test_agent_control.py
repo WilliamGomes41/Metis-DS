@@ -1,0 +1,427 @@
+"""Behavioral checks for the controller, including rejected stale evidence.
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
+"""
+from copy import deepcopy
+from datetime import datetime
+import base64
+import json
+from pathlib import Path
+import subprocess
+import sys
+import os
+
+import pytest
+import yaml
+
+from scripts import agent_control as control
+from scripts import agent_proof as proof
+from scripts import linear_github_sync as sync
+
+
+BASE, HEAD = "a" * 40, "b" * 40
+BRANCH = "work/1340-agent-proof"
+NODE = "tests/test_example.py::test_delivery"
+REP = "2026-12-18T12:00:00Z"
+
+
+def active():
+    linear = dict(team={"id": sync.TEAM_ID}, project={"id": "p"}, identifier="MET-211",
+                  archivedAt=None, state={"type": "started"}, assignee={"id": "user"},
+                  description=f"- [ ] Example\n- [ ] Na uitrol controleren\n\nAC1 = {NODE}\nAC2 = after-deploy")
+    gh = dict(number=1340, state="open", labels=[{"name": "ready-for-agent"}])
+    return linear, gh
+
+
+def assigned():
+    return proof.assignment(*active())
+
+
+def plan():
+    return assigned()
+
+
+def test_push_ref_must_match_tested_branch_and_commit():
+    line = f"refs/heads/{BRANCH} {HEAD} refs/heads/{BRANCH} {BASE}"
+    proof.target([line], BRANCH, HEAD)
+    for lines in ([], [line, line], [line.replace(HEAD, BASE)], [line.replace(BRANCH, "main")],
+                  [line.replace("refs/heads", "refs/tags")]):
+        with pytest.raises(ValueError):
+            proof.target(lines, BRANCH, HEAD)
+
+
+@pytest.mark.parametrize("changes", [dict(project=None), dict(assignee=None), dict(archivedAt=REP),
+                                     dict(state={"type": "backlog"}), dict(team={"id": "other"})])
+def test_label_does_not_authorize_an_unassigned_or_inactive_issue(changes):
+    row, gh = active()
+    with pytest.raises(ValueError):
+        proof.assignment({**row, **changes}, gh)
+
+
+@pytest.mark.parametrize("changes", [dict(state="closed"), dict(labels=[]),
+                                     dict(labels=[{"name": "ready-for-agent"}, {"name": "needs-info"}])])
+def test_triage_remains_binding(changes):
+    row, gh = active()
+    with pytest.raises(ValueError):
+        proof.assignment(row, {**gh, **changes})
+
+
+def test_each_criterion_requires_its_own_executed_test_or_open_deploy_observation(tmp_path):
+    mapping = proof.validate_map(plan(), assigned())
+    report = tmp_path / "report.xml"
+    case = '<testcase classname="tests.test_example" name="test_delivery">{}</testcase>'
+    report.write_text("<testsuite>" + case.format("") + "</testsuite>")
+    proof.local_results(report, mapping)
+    for inner in ("<failure/>", "<error/>", "<skipped/>", '<skipped type="pytest.xfail"/>'):
+        report.write_text("<testsuite>" + case.format(inner) + "</testsuite>")
+        with pytest.raises(ValueError):
+            proof.local_results(report, mapping)
+    report.write_text("<testsuite>" + case.format("") * 2 + "</testsuite>")
+    with pytest.raises(ValueError):
+        proof.local_results(report, mapping)
+    for statuses in ({}, {NODE: "skipped"}, {NODE + "[wrong]": "passed"}, {NODE: "failed"}):
+        with pytest.raises(ValueError):
+            proof.require_passes(mapping, statuses)
+    proof.require_passes(mapping, {NODE: "passed"})
+
+
+def test_separate_pdf_acceptance_is_never_database_or_criterion_proof(tmp_path, monkeypatch):
+    monkeypatch.delenv("METIS_DOCLING_REAL_ACCEPTANCE", raising=False)
+    report = tmp_path / "report.xml"
+    passed = '<testcase classname="tests.test_example" name="test_delivery"/>'
+    pdf = ('<testcase classname="tests.test_docling_real_pdf" name="test_real_pdf_postgres_chain">'
+           '<skipped type="pytest.skip" message="Real Docling/models acceptance environment required; '
+           'not proven by unit tests"/></testcase>')
+
+    def check(skipped, mapping):
+        report.write_text("<testsuite>" + passed + skipped + "</testsuite>")
+        proof.local_results(report, mapping)
+
+    check(pdf, {"AC1": NODE})
+    with pytest.raises(ValueError, match="AC2"):
+        check(pdf, {"AC1": NODE, "AC2": "tests/test_docling_real_pdf.py::test_real_pdf_postgres_chain"})
+    for skipped in (pdf.replace("test_docling_real_pdf", "test_storage"),
+                    pdf.replace("Real Docling/models acceptance environment required", "No PostgreSQL"),
+                    '<testcase classname="tests.test_postgres" name="test_write"><skipped/></testcase>'):
+        with pytest.raises(ValueError, match="PostgreSQL"):
+            check(skipped, {"AC1": NODE})
+    monkeypatch.setenv("METIS_DOCLING_REAL_ACCEPTANCE", "1")
+    with pytest.raises(ValueError, match="PostgreSQL"):
+        check(pdf, {"AC1": NODE})
+
+
+def test_missing_duplicate_and_changed_acceptance_rows_are_rejected():
+    with pytest.raises(ValueError):
+        proof.read_json('{"AC1":1, "AC1":2}')
+    assert proof.criteria("- [ ] a\n  b") != proof.criteria("- [ ] a\n  c")
+    for patch in (dict(tests={"AC2": NODE}, after_deploy={"AC1": "open"}),
+                  dict(tests={"AC1": NODE + "_fake"}), dict(after_deploy={}), dict(criteria=proof.criteria("- [ ] changed")),
+                  dict(tests=dict(AC1=NODE, AC2=NODE), after_deploy={}), dict(tests={"AC1": "-k"}),
+                  dict(github=999), dict(linear="MET-12"), dict(project="other")):
+        with pytest.raises(ValueError):
+            proof.validate_map({**plan(), **patch}, assigned())
+
+
+def test_push_stops_at_first_failing_command(monkeypatch):
+    attempted = []
+
+    def fail(argv, **kwargs):
+        attempted.append(argv)
+        raise subprocess.CalledProcessError(1, argv)
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(subprocess.CalledProcessError):
+        proof.verify_local(plan()["tests"], BASE)
+    assert len(attempted) == 1
+
+
+def note(body, n, actor=sync.OWNER_ID):
+    when = f"2026-12-18T12:00:{n:02d}Z"
+    return dict(id=n, user={"id": actor}, body=body, created_at=when, updated_at=when)
+
+
+def review():
+    return note(f"REVIEW {HEAD}\nPASS\n{NODE}\nA stale update cannot overwrite the existing row.", 2)
+
+
+def go():
+    return note(f"GO {HEAD}", 3)
+
+
+def vote(comments, risk=True):
+    return control.decision(comments, HEAD, datetime.fromisoformat(REP), risk, {NODE})[0]
+
+
+def test_risk_requires_concrete_counterexample_on_current_revision():
+    assert vote([go()], risk=False) == "success"
+    assert vote([review(), go()]) == "success"
+    for bad in (note(f"REVIEW {HEAD}", 2), note(f"REVIEW {BASE}\n{NODE}\nold", 2),
+                note(f"REVIEW {HEAD}\nother\nwrong case", 2), note(f"REVIEW {HEAD}\n{NODE}\n ", 2)):
+        assert vote([bad, go()]) == "pending"
+    assert vote([go()]) == "pending"
+    crlf = dict(review(), body=review()["body"].replace("\n", "\r\n"))
+    assert vote([crlf, go()]) == "success"
+    fail = note(f"REVIEW {HEAD}\nFAIL\n{NODE}\nA stale update was accepted.", 4)
+    assert vote([review(), fail, note(f"GO {HEAD}", 5)]) == "pending"
+    assert vote([note(f"REVIEW {HEAD}\n{NODE}\nFAIL", 2), go()]) == "pending"
+
+
+def test_go_is_commit_specific_and_follows_checks_and_review():
+    for invalid in (note("GO", 3), note(f"GO {HEAD}", 0), note(f"GO {HEAD}", 1),
+                    note(f"GO {BASE}", 3), note(f"GO {HEAD}", 3, actor=12345),
+                    {**go(), "updated_at": "2026-12-18T13:00:00Z"}):
+        assert vote([review(), invalid]) == "pending"
+    assert vote([review(), go(), note(f"STOP {HEAD}", 4)]) == "pending"
+
+
+def checks():
+    return [dict(name=name, id=i, head_sha=HEAD, app={"id": control.ACTIONS},
+                 status="completed", conclusion="success", completed_at=REP)
+            for i, name in enumerate(("test", "handoff-contract"), 1)]
+
+
+@pytest.mark.parametrize("change", [{"conclusion": "skipped"}, {"conclusion": "failure"},
+                                    {"app": {"id": 123}}, {"head_sha": BASE}, {"status": "in_progress"}])
+def test_never_substitute_checks_from_another_revision_or_source(change):
+    runs = checks()
+    runs[0].update(change)
+    with pytest.raises(ValueError):
+        control.passed_at(runs, HEAD)
+
+
+class Remote:
+    def __init__(self):
+        self.map = plan()
+        self.runs = checks()
+        path = proof.MAP.format(1340)
+        self.files = [{"filename": path}, {"filename": "scripts/check.py"}]
+        self.comments = [review(), go()]
+        self.pr = dict(number=20, state="open", head={"sha": HEAD, "ref": BRANCH,
+                       "repo": {"full_name": sync.REPOSITORY}}, draft=False, changed_files=2,
+                       base={"sha": BASE, "ref": "main"},
+                       body=f"""Part of MET-211
+Refs #1340
+Change class: C
+Rewrite risk: none
+Touches lifecycle invariants: no
+Promise: Verify proof
+Proof: Regression tests
+{sync.REPO_URL}/blob/{HEAD}/{path}""")
+
+    def github(self, path):
+        data = json.dumps(self.map).encode()
+        facts = {
+            "/pulls/20": self.pr, "/branches/main": {"commit": {"sha": BASE}},
+            "/issues/1340": active()[1], "/issues/1340/events?&per_page=100&page=1": [],
+            "/issues?state=all&labels=linear%3AMET-211&per_page=100&page=1": [],
+            "/pulls/20/files?&per_page=100&page=1": self.files,
+            "/issues/20/comments?&per_page=100&page=1": self.comments,
+            f"/commits/{HEAD}/check-runs?filter=latest&per_page=100":
+                {"total_count": len(self.runs), "check_runs": self.runs},
+            f"/contents/{proof.MAP.format(1340)}?ref={HEAD}":
+                {"encoding": "base64", "size": len(data), "type": "file",
+                 "content": base64.b64encode(data).decode()},
+            "/actions/jobs/1": {"head_sha": HEAD, "workflow_name": "ci", "name": "test", "conclusion": "success",
+                                "steps": [{"name": control.STEP, "conclusion": "success"}]},
+        }
+        return deepcopy(facts[path.removeprefix(control.ROOT)])
+
+    def linear(self, query, variables):
+        return {"issue": active()[0]}
+
+
+def test_complete_pr_and_recheck_after_changed_evidence():
+    api = Remote()
+    emitted = []
+    publish = lambda head, state, message: emitted.append((head, state))
+    control.reconcile(api, 20, publish)
+    assert emitted == [(HEAD, "success")]
+    api.comments = [go()]
+    control.reconcile(api, 20, publish)
+    assert emitted[-1] == (HEAD, "pending")
+    api.map["criteria"]["AC1"] = "stale"
+    with pytest.raises(ValueError):
+        control.reconcile(api, 20, publish)
+    assert emitted[-1] == (HEAD, "failure")
+
+
+def test_controller_never_executes_pr_code_or_gets_merge_permission():
+    workflow = yaml.safe_load(Path(".github/workflows/agent-control.yml").read_text())
+    assert {k for k, v in workflow["permissions"].items() if v == "write"} == {"statuses"}
+    steps = workflow["jobs"]["reconcile"]["steps"]
+    assert steps[0]["with"] == {"ref": "refs/heads/main", "persist-credentials": False}
+    assert [s["run"] for s in steps if "run" in s] == ["python -m scripts.agent_control"]
+
+
+def test_push_stops_if_commit_or_assignment_changes_during_tests(tmp_path, monkeypatch):
+    record = dict(assignment=assigned(), branch=BRANCH, head=HEAD, base=BASE, issued=100)
+    path = tmp_path / "assignment.json"
+    path.write_text(json.dumps(record))
+    monkeypatch.setattr(proof, "assignment_path", lambda: path)
+    monkeypatch.setattr(proof.time, "time", lambda: 101)
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "LINEAR_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    facts = {"branch": BRANCH, "show": json.dumps(plan()), "rev-parse": HEAD, "status": "",
+             "merge-base": BASE, "ls-remote": BASE + " refs/heads/main"}
+
+    def git(*args):
+        return BASE if args == ("rev-parse", "origin/main") else facts[args[0]]
+
+    monkeypatch.setattr(proof, "git", git)
+    args = ("origin", sync.REPO_URL, [f"refs/heads/{BRANCH} {HEAD} refs/heads/{BRANCH} {BASE}"])
+    monkeypatch.setattr(proof, "verify_local", lambda *_: None)
+    proof.push(*args)
+    for key, changed in (("rev-parse", BASE), ("ls-remote", HEAD), ("status", "dirty")):
+        old = facts[key]
+        monkeypatch.setattr(proof, "verify_local", lambda *_: facts.update({key: changed}))
+        with pytest.raises(ValueError):
+            proof.push(*args)
+        facts[key] = old
+    monkeypatch.setattr(proof, "verify_local", lambda *_: path.write_text("{}"))
+    with pytest.raises(ValueError):
+        proof.push(*args)
+    path.write_text(json.dumps({**record, "issued": -1000}))
+    with pytest.raises(ValueError, match="Refresh"):
+        proof.push(*args)
+
+
+def test_legacy_pr_has_no_passing_status_and_does_not_break_rollout():
+    api = Remote()
+    api.files = [{"filename": "README.md"}]
+    api.pr["changed_files"] = 1
+    control.reconcile(api, 20, lambda *_: pytest.fail("Legacy PR must not get a result"))
+
+
+def test_suite_checks_merge_tree_and_actual_test_on_trusted_map(tmp_path, monkeypatch):
+    manifest = proof.MAP.format(1340)
+    monkeypatch.setattr(proof, "git", lambda *args: {"show": json.dumps(plan()),
+                                                       "diff": manifest, "rev-parse": HEAD}[args[0]])
+    revisions = []
+    monkeypatch.setattr(proof, "check_revision", lambda base, head: revisions.append((base, head)))
+    results = {NODE: "passed"}
+    monkeypatch.setattr(proof, "read_suite", lambda *_: type("Suite", (), {"status": results}))
+    proof.verify_suite(BASE, HEAD, tmp_path / "report.json")
+    assert revisions == [(BASE, HEAD)]
+    results[NODE] = "skipped"
+    with pytest.raises(ValueError, match="AC1"):
+        proof.verify_suite(BASE, HEAD, tmp_path / "report.json")
+
+
+def test_ci_step_absent_or_skipped_never_counts_as_evidence():
+    class MissingStep(Remote):
+        def github(self, path):
+            data = super().github(path)
+            if path.endswith("/actions/jobs/1"):
+                data["steps"][0]["conclusion"] = "skipped"
+            return data
+
+    emitted = []
+    with pytest.raises(ValueError, match="test job"):
+        control.reconcile(MissingStep(), 20, lambda _, state, __: emitted.append(state))
+    assert emitted == ["failure"]
+
+
+def test_edited_veto_never_reinstates_old_positive_result():
+    for veto in (note(f"STOP {HEAD}", 4), note(f"REVIEW {HEAD}\nFAIL\n{NODE}\nUnexpected result", 4)):
+        veto["updated_at"] = "2026-12-18T12:00:05Z"
+        assert vote([review(), go(), veto]) == "pending"
+
+
+@pytest.mark.parametrize("event", ["stop", "draft", "new_head"])
+def test_concurrent_withdrawal_prevents_publication_of_success(event):
+    class ConcurrentChange(Remote):
+        def github(self, path):
+            data = super().github(path)
+            if "/comments?" in path:
+                if event == "stop" and len(self.comments) == 2:
+                    self.comments.append(note(f"STOP {HEAD}", 4))
+                if event == "draft":
+                    self.pr["draft"] = True
+                if event == "new_head":
+                    self.pr["head"]["sha"] = "c" * 40
+            return data
+
+    emitted = []
+    callback = lambda _, state, __: emitted.append(state)
+    if event == "stop":
+        control.reconcile(ConcurrentChange(), 20, callback)
+        assert emitted == ["pending"]
+    else:
+        with pytest.raises(ValueError):
+            control.reconcile(ConcurrentChange(), 20, callback)
+        assert emitted == ["failure"]
+
+
+@pytest.mark.parametrize("body", [f"STOP {HEAD}\nExplanation added", "Withdrawn", f"Revised REVIEW {HEAD}\nFAIL"])
+def test_edit_cannot_erase_a_later_veto(body):
+    edited = dict(note(body, 4), updated_at="2026-12-18T12:00:05Z")
+    assert vote([review(), go(), edited]) == "pending"
+    assert vote([review(), go(), edited, note(f"GO {HEAD}", 6)]) == "pending"
+    renewed = note(review()["body"], 6)
+    assert vote([review(), go(), edited, renewed, note(f"GO {HEAD}", 7)]) == "success"
+    assert vote([go(), edited], risk=False) == "pending"
+    assert vote([review(), go(), dict(edited, user={"id": 123})]) == "success"
+
+
+def test_browser_proof_matches_exact_skipped_case_and_merge(monkeypatch, tmp_path):
+    path = proof.MAP.format(1340)
+    node = "tests/test_web.py::TestForm::test_submit[ipv6::1]"
+    expected = plan()
+    expected["tests"]["AC1"] = node
+    monkeypatch.setattr(proof, "git", lambda *args: {"show": json.dumps(expected), "diff": path,
+                                                      "rev-parse": HEAD}[args[0]])
+    monkeypatch.setattr(proof, "check_revision", lambda *_: None)
+    status = {node: "skipped"}
+    monkeypatch.setattr(proof, "read_suite", lambda *_: type("Suite", (), {"status": status}))
+    case = ["tests.test_web.TestForm", "test_submit[ipv6::1]"]
+    def verify():
+        proof.verify_suite(BASE, HEAD, tmp_path / "report.json")
+    monkeypatch.setenv("BROWSER_COMMIT", HEAD)
+    monkeypatch.setenv("BROWSER_CASES", json.dumps([case]))
+    verify()
+    for cases in ([], [case, case], [[case[0], "test_submit[other]"]], [["other", case[1]]]):
+        monkeypatch.setenv("BROWSER_CASES", json.dumps(cases))
+        with pytest.raises(ValueError):
+            verify()
+    monkeypatch.setenv("BROWSER_CASES", json.dumps([case]))
+    monkeypatch.setenv("BROWSER_COMMIT", BASE)
+    with pytest.raises(ValueError):
+        verify()
+    monkeypatch.setenv("BROWSER_COMMIT", HEAD)
+    for result in ("failed", "error", None):
+        status[node] = result
+        with pytest.raises(ValueError, match="AC1"):
+            verify()
+    status.clear()
+    with pytest.raises(ValueError, match="AC1"):
+        verify()
+
+
+def test_browser_evidence_comes_from_required_browser_job(tmp_path):
+    jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
+    assert "browser" in jobs["test"]["needs"]
+    step = next(s for s in jobs["test"]["steps"] if s.get("name") == control.STEP)
+    assert step["env"]["BROWSER_CASES"] == "${{ needs.browser.outputs.cases }}"
+    assert step["env"]["BROWSER_COMMIT"] == "${{ needs.browser.outputs.tested_commit }}"
+    assert jobs["browser"]["outputs"]["tested_commit"] == "${{ steps.chromium.outputs.tested_commit }}"
+
+    run = next(s["run"] for s in jobs["browser"]["steps"] if s.get("id") == "chromium")
+    script = run.split("python - <<'PYCODE'\n", 1)[1].split("\nPYCODE", 1)[0]
+    (tmp_path / "output").mkdir()
+    output = tmp_path / "github_output"
+    for tag in ("skipped", "failure", "error", ""):
+        result = f"<{tag}/>" if tag else ""
+        (tmp_path / "output/browser.xml").write_text(
+            f'<testsuite><testcase classname="mod" name="test_case">{result}</testcase></testsuite>'
+        )
+        process = subprocess.run(
+            [sys.executable, "-c", script], cwd=tmp_path,
+            env={**os.environ, "GITHUB_OUTPUT": str(output)}, capture_output=True,
+        )
+        if tag:
+            assert process.returncode != 0 and not output.exists()
+        else:
+            assert process.returncode == 0, process.stderr
+            assert json.loads(output.read_text().removeprefix("cases=")) == [["mod", "test_case"]]
