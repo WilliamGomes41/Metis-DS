@@ -453,6 +453,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      statuses: read
     if: ${{ always() }}
     needs: [preflight, suite, browser, characterization-evidence]
     runs-on: ubuntu-latest

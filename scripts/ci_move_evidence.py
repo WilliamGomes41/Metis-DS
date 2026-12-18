@@ -94,7 +94,31 @@ def dedicated(kind, head, merge):
     return report_cases(data, merge, reports)
 
 
-def supplemental(report, status, paths, head, merge):
+LOCAL_CONTEXT = 'metis/local-source-proof'
+LOCAL_CASES = tuple(
+    'tests/test_annotation_strength_label_pdf.py::'
+    f'test_original_smetten_pdf_strength_label_reaches_review[{mode}]'
+    for mode in ('automatic', 'manual')
+)
+
+
+def local_description(pr, base, head):
+    payload = json.dumps([str(pr), base, head, LOCAL_CASES, 'legacy-comparison'], separators=(',', ':'))
+    return '2 passed / legacy-comparison / sha256:' + hashlib.sha256(payload.encode()).hexdigest()
+
+
+def verify_local(base, head):
+    # GitHub returns newest first. Never fall back to an older success.
+    statuses = api(f'commits/{head}/statuses?per_page=100')
+    latest = next((s for s in statuses if s['context'].lower() == LOCAL_CONTEXT), None)
+    if (os.environ['GITHUB_REPOSITORY'] != 'WilliamGomes41/Metis-DS'
+            or not latest or latest['creator']['login'] != 'WilliamGomes41'
+            or latest['state'] != 'success' or latest['context'] != LOCAL_CONTEXT
+            or latest['description'] != local_description(os.environ['MOVE_PR'], base, head)):
+        raise ValueError('Missing revision-bound local source proof')
+
+
+def supplemental(report, status, paths, head, merge, base):
     """read_suite already validated this XML against ordered, unique node IDs."""
     result = set()
     pending = set()
@@ -116,6 +140,10 @@ def supplemental(report, status, paths, head, merge):
             result.add(node)
         else:
             pending.add((node, case.attrib['classname'], case.attrib['name']))
+    local = {node for node, _, _ in pending if node in LOCAL_CASES}
+    if local:
+        verify_local(base, head)
+        result.update(local)
     for kind, (_, reports) in WORKFLOWS.items():
         required = [(node, (name, test)) for node, name, test in pending
                     if node.partition('::')[0].removesuffix('.py').replace('/', '.') in reports.values()]

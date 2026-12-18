@@ -96,7 +96,7 @@ def main(base, head, report):
     paths = selection(changes, tests)
     if paths:
         suite = read_suite(report, merge)
-        extra = ci_move_evidence.supplemental(report, suite.status, paths, head, merge)
+        extra = ci_move_evidence.supplemental(report, suite.status, paths, head, merge, base)
         verify(paths, suite.status, json.loads(os.environ['BROWSER_CASES']), extra)
         print('Executed selection:', *sorted(paths))
     else:

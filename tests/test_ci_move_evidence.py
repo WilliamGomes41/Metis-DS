@@ -88,7 +88,7 @@ def supplement(tmp_path, case=CASE, *, confirmed=True, xml='<skipped type="pytes
     report.write_text(json.dumps({'shards': [{'selected': [case], 'strict_xfails': [case] if confirmed else []}]}))
     report.with_suffix('.xml').write_text(XML.replace('mode::x', case.split('[')[1][:-1]).replace(
         '</testcase>', xml + '</testcase>'))
-    return evidence.supplemental(report, {case: 'skipped'}, {PATH}, 'head', 'merge')
+    return evidence.supplemental(report, {case: 'skipped'}, {PATH}, 'head', 'merge', 'base')
 
 
 def test_exact_proof_only(tmp_path, service):
@@ -128,3 +128,36 @@ def test_no_fallback_to_older_success(service, monkeypatch):
     monkeypatch.setattr(evidence, 'api', failed)
     with pytest.raises(ValueError, match='successful proof job'):
         evidence.dedicated('docling', 'head', 'merge')
+
+
+@pytest.mark.parametrize('bad', ['creator', 'pr', 'head', 'base', 'missing', 'retry', 'context', None])
+def test_local_source_proof(tmp_path, monkeypatch, bad):
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'WilliamGomes41/Metis-DS')
+    monkeypatch.setenv('MOVE_PR', '17')
+    status = dict(context=evidence.LOCAL_CONTEXT, creator={'login': 'WilliamGomes41'},
+                  state='success', description=evidence.local_description('17', 'base', 'head'))
+    history = [status]
+    if bad == 'creator':
+        status['creator']['login'] = 'another'
+    if bad == 'context':
+        status['context'] = 'unrelated'
+    if bad == 'missing':
+        history.clear()
+    if bad == 'retry':
+        history.insert(0, dict(status, state='failure'))
+    if bad in ('pr', 'head', 'base'):
+        args = dict(pr='17', head='head', base='base')
+        args[bad] = 'other'
+        status['description'] = evidence.local_description(**args)
+    monkeypatch.setattr(evidence, 'api', lambda path: history)
+    report = tmp_path / 'suite.json'
+    report.write_text('{"shards":[]}')
+    nodes = (*evidence.LOCAL_CASES, evidence.LOCAL_CASES[0] + '-different')
+    xml = '<testcase classname="a" name="b"><skipped type="pytest.skip"/></testcase>'
+    report.with_suffix('.xml').write_text('<testsuite>' + xml * 3 + '</testsuite>')
+    args = (report, dict.fromkeys(nodes, 'skipped'), {nodes[0].split('::')[0]}, 'head', 'merge', 'base')
+    if bad:
+        with pytest.raises(ValueError, match='local source proof'):
+            evidence.supplemental(*args)
+    else:
+        assert evidence.supplemental(*args) == set(evidence.LOCAL_CASES)
