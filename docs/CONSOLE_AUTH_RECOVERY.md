@@ -52,7 +52,9 @@ apart akkoord het vastgelegde rollbackpunt met Entra ingeschakeld. Laat geen
 worker met lokale aanmelding naast een Entra-worker draaien.
 
 Herstel voor een configuratiefout geen database. Gebruik bij noodzakelijk
-gegevensherstel de bestaande workflowherstelprocedure offline. Controleer
+gegevensherstel de [workflowherstelprocedure](RUNTIME_DATA_RECOVERY.md) offline.
+Herstel documenten en kennisobjecten samen. Bewijs de integriteit van zowel
+de publicaties als de workflow voordat de console weer opengaat. Controleer
 koppelingen, blokkeringen, historische accounts en reviewer-ID's opnieuw.
 Herstel geen aanmeldflows of sessiemarkers. Vereis na gegevensherstel een
 verse Microsoft-aanmelding.

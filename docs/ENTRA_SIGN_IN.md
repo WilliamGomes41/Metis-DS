@@ -229,11 +229,11 @@ sessies en verwijderen van de historische status. Oude Entra-code kan bij een
 ongekoppeld historisch account weigeren te starten; dat is geen reden om de status
 of triggers te verwijderen. Herstel de laatste werkende Entra-configuratie terwijl de console offline is.
 
-Workflow-back-ups gebruiken voortaan formaatversie **5**, inclusief historische
-accountstatus. Oudere versies van de herstelsoftware weigeren dit formaat;
-herstellen met oude software mag deze status niet stilzwijgend verliezen.
-Versie-4 workflow-archieven moeten opnieuw worden geëxporteerd vóór gebruik met
-de nieuwe herstelsoftware. Azure-herstel naar een tijdstip vóór uitfasering bevat
+Sinds versie 5 bevatten workflowarchieven de historische accountstatus.
+Gebruik voor nieuwe back-ups en herstel de [actuele herstelprocedure](RUNTIME_DATA_RECOVERY.md).
+Gebruik geen oudere herstelsoftware die de accountstatus kan verliezen.
+Exporteer versie-4-archieven opnieuw vanuit de oorspronkelijke database.
+Azure-herstel naar een tijdstip vóór uitfasering bevat
 uiteraard de toenmalige toegang: pas uitfasering opnieuw toe voordat die database
 voor aanmelding beschikbaar komt. Herstellen betekent geen heractivering.
 
