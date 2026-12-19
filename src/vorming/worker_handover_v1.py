@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 import uuid
 
 from src.console_error import ConsoleError
+from src.vorming.processing_trace_v1 import ProcessingLoopHealth
 from src.vorming import processing_retry_v1 as retry_clock
 from src.vorming.processing_document_budget_v1 import leased, document_scoped, budget as document_budget, worker_expired
 from src.vorming.source_selection_authorization_v1 import authorize_account
@@ -36,15 +37,19 @@ def worker_execution(stop_event, *, console, sid, attempt):
     heartbeat = None
     if leased(attempt):
         def maintain():
+            health = ProcessingLoopHealth(LOG, 'source_worker_lease_renewal', attempt=attempt.get('attempt_id'))
             while not ended.wait(HEARTBEAT_SECONDS):
                 try:
-                    if not renew(console, sid, attempt):
-                        return
+                    renewed = renew(console, sid, attempt)
                 except Exception:
                     # Loss of a database connection grants no additional time.
                     # Existing protected writes still reject an expired lease.
-                    LOG.warning('source_worker_lease_renewal_stopped')
+                    health.failed()
                     continue
+                if not renewed:
+                    health.failed(terminal_event='source_worker_lease_lost')
+                    return
+                health.succeeded()
         heartbeat = Thread(target=maintain, daemon=True, name='source-worker-lease')
         heartbeat.start()
     try:

@@ -511,3 +511,46 @@ def test_budget_stop_counts_the_same_on_every_worker_path(tmp_path, production_c
     with console.workflow_document_store._connect() as con:
         assert con.execute('SELECT result_hash,payload FROM workflow.formation_task_results WHERE attempt_id=%s',
             (attempt['attempt_id'],)).fetchall() == results
+
+
+@pytest.mark.parametrize('broken_log', [False, True])
+def test_heartbeat_distinguishes_retry_recovery_and_lease_loss(monkeypatch, caplog, broken_log):
+    from threading import Event
+    from src.vorming import worker_handover_v1 as handover
+
+    lost = Event()
+    renewals = []
+    monkeypatch.setattr('src.vorming.processing_trace_v1.monotonic', lambda: len(renewals) * 30)
+
+    def renew(console, sid, attempt):
+        renewals.append(sid)
+        if len(renewals) in {1, 2, 4}:
+            raise ConnectionError('private connection details')
+        if len(renewals) == 3:
+            return True
+        lost.set()
+        return False
+
+    if broken_log:
+        def unavailable(*args, **kwargs):
+            raise OSError('private telemetry failure')
+        monkeypatch.setattr(handover.LOG, 'warning', unavailable)
+        monkeypatch.setattr(handover.LOG, 'info', unavailable)
+    monkeypatch.setattr(handover, 'renew', renew)
+    monkeypatch.setattr(handover, 'HEARTBEAT_SECONDS', .001)
+    attempt = {'attempt_id': 'pa_' + '1' * 32, 'dispatch': {'version': 'source-dispatch-v3'}}
+    with caplog.at_level('INFO', logger=handover.__name__):
+        with handover.worker_execution(None, console=None, sid='private source', attempt=attempt):
+            assert lost.wait(5)
+    assert len(renewals) == 5
+    if broken_log:
+        return
+    messages = [m for m in caplog.messages if m.startswith('source_worker_lease_')]
+    assert [m.split()[0] for m in messages] == [
+        'source_worker_lease_renewal_failed', 'source_worker_lease_renewal_failed',
+        'source_worker_lease_renewal_recovered', 'source_worker_lease_renewal_failed',
+        'source_worker_lease_lost',
+    ]
+    assert 'consecutive_failures=2' in messages[1] and 'seconds_since_success=unknown' in messages[1]
+    assert 'consecutive_failures=1' in messages[3] and 'seconds_since_success=30' in messages[3]
+    assert 'private' not in caplog.text

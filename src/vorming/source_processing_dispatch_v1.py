@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from threading import Event
 
 from src.console_error import ConsoleError
+from src.vorming.processing_trace_v1 import ProcessingLoopHealth
 from src.vorming.processing_retry_v1 import assert_active, expire_running, now
 
 LOG = logging.getLogger(__name__)
@@ -117,6 +118,7 @@ class SourceProcessingDispatcher:
         self.max_workers = 2
         self.shutdown_grace = shutdown_grace
         self.stopping = Event()
+        self.scan_health = ProcessingLoopHealth(LOG, "source_dispatch_scan")
         self.scan_after = None  # disposable fairness cursor, never command state
 
     def notify(self, sid, attempt):
@@ -168,6 +170,7 @@ class SourceProcessingDispatcher:
         for sid, attempt in await asyncio.to_thread(pending, self.console, limit=room, after_snapshot=self.scan_after):
             self.scan_after = sid
             self.notify(sid, attempt)
+        self.scan_health.succeeded()
 
     async def _poll(self):
         while True:
@@ -175,7 +178,7 @@ class SourceProcessingDispatcher:
             try:
                 await self.scan()
             except Exception:
-                LOG.warning("source_dispatch_scan_failed")
+                self.scan_health.failed()
 
     async def start(self):
         await asyncio.to_thread(retire_open_tree_attempts, self.console)

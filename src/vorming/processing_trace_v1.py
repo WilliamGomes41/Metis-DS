@@ -7,6 +7,7 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
+from time import monotonic
 
 from src.section_incident_v1 import choice, identifier, number, timestamp
 
@@ -40,6 +41,38 @@ def sha(value):
 
 def attempt_id(value):
     return token(value, r'pa_[0-9a-f]{32}')
+
+
+class ProcessingLoopHealth:
+    """One local scan loop or heartbeat. No lease or scheduling authority."""
+
+    def __init__(self, logger, operation, *, attempt=None):
+        self.logger = logger
+        self.operation = operation
+        self.attempt = attempt_id(attempt)
+        self.failures = 0
+        self.last_success = None
+
+    def failed(self, *, terminal_event=None):
+        self.failures += 1
+        age = 'unknown' if self.last_success is None else int(monotonic() - self.last_success)
+        event = terminal_event or self.operation + '_failed'
+        self._emit(self.logger.warning, event,
+                   f'consecutive_failures={self.failures} seconds_since_success={age}')
+
+    def succeeded(self):
+        self.last_success = monotonic()
+        if self.failures:
+            event = self.operation + '_recovered'
+            self._emit(self.logger.info, event, f'previous_failures={self.failures}')
+            self.failures = 0
+
+    def _emit(self, log, event, details):
+        try:
+            log('%s %s', event, details, extra={'event': event, 'attempt_id': self.attempt})
+        except Exception:
+            # A failing telemetry handler must not stop discovery or renewal.
+            return
 
 
 def runtime_identity():
