@@ -282,6 +282,9 @@ def test_revision_materialisation_discards_unselected_additional_refs(tmp_path, 
 
 @pytest.mark.parametrize("kind,text,cue", [
     ("definition", "Koorts is een verhoging van de lichaamstemperatuur.", "is een"),
+    ("definition", "Zelfzorg is de zorg die iemand zelf uitvoert.", "is de"),
+    ("definition", "Zelfzorgondersteuning is de gezamenlijke afstemming tussen cliënt en zorgverlener.", "is de"),
+    ("definition", "Herstel is het proces dat volgt op ziekte.", "is het"),
     ("condition", "Indien de temperatuur hoog is, volgt een controle.", "Indien"),
     ("condition", "Als de temperatuur hoog is, volgt een controle.", "Als"),
     ("exception", "Tenzij de temperatuur hoog is, volgt een controle.", "Tenzij"),
@@ -298,7 +301,10 @@ def test_legacy_type_evidence_requires_a_matching_cue(kind, text, cue):
     positive = admit(text)
     assert positive["gate_result"] == "allowed", positive["reason_codes"]
     assert positive["type_evidence_spans"] == [cue]
-    for unrelated in ("De temperatuur is vandaag stabiel.", "De werkgroep adviseert de arts de pols te meten."):
+    for unrelated in ("De temperatuur is vandaag stabiel.", "De werkgroep adviseert de arts de pols te meten.",
+                      "Vandaag is de temperatuur stabiel.", "Nu is het warm.",
+                      "Vandaag is de temperatuur tussen 36 en 37 graden.",
+                      "Een systematische waarneming maakt veranderingen in gedrag herkenbaar."):
         negative = admit(unrelated)
         assert negative["type_evidence_spans"] == []
         assert negative["gate_result"] == "blocked"

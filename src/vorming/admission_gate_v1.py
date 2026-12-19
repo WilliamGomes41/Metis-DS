@@ -123,7 +123,12 @@ _ADVISEERT_PARSE_RE = re.compile(
 _TE_INF_RE = re.compile(r"\bte\s+\w+\b", re.I)
 _IMPLICIET_RE = re.compile(r"\bimpliciet\b", re.I)
 _LOCATOR_LINES_RE = re.compile(r"lines:(\d+)-(\d+)")
-_DEFINITION_CUE_RE = re.compile(r"\b(?:is een|wordt genoemd|definitie|betekent)\b", re.I)
+_DEFINITION_CUE_RE = re.compile(
+    r"\b(?:is een|wordt genoemd|definitie|betekent"
+    # A definite article needs a description, not just "Vandaag is de temperatuur stabiel".
+    r"|is (?:de|het)(?=(?: [\w-]+){1,3} (?:die|dat|waarbij|tussen) [^\W\d_]))\b",
+    re.I,
+)
 
 _LITERAL_CONTRACT_FIELDS = {
     "recommendation": (
