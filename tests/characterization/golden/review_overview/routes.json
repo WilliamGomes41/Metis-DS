@@ -133,6 +133,24 @@
       ]
     ],
     [
+      "/annotations/document-context",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/annotations/document-context",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/document-context/search",
+      [
+        "POST"
+      ]
+    ],
+    [
       "/annotations/editor.js",
       [
         "GET"

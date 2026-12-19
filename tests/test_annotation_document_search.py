@@ -25,6 +25,7 @@ from src.vorming import human_annotation_v1 as annotation
 from src.vorming import confirmed_document_structure_v1 as structure
 from tests.test_human_annotation_postgres import anchor, command
 from tests.test_annotation_suggestions import configure, provider
+from tests.test_annotation_document_context_build import EXCLUSION
 
 
 def block(text, heading='Reikwijdte'):
@@ -43,7 +44,19 @@ def test_literal_guideline_clauses_and_negation_survive_separate_searches(monkey
             'role': role, 'quote': expected, 'block_id': 'a', 'start': start, 'end': start + len(expected)}])
 
 
+def test_guideline_exclusion_with_bij_is_literal_and_needs_no_model(monkeypatch):
+    monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model route'))
+    prefix = 'Afbakening. '
+    passage = block(prefix + EXCLUSION, 'Afbakening')
+    assert search.search('exception', [passage]) == ('found', [{
+        'block_id': 'a', 'start': len(prefix), 'end': len(prefix + EXCLUSION),
+        'quote': EXCLUSION, 'role': 'exception'}])
+    for role in ('population', 'scope'):
+        assert search.search(role, [block('Deze richtlijn geldt niet bij patiënten in de thuiszorg.')]) == ('not_found', [])
+
+
 @pytest.mark.parametrize('text', [
+    'Dit advies geldt niet bij acute brandwonden.',
     'De lezers zijn verpleegkundigen die patiënten in het ziekenhuis begeleiden.',
     'Setting: ziekenhuis (studie).',
     'Het onderzoek onder bewoners sloot mensen met hartklachten uit.',
@@ -59,6 +72,8 @@ def test_local_readers_studies_and_silence_never_become_document_fields(monkeypa
 
 
 @pytest.mark.parametrize('parent,heading,text', [
+    ('Onderzoek', 'Afbakening', EXCLUSION),
+    ('Aanbeveling 2', 'Afbakening', EXCLUSION),
     ('Studies', 'Doelpopulatie', 'Doelpopulatie: volwassenen van 65 jaar en ouder.'),
     ('Onderzoek', 'Setting', 'Setting: ziekenhuis.'),
     ('Aanbeveling 2', 'Exclusiecriteria', 'Kinderen zijn uitgesloten.'),

@@ -31,7 +31,8 @@ TOPIC = {
                              r'ouderen|mensen|personen|jongeren|neonaten|zuigelingen|baby|zwangeren)'),
     'scope': re.compile(r'\b(?:zorg(?:domein|sector|omgeving|instelling|setting)|setting|verpleeghui|ziekenhui|'
                         r'thuis|wijkverpleging|huisarts|eerstelijn|tweedelijn|langdurige zorg|ggz|vvt)'),
-    'exception': re.compile(r'\b(?:geldt niet (?:voor|in)|niet (?:van toepassing|bedoeld) (?:op|voor|in)|'
+    'exception': re.compile(r'\b(?:^(?:deze |de )?richtlijn geldt niet bij|geldt niet (?:voor|in)|'
+                            r'niet (?:van toepassing|bedoeld) (?:op|voor|in)|'
                             r'buiten (?:de |het )?(?:reikwijdte|bereik|toepassingsgebied|scope)|'
                             r'uitgezonderd|uitgesloten|geen betrekking op|sluit .+ uit)\b'),
 }
@@ -43,7 +44,7 @@ ANY_DOMAIN = re.compile(r'\bongeacht (?:het |de )?zorg(?:domein|sector|omgeving|
 DIRECT = {
     'population': re.compile(r'^(?:(?:deze |de )?richtlijn (?:geldt|is bedoeld|is van toepassing) voor |doelpopulatie: )'),
     'scope': re.compile(r'^(?:(?:deze |de )?richtlijn (?:geldt|is van toepassing) (?:in|binnen|ongeacht) |setting: )'),
-    'exception': re.compile(r'^(?:(?:deze |de )?richtlijn (?:geldt niet voor|is niet van toepassing (?:op|in)) |'
+    'exception': re.compile(r'^(?:(?:deze |de )?richtlijn (?:geldt niet (?:voor|bij)|is niet van toepassing (?:op|in)) |'
                             r'.+ valt buiten de reikwijdte van (?:deze |de )?richtlijn\b)'),
 }
 MAX_PASSAGES = 40
