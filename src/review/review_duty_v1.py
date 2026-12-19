@@ -130,17 +130,8 @@ def review_stage(
         return None
     if _terminal_without_open_review(obj):
         return None
-    gate = str(admission_of(obj).get("gate_result") or "")
-    if gate == GATE_BLOCKED and (review_path != "boom" or (obj.get("metadata") or {}).get("decision_unit_construction")):
-        return None
-    confirmed = str(obj.get("confirmed_object_type") or "").strip()
-    # A non-allowed gate stays out, including after confirmation.
-    # Headings never use this branch: content_reviewable already refused them.
-    if (
-        review_path != "boom"
-        and gate != GATE_ALLOWED
-        and not (confirmed and not gate)
-    ):
+    # Ordinary candidates already passed content_reviewable, including after confirmation.
+    if review_path == "boom" and is_admission_blocked(obj, review_path=review_path):
         return None
 
     # Governance is a compatibility mirror, never exact-current approval authority.

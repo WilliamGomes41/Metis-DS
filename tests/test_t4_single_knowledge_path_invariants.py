@@ -594,3 +594,43 @@ def test_malformed_persisted_spans_are_not_exact_review_or_publication():
     contract = _authorize(obj)
     assert contract["tuple_authorization"] is False
     assert "source_lineage_incomplete" in contract["blockers"]
+
+
+@pytest.mark.parametrize("confirmed", ["", "definition"])
+@pytest.mark.parametrize("gate", [None, "", True, ["allowed"], {"result": "allowed"},
+                                  "unknown", " allowed ", GATE_BLOCKED, GATE_ALLOWED])
+def test_exact_admission_for_both_review_stages_and_publication(gate, confirmed):
+    obj = _allowed_candidate()
+    obj["confirmed_object_type"] = confirmed
+    if gate is None:
+        del obj["metadata"]["admission"]
+    else:
+        obj["metadata"]["admission"]["gate_result"] = gate
+    obj["metadata"]["review_policy"] = {
+        "contract": "explicit-review-v1", "revision": 1, "primary": "reviewer-bert",
+        "assignments": [{"reviewer_id": "reviewer-anne", "participation": "required"}],
+    }
+    _stamp_hash(obj)
+    first, second = _binding(obj), _binding(obj, "reviewer-anne")
+    allowed = gate == GATE_ALLOWED
+    stages = [
+        review_stage(obj, review_path=REVIEW_PATH, bindings=bindings, fragments=_allowed_source())
+        for bindings in ([], [first], [first, second])
+    ]
+    assert stages == (["first_review", "second_review", None] if allowed else [None] * 3)
+    contract = publish_authorization_contract(
+        obj=obj, bindings=[first, second], uploader_id="other-uploader",
+        immutable_locator=None, fragments=_allowed_source(),
+    )
+    if not allowed:
+        assert not contract["tuple_authorization"]
+        assert not contract["authorization_ok"]
+    elif confirmed:
+        assert contract["authorization_ok"]
+
+
+def test_retained_tree_node_uses_its_original_admission_contract():
+    node = _row("old-node", "node", gate=GATE_BLOCKED)
+    assert review_stage(node, review_path="boom") == "first_review"
+    node["metadata"]["decision_unit_construction"] = {"version": 1}
+    assert review_stage(node, review_path="boom") is None

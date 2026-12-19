@@ -11,6 +11,8 @@ from tests.semantic_fixture_support import bind_fixture_selections
 from pathlib import Path
 
 import pytest
+
+from src.review.knowledge_path_v1 import content_reviewable
 from fastapi.testclient import TestClient
 
 from src.retrieval.answerability_gate_v1 import evaluate_answerability
@@ -299,6 +301,10 @@ def test_changed_confirmed_relations_invalidate_publish_authorization(tmp_path: 
         snapshot_id=receipt["snapshot_id"], object_id=cond["object_id"],
         confirmed_object_type="condition",
     )
+    typed_source = next(obj for obj in console.snapshot_objects(receipt["snapshot_id"])
+                        if obj["object_id"] == cond["object_id"])
+    assert typed_source["confirmed_object_type"] == "condition"
+    assert not content_reviewable(typed_source)
     console.confirm_source_context(
         actor_id=accounts["reviewer"]["account_id"], snapshot_id=receipt["snapshot_id"],
         source_object_id=cond["object_id"], role="context", target_object_ids=[rec["object_id"]],

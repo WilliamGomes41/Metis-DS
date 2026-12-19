@@ -40,7 +40,9 @@ def _gate(obj: dict[str, Any]) -> str:
     admission = _metadata(obj).get("admission")
     if not isinstance(admission, dict):
         return ""
-    return str(admission.get("gate_result") or "").strip()
+    # Admission is a closed decision. Never repair malformed persisted evidence.
+    result = admission.get("gate_result")
+    return result if isinstance(result, str) else ""
 
 
 def _spans(obj: dict[str, Any]) -> list[Any] | None:
