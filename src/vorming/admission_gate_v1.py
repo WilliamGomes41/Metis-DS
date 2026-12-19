@@ -123,12 +123,6 @@ _ADVISEERT_PARSE_RE = re.compile(
 _TE_INF_RE = re.compile(r"\bte\s+\w+\b", re.I)
 _IMPLICIET_RE = re.compile(r"\bimpliciet\b", re.I)
 _LOCATOR_LINES_RE = re.compile(r"lines:(\d+)-(\d+)")
-_DEFINITION_CUE_RE = re.compile(
-    r"\b(?:is een|wordt genoemd|definitie|betekent"
-    # A definite article needs a description, not just "Vandaag is de temperatuur stabiel".
-    r"|is (?:de|het)(?=(?: [\w-]+){1,3} (?:die|dat|waarbij|tussen) [^\W\d_]))\b",
-    re.I,
-)
 
 _LITERAL_CONTRACT_FIELDS = {
     "recommendation": (
@@ -373,7 +367,7 @@ def _enrich_from_text(candidate: dict[str, Any]) -> None:
     proposed = str(candidate.get("proposed_type") or "")
     # Legacy proposals have no bound fields. A prefix, defined term or advice
     # verb is not evidence for a different type. Keep supplied evidence intact.
-    cue = {"definition": _DEFINITION_CUE_RE, "condition": _CONDITION_RE,
+    cue = {"definition": DEFINITION_CUE_RE, "condition": _CONDITION_RE,
            "exception": _EXCEPTION_RE}.get(proposed)
     if cue is None:
         _enrich_recommendation(candidate, text)
@@ -920,7 +914,7 @@ def candidate_from_object(
 from src.vorming.source_reconstruction_v1 import with_reconstruction_cache
 from src.vorming.literal_context_signals_v1 import (
     _ABBREV_RE, _COMPARISON_RE, _COMPARISON_TARGET_RE, _CONDITION_RE,
-    _EXCEPTION_RE, _KNOWN_ABBREVS, _REF_RE, _scan_abbreviations,
+    DEFINITION_CUE_RE, _EXCEPTION_RE, _KNOWN_ABBREVS, _REF_RE, _scan_abbreviations,
     _scan_comparisons, _scan_conditions, _scan_exceptions, _scan_references, leading_condition_cue,
 )
 from src.review.beslisboom_path_v1 import (

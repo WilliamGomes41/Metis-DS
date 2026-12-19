@@ -30,6 +30,14 @@ _REF_RE = re.compile(
 )
 
 
+DEFINITION_CUE_RE = re.compile(
+    r"\b(?:is een|wordt genoemd|definitie|betekent"
+    # A definite article needs a description, not just "Vandaag is de temperatuur stabiel".
+    r"|is (?:de|het)(?=(?: [\w-]+){1,3} (?:die|dat|waarbij|tussen) [^\W\d_]))\b",
+    re.I,
+)
+
+
 _EXCEPTION_RE = re.compile(
     r"\b(?:tenzij|behalve|uitgezonderd|uitzondering)\b",
     re.I,
