@@ -28,7 +28,7 @@ from src.publication.release_scope_v1 import (
     INTERNAL_OBJECT_CHANNEL, PRODUCTION_OBJECT_CHANNEL, OBJECT_RELEASE_CHANNELS,
     release_scope,
 )
-from src.publication.release_scope_postgres_v1 import snapshot_history, verify_release_scopes
+from src.publication.release_scope_postgres_v1 import document_evidence_sql, snapshot_history, verify_release_scopes
 from src.publication.publication_store_error_v1 import (
     CanonicalPublicationStoreError,
 )
@@ -124,6 +124,7 @@ def expected_release_item_set(objects: list[dict[str, Any]]) -> set[tuple[str, s
 class PostgresCanonicalPublicationStore:
     """One transactional authority for canonical versions and published releases."""
 
+    document_evidence_sql = staticmethod(document_evidence_sql)
     verify_release_scopes = staticmethod(verify_release_scopes)
 
     def __init__(
@@ -670,15 +671,14 @@ class PostgresCanonicalPublicationStore:
                     preserve_document_registry = False
                     if logical_document_id and object_release is None:
                         withdrawn_barrier = con.execute(
-                            """
+                            f"""
                             SELECT rel.withdrawn_at
                             FROM audit_events ev
                             JOIN publication_releases rel ON rel.release_id=ev.entity_id
                             WHERE ev.entity_type='release'
                               AND ev.event_type='release_published'
                               AND ev.details->>'logical_document_id'=%s
-                              AND NOT (ev.details ? 'object_release' OR starts_with(ev.entity_id,'release-ko-'))
-                               AND COALESCE(ev.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                              AND {document_evidence_sql('ev')}
                               AND rel.status='withdrawn'
                               AND rel.withdrawn_at IS NOT NULL
                             ORDER BY rel.withdrawn_at DESC
@@ -985,15 +985,14 @@ class PostgresCanonicalPublicationStore:
                         raise CanonicalPublicationStoreError("canonical_active_predecessor_ambiguous")
                     if not active_rows:
                         withdrawn = con.execute(
-                            """
+                            f"""
                             SELECT rel.release_id, rel.release_version
                             FROM audit_events ev
                             JOIN publication_releases rel ON rel.release_id=ev.entity_id
                             WHERE ev.entity_type='release'
                               AND ev.event_type='release_published'
                               AND ev.details->>'logical_document_id'=%s
-                              AND NOT (ev.details ? 'object_release' OR starts_with(ev.entity_id,'release-ko-'))
-                               AND COALESCE(ev.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                              AND {document_evidence_sql('ev')}
                               AND rel.status='withdrawn'
                             ORDER BY rel.withdrawn_at DESC NULLS LAST
                             LIMIT 1
@@ -1099,7 +1098,7 @@ class PostgresCanonicalPublicationStore:
         try:
             with (nullcontext(connection) if connection is not None else self._connect()) as con:
                 rows = con.execute(
-                    """
+                    f"""
                     WITH selected AS (
                         SELECT * FROM unnest(%s::text[],%s::text[],%s::text[])
                             AS chosen(object_id,object_version,content_hash)
@@ -1130,8 +1129,7 @@ class PostgresCanonicalPublicationStore:
                     LEFT JOIN LATERAL (
                         SELECT i.release_id,rel.status AS release_status,rel.published_at,
                                ev.details->>'logical_document_id' AS logical_document_id,
-                               CASE WHEN NOT (ev.details ? 'object_release' OR starts_with(ev.entity_id, 'release-ko-'))
-                                          AND COALESCE(ev.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                               CASE WHEN {document_evidence_sql('ev')}
                                     THEN 'document'
                                     WHEN ev.details->>'release_scope'='knowledge_object'
                                          AND ev.details ? 'object_release' THEN 'knowledge_object' END AS release_scope
@@ -1199,8 +1197,7 @@ class PostgresCanonicalPublicationStore:
                         JOIN publication_releases rel ON rel.release_id=ev.entity_id
                         WHERE ev.entity_type='release' AND ev.event_type='release_published'
                           AND history.release_scope='document'
-                          AND NOT (ev.details ? 'object_release' OR starts_with(ev.entity_id,'release-ko-'))
-                               AND COALESCE(ev.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                          AND {document_evidence_sql('ev')}
                           AND COALESCE(history.logical_document_id,'')<>''
                           AND ev.details->>'logical_document_id'=history.logical_document_id
                           AND rel.published_at>history.published_at

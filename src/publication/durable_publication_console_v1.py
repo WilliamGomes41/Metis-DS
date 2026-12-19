@@ -105,15 +105,14 @@ class DurablePublicationConsole(DocumentStatusReadinessMixin, ReviewClosureConso
         try:
             with store._connect() as con:
                 release = con.execute(
-                    """
+                    f"""
                     SELECT rel.release_id, rel.status, rel.published_at,
                            ev.details->>'logical_document_id' AS logical_document_id
                     FROM audit_events ev
                     JOIN publication_releases rel ON rel.release_id=ev.entity_id
                     WHERE ev.entity_type='release'
                       AND ev.event_type='release_published'
-                      AND NOT (ev.details ? 'object_release' OR starts_with(ev.entity_id,'release-ko-'))
-                               AND COALESCE(ev.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                      AND {PostgresCanonicalPublicationStore.document_evidence_sql('ev')}
                       AND ev.details->>'snapshot_id'=%s
                     ORDER BY rel.published_at DESC
                     LIMIT 1
@@ -159,14 +158,13 @@ class DurablePublicationConsole(DocumentStatusReadinessMixin, ReviewClosureConso
                     return {"release_status": "published", "serving_status": "active"}
                 if active_same == 0 and logical_document_id:
                     later_release = con.execute(
-                        """
+                        f"""
                         SELECT 1
                         FROM audit_events ev
                         JOIN publication_releases rel ON rel.release_id=ev.entity_id
                         WHERE ev.entity_type='release'
                           AND ev.event_type='release_published'
-                          AND NOT (ev.details ? 'object_release' OR starts_with(ev.entity_id,'release-ko-'))
-                               AND COALESCE(ev.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                          AND {PostgresCanonicalPublicationStore.document_evidence_sql('ev')}
                           AND rel.release_id<>%s
                           AND ev.details->>'logical_document_id'=%s
                           AND rel.published_at>%s

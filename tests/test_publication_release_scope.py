@@ -9,6 +9,7 @@
 # release-control-evidence: releasebewijs
 """
 from copy import deepcopy
+from itertools import product
 import json
 
 import pytest
@@ -24,6 +25,7 @@ from src.publication.canonical_publication_postgres_v1 import (
 from src.publication.publication_chain_recovery_v1 import (
     PostgresPublicationBackupAdapter, backup_publication_chain, check_chain_integrity, restore_publication_chain,
 )
+from src.publication.release_scope_v1 import document_evidence
 from src.settings.api_access_v1 import PostgresApiAccessStore
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from tests.postgres_support import database
@@ -32,6 +34,29 @@ from tests.test_logical_document_withdrawal_v1 import _publish
 from tests.test_product_api_postgres_authority_v1 import _paths
 from tests.test_publish_knowledge_object_postgres import _approve_successor_version, _build_case, _selection, _session
 from tests.test_vsa_publish_readiness_ui_v1 import MemorySourceStore
+
+
+def test_document_history_matches_python_evidence(production_console):
+    console = production_console()
+    values = ("document", "knowledge_object", None, "other", False, {}, [])
+    scopes = [{}] + [{"release_scope": value} for value in values]
+    markers = [{}, {"object_release": None}, {"object_release": {}}]
+    cases = product(("release-", "release-ko-"), scopes, markers)
+    events = [
+        (f"{prefix}{index}", {"snapshot_id": f"snapshot-{index}", **scope, **marker})
+        for index, (prefix, scope, marker) in enumerate(cases)
+    ]
+    with console.canonical_publication_store._connect() as con:
+        for rid, details in events:
+            con.execute("""
+                INSERT INTO audit_events (entity_type, entity_id, event_type, actor, details)
+                VALUES ('release', %s, 'release_published', 'test', %s::jsonb)
+            """, (rid, json.dumps(details)))
+
+    history = console.published_snapshot_ids([details["snapshot_id"] for _, details in events])
+    assert len(history) == 2  # Only legacy and explicit documents without either object marker.
+    for rid, details in events:
+        assert (details["snapshot_id"] in history) == document_evidence(rid, details), (rid, details)
 
 
 def test_object_scope_restore_and_tampered_replay(production_console, postgres_template, tmp_path):

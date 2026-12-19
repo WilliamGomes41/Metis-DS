@@ -5,6 +5,17 @@ from src.publication.publication_store_error_v1 import CanonicalPublicationStore
 from src.publication.release_scope_v1 import active_scope_errors, document_evidence, release_scope
 
 
+def document_evidence_sql(alias: str) -> str:
+    """SQL counterpart to document_evidence for a release_published event.
+
+    Only absent scope is legacy. JSON null and either object marker exclude a document.
+    """
+    if alias not in ("ev", "later_ev", "pub", "next", "event"):
+        raise ValueError("Unknown release event alias")
+    return f"""(NOT ({alias}.details ? 'object_release' OR starts_with({alias}.entity_id, 'release-ko-'))
+                AND COALESCE({alias}.details->'release_scope', '"document"'::jsonb)='"document"'::jsonb)"""
+
+
 def verify_release_scopes(con, *, ids=(), snapshot="", document="", objects=(),
                           required=False, expected_scope=None):
     """Check selected releases before filtering by scope, including historical retries."""

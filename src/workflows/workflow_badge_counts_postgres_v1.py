@@ -14,6 +14,7 @@ from src.publication.canonical_publication_postgres_v1 import CanonicalPublicati
 from src.documents.document_status_v1 import derive_lifecycle_status
 from src.console_performance_v1 import measure_badges
 from src.publication.publish_authorization_v1 import still_matches
+from src.publication.release_scope_postgres_v1 import document_evidence_sql
 from src.review.review_risk_fields_v1 import HIGH_RISK_FIELDS
 from src.review.knowledge_object_state_v1 import FINAL_VALIDATION_STATUSES
 from src.operations_console_v1 import CAPTURED, PRE_REVIEW_BLOCKED, ConsoleError
@@ -175,7 +176,7 @@ class _PostgresBadgeCountsMixin:
         try:
             with store._connect() as con:
                 rows = con.execute(
-                    """
+                    f"""
                     WITH latest_release AS (
                         SELECT DISTINCT ON (ev.details->>'snapshot_id')
                                ev.details->>'snapshot_id' AS snapshot_id,
@@ -185,8 +186,7 @@ class _PostgresBadgeCountsMixin:
                         JOIN publication_releases rel ON rel.release_id=ev.entity_id
                         WHERE ev.entity_type='release'
                           AND ev.event_type='release_published'
-                          AND NOT (ev.details ? 'object_release' OR starts_with(ev.entity_id, 'release-ko-'))
-                          AND COALESCE(ev.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                          AND {document_evidence_sql('ev')}
                           AND ev.details->>'snapshot_id'=ANY(%s)
                         ORDER BY ev.details->>'snapshot_id',
                                  rel.published_at DESC NULLS LAST,
@@ -226,8 +226,7 @@ class _PostgresBadgeCountsMixin:
                                  ON later_rel.release_id=later_ev.entity_id
                                WHERE later_ev.entity_type='release'
                                  AND later_ev.event_type='release_published'
-                                 AND NOT (later_ev.details ? 'object_release' OR starts_with(later_ev.entity_id, 'release-ko-'))
-                                 AND COALESCE(later_ev.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                                 AND {document_evidence_sql('later_ev')}
                                  AND later_rel.release_id<>rc.release_id
                                  AND rc.logical_document_id<>''
                                  AND later_ev.details->>'logical_document_id'=
@@ -624,13 +623,12 @@ class _PostgresBadgeCountsMixin:
         try:
             with store._connect() as con:
                 rows = con.execute(
-                    """
+                    f"""
                     SELECT DISTINCT ev.details->>'snapshot_id' AS snapshot_id
                     FROM audit_events ev
                     WHERE ev.entity_type='release'
                       AND ev.event_type='release_published'
-                      AND NOT (ev.details ? 'object_release' OR starts_with(ev.entity_id, 'release-ko-'))
-                      AND COALESCE(ev.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                      AND {document_evidence_sql('ev')}
                       AND ev.details->>'snapshot_id'=ANY(%s)
                     """,
                     (snapshot_ids,),

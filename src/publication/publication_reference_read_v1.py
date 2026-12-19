@@ -29,7 +29,7 @@ def observe(store, selectors: list[tuple[str, str, str, str]]) -> PublicationObs
             raise CanonicalPublicationStoreError("reference_source_lineage_missing")
         release_ids, ids, versions, hashes = map(list, zip(*selectors))
         store.verify_release_scopes(con, ids=release_ids)
-        rows = con.execute("""
+        rows = con.execute(f"""
             WITH requested AS (
                 SELECT * FROM unnest(%s::text[],%s::text[],%s::text[],%s::text[])
                     AS q(release_id,object_id,object_version,content_hash)
@@ -67,28 +67,25 @@ def observe(store, selectors: list[tuple[str, str, str, str]]) -> PublicationObs
                          (pub.details->>'release_scope'='knowledge_object'
                           AND next.details->>'release_scope'='knowledge_object'
                           AND a.details->>'previous_release_id'=i.release_id
-                          AND (next.details#>>'{object_release,package,predecessor,release_id}',
-                               next.details#>>'{object_release,package,predecessor,object_id}',
-                               next.details#>>'{object_release,package,predecessor,object_version}',
-                               next.details#>>'{object_release,package,predecessor,content_hash}')
+                          AND (next.details#>>'{{object_release,package,predecessor,release_id}}',
+                               next.details#>>'{{object_release,package,predecessor,object_id}}',
+                               next.details#>>'{{object_release,package,predecessor,object_version}}',
+                               next.details#>>'{{object_release,package,predecessor,content_hash}}')
                             =(i.release_id,i.object_id,i.object_version,i.content_hash)
-                          AND next.details#>>'{object_release,selection,channel}'
-                              =pub.details#>>'{object_release,selection,channel}'
-                          AND next.details#>>'{object_release,object_lineage_id}'
-                              =pub.details#>>'{object_release,object_lineage_id}'
-                          AND next.details#>>'{object_release,package,predecessor,snapshot_id}'
+                          AND next.details#>>'{{object_release,selection,channel}}'
+                              =pub.details#>>'{{object_release,selection,channel}}'
+                          AND next.details#>>'{{object_release,object_lineage_id}}'
+                              =pub.details#>>'{{object_release,object_lineage_id}}'
+                          AND next.details#>>'{{object_release,package,predecessor,snapshot_id}}'
                               =pub.details->>'snapshot_id')
-                         OR (NOT (pub.details ? 'object_release' OR starts_with(pub.entity_id,'release-ko-'))
-                               AND COALESCE(pub.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
-                         AND NOT (next.details ? 'object_release' OR starts_with(next.entity_id,'release-ko-'))
-                               AND COALESCE(next.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                         OR ({store.document_evidence_sql('pub')}
+                         AND {store.document_evidence_sql('next')}
                          AND successor.published_at=(
                              SELECT min(later.published_at) FROM publication_releases later
                              JOIN audit_events event ON event.entity_type='release'
                                AND event.entity_id=later.release_id AND event.event_type='release_published'
                              WHERE later.published_at>rel.published_at
-                               AND NOT (event.details ? 'object_release' OR starts_with(event.entity_id,'release-ko-'))
-                               AND COALESCE(event.details->'release_scope','"document"'::jsonb)='"document"'::jsonb
+                               AND {store.document_evidence_sql('event')}
                                AND event.details->>'logical_document_id'=pub.details->>'logical_document_id'
                                AND EXISTS (SELECT 1 FROM audit_events activation
                                    WHERE activation.entity_type='object' AND activation.event_type='published'
