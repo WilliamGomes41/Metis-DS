@@ -316,3 +316,55 @@ def test_stopped_delivery_logs_only_the_bounded_failure_code(caplog):
         messages = [record.getMessage() for record in caplog.records]
         assert f"source_dispatch_attempt_stopped code={expected}" in messages
         assert not any("page 4" in m or "Secret" in m for m in messages)
+
+
+def test_scan_outage_skips_full_capacity_and_recovers_pending_command(console, monkeypatch, caplog):
+    actor, reviewer = accounts(console)
+    calls = []
+    bind(console, lambda *args: calls.append(1) or provider(*args))
+    sid = receive(console, actor, reviewer, "scan-recovery")
+    attempt = reserve(console, actor, sid)
+    dispatcher = SourceProcessingDispatcher(console)
+    store = console.workflow_document_store
+    discover = store.dispatched_snapshot_ids
+    scans, waits = [], []
+    monkeypatch.setattr("src.vorming.processing_trace_v1.monotonic", lambda: len(waits))
+
+    def interrupted(**kwargs):
+        scans.append(len(waits))
+        if len(scans) in {1, 2, 4}:
+            raise ConnectionError("private connection details")
+        return discover(**kwargs)
+
+    async def tick(seconds):
+        if len(waits) == 5:
+            raise asyncio.CancelledError
+        waits.append(seconds)
+        # A skipped scan between failures must not announce recovery.
+        dispatcher.max_workers = 0 if len(waits) == 2 else 2
+
+    async def scenario():
+        with monkeypatch.context() as outage:
+            outage.setattr(store, "dispatched_snapshot_ids", interrupted)
+            outage.setattr(asyncio, "sleep", tick)
+            with pytest.raises(asyncio.CancelledError):
+                await dispatcher._poll()
+        await asyncio.gather(*tuple(dispatcher.workers))
+        await dispatcher.stop()
+
+    with caplog.at_level("INFO", logger="src.vorming.source_processing_dispatch_v1"):
+        asyncio.run(scenario())
+    assert waits == [1] * 5 and scans == [1, 3, 4, 5]
+    assert calls == [1]
+    stored = console._envelope(sid)["processing_attempts"]
+    assert len(stored) == 1 and stored[0]["attempt_id"] == attempt["attempt_id"]
+    assert stored[0]["state"] == "succeeded"
+    messages = [m for m in caplog.messages if m.startswith("source_dispatch_scan_")]
+    assert [m.split()[0] for m in messages] == [
+        "source_dispatch_scan_failed", "source_dispatch_scan_failed",
+        "source_dispatch_scan_recovered", "source_dispatch_scan_failed",
+    ]
+    assert "consecutive_failures=1" in messages[0] and "seconds_since_success=unknown" in messages[0]
+    assert "consecutive_failures=2" in messages[1]
+    assert "consecutive_failures=1" in messages[3] and "seconds_since_success=1" in messages[3]
+    assert "private connection details" not in caplog.text
