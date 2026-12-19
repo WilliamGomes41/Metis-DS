@@ -2,7 +2,8 @@
 
 # release-control-evidence: scope/belofte opslag concurrent stale recovery
 # release-control-evidence: slop
-# release-control-evidence: toegang beschikbaarheid kwaliteit slop releasebewijs
+# release-control-evidence: toegang beschikbaarheid kwaliteit slop
+# release-control-evidence: releasebewijs
 """
 from copy import deepcopy
 from uuid import uuid4
@@ -84,6 +85,11 @@ def test_whole_lineage_reset_removes_annotations_and_serving_but_preserves_other
     monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE',storage)
     if storage == 'v1': monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE','v1')
     console, accounts, first, release, source = published(production_console,tmp_path)
+    # This fixture crosses PostgreSQL's default 50-change autoanalyze threshold.
+    # Keep background ANALYZE off the NOWAIT path only in this disposable database.
+    with console.workflow_document_store._connect() as con:
+        assert con.info.dbname.startswith('metis_718_')
+        con.execute('ALTER TABLE workflow.documents SET (autovacuum_analyze_threshold = 1000)')
     second = receive(console,accounts,prior=first)
     form_source(console,accounts,second)
     draft = receive(console,accounts,prior=second,version='3.0')
@@ -231,7 +237,7 @@ def test_attempt_cannot_commit_running_after_deletion_inventory(production_conso
         assert pending[0].result(timeout=10)=='document_absent'
 
 
-@pytest.mark.parametrize('writer',['attempt','document','document-table','canonical-table','canonical-advisory'])
+@pytest.mark.parametrize('writer',['attempt','document','document-table','analyze','canonical-table','canonical-advisory'])
 def test_uncommitted_writer_refuses_deletion_without_deadlock(production_console,tmp_path,monkeypatch,writer):
     from contextlib import contextmanager
     monkeypatch.setenv('CONSOLE_TEST_DOCUMENT_DELETION','on')
@@ -250,6 +256,8 @@ def test_uncommitted_writer_refuses_deletion_without_deadlock(production_console
             worker.execute('SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE',(fresh,))
         elif writer=='document-table':
             worker.execute('UPDATE workflow.documents SET title=title WHERE snapshot_id=%s',(fresh,))
+        elif writer=='analyze':
+            worker.execute('ANALYZE workflow.documents')
         elif writer=='canonical-table':
             worker.execute('LOCK TABLE public.publication_registry IN ROW EXCLUSIVE MODE')
         elif writer=='canonical-advisory':
