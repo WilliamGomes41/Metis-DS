@@ -70,10 +70,9 @@ William geeft zijn letterlijke GO voor de exacte PR-head zodra de verplichte CI-
 
 ## Verification
 
-- [ ] `python scripts/repository_preflight.py`
-- [ ] `python scripts/release_control_preflight.py`
-- [ ] `python -m compileall -q src`
-- [ ] `pytest -q`
+- [ ] [Local repository checks](https://github.com/WilliamGomes41/Metis-DS/blob/main/AGENTS.md#verify) passed.
+- [ ] List focused tests, results and any missing evidence. If the full suite ran locally, explain why.
+- [ ] Before merge, verify the full suite and required checks in GitHub Actions for the current PR head.
 <!-- Start in Linear (team MET) en vul het Project-veld in. De huidige overdrachtscheck vereist nog een geregistreerd GitHub-issue. Afrondende PR → `Closes #N` + `Fixes MET-N`;
 deel-PR → `Part of MET-N` + `Refs #N`, en geen `met-N` in de branchnaam.
 De handoff-contractcheck eist precies één geldige MET-koppeling. Het overdrachtsblok uit
