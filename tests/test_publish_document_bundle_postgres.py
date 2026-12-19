@@ -21,6 +21,7 @@ from tests.production_support import production_application
 from tests.test_human_annotation_review_postgres import approve
 from tests.test_product_api_postgres_authority_v1 import _paths
 from tests.test_publish_knowledge_object_postgres import (
+    assert_preview_unpublished, assert_published_evidence,
     AZURE_ORIGIN, ORIGIN, _approve_successor_version, _build_case, _session,
 )
 
@@ -70,6 +71,7 @@ def test_bundle_activates_exact_selection_atomically(production_console, tmp_pat
     assert "Kies de kennisobjecten" in view.text and view.text.count('type="checkbox" name="object_ids"') == 2, view.text
     selection = _form_selection(_preview(client, sid, a, b))
     store = console.canonical_publication_store
+    after_preview = assert_preview_unpublished(store)
     original = store._audit
     attempts = 0
 
@@ -115,7 +117,12 @@ def test_bundle_activates_exact_selection_atomically(production_console, tmp_pat
                      api_access_store=access, canonical_publication_store=store,
                      immutable_source_store=console.immutable_source_store))
     headers = {"Authorization": f"Bearer {credential.credential}"}
-    assert all(api.get("/v1/knowledge/" + row["object_id"], headers=headers).status_code == 200 for row in members)
+    for row in members:
+        response = api.get("/v1/knowledge/" + row["object_id"], headers=headers)
+        assert response.status_code == 200
+        release = response.json()["release"]
+        assert release["release_id"] == row["release_id"]
+        assert_published_evidence(store, release, after_preview)
 
     withdrawn = members[0]
     assert client.post("/publish/knowledge-object/withdraw", data={

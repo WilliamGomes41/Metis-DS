@@ -98,6 +98,14 @@ def _dependency_package(store, obj: dict, *, channel: str, planned=None) -> list
     return [resolved[key] for key in sorted(resolved)]
 
 
+def preview_envelope(obj: dict, *, release_id: str = "preview", release_version: str = "preview") -> dict:
+    """Supply the required projection time only for the in-memory dependency check."""
+    return {"knowledge_object": obj, "publication": {
+        "release_id": release_id, "release_version": release_version,
+        "published_at": "2000-01-01T00:00:00+00:00",
+    }}
+
+
 @source_reconstruction_scope(reuse_existing=True)
 def _prepare(console, snapshot_id: str, object_id: str, *, expected_release_id: str = "",
              inputs=None, planned=None) -> tuple[dict, dict, dict, dict | None]:
@@ -143,10 +151,8 @@ def _prepare(console, snapshot_id: str, object_id: str, *, expected_release_id: 
     dependency_options = {"planned": planned} if planned else {}
     dependencies = _dependency_package(console.canonical_publication_store, obj,
                                        channel=console.object_release_channel, **dependency_options)
-    candidate_publication = {"release_id": "preview", "release_version": "preview",
-                             "published_at": "2000-01-01T00:00:00+00:00"}
     projected, blocked = build_projection([
-        {"knowledge_object": obj, "publication": candidate_publication},
+        preview_envelope(obj),
         *(dependency["envelope"] for dependency in dependencies),
     ])
     if blocked or not any(item["metadata"]["object_id"] == object_id for item in projected):
