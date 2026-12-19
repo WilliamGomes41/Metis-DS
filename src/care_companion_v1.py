@@ -7,6 +7,7 @@ authorization; a report is composed in the browser and never stored here.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 from hashlib import sha256
 from html import escape
 from pathlib import Path
@@ -31,10 +32,17 @@ def _script_url() -> str:
         return "/brand/care-companion.js"
 
 
+@lru_cache(maxsize=1)
+def _nox_url(path: Path, _revision: tuple[int, int, int]) -> str:
+    # File metadata invalidates the local cache. ZIP deployments have fixed
+    # timestamps, so only the content hash belongs in the browser URL.
+    return "/brand/nox.png?v=" + sha256(path.read_bytes()).hexdigest()[:16]
+
+
 def _nox_markup() -> str:
-    # Same static brand route as the other console images; version by content.
     try:
-        url = "/brand/nox.png?v=" + sha256(NOX.read_bytes()).hexdigest()[:16]
+        info = NOX.stat()
+        url = _nox_url(NOX, (info.st_ino, info.st_mtime_ns, info.st_ctime_ns))
     except OSError:
         url = "/brand/nox.png"
     return (
