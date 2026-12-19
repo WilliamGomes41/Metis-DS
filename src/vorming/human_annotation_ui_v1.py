@@ -11,6 +11,7 @@ from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from src.console_error import ConsoleError
+from src.vorming.annotation_build_results_ui_v1 import build_results
 from src.vorming.human_annotation_scripts import install_annotation_scripts
 from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import annotation_section_coverage_v1 as section_coverage
@@ -1349,20 +1350,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 if number == failed_step:
                     body += stop
                 if number == 4 and selected['state'] == 'succeeded':
-                    built_count, review_count = selected['built_count'], selected['review_count']
-                    results = [('Kennisobjecten gebouwd', built_count), ('Klaar voor Review', review_count)]
-                    counts = ''.join(f'<div><dt>{key}</dt><dd>{value}</dd></div>'
-                                     for key, value in results if value is not None)
-                    if counts:
-                        body += '<dl class="annotation-build-results">' + counts + '</dl>'
-                    if selected['current'] and review_count:
-                        review_params = {'document': document}
-                        review_label = 'Naar Review'
-                        if target := selected['review_target']:
-                            review_params.update(object=target[0], task=target[1])
-                            review_label = 'Open dezelfde kaart in Review'
-                        review = '/review?' + urlencode(review_params)
-                        body += f'<p><a id="annotation-build-review" class="btn-primary" href="{esc(review)}">{review_label}</a></p>'
+                    body += build_results(selected, document)
                 body += '</div></li>'
             body += '</ol>'
             outline = selected['outline']

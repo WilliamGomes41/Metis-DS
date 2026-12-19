@@ -41,6 +41,11 @@ def _source_excerpt(spans, blocks):
     return {'quotes': quotes, 'location': ' · '.join(headings), 'order': list(located[0][:2])}
 
 
+def unverified_candidate(obj):
+    """Missing formation evidence is distinct from an explicit admission refusal."""
+    return is_inhoudelijk_candidate(obj) and not is_admission_blocked(obj) and not content_reviewable(obj)
+
+
 def collect(console, *, actor_id, snapshot_id):
     from src.vorming.source_selection_authorization_v1 import authorize
     from src.vorming.source_extraction_record_v1 import stored_extraction
@@ -145,6 +150,7 @@ def collect(console, *, actor_id, snapshot_id):
 
     for row in pending:
         add(row.get('kind') or 'formation', row.get('reason_code') or 'source_formation_incomplete', row.get('spans') or [], page=row.get('page'))
+    unverified = set()
     for obj in objects:
         spans = ((obj.get('metadata') or {}).get('semantic_passage') or {}).get('spans') or []
         if is_source_record(obj):
@@ -154,11 +160,12 @@ def collect(console, *, actor_id, snapshot_id):
         elif is_admission_blocked(obj):
             for reason in (obj.get('metadata') or {}).get('admission', {}).get('reason_codes') or ['candidate_admission_blocked']:
                 add('admission', reason, spans, obj)
-        elif (is_inhoudelijk_candidate(obj) and not content_reviewable(obj)
+        elif (unverified_candidate(obj)
               and (usage.get(obj['object_id']) or {}).get('closure') in {'open', 'repair_required'}):
             # Unverified materialisation has no trustworthy range or review action.
+            unverified.add(obj['object_id'])
             add('formation', 'formation_evidence_unverified')
 
     return {'snapshot_id': snapshot_id, 'title': envelope['title'], 'version': envelope['version'],
-            'source_hash': envelope['sha256'], 'processing': processing,
+            'source_hash': envelope['sha256'], 'processing': {**processing, 'unverified_candidates': len(unverified)},
             'problems': sorted(problems.values(), key=lambda row: (row['kind'], row['problem_id']))}
