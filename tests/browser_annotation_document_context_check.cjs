@@ -7,9 +7,9 @@ const tasks = require('./browser_annotation_tasks.cjs');
 
 const base = process.env.METIS_BROWSER_BASE, output = process.env.METIS_BROWSER_OUTPUT;
 const source = {
-  population: 'Deze richtlijn geldt voor volwassenen die langdurige zorg ontvangen.',
+  population: 'Deze richtlijn geldt voor patiënten m.u.v. kinderen.',
   scope: 'Deze richtlijn geldt in verpleeghuizen en in de thuiszorg.',
-  exception: 'Deze richtlijn geldt niet voor kinderen.',
+  exception: 'De richtlijn geldt niet bij acute brandwonden.',
 };
 const core = 'Controleer de huid dagelijks.';
 
@@ -168,7 +168,7 @@ async function exercise({newContext}) {
     await hold;
     await route.fulfill({response});
   }, {times: 1});
-  const manual = 'volwassenen die langdurige zorg ontvangen';
+  const manual = 'patiënten m.u.v. kinderen';
   const started = page.waitForRequest(path);
   try {
     await search.click();

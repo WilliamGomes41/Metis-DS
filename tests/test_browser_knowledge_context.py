@@ -41,7 +41,6 @@ import pytest
     ('tests.browser_annotation_suggestions_fixture', 'browser_card_discard_check.cjs'),
     ('tests.browser_old_format_annotation_fixture', 'browser_card_old_format_check.cjs'),
     ('tests.browser_annotation_suggestions_fixture', 'browser_card_application_check.cjs'),
-    ('tests.browser_annotation_suggestions_fixture', 'browser_annotation_document_context_check.cjs'),
     ('tests.browser_annotation_suggestions_fixture', 'browser_source_first_card_check.cjs'),
     ('tests.browser_saved_annotations_fixture', 'browser_saved_annotations_check.cjs'),
     ('tests.browser_human_annotation_fixture', 'browser_annotation_source_selection_check.cjs'),
@@ -83,8 +82,11 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                     time.sleep(.1)
             else:
                 pytest.fail((tmp_path/'server.log').read_text())
-            subprocess.run([env.get('METIS_BROWSER_NODE', 'node'), str(root/'tests'/script)],
-                           env=env, cwd=root, check=True, timeout=90)
+            def run_browser_check(filename):
+                subprocess.run([env.get('METIS_BROWSER_NODE', 'node'), str(root/'tests'/filename)],
+                               env=env, cwd=root, check=True, timeout=90)
+
+            run_browser_check(script)
             expected_screenshots = {'browser_guided_annotation_check.cjs':9,
                                     'browser_quality_refresh_check.cjs':4,'browser_annotation_suggestions_check.cjs':7,
                                     'browser_personal_review_check.cjs':16,
@@ -101,7 +103,6 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                                     'browser_card_discard_check.cjs':4,
                                     'browser_card_old_format_check.cjs':2,
                                     'browser_card_application_check.cjs':2,
-                                    'browser_annotation_document_context_check.cjs':3,
                                     'browser_annotation_source_selection_check.cjs':7,
                                     'browser_annotation_reading_check.cjs':3,
                                     'browser_annotation_contents_check.cjs':4,
@@ -116,6 +117,12 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                                     'browser_human_review_check.cjs':11,
                                     'browser_my_work_publication_check.cjs':2}.get(script,6)
             assert len(list(tmp_path.glob('*.png'))) == expected_screenshots
+            if script == 'browser_card_application_check.cjs':
+                # Exercise both card-level and shared proposals against the same
+                # running application, each in a fresh browser with its own source.
+                run_browser_check('browser_annotation_document_context_check.cjs')
+                assert {p.name for p in tmp_path.glob('document-*.png')} == {
+                    'document-independent.png', 'document-mobile.png', 'document-card.png'}
         finally:
             server.terminate()
             server.wait(timeout=15)
