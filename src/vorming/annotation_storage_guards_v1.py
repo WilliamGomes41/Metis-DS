@@ -7,7 +7,7 @@ def round_storage_available(con):
     return con.execute("SELECT to_regclass('workflow.annotation_round_events') AS name").fetchone()['name'] is not None
 
 
-def require_input_storage(con):
+def require_input_storage(con, *, document_context=False):
     """New input is safe only with its actual enabled native rollback fences."""
     row = con.execute(
         "SELECT count(*) AS n FROM pg_catalog.pg_trigger t "
@@ -21,6 +21,17 @@ def require_input_storage(con):
     ).fetchone()
     if row['n'] != 2:
         fail('annotation_input_storage_not_ready')
+    if document_context:
+        guards = con.execute(
+            "SELECT count(*) AS n FROM pg_catalog.pg_trigger WHERE "
+            "tgrelid=to_regclass('workflow.annotation_document_context') AND tgenabled IN ('O','A') "
+            "AND ((tgname='guard_document_context_insert' "
+            "AND tgfoid=to_regprocedure('workflow.guard_document_context_source()')) "
+            "OR (tgname='guard_document_context_history' "
+            "AND tgfoid=to_regprocedure('workflow.guard_annotation_history()')))"
+        ).fetchone()
+        if guards['n'] != 2:
+            fail('annotation_input_storage_not_ready')
 
 
 def require_storage(con):

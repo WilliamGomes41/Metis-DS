@@ -57,8 +57,13 @@ def _document(con, actor, snapshot_id):
     return row
 
 
+def locked_source(console, con, actor_id, snapshot_id):
+    """Read the current editor source within the caller's authorized write transaction."""
+    return _document(con, console._account(actor_id, current=True), snapshot_id)
+
+
 def landing(console, *, actor_id, snapshot_id, open_editor=False, annotation_id=None, block=None):
-    with _capture(console, actor_id, snapshot_id, indexed=open_editor, landing=True) as (con, row, nav, header):
+    with capture_source(console, actor_id, snapshot_id, indexed=open_editor, landing=True) as (con, row, nav, header):
         result = {'ready':row['source_identity'] is not None, 'envelope':row['envelope']}
         if nav is not None:
             result['editor'] = _overview(console, con, row, nav, header, annotation_id, block, None, None)
@@ -66,7 +71,7 @@ def landing(console, *, actor_id, snapshot_id, open_editor=False, annotation_id=
 
 
 @contextmanager
-def _capture(console, actor_id, snapshot_id, *, indexed=True, landing=False):
+def capture_source(console, actor_id, snapshot_id, *, indexed=True, landing=False):
     store = console.workflow_document_store
     for attempt in range(2):
         actor = console._account(actor_id,current=True)
@@ -97,7 +102,7 @@ def object_witness(con, snapshot_id):
     return WITNESS + row['revision']
 
 
-def _basis(console, con, row, expected=None):
+def captured_basis(console, con, row, expected=None):
     sid = row['snapshot_id']
     legacy = isinstance(expected,str) and not expected.startswith(WITNESS)
     token = console.workflow_document_store.objects_revision(sid) if legacy else object_witness(con,sid)
@@ -106,8 +111,8 @@ def _basis(console, con, row, expected=None):
 
 
 def basis(console, *,actor_id,snapshot_id,annotation_id=None,expected_objects_revision=None):
-    with _capture(console,actor_id,snapshot_id,indexed=False) as (con,row,_,__):
-        result = _basis(console,con,row,expected_objects_revision)
+    with capture_source(console,actor_id,snapshot_id,indexed=False) as (con,row,_,__):
+        result = captured_basis(console,con,row,expected_objects_revision)
         if annotation_id:
             head = con.execute('SELECT revision FROM workflow.annotation_heads WHERE snapshot_id=%s AND annotation_id=%s',
                                (snapshot_id,annotation_id)).fetchone()
@@ -137,13 +142,13 @@ def _marks(con, sid, block_ids):
 
 def _read_page(console, con, row, nav, header, block, position, expected, *, before=None):
     view = source.page(con,nav,header,block=block,position=position,before=before)
-    return {**_basis(console,con,row,expected),**view,
+    return {**captured_basis(console,con,row,expected),**view,
             'marks':_marks(con,row['snapshot_id'],[b['block_id'] for b in view['blocks']])}
 
 
 def window(console, *,actor_id,snapshot_id,block=None,position=None,before=None,extraction_hash=None,normalization=None,
            expected_objects_revision=None):
-    with _capture(console,actor_id,snapshot_id) as (con,row,nav,header):
+    with capture_source(console,actor_id,snapshot_id) as (con,row,nav,header):
         _check_source(row,extraction_hash,normalization)
         return _read_page(console,con,row,nav,header,block,position,expected_objects_revision,before=before)
 
@@ -164,7 +169,7 @@ def _entry(con, sid, annotation, *, stored=False):
     return {'annotation_id':r['annotation_id'], 'revision':r['revision'], 'author_id':r['author_id'], **r['payload']}
 
 
-def _quote(anchor, blocks):
+def literal_quote(anchor, blocks):
     block = blocks.get(anchor['block_id'])
     if block is None:
         raise ConsoleError('annotation_representation_stale')
@@ -270,7 +275,7 @@ def coverage_view(console, *, actor_id, snapshot_id, offset=0, extraction_hash=N
 
     if type(offset) is not int or offset < 0:
         raise ConsoleError('annotation_source_position_invalid')
-    with _capture(console, actor_id, snapshot_id) as (con, row, nav, header):
+    with capture_source(console, actor_id, snapshot_id) as (con, row, nav, header):
         _check_source(row, extraction_hash, normalization)
         current_round = read_round(con, snapshot_id)
         definition = structure.read(con, snapshot_id)
@@ -330,7 +335,7 @@ def coverage_view(console, *, actor_id, snapshot_id, offset=0, extraction_hash=N
 
 
 def overview(console, *,actor_id,snapshot_id,annotation_id=None,block=None,position=None,expected_objects_revision=None):
-    with _capture(console,actor_id,snapshot_id) as (con,row,nav,header):
+    with capture_source(console,actor_id,snapshot_id) as (con,row,nav,header):
         return _overview(console, con, row, nav, header, annotation_id, block, position, expected_objects_revision)
 
 
@@ -360,7 +365,7 @@ def _overview(console, con, row, nav, header, annotation_id, block, position, ex
     if entry and entry.get('required_links'):
         _validate_historical_links(entry,annotation_id,by_id)
     for a in anchors:
-        a['quote'] = _quote(a,by_id)
+        a['quote'] = literal_quote(a,by_id)
     if entry and (finding := historical_finding(entry)):
         entry['historical_finding'] = finding
     definition = structure.read(con,snapshot_id)
@@ -378,7 +383,7 @@ def _overview(console, con, row, nav, header, annotation_id, block, position, ex
 def cards(console, *,actor_id,snapshot_id,offset=0,limit=40):
     if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=100:
         raise ConsoleError('annotation_source_position_invalid')
-    with _capture(console,actor_id,snapshot_id) as (con,row,nav,header):
+    with capture_source(console,actor_id,snapshot_id) as (con,row,nav,header):
         rows=con.execute("""
             WITH saved AS MATERIALIZED (
               SELECT h.annotation_id,h.position,h.revision,v.status,
@@ -397,7 +402,7 @@ def cards(console, *,actor_id,snapshot_id,offset=0,limit=40):
         blocks={b['block_id']:b for b in source.read_blocks(con,nav,header,block_ids=ids)}
         for e in entries:
             cores=e.pop('cores')
-            text=' '.join(_quote(a,blocks) for a in cores)
+            text=' '.join(literal_quote(a,blocks) for a in cores)
             e.update(block_id=cores[0]['block_id'],excerpt=text[:100]+('…' if len(text)>100 else ''))
         return {'entries':entries,'object_bindings':_bindings(con,row,[e['annotation_id'] for e in entries]),
                 'total':rows['total'],'offset':offset,'generation':row['generation']}
@@ -406,7 +411,7 @@ def cards(console, *,actor_id,snapshot_id,offset=0,limit=40):
 def search(console, *,actor_id,snapshot_id,query,after=-1,limit=20,extraction_hash=None,normalization=None):
     if not isinstance(query,str) or not query.strip() or len(query)>200 or after < -1 or not 1<=limit<=100:
         raise ConsoleError('annotation_source_search_invalid')
-    with _capture(console,actor_id,snapshot_id) as (con,row,nav,header):
+    with capture_source(console,actor_id,snapshot_id) as (con,row,nav,header):
         _check_source(row,extraction_hash,normalization)
         matches=con.execute("""
             SELECT ordinal,block_id FROM workflow.source_read_blocks WHERE views_id=%s AND view_name=%s
@@ -471,12 +476,12 @@ def check_input(console, *, actor_id, snapshot_id, annotation_id):
     """Capture one protected card, its original anchors and the edit precondition together."""
     from src.vorming.human_annotation_contract_v1 import historical_finding
     for require_index in (False, True):
-        with _capture(console, actor_id, snapshot_id, indexed=require_index) as (con, row, nav, header):
+        with capture_source(console, actor_id, snapshot_id, indexed=require_index) as (con, row, nav, header):
             if row['class'] == 'beslisboom':
                 raise ConsoleError('annotation_source_window_unavailable')
             entry = _entry(con, snapshot_id, annotation_id, stored=True)
             payload = entry['payload']
-            basis = _basis(console, con, row)
+            basis = captured_basis(console, con, row)
             if historical_finding(payload):
                 # A historical relationship may refer to a removed range.
                 return entry, records.read_set(console, snapshot_id)[1], [], basis

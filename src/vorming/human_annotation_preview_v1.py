@@ -15,7 +15,7 @@ from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
 from src.vorming.admission_gate_v1 import literal_field_codes
 from src.vorming.human_annotation_contract_v1 import (
     CORE_FIELDS, EVIDENCE_FUNCTIONS, ROLES as ANNOTATION_ROLES, STATUSES,
-    _relationship_history, _validate_historical_links, fail, historical_finding,
+    _relationship_history, _validate_historical_links, document_decisions, fail, historical_finding,
 )
 from src.vorming.human_annotation_projection_v1 import bind_context, bind_fields
 from src.vorming.knowledge_materialisation_v1 import resolve_source_selection
@@ -28,7 +28,10 @@ _LABEL_PUNCTUATION = frozenset(' \t\r\n.!?:;,')
 
 
 def _validate(selection, blocks):
-    if not isinstance(selection, dict) or set(selection) - {'status','object_type','ranges','evidence_not_applicable','pending_range','field_evidence','recommendation_semantics','selection_version','disposition','declined_context','recommendation_strength_label'}:
+    if not isinstance(selection, dict) or set(selection) - {
+            'status','object_type','ranges','evidence_not_applicable','pending_range','field_evidence',
+            'recommendation_semantics','selection_version','disposition','declined_context',
+            'recommendation_strength_label','document_links'}:
         fail('annotation_selection_invalid')
     status, kind = selection.get('status'), selection.get('object_type')
     disposition=selection.get('disposition')
@@ -104,6 +107,12 @@ def _validate(selection, blocks):
         payload['selection_version']='human-annotation-input-v2'
     if disposition is not None:
         payload.update(disposition=dict(disposition),selection_version='human-annotation-input-v2')
+    if 'document_links' in selection:
+        links = document_decisions(selection['document_links'], seen)
+        if links and disposition is not None:
+            fail('annotation_source_disposition_invalid')
+        if links:
+            payload.update(document_links=links, selection_version='human-annotation-input-v2')
     if 'field_evidence' in selection:
         from src.vorming.source_bound_fields_v3 import FIELDS
         from src.vorming.source_bound_fields_v3 import MISSING,TARGET_FIELDS,VIA_RELATION
@@ -176,10 +185,15 @@ def _validate(selection, blocks):
     return payload
 
 
+def validate_ranges(ranges, blocks):
+    """Apply the card's exact source checks to selections made before a card exists."""
+    return _validate({'status': 'draft', 'ranges': ranges}, blocks)['ranges']
+
+
 def _field_span(span, quote, blocks):
     if not isinstance(span,dict) or set(span)!={'block_id','start','end'}:
         fail('annotation_anchor_invalid')
-    anchor=_validate({'status':'draft','ranges':[{**span,'quote':quote,'role':'core'}]},blocks)['ranges'][0]
+    anchor = validate_ranges([{**span, 'quote': quote, 'role': 'core'}], blocks)[0]
     return {key:anchor[key] for key in ('block_id','start','end')}
 
 

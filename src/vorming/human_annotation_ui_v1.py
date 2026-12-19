@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from src.console_error import ConsoleError
 from src.vorming.annotation_build_results_ui_v1 import build_results
+from src.vorming.annotation_editor_source_routes import CONTEXT_PANEL, install_source_routes
 from src.vorming.human_annotation_scripts import install_annotation_scripts
 from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import annotation_section_coverage_v1 as section_coverage
@@ -64,6 +65,7 @@ ERRORS = {
     'processing_attempt_in_progress':'Er loopt al een bouwopdracht voor dit document. Open de opgeslagen bouwopdracht.',
     'annotation_input_storage_not_ready':'Annotaties kunnen nog niet worden opgeslagen. De beheerder moet de annotatieopslag eerst bijwerken. Je aanwijzingen blijven hier zichtbaar.',
     'annotation_write_conflict':'Een andere wijziging is al opgeslagen. Open de opgeslagen versie opnieuw; je huidige aanwijzingen blijven hier zichtbaar.',
+    'annotation_suggestion_stale':'De gedeelde passage is gewijzigd. Vergelijk je kaart met de opgeslagen versie en kies de actuele passage.',
     'annotation_command_conflict':'Dit verzoek is al gebruikt met andere keuzes. Open de opgeslagen versie opnieuw.',
     'annotation_anchor_mismatch':'De geselecteerde tekst past niet bij deze bronpositie. Open de bron opnieuw en wijs het bereik opnieuw aan.',
     'annotation_grapheme_boundary_invalid':'De selectie knipt een samengesteld teken door. Selecteer het volledige teken.',
@@ -487,7 +489,6 @@ def source_preparation_form(document, revision, label, esc):
 def install(app, console, require, page, nav, esc, *, dispatcher):
     from src.review.knowledge_route_v1 import annotation_build_phase, annotation_route
     from src.vorming import annotation_editor_read_v1 as editor_read
-    from src.vorming.annotation_editor_source_routes import install_source_routes
 
     script_urls = install_annotation_scripts(app, require)
     editor_modules = ', '.join(f'<{script_urls[name]}>; rel=modulepreload; as=script'
@@ -801,8 +802,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             return HTMLResponse(page(nav(actor, 'selection') + '<section class="room">' + body + '</section>',
                                      title='Inhoudsopgave bevestigen', stylesheets=('annotation-contents.css',)),
                                 headers={'Cache-Control': 'no-store'})
-        # Both editor controls use the same bounded, canonical publication history.
         published = document in console.published_snapshot_ids([document])
+        context_panel = CONTEXT_PANEL if envelope['class'] == 'richtlijn' and not (published or history_only) else ''
         contents = (confirmed_contents(state, document, published=published) if confirmed is not None else
                     source_contents_html(proposed_contents, positions=state.get('contents_positions')))
         blocks = source_document_html(state['blocks'])
@@ -854,8 +855,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         history_attrs = ' data-annotation-history-only' if history_only else ''
         for key in ('inspection', 'materialization_context', 'contents_positions'):
             state.pop(key, None)
-        # Visible source text already travels in accessible HTML. The active card can also
-        # cite exact ranges outside this window; its additional blocks travel just once.
+        # Visible text travels in the HTML. A card can also cite blocks outside the current window.
         data = json.dumps({k: v for k, v in state.items() if k != 'blocks'},ensure_ascii=False).replace('<','\\u003c')
         windowed = 'source_window' in state
         source_tools = ''
@@ -883,7 +883,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 <aside id="annotation-controls" tabindex="-1" aria-label="Huidige annotatie"'''+history_attrs+'''><h2>Kennisobject voorbereiden</h2>'''+card_notice+'''
 <p id="annotation-initializing" role="status">De annotatiewerkplek wordt klaargezet.</p>
 <fieldset id="annotation-editor-inputs" aria-label="Annotatie bewerken" disabled>
-<p id="annotation-status" role="status" aria-live="polite"></p>
+<p id="annotation-status" role="status" aria-live="polite"></p>'''+context_panel+'''
 <section id="annotation-simple" aria-labelledby="annotation-simple-heading"><h3 id="annotation-simple-heading" tabindex="-1">Selecteer de uitspraak in de bron</h3>
 <dl id="annotation-simple-rows"></dl>
 <p id="annotation-simple-status" role="status" aria-live="polite"></p><ul id="annotation-simple-notes"></ul></section>
@@ -974,7 +974,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
   .annotation-contents ul{max-height:calc(var(--annotation-pane-height,100dvh - 2rem) - 3rem)}
 }
 @media(max-width:1080px){.annotation-contents{grid-column:1/-1}}
-#annotation-editor-inputs{min-width:0;margin:0;padding:0;border:0}
+#annotation-editor-inputs{min-width:0;margin:0;padding:0;border:0}::highlight(annotation-origin){background-color:var(--water-soft);color:var(--text)}
 .annotation-document{position:relative;min-width:0;background:var(--wit);border:1px solid var(--line);border-radius:12px;max-height:var(--annotation-pane-height,calc(100dvh - 8rem));overflow:auto;overflow-anchor:none}
 @media(min-width:801px){.annotation-document{overscroll-behavior-y:contain}}
 .annotation-document-tools{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem;padding:.75rem 1.5rem;background:var(--wit);border-bottom:1px solid var(--line)}
@@ -1495,7 +1495,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             result = await asyncio.to_thread(domain.save, console, actor_id=actor['account_id'], **body)
         except ConsoleError as exc:
             code = exc.code
-            status = 409 if code in {'annotation_write_conflict','annotation_command_conflict','annotation_representation_stale','annotation_client_contract_stale','annotation_objects_stale','annotation_historical_read_only'} else 422
+            status = 409 if code in {'annotation_write_conflict','annotation_command_conflict','annotation_representation_stale','annotation_client_contract_stale','annotation_objects_stale','annotation_historical_read_only','annotation_suggestion_stale'} else 422
             if code in {'not_authenticated','researcher_role_required','reviewer_not_named_on_snapshot'}:
                 status = 403
             detail = {'error':code,'message':ERRORS.get(code,'Opslaan is niet gelukt. Controleer de bronselectie en probeer opnieuw.')}

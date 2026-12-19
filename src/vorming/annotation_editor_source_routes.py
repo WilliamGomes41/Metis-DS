@@ -1,9 +1,18 @@
-"""Read just the requested source window, card page or version witness."""
+"""Authenticated access to source windows, cards and shared guideline passages."""
+import asyncio
+
 from fastapi import Query, Request
 from fastapi.responses import JSONResponse
 
 from src.console_error import ConsoleError
+from src.vorming import annotation_document_context_v1 as context
+from src.vorming import annotation_document_search_v1 as search
 from src.vorming import annotation_editor_read_v1 as editor_read
+
+CONTEXT_PANEL = (
+    '<details id="annotation-document-context"><summary>Gedeelde richtlijninformatie</summary>'
+    '<div id="annotation-document-fields"></div></details>'
+)
 
 
 def install_source_routes(app, console, require, *, source_document_html, confirmed_contents):
@@ -20,6 +29,44 @@ def install_source_routes(app, console, require, *, source_document_html, confir
                       else 404 if code in {'annotation_not_found', 'annotation_source_block_missing', 'unknown_snapshot'} else 409)
             value = {'error': code}
         return JSONResponse(value, status_code=status, headers={'Cache-Control': 'private, no-store'})
+
+    @app.get('/annotations/document-context')
+    def document_context(request: Request, document: str):
+        return respond(request, document, context.read)
+
+    @app.post('/annotations/document-context')
+    @app.post('/annotations/document-context/search')
+    async def document_action(request: Request):
+        operation = search.suggest if request.url.path.endswith('/search') else context.save
+        headers = {'Cache-Control': 'private, no-store'}
+        try:
+            actor = await asyncio.to_thread(require, request)
+            try:
+                body = await request.json()
+            except ValueError:
+                body = None
+            if not isinstance(body, dict) or not isinstance(body.get('snapshot_id'), str):
+                raise ConsoleError('annotation_command_invalid')
+            if actor.get('_view_document') and actor['_view_document'] != body['snapshot_id']:
+                raise ConsoleError('reviewer_not_named_on_snapshot')
+            # Each request completes independently, including while another field awaits the provider.
+            value = await asyncio.to_thread(operation, console, actor_id=actor['account_id'], request=body)
+        except ConsoleError as exc:
+            code = exc.code
+            if code == 'not_authenticated':
+                status = 401
+            elif code in {'researcher_role_required', 'reviewer_not_named_on_snapshot'}:
+                status = 403
+            elif code == 'unknown_snapshot':
+                status = 404
+            elif code.endswith(('_conflict', '_stale')):
+                status = 409
+            elif code.endswith(('_invalid', '_mismatch', '_limit', '_duplicate')):
+                status = 422
+            else:
+                status = 503
+            return JSONResponse({'error': code}, status_code=status, headers=headers)
+        return JSONResponse(value, headers=headers)
 
     @app.get('/annotations/source-window')
     def source_window(request: Request, document: str, extraction_hash: str, normalization: str,
