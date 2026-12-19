@@ -12,20 +12,24 @@ import pytest
 from src.vorming.knowledge_materialisation_v1 import materialise_knowledge_candidates
 from src.vorming.semantic_passage_v1 import semantic_source_blocks, semantic_units_from_proposal, SemanticPassageError
 from src.vorming.semantic_transform_generic_v1 import transform
-from src.vorming.admission_gate_v1 import admission_of
+from src.vorming.admission_gate_v1 import admission_of, admit_candidate, build_candidate_record
 from tests.test_t7_creator_cut import _fragment, _manifest, _gate, _proposal
 
 
-def _inputs(text="Bespreek met de patiënt welke behandeling het beste past."):
-    fragments = [_fragment("selected", text),
+def _inputs(text="Bespreek met de patiënt welke behandeling het beste past.", *, kind="recommendation", suffix=""):
+    fragments = [_fragment("selected", text + suffix),
                  _fragment("other", "Controleer de bloeddruk dagelijks.")]
     blocks = semantic_source_blocks(fragments)
-    decisions = semantic_units_from_proposal(fragments, document_id="doc-t8", proposal=_proposal(blocks[0]))
+    proposal = _proposal(blocks[0], proposed_object_type=kind)
+    if suffix:
+        proposal["objects"][0]["spans"][0]["end"] = len(text)
+        proposal["relations"] = []
+    decisions = semantic_units_from_proposal(fragments, document_id="doc-t8", proposal=proposal)
     return fragments, decisions
 
 
-def _canonical(text="Bespreek met de patiënt welke behandeling het beste past."):
-    fragments, decisions = _inputs(text)
+def _canonical(text="Bespreek met de patiënt welke behandeling het beste past.", *, kind="recommendation", suffix=""):
+    fragments, decisions = _inputs(text, kind=kind, suffix=suffix)
     candidates = materialise_knowledge_candidates(decisions, document_id="doc-t8", fragments=fragments)
     for candidate in candidates:
         candidate["semantic_passage"].update(formation_mode="semantic-source-bound-v1", model="test",
@@ -274,3 +278,44 @@ def test_revision_materialisation_discards_unselected_additional_refs(tmp_path, 
     assert revised["provenance"]["source_fragments"] != second["provenance"]["source_fragments"]
     assert first["object_id"] == revised["object_id"]
     assert first["object_version"] != revised["object_version"]
+
+
+@pytest.mark.parametrize("kind,text,cue", [
+    ("definition", "Koorts is een verhoging van de lichaamstemperatuur.", "is een"),
+    ("condition", "Indien de temperatuur hoog is, volgt een controle.", "Indien"),
+    ("condition", "Als de temperatuur hoog is, volgt een controle.", "Als"),
+    ("exception", "Tenzij de temperatuur hoog is, volgt een controle.", "Tenzij"),
+])
+def test_legacy_type_evidence_requires_a_matching_cue(kind, text, cue):
+    def admit(sentence, **fields):
+        candidate = build_candidate_record(
+            candidate_id="candidate", document_id="doc", document_version="1",
+            source_hash="a" * 64, source_locator_start="lines:1-1", source_locator_end="lines:1-1",
+            source_text_exact=sentence, candidate_text=sentence, proposed_type=kind,
+            **({kind + "_target": "other"} if kind != "definition" else {}), **fields)
+        return admit_candidate(candidate)
+
+    positive = admit(text)
+    assert positive["gate_result"] == "allowed", positive["reason_codes"]
+    assert positive["type_evidence_spans"] == [cue]
+    for unrelated in ("De temperatuur is vandaag stabiel.", "De werkgroep adviseert de arts de pols te meten."):
+        negative = admit(unrelated)
+        assert negative["type_evidence_spans"] == []
+        assert negative["gate_result"] == "blocked"
+        assert "type_evidence_missing" in negative["reason_codes"]
+
+    explicit = admit(text, type_evidence_spans=[text])
+    assert explicit["type_evidence_spans"] == [text] and explicit["gate_result"] == "allowed"
+
+
+@pytest.mark.parametrize("suffix", ["", " Koorts is een verhoging van de lichaamstemperatuur."])
+def test_v1_definition_without_evidence_keeps_materialised_source_and_identity(suffix):
+    fragments, rows = _canonical("De temperatuur is vandaag stabiel.", kind="definition", suffix=suffix)
+    before = deepcopy(rows)
+    result = _gate(rows, fragments)[0]
+    assert rows == before
+    for field in ("object_id", "content", "provenance", "source"):
+        assert result[field] == before[0][field]
+    assert result["metadata"]["semantic_passage"] == before[0]["metadata"]["semantic_passage"]
+    assert admission_of(result)["gate_result"] == "blocked"
+    assert "type_evidence_missing" in admission_of(result)["reason_codes"]

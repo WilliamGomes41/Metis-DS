@@ -42,6 +42,11 @@ _CONDITION_RE = re.compile(
 )
 
 
+def leading_condition_cue(text: str) -> re.Match[str] | None:
+    """A literal conditional opening followed by a comma in the same text."""
+    return re.match(r"^(?:Als|Wanneer|Indien|Bij)\b", text, re.I) if "," in text else None
+
+
 def _scan_comparisons(text: str) -> tuple[list[str], list[str]]:
     markers = [m.group(0) for m in _COMPARISON_RE.finditer(text or "")]
     targets = [m.group(0) for m in _COMPARISON_TARGET_RE.finditer(text or "")]
