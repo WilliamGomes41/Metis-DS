@@ -21,7 +21,7 @@ from src.review.review_command_state_v1 import (
 from src.review.review_ledger import buffer_events
 from src.review.revision_workflow import current_revisions
 from src.workflows.store_command_v1 import open_store_command, close_store_command, owned_store_command
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
 from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
 from src.workflows.workflow_transaction_v1 import connected_workflow_transaction, workflow_transaction, workflow_transaction_active
 
@@ -493,7 +493,6 @@ def _execute_prepared_command(console, command, invoke, *, compact=False, admiss
     from src.review.revision_window_v1 import RevisionWindow
     from src.review.review_interaction_v1 import validate_review_interaction_identity
     from src.workflows.workflow_transaction_v1 import workflow_read_transaction, without_workflow_io
-    from src.workflows.workflow_documents_postgres_v1 import json_text
     sid, oid = command['snapshot_id'], command['object_id']
     generation = None if source_resolution else generation_precondition(sid, command.get('expected_revision'))
     store, reviews = console.workflow_document_store, console.workflow_review_store
