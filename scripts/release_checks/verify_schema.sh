@@ -20,7 +20,7 @@ fi
 export PGSSLROOTCERT
 export PGDATABASE=metis PGCONNECT_TIMEOUT=10 PGOPTIONS='-c default_transaction_read_only=on'
 if [[ $(git rev-parse HEAD) != "$release_sha" ||
-      $(git rev-parse HEAD:db/migrations) != 2e6040536b4036f934ddf3a2bec769ce2d4a07e9 ||
+      $(git rev-parse HEAD:db/migrations) != 058a58f8031d619e873b44ead506d9df5c395f58 ||
       $(git rev-parse HEAD:db/schema_v2.sql) != ef9cff973709767e090e889d7f0eb2c704499d37 ]]; then
     echo 'STOP: checkout or schema inputs differ from the verified reference' >&2
     exit 1
@@ -39,7 +39,7 @@ if [[ "$expected_collation" != "$actual_collation" ]]; then
     exit 1
 fi
 git show HEAD:scripts/release_checks/schema.sql > "$work/check.sql"
-checksum=230488d96ea419fe367e90af83f7019a799b6fe696bdf505a3a1e1433beb5f2c
+checksum=d672d835f255ab80e08597076dec4d66588b8893704f4f7867454731399db26c
 printf '%s  %s\n' "$checksum" "$work/check.sql" | sha256sum -c -
 psql -X -wqAt -v card_mode="$card_mode" -v ON_ERROR_STOP=1 -f "$work/check.sql" > "$work/result"
 awk -F '|' -v mode="$card_mode" '
@@ -47,6 +47,6 @@ awk -F '|' -v mode="$card_mode" '
     mode == "legacy" && NR == 28 && $0 == "027|review_card_facts|0|0|OPTIONEEL AFWEZIG|0" { next }
     NF != 6 || ("nr" $1) != sprintf("nr%03d", NR-1) || $3 !~ /^[1-9][0-9]*$/ ||
         $4 != "0" || $5 != "KOMT OVEREEN" || $6 != "0" { failed=1 }
-    END { if (failed || NR != 50) exit 1 }
+    END { if (failed || NR != 51) exit 1 }
 ' "$work/result"
-printf 'schema_verified commit=%s database=metis migration_rows=49 differences=0 sha256=%s\n' "$release_sha" "$checksum"
+printf 'schema_verified commit=%s database=metis migration_rows=50 differences=0 sha256=%s\n' "$release_sha" "$checksum"

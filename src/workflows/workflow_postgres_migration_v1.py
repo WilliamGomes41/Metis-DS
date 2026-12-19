@@ -57,8 +57,11 @@ MIGRATION_NAMES = (
     "047_document_input_human_formation_pin.sql",
     "048_annotation_editor_lookup.sql",
     "049_source_summary_replay.sql",
+    "050_annotation_document_context.sql",
 )
 REQUIRED_TRIGGERS = frozenset({
+    ("annotation_document_context", "guard_document_context_insert"),
+    ("annotation_document_context", "guard_document_context_history"),
     ("annotation_round_events", "guard_annotation_round_history"),
     ("annotation_seals", "guard_annotation_document_check_seal"),
     ("processing_attempts", "guard_annotation_document_check_attempt"),
@@ -82,7 +85,7 @@ REQUIRED_TABLES = frozenset(
         "test_document_deletions", "deleted_test_snapshots",
         "annotation_sets", "annotation_versions", "annotation_heads", "annotation_commands",
         "annotation_structure_confirmations", "annotation_section_coverage", "annotation_round_events",
-        "annotation_seals", "annotation_build_commands",
+        "annotation_document_context", "annotation_seals", "annotation_build_commands",
         "document_inputs", "document_processing_records", "processing_archive_inputs",
         "object_revision_frontiers",
         "processing_archive_input_members", "processing_attempt_inputs",
@@ -162,6 +165,7 @@ RUNTIME_TABLE_PRIVILEGES = {
     "annotation_seals": (_S, _I),
     "annotation_build_commands": (_S, _I),
     "annotation_sets": (_S, _I, _U),
+    "annotation_document_context": (_S, _I),
     "annotation_structure_confirmations": (_S, _I),
     "annotation_section_coverage": (_S, _I, _U),
     "annotation_round_events": (_S, _I),

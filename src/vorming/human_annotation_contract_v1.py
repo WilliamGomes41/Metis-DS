@@ -45,12 +45,38 @@ def selection_block_ids(selection):
 
 NORMALIZATION = 'metis-visible-prose-codepoints-v1'
 ROLES = ('core',*ROLE_MAP)
+DOCUMENT_ROLES = ('population', 'scope', 'exception')
 EVIDENCE_FUNCTIONS = ('supported_by', 'explains')
 STATUSES = ('draft', 'ready', 'uncertain', 'withdrawn')
 
 
 def fail(code):
     raise ConsoleError(code)
+
+
+def document_decisions(links, selected):
+    """A decision identifies one exact field version and role on this card.
+
+    Only accepted anchors may be present in the ordinary build input. The
+    version owner checks provenance under the same lock as the card write.
+    """
+    if not isinstance(links, list) or len(links) > len(DOCUMENT_ROLES) * 256:
+        fail('annotation_selection_invalid')
+    seen = set()
+    for link in links:
+        if (not isinstance(link, dict)
+                or set(link) != {'role', 'revision', 'block_id', 'start', 'end', 'accepted'}
+                or link['role'] not in DOCUMENT_ROLES or type(link['accepted']) is not bool
+                or type(link['revision']) is not int or not 1 <= link['revision'] < 2**63
+                or not isinstance(link['block_id'], str) or not link['block_id'] or '\x00' in link['block_id']
+                or type(link['start']) is not int or type(link['end']) is not int
+                or not 0 <= link['start'] < link['end'] < 2**63):
+            fail('annotation_selection_invalid')
+        anchor = (link['block_id'], link['start'], link['end'], link['role'])
+        if anchor in seen or link['accepted'] != (anchor in selected):
+            fail('annotation_selection_invalid')
+        seen.add(anchor)
+    return [dict(link) for link in links]
 
 
 def relationship_id(annotation_id, anchor):

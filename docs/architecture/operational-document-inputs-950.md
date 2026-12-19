@@ -10,6 +10,10 @@ flowchart TD
     START -->|reviewer| R[Review]
     START -->|alleen publisher| PUB[Publicatie]
     V -->|richtlijn| A[Inhoudsopgave en annotaties]
+    A -->|Zoeken op verzoek per leeg veld| DC[Doelpopulatie, setting of uitsluitingen]
+    SOURCE -->|Letterlijke vindplaatsen| DC
+    DC -->|Handmatig gekozen of bevestigd| DV[Versies in annotation_document_context]
+    DV -->|Voorstel op kaart| A
     A --> B[Documentcontrole en bouwen]
     B -->|Geslaagde bouw| R
     B -->|Definitieve inhoudelijke stop| STOP[Bestaande bouwpoging met hersteldoel]

@@ -569,6 +569,7 @@ execute_build(console, actor, sid)
     del old['formation_recovery']['tables']['annotation_structure_confirmations']
     del old['formation_recovery']['tables']['annotation_section_coverage']
     del old['formation_recovery']['tables']['annotation_round_events']
+    del old['formation_recovery']['tables']['annotation_document_context']
     for row in old['workflow_tables']['publish_authorizations']:
         del row['authorization_payload']
     upgraded = _upgrade_workflow_state(old)

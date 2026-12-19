@@ -1,4 +1,4 @@
--- Metis schema 001-049. Read-only catalog comparison; no application rows.
+-- Metis schema 001-050. Read-only catalog comparison; no application rows.
 \set ON_ERROR_STOP on
 \pset pager off
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -194,6 +194,15 @@ WITH rel AS (
 ('034','column/workflow/annotation_commands/request_hash','e14c2624a4c716f420b71a6f58cf8312'),
 ('034','column/workflow/annotation_commands/result','a62b9eb5dd5a8bd37758bb0d0cfb8593'),
 ('034','column/workflow/annotation_commands/snapshot_id','e14c2624a4c716f420b71a6f58cf8312'),
+('050','column/workflow/annotation_document_context/actor_id','e14c2624a4c716f420b71a6f58cf8312'),
+('050','column/workflow/annotation_document_context/basis','a62b9eb5dd5a8bd37758bb0d0cfb8593'),
+('050','column/workflow/annotation_document_context/command_id','e14c2624a4c716f420b71a6f58cf8312'),
+('050','column/workflow/annotation_document_context/ranges','a62b9eb5dd5a8bd37758bb0d0cfb8593'),
+('050','column/workflow/annotation_document_context/recorded_at','8605e18c2c543e3b91587b94d8915a4e'),
+('050','column/workflow/annotation_document_context/request_hash','e14c2624a4c716f420b71a6f58cf8312'),
+('050','column/workflow/annotation_document_context/revision','6168fc39c628a00873377b0b362e99cc'),
+('050','column/workflow/annotation_document_context/role','e14c2624a4c716f420b71a6f58cf8312'),
+('050','column/workflow/annotation_document_context/snapshot_id','e14c2624a4c716f420b71a6f58cf8312'),
 ('034','column/workflow/annotation_heads/annotation_id','e14c2624a4c716f420b71a6f58cf8312'),
 ('034','column/workflow/annotation_heads/position','6168fc39c628a00873377b0b362e99cc'),
 ('034','column/workflow/annotation_heads/revision','6168fc39c628a00873377b0b362e99cc'),
@@ -593,6 +602,16 @@ WITH rel AS (
 ('034','constraint/workflow/annotation_commands/annotation_commands_actor_id_fkey','009e54d933e6f597c9addf02815fbe47'),
 ('034','constraint/workflow/annotation_commands/annotation_commands_pkey','2fb389680a3048633b3cb601fd222c70'),
 ('034','constraint/workflow/annotation_commands/annotation_commands_snapshot_id_fkey','4a60673b8fad04e963b78c46c31b4b87'),
+('050','constraint/workflow/annotation_document_context/annotation_document_context_actor_id_fkey','009e54d933e6f597c9addf02815fbe47'),
+('050','constraint/workflow/annotation_document_context/annotation_document_context_basis_check','d44382359dcebd233b7a1318ad52b25f'),
+('050','constraint/workflow/annotation_document_context/annotation_document_context_command_id_check','98182d3833f3f46a38ab2116cb8cb0e3'),
+('050','constraint/workflow/annotation_document_context/annotation_document_context_pkey','3939c05eb8323096db221eeb3b1ef3fb'),
+('050','constraint/workflow/annotation_document_context/annotation_document_context_ranges_check','46ee43d20d96f32040a4a3d0ab555e52'),
+('050','constraint/workflow/annotation_document_context/annotation_document_context_request_hash_check','763d83e785c17cdaafadebce5e672187'),
+('050','constraint/workflow/annotation_document_context/annotation_document_context_revision_check','d84d4c0c85e877315715c19a614155e3'),
+('050','constraint/workflow/annotation_document_context/annotation_document_context_role_check','7db21716ca2880a89df84455704bd543'),
+('050','constraint/workflow/annotation_document_context/annotation_document_context_snapshot_id_command_id_key','b30a6c34a20a1cf980c0ff05a2f01051'),
+('050','constraint/workflow/annotation_document_context/annotation_document_context_snapshot_id_fkey','4a60673b8fad04e963b78c46c31b4b87'),
 ('034','constraint/workflow/annotation_heads/annotation_heads_pkey','ce0f4c12553c0cf6fc5737c4f64ab660'),
 ('034','constraint/workflow/annotation_heads/annotation_heads_position_check','5ae1664845e5087010eb68fec1ad5949'),
 ('034','constraint/workflow/annotation_heads/annotation_heads_snapshot_id_annotation_id_revision_fkey','bc7806d76d28bc519f96178b53d3ed1a'),
@@ -824,6 +843,7 @@ WITH rel AS (
 ('043','function/workflow/guard_annotation_structure_seal/','56cdab2a5d24bc2c58a07a74b3c9f206'),
 ('030','function/workflow/guard_archive_input_member/','4abb0120d44d11a8ed76c0980d7ae7ef'),
 ('030','function/workflow/guard_archive_input_root/','f8ad0a49c2dfff27c702456e3c084a86'),
+('050','function/workflow/guard_document_context_source/','af1ba0280c8906ce52d4920249c4ebb9'),
 ('047','function/workflow/guard_document_input_preparation/','5f28f989b79663ded2161002dbb4562c'),
 ('046','function/workflow/guard_document_input_variant/','cad0f3c43e6f4cbf34b395d5818bf9d5'),
 ('030','function/workflow/guard_document_inputs_truncate/','375ce9423b198698384d444da2e53ff1'),
@@ -897,6 +917,8 @@ WITH rel AS (
 ('036','index/workflow/annotation_build_attempt_command','3e5a9f8feff714406d6ab0b218af16e5'),
 ('036','index/workflow/annotation_build_commands_pkey','b7a53c4b468de8d53ed248c1b4ce516a'),
 ('034','index/workflow/annotation_commands_pkey','0a60ec7f8a860fc7296765df1413b979'),
+('050','index/workflow/annotation_document_context_pkey','9da4e620ff8de0d21028f426548cfded'),
+('050','index/workflow/annotation_document_context_snapshot_id_command_id_key','53120525ac8f9f6ba1362fee1e585c95'),
 ('048','index/workflow/annotation_editor_object_lookup','3915b262edfa98da4494c796b5b36e11'),
 ('048','index/workflow/annotation_editor_range_lookup','0f854cac5cabbf68733c258e37b95eb6'),
 ('034','index/workflow/annotation_heads_pkey','fddc6441ed6f4119e6021573774aafab'),
@@ -1023,6 +1045,7 @@ WITH rel AS (
 ('002','relation/workflow/accounts','66ba02e7521cbe0567be879cfedac5dd'),
 ('036','relation/workflow/annotation_build_commands','66ba02e7521cbe0567be879cfedac5dd'),
 ('034','relation/workflow/annotation_commands','66ba02e7521cbe0567be879cfedac5dd'),
+('050','relation/workflow/annotation_document_context','66ba02e7521cbe0567be879cfedac5dd'),
 ('034','relation/workflow/annotation_heads','66ba02e7521cbe0567be879cfedac5dd'),
 ('045','relation/workflow/annotation_round_events','66ba02e7521cbe0567be879cfedac5dd'),
 ('036','relation/workflow/annotation_seals','66ba02e7521cbe0567be879cfedac5dd'),
@@ -1084,6 +1107,8 @@ WITH rel AS (
 ('036','trigger/workflow/annotation_build_commands/guard_annotation_build_commands','2aa6a26590f59384e377db306590b384'),
 ('036','trigger/workflow/annotation_build_commands/guard_annotation_build_receipt','41b34f667c465d11148d36e3edf6c7c1'),
 ('034','trigger/workflow/annotation_commands/guard_annotation_commands','f3a9db1d58cb8947c40f3336442424e5'),
+('050','trigger/workflow/annotation_document_context/guard_document_context_history','97cef5123a82bc9514420f20b637a4cf'),
+('050','trigger/workflow/annotation_document_context/guard_document_context_insert','51d165b52248e11576341d75aadeed70'),
 ('037','trigger/workflow/annotation_heads/guard_annotation_current_input','03c7466b120fe00bbd46757320b1596d'),
 ('035','trigger/workflow/annotation_heads/guard_annotation_head_transition','367f10ada9adcb1a9ef88375fd3fa6dc'),
 ('045','trigger/workflow/annotation_round_events/guard_annotation_round_history','d7b0ebe2e34bc88776c60d57f418daf1'),
@@ -1266,7 +1291,8 @@ WITH rel AS (
 ('046','decision_tree_annotation_seals'),
 ('047','document_input_human_formation_pin'),
 ('048','annotation_editor_lookup'),
-('049','source_summary_replay')),
+('049','source_summary_replay'),
+('050','annotation_document_context')),
  diff AS (
   SELECT e.n, e.k, a.digest IS DISTINCT FROM e.h AS differs
   FROM expected e LEFT JOIN actual a USING(k)

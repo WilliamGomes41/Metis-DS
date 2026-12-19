@@ -7,7 +7,7 @@ from src.vorming.human_annotation_contract_v1 import fail
 from src.vorming.source_selection_authorization_v1 import authorize
 
 
-def lock_current_source(console, con, actor_id, snapshot_id):
+def lock_current_source(console, con, actor_id, snapshot_id, *, document_context=False):
     # Same authorization-before-document lock order as publication/reprocessing.
     console.workflow_review_store._lock_authorizations(con)
     source = con.execute(
@@ -28,5 +28,5 @@ def lock_current_source(console, con, actor_id, snapshot_id):
         assert_parent_current(console, envelope)
     if any(value != envelope.get(key) for key, value in source.items()):
         fail('annotation_representation_stale')
-    require_input_storage(con)
+    require_input_storage(con, document_context=document_context)
     return envelope
