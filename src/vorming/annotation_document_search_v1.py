@@ -81,10 +81,17 @@ def _positive_statement(role, sentence, direct):
         return True
     if not TOPIC[role].search(sentence, direct.end() if direct else 0, exclusion.start()):
         return False
-    # "Kinderen zijn uitgesloten" has a topic, but no included group.
     before = sentence[:exclusion.start()].rstrip()
+    if exclusion.group() == 'uitgezonderd':
+        # A qualifier introduces the excluded group. A passive predicate
+        # ("kinderen zijn hiervan uitgezonderd") excludes the subject itself.
+        following = sentence[exclusion.end():]
+        if not re.search(r'\w', following):
+            return False
+        clause = re.split(r'[,;]', before[direct.end():] if direct else before)[-1]
+        return not re.search(r'\b(?:zijn|is|worden|wordt)\b', clause)
     if exclusion.group('qualifier'):
-        return not before.endswith((' zijn', ' is', ' worden', ' wordt'))
+        return True
     return bool(direct and before.endswith((',', ';', ' maar')))
 
 
