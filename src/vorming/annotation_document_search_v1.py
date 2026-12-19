@@ -71,13 +71,15 @@ def _sentence_spans(text):
         yield start, len(text.rstrip())
 
 
-def _included_before_exclusion(role, before):
-    """Distinguish a separate inclusion clause from a list of excluded subjects."""
-    clauses = re.split(r'[,;]|\bmaar\b', before)
-    if len(clauses) < 2 or not TOPIC[role].search(clauses[0]):
+def _included_before_exclusion(role, before, direct):
+    """A label followed by a comma list does not assert inclusion."""
+    if not direct:
         return False
-    subject = re.split(r'\b(?:zijn|is|worden|wordt)\b', clauses[-1], maxsplit=1)[0].strip()
-    return bool(subject and not re.search(r'\b(?:en|of)\b', subject))
+    # "De richtlijn geldt voor ..." asserts inclusion. A bare field label
+    # requires a separate clause, not just another comma in a list.
+    separator = r';|\bmaar\b' if ':' in direct.group() else r'[,;]|\bmaar\b'
+    clauses = re.split(separator, before, maxsplit=1)
+    return len(clauses) == 2 and bool(TOPIC[role].search(clauses[0]))
 
 
 def _positive_statement(role, sentence, direct):
@@ -99,7 +101,7 @@ def _positive_statement(role, sentence, direct):
         if (exclusion.group() == 'uitgezonderd' and re.search(r'\w', following)
                 and not re.search(r'\b(?:zijn|is|worden|wordt)\b', clause)):
             return True
-        return bool(direct and _included_before_exclusion(role, before))
+        return _included_before_exclusion(role, before, direct)
     if exclusion.group('qualifier'):
         return True
     return bool(direct and before.endswith((',', ';', ' maar')))

@@ -73,8 +73,10 @@ def test_population_keeps_qualification_after_abbreviations(monkeypatch, qualifi
     ('population', 'Deze richtlijn is bedoeld voor patiënten uitgezonderd kinderen.'),
     ('scope', 'Setting: ziekenhuizen die open zijn, uitgezonderd de intensive care.'),
     ('population', 'Deze richtlijn geldt voor patiënten met wonden, maar kinderen zijn hiervan uitgezonderd.'),
-    ('scope', 'Setting: verpleeghuizen, ziekenhuizen zijn hiervan uitgezonderd.'),
     ('scope', 'Deze richtlijn geldt in ziekenhuizen, maar dagopnamen zijn hiervan uitgesloten.'),
+    ('population', 'Doelpopulatie: volwassenen; kinderen en jongeren zijn hiervan uitgezonderd.'),
+    ('scope', 'Setting: verpleeghuizen, maar ziekenhuizen en de thuiszorg zijn hiervan uitgesloten.'),
+    ('population', 'Deze richtlijn geldt voor volwassenen, kinderen en jongeren zijn uitgesloten.'),
 ])
 def test_positive_statement_keeps_its_exclusion(monkeypatch, role, quote):
     monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model route'))
@@ -100,6 +102,10 @@ def test_positive_statement_keeps_its_exclusion(monkeypatch, role, quote):
     ('scope', 'Setting: uitgezonderd zijn ziekenhuizen.'),
     ('population', 'Doelpopulatie: kinderen, jongeren en ouderen zijn hiervan uitgezonderd.'),
     ('scope', 'Setting: verpleeghuizen, ziekenhuizen of de thuiszorg zijn hiervan uitgesloten.'),
+    ('population', 'Doelpopulatie: kinderen, jongeren, ouderen zijn hiervan uitgezonderd.'),
+    ('scope', 'Setting: ziekenhuizen, verpleeghuizen, de thuiszorg zijn hiervan uitgesloten.'),
+    ('scope', 'Setting: verpleeghuizen, ziekenhuizen zijn hiervan uitgezonderd.'),
+    ('population', 'Doelpopulatie: volwassenen met wonden, kinderen zijn hiervan uitgezonderd.'),
     ('population', 'Deze richtlijn geldt in ziekenhuizen, uitgezonderd kinderen.'),
     ('scope', 'Deze richtlijn geldt voor volwassenen, uitgezonderd patiënten in ziekenhuizen.'),
 ])
