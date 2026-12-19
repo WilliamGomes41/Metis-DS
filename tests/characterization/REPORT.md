@@ -3,7 +3,7 @@
 ## Huidige controle (MET-300)
 
 De referentie meet 35 scenario’s op PostgreSQL met de productcode van
-`593486272887ffa9cce787844d15d8367c06162e`. De twaalf modules onder `MODULES`
+`588b6ebb5a74ec44fb0654d8fab11028e3c9c12d`. De twaalf modules onder `MODULES`
 in `check_evidence.py` bepalen zowel de meetopdracht als de verwachte bestanden.
 
 - `test_review_room.py` oefent de reviewruimte, index, eerste kaart en broncontext.
@@ -32,6 +32,27 @@ uitgevoerde regels van 106 naar 102. Na correctie voor de verschoven
 regelnummers blijven alle overige regels, de 81 gemiste regels en de vier
 geraakte en 40 gemiste vertakkingen gelijk. De andere tien modules leveren
 identiek bewijs. De registratieproef meet geen afzonderlijke handleruitvoering.
+
+### Hermeting voor MET-333
+
+[PR #1604](https://github.com/WilliamGomes41/Metis-DS/pull/1604) laat de
+reviewknop de persoonlijke werkvoorraad volgen. Dezelfde 35 scenario’s zijn
+opnieuw gemeten met Python 3.12.14 en coverage.py 7.13.3. De tien overige
+modules en de verwachte uitkomsten van de mutatieproef zijn ongewijzigd.
+
+- In `review_workboard_v1.py` stijgt het aantal geraakte regels van 253 naar
+  254 door de definitie van `personal_review_href`. De 55 geraakte takken
+  blijven gelijk. De functie zelf voegt vier ongeraakte regels en twee
+  ongeraakte takken toe aan deze meting.
+- In `source_selection_ui_v1.py` stijgt het aantal geraakte regels van 143
+  naar 144 door de import. De initialisatie van de knop vervangt de oude
+  voorwaarde. De 29 geraakte takken blijven gelijk. De detailpagina toetst
+  nu de persoonlijke bestemming waar de boomroute eerder een link afdwong.
+  De twee overzichtsscenario’s openen deze detailpagina niet.
+
+`tests/test_formation_review_action.py` toetst buiten de karakteriseringssuite
+de bestemming voor een bevoegde en een onbevoegde gebruiker, ontbrekend
+bronbewijs, gemengde resultaten en de overdracht tussen beoordelaars.
 
 ### Hermeting na MET-301
 
