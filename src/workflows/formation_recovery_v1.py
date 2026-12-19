@@ -8,9 +8,13 @@ from copy import deepcopy
 
 from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError, _json_safe
 
+from src.vorming.annotation_document_context_v1 import validate_history
+
+CONTEXT_TABLE = 'annotation_document_context'
+
 # Dependency order; these identifiers never come from the archive.
 TABLES = (
-    'prepared_extraction_versions', 'annotation_sets','annotation_versions','annotation_heads','annotation_commands',
+    'prepared_extraction_versions', 'annotation_sets', CONTEXT_TABLE, 'annotation_versions','annotation_heads','annotation_commands',
     'annotation_structure_confirmations', 'annotation_section_coverage', 'annotation_round_events', 'annotation_seals','annotation_build_commands',
     'processing_attempts', 'processing_document_summaries', 'processing_checkpoints', 'formation_inputs', 'formation_contexts',
     'formation_task_results', 'formation_task_findings', 'formation_task_result_history',
@@ -31,6 +35,7 @@ STRUCTURE_TABLE='annotation_structure_confirmations'
 COVERAGE_TABLE='annotation_section_coverage'
 ROUND_TABLE='annotation_round_events'
 ORDER = {
+    CONTEXT_TABLE: 'snapshot_id,role,revision',
     STRUCTURE_TABLE:'snapshot_id', COVERAGE_TABLE:'snapshot_id', ROUND_TABLE:'snapshot_id,revision', 'annotation_seals':'seal_id', 'annotation_build_commands':'snapshot_id,command_id',
     'processing_attempts':'attempt_id', 'processing_document_summaries':'snapshot_id',
     'processing_checkpoints':'checkpoint_id', 'prepared_extraction_versions':'record_hash',
@@ -69,8 +74,9 @@ def upgrade_legacy(state):
     result=deepcopy(state)
     result.setdefault('formation_recovery',None)
     section=result.get('formation_recovery')
+    before_context = set(TABLES + FACT_TABLES) - {CONTEXT_TABLE}
     if section is not None and section.get('version')==1:
-        if set(section.get('tables') or {}) != set(TABLES+FACT_TABLES)-set(NEW_TABLES)-set(ANNOTATION_TABLES)-set(BUILD_TABLES)-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
+        if set(section.get('tables') or {}) != before_context-set(NEW_TABLES)-set(ANNOTATION_TABLES)-set(BUILD_TABLES)-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
             fail('shape_invalid')
         section['version']=2
         for table in NEW_TABLES:
@@ -78,13 +84,13 @@ def upgrade_legacy(state):
         for document in section['documents']:
             document['document_storage_version']=0
     if section is not None and section.get('version')==2:
-        if set(section.get('tables') or {}) != set(TABLES+FACT_TABLES)-set(ANNOTATION_TABLES)-set(BUILD_TABLES)-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
+        if set(section.get('tables') or {}) != before_context-set(ANNOTATION_TABLES)-set(BUILD_TABLES)-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
             fail('shape_invalid')
         section['version']=3
         for table in ANNOTATION_TABLES:
             section['tables'][table]=[]
     if section is not None and section.get('version')==3:
-        if set(section.get('tables') or {}) != set(TABLES+FACT_TABLES)-set(BUILD_TABLES)-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
+        if set(section.get('tables') or {}) != before_context-set(BUILD_TABLES)-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
             fail('shape_invalid')
         section['version']=4
         for table in BUILD_TABLES:
@@ -98,20 +104,26 @@ def upgrade_legacy(state):
         # annotation-to-object binding, receipt or review decision is added.
         section['version']=5
     if section is not None and section.get('version')==5:
-        if set(section.get('tables') or {}) != set(TABLES+FACT_TABLES)-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
+        if set(section.get('tables') or {}) != before_context-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
             fail('shape_invalid')
         section['tables'][STRUCTURE_TABLE]=[]
         section['version']=6
     if section is not None and section.get('version')==6:
-        if set(section.get('tables') or {}) != set(TABLES+FACT_TABLES)-{COVERAGE_TABLE, ROUND_TABLE}:
+        if set(section.get('tables') or {}) != before_context-{COVERAGE_TABLE, ROUND_TABLE}:
             fail('shape_invalid')
         section['tables'][COVERAGE_TABLE]=[]
         section['version']=7
     if section is not None and section.get('version')==7:
-        if set(section.get('tables') or {}) != set(TABLES+FACT_TABLES)-{ROUND_TABLE}:
+        if set(section.get('tables') or {}) != before_context-{ROUND_TABLE}:
             fail('shape_invalid')
         section['tables'][ROUND_TABLE]=[]
         section['version']=8
+    if section is not None and section.get('version') == 8:
+        if set(section.get('tables') or {}) != before_context:
+            fail('shape_invalid')
+        section['tables'][CONTEXT_TABLE] = []
+        section['document_context_count'] = 0
+        section['version'] = 9
     return result
 
 
@@ -122,7 +134,7 @@ def validate(state):
                for d in (state.get('workflow_tables') or {}).get('documents', [])):
             fail('missing_reexport_required')
         return None
-    if (not isinstance(section, dict) or section.get('version') != 8
+    if (not isinstance(section, dict) or section.get('version') != 9
             or set(section.get('tables') or {}) != set(TABLES + FACT_TABLES)
             or not isinstance(section.get('documents'), list)):
         fail('shape_invalid')
@@ -135,17 +147,22 @@ def validate(state):
         rows = section['tables'][table]
         if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
             fail('table_invalid:' + table)
+    if (type(section.get('document_context_count')) is not int
+            or section['document_context_count'] != len(section['tables'][CONTEXT_TABLE])):
+        fail('document_context_incomplete')
     return section
 
 
 def export(con):
     if not available(con):
         return None
-    return {'version':8,
+    result = {'version': 9,
             'documents':[_json_safe(dict(r)) for r in con.execute(
                 'SELECT '+','.join(DOCUMENT_COLUMNS)+' FROM workflow.documents ORDER BY snapshot_id').fetchall()],
             'tables':{table:[_json_safe(dict(r)) for r in con.execute(
                 f'SELECT * FROM workflow.{table} ORDER BY {ORDER[table]}').fetchall()] for table in TABLES + FACT_TABLES}}
+    result['document_context_count'] = len(result['tables'][CONTEXT_TABLE])
+    return result
 
 
 def assert_empty(con):
@@ -156,7 +173,7 @@ def assert_empty(con):
             fail('target_not_empty:' + table)
 
 
-def _validate_annotations(con):
+def _validate_annotations(con, contexts):
     """Reject partial imports, including history that is not the current head.
 
     Runs inside the existing offline restore transaction with exclusive locks.
@@ -196,8 +213,9 @@ def _validate_annotations(con):
                 fail('annotation_coverage_invalid')
         versions = con.execute('SELECT * FROM workflow.annotation_versions WHERE snapshot_id=%s '
                               'ORDER BY annotation_id,revision',(sid,)).fetchall()
-        if any(row['payload'].get('selection_version') for row in versions):
-            require_input_storage(con)
+        validate_history(contexts.get(sid, []), versions, fragments)
+        if sid in contexts or any(row['payload'].get('selection_version') for row in versions):
+            require_input_storage(con, document_context=sid in contexts)
         heads = con.execute('SELECT * FROM workflow.annotation_heads WHERE snapshot_id=%s',(sid,)).fetchall()
         commands = con.execute('SELECT * FROM workflow.annotation_commands WHERE snapshot_id=%s',(sid,)).fetchall()
         if len(versions) != source['generation'] or len(commands) < source['generation']:
@@ -371,7 +389,10 @@ def restore(con, state, store):
         for root in section['tables']['formation_evidence_roots']:
             task_store.read_formation_evidence({'layout':root['header']['layout'],'proof_id':root['proof_id']},
                 envelope=envelopes[root['snapshot_id']])
-        _validate_annotations(con)
+        contexts = {}
+        for record in section['tables'][CONTEXT_TABLE]:
+            contexts.setdefault(record['snapshot_id'], []).append(record)
+        _validate_annotations(con, contexts)
     except WorkflowDocumentStoreError as error:
         raise PublicationChainRecoveryError('workflow_formation_backup_integrity_failed') from error
     except (ValueError, KeyError, TypeError, IndexError) as error:

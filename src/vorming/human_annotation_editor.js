@@ -117,6 +117,12 @@ import {bindRange} from '/annotations/binding.mjs';
   // #1258: Metis' proposal for the Toepassing rows, only on request. Nothing is stored until the worker accepts it.
   const APP_ROLES=new Set(['population','scope','condition','exception','context','evidence']);
   let appProposals=[], appRequest=null, appNote='', appAnswers={accepted:{},declined:{}};
+  const documentPanel=el('document-context');
+  const documentLabels={population:'Doelpopulatie',scope:'Setting',exception:'Algemene uitsluitingen'};
+  const documentFields=new Map();
+  let selectingDocument=false,documentSelection=null;
+  const sameSpan=(a,b)=>a.block_id===b.block_id && a.start===b.start && a.end===b.end;
+  const sameRole=(a,b)=>a.role===b.role && sameSpan(a,b);
   // A selection made while Metis reads waits in 'queued'. The menu stands at the selection; 'menuClosed' says the
   // worker closed it for this selection.
   // #1060 slice 4: a proposal is answered with + or −, never by ignoring it; 'asked' says saving met an open one.
@@ -150,7 +156,9 @@ import {bindRange} from '/annotations/binding.mjs';
   const linkId = a => a.relationship_id || 'link-v1:'+JSON.stringify([entry.annotation_id,a.role,a.block_id,a.start,a.end]);
   const literal = span => {
     const text=sourceText.get(span.block_id);
-    return text === undefined ? span.quote || '' : Array.from(text).slice(span.start,span.end).join('');
+    // A confirmed document passage may be outside all loaded reading windows.
+    return text === undefined ? span.quote || entry.ranges.find(a=>sameSpan(a,span))?.quote || '' :
+      Array.from(text).slice(span.start,span.end).join('');
   };
   const status = text => { el('status').textContent = saveIssue ? 'Opslaan mislukt. '+saveIssue.message : text; };
   // A built object is not in the document check any more: its card speaks of the object, not the phase.
@@ -308,6 +316,7 @@ import {bindRange} from '/annotations/binding.mjs';
   function removeRange(anchor) {
     const index=entry.ranges.indexOf(anchor);if(index<0) return;
     entry.ranges.splice(index,1);clearDependentFields(anchor);
+    if(entry.document_links) entry.document_links=entry.document_links.filter(link=>!link.accepted || !sameRole(link,anchor));
     // '−' means: this does not belong. For a list introduction that is the answer to Metis' proposal.
     if(anchor.role==='list_introduction') decline(anchor);
     change();render();runCheck();
@@ -380,14 +389,18 @@ import {bindRange} from '/annotations/binding.mjs';
     if(appNote) {note.textContent=appNote;note.setAttribute('role','status');dd.append(note);}
     return dd;
   }
-  function applicationLine(dd,label,proposal) {
+  function proposalLine(dd,proposal,origin,acceptLabel,declineLabel,answer) {
     const div=document.createElement('div'),text=document.createElement('p'),name=document.createElement('span'),quote=document.createElement('span'),signs=document.createElement('span');
-    div.className='annotation-line annotation-proposal';name.className='annotation-proposal-label';name.textContent='Voorstel van Metis';
+    div.className='annotation-line annotation-proposal';name.className='annotation-proposal-label';name.append(origin);
     quote.textContent=proposal.quote;text.append(name,quote);signs.className='annotation-signs';
-    const sign=(glyph,title,accept)=>{const b=document.createElement('button');b.type='button';b.className='annotation-sign';b.textContent=glyph;b.setAttribute('aria-label',title);b.title=title;b.dataset.application=accept ? 'accept' : 'decline';b.addEventListener('click',()=>answerApplication([proposal],accept));signs.append(b);};
-    sign('+','Overnemen bij '+label+': '+proposal.quote,true);
-    sign('−','Afwijzen, hoort niet bij '+label+': '+proposal.quote,false);
+    const sign=(glyph,title,accept)=>{const b=document.createElement('button');b.type='button';b.className='annotation-sign';b.textContent=glyph;b.setAttribute('aria-label',title);b.title=title;b.addEventListener('click',()=>answer(accept));signs.append(b);return b;};
     div.append(text,signs);dd.append(div);
+    return [sign('+',acceptLabel+': '+proposal.quote,true),sign('−',declineLabel+': '+proposal.quote,false)];
+  }
+  function applicationLine(dd,label,proposal) {
+    const [yes,no]=proposalLine(dd,proposal,'Voorstel van Metis','Overnemen bij '+label,'Afwijzen, hoort niet bij '+label,
+      accept=>answerApplication([proposal],accept));
+    yes.dataset.application='accept';no.dataset.application='decline';
   }
   async function proposeApplication() {
     if(appRequest || !hasCore() || built() || entry.disposition || deriving || finalizing) return;
@@ -403,7 +416,7 @@ import {bindRange} from '/annotations/binding.mjs';
       if(appRequest!==controller) return;
       if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision)
         throw Error('Je kaart is intussen gewijzigd.');
-      appProposals=data.proposals;
+      appProposals=data.proposals.filter(p=>!documentFields.get(p.role)?.ranges.some(span=>sameSpan(p,span)));
       appNote=appProposals.length ? '' : 'Metis vond in deze sectie niets om voor te stellen. Vul de Toepassing zelf in.';
     } catch(error) {
       if(appRequest!==controller) return;
@@ -488,6 +501,178 @@ import {bindRange} from '/annotations/binding.mjs';
 
   // ---- Metis' proposal: kind and meaning, derived in the background from the statement.
   const suggestionBasis=()=>Object.fromEntries(['snapshot_id','working_revision_id','extraction_hash','normalization','generation','objects_revision'].map(key=>[key,state[key]]));
+
+  // Shared information belongs to the pinned source, not to the card currently in view.
+  // Each field owns its request and retry. A slow answer cannot undo a manual edit.
+  const documentPath='/annotations/document-context';
+  function action(parent,label,run,style='btn-secondary') {
+    const button=document.createElement('button');
+    button.type='button';button.className=style;button.textContent=label;
+    button.addEventListener('click',run);parent.append(button);return button;
+  }
+  function passageLink(span,label) {
+    const link=document.createElement('a');
+    link.href=readerUrl(span);link.textContent=label;
+    link.addEventListener('click',async event=>{
+      if(!ordinaryClick(event)) return;
+      event.preventDefault();
+      const source=await revealSource(span.block_id);
+      if(!source) {status('Deze passage kon niet worden geopend.');return;}
+      lastSource=span;
+      // Showing provenance is read-only. Never put this preview in the browser's
+      // editable selection, which the keyboard handler can turn into a draft.
+      source.focus({preventScroll:true});
+      if(matchMedia('(max-width:800px)').matches) source.scrollIntoView({block:'center'});
+      const range=spanRange(span);
+      if(range && CSS.highlights) CSS.highlights.set('annotation-origin',new Highlight(range));
+    });
+    return link;
+  }
+  async function readDocumentFields() {
+    const data=await sourceResponse(documentPath,{document:state.snapshot_id},AbortSignal.timeout(15000));
+    if(['snapshot_id','working_revision_id','extraction_hash','normalization'].some(key=>data.basis[key]!==state[key]))
+      throw new Error();
+    return data.fields;
+  }
+  async function loadDocumentFields() {
+    const panel=el('document-fields');
+    panel.textContent='Gedeelde informatie laden…';
+    try {
+      const fields=await readDocumentFields();
+      const instructions=document.createElement('p'),actions=document.createElement('div');
+      instructions.id='annotation-document-instructions';actions.className='annotation-application-actions';
+      panel.replaceChildren(instructions,actions);
+      const searchAll=action(actions,'Alles zoeken',()=>{
+        for(const field of documentFields.values()) if(!field.searched) searchDocumentField(field);
+      });
+      searchAll.id='annotation-document-search';
+      action(actions,'Tekst aanwijzen',()=>selectDocumentText(!selectingDocument)).id='annotation-document-select';
+      selectDocumentText(false);
+      documentPanel.addEventListener('toggle',()=>{
+        if(!documentPanel.open && selectingDocument) selectDocumentText(false);
+      });
+      for(const [role,label] of Object.entries(documentLabels)) {
+        const row=document.createElement('div'),heading=document.createElement('div'),name=document.createElement('strong');
+        row.dataset.documentField=role;heading.className='annotation-line';name.textContent=label;
+        const note=document.createElement('p'),lines=document.createElement('div');
+        note.setAttribute('role','status');note.className='annotation-hint';
+        const field={role,label,note,lines,proposals:[],...fields[role]};
+        documentFields.set(role,field);
+        heading.append(name);row.append(heading,note,lines);panel.append(row);
+        field.search=action(heading,'Zoeken',()=>searchDocumentField(field));
+        field.search.dataset.documentSearch=role;
+        paintDocumentField(field);
+      }
+      if(hasCore() && [...documentFields.values()].some(field=>field.ranges.length)) renderRows();
+    } catch {
+      panel.textContent='Gedeelde informatie kon niet worden geladen. ';
+      action(panel,'Opnieuw laden',loadDocumentFields);
+    }
+  }
+  function paintDocumentField(field) {
+    const {role,label,lines,note,ranges,pending,proposals,search}=field;
+    search.disabled=!!pending;
+    search.hidden=!!(field.request || ranges.length || proposals.length);
+    search.textContent=field.searched ? 'Opnieuw zoeken' : 'Zoeken';
+    search.setAttribute('aria-label',label+' '+search.textContent.toLowerCase());
+    el('document-search').hidden=![...documentFields.values()].some(f=>!f.searched && !f.pending && !f.ranges.length);
+    note.hidden=!note.textContent;
+    lines.replaceChildren();
+    for(const span of ranges) {
+      const line=document.createElement('div'),text=document.createElement('p');
+      line.className='annotation-line';line.dataset.documentSaved=role;
+      text.append(passageLink(span,'Opgeslagen voor de richtlijn'),document.createElement('br'),span.quote);
+      line.append(text);lines.append(line);
+      const remove=action(line,'−',()=>saveDocumentField(field,ranges.filter(value=>value!==span)),'annotation-sign');
+      remove.setAttribute('aria-label','Uit de gedeelde informatie verwijderen: '+span.quote);
+      remove.disabled=!!pending;
+    }
+    for(const span of proposals) {
+      const [yes,no]=proposalLine(lines,span,passageLink(span,'Voorstel van Metis · Bron bekijken'),
+        label+' opslaan voor de richtlijn',label+' afwijzen',accept=>{
+          if(accept) saveDocumentField(field,[...ranges,span]);
+          else {field.proposals=proposals.filter(value=>value!==span);paintDocumentField(field);}
+        });
+      yes.dataset.documentAccept=role;no.dataset.documentDecline=role;
+      yes.disabled=no.disabled=!!pending;
+    }
+    if(proposals.length>1 && !pending) {
+      const all=document.createElement('div');all.className='annotation-application-actions';lines.append(all);
+      action(all,'Alles accepteren',()=>saveDocumentField(field,[...ranges,...proposals]));
+      action(all,'Weigeren',()=>{field.proposals=[];paintDocumentField(field);});
+    }
+    if(pending && !field.writing) {
+      const draft=document.createElement('p');
+      draft.textContent=pending.ranges.map(span=>span.quote).join(' · ') || 'Veld leegmaken';
+      lines.append(draft);
+      if(field.rejected) {
+        action(lines,'Actuele versie laden',()=>recoverDocumentField(field));
+      } else action(lines,'Opslaan opnieuw proberen',()=>saveDocumentField(field));
+    }
+  }
+  // A refused edit is not an uncertain delivery. Re-read just this field and let
+  // the user decide again without ever replacing the other author's changes.
+  async function recoverDocumentField(field) {
+    field.writing=true;field.note.textContent='Actuele versie laden…';paintDocumentField(field);
+    try {
+      const latest=(await readDocumentFields())[field.role];
+      const additions=field.pending.ranges.filter(a=>!field.ranges.some(span=>sameSpan(a,span)));
+      Object.assign(field,latest);
+      field.proposals=additions.filter(a=>!field.ranges.some(span=>sameSpan(a,span)));
+      field.rejected=false;field.pending=null;
+      field.note.textContent='Actuele versie geladen. Controleer je wijziging en kies opnieuw.';
+      if(hasCore()) renderRows();
+    } catch {field.note.textContent='Laden mislukt. Je wijziging staat nog hier.';}
+    finally {field.writing=false;paintDocumentField(field);renderMenu();}
+  }
+  async function searchDocumentField(field) {
+    if(field.request || field.pending || field.ranges.length || field.proposals.length) return;
+    const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),55000);
+    field.request=controller;field.searched=true;field.note.textContent='Zoeken…';paintDocumentField(field);
+    const {role,revision}=field;
+    try {
+      const response=await fetch(documentPath+'/search',{method:'POST',headers:{'Content-Type':'application/json'},
+        signal:controller.signal,body:JSON.stringify({snapshot_id:state.snapshot_id,basis:suggestionBasis(),role,revision})});
+      const data=await response.json();
+      if(field.request!==controller) return;
+      if(!response.ok || data.role!==role || data.revision!==revision) throw new Error();
+      field.proposals=data.status==='found' ? data.proposals : [];
+      field.note.textContent=data.status==='uncertain' ? 'De bron is niet eenduidig. Wijs de passage zo nodig zelf aan.' :
+        field.proposals.length ? '' : 'Geen passage gevonden.';
+    } catch {
+      if(field.request===controller) field.note.textContent='Zoeken mislukt. Probeer opnieuw of wijs zelf tekst aan.';
+    } finally {
+      clearTimeout(deadline);
+      if(field.request===controller) {field.request=null;paintDocumentField(field);}
+    }
+  }
+  async function saveDocumentField(field,ranges) {
+    if(field.writing) return;
+    field.request?.abort();field.request=null;
+    field.pending ??= {snapshot_id:state.snapshot_id,basis:suggestionBasis(),command_id:crypto.randomUUID(),
+      role:field.role,revision:field.revision,ranges:ranges.map(({block_id,start,end,quote})=>({block_id,start,end,quote}))};
+    field.writing=true;field.note.textContent='Opslaan…';paintDocumentField(field);
+    try {
+      const response=await fetch(documentPath,{method:'POST',headers:{'Content-Type':'application/json'},
+        signal:AbortSignal.timeout(30000),body:JSON.stringify(field.pending)});
+      const data=await response.json();
+      if(!response.ok) {
+        if(response.status===409 || response.status===422) {
+          field.rejected=true;
+          field.note.textContent=response.status===409 ? 'De opgeslagen versie is gewijzigd. Controleer je selectie.' :
+            'Kan deze selectie niet opslaan. Controleer de oorspronkelijke passage.';
+          return;
+        }
+        throw new Error();
+      }
+      field.revision=data.revision;field.ranges=data.ranges;field.pending=null;
+      field.proposals=field.proposals.filter(span=>!field.ranges.some(row=>sameSpan(row,span)));
+      field.note.textContent='Opgeslagen. Bestaande kaarten blijven gelijk.';
+      if(hasCore()) renderRows();
+    } catch {field.note.textContent='Opslaan mislukt. Je wijziging staat nog hier.';}
+    finally {field.writing=false;paintDocumentField(field);renderMenu();}
+  }
+
   async function derive() {
     deriving=true;renderCard();
     try {await proposeMeaning();}
@@ -633,6 +818,25 @@ import {bindRange} from '/annotations/binding.mjs';
   // it; it comes right after the source block, so Tab reaches it from a keyboard selection.
   const menu=document.createElement('span'),menuButtons={};
   const applicationButton=document.createElement('button'),applicationChoices=document.createElement('span');
+  const documentChoices=document.createElement('span');
+  // This one selection is for the guideline. It never becomes a provisional statement
+  // or triggers the card's autosave, even when the annotator pauses over the menu.
+  function selectDocumentText(active) {
+    selectingDocument=active;documentSelection=null;
+    const button=el('document-select');
+    button.setAttribute('aria-pressed',String(active));
+    button.textContent=active ? 'Aanwijzen annuleren' : 'Tekst aanwijzen';
+    el('document-instructions').textContent=active ?
+      'Selecteer een passage in de bron. Kies in het menu waarvoor je de tekst wilt opslaan.' :
+      'Leg vast wat voor de hele richtlijn geldt. Kies per uitspraak wat je overneemt.';
+    renderMenu();
+    if(active) {
+      showApplicationChoices(false);
+      const block=visibleSourceNode('[data-source-block]') || sourceElements.values().next().value;
+      block?.focus({preventScroll:true});
+      if(matchMedia('(max-width:800px)').matches) block?.scrollIntoView({block:'center'});
+    }
+  }
   function showApplicationChoices(open) {
     applicationChoices.hidden=!open;
     applicationButton.setAttribute('aria-expanded',String(open));
@@ -658,13 +862,36 @@ import {bindRange} from '/annotations/binding.mjs';
     menu.append(applicationButton,applicationChoices);
     showApplicationChoices(false);
     for(const [role,label] of EXTRA_ROLES) addButton(menu,role,label);
+    if(documentPanel) {
+      documentChoices.className='annotation-application-choices';documentChoices.hidden=true;
+      documentChoices.setAttribute('role','group');documentChoices.setAttribute('aria-label','Opslaan voor de richtlijn');
+      for(const [role,label] of Object.entries(documentLabels)) {
+        const button=document.createElement('button');
+        button.type='button';button.textContent=label;button.dataset.documentAdd=role;
+        button.addEventListener('click',()=>{
+          const field=documentFields.get(role),span=documentSelection;
+          if(!span || !field || field.pending) return;
+          getSelection().removeAllRanges();
+          selectDocumentText(false);
+          if(field.ranges.some(row=>sameSpan(row,span))) {
+            field.note.textContent='Deze passage is al opgeslagen.';paintDocumentField(field);
+          }
+          else saveDocumentField(field,[...field.ranges,span]);
+        });
+        documentChoices.append(button);
+      }
+      menu.append(documentChoices);
+    }
     // Keep the browser's selection while a choice is clicked.
     menu.addEventListener('mousedown',event=>event.preventDefault());
     menu.addEventListener('keydown',event=>{
       const buttons=[...menu.querySelectorAll('button')].filter(button=>!button.closest('[hidden]'));
       const at=buttons.indexOf(document.activeElement);
       if(event.key==='Escape') {
-        if(!applicationChoices.hidden) {
+        if(selectingDocument) {
+          const block=menu.previousElementSibling;
+          selectDocumentText(false);block?.focus();
+        } else if(!applicationChoices.hidden) {
           showApplicationChoices(false);renderMenu();applicationButton.focus();
         } else {
           const block=menu.previousElementSibling;dismissMenu();block?.focus?.();
@@ -694,6 +921,7 @@ import {bindRange} from '/annotations/binding.mjs';
   // hidden pending selection keeps the card from being finished.
   function dismissMenu() {
     showApplicationChoices(false);
+    if(selectingDocument) {documentSelection=null;renderMenu();return;}
     if(!hasCore()) {menuClosed=true;renderMenu();return;}
     if(!selected && !entry.pending_range) {menuClosed=true;renderMenu();return;}
     // Like every other edit ('−' included): save, then check again, so finishing is offered again at once.
@@ -701,8 +929,9 @@ import {bindRange} from '/annotations/binding.mjs';
     change();renderMenu();runCheck();
   }
   function renderMenu() {
-    const show=!!selected && !menuClosed && !entry.disposition && !finalizing && !deriving;
-    const block=show ? sourceElements.get(selected.block_id) : null,host=block?.closest('.annotation-document'),range=block ? spanRange(selected) : null;
+    const target=selectingDocument ? documentSelection : selected;
+    const show=!!target && !menuClosed && !entry.disposition && !finalizing && !deriving;
+    const block=show ? sourceElements.get(target.block_id) : null,host=block?.closest('.annotation-document'),range=block ? spanRange(target) : null;
     // A choice clears the selection before the menu hides: focus returns to the passage the menu stood by, so
     // the next Tab continues from there (Codex P2).
     if(!range || !host) {if(menu.contains(document.activeElement)) (menu.previousElementSibling?.closest('[data-source-block]') || sourceElements.get(selected?.block_id))?.focus();menu.hidden=true;showApplicationChoices(false);return;}
@@ -713,16 +942,50 @@ import {bindRange} from '/annotations/binding.mjs';
     const core=hasCore();
     menuButtons.core.setAttribute('aria-label',core ? 'Toevoegen aan de uitspraak, als volgend stuk' : 'Toevoegen als uitspraak');
     const choosingApplication=core && !applicationChoices.hidden;
-    menuButtons.core.hidden=choosingApplication;
-    applicationButton.hidden=!core;
+    documentChoices.hidden=!selectingDocument;
+    for(const button of documentChoices.children) button.disabled=!!documentFields.get(button.dataset.documentAdd)?.pending;
+    menuButtons.core.hidden=choosingApplication || selectingDocument;
+    applicationButton.hidden=!core || selectingDocument;
     for(const [role] of EXTRA_ROLES)
-      menuButtons[role].hidden=!core || choosingApplication || (role==='strength_label' && entry.object_type!=='recommendation');
+      menuButtons[role].hidden=selectingDocument || !core || choosingApplication || (role==='strength_label' && entry.object_type!=='recommendation');
     menu.hidden=false;
     // Below the selection: a phone shows its own menu above it.
     const rects=[...range.getClientRects()].filter(r=>r.width || r.height),last=rects.at(-1) || range.getBoundingClientRect();
     const box=host.getBoundingClientRect(),room=host.clientWidth-menu.offsetWidth-8;
     menu.style.top=(last.bottom-box.top+host.scrollTop+6)+'px';
     menu.style.left=Math.max(8,Math.min((rects[0] || last).left-box.left+host.scrollLeft,room))+'px';
+  }
+  function documentSuggestions(dd,field) {
+    const {role,label,revision}=field;
+    for(const span of field.ranges) {
+      if(entry.ranges.some(a=>sameRole(a,span))) continue;
+      const declined=entry.document_links?.find(a=>a.revision===revision && sameRole(a,span));
+      if(declined) {
+        const undo=action(dd,'Afwijzing ongedaan maken',()=>{
+          entry.document_links=entry.document_links.filter(a=>a!==declined);change();runCheck();
+        });
+        undo.setAttribute('aria-label','Afwijzing ongedaan maken: '+span.quote);
+        undo.disabled=deriving || finalizing || saving;
+        continue;
+      }
+      const origin=passageLink(span,'Voorstel uit richtlijn · '+label+' · versie '+revision);
+      const [yes,no]=proposalLine(dd,span,origin,'Overnemen op deze kaart','Afwijzen voor deze kaart',accepted=>{
+        if(deriving || finalizing || saving || field.revision!==revision) return;
+        if(accepted) {
+          // Keep the worker's pending, unrelated selection when binding this exact role.
+          const pending=entry.pending_range;
+          try {entry=bindRange(entry,span,{role},fieldContract).entry;}
+          catch(error) {status(error.message);return;}
+          entry.pending_range=pending;
+        }
+        entry.document_links=(entry.document_links || []).filter(a=>!sameRole(a,span));
+        const {block_id,start,end}=span;
+        entry.document_links.push({role,revision,block_id,start,end,accepted});
+        change();render();runCheck();
+      });
+      yes.dataset.documentLink='accept';no.dataset.documentLink='decline';
+      yes.disabled=no.disabled=deriving || finalizing || saving;
+    }
   }
   function renderRows() {
     const core=entry.ranges.filter(a=>a.role==='core'),evidence=entry.ranges.filter(a=>a.role==='evidence');
@@ -735,7 +998,16 @@ import {bindRange} from '/annotations/binding.mjs';
     let beforeType=typeDt.isConnected ? typeDt : null;
     const hint=(dd,value)=>{const p=document.createElement('p');p.textContent=value;p.className='annotation-hint';dd.append(p);};
     const sign=(parent,glyph,label,run,pressed=null)=>{const button=document.createElement('button');button.type='button';button.className='annotation-sign';button.textContent=glyph;button.setAttribute('aria-label',label);button.title=label;if(pressed!==null) button.setAttribute('aria-pressed',String(pressed));button.addEventListener('click',run);parent.append(button);return button;};
-    const line=(dd,value,label,remove)=>{const div=document.createElement('div'),p=document.createElement('p');div.className='annotation-line';p.textContent=value;div.append(p);sign(div,'−',label,remove);dd.append(div);};
+    const line=(dd,value,label,remove,anchor)=>{
+      const div=document.createElement('div'),p=document.createElement('p');div.className='annotation-line';
+      const origin=anchor && entry.document_links?.find(item=>item.accepted && sameRole(item,anchor));
+      if(origin) {
+        const source=passageLink(anchor,'Richtlijn · '+documentLabels[origin.role]+' · versie '+origin.revision);
+        source.className='annotation-proposal-label';p.append(source);
+      }
+      const quote=document.createElement('span');quote.textContent=value;
+      p.append(quote);div.append(p);sign(div,'−',label,remove);dd.append(div);
+    };
     // #1067: a '?' opens what to select in this row, under the row itself; it stays open while you work.
     const explain=(name,dd,key,label)=>{
       const button=document.createElement('button'),box=document.createElement('div');
@@ -764,6 +1036,7 @@ import {bindRange} from '/annotations/binding.mjs';
       if(HELP[key]) explain(name,dd,key,label);
       if(kind && kindBox.parentNode===dd) for(const child of [...dd.childNodes]) if(child!==kindBox) dd.insertBefore(child,kindBox);
       build(dd);
+      if(core.length && documentFields.has(key)) documentSuggestions(dd,documentFields.get(key));
       if(APP_ROLES.has(key)) for(const proposal of appProposals.filter(p=>p.role===key)) applicationLine(dd,label,proposal);
       if(kind) {if(!dt.isConnected) rows.append(dt,dd);beforeType=null;}
       else if(beforeType) {rows.insertBefore(dt,beforeType);rows.insertBefore(dd,beforeType);}
@@ -795,10 +1068,10 @@ import {bindRange} from '/annotations/binding.mjs';
       application.className='annotation-row-group';application.textContent='Toepassing';rows.append(application);
       if(core.length) rows.append(applicationActions());
       for(const [role,label] of APPLICATION_ROLES) row(role,label,dd=>{
-        for(const a of entry.ranges.filter(a=>a.role===role)) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
+        for(const a of entry.ranges.filter(a=>a.role===role)) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a),a);
       });
       row('exception',ROLE_LABELS.exception,dd=>{
-        for(const a of entry.ranges.filter(a=>a.role==='exception')) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
+        for(const a of entry.ranges.filter(a=>a.role==='exception')) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a),a);
       });
       row('context',ROLE_LABELS.context,dd=>{
         const context=entry.ranges.filter(a=>!applicationRoles.has(a.role) && !['core','evidence','exception'].includes(a.role));
@@ -947,12 +1220,14 @@ import {bindRange} from '/annotations/binding.mjs';
       if (!started || tappedMark(event)) return;
     } else if (!event.target.closest?.('[data-source-block]') ||
                !['ArrowLeft','ArrowRight','Home','End','Shift'].includes(event.key)) return;
+    CSS.highlights?.delete('annotation-origin');
     const selection = window.getSelection();
     if (!selection.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
     const parent = node => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest('[data-source-block]');
     const first = parent(range.startContainer), last = parent(range.endContainer);
     if (!first || first !== last) {
+      if(selectingDocument) {documentSelection=null;renderMenu();el('document-instructions').textContent=LOST_SELECTION;return;}
       // Nothing was selected, so nothing changes: an invalid drag must not create an empty draft.
       const had=!!(selected || entry.pending_range);selected = null;entry.pending_range=null;lostSelection=LOST_SELECTION;
       if(had) change();else renderCard();
@@ -961,6 +1236,10 @@ import {bindRange} from '/annotations/binding.mjs';
     const prefix = document.createRange(); prefix.selectNodeContents(first); prefix.setEnd(range.startContainer,range.startOffset);
     const endPrefix = document.createRange(); endPrefix.selectNodeContents(first); endPrefix.setEnd(range.endContainer,range.endOffset);
     const value={block_id:first.dataset.sourceBlock,start:Array.from(prefix.toString()).length,end:Array.from(endPrefix.toString()).length,quote:range.toString()};
+    if(selectingDocument) {
+      documentSelection=value;menuClosed=false;lastSource=value;
+      el('to-source').href='#'+value.block_id;renderMenu();return;
+    }
     // A key that does not change the selection (Escape, Tab back) does not reopen a menu the worker closed.
     if(event.type==='keyup' && selected && ['block_id','start','end'].every(key=>selected[key]===value[key])) return;
     menuClosed=false;
@@ -1718,6 +1997,9 @@ import {bindRange} from '/annotations/binding.mjs';
     if(issue) status(issue.message);
   }
   function change() {
+    // A formerly declined proposal may now have been selected by hand.
+    if(entry.document_links)
+      entry.document_links=entry.document_links.filter(link=>link.accepted || !entry.ranges.some(span=>sameRole(link,span)));
     entry.status = 'draft'; dirty += 1;check=null;renderCard();
     clearTimeout(timer);
     // Keep the original failure visible. Retry replays the uncertain command before this edit.
@@ -1741,6 +2023,7 @@ import {bindRange} from '/annotations/binding.mjs';
       expected_revision:entry.revision,expected_generation:state.generation,extraction_hash:state.extraction_hash,normalization:state.normalization,
       expected_objects_revision:state.objects_revision,
       selection:{status:entry.status,object_type:entry.object_type,ranges,pending_range:entry.pending_range ? reference(entry.pending_range) : null,evidence_not_applicable:entry.evidence_not_applicable,
+        ...(entry.document_links && !entry.disposition ? {document_links:clone(entry.document_links)} : {}),
         ...(entry.recommendation_strength_label && !entry.disposition && entry.object_type==='recommendation' ? {
           recommendation_strength_label:{
             block_id:entry.recommendation_strength_label.block_id,
@@ -1775,7 +2058,7 @@ import {bindRange} from '/annotations/binding.mjs';
             .catch(() => {throw new Error('Geen verbinding met de server. Je werk staat nog hier; probeer opnieuw.');});
           const data = await response.json();
           if (!response.ok) {
-            const conflict=['annotation_write_conflict','annotation_objects_stale','annotation_representation_stale','annotation_client_contract_stale'].includes(data.error);
+            const conflict=['annotation_write_conflict','annotation_objects_stale','annotation_representation_stale','annotation_client_contract_stale','annotation_suggestion_stale'].includes(data.error);
             const kind=conflict ? 'conflict' : data.error==='annotation_core_duplicate' ? 'duplicate' :
               response.status===422 ? 'validation' : 'uncertain';
             // Only a command with an unknown outcome must be replayed before later edits.
@@ -1990,11 +2273,16 @@ import {bindRange} from '/annotations/binding.mjs';
     }
     return true;
   }
-  window.addEventListener('beforeunload',event => { if (dirty !== committed || running) { event.preventDefault(); event.returnValue = ''; } });
+  window.addEventListener('beforeunload',event => {
+    if(dirty!==committed || running || [...documentFields.values()].some(field=>field.pending)) {
+      event.preventDefault();event.returnValue='';
+    }
+  });
   // #1067: a browser that remembered the retired step form forgets it.
   try {localStorage.removeItem('metis-annotation-form');} catch(_) { /* nothing remembered */ }
   if(inDocumentCheck()) mountDocumentCheck();
   if (!load(requested)) load('');
+  if(documentPanel && !historicalOnly) loadDocumentFields();
   if(location.hash.startsWith('#historisch-')) document.getElementById(location.hash.slice(1))?.focus();
   el('editor-inputs').disabled=false;
   if (clickTime !== null) readyMs = elapsedFromClick();

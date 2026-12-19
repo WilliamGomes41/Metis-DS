@@ -10,6 +10,7 @@ from uuid import UUID
 
 from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
+from src.vorming.annotation_document_context_v1 import validate_links
 from src.vorming.human_annotation_contract_v1 import (
     CORE_FIELDS, EVIDENCE_FUNCTIONS, HISTORICAL_DECISION, HISTORICAL_NEUTRAL,
     NORMALIZATION, ROLES, ROLE_MAP, STATUSES, TYPE_CORE_FIELDS, _relationship_history,
@@ -201,7 +202,7 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
     if expected_objects_revision is not None:
         request_hash = stable_hash({'request': request_hash, 'objects_revision': expected_objects_revision})
     with console._store_write_lock(), workflow_transaction(console.workflow_document_store) as con:
-        current = _locked(console, con, actor_id, snapshot_id)
+        current = _locked(console, con, actor_id, snapshot_id, document_context=bool(payload.get('document_links')))
         active = con.execute('SELECT * FROM workflow.annotation_sets WHERE snapshot_id=%s FOR UPDATE', (snapshot_id,)).fetchone()
         if _identity(current) != active['source_identity'] or current['working_revision_id'] != active['working_revision_id']:
             fail('annotation_representation_stale')
@@ -241,6 +242,13 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
             validate_historical_display(head['payload'], fragments=historical_fragments, annotation_id=annotation_id)
         if head and head['payload'].get('selection_version') and payload.get('selection_version')!=head['payload']['selection_version']:
             fail('annotation_client_contract_stale')
+        previous_links = head['payload'].get('document_links', []) if head else []
+        if previous_links and 'document_links' not in selection and payload['status'] != 'withdrawn':
+            fail('annotation_client_contract_stale')
+        if links := payload.get('document_links'):
+            if current['class'] != 'richtlijn':
+                fail('annotation_selection_invalid')
+            validate_links(con, snapshot_id, links, previous_links, store=console.workflow_document_store)
         _relationship_history(head['payload'] if head else None,payload,annotation_id)
         if producer and head and head['payload'] == payload:
             result = {'annotation_id': annotation_id, 'revision': head['revision'],
