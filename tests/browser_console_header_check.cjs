@@ -4,6 +4,25 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {withBrowserEvidence}=require('./browser_evidence.cjs');
 
+async function checkRaadImage(page) {
+  const button = page.getByRole('button', {name:'Open Raad: hulp, meldingen en weergavecontrole', exact:true});
+  const image = button.locator('img');
+  const picker = page.locator('[data-theme-picker]');
+  const original = await picker.inputValue();
+  for (const theme of ['light', 'dark']) {
+    // The theme picker sits inside the collapsed menu on narrow screens.
+    await picker.selectOption(theme, {force:true});
+    assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+    await image.waitFor({state:'visible'});
+    const rendered = await image.evaluate(async node => {
+      await node.decode();
+      return [new URL(node.currentSrc).pathname, node.naturalWidth, node.naturalHeight, getComputedStyle(node).objectFit];
+    });
+    assert.deepEqual(rendered, ['/brand/nox.png', 1024, 1536, 'contain'], 'Raad image in ' + theme);
+  }
+  await picker.selectOption(original, {force:true});
+}
+
 async function checkConsoleHeader(page, base, directory, isReviewer) {
   const routes = isReviewer ? [['/publish', 403, 'Actie niet uitgevoerd']] : [
     ['/', 200, 'Mijn werk'], ['/ingest', 200, 'Document inleveren'],
@@ -376,6 +395,7 @@ async function checkMyWorkRecovery(page, base, directory, setStage) {
         for (const width of [390, 1440]) {
           await page.setViewportSize({width,height:900});
           await page.goto(base+'/');
+          await checkRaadImage(page);
           const card = page.getByRole('link', {name:/Documenten/}).filter({has:page.locator('[data-my-work-count]')});
           await card.waitFor();
           assert.match(await card.innerText(), /[0-9]/);

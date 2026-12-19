@@ -19,7 +19,7 @@ The [target architecture](docs/architecture/doelarchitectuur.md) is a proposal f
 
 ## Verify
 
-Run the required repository checks and the tests appropriate to the change; the normal sequence is:
+For Classes A, B and C, run these local checks before opening a PR:
 
 ```sh
 python scripts/repository_preflight.py
@@ -27,8 +27,11 @@ python scripts/release_control_preflight.py --base origin/main
 python -m compileall -q src tests
 python scripts/check_architecture_boundaries.py
 python -m pytest -q tests/test_architecture_invariants.py
-python -m pytest -q
 ```
+
+Also run focused tests for the changed behavior and its failure cases. Select explicit test files or node IDs. Keep all applicable lifecycle, recovery, browser, test-map and move checks. Aim for five minutes of routine local verification. If required evidence takes longer, finish it and report why.
+
+GitHub Actions runs the full suite in parallel for the PR. Only repeat the full suite locally when a specific problem requires it (for example, reproducing a failure that depends on suite order). Record the reason before starting and include it in the PR. A local run cannot replace required CI on the current revision.
 
 For console/PostgreSQL tests, first run `bash scripts/test_postgres.sh`; never count PostgreSQL skips as passing proof.
 For setup and test-database configuration, use [STACK_SETUP_BASELINE.md](docs/STACK_SETUP_BASELINE.md).

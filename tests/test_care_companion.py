@@ -36,6 +36,8 @@ def test_markup_escapes_room_and_versions_script_by_content():
     html = care_companion_v1.markup('"><script>x</script>')
     assert '<script>x' not in html and '&quot;&gt;&lt;script&gt;' in html
     assert re.search(r'src="/brand/care-companion\.js\?v=[0-9a-f]{16}" defer', html)
+    assert re.search(r'<img class="care-nox" src="/brand/nox\.png\?v=[0-9a-f]{16}"', html)
+    assert 'aria-label="Open Raad: hulp, meldingen en weergavecontrole"' in html
 
 
 def test_script_is_valid_and_never_injects_server_text_as_html():
