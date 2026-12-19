@@ -40,6 +40,21 @@ def test_nox_icon_fits_raad_and_keeps_its_gaze_hooks():
     assert ".care-nox" in css and ".care-owl" not in css
 
 
+def test_companion_scripts_are_versioned_by_content_at_fixed_mtime(tmp_path, monkeypatch):
+    script = tmp_path / "care-companion.js"
+    readiness = tmp_path / "page-readiness.js"
+    monkeypatch.setattr(care_companion_v1, "SCRIPT", script)
+    readiness.write_bytes(b"ready")
+    assert 'src="/brand/care-companion.js"' in care_companion_v1.markup()
+    for version in (b"first", b"other"):
+        for path in (script, readiness):
+            path.write_bytes(path.name.encode() + version)
+            os.utime(path, (1, 1))
+        markup = care_companion_v1.markup()
+        for path in (script, readiness):
+            assert f'/brand/{path.name}?v={sha256(path.read_bytes()).hexdigest()[:16]}' in markup
+
+
 def test_nox_version_reuses_unchanged_image_and_refreshes_after_replacement(tmp_path, monkeypatch):
     image = tmp_path / "nox.png"
     monkeypatch.setattr(care_companion_v1, "NOX", image)

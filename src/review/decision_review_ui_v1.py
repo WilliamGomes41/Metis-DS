@@ -216,14 +216,13 @@ def install_decision_review_routes(app, console, require, page):
                      f'{options([(c, c) for c in sorted(ALLOWED_CLASSES)], env["class"])}</select></label>'
                      '<button formaction="/review/successor">Nieuwe werkrevisie maken</button>'
                      if "researcher" in actor["roles"] else '')
-        update = ''
         return page(f'<a href="/review/participants?document={esc(document)}">Deelnemers van dit traject beheren</a><h1>Nieuwe werkrevisie</h1><p>Dit formulier maakt een nieuwe werkrevisie met eigen reviewbewijs. Gepubliceerde historie blijft gesloten.</p>'
                     f'<form method="post"><input type="hidden" name="document" value="{esc(document)}">'
                     f'<input type="hidden" name="expected_revision" value="{esc(console.objects_revision(document))}">'
                     f'<input type="hidden" name="command_id" value="{uuid.uuid4().hex}">'
                     f'<input type="hidden" name="policy_revision" value="{policy["revision"] + 1}">'
                     f'<label>Primaire reviewer<select name="primary">{options(people, policy["primary"])}</select></label>'
-                    f'{fields}<label>Reden<input name="reason" required></label>{update}{successor}</form>')
+                    f'{fields}<label>Reden<input name="reason" required></label>{successor}</form>')
 
     @app.post("/review/policy")
     @app.post("/review/successor")

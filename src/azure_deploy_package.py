@@ -20,6 +20,11 @@ from datetime import datetime, timezone
 from email.parser import Parser
 from pathlib import Path
 
+if __package__:
+    from .console_release_stamp_v1 import stamp_release
+else:  # Running python src/azure_deploy_package.py directly.
+    from console_release_stamp_v1 import stamp_release
+
 ROOT = Path(__file__).resolve().parents[1]
 
 CONSOLE_REQUIREMENTS_NAME = "requirements-console.txt"
@@ -41,6 +46,7 @@ INCLUDE_FILES = (
 )
 INCLUDE_STATIC_FILES = (
     "data/audit/semantic_passage_safety_v1.json",
+    "assets/brand/page-readiness.js",  # Required when rendering authenticated pages.
 )
 FORBIDDEN_CONSOLE_PACKAGES = frozenset({"numpy", "sklearn", "scipy", "scikit-learn"})
 _REQ_NAME_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)")
@@ -531,6 +537,8 @@ def write_deploy_zip(
             if package_contains_runtime_data(filename):
                 raise DeployPackageError(f"required_static_file_is_runtime_data:{filename}")
             dest = stage / filename
+            if dest.is_file():  # Already copied as part of INCLUDE_DIRS.
+                continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dest)
         marker = stage / DEPLOY_COMMIT_MARKER
@@ -538,7 +546,6 @@ def write_deploy_zip(
         commit = git_head_commit(root)
         marker.write_text(commit + "\n", encoding="utf-8")
         if (stage / "src/console_release_v1.py").is_file():
-            from scripts.stamp_console_release import stamp_release
             stamp_release(root, stage, commit)
         vendor = stage / ".python_packages"
         vendor.mkdir(parents=True, exist_ok=True)
