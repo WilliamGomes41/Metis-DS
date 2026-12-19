@@ -127,3 +127,51 @@ def test_cross_domain_count_and_invalid_source(repo):
 def test_adapters_cannot_depend_on_each_other(repo, file, source, rule):
     (repo / "src/review" / file).write_text(source)
     assert rule in gate(repo, code=1)
+
+
+@pytest.mark.parametrize("source,line", [
+    ("from src.review.rules import (\n    check,\n    _helper as public,\n)", 3),
+    ("from .rules import _helper", 1),
+    ("from . import rules as provider\nprovider._helper()", 2),
+    ("import src.review.rules as provider\nprovider._helper()", 2),
+    ("import src.review.rules\nsrc.review.rules._helper()", 2),
+    ("def use(): return rules._helper()\nfrom src.review import rules", 1),
+    ("from . import rules\nrules._helper()\nf = lambda rules: rules._other", 2),
+])
+def test_private_dependency_uses_original_name_and_location(repo, source, line):
+    (repo / "src/review/new.py").write_text(source)
+    result = gate(repo, code=1)
+    assert f"NEW src/review/new.py:{line} private src.review.rules._helper" in result
+    assert "Private references from review: 1" in result
+
+
+def test_private_members_are_only_checked_across_internal_modules(repo):
+    (repo / "src/review/new.py").write_text(
+        "from .rules import check as _check\n"
+        "from . import new as myself, rules\n"
+        "from external import _helper\n"
+        "def _private(): return myself._private, _check, _helper, rules.__name__\n"
+        "def other(rules): return rules._attribute\n"
+        "def unrelated():\n    from . import rules as obj\n    return obj.check()\n"
+        "def separate(obj): return obj._local\n")
+    gate(repo)
+
+
+def test_private_allowance_is_local_to_symbol_scope_and_current_base(repo):
+    path = repo / "src/review/new.py"
+    (repo / "src/review/other.py").touch()
+    initial = "from . import rules as source\ndef read(): return source._value\n"
+    path.write_text(initial)
+    base = commit(repo)
+    path.write_text("\n" + initial.replace("source", "renamed"))
+    assert "private src.review.rules._value in module.read=1" in gate(repo, base)
+    for changed in (initial.replace("_value", "_other"), initial.replace("read", "write"),
+                    initial.replace("rules", "other"),
+                    initial.replace("source._value", "source._value, source._value")):
+        path.write_text(changed)
+        assert "private src.review." in gate(repo, base, 1)
+    path.write_text("")
+    gate(repo, base)
+    reduced = commit(repo)
+    path.write_text(initial)
+    assert "allowed=0" in gate(repo, reduced, 1)

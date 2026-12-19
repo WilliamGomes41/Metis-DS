@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import argparse
 import ast
-from collections import defaultdict
+from collections import ChainMap, Counter, defaultdict
 from dataclasses import dataclass
 import io
 from pathlib import Path
 import subprocess
 import tarfile
 
-from check_architecture_boundaries import _imports
+from check_architecture_boundaries import _absolute, _imports
 from check_import_cycles import git, source_files
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,19 +55,54 @@ class Measurement:
     violations: dict[str, list[int]]
 
 
-def scopes(tree):
-    """Distinguish moves between functions without pinning physical line numbers."""
+def scopes(tree, path, modules, violations):
+    """Track named scopes and imported modules without executing product code."""
     names = {}
+    package = path.removesuffix(".py").replace("/", ".").rsplit(".", 1)[0]
+    accesses = []
 
-    def visit(node, scope):
+    def private(name):
+        return name.startswith("_") and not name.startswith("__")
+
+    def record(target, member, scope, line):
+        if target in modules and modules[target] != path:
+            violations[f"private {target}.{member} in {scope}"].append(line)
+
+    def visit(node, scope, aliases):
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             scope = f"{scope}.{node.name}"
+            aliases = aliases.new_child()
+        elif isinstance(node, ast.Lambda):
+            aliases = aliases.new_child()
         if isinstance(node, (ast.Import, ast.ImportFrom, ast.Call)):
             names[node.lineno] = scope
+        if isinstance(node, ast.ImportFrom):
+            target = _absolute(node.module or "", node.level, package)
+            for item in node.names:
+                if private(item.name):
+                    record(target, item.name, scope, item.lineno)
+                aliases[item.asname or item.name] = f"{target}.{item.name}"
+        elif isinstance(node, ast.Import):
+            for item in node.names:
+                root = item.name.split(".")[0]
+                aliases[item.asname or root] = item.name if item.asname else root
+        elif isinstance(node, ast.arg):
+            aliases[node.arg] = None
+        elif isinstance(node, ast.Attribute) and private(node.attr):
+            accesses.append((node, scope, aliases))
         for child in ast.iter_child_nodes(node):
-            visit(child, scope)
+            visit(child, scope, aliases)
 
-    visit(tree, "module")
+    visit(tree, "module", ChainMap())
+    # Imports at the end of the module can bind names used by earlier functions.
+    for node, scope, aliases in accesses:
+        owner = node.value
+        suffix = []
+        while isinstance(owner, ast.Attribute):
+            suffix.append(owner.attr)
+            owner = owner.value
+        if isinstance(owner, ast.Name) and (target := aliases.get(owner.id)):
+            record(".".join([target, *reversed(suffix)]), node.attr, scope, node.lineno)
     return names
 
 
@@ -77,7 +112,7 @@ def measure(path, text, modules):
     functions = sorted(n.lineno for n in ast.walk(tree)
                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))
     violations = defaultdict(list)
-    owners = scopes(tree)
+    owners = scopes(tree, path, modules, violations)
     targets = {}
     seen = set()
     for line, name in _imports(tree, path):
@@ -140,6 +175,7 @@ def baseline(root, revision):
 
 def compare(current, base, listing):
     errors = 0
+    private = Counter()
     for path, item in current.items():
         old = base.get(path)
         if listing:
@@ -154,12 +190,18 @@ def compare(current, base, listing):
                 value = len(lines)
                 allowed = len(old.violations.get(rule, [])) if old else 0
                 action = "move adapter work out and pass the dependency explicitly"
+                if rule.startswith("private "):
+                    private[domain(path)] += value
+                    action = "use the owning module's public interface"
             if value > allowed:
                 errors += 1
                 location = lines[0] if rule in LIMITS else sorted(lines)[allowed]
                 print(f"NEW {path}:{location} {rule}={value} allowed={allowed} - {action}")
             elif listing:
                 print(f"BASE {path}:{','.join(map(str, sorted(lines)))} {rule}={value}")
+    if listing:
+        for area in sorted({domain(path) for path in current}):
+            print(f"Private references from {area}: {private[area]}")
     return errors
 
 
