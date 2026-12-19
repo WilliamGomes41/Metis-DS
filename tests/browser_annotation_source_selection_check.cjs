@@ -28,8 +28,22 @@ const fs=require('node:fs');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.screenshot({path:output+'/structure-confirmation-mobile.png',fullPage:true});
     await page.setViewportSize({width:1440,height:1000});
-    await confirm.click();
-    await page.getByRole('button',{name:'Titels in de inhoudsopgave',exact:true}).click();
+    // The contents are visible before the editor module can handle a click.
+    let releaseEditor;
+    const gate=new Promise(resolve=>{releaseEditor=resolve;});
+    await page.route('**/annotations/assets/**/editor.js',async route=>{
+      await gate;
+      await route.continue();
+    },{times:1});
+    const toggle=page.getByRole('button',{name:'Titels in de inhoudsopgave',exact:true});
+    try {
+      await confirm.click({noWaitAfter:true});
+      await toggle.waitFor();
+      assert.equal(await toggle.isDisabled(),true,'Do not accept clicks before the editor is ready');
+    } finally {
+      releaseEditor();
+    }
+    await toggle.click();
     await page.getByRole('navigation',{name:'Inhoudsopgave',exact:true})
       .getByRole('link',{name:'1 Bevestigde bronselectie',exact:true}).waitFor();
   }

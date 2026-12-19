@@ -1090,6 +1090,7 @@ import {bindRange} from '/annotations/binding.mjs';
     const collapsed = contentsMode.annotationContents === 'collapsed';
     button.setAttribute('aria-expanded', String(!collapsed));
     button.title = collapsed ? 'Inhoudsopgave uitklappen' : 'Inhoudsopgave inklappen';
+    button.disabled = false;
   }
 
   function syncCurrentContents() {

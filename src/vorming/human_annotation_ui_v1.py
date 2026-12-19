@@ -195,7 +195,7 @@ def contents_numbering(entries):
 
 CONTENTS_TOGGLE = (
     '<button type="button" class="btn-secondary annotation-icon-action annotation-contents-toggle" '
-    'aria-controls="annotation-contents-list" aria-expanded="true" '
+    'aria-controls="annotation-contents-list" aria-expanded="true" disabled '
     'aria-label="Titels in de inhoudsopgave" title="Inhoudsopgave inklappen">'
     '<svg class="icon-side" viewBox="0 0 24 24" aria-hidden="true">'
     '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>'
