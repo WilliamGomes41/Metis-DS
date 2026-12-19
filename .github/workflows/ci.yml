@@ -35,6 +35,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Install Ruff for import checks
+        if: github.event_name == 'pull_request'
+        run: python -I -m pip install --no-deps ruff==0.17.8
+      - name: Reject new unused and late imports
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          checker="$(mktemp)"
+          path=scripts/check_ruff_imports.py
+          test -f "$path"
+          entry="$(git ls-tree "$BASE_SHA" -- "$path")"
+          if [[ -n "$entry" ]]; then
+            git show "$BASE_SHA:$path" > "$checker"
+          else
+            # First rollout only. Compare both trees with the same checker.
+            cp "$path" "$checker"
+          fi
+          python -I "$checker" --root "$GITHUB_WORKSPACE" --base "$BASE_SHA" --list
       - name: Reject new function-local imports
         if: github.event_name == 'pull_request'
         env:
