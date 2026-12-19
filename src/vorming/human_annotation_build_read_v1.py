@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 
 from src.console_error import ConsoleError
 from src.vorming import human_annotation_recovery_v1 as recovery
+from src.vorming.admission_gate_v1 import is_admission_blocked
+from src.vorming.formation_problems_v1 import unverified_candidate
 from src.vorming.human_annotation_v1 import authorize
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 
@@ -52,16 +54,22 @@ def _review_result(console, actor, snapshot_id, object_ids, recovered_ids):
     except ConsoleError as error:
         if error.code in {'reviewer_not_named_on_snapshot', 'workflow_document_unavailable',
                           'workflow_review_unavailable'}:
-            return None, None
+            return {}
         raise
     scope = {'review_path': review_path_for_klasse(inputs.envelope['class']),
              'bindings': inputs.bindings, 'fragments': inputs.fragments}
-    actionable = [(obj['object_id'], duty['canonical_task']) for obj in inputs.objects
-                  if obj['object_id'] in object_ids and obj['object_id'] not in inputs.pending_object_ids
-                  and (duty := reviewer_route_for(obj, reviewer_id=actor['account_id'], **scope))
+    candidates = {obj['object_id']: obj for obj in inputs.objects
+                  if obj['object_id'] in object_ids and obj['object_id'] not in inputs.pending_object_ids}
+    actionable = [(obj['object_id'], duty['canonical_task']) for obj in candidates.values()
+                  if (duty := reviewer_route_for(obj, reviewer_id=actor['account_id'], **scope))
                   and duty['actionable']]
     targets = [target for target in actionable if target[0] in recovered_ids]
-    return len(actionable), targets[0] if len(targets) == 1 else None
+    return {
+        'review_count': len(actionable),
+        'review_target': targets[0] if len(targets) == 1 else None,
+        'blocked_count': sum(is_admission_blocked(obj) for obj in candidates.values()),
+        'unverified_count': sum(unverified_candidate(obj) for obj in candidates.values()),
+    }
 
 
 def status_overview(console, actor, snapshot_id, attempt_id, *, history):
@@ -134,11 +142,10 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
 
     latest = selected['attempt_id'] == rows[0]['attempt_id']
     current = latest and selected['current_generation']
-    review_count = None
-    review_target = None
+    review = {}
     if (current and object_ids is not None and 'reviewer' in actor['roles']
             and actor['account_id'] in envelope.get('named_reviewers', [])):
-        review_count, review_target = _review_result(console, actor, snapshot_id, object_ids, recovered_ids)
+        review = _review_result(console, actor, snapshot_id, object_ids, recovered_ids)
         # Review is captured by its own reader. A concurrent save or a new
         # attempt between both reads invalidates the proposed Review link.
         with workflow_read_transaction(store) as con:
@@ -154,8 +161,7 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
                 """, {'snapshot': snapshot_id, 'attempt': selected['attempt_id']}).fetchone()
         if not still_current or not still_current['ok']:
             current = False
-            review_count = None
-            review_target = None
+            review = {}
 
     finish = selected['finished_at']
     if finish:
@@ -186,8 +192,10 @@ def status_overview(console, actor, snapshot_id, attempt_id, *, history):
         'completed_steps': completed_steps,
         'working_steps': working_steps,
         'built_count': len(object_ids) if object_ids is not None else None,
-        'review_count': review_count,
-        'review_target': review_target,
+        'review_count': review.get('review_count'),
+        'review_target': review.get('review_target'),
+        'blocked_count': review.get('blocked_count'),
+        'unverified_count': review.get('unverified_count'),
         'recovery_actions': recovery_actions,
         'can_recover': current and selected['state'] not in {'running', 'succeeded'}
                        and not (published if history else console.snapshot_is_published(snapshot_id)),

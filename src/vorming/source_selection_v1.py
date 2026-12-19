@@ -191,7 +191,8 @@ def projection(console, *, actor_id, snapshot_id, documents, observations=None, 
     attempt = next(reversed(envelope.get("processing_attempts") or []), {})
     budget_stopped = attempt.get("state") == "incomplete_budget"
     succeeded = bool(attempt.get("state") == "succeeded" or (not attempt and envelope.get("quality_processing_runs")))
-    complete = succeeded and not processing["formation_incomplete"]
+    unverified = processing.get("unverified_candidates", 0)
+    complete = succeeded and not processing["formation_incomplete"] and not unverified
     # Zonder actuele controle MOET de status ongecontroleerd blijven, NOOIT voltooid.
     unchecked = succeeded and not processing.get("formation_checked", True)
     current = processing["state"]
@@ -236,7 +237,7 @@ def projection(console, *, actor_id, snapshot_id, documents, observations=None, 
             "deadline_seconds": _duration(now().isoformat(), attempt.get("expires_at")),
             "estimate": timing, "remaining_seconds": remaining, "candidates": len(candidates),
             "source_passages": sum(is_source_record(o) for o in objects), "blocked": blocked,
-            "formation_blockers": formation_blockers,
+            "formation_blockers": formation_blockers, "unverified_candidates": unverified,
             "can_start": processing["retry_allowed"] or processing["resume_allowed"],
             "budget_stopped": budget_stopped,
             "revision": revision,

@@ -3,7 +3,7 @@
 ## Huidige controle (MET-300)
 
 De referentie meet 35 scenario’s op PostgreSQL met de productcode van
-`588b6ebb5a74ec44fb0654d8fab11028e3c9c12d`. De twaalf modules onder `MODULES`
+`4ffe34b8dcf3f40880138a32e2eb49e3239c80f6`. De twaalf modules onder `MODULES`
 in `check_evidence.py` bepalen zowel de meetopdracht als de verwachte bestanden.
 
 - `test_review_room.py` oefent de reviewruimte, index, eerste kaart en broncontext.
@@ -32,6 +32,18 @@ uitgevoerde regels van 106 naar 102. Na correctie voor de verschoven
 regelnummers blijven alle overige regels, de 81 gemiste regels en de vier
 geraakte en 40 gemiste vertakkingen gelijk. De andere tien modules leveren
 identiek bewijs. De registratieproef meet geen afzonderlijke handleruitvoering.
+
+### Hermeting voor MET-344
+
+Dezelfde 35 scenario’s raken in `source_selection_ui_v1.py` de nieuwe
+controle op onbevestigd bronbewijs en het pad zonder waarschuwing. Het aantal
+geraakte regels stijgt van 144 naar 145 en het aantal geraakte takken van
+29 naar 30. De melding zelf en de tak ernaartoe vallen buiten de twee
+overzichtsscenario’s. Daardoor stijgen de gemiste regels van 361 naar 362
+en de gemiste takken van 169 naar 170. De detailweergave is apart in
+Chromium gecontroleerd met één en twee onverifieerbare kandidaten.
+Na correctie voor regelverschuivingen is de overige dekking gelijk.
+De elf andere modules en de mutatieverwachtingen zijn ongewijzigd.
 
 ### Hermeting voor MET-333
 

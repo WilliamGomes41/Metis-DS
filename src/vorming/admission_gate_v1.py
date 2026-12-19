@@ -7,6 +7,7 @@ Passage register is not an admission prerequisite.
 """
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Iterable
 
@@ -937,15 +938,13 @@ def apply_admission_gate(
     from src.vorming.knowledge_materialisation_v1 import validate_materialised_candidate, _selection_blocks
     from src.vorming.prepared_source_views_v1 import preserve_fragments
     fragments = preserve_fragments(fragments or [])
+    failures = set()
     try:
         source_blocks = _selection_blocks(fragments)
     except (ValueError, KeyError, TypeError):
-        source_blocks = {}
-    fragments_by_id = {
-        str(fragment.get("fragment_id") or ""): fragment
-        for fragment in (fragments or [])
-        if fragment.get("fragment_id")
-    }
+        failures.add("source_blocks")
+        source_blocks = None
+    fragments_by_id = {str(f["fragment_id"]): f for f in fragments if f.get("fragment_id")}
     source_order = sorted(objects, key=lambda row: (row.get("structure") or {}).get("sequence", 0))
     positions = {row.get("object_id"): index for index, row in enumerate(source_order)}
     out: list[dict[str, Any]] = []
@@ -958,17 +957,16 @@ def apply_admission_gate(
         semantic_candidate = str(semantic.get("selection_origin") or "") in {"proposal_selected","human_annotation"}
 
         source_valid = False
-        if eligibility.eligible and semantic_candidate:
+        if eligibility.eligible and semantic_candidate and source_blocks is not None:
             try:
                 validate_materialised_candidate(row, fragments=fragments, source_blocks=source_blocks)
                 source = row.get("source") or {}
-                source_valid = (
-                    source.get("source_checksum") == source_hash
-                    and source.get("version") == document_version
-                )
+                source_valid = source.get("source_checksum") == source_hash and source.get("version") == document_version
+                if not source_valid:
+                    failures.add("source_identity")
             except (ValueError, KeyError, TypeError):
-                source_valid = False
-        if eligibility.eligible and semantic_candidate and source_valid:
+                failures.add("candidate_validation")
+        if source_valid:
             candidate = candidate_from_object(
                 row,
                 objects=source_order,
@@ -979,10 +977,7 @@ def apply_admission_gate(
             )
             admission = admit_candidate(candidate, object_revision=row, context_objects=objects,
                                         source_fragments=fragments)
-            relation_codes = relation_proposal_admission_codes(
-                row,
-                objects=objects,
-            )
+            relation_codes = relation_proposal_admission_codes(row, objects=objects)
             if relation_codes:
                 merged = list(admission.get("reason_codes") or [])
                 for code in relation_codes:
@@ -998,6 +993,9 @@ def apply_admission_gate(
 
         row["metadata"] = metadata
         out.append(row)
+    if failures:
+        # Only bounded stage names, never exception messages or source text.
+        logging.getLogger(__name__).warning("formation_evidence_unverified stages=%s", ",".join(sorted(failures)))
     return out
 
 

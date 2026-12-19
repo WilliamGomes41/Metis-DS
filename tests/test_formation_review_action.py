@@ -10,15 +10,36 @@ from copy import deepcopy
 from dataclasses import replace
 from unittest.mock import Mock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from src.vorming import source_selection_v1 as selection, formation_problems_v1
 from src.review import review_passage_read_v1 as passage
 from src.review.review_workboard_v1 import personal_review_href
+from src.review.knowledge_path_v1 import content_reviewable
 from tests.ko_review_fixture_support import affirmative_assessment
 from tests.test_human_annotation_build_postgres import saved_source
 from tests.test_human_annotation_review_postgres import approve, candidate, execute_build, save_second_claim
 from tests.test_t8_materialisation_admission_integrity import _canonical, _gate
+
+
+@pytest.mark.parametrize("stage", ["_selection_blocks", "validate_materialised_candidate"])
+@pytest.mark.parametrize("failure", [KeyError, ValueError, TypeError])
+def test_failed_validation_never_reuses_admission_or_logs_source(stage, failure, monkeypatch, caplog):
+    from src.vorming import knowledge_materialisation_v1 as materialisation
+
+    fragments, rows = _canonical("Koorts is een verhoging van de lichaamstemperatuur.", kind="definition")
+    allowed = _gate(rows, fragments)
+    assert allowed[0]["metadata"]["admission"]["gate_result"] == "allowed"
+    before = deepcopy(allowed)
+    monkeypatch.setattr(materialisation, stage, Mock(side_effect=failure("PRIVATE_SOURCE")))
+    checked = _gate(allowed, fragments)
+    assert "admission" not in checked[0]["metadata"]
+    assert not content_reviewable(checked[0])
+    assert allowed == before
+    assert "formation_evidence_unverified" in caplog.text
+    assert ("source_blocks" if stage == "_selection_blocks" else "candidate_validation") in caplog.text
+    assert "PRIVATE_SOURCE" not in caplog.text and "Koorts" not in caplog.text
 
 
 def test_invalid_materialisation_is_not_a_review_or_an_admission_refusal(monkeypatch):
@@ -45,6 +66,9 @@ def test_invalid_materialisation_is_not_a_review_or_an_admission_refusal(monkeyp
     assert [row['code'] for row in report['problems']] == ['formation_evidence_unverified']
     result = selection.projection(console, actor_id='a', snapshot_id='s', documents=[], processing=report['processing'])
     assert (result['candidates'], result['blocked']) == (1, 0)
+    assert result['unverified_candidates'] == 1
+    assert not result['formation_complete'] and result['state'] != 'voltooid'
+    assert console.processing_status.return_value['formation_incomplete'] is False
     assert not personal_review_href(console, account=console._account.return_value, envelope=envelope)
     assert objects == before
 
@@ -97,11 +121,18 @@ def test_build_link_counts_only_actionable_current_rows(tmp_path, production_con
     invalid = _gate(rows, fragments)[0]
     invalid['object_id'] = first['object_id']
     before = console.snapshot_objects(sid), console.object_review_bindings(sid)
-    for subset, count in [([], 0), ([invalid], 0), ([invalid, second], 1), ([first, second], 2)]:
+    blocked = deepcopy(invalid)
+    blocked['metadata']['admission'] = {'gate_result': 'blocked'}
+    for subset, count in [
+        ([], 0), ([invalid], 0), ([invalid, second], 1), ([first, second], 2),
+        ([blocked, second], 1), ([invalid, invalid, second, second], 1),
+    ]:
         monkeypatch.setattr(passage, 'read_review_navigation', lambda *_: replace(captured, objects=subset))
         page = client.get('/annotations/build', params={'document': sid})
         assert page.status_code == 200
         assert ('Naar Review' in page.text) == bool(count)
+        assert ('<dt>Bronbewijs niet bevestigd</dt><dd>1</dd>' in page.text) == (invalid in subset)
+        assert ('<dt>Inhoudelijk geblokkeerd</dt><dd>1</dd>' in page.text) == (blocked in subset)
         assert f'<dt>Klaar voor Review</dt><dd>{count}</dd>' in page.text
     assert (console.snapshot_objects(sid), console.object_review_bindings(sid)) == before
 
