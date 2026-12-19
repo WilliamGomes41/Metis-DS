@@ -14,7 +14,7 @@ from typing import Any, Mapping
 from src.audit_retention_v1 import is_archived_reference, is_purging, validate_archived_record, _now
 from src.operations_console_v1 import ConsoleError
 from src.workflows.workflow_documents_postgres_v1 import (
-    PostgresWorkflowDocumentStore, WorkflowDocumentStoreError, _json_text,
+    PostgresWorkflowDocumentStore, WorkflowDocumentStoreError, json_text,
 )
 
 
@@ -136,7 +136,7 @@ class PostgresWorkflowRemainingStore(PostgresWorkflowDocumentStore):
                         "VALUES(%s,%s,%s,%s,%s,%s,%s::jsonb,%s)",
                         (
                             record["audit_id"], record["audit_type"], record["title"], record["created_by"],
-                            record["created_at"], record["updated_at"], _json_text(payload), state,
+                            record["created_at"], record["updated_at"], json_text(payload), state,
                         ),
                     )
             return deepcopy(dict(record))
@@ -183,7 +183,7 @@ class PostgresWorkflowRemainingStore(PostgresWorkflowDocumentStore):
                 record[key] = record[key].isoformat().replace("+00:00", "Z")
             validate_archived_record(reference, record)
             con.execute("UPDATE workflow.audit_records SET retention_state='ARCHIVED',payload=%s::jsonb WHERE audit_id=%s",
-                        (_json_text(reference), audit_id))
+                        (json_text(reference), audit_id))
 
     def replace_archived_ref_with_live(self, audit_id: str, reference: dict[str, Any], record: dict[str, Any]) -> None:
         validate_archived_record(reference, record)
@@ -193,7 +193,7 @@ class PostgresWorkflowRemainingStore(PostgresWorkflowDocumentStore):
             result = con.execute(
                 "UPDATE workflow.audit_records SET retention_state='LIVE',payload=%s::jsonb "
                 "WHERE audit_id=%s AND retention_state='ARCHIVED' AND payload=%s::jsonb",
-                (_json_text(record["payload"]), audit_id, _json_text(reference)),
+                (json_text(record["payload"]), audit_id, json_text(reference)),
             )
             if result.rowcount != 1:
                 raise ConsoleError("audit_archive_reference_changed")
@@ -208,7 +208,7 @@ class PostgresWorkflowRemainingStore(PostgresWorkflowDocumentStore):
             result = con.execute(
                 "UPDATE workflow.audit_records SET retention_state='PURGING',payload=%s::jsonb "
                 "WHERE audit_id=%s AND retention_state IN ('ARCHIVED','PURGING') AND payload=%s::jsonb",
-                (_json_text(pending), audit_id, _json_text(reference)),
+                (json_text(pending), audit_id, json_text(reference)),
             )
             if result.rowcount != 1:
                 raise ConsoleError("audit_archive_reference_changed")
@@ -220,7 +220,7 @@ class PostgresWorkflowRemainingStore(PostgresWorkflowDocumentStore):
         with self._connect() as con, con.transaction():
             result = con.execute(
                 "DELETE FROM workflow.audit_records WHERE audit_id=%s AND retention_state='PURGING' AND payload=%s::jsonb",
-                (audit_id, _json_text(reference)),
+                (audit_id, json_text(reference)),
             )
             if result.rowcount != 1:
                 raise ConsoleError("audit_archive_reference_changed")
@@ -247,7 +247,7 @@ class PostgresWorkflowRemainingStore(PostgresWorkflowDocumentStore):
                         "INSERT INTO workflow.audit_secrets(secret_name,secret_payload,updated_at) "
                         "VALUES(%s,%s::jsonb,CURRENT_TIMESTAMP) "
                         "ON CONFLICT(secret_name) DO UPDATE SET secret_payload=EXCLUDED.secret_payload,updated_at=CURRENT_TIMESTAMP",
-                        (name, _json_text(dict(payload))),
+                        (name, json_text(dict(payload))),
                     )
         except Exception as exc:
             raise WorkflowRemainingStoreError("workflow_audit_secret_write_failed") from exc

@@ -17,9 +17,19 @@ from src.workflows.workflow_documents_postgres_v1 import (
     PostgresWorkflowDocumentStore,
     WorkflowDocumentStoreError,
     _read_legacy_runtime,
+    json_text,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_workflow_json_preserves_exact_replay_format() -> None:
+    value = {"z": [True, None, 2.5], "a": "café 💡"}
+    expected = '{"a":"café 💡","z":[true,null,2.5]}'
+    assert json_text(value) == expected
+    assert json_text(dict(reversed(value.items()))) == expected
+    assert json_text({"z": {"b": [], "a": {}}, "a": "  x  y\n"}) == '{"a":"  x  y\\n","z":{"a":{},"b":[]}}'
+    assert json_text("") == '""'
 
 
 def _envelope(snapshot_id: str = "snap-aaaaaaaaaaaaaaaa-bbbbbbbb") -> dict:
@@ -134,7 +144,7 @@ def test_document_store_keeps_atomic_and_exact_replay_contract() -> None:
     assert "allow_exact_existing=True" in text
 
 
-def test_document_store_is_not_wired_into_console_yet() -> None:
+def test_asgi_entrypoint_does_not_import_document_store_directly() -> None:
     text = (ROOT / "src" / "console_asgi.py").read_text(encoding="utf-8")
     assert "workflow_documents_postgres_v1" not in text
 

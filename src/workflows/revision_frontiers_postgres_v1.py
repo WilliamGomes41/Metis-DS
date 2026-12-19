@@ -9,7 +9,7 @@ from uuid import uuid4
 from src.integrity_kernel import compute_canonical_object_hash, stable_hash, KERNEL_VERSION, SHA256_RE
 from src.review.revision_window_v1 import RevisionWindow
 from src.review.revision_workflow import current_revisions, LINEAGE_CONTRACT, historical_revision_inputs
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
 
 CONTRACT = 'object-revision-frontier-v1/' + LINEAGE_CONTRACT + '/' + KERNEL_VERSION + '/human-selection-v1'
 CONFLICT = 'snapshot_object_write_conflict'
@@ -158,7 +158,7 @@ def admission_neighbors(store, con, sid, ids):
 
 
 def _install(con, sid, oid, cert):
-    raw = _json_text(cert)
+    raw = json_text(cert)
     changed = con.execute("UPDATE workflow.object_revision_frontiers SET certificate=%s::jsonb,"
         "certificate_hash=encode(sha256(convert_to((%s::jsonb)::text,'UTF8')),'hex') "
         'WHERE snapshot_id=%s AND object_id=%s AND mutation_epoch=%s',
@@ -186,7 +186,7 @@ def seal_complete(store, con, sid, proposed):
         'WHERE snapshot_id=%s AND object_id=ANY(%s) ORDER BY position', (sid, ids)).fetchall()
     _check_physical(physical)
     rows = [row['payload'] for row in physical]
-    if any(row['position'] is None for row in physical) or _json_text(rows) != _json_text(list(proposed)):
+    if any(row['position'] is None for row in physical) or json_text(rows) != json_text(list(proposed)):
         raise WorkflowDocumentStoreError('revision_frontier_history_mismatch')
     current = {row['object_id']: row for row in current_revisions(rows, snapshot_id=sid)}
     grouped = defaultdict(list)
@@ -204,7 +204,7 @@ def check_current(store, con, sid, before):
         raise WorkflowDocumentStoreError('revision_window_mismatch')
     current = capture(store, con, sid, before.frontiers)
     if (current is None or current.frontiers != before.frontiers
-            or _json_text(list(current)) != _json_text(list(before))):
+            or json_text(list(current)) != json_text(list(before))):
         raise WorkflowDocumentStoreError(CONFLICT)
     return current
 
@@ -253,13 +253,13 @@ def seal_delta(store, con, sid, before, after, affected):
             "FROM jsonb_array_elements(%s::jsonb) v WHERE f.snapshot_id=%s "
             "AND f.object_id=v->>'object_id' AND f.mutation_epoch=(v->>'epoch')::bigint "
             "RETURNING f.object_id,f.mutation_epoch,f.certificate,f.certificate_hash",
-            (_json_text(list(certificates.values())), sid))
+            (json_text(list(certificates.values())), sid))
         rows = written.fetchall()
         if (written.rowcount != len(certificates) or len(rows) != len(certificates)
                 or len({row['object_id'] for row in rows}) != len(certificates)
                 or any(row['object_id'] not in certificates
                     or row['mutation_epoch'] != certificates[row['object_id']]['epoch']
-                    or _json_text(row['certificate']) != _json_text(certificates[row['object_id']])
+                    or json_text(row['certificate']) != json_text(certificates[row['object_id']])
                     for row in rows)):
             raise WorkflowDocumentStoreError(CONFLICT)
         expected = {oid: certificates.get(oid, old.get(oid)) for oid in ids}
@@ -269,7 +269,7 @@ def seal_delta(store, con, sid, before, after, affected):
                 (sid, ids)).fetchall()
         if (len(final) != len(expected) or any(not row['intact']
                 or row['mutation_epoch'] != expected[row['object_id']]['epoch']
-                or _json_text(row['certificate']) != _json_text(expected[row['object_id']])
+                or json_text(row['certificate']) != json_text(expected[row['object_id']])
                 for row in final)):
             raise WorkflowDocumentStoreError(CONFLICT)
     return positions

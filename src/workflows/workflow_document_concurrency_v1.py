@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 from src.operations_console_v1 import PUBLISHED_ENVELOPE_STATES, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDocumentRuntimeStore
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
 
 
 from dataclasses import dataclass
@@ -89,7 +89,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
 
     @staticmethod
     def _object_hash(row: Mapping[str, Any]) -> str:
-        return hashlib.sha256(_json_text(dict(row)).encode("utf-8")).hexdigest()
+        return hashlib.sha256(json_text(dict(row)).encode("utf-8")).hexdigest()
 
     @classmethod
     def _validate_rows(cls, rows: list[dict[str, Any]]) -> None:
@@ -291,7 +291,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
         for stage in stages:
             validate_revision_write(previous, stage, snapshot_id=snapshot_id)
             previous = stage
-        if (_json_text(list(previous)) != _json_text(list(after))
+        if (json_text(list(previous)) != json_text(list(after))
                 or transitions is not None and len(stages) > commit_count):
             raise WorkflowDocumentStoreError('workflow_review_transition_chain_invalid')
         handle = _PreparedReviewWrite()
@@ -316,10 +316,10 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
             raise WorkflowDocumentStoreError("workflow_review_commit_count_invalid")
         changed_fields = {key for key in set(envelope_before) | set(envelope_after)
                           if (key in envelope_before) != (key in envelope_after)
-                          or _json_text(envelope_before.get(key)) != _json_text(envelope_after.get(key))}
+                          or json_text(envelope_before.get(key)) != json_text(envelope_after.get(key))}
         if changed_fields:
             raise WorkflowDocumentStoreError("workflow_review_envelope_delta_unsupported")
-        if commit_count == 0 and (_json_text(list(before_objects)) != _json_text(list(after_objects)) or changed_fields):
+        if commit_count == 0 and (json_text(list(before_objects)) != json_text(list(after_objects)) or changed_fields):
             raise WorkflowDocumentStoreError("workflow_review_commit_count_invalid")
         self._validate_rows(before_objects)
         self._validate_rows(after_objects)
@@ -379,7 +379,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                         if any(row["position"] is None for row in rows):
                             raise WorkflowDocumentStoreError("workflow_document_cutover_not_prepared")
                         current = [self._payload(row["payload"]) for row in rows]
-                    if _json_text(list(current)) != _json_text(list(before_objects)):
+                    if json_text(list(current)) != json_text(list(before_objects)):
                         raise WorkflowDocumentStoreError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
                     # Existing mixins can legally update current governance and
                     # then append a successor in the SAME outer transaction.
@@ -392,7 +392,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                                 proposed = current.replacing(proposed)
                             validate_revision_write(previous, proposed, snapshot_id=snapshot_id)
                             previous = proposed
-                        if _json_text(list(previous)) != _json_text(list(after_objects)) or (transitions is not None and len(transitions) > commit_count):
+                        if json_text(list(previous)) != json_text(list(after_objects)) or (transitions is not None and len(transitions) > commit_count):
                             raise WorkflowDocumentStoreError('workflow_review_transition_chain_invalid')
                     before_map = {self._object_identity(row): row for row in current}
                     affected = defaultdict(int)
@@ -402,7 +402,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                                 or (row['snapshot_id'], row['object_id'], row['object_version']) !=
                                    (snapshot_id, obj['object_id'], obj['object_version'])
                                 or row['position'] != position
-                                or _json_text(row['payload']) != _json_text(obj)):
+                                or json_text(row['payload']) != json_text(obj)):
                             raise WorkflowDocumentStoreError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
                     def verify_many(cursor, planned):
                         returned = cursor.fetchall()
@@ -415,7 +415,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                                 raise WorkflowDocumentStoreError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
                             obj,position = planned[identity]
                             if (row['snapshot_id'] != snapshot_id or row['position'] != position
-                                    or _json_text(row['payload']) != _json_text(obj)):
+                                    or json_text(row['payload']) != json_text(obj)):
                                 raise WorkflowDocumentStoreError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
                             seen.add(identity)
                             affected[obj['object_id']] += 1
@@ -429,7 +429,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                                 "WHERE o.snapshot_id=%s AND o.object_id=wanted->>'object_id' "
                                 "AND o.object_version=wanted->>'object_version' "
                                 "RETURNING o.snapshot_id,o.object_id,o.object_version,o.position,o.payload",
-                                (_json_text([{'object_id':obj['object_id'],'object_version':obj['object_version'],
+                                (json_text([{'object_id':obj['object_id'],'object_version':obj['object_version'],
                                              'payload':obj} for obj in updates]), snapshot_id))
                             verify_many(changed, {self._object_identity(obj):
                                 (obj,before_objects.frontiers[obj['object_id']]['head_position']) for obj in updates})
@@ -441,7 +441,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                                     "UPDATE workflow.document_objects SET payload=%s::jsonb,revision=revision+1,"
                                     "updated_at=CURRENT_TIMESTAMP WHERE snapshot_id=%s AND object_id=%s AND object_version=%s "
                                     "RETURNING snapshot_id,object_id,object_version,position,payload",
-                                    (_json_text(obj), snapshot_id, *identity),
+                                    (json_text(obj), snapshot_id, *identity),
                                 )
                                 position = before_objects.frontiers[obj['object_id']]['head_position'] if bounded else next(
                                     row['position'] for row in rows if self._object_identity(row['payload']) == identity)
@@ -461,7 +461,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                                 "SELECT %s,v->>'object_id',v->>'object_version',v->'payload',%s+ordinal "
                                 "FROM jsonb_array_elements(%s::jsonb) WITH ORDINALITY AS wanted(v,ordinal) "
                                 "ORDER BY ordinal RETURNING snapshot_id,object_id,object_version,position,payload",
-                                (snapshot_id,tail,_json_text([{'object_id':obj['object_id'],
+                                (snapshot_id,tail,json_text([{'object_id':obj['object_id'],
                                     'object_version':obj['object_version'],'payload':obj} for obj in additions])))
                             verify_many(changed, planned)
                         else:
@@ -469,7 +469,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                                 changed = con.execute(
                                     "INSERT INTO workflow.document_objects(snapshot_id,object_id,object_version,payload,position) "
                                     "VALUES(%s,%s,%s,%s::jsonb,%s) RETURNING snapshot_id,object_id,object_version,position,payload",
-                                    (snapshot_id, obj["object_id"], obj["object_version"], _json_text(obj), tail + offset),
+                                    (snapshot_id, obj["object_id"], obj["object_version"], json_text(obj), tail + offset),
                                 )
                                 verify_written(changed, obj, tail + offset)
                                 affected[obj['object_id']] += changed.rowcount
@@ -651,7 +651,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
             "state=%s,envelope_payload=%s::jsonb,"
             "revision=revision+1,updated_at=CURRENT_TIMESTAMP "
             "WHERE snapshot_id=%s",
-            (str(envelope.get("state") or ""), _json_text(stored), snapshot_id),
+            (str(envelope.get("state") or ""), json_text(stored), snapshot_id),
         )
 
     def write_bundle(

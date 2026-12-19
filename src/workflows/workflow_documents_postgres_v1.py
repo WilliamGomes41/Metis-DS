@@ -1,8 +1,8 @@
 """Shared PostgreSQL document/object store for the Metis operations console.
 
-This module is deliberately not wired into console callers yet. It provides the
-transactional store and explicit legacy-runtime migration used by the next
-cut-over step. Publication authority remains separate.
+The console's runtime stores extend this transactional document store.
+Migration from the legacy file-backed runtime is an explicit operation.
+Publication authority remains separate.
 """
 from __future__ import annotations
 
@@ -31,7 +31,8 @@ class WorkflowDocumentStoreError(RuntimeError):
     """Fail-closed workflow document persistence error."""
 
 
-def _json_text(value: Any) -> str:
+def json_text(value: Any) -> str:
+    """Serialize workflow data for PostgreSQL and exact replay comparisons."""
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
@@ -369,9 +370,9 @@ class PostgresWorkflowDocumentStore:
             "SELECT object_id,object_version,payload FROM workflow.document_objects WHERE snapshot_id=%s",
             (snapshot_id,),
         ).fetchall()
-        expected = {(str(o["object_id"]), str(o["object_version"])): _json_text(o) for o in objects}
+        expected = {(str(o["object_id"]), str(o["object_version"])): json_text(o) for o in objects}
         actual = {
-            (str(o["object_id"]), str(o["object_version"])): _json_text(o["payload"] if isinstance(o["payload"], dict) else json.loads(o["payload"]))
+            (str(o["object_id"]), str(o["object_version"])): json_text(o["payload"] if isinstance(o["payload"], dict) else json.loads(o["payload"]))
             for o in db_objects
         }
         if actual != expected:
@@ -426,7 +427,7 @@ class PostgresWorkflowDocumentStore:
                         con.execute(
                             "INSERT INTO workflow.document_objects(snapshot_id,object_id,object_version,payload) "
                             "VALUES(%s,%s,%s,%s::jsonb)",
-                            (snapshot_id, obj["object_id"], obj["object_version"], _json_text(obj)),
+                            (snapshot_id, obj["object_id"], obj["object_version"], json_text(obj)),
                         )
             return True
         except WorkflowDocumentStoreError:

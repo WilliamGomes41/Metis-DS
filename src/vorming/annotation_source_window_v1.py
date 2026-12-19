@@ -11,7 +11,7 @@ from src.vorming.source_extraction_record_v1 import KEY
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.review_source_records_v1 import block_fragments
-from src.workflows.workflow_documents_postgres_v1 import _json_text
+from src.workflows.workflow_documents_postgres_v1 import json_text
 
 VERSION = 'annotation-source-navigation-v1'
 SIZE = 24
@@ -54,10 +54,10 @@ def retain(con, store, prepared):
     digest = stable_hash(navigation)
     con.execute('INSERT INTO workflow.formation_source_views(views_id,extraction_hash,payload_hash,payload) '
                 'VALUES(%s,%s,%s,%s::jsonb) ON CONFLICT DO NOTHING',
-                (nav_id, indexed.extraction_hash, digest, _json_text(navigation)))
+                (nav_id, indexed.extraction_hash, digest, json_text(navigation)))
     present = con.execute('SELECT extraction_hash,payload_hash,payload=%s::jsonb AS same '
                           'FROM workflow.formation_source_views WHERE views_id=%s',
-                          (_json_text(navigation),nav_id)).fetchone()
+                          (json_text(navigation),nav_id)).fetchone()
     if (not present or not present['same'] or present['extraction_hash'] != indexed.extraction_hash
             or present['payload_hash'] != digest):
         fail('annotation_integrity_failed')

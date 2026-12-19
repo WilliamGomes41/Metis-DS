@@ -10,7 +10,7 @@ import json
 
 from src.integrity_kernel import stable_hash
 from src.request_diagnostics_v1 import diagnostic_phase
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
 
 
 def fail(code='source_read_integrity_failed'):
@@ -171,7 +171,7 @@ class ReviewSourceRecords:
                     fail('source_read_oracle_mismatch')
             # This exact payload already passed the complete source oracle at
             # immutable publication. Reuse its proof on retry, without rebuilding.
-            return PreparedReadSource(views_id, row['record_hash'], _json_text(header),
+            return PreparedReadSource(views_id, row['record_hash'], json_text(header),
                                       existing['header_hash'], (), (), ()), raw
         # Constructor checks alone establish mapping shape, not that supplied
         # text was actually reconstructed from the recorded raw source. Compare
@@ -214,8 +214,8 @@ class ReviewSourceRecords:
             manifest = block_membership[fragment['fragment_id']]
             hashes[fragment['fragment_id']] = stable_hash({'ordinal': ordinal, 'views': list(views),
                                                          'blocks': manifest, 'payload': fragment})
-            fragments.append((views_id, fragment['fragment_id'], ordinal, views, _json_text(manifest),
-                              hashes[fragment['fragment_id']], _json_text(fragment)))
+            fragments.append((views_id, fragment['fragment_id'], ordinal, views, json_text(manifest),
+                              hashes[fragment['fragment_id']], json_text(fragment)))
         for name, view in canonical_views.items():
             for ordinal, pair in enumerate(view['blocks']):
                 public, source = pair
@@ -224,10 +224,10 @@ class ReviewSourceRecords:
                     fail()
                 block_hash = stable_hash({'view_name': name, 'block_id': public['block_id'],
                     'ordinal': ordinal, 'fragment_count': len(deps), 'payload': pair})
-                blocks.append((views_id, name, public['block_id'], ordinal, len(deps), block_hash, _json_text(pair)))
+                blocks.append((views_id, name, public['block_id'], ordinal, len(deps), block_hash, json_text(pair)))
                 members.extend((views_id, name, public['block_id'], fid, hashes[fid]) for fid in sorted(deps))
         header['block_count'] = len(blocks)
-        return PreparedReadSource(views_id, row['record_hash'], _json_text(header), stable_hash(header),
+        return PreparedReadSource(views_id, row['record_hash'], json_text(header), stable_hash(header),
                                   tuple(fragments), tuple(blocks), tuple(members)), root.fragments
 
     @diagnostic_phase('source_views_publish_records')

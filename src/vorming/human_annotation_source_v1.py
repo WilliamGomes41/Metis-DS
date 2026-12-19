@@ -8,7 +8,7 @@ from src.vorming import human_annotation_v1 as annotations
 from src.vorming.annotation_source_configuration_v1 import configuration, require_storage, validate_configuration
 from src.vorming.processing_retry_v1 import admission_closed, reserve as reserve_attempt, now, assert_active, finish, status
 from src.workflows.formation_task_store_v1 import FormationTaskStore
-from src.workflows.workflow_documents_postgres_v1 import _json_text
+from src.workflows.workflow_documents_postgres_v1 import json_text
 
 KIND = 'human_annotation_source'
 from src.vorming.human_annotation_contract_v1 import SOURCE_PREPARATION_MODE as MODE
@@ -108,7 +108,7 @@ def finish_preparation(console, con, snapshot_id, claimed):
     active['phase'] = 'annotation_source_prepared'
     active.setdefault('diagnostic', {})['phase'] = active['phase']
     con.execute('UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 '
-                'WHERE attempt_id=%s', (_json_text(active),active['attempt_id']))
+                'WHERE attempt_id=%s', (json_text(active),active['attempt_id']))
     FormationTaskStore.checkpoint_summary(con, snapshot_id, active)
     FormationTaskStore.checkpoint(con, active['attempt_id'], active['phase'], {'phase':active['phase']})
 

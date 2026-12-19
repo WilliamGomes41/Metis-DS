@@ -6,7 +6,7 @@ context identity, idempotency and provenance; it never creates candidates.
 from copy import deepcopy
 
 from src.vorming.semantic_replay_v1 import stable_json_hash
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
 from src.workflows.review_source_records_v1 import ReviewSourceRecords
 from src.workflows.processing_archives_v1 import ProcessingArchives
 from src.workflows.processing_archive_inputs_v1 import ProcessingArchiveInputs
@@ -51,7 +51,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
         con.execute(
             f"INSERT INTO workflow.{table}({','.join(names)}) VALUES("
             + ",".join(["%s"] * (len(names) - 1)) + ",%s::jsonb) ON CONFLICT DO NOTHING",
-            (identity, *values, _json_text(payload)),
+            (identity, *values, json_text(payload)),
         )
         row = con.execute(f"SELECT payload FROM workflow.{table} WHERE {identity_column}=%s", (identity,)).fetchone()
         if not row or row["payload"] != payload:
@@ -89,7 +89,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
                                        "expected_revision": expected_revision})
         con.execute("INSERT INTO workflow.formation_contexts(context_id,snapshot_id,artifact_id,semantic_identity,semantic_hash,expected_revision) "
                     "VALUES(%s,%s,%s,%s::jsonb,%s,%s) ON CONFLICT DO NOTHING",
-                    (context_id,envelope["snapshot_id"],artifact_id,_json_text(semantic_identity),semantic_hash,expected_revision))
+                    (context_id,envelope["snapshot_id"],artifact_id,json_text(semantic_identity),semantic_hash,expected_revision))
         return {"version": 1, "artifact_id": artifact_id, "context_id": context_id,
                 "snapshot_id":envelope["snapshot_id"],"source_hash":envelope["sha256"],
                 "source_version":envelope["version"],
@@ -189,7 +189,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
         record={**payload,"extraction_hash":header["extraction_hash"],"extractor_contract":header["extractor_contract"]}
         # Hashing and JSON serialization happen before the protected write.
         return {"header":header,"views_id":stable_json_hash({"extraction_hash":header["extraction_hash"],"contract":contract()}),
-                "payload_hash":stable_json_hash(record),"encoded":_json_text(record)}
+                "payload_hash":stable_json_hash(record),"encoded":json_text(record)}
 
     def retain_source_views(self,con,input_reference,payload,*,prepared=None):
         from src.vorming.prepared_source_views_v1 import VERSION
@@ -228,7 +228,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
     def retain_task_plan(self, con, context_id, plan):
         con.execute("INSERT INTO workflow.formation_task_plans(context_id,plan_hash,payload) "
                     "VALUES(%s,%s,%s::jsonb) ON CONFLICT DO NOTHING",
-                    (context_id,stable_json_hash(plan),_json_text(plan)))
+                    (context_id,stable_json_hash(plan),json_text(plan)))
         # Concurrent creators use the first committed immutable plan. Grouping
         # policy is not part of a semantic result's identity.
         return self.load_task_plan(context_id,con=con)
@@ -241,7 +241,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
         inserted = con.execute(
             "INSERT INTO workflow.formation_task_results(context_id,ranges_hash,source_ranges,result_hash,payload,attempt_id,claim_token) "
             "VALUES(%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s) ON CONFLICT DO NOTHING RETURNING ranges_hash",
-            (context_id,ranges_hash,_json_text(ranges),result_hash,_json_text(payload),attempt_id,claim_token)).fetchone()
+            (context_id,ranges_hash,json_text(ranges),result_hash,json_text(payload),attempt_id,claim_token)).fetchone()
         if not inserted:
             row = con.execute("SELECT source_ranges,result_hash,payload FROM workflow.formation_task_results "
                               "WHERE context_id=%s AND ranges_hash=%s",(context_id,ranges_hash)).fetchone()
@@ -261,7 +261,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
                 (context_id,ranges_hash))
             con.execute("UPDATE workflow.formation_task_results SET result_hash=%s,payload=%s::jsonb,attempt_id=%s,"
                         "claim_token=%s,committed_at=CURRENT_TIMESTAMP WHERE context_id=%s AND ranges_hash=%s",
-                        (result_hash,_json_text(payload),attempt_id,claim_token,context_id,ranges_hash))
+                        (result_hash,json_text(payload),attempt_id,claim_token,context_id,ranges_hash))
         con.execute("UPDATE workflow.formation_contexts SET completed_task_count=completed_task_count+%s, "
                     "final_result_hash=NULL,final_validation=NULL WHERE context_id=%s",
                     (int(payload.get("task",{}).get("status") == "completed"),context_id))
@@ -346,7 +346,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
     @staticmethod
     def checkpoint(con, attempt_id, phase, values):
         con.execute("INSERT INTO workflow.processing_checkpoints(attempt_id,phase,payload) VALUES(%s,%s,%s::jsonb)",
-                    (attempt_id,phase,_json_text(values)))
+                    (attempt_id,phase,json_text(values)))
 
     @staticmethod
     def attempts(con, snapshot_id, *, include_versions=False):
@@ -374,7 +374,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
             projection=attempt.pop('_input_projection',False)
             if projection:
                 indexed=con.execute('SELECT payload=workflow.processing_attempt_input_for(%s::jsonb) AS unchanged '
-                    'FROM workflow.processing_attempt_inputs WHERE attempt_id=%s',(_json_text(attempt),attempt['attempt_id'])).fetchone()
+                    'FROM workflow.processing_attempt_inputs WHERE attempt_id=%s',(json_text(attempt),attempt['attempt_id'])).fetchone()
                 if indexed and indexed['unchanged']:
                     continue
             existing = con.execute("SELECT snapshot_id,command_id,payload,record_version FROM workflow.processing_attempts WHERE attempt_id=%s FOR UPDATE",
@@ -397,7 +397,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
             con.execute("INSERT INTO workflow.processing_attempts(attempt_id,snapshot_id,command_id,started_at,object_generation,payload) "
                         "SELECT %s,snapshot_id,%s,%s,object_generation,%s::jsonb FROM workflow.documents WHERE snapshot_id=%s "
                         "ON CONFLICT(attempt_id) DO UPDATE SET payload=EXCLUDED.payload,record_version=workflow.processing_attempts.record_version+1",
-                        (attempt["attempt_id"],attempt["command_id"],attempt["started_at"],_json_text(attempt),snapshot_id))
+                        (attempt["attempt_id"],attempt["command_id"],attempt["started_at"],json_text(attempt),snapshot_id))
         if attempts and changed:
             latest = con.execute("SELECT payload FROM workflow.processing_attempts WHERE snapshot_id=%s "
                 "ORDER BY started_at DESC,attempt_id DESC LIMIT 1",(snapshot_id,)).fetchone()['payload']
@@ -416,7 +416,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
                     summary["formation_progress"] = progress
             con.execute("INSERT INTO workflow.processing_document_summaries(snapshot_id,payload) VALUES(%s,%s::jsonb) "
                         "ON CONFLICT(snapshot_id) DO UPDATE SET payload=EXCLUDED.payload",
-                        (snapshot_id,_json_text(summary)))
+                        (snapshot_id,json_text(summary)))
 
     @staticmethod
     def checkpoint_summary(con, snapshot_id, active):
@@ -425,7 +425,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
         compact["diagnostic"] = {"phase":phase}
         con.execute("UPDATE workflow.processing_document_summaries SET payload=jsonb_set(payload,"
                     "'{processing_attempts,0}',%s::jsonb) WHERE snapshot_id=%s",
-                    (_json_text(compact),snapshot_id))
+                    (json_text(compact),snapshot_id))
         reference = (active.get("diagnostic") or {}).get("validator_input_ref")
         if reference:
             row = con.execute("SELECT planned_task_count,completed_task_count FROM workflow.formation_contexts WHERE context_id=%s",
@@ -433,7 +433,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
             if row:
                 progress = FormationTaskStore._progress(row)
                 con.execute("UPDATE workflow.processing_document_summaries SET payload=jsonb_set(payload,"
-                            "'{formation_progress}',%s::jsonb) WHERE snapshot_id=%s",(_json_text(progress),snapshot_id))
+                            "'{formation_progress}',%s::jsonb) WHERE snapshot_id=%s",(json_text(progress),snapshot_id))
 
     @staticmethod
     def _progress(row):
@@ -522,6 +522,6 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
                 "(SELECT refs->>'extraction_hash' FROM workflow.document_inputs i "
                 "WHERE i.snapshot_id=workflow.documents.snapshot_id) "
                 "ELSE envelope_payload#>>'{prepared_source_extraction,record_hash}' END=%s",
-                (_json_text(reference), snapshot_id, reference['extraction_hash']),
+                (json_text(reference), snapshot_id, reference['extraction_hash']),
             )
             return pinned.rowcount == 1

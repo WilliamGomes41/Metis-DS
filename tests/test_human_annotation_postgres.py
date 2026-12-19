@@ -214,13 +214,13 @@ def test_http_source_and_autosave_contract(tmp_path, production_console, product
 
 def test_failed_command_rolls_back_history_head_and_generation(tmp_path, production_console, monkeypatch):
     console, actor, _, sid, view, _ = source(production_console,tmp_path)
-    original = annotation._json_text
+    original = annotation.json_text
     def fail_receipt(value):
         if 'generation' in value:
             raise RuntimeError('injected_before_receipt_commit')
         return original(value)
     with monkeypatch.context() as patch:
-        patch.setattr(annotation,'_json_text',fail_receipt)
+        patch.setattr(annotation,'json_text',fail_receipt)
         with pytest.raises(RuntimeError,match='injected_before_receipt_commit'):
             annotation.save(console,actor_id=actor,**command(view,ranges=[anchor(view,'Controleer')]))
     assert annotation.overview(console,actor_id=actor,snapshot_id=sid)['generation']==0

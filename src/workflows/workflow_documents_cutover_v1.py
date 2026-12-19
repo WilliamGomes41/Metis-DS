@@ -26,7 +26,7 @@ from src.operations_console_v1 import (
 from src.workflows.workflow_documents_postgres_v1 import (
     PostgresWorkflowDocumentStore,
     WorkflowDocumentStoreError,
-    _json_text,
+    json_text,
     _read_legacy_runtime,
 )
 from src.workflows.workflow_review_cutover_v1 import (
@@ -746,7 +746,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         from src.workflows.object_delta_postgres_v1 import PhysicalObjectHistory, capture, write
         if not isinstance(current, PhysicalObjectHistory):
             baseline = capture(self, con, snapshot_id)
-            if _json_text(list(baseline)) != _json_text(list(current)):
+            if json_text(list(baseline)) != json_text(list(current)):
                 raise WorkflowDocumentStoreError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
             current = baseline
         return write(self, con, snapshot_id, current, following)
@@ -801,7 +801,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 "live_url,uploader_account_id,replaces_snapshot_id,object_diff,clinical_rereview_required,"
                 "acquired_at,console_version,envelope_payload) VALUES("
                 "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s::jsonb)",
-                (*topic_values, _json_text(stored_envelope)),
+                (*topic_values, json_text(stored_envelope)),
             )
         elif not unchanged:
             con.execute(
@@ -811,7 +811,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 "immutable_storage_locator=%s,live_url=%s,uploader_account_id=%s,replaces_snapshot_id=%s,"
                 "object_diff=%s::jsonb,clinical_rereview_required=%s,acquired_at=%s,console_version=%s,"
                 "envelope_payload=%s::jsonb,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE snapshot_id=%s",
-                (*topic_values[1:], _json_text(stored_envelope), snapshot_id),
+                (*topic_values[1:], json_text(stored_envelope), snapshot_id),
             )
         if not unchanged:
             con.execute("DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s", (snapshot_id,))
@@ -935,7 +935,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                         self._assert_existing_matches(con, envelope, objects)
                         con.execute(
                             "UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s",
-                            (_json_text(envelope), snapshot_id),
+                            (json_text(envelope), snapshot_id),
                         )
                         for position, obj in enumerate(objects):
                             con.execute(

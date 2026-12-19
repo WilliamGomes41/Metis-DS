@@ -12,7 +12,7 @@ from src.review.review_card_facts_v1 import (
     CONTRACT, ReviewObjectFacts, ReviewFactSources, producer_contract, source_input,
     prepare_source_proof, prepare_object_facts,
 )
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ def publish_preparation(store, con, sid, preparation):
     reference = task_store.publish_review_source(preparation.artifact, con=con)
     from src.workflows.formation_evidence_v1 import assert_source_reference
     assert_source_reference(con, sid, reference)
-    con.execute('UPDATE workflow.documents SET review_source_ref=%s::jsonb WHERE snapshot_id=%s', (_json_text(reference), sid))
+    con.execute('UPDATE workflow.documents SET review_source_ref=%s::jsonb WHERE snapshot_id=%s', (json_text(reference), sid))
 
 
 def available(con):
@@ -147,18 +147,18 @@ def _install(con, sid, records, source_identity, *, complete, revision_positions
             "FROM jsonb_array_elements(%s::jsonb) v ON CONFLICT(snapshot_id,object_id) "
             "DO UPDATE SET history_count=EXCLUDED.history_count,dirty=false,current_version=EXCLUDED.current_version,"
             "object_order=EXCLUDED.object_order,record=EXCLUDED.record,record_hash=EXCLUDED.record_hash",
-            (sid, _json_text(values)))
+            (sid, json_text(values)))
     if complete:
         con.execute('UPDATE workflow.review_object_facts SET dirty=false,history_count=0,current_version=NULL,'
             'record=NULL,record_hash=NULL WHERE snapshot_id=%s AND NOT(object_id=ANY(%s))', (sid, ids))
         con.execute('INSERT INTO workflow.review_fact_state(snapshot_id,initialized,expected_heads,source_identity) '
             'VALUES(%s,true,%s,%s::jsonb) ON CONFLICT(snapshot_id) DO UPDATE '
             'SET initialized=true,expected_heads=EXCLUDED.expected_heads,source_identity=EXCLUDED.source_identity',
-            (sid, len(records), _json_text(source_identity)))
+            (sid, len(records), json_text(source_identity)))
     con.execute('UPDATE workflow.review_fact_state s SET prepared_epoch=input_epoch WHERE snapshot_id=%s '
         'AND initialized AND source_identity=%s::jsonb '
         'AND NOT EXISTS(SELECT 1 FROM workflow.review_object_facts f WHERE f.snapshot_id=s.snapshot_id AND dirty)',
-        (sid, _json_text(source_identity)))
+        (sid, json_text(source_identity)))
 
 
 def maintain(store, con, sid, histories, *, complete=False, preparation=None, revision_positions=None):

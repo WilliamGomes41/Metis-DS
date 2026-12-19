@@ -22,7 +22,7 @@ import pytest
 
 from src.review.revision_workflow import revise_object
 from src.workflows import review_card_inputs_postgres_v1 as cards
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
 from tests.test_d5_4_review_interaction_evidence import _system
 
 
@@ -54,7 +54,7 @@ def test_sql_mutations_never_leave_stale_or_fictitiously_empty_current_cards(pre
             row = con.execute('DELETE FROM workflow.document_objects WHERE snapshot_id=%s AND object_id=%s '
                               'RETURNING object_version,payload,position',(sid,oid)).fetchone()
             con.execute('INSERT INTO workflow.document_objects(snapshot_id,object_id,object_version,payload,position) '
-                        'VALUES(%s,%s,%s,%s::jsonb,%s)',(sid,oid,row['object_version'],_json_text(row['payload']),row['position']))
+                        'VALUES(%s,%s,%s,%s::jsonb,%s)',(sid,oid,row['object_version'],json_text(row['payload']),row['position']))
         elif damage == 'truncate':
             con.execute('TRUNCATE workflow.document_objects')
         elif damage == 'missing':
@@ -76,7 +76,7 @@ def test_sql_mutations_never_leave_stale_or_fictitiously_empty_current_cards(pre
                         "record_hash=encode(sha256(convert_to(jsonb_set(record,'{contract}','\"old-contract\"'::jsonb)::text,'UTF8')),'hex') "
                         'WHERE snapshot_id=%s AND object_id=%s',(sid,oid))
         elif damage == 'source_ref':
-            con.execute('UPDATE workflow.documents SET review_source_ref=%s::jsonb WHERE snapshot_id=%s',(_json_text({'wrong':True}),sid))
+            con.execute('UPDATE workflow.documents SET review_source_ref=%s::jsonb WHERE snapshot_id=%s',(json_text({'wrong':True}),sid))
         elif damage == 'identity_move':
             con.execute('UPDATE workflow.document_objects SET object_id=object_id||%s WHERE snapshot_id=%s AND object_id=%s',('-moved',sid,oid))
     assert 'unavailable' in capture(console, sid)
@@ -120,7 +120,7 @@ def test_changed_extraction_header_invalidates_card_capture(prepared, field):
     envelope['prepared_source_extraction'][field] = 'corrupt-current-header'
     with store._connect() as con:
         con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s',
-                    (_json_text(envelope), sid))
+                    (json_text(envelope), sid))
     assert console.review_source_fragments(sid) is None
     assert 'unavailable' in capture(console, sid)
 
@@ -269,7 +269,7 @@ def test_revoked_assignment_during_capture_hides_even_unavailable_cards(prepared
                     (sid, account['account_id']))
         if not relation_only:
             con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s',
-                        (_json_text(envelope), sid))
+                        (json_text(envelope), sid))
         con.execute('UPDATE workflow.review_fact_state SET initialized=false WHERE snapshot_id=%s', (sid,))
     console._enrich_review_workboard_summaries(account['account_id'], summaries)
     assert review_workboard_items(console, account=account, summaries=summaries) == []

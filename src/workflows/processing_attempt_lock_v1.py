@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from src.console_error import ConsoleError
 from src.workflows.formation_task_store_v1 import FormationTaskStore
-from src.workflows.workflow_documents_postgres_v1 import _json_text
+from src.workflows.workflow_documents_postgres_v1 import json_text
 
 
 @contextmanager
@@ -31,5 +31,5 @@ def locked(console, sid, attempt_id):
             yield con, document, row, active
             if active != before:
                 con.execute('UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 WHERE attempt_id=%s',
-                    (_json_text(active), attempt_id))
+                    (json_text(active), attempt_id))
                 store.checkpoint_summary(con, sid, active)

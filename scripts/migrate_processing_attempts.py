@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from src.workflows.workflow_document_concurrency_v1 import PostgresConcurrentWorkflowDocumentStore
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 
 
@@ -31,7 +31,7 @@ def migrate(store, snapshot_id, *, apply=False):
             if any(a.get("state") == "running" for a in attempts):
                 raise WorkflowDocumentStoreError("processing_attempt_in_progress")
             result = {"snapshot_id":snapshot_id,"status":"eligible","attempt_count":len(attempts),
-                      "inline_attempt_bytes":len(_json_text(attempts).encode()),"applied":apply}
+                      "inline_attempt_bytes":len(json_text(attempts).encode()),"applied":apply}
             if apply:
                 FormationTaskStore.save_attempts(con,snapshot_id,attempts)
                 if FormationTaskStore.attempts(con,snapshot_id) != attempts:
@@ -39,7 +39,7 @@ def migrate(store, snapshot_id, *, apply=False):
                 envelope = {k:v for k,v in envelope.items() if k != "processing_attempts"}
                 envelope["processing_storage"] = "task-v1"
                 con.execute("UPDATE workflow.documents SET envelope_payload=%s::jsonb,processing_storage_version=1 "
-                            "WHERE snapshot_id=%s",(_json_text(envelope),snapshot_id))
+                            "WHERE snapshot_id=%s",(json_text(envelope),snapshot_id))
             return result
 
 

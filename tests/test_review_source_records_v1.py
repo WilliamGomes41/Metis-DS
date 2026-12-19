@@ -105,12 +105,12 @@ def test_reordered_json_views_reuse_the_same_published_identity(tmp_path, produc
     'fragment_payload','fragment_hash','fragment_ordinal','fragment_views',
     'block_payload','block_hash','block_ordinal','membership','single_view_block'])
 def test_selected_corruption_fails_closed_without_rebuilding(tmp_path, production_console, damage):
-    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
     console, envelope, store, root, artifact = source_records(tmp_path, production_console)
     reference = store.publish_review_source(artifact)
     block = root.carriers['content'].blocks[-1][0]
     with store.documents._connect() as con:
-        con.execute('UPDATE workflow.documents SET review_source_ref=%s::jsonb', (_json_text(reference),))
+        con.execute('UPDATE workflow.documents SET review_source_ref=%s::jsonb', (json_text(reference),))
         # Privileged test corruption bypasses normal immutable writer guards.
         # It does not grant a production writer any alternate mutation route.
         if damage == 'root_missing':
@@ -129,7 +129,7 @@ def test_selected_corruption_fails_closed_without_rebuilding(tmp_path, productio
                     header['contract']['reconstruction'] = 'different'
                 from src.integrity_kernel import stable_hash
                 con.execute('UPDATE workflow.source_read_roots SET header=%s::jsonb,header_hash=%s',
-                            (_json_text(header),stable_hash(header)))
+                            (json_text(header),stable_hash(header)))
             con.execute('ALTER TABLE workflow.source_read_roots ENABLE TRIGGER USER')
         elif damage.startswith('fragment'):
             con.execute('ALTER TABLE workflow.source_read_fragments DISABLE TRIGGER USER')
@@ -303,7 +303,7 @@ def test_retained_docling_mapping_and_record_survive_selective_native_read(
 
 
 def test_compact_capture_is_atomic_and_does_not_evaluate_legacy_archive(tmp_path, production_console):
-    from src.workflows.workflow_documents_postgres_v1 import _json_text
+    from src.workflows.workflow_documents_postgres_v1 import json_text
     console, envelope, store, root, artifact = source_records(tmp_path, production_console)
     sid = envelope['snapshot_id']
     with store.documents._connect() as con:
@@ -327,10 +327,10 @@ def test_compact_capture_is_atomic_and_does_not_evaluate_legacy_archive(tmp_path
     finally:
         with store.documents._connect() as con:
             con.execute('ALTER TABLE workflow.documents ENABLE TRIGGER USER')
-            con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s', (_json_text(original),sid))
+            con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s', (json_text(original),sid))
     updated = {**original, 'review_passes': {'fixture': {'object_id':'unchanged'}}}
     with store.documents._connect() as con:
-        con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s', (_json_text(updated),sid))
+        con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s', (json_text(updated),sid))
     current, _ = store.documents.review_document_input(sid)
     assert current['review_passes'] == updated['review_passes']
 

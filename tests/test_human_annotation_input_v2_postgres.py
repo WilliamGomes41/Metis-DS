@@ -104,7 +104,7 @@ def test_source_accounting_proposal_is_not_a_candidate(tmp_path,production_conso
 def test_native_guard_rejects_older_or_bypassing_writer(tmp_path,production_console,change):
     import psycopg
     from src.integrity_kernel import stable_hash
-    from src.workflows.workflow_documents_postgres_v1 import _json_text
+    from src.workflows.workflow_documents_postgres_v1 import json_text
     console,actor,_,sid,view,_=source(production_console,tmp_path)
     request=command(view,ranges=[anchor(view,'Controleer'),anchor(view,'Alleen',role='condition')])
     request['selection'].update(field_evidence=field_input(view))
@@ -127,7 +127,7 @@ def test_native_guard_rejects_older_or_bypassing_writer(tmp_path,production_cons
     with pytest.raises(psycopg.errors.RaiseException,match=expected):
         with console.workflow_document_store._connect() as con:
             con.execute('INSERT INTO workflow.annotation_versions(snapshot_id,annotation_id,revision,status,author_id,payload,payload_hash) VALUES(%s,%s,2,%s,%s,%s::jsonb,%s)',
-                (sid,request['annotation_id'],bad['status'],actor,_json_text(bad),stable_hash(bad)))
+                (sid,request['annotation_id'],bad['status'],actor,json_text(bad),stable_hash(bad)))
     assert annotation.overview(restart_production(console),actor_id=actor,snapshot_id=sid)['generation']==1
 
 

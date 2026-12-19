@@ -10,7 +10,7 @@ from src.console_error import ConsoleError
 from src.vorming.semantic_replay_v1 import stable_json_hash, exact_replay_lookup, LOOKUP_HIT
 from src.workflows.processing_archives_v1 import source_binding, encoded
 from src.workflows.formation_evidence_contract_v1 import PreparedOperationalWrite, activation_replay, replay_reference
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
 from src.workflows.workflow_transaction_v1 import workflow_transaction_active
 
 
@@ -570,6 +570,6 @@ def assert_activation(con, envelope):
     # failure rolls the pin back with the same objects/envelope/attempt writes.
     pinned = con.execute('UPDATE workflow.documents SET formation_evidence_id=%s,review_source_ref=%s::jsonb '
                          'WHERE snapshot_id=%s',
-                         (ref['proof_id'], _json_text(header['capture']['source_ref']), envelope['snapshot_id']))
+                         (ref['proof_id'], json_text(header['capture']['source_ref']), envelope['snapshot_id']))
     if pinned.rowcount != 1:
         fail('document_missing')

@@ -193,7 +193,7 @@ def test_corrupt_plan_and_stale_writer_cannot_start_or_replace_planning(tmp_path
     from src.vorming.bounded_formation_v1 import tasks_for
     from src.vorming.recommendation_task_plan_v1 import build_plan,remaining_tasks
     from src.vorming.semantic_replay_v1 import stable_json_hash
-    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError,_json_text
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError,json_text
     from tests.test_formation_task_store_postgres import prepared,checkpoint_context
     console,envelope,data = prepared(tmp_path,production_console)
     writer = checkpoint_context(console,envelope,data)
@@ -215,7 +215,7 @@ def test_corrupt_plan_and_stale_writer_cannot_start_or_replace_planning(tmp_path
     bad = {**plan,'source_blocks_hash':'foreign-source'}
     with writer.store.documents._connect() as con:
         con.execute('UPDATE workflow.formation_task_plans SET payload=%s::jsonb,plan_hash=%s WHERE context_id=%s',
-            (_json_text(bad),stable_json_hash(bad),context_id))
+            (json_text(bad),stable_json_hash(bad),context_id))
     with pytest.raises(ConsoleError,match='formation_task_plan_source_mismatch'):
         foreign = writer.store.load_task_plan(context_id)
         remaining_tasks(foreign,blocks,evidence,[{'span':full_span(b)} for b in blocks])

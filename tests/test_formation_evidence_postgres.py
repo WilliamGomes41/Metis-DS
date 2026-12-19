@@ -325,7 +325,7 @@ def test_final_replay_and_accounting_cannot_jointly_omit_a_recorded_failure(tmp_
     from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
     from src.vorming.source_bound_fields_v3 import MODE
     from tests.test_recommendation_context_v3 import response_for
-    from src.workflows.workflow_documents_postgres_v1 import _json_text
+    from src.workflows.workflow_documents_postgres_v1 import json_text
     console, users, _, _ = _system(tmp_path, production_console=production_console)
     actor = users['researcher']['account_id']
     sid = console.receive_source(actor_id=actor,filename='proof.html',content_type='text/html',
@@ -369,9 +369,9 @@ def test_final_replay_and_accounting_cannot_jointly_omit_a_recorded_failure(tmp_
         record_key='forged-final',observed_revision=console.objects_revision(sid),payload=replay))
     with store.documents._connect() as con:
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{diagnostic,formation_finalized_ref}',%s::jsonb) "
-            'WHERE attempt_id=%s', (_json_text(ref), attempt['attempt_id']))
+            'WHERE attempt_id=%s', (json_text(ref), attempt['attempt_id']))
         con.execute("UPDATE workflow.processing_checkpoints SET payload=jsonb_set(payload,'{provider_evidence}',%s::jsonb) "
-            "WHERE attempt_id=%s AND phase='formation_accounted'", (_json_text(evidence),attempt['attempt_id']))
+            "WHERE attempt_id=%s AND phase='formation_accounted'", (json_text(evidence),attempt['attempt_id']))
     with pytest.raises(WorkflowDocumentStoreError, match='formation_evidence_call_membership_changed'):
         store.prepare_formation_evidence(envelope, context_id=diagnostic['validator_input_ref']['context_id'],
             attempt_id=attempt['attempt_id'])

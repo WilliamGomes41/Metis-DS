@@ -15,7 +15,7 @@ from src.vorming import processing_retry_v1 as retry_clock
 from src.vorming.source_selection_authorization_v1 import authorize_account
 from src.vorming import source_processing_configuration_v1 as processing_configuration
 from src.workflows.formation_task_store_v1 import FormationTaskStore
-from src.workflows.workflow_documents_postgres_v1 import _json_text, WorkflowDocumentStoreError
+from src.workflows.workflow_documents_postgres_v1 import json_text, WorkflowDocumentStoreError
 from src.workflows.workflow_transaction_v1 import workflow_transaction_active
 
 
@@ -109,7 +109,7 @@ class TaskCheckpointWriter:
                 # Expiry may occur while waiting for another actor's row lock.
                 assert_active({"processing_attempts": [active]}, self.attempt_id, now())
                 con.execute("UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 WHERE attempt_id=%s",
-                            (_json_text(active),self.attempt_id))
+                            (json_text(active),self.attempt_id))
                 self.store.checkpoint_summary(con,self.snapshot_id,active)
 
     def __call__(self, phase, values):
@@ -262,7 +262,7 @@ class TaskCheckpointWriter:
                     "(SELECT refs->>'extraction_hash' FROM workflow.document_inputs i WHERE i.snapshot_id=workflow.documents.snapshot_id) "
                     "ELSE envelope_payload#>>'{prepared_source_extraction,record_hash}' END=%s "
                     + ("AND formation_evidence_id IS NULL" if evidence_available else ""),
-                    (_json_text(read_reference),self.snapshot_id,read_reference['extraction_hash']))
+                    (json_text(read_reference),self.snapshot_id,read_reference['extraction_hash']))
                 if pinned.rowcount != 1:
                     active_proof = con.execute('SELECT formation_evidence_id,document_storage_version FROM workflow.documents WHERE snapshot_id=%s',
                         (self.snapshot_id,)).fetchone()
@@ -411,7 +411,7 @@ class TaskCheckpointWriter:
             # a later resume fences its own current object revision separately.
             evidence["activation_revision"] = active["expected_revision"]
             con.execute("UPDATE workflow.formation_contexts SET final_result_hash=%s,final_validation=%s::jsonb WHERE context_id=%s",
-                        (evidence["result_set_hash"],_json_text(evidence),self.input_reference["context_id"]))
+                        (evidence["result_set_hash"],json_text(evidence),self.input_reference["context_id"]))
             active.setdefault("diagnostic", {})["final_validation"] = evidence
 
     def seal_formation(self, replay):
@@ -444,7 +444,7 @@ class TaskCheckpointWriter:
             gate = {**active['diagnostic']['final_validation'], 'stage': 'sealed', 'formation_evidence_ref': sealed}
             active['diagnostic'].update(final_validation=gate, formation_evidence_ref=sealed)
             con.execute('UPDATE workflow.formation_contexts SET final_validation=%s::jsonb WHERE context_id=%s',
-                        (_json_text(gate), self.input_reference['context_id']))
+                        (json_text(gate), self.input_reference['context_id']))
 
     def reject_final(self, proposal, finding):
         """Invalidate only an exactly located task; retain all original proof.
@@ -462,7 +462,7 @@ class TaskCheckpointWriter:
                 ranges_hash = stable_json_hash(self.store.canonical_ranges(result["task"]["target_spans"]))
                 inserted = con.execute("INSERT INTO workflow.formation_task_findings(context_id,ranges_hash,result_hash,finding) "
                     "VALUES(%s,%s,%s,%s::jsonb) ON CONFLICT DO NOTHING RETURNING ranges_hash",
-                    (self.input_reference["context_id"],ranges_hash,stable_json_hash(result),_json_text(finding))).fetchone()
+                    (self.input_reference["context_id"],ranges_hash,stable_json_hash(result),json_text(finding))).fetchone()
                 if inserted:
                     con.execute("UPDATE workflow.formation_contexts SET completed_task_count=completed_task_count-%s,"
                         "final_result_hash=NULL,final_validation=NULL WHERE context_id=%s",
@@ -521,7 +521,7 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
                     and getattr(error,"code",None) in {"processing_worker_deadline_reached","processing_attempt_expired"}):
                 dispatch.update(state="pending",token=None,released_at=now().isoformat(),release_reason="worker_deadline")
                 con.execute("UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 WHERE attempt_id=%s",
-                    (_json_text(active),attempt_id))
+                    (json_text(active),attempt_id))
                 store.checkpoint_summary(con,snapshot_id,active)
                 return "handover"
             if leased(active):
@@ -532,7 +532,7 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
                     # The old worker no longer has authority to fail this command.
                     dispatch.update(state="pending",token=None,released_at=now().isoformat(),release_reason="lease_expired")
                     con.execute("UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 WHERE attempt_id=%s",
-                                (_json_text(active),attempt_id))
+                                (json_text(active),attempt_id))
                     store.checkpoint_summary(con,snapshot_id,active)
                     return True
             if leased(active):
@@ -545,7 +545,7 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
                 active["dispatch"].update(state="blocked", blocked_reason=getattr(error,"code","processing_dependency_failed"),
                     required_action="Los de blokkade op en start opnieuw met de bestaande herstelautorisatie waar vereist.")
             con.execute("UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 WHERE attempt_id=%s",
-                        (_json_text(active),attempt_id))
+                        (json_text(active),attempt_id))
             store.checkpoint_summary(con,snapshot_id,active)
     from src.vorming.processing_trace_v1 import observe
     observe("processing_finished",snapshot_id,active)

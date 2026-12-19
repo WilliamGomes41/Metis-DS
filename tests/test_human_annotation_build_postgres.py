@@ -472,7 +472,7 @@ def test_expired_worker_cannot_activate_after_same_job_is_handed_over(tmp_path, 
 
 def test_old_candidate_writer_cannot_change_a_materialised_human_claim(tmp_path, production_console):
     import psycopg
-    from src.workflows.workflow_documents_postgres_v1 import _json_text
+    from src.workflows.workflow_documents_postgres_v1 import json_text
     from src.vorming.worker_handover_v1 import native_attempt
     console, actor, sid, _ = saved_source(production_console, tmp_path)
     receipt = build.finalize(console, actor_id=actor, **closing(build.overview(console, actor_id=actor, snapshot_id=sid)))
@@ -483,7 +483,7 @@ def test_old_candidate_writer_cannot_change_a_materialised_human_claim(tmp_path,
     with pytest.raises(psycopg.Error, match='annotation_activation_not_available'):
         with console.workflow_document_store._connect() as con:
             con.execute('UPDATE workflow.document_objects SET payload=%s::jsonb WHERE snapshot_id=%s AND object_id=%s',
-                        (_json_text(changed),sid,original['object_id']))
+                        (json_text(changed),sid,original['object_id']))
     assert next(obj for obj in console.snapshot_objects(sid) if obj['object_id']==original['object_id']) == original
     with pytest.raises(ConsoleError, match='annotation_source_owned'):
         console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id='old-route',
@@ -551,7 +551,7 @@ def test_legacy_context_route_cannot_add_context_outside_the_original_annotation
 def test_unowned_model_source_cannot_claim_human_provenance_without_human_evidence(tmp_path, production_console):
     import psycopg
     from tests.test_d5_4_review_interaction_evidence import _system
-    from src.workflows.workflow_documents_postgres_v1 import _json_text
+    from src.workflows.workflow_documents_postgres_v1 import json_text
     console, _, sid, oid = _system(tmp_path, production_console=production_console)
     original = next(obj for obj in console.snapshot_objects(sid) if obj['object_id'] == oid)
     forged = deepcopy(original)
@@ -560,7 +560,7 @@ def test_unowned_model_source_cannot_claim_human_provenance_without_human_eviden
     with pytest.raises(psycopg.Error, match='annotation_activation_not_available'):
         with console.workflow_document_store._connect() as con:
             con.execute('UPDATE workflow.document_objects SET payload=%s::jsonb WHERE snapshot_id=%s AND object_id=%s',
-                        (_json_text(forged), sid, oid))
+                        (json_text(forged), sid, oid))
             # Isolate this deferred producer boundary before the separate
             # generic frontier/canonical integrity checks also reject forgery.
             con.execute('SET CONSTRAINTS workflow.require_human_annotation_binding IMMEDIATE')
