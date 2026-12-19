@@ -72,7 +72,7 @@ For Class C, focused artifact/contract verification plus mandatory repository ch
 
 For `Rewrite risk: high`, completion additionally requires a separate adversarial review pass that tries alternate writers/readers, inheritance/override/fallback paths, supported runtime/storage topologies, stale local versus durable state, duplicate authorities, partial cutover, restart, recovery, rollback, and failed cutover. Green CI alone is insufficient evidence that a high-risk rewrite is complete.
 
-The agent must run the normal repository verification sequence before opening a PR and must not merge its own PR.
+The agent must run the [local verification sequence](../../AGENTS.md#verify) before opening a PR and must not merge its own PR. For every class, GitHub Actions runs the full suite. The same verification policy governs any local exception.
 
 ## Cost and architecture discipline
 
