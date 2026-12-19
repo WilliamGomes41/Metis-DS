@@ -12,6 +12,7 @@ import os
 import json
 import stat
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -78,6 +79,16 @@ def test_packaging_script_is_invoked_via_bash_and_is_executable() -> None:
         assert 'actions/download-artifact@v4' in workflow
         assert 'verified_deploy_artifact.py verify' in workflow
         assert 'create_azure_deploy_package.sh' not in workflow
+
+
+def test_package_cli_runs_standalone_without_pythonpath(tmp_path: Path) -> None:
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "src/azure_deploy_package.py"), "--help"],
+        cwd=tmp_path, env=env, check=True, capture_output=True, text=True,
+    )
+    assert "--output" in result.stdout
 
 
 def test_zip_rejects_missing_page_readiness_before_stamping(tmp_path: Path) -> None:

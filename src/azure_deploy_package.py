@@ -20,7 +20,10 @@ from datetime import datetime, timezone
 from email.parser import Parser
 from pathlib import Path
 
-from src.console_release_stamp_v1 import stamp_release
+if __package__:
+    from .console_release_stamp_v1 import stamp_release
+else:  # Running python src/azure_deploy_package.py directly.
+    from console_release_stamp_v1 import stamp_release
 
 ROOT = Path(__file__).resolve().parents[1]
 

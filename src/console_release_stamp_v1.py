@@ -6,7 +6,10 @@ from pathlib import Path
 import re
 import subprocess
 
-from src.console_release_v1 import BUILD_FILE, release_definition
+if __package__:
+    from .console_release_v1 import BUILD_FILE, release_definition
+else:  # Running python src/azure_deploy_package.py directly.
+    from console_release_v1 import BUILD_FILE, release_definition
 
 
 def stamp_release(source: Path, target: Path, commit: str) -> dict:
