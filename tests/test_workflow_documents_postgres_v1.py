@@ -144,7 +144,8 @@ def test_document_store_keeps_atomic_and_exact_replay_contract() -> None:
     assert "allow_exact_existing=True" in text
 
 
-def test_asgi_entrypoint_does_not_import_document_store_directly() -> None:
+def test_document_store_is_not_wired_into_console_yet() -> None:
+    """Only direct wiring in the ASGI entrypoint is excluded. Runtime stores extend this store."""
     text = (ROOT / "src" / "console_asgi.py").read_text(encoding="utf-8")
     assert "workflow_documents_postgres_v1" not in text
 
