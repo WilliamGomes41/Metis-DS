@@ -99,6 +99,16 @@ domain checks and behavioral tests.
 is the composition root. Do not ban imports merely because a module contains
 the word console. HTTP/session presentation may not become a new durable authority.
 
+## Unused and late imports
+
+Run `python scripts/check_ruff_imports.py --base origin/main --list` with the
+development dependencies installed. PR CI checks production Python with the
+same pinned Ruff on both trees. It counts even inline suppressions and reports
+existing F401 and E402 by module. Removed imports give no credit for new names
+or other modules. New public re-exports should be explicit, e.g. via `__all__`.
+Review callers, side effects and import order before removing old findings.
+For example, the Azure blob import in `g2_source_store` probes availability.
+
 ## Imports inside functions
 
 Run `python scripts/check_local_imports.py --base origin/main` before pushing.

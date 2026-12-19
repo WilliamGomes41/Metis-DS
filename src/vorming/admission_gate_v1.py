@@ -11,16 +11,18 @@ import logging
 import re
 from typing import Any, Iterable
 
-from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES, review_path_for_klasse
-from src.vorming.candidate_eligibility_v1 import (
-    assess_candidate_eligibility,
-    candidate_eligibility_of,
-)
+from src.review.beslisboom_path_v1 import is_boom_object, review_path_for_klasse
+from src.vorming.candidate_eligibility_v1 import assess_candidate_eligibility
 from src.object_taxonomy_v1 import (
     has_terminal_sentence_boundary,
     locator_of,
     section_role_for_path,
 )
+from src.vorming.literal_context_signals_v1 import (
+    DEFINITION_CUE_RE, _CONDITION_RE, _EXCEPTION_RE, _KNOWN_ABBREVS, _scan_abbreviations,
+    _scan_comparisons, _scan_conditions, _scan_exceptions, _scan_references, leading_condition_cue,
+)
+from src.vorming.source_reconstruction_v1 import with_reconstruction_cache
 from src.vorming.recommendation_semantics_v1 import (
     proposed_recommendation_semantics_of,
     validate_recommendation_semantics,
@@ -910,17 +912,6 @@ def candidate_from_object(
     if FIELD_EVIDENCE_KEY in metadata or (metadata.get("semantic_passage") or {}).get("formation_mode") in {MODE, V3_MODE,HUMAN_MODE}:
         fields[FIELD_EVIDENCE_KEY] = metadata.get(FIELD_EVIDENCE_KEY)
     return build_candidate_record(**fields)
-
-
-from src.vorming.source_reconstruction_v1 import with_reconstruction_cache
-from src.vorming.literal_context_signals_v1 import (
-    _ABBREV_RE, _COMPARISON_RE, _COMPARISON_TARGET_RE, _CONDITION_RE,
-    DEFINITION_CUE_RE, _EXCEPTION_RE, _KNOWN_ABBREVS, _REF_RE, _scan_abbreviations,
-    _scan_comparisons, _scan_conditions, _scan_exceptions, _scan_references, leading_condition_cue,
-)
-from src.review.beslisboom_path_v1 import (
-    is_boom_object,
-)
 
 
 @with_reconstruction_cache
