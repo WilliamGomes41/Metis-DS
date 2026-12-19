@@ -62,6 +62,52 @@ def test_population_keeps_qualification_after_abbreviations(monkeypatch, qualifi
         'quote': population, 'role': 'population'}])
 
 
+@pytest.mark.parametrize('role,quote', [
+    ('population', 'Deze richtlijn geldt voor patiënten met wonden, uitgezonderd kinderen.'),
+    ('scope', 'Deze richtlijn geldt in ziekenhuizen, uitgezonderd de intensive care.'),
+    ('population', 'Doelpopulatie: volwassenen, uitgezonderd zwangeren.'),
+    ('scope', 'Setting: verpleeghuizen, uitgezonderd de dagopvang.'),
+    ('population', 'Deze richtlijn geldt voor patiënten, ongeacht de zorgsetting, m.u.v. kinderen.'),
+    ('population', 'Deze richtlijn geldt voor volwassenen maar niet voor zwangeren.'),
+])
+def test_positive_statement_keeps_its_exclusion(monkeypatch, role, quote):
+    monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model route'))
+    prefix = 'Inleiding. '
+    assert search.search(role, [block(prefix + quote + ' Lees verder.')]) == ('found', [{
+        'block_id': 'a', 'start': len(prefix), 'end': len(prefix + quote), 'quote': quote, 'role': role}])
+
+
+@pytest.mark.parametrize('role,quote', [
+    ('population', 'Deze richtlijn geldt niet voor kinderen.'),
+    ('scope', 'Deze richtlijn geldt niet in ziekenhuizen.'),
+    ('population', 'Doelpopulatie: kinderen zijn uitgesloten.'),
+    ('scope', 'Setting: ziekenhuizen zijn uitgesloten.'),
+    ('scope', 'Setting: niet in ziekenhuizen.'),
+    ('scope', 'Setting:'),
+    ('population', 'Doelpopulatie: niet voor kinderen.'),
+    ('population', 'Doelpopulatie: kinderen zijn uitgezonderd.'),
+    ('population', 'Deze richtlijn geldt in ziekenhuizen, uitgezonderd kinderen.'),
+    ('scope', 'Deze richtlijn geldt voor volwassenen, uitgezonderd patiënten in ziekenhuizen.'),
+])
+def test_exclusion_alone_cannot_supply_a_positive_field(monkeypatch, role, quote):
+    monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model route'))
+    assert search.search(role, [block(quote)]) == ('not_found', [])
+
+
+def test_qualified_passage_can_be_assessed_independently_for_exclusion(monkeypatch):
+    configure(monkeypatch)
+    quote = 'Deze richtlijn geldt voor patiënten met wonden, uitgezonderd kinderen.'
+
+    def select(_url, _headers, payload, _limits):
+        assert json.loads(payload['input'][1]['content']) == [
+            {'number': 0, 'heading': 'Reikwijdte', 'text': quote}]
+        return provider({'status': 'found', 'numbers': [0]})
+
+    monkeypatch.setattr(meaning, 'logged_post_json', select)
+    assert search.search('exception', [block(quote)]) == ('found', [{
+        'block_id': 'a', 'start': 0, 'end': len(quote), 'quote': quote, 'role': 'exception'}])
+
+
 def test_guideline_exclusion_with_bij_is_literal_and_needs_no_model(monkeypatch):
     monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model route'))
     prefix = 'Afbakening. '
