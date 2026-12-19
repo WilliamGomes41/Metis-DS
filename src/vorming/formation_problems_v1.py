@@ -10,10 +10,10 @@ from src.vorming.semantic_replay_v1 import stable_json_hash
 from src.vorming.recoverable_formation_v1 import unresolved_rejections, pending_rejections
 from src.vorming.source_accountability_v1 import is_source_record
 from src.vorming.source_containers_v1 import source_accountability
-from src.vorming.admission_gate_v1 import is_admission_blocked
+from src.vorming.admission_gate_v1 import is_admission_blocked, is_inhoudelijk_candidate
 from src.vorming.blockage_diagnostics_v1 import explain
 from src.vorming.prepared_source_views_v1 import freeze_extraction
-from src.review.knowledge_path_v1 import spans_are_exact
+from src.review.knowledge_path_v1 import content_reviewable, spans_are_exact
 
 
 def _url(path, sid, **query):
@@ -154,6 +154,10 @@ def collect(console, *, actor_id, snapshot_id):
         elif is_admission_blocked(obj):
             for reason in (obj.get('metadata') or {}).get('admission', {}).get('reason_codes') or ['candidate_admission_blocked']:
                 add('admission', reason, spans, obj)
+        elif (is_inhoudelijk_candidate(obj) and not content_reviewable(obj)
+              and (usage.get(obj['object_id']) or {}).get('closure') in {'open', 'repair_required'}):
+            # Unverified materialisation has no trustworthy range or review action.
+            add('formation', 'formation_evidence_unverified')
 
     return {'snapshot_id': snapshot_id, 'title': envelope['title'], 'version': envelope['version'],
             'source_hash': envelope['sha256'], 'processing': processing,

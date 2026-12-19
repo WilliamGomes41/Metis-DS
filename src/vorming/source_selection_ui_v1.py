@@ -11,6 +11,7 @@ from fastapi import HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from src.console_error import ConsoleError
+from src.review.review_workboard_v1 import personal_review_href
 from src.vorming.source_accounting_v1 import SOURCE_PAGE_ACCOUNTING_CATEGORIES
 from src.vorming.source_selection_v1 import (
     UNCHECKED, comparable_observations, progress_attempt_key, projection, summary_projection,
@@ -642,7 +643,7 @@ def install(app, console, require, page, nav, esc):
             summary = '<p>Aantallen kandidaten en bronpassages zijn nog niet gecontroleerd. Open het document voor de actuele controles en vervolgacties.</p>'
         diagnosis_link = ('' if detail else f'<a class="btn-secondary" href="/source-selection?{esc(urlencode({"document": sid}))}#formation-problems">Vormingsproblemen</a>')
         diagnosis_link += f'<a class="btn-secondary" href="/tree?{esc(urlencode({"document": sid}))}">Bekijk bewijs en downloads</a>'
-        review = f'<a class="btn-primary" href="/review?document={esc(sid)}">Naar Review</a>' if result['review_available'] else ''
+        review = ''
         extent = _size(result["bytes"]) if result['bytes'] is not None else 'Bestandsgrootte onbekend'
         fragment_count = envelope.get('source_fragment_count')
         if fragment_count is not None:
@@ -656,12 +657,12 @@ def install(app, console, require, page, nav, esc):
                 work_revision_url = '/review/policy?' + urlencode({'document': sid})
             # collect has already loaded this request's full envelope; the list row is compact.
             document = console._envelope(sid)
+            if href := personal_review_href(console, account=actor, envelope=document):
+                review = f'<a class="btn-primary" href="{esc(href)}">Naar Review</a>'
             if 'decision_graph' in document:
                 if 'reviewer' in actor['roles'] and actor['account_id'] in document.get('named_reviewers', []):
                     graph = esc(urlencode({'document': sid, 'task': 'graph'}))
                     action += f'<a class="btn-secondary" href="/source-selection?{graph}">Beslisstructuur vastleggen</a>'
-                if not review:
-                    review = f'<a class="btn-primary" href="/review?document={esc(sid)}">Naar Review</a>'
             if status.get('error_code') == 'decision_tree_model_route_retired':
                 status = {**status, 'objects_revision': console.objects_revision(sid)}
             problems = source_recovery_controls(document, status, actor)

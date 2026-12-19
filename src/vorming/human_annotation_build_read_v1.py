@@ -44,7 +44,7 @@ def _quality_candidates(con, snapshot_id, attempt):
 
 def _review_result(console, actor, snapshot_id, object_ids, recovered_ids):
     from src.review.review_passage_read_v1 import read_review_navigation
-    from src.review.review_duty_v1 import review_duty_counts, reviewer_route_for
+    from src.review.review_duty_v1 import reviewer_route_for
     from src.review.beslisboom_path_v1 import review_path_for_klasse
 
     try:
@@ -54,14 +54,14 @@ def _review_result(console, actor, snapshot_id, object_ids, recovered_ids):
                           'workflow_review_unavailable'}:
             return None, None
         raise
-    objects = [obj for obj in inputs.objects if obj['object_id'] in object_ids]
     scope = {'review_path': review_path_for_klasse(inputs.envelope['class']),
              'bindings': inputs.bindings, 'fragments': inputs.fragments}
-    targets = [(obj['object_id'], duty['canonical_task']) for obj in objects
-               if obj['object_id'] in recovered_ids
-               and (duty := reviewer_route_for(obj, reviewer_id=actor['account_id'], **scope))
-               and duty['actionable']]
-    return review_duty_counts(objects, **scope)['review_duties'], targets[0] if len(targets) == 1 else None
+    actionable = [(obj['object_id'], duty['canonical_task']) for obj in inputs.objects
+                  if obj['object_id'] in object_ids and obj['object_id'] not in inputs.pending_object_ids
+                  and (duty := reviewer_route_for(obj, reviewer_id=actor['account_id'], **scope))
+                  and duty['actionable']]
+    targets = [target for target in actionable if target[0] in recovered_ids]
+    return len(actionable), targets[0] if len(targets) == 1 else None
 
 
 def status_overview(console, actor, snapshot_id, attempt_id, *, history):

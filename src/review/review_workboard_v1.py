@@ -471,6 +471,14 @@ def _personal_review_view(item: dict[str, Any]) -> dict[str, Any]:
     return dict(state=state, opened=opened, first=opened - second, second=second, href=href, graph=graph, label=label)
 
 
+def personal_review_href(console: OperationsConsole, *, account: dict[str, Any], envelope: dict[str, Any]) -> str:
+    """Offer the same action as the assigned document in personal Review."""
+    if 'reviewer' not in account['roles']:
+        return ''
+    item = review_work_item(console, account=account, envelope=envelope)
+    return _personal_review_view(item)['href'] if item else ''
+
+
 def dashboard_review(console: OperationsConsole, account: dict[str, Any]) -> tuple[int | None, list[dict[str, str]]]:
     """The open object count and personal actions within the Review workboard scope."""
     items = review_workboard_items(console, account=account)
