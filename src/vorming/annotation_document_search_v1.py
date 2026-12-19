@@ -71,6 +71,15 @@ def _sentence_spans(text):
         yield start, len(text.rstrip())
 
 
+def _included_before_exclusion(role, before):
+    """Distinguish a separate inclusion clause from a list of excluded subjects."""
+    clauses = re.split(r'[,;]|\bmaar\b', before)
+    if len(clauses) < 2 or not TOPIC[role].search(clauses[0]):
+        return False
+    subject = re.split(r'\b(?:zijn|is|worden|wordt)\b', clauses[-1], maxsplit=1)[0].strip()
+    return bool(subject and not re.search(r'\b(?:en|of)\b', subject))
+
+
 def _positive_statement(role, sentence, direct):
     """A heading or the excluded group alone is not a positive answer."""
     content = sentence[direct.end():].lstrip() if direct else sentence
@@ -79,17 +88,18 @@ def _positive_statement(role, sentence, direct):
     exclusion = TOPIC['exception'].search(sentence)
     if not exclusion:
         return True
-    if not TOPIC[role].search(sentence, direct.end() if direct else 0, exclusion.start()):
+    before = sentence[direct.end() if direct else 0:exclusion.start()].rstrip()
+    if not TOPIC[role].search(before):
         return False
-    before = sentence[:exclusion.start()].rstrip()
-    if exclusion.group() == 'uitgezonderd':
+    if exclusion.group() in {'uitgezonderd', 'uitgesloten'}:
         # A qualifier introduces the excluded group. A passive predicate
         # ("kinderen zijn hiervan uitgezonderd") excludes the subject itself.
         following = sentence[exclusion.end():]
-        if not re.search(r'\w', following):
-            return False
-        clause = re.split(r'[,;]', before[direct.end():] if direct else before)[-1]
-        return not re.search(r'\b(?:zijn|is|worden|wordt)\b', clause)
+        clause = re.split(r'[,;]', before)[-1]
+        if (exclusion.group() == 'uitgezonderd' and re.search(r'\w', following)
+                and not re.search(r'\b(?:zijn|is|worden|wordt)\b', clause)):
+            return True
+        return bool(direct and _included_before_exclusion(role, before))
     if exclusion.group('qualifier'):
         return True
     return bool(direct and before.endswith((',', ';', ' maar')))
