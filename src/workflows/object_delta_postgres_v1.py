@@ -7,7 +7,7 @@ second time. Nothing here is persisted except the existing derived frontiers.
 from collections import Counter, defaultdict
 from copy import deepcopy
 
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, _json_text
+from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
 
 CONFLICT = 'snapshot_object_write_conflict'
 
@@ -25,7 +25,7 @@ class PhysicalObjectHistory(list):
         super().__init__(deepcopy(row['payload']) for row in rows)
         self.owner, self.connection, self.snapshot_id = store, con, sid
         self.rows = {(row['object_id'], row['object_version']):
-                     (row['position'], _json_text(row['payload'])) for row in rows}
+                     (row['position'], json_text(row['payload'])) for row in rows}
         self.epochs = epochs
 
 
@@ -71,8 +71,8 @@ class VerifiedObjectDelta:
         grouped = defaultdict(list)
         for position, obj in enumerate(self.following):
             grouped[obj['object_id']].append((position, obj))
-        if ({obj['object_id']: _json_text(obj) for obj in current}
-                != {oid: _json_text(items[-1][1]) for oid, items in grouped.items()}):
+        if ({obj['object_id']: json_text(obj) for obj in current}
+                != {oid: json_text(items[-1][1]) for oid, items in grouped.items()}):
             raise WorkflowDocumentStoreError(CONFLICT)
         for obj in current:
             oid = obj['object_id']
@@ -89,7 +89,7 @@ def write(store, con, sid, before, following):
             or before.connection is not con or before.snapshot_id != sid):
         raise WorkflowDocumentStoreError(CONFLICT)
     stored = before.rows
-    if {(obj['object_id'], obj['object_version']): _json_text(obj) for obj in before} != {
+    if {(obj['object_id'], obj['object_version']): json_text(obj) for obj in before} != {
             key: raw for key, (_, raw) in stored.items()}:
         raise WorkflowDocumentStoreError(CONFLICT)
     kept = {(obj['object_id'], obj['object_version']) for obj in following}
@@ -106,7 +106,7 @@ def write(store, con, sid, before, following):
                 raise WorkflowDocumentStoreError(CONFLICT)
             position, raw = planned[identity]
             if (row['snapshot_id'] != sid or row['position'] != position
-                    or _json_text(row['payload']) != raw):
+                    or json_text(row['payload']) != raw):
                 raise WorkflowDocumentStoreError(CONFLICT)
             seen.add(identity)
             affected[identity[0]] += 1
@@ -131,7 +131,7 @@ def write(store, con, sid, before, following):
 
     for position, obj in enumerate(following):
         identity = (obj['object_id'], obj['object_version'])
-        raw = _json_text(obj)
+        raw = json_text(obj)
         if identity not in stored:
             if identity in additions:
                 raise WorkflowDocumentStoreError(CONFLICT)

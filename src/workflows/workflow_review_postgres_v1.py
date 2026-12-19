@@ -19,7 +19,7 @@ from src.review.review_ledger import verify_ledger
 from src.workflows.workflow_documents_postgres_v1 import (
     PostgresWorkflowDocumentStore,
     WorkflowDocumentStoreError,
-    _json_text,
+    json_text,
 )
 
 
@@ -447,15 +447,15 @@ class PostgresWorkflowReviewStore(PostgresWorkflowDocumentStore):
                 actor_id,
                 str(event.get("actor") or ""),
                 str(event.get("occurred_at") or ""),
-                _json_text(event.get("details") or {}),
+                json_text(event.get("details") or {}),
                 event.get("previous_event_hash"),
                 str(event.get("event_hash") or ""),
-                _json_text(dict(event)),
+                json_text(dict(event)),
             ),
         )
         row = written.fetchone()
         if (written.rowcount != 1 or row is None or row['event_hash'] != event.get('event_hash')
-                or _json_text(row['event_payload']) != _json_text(dict(event))):
+                or json_text(row['event_payload']) != json_text(dict(event))):
             raise WorkflowReviewStoreError('workflow_review_event_write_conflict')
 
     @contextmanager
@@ -501,7 +501,7 @@ class PostgresWorkflowReviewStore(PostgresWorkflowDocumentStore):
                 or self._buffer.get() is not level or level._consumed or level._sealed is None
                 or not workflow_transaction_active()):
             raise WorkflowReviewStoreError('workflow_review_intents_invalid')
-        if _json_text(list(level)) != _json_text(list(level._sealed)):
+        if json_text(list(level)) != json_text(list(level._sealed)):
             raise WorkflowReviewStoreError('workflow_review_intents_changed')
         _check_event_chain(level._sealed, level.base_head)
         level._consumed = True
@@ -552,18 +552,18 @@ class PostgresWorkflowReviewStore(PostgresWorkflowDocumentStore):
             "FROM jsonb_array_elements(%s::jsonb) WITH ORDINALITY input(v,n) ORDER BY n "
             "RETURNING event_id,event_hash,event_payload,snapshot_id,actor_account_id,object_id,"
             "object_version,event_type,actor_text,occurred_at,details,previous_event_hash",
-            (_json_text(values),))
+            (json_text(values),))
         rows = sorted(inserted.fetchall(), key=lambda row: row['event_id'])
         if (inserted.rowcount != len(values) or len(rows) != len(values)
                 or any(row['event_hash'] != value['event']['event_hash']
-                    or _json_text(row['event_payload']) != _json_text(value['event'])
+                    or json_text(row['event_payload']) != json_text(value['event'])
                     or row['snapshot_id'] != value['snapshot_id']
                     or row['actor_account_id'] != value['actor_id']
                     or any(row[key] != value['event'][key] for key in
                            ('object_id','object_version','event_type','previous_event_hash'))
                     or row['actor_text'] != value['event']['actor']
                     or row['occurred_at'] != datetime.fromisoformat(value['event']['occurred_at'])
-                    or _json_text(row['details']) != _json_text(value['event']['details'])
+                    or json_text(row['details']) != json_text(value['event']['details'])
                     for row,value in zip(rows, values))):
             raise WorkflowReviewStoreError('workflow_review_event_write_conflict')
 
@@ -673,7 +673,7 @@ class PostgresWorkflowReviewStore(PostgresWorkflowDocumentStore):
                     row["decision"],
                     bool(row.get("valid")),
                     position,
-                    _json_text(row),
+                    json_text(row),
                 ),
             )
 
@@ -715,7 +715,7 @@ class PostgresWorkflowReviewStore(PostgresWorkflowDocumentStore):
                             con.execute(
                                 "UPDATE workflow.publish_authorizations "
                                 "SET authorization_payload=%s::jsonb WHERE authorization_id=%s",
-                                (_json_text(legacy_row), database_row["authorization_id"]),
+                                (json_text(legacy_row), database_row["authorization_id"]),
                             )
         except WorkflowReviewStoreError:
             raise
@@ -783,23 +783,23 @@ class PostgresWorkflowReviewStore(PostgresWorkflowDocumentStore):
                         if self._binding_projection(binding) != projection:
                             raise WorkflowReviewStoreError("workflow_publish_authorization_payload_invalid")
                         current.append(binding)
-                    if _json_text(current) != _json_text(list(before)):
+                    if json_text(current) != json_text(list(before)):
                         raise WorkflowReviewStoreError("snapshot_object_write_conflict")
                     for row, previous, following in zip(rows, before, after):
-                        if _json_text(previous) != _json_text(following):
+                        if json_text(previous) != json_text(following):
                             renewed = con.execute(
                                 "UPDATE workflow.publish_authorizations SET reviewer_display_name=%s,valid=%s,"
                                 "authorization_payload=%s::jsonb WHERE authorization_id=%s "
                                 "RETURNING snapshot_id,object_id,object_version,canonical_object_hash,confirmed_object_type,"
                                 "reviewer_account_id,reviewer_display_name,decision,valid,position,authorization_payload",
-                                (following["reviewer"], bool(following.get("valid")), _json_text(following),
+                                (following["reviewer"], bool(following.get("valid")), json_text(following),
                                  row["authorization_id"]),
                             )
                             actual = renewed.fetchone()
                             if (renewed.rowcount != 1 or actual is None or actual['snapshot_id'] != snapshot_id
                                     or actual['position'] != row['position']
                                     or self._binding_projection(actual) != self._binding_projection(following)
-                                    or _json_text(actual['authorization_payload']) != _json_text(following)):
+                                    or json_text(actual['authorization_payload']) != json_text(following)):
                                 raise WorkflowReviewStoreError('workflow_review_binding_write_conflict')
                     additions = after[len(before):]
                     if additions:
@@ -822,14 +822,14 @@ class PostgresWorkflowReviewStore(PostgresWorkflowDocumentStore):
                             "FROM jsonb_array_elements(%s::jsonb) WITH ORDINALITY AS wanted(v,ordinal) "
                             "ORDER BY ordinal RETURNING snapshot_id,object_id,object_version,canonical_object_hash,"
                             "confirmed_object_type,reviewer_account_id,reviewer_display_name,decision,valid,position,authorization_payload",
-                            (snapshot_id,_json_text(payloads)))
+                            (snapshot_id,json_text(payloads)))
                         actual = written.fetchall()
                         if (written.rowcount != len(additions) or len(actual) != len(additions)
                                 or any(row['snapshot_id'] != snapshot_id or
                                     self._binding_projection(row) != self._binding_projection(row['authorization_payload'])
                                     for row in actual)
-                                or Counter((row['position'],_json_text(row['authorization_payload'])) for row in actual)
-                                    != Counter((v['position'],_json_text(v['row'])) for v in payloads)):
+                                or Counter((row['position'],json_text(row['authorization_payload'])) for row in actual)
+                                    != Counter((v['position'],json_text(v['row'])) for v in payloads)):
                             raise WorkflowReviewStoreError('workflow_review_binding_write_conflict')
         except WorkflowReviewStoreError:
             raise

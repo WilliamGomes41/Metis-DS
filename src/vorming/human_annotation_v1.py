@@ -26,7 +26,7 @@ from src.vorming.source_extraction_record_v1 import SourceIdentity, extraction_r
 from src.vorming import source_processing_configuration_v1 as processing_configuration
 from src.vorming.source_selection_authorization_v1 import authorize
 from src.workflows.formation_task_store_v1 import FormationTaskStore
-from src.workflows.workflow_documents_postgres_v1 import _json_text
+from src.workflows.workflow_documents_postgres_v1 import json_text
 from src.workflows.workflow_transaction_v1 import workflow_transaction
 
 
@@ -113,7 +113,7 @@ def pin_source(console, *, actor_id, snapshot_id, expected_revision, envelope, r
                 windows.retain(con, store, indexed)
             con.execute('INSERT INTO workflow.annotation_sets(snapshot_id,working_revision_id,extraction_hash,source_identity,objects_revision,normalization,created_by) '
                 'VALUES(%s,%s,%s,%s::jsonb,%s,%s,%s)',
-                (snapshot_id, current['working_revision_id'], record['record_hash'], _json_text(_identity(current)), expected_revision, NORMALIZATION, actor_id))
+                (snapshot_id, current['working_revision_id'], record['record_hash'], json_text(_identity(current)), expected_revision, NORMALIZATION, actor_id))
 
 
 def prepare(console, *, actor_id, snapshot_id, expected_revision):
@@ -251,7 +251,7 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
             if producer:
                 result['objects_revision'] = frontier
             con.execute('INSERT INTO workflow.annotation_commands(snapshot_id,command_id,actor_id,request_hash,result) VALUES(%s,%s,%s,%s,%s::jsonb)',
-                (snapshot_id,command_id,actor_id,request_hash,_json_text(result)))
+                (snapshot_id,command_id,actor_id,request_hash,json_text(result)))
             return result
         if producer:
             bound = con.execute("SELECT payload FROM workflow.document_objects WHERE snapshot_id=%s "
@@ -267,7 +267,7 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
                 "'block_id',a->'block_id','start',a->'start','end',a->'end') ORDER BY position) "
                 "FROM jsonb_array_elements(v.payload->'ranges') WITH ORDINALITY AS r(a,position) "
                 "WHERE a->>'role'='core')=%s::jsonb LIMIT 1",
-                (snapshot_id,annotation_id,_json_text(core))).fetchone()
+                (snapshot_id,annotation_id,json_text(core))).fetchone()
             if duplicate:
                 raise AnnotationCoreConflict(duplicate['annotation_id'])
         if producer and not bound:
@@ -275,7 +275,7 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
         revision, generation = expected_revision+1, expected_generation+1
         con.execute('INSERT INTO workflow.annotation_versions(snapshot_id,annotation_id,revision,status,author_id,payload,payload_hash) '
             'VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s)',
-            (snapshot_id,annotation_id,revision,payload['status'],actor_id,_json_text(payload),stable_hash(payload)))
+            (snapshot_id,annotation_id,revision,payload['status'],actor_id,json_text(payload),stable_hash(payload)))
         con.execute('INSERT INTO workflow.annotation_heads(snapshot_id,annotation_id,revision,position) VALUES(%s,%s,%s,%s) '
             'ON CONFLICT(snapshot_id,annotation_id) DO UPDATE SET revision=EXCLUDED.revision',
             (snapshot_id,annotation_id,revision,head['position'] if head else generation))
@@ -311,7 +311,7 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
             result['objects_revision'] = (object_witness(con,snapshot_id) if compact else
                                           console.workflow_document_store.objects_revision(snapshot_id))
         con.execute('INSERT INTO workflow.annotation_commands(snapshot_id,command_id,actor_id,request_hash,result) VALUES(%s,%s,%s,%s,%s::jsonb)',
-            (snapshot_id,command_id,actor_id,request_hash,_json_text(result)))
+            (snapshot_id,command_id,actor_id,request_hash,json_text(result)))
     return result
 
 
