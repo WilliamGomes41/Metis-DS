@@ -248,6 +248,20 @@ independent cycle check stays in the PR handoff job. Static classification
 cannot establish semantic ownership, see arbitrary dynamic dispatch, or
 distinguish every non-SQL execute method. Review these cases explicitly.
 
+### Private module references (MET-346)
+
+The same module check counts imports of single-underscore names and attribute
+access through imported modules under `src`. Use `--list` for line numbers and
+totals by caller domain. Each occurrence counts, including unused imports.
+An allowance belongs to the calling file, named scope, target module and
+private name in the exact PR base. Deleting the reference removes that
+allowance once merged. Local helpers and public imports with a private alias
+are fine.
+
+Review dynamic lookups, re-exports and rebinding by hand. The checker follows
+static import aliases and parameter shadowing without tracing runtime values
+or resolving competing bindings on different control paths.
+
 ## Production console ownership (MET-295)
 
 Run `python -I scripts/check_console_ownership.py --base origin/main` from the
