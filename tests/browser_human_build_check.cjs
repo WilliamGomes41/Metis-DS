@@ -81,6 +81,7 @@ const assert = require('node:assert/strict');
   await tasks.selectText(page,page.locator('[data-source-block]').first(),'De kwetsbare huid verklaart de pijn.');
   await page.locator('#annotation-ready:enabled').click();
   await page.locator('#annotation-conflict-link').waitFor({state:'visible'});
+  assert.equal(await page.locator('#annotation-retry').isVisible(),false,'a duplicate needs an edit, not replay');
   assert.match(await page.locator('#annotation-conflict-link').getAttribute('href'),new RegExp(saved.entries[0].annotation_id));
   await page.waitForFunction(() => document.getElementById('annotation-status').textContent.includes('horen al bij een andere annotatie'));
   for (const width of [1440,390]) {

@@ -110,7 +110,7 @@ import {bindRange} from '/annotations/binding.mjs';
   const LOST_SELECTION='Wijs één bereik binnen een tekstblok aan. Voeg een volgende alinea afzonderlijk toe.';
 
   // The card's state. Nothing here is a form field: the kernel stores what flush() sends.
-  let entry, selected=null, dirty=0, committed=0, timer, running=null, retryRequest=null, retryVersion=0, failed=false;
+  let entry, selected=null, dirty=0, committed=0, timer, running=null, retryRequest=null, retryVersion=0, saveIssue=null;
   let selectingFromSource=false, lostSelection='';
   let check=null, checking=false, finalizing=false, saving=false, deriving=false;
   let confirmingDiscard=false, discarding=false;
@@ -152,7 +152,7 @@ import {bindRange} from '/annotations/binding.mjs';
     const text=sourceText.get(span.block_id);
     return text === undefined ? span.quote || '' : Array.from(text).slice(span.start,span.end).join('');
   };
-  const status = text => { el('status').textContent = text; };
+  const status = text => { el('status').textContent = saveIssue ? 'Opslaan mislukt. '+saveIssue.message : text; };
   // A built object is not in the document check any more: its card speaks of the object, not the phase.
   const loadedStatus = () => built() ? (built().pending ? 'Aanpassing opgeslagen, nog niet opnieuw gebouwd.' : 'Opgebouwd kennisobject.') :
     entry.revision ? entry.status==='ready' ? 'Klaar voor documentcontrole en opgeslagen.' : 'Concept opgeslagen.' : 'Nieuwe annotatie. Nog niets opgeslagen.';
@@ -453,7 +453,9 @@ import {bindRange} from '/annotations/binding.mjs';
       // (same command, so the kernel answers with what it stored) before deciding whether there is anything to withdraw.
       // If the replay fails too, the card and its error stay; nothing is cleared.
       if(running) {try {await running;} catch(_) { /* its failure leaves retryRequest for the replay below */ }}
-      if(retryRequest) {failed=false;el('retry').hidden=true;await flush();}
+      if(saveIssue?.kind==='conflict') return;
+      showSaveIssue(null);
+      if(retryRequest) await flush();
       // Withdraw what is stored as it now is; a refused edit (such as a duplicate) is not sent first.
       // A failed withdrawal stays pending: a later successful save (such as the retry) still clears the card.
       if(entry.revision) {entry.status='withdrawn';discarding=true;dirty+=1;await flush();}
@@ -1088,6 +1090,7 @@ import {bindRange} from '/annotations/binding.mjs';
     const collapsed = contentsMode.annotationContents === 'collapsed';
     button.setAttribute('aria-expanded', String(!collapsed));
     button.title = collapsed ? 'Inhoudsopgave uitklappen' : 'Inhoudsopgave inklappen';
+    button.disabled = false;
   }
 
   function syncCurrentContents() {
@@ -1702,11 +1705,24 @@ import {bindRange} from '/annotations/binding.mjs';
   });
 
   // ---- Saving: one writer, the kernel's annotation command; every edit is a numbered version.
+  function showSaveIssue(issue) {
+    saveIssue=issue;
+    el('retry').hidden=!(issue?.kind==='uncertain' || issue?.kind==='validation');
+    el('conflict').hidden=!issue?.duplicateId;
+    if(issue?.duplicateId) el('conflict-link').href='/annotations?'+new URLSearchParams({document:state.snapshot_id,annotation:issue.duplicateId});
+    el('save-conflict').hidden=issue?.kind!=='conflict';
+    if(issue?.kind==='conflict') {
+      el('local-work').textContent=entry.ranges.map(a=>a.quote).join('\n\n');
+      el('server-work').href='/annotations?'+new URLSearchParams({document:state.snapshot_id,annotation:entry.annotation_id});
+    }
+    if(issue) status(issue.message);
+  }
   function change() {
     entry.status = 'draft'; dirty += 1;check=null;renderCard();
     clearTimeout(timer);
     // Keep the original failure visible. Retry replays the uncertain command before this edit.
-    if(failed) return;
+    if(saveIssue?.kind==='uncertain' || saveIssue?.kind==='conflict') return showSaveIssue(saveIssue);
+    if(saveIssue) showSaveIssue(null);
     status('Wijzigingen nog niet opgeslagen.');
     timer = setTimeout(saveDraft,600);
   }
@@ -1714,11 +1730,7 @@ import {bindRange} from '/annotations/binding.mjs';
     try { await flush(); }
     catch {
       // flush handles server and connection errors. Surface unexpected preparation failures too.
-      if(el('retry').hidden) {
-        status('Opslaan mislukt. Je werk staat nog hier. Probeer opnieuw.');
-        failed=true;
-        el('retry').hidden=false;
-      }
+      if(!saveIssue) showSaveIssue({kind:'uncertain',message:'Je werk staat nog hier. Probeer opnieuw.'});
     }
   }
   function requestForCurrent() {
@@ -1747,7 +1759,7 @@ import {bindRange} from '/annotations/binding.mjs';
   async function flush() {
     clearTimeout(timer);
     if (running) { await running; if (dirty !== committed) return flush(); return; }
-    if (failed) throw new Error('Los eerst de opslagfout op.');
+    if (saveIssue) throw new Error(saveIssue.message);
     if (dirty === committed) return;
     running = (async () => {
       while (dirty !== committed) {
@@ -1762,21 +1774,16 @@ import {bindRange} from '/annotations/binding.mjs';
           const response = await fetch('/annotations/api',{method:'POST',headers,body:JSON.stringify(body)})
             .catch(() => {throw new Error('Geen verbinding met de server. Je werk staat nog hier; probeer opnieuw.');});
           const data = await response.json();
-          el('conflict').hidden = true;
           if (!response.ok) {
-            if (data.error === 'annotation_core_duplicate' && data.conflicting_annotation_id) {
-              el('conflict-link').href = '/annotations?' + new URLSearchParams({document:state.snapshot_id,annotation:data.conflicting_annotation_id});
-              el('conflict').hidden = false;
-            }
-            if(['annotation_write_conflict','annotation_objects_stale','annotation_representation_stale','annotation_client_contract_stale'].includes(data.error)) {
-              el('save-conflict').hidden=false;el('local-work').textContent=body.selection.ranges.map(a=>a.quote).join('\n\n');
-              el('server-work').href='/annotations?'+new URLSearchParams({document:state.snapshot_id,annotation:entry.annotation_id});
-            }
-            // A duplicate statement is an answer about the input, like a validation error: change the
-            // selection (or remove it with −) instead of retrying the same request.
-            const answer = response.status === 422 || data.error === 'annotation_core_duplicate';
-            if (answer) { retryRequest = null; }
-            const error = new Error(data.message || 'Opslaan mislukt.'); error.validation = answer; throw error;
+            const conflict=['annotation_write_conflict','annotation_objects_stale','annotation_representation_stale','annotation_client_contract_stale'].includes(data.error);
+            const kind=conflict ? 'conflict' : data.error==='annotation_core_duplicate' ? 'duplicate' :
+              response.status===422 ? 'validation' : 'uncertain';
+            // Only a command with an unknown outcome must be replayed before later edits.
+            if(kind!=='uncertain') retryRequest=null;
+            if((kind==='validation' || kind==='duplicate') && dirty!==version) continue;
+            const error=new Error(data.message || 'Controleer de bronselectie en probeer opnieuw.');
+            showSaveIssue({kind,message:error.message,duplicateId:data.conflicting_annotation_id});
+            throw error;
           }
           if (includeTiming) timingSent = true;
           entry.revision = data.revision; state.generation = data.generation;
@@ -1803,18 +1810,17 @@ import {bindRange} from '/annotations/binding.mjs';
             for(const input of documentCheckHost.querySelectorAll('[name=expected_generation]')) input.value=data.generation;
             if(coverageController || previousStatus==='ready' || saved.status==='ready') loadSectionCoverage();
           }
-          el('retry').hidden = true;
           if(discarding && saved.status==='withdrawn' && dirty===committed) {finishDiscard();return;}
           status(built() ? 'Aanpassing opgeslagen.' : data.status === 'ready' ? 'Klaar voor documentcontrole en opgeslagen.' : data.status === 'withdrawn' ? 'Annotatie teruggenomen en opgeslagen.' : 'Concept opgeslagen.');renderCard();
         } catch (error) {
-          failed = !error.validation; el('retry').hidden = false;
-          status('Opslaan mislukt. ' + error.message); throw error;
+          if(!saveIssue) showSaveIssue({kind:'uncertain',message:error.message});
+          throw error;
         }
       }
     })();
     try { await running; } finally { running = null; }
   }
-  el('retry').addEventListener('click',() => { failed = false; el('retry').hidden = true; saveDraft(); });
+  el('retry').addEventListener('click',() => { showSaveIssue(null); saveDraft(); });
 
   // ---- The check: one at a time. An edit made while a check is running invalidates that
   // answer, so the same run checks again instead of leaving the card unchecked.
@@ -1836,7 +1842,7 @@ import {bindRange} from '/annotations/binding.mjs';
           if(check && !checkIsCurrent()) {check=null;status('Het opgeslagen werk is gewijzigd. Heropen de annotatie om de actuele versie te controleren.');}
         } catch(error) {
           // A failed flush already explains how to retry, including a rejected selection.
-          if(el('retry').hidden) status('Controle niet gelukt. '+error.message);
+          if(!saveIssue) status('Controle niet gelukt. '+error.message);
           checkAgain=false;
         }
       } while(checkAgain);
@@ -1974,7 +1980,7 @@ import {bindRange} from '/annotations/binding.mjs';
     selected = entry.pending_range && !historicalOnly ? clone(entry.pending_range) : null;
     if (selected) el('to-source').href='#'+selected.block_id;
     dirty = committed = 0;setEntryUrl(saved?.annotation_id);
-    el('conflict').hidden = true;
+    showSaveIssue(null);
     render();
     if(hasCore() && !historicalOnly) {
       const loadedId=entry.annotation_id;
