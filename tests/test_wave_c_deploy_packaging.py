@@ -1,6 +1,7 @@
 """Protocol v2.22 wave C: finish PR #82 faults; do not activate deploy.
 
 # release-control-evidence: scope/belofte
+# release-control-evidence: beschikbaarheid
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
@@ -79,6 +80,19 @@ def test_packaging_script_is_invoked_via_bash_and_is_executable() -> None:
         assert 'create_azure_deploy_package.sh' not in workflow
 
 
+def test_zip_rejects_missing_page_readiness_before_stamping(tmp_path: Path) -> None:
+    requirements = default_console_requirements(tmp_path)
+    requirements.parent.mkdir()
+    requirements.write_text("packaging==26.3\n")
+    audit = tmp_path / "data/audit/semantic_passage_safety_v1.json"
+    audit.parent.mkdir(parents=True)
+    audit.write_text("{}")
+    output = tmp_path / "console.zip"
+    with pytest.raises(DeployPackageError, match=r"required_static_file_missing:assets/brand/page-readiness\.js"):
+        write_deploy_zip(output, root=tmp_path)
+    assert not output.exists()
+
+
 def test_packaging_produces_fully_deployable_zip_with_dependencies(tmp_path: Path) -> None:
     output = tmp_path / "metis-console.zip"
     result = subprocess.run(
@@ -93,6 +107,9 @@ def test_packaging_produces_fully_deployable_zip_with_dependencies(tmp_path: Pat
     assert output.is_file()
     with zipfile.ZipFile(output) as archive:
         names = set(archive.namelist())
+        for name in ("page-readiness.js", "care-companion.js", "nox.png"):
+            asset = "assets/brand/" + name
+            assert archive.read(asset) == (ROOT / asset).read_bytes()
         assert archive.read("requirements.txt") == b"-r requirements-console.txt\n"
         assert archive.read(CONSOLE_REQUIREMENTS_NAME) == default_console_requirements(ROOT).read_bytes()
         assert not any(name.startswith("dependencies/") for name in names)
