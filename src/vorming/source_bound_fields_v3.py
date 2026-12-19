@@ -9,6 +9,7 @@ import re
 from copy import deepcopy
 
 from src.object_taxonomy_v1 import normalize_visible_prose
+from src.vorming.literal_context_signals_v1 import leading_condition_cue
 from src.vorming.semantic_replay_v1 import stable_json_hash
 from src.vorming.source_bound_field_schema_v2 import (
     FIELDS as V2_FIELDS, FIELD_DESCRIPTIONS, KEY, MISSING, TYPE_FIELDS as V2_TYPE_FIELDS,
@@ -193,7 +194,7 @@ def recommendation_codes(row, *, context):
     # A literal imperative may omit its grammatical subject. Do not trust a
     # producer-supplied syntactic flag or infer an actor from general knowledge.
     imperative_text = core
-    if re.match(r"^(?:Als|Wanneer|Indien|Bij)\b", core, re.I) and "," in core:
+    if leading_condition_cue(core):
         imperative_text = core.split(",", 1)[1].lstrip()
     imperative = re.match(
         r"^(?:Breng|Overweeg|Gebruik|Stel|Zet|Pas|Evalueer|Consulteer|Wees|Controleer|"

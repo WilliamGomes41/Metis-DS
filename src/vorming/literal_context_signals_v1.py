@@ -30,6 +30,14 @@ _REF_RE = re.compile(
 )
 
 
+DEFINITION_CUE_RE = re.compile(
+    r"\b(?:is een|wordt genoemd|definitie|betekent"
+    # A definite article needs a description, not just "Vandaag is de temperatuur stabiel".
+    r"|is (?:de|het)(?=(?: [\w-]+){1,3} (?:die|dat|waarbij|tussen) [^\W\d_]))\b",
+    re.I,
+)
+
+
 _EXCEPTION_RE = re.compile(
     r"\b(?:tenzij|behalve|uitgezonderd|uitzondering)\b",
     re.I,
@@ -40,6 +48,11 @@ _CONDITION_RE = re.compile(
     r"\b(?:wanneer|indien|mits|bij een|voorwaarde)\b",
     re.I,
 )
+
+
+def leading_condition_cue(text: str) -> re.Match[str] | None:
+    """A literal conditional opening followed by a comma in the same text."""
+    return re.match(r"^(?:Als|Wanneer|Indien|Bij)\b", text, re.I) if "," in text else None
 
 
 def _scan_comparisons(text: str) -> tuple[list[str], list[str]]:
