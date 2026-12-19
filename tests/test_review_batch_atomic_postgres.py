@@ -26,7 +26,11 @@ from tests.complete_workflow_support import complete_console as _console
 
 
 def _client(console):
-    app = build_console_app(console)
+    # Shared by restart and retry tests that construct their own console.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("METIS_DEPLOY_ENVIRONMENT", "test")
+        patch.setenv("METIS_CONSOLE_AUTH", "local")
+        app = build_console_app(console)
     client = TestClient(app, raise_server_exceptions=False)
     assert client.post("/login", data={"username": "bert", "password": "bert-secret"}, follow_redirects=False).status_code == 303
     return client

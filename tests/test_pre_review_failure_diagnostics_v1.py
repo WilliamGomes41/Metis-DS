@@ -55,7 +55,7 @@ def fixture_console(tmp_path, failure, config):
     ("bounds", "pre_review_llm_proposal_rejected", "semantic_span_bounds_invalid"),
     ("provider", "pre_review_llm_provider_unavailable", ""),
 ])
-def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(workflow_postgres, tmp_path, caplog, kind, code, reason):
+def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(local_console_auth, workflow_postgres, tmp_path, caplog, kind, code, reason):
     caplog.set_level(logging.INFO, logger="metis.provider")
     failure = {"kind": kind}
     console = fixture_console(tmp_path, failure, workflow_postgres)

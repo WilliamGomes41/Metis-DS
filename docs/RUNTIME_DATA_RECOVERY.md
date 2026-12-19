@@ -72,9 +72,11 @@ is aangemaakt: oude code kent de betekenis van die payloads niet. Na gebruik
 van retentie: nieuwe code behouden of een bewezen herstelpunt geïsoleerd
 herstellen. Geen gemengde oude/nieuwe writers tijdens de cutover.
 
-Volledige workflowarchives gebruiken versie 4 (inclusief retentie). Oudere
-onvolledige formaten blijven bewaard maar worden niet als volledige herstelset
-geaccepteerd; exporteer opnieuw vanuit de oorspronkelijke database.
+Nieuwe volledige workflowarchieven gebruiken versie 14, inclusief retentie en
+historische accountstatus. Controleer bij oudere archieven of de herstelsoftware
+ze volledig kan verwerken. Bewaar onvolledige archieven en exporteer opnieuw
+vanuit de oorspronkelijke database. Volg ook de [controle van accounts en
+toegang](CONSOLE_AUTH_RECOVERY.md) vóór heropening.
 
 ## Expliciete workflow-migratie
 

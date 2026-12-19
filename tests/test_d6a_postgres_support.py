@@ -25,7 +25,7 @@ def test_factories_use_asgi_classes_and_all_routes(
 
     source = MemorySourceStore()
     if azure:
-        monkeypatch.setenv("WEBSITE_SITE_NAME", "d6a-test")
+        monkeypatch.setenv("WEBSITE_SITE_NAME", "vvn-metis-console-test")
         monkeypatch.setenv("CONSOLE_PUBLIC_ORIGIN", "https://console.example.test")
     monkeypatch.setattr(console_asgi, "_immutable_source_store", lambda: source)
     direct = console_asgi.build_app()

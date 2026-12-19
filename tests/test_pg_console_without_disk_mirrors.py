@@ -278,11 +278,13 @@ def _run(config, root, guard, monkeypatch, checkpoints, completed, expected=None
             setup.setenv("CONSOLE_RUNTIME", str(root / "runtime"))
             setup.setenv("CONSOLE_SOURCE_STORE", str(root / "sources"))
             setup.setenv("CONSOLE_PUBLIC_ORIGIN", "https://console.example.test")
+            setup.setenv("METIS_CONSOLE_AUTH", "local")
+            setup.setenv("METIS_DEPLOY_ENVIRONMENT", "test")
             setup.setenv("WEB_CONCURRENCY", "1")
             for name in ("CONSOLE_BOOTSTRAP_USERNAME", "CONSOLE_BOOTSTRAP_REVIEWER_USERNAME", "WEBSITE_SITE_NAME"):
                 setup.delenv(name, raising=False)
             if console_kind == "azure":
-                setup.setenv("WEBSITE_SITE_NAME", "d4b-test")
+                setup.setenv("WEBSITE_SITE_NAME", "vvn-metis-console-test")
             setup.setattr(asgi, "ROOT", root)
             setup.setattr(asgi, "_postgres_credential", lambda: None)
             setup.setattr(asgi, "_immutable_source_store", lambda: source)

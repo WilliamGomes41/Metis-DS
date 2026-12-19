@@ -21,7 +21,7 @@ STORAGE = ("_postgres_credential", "_canonical_store", "_immutable_source_store"
 
 
 @pytest.fixture(autouse=True)
-def clean_environment(monkeypatch, tmp_path):
+def clean_environment(local_console_auth, monkeypatch, tmp_path):
     for key in (*SETTINGS, *POSTGRES_CONNECTION_SETTINGS, POSTGRES_DSN_SETTING,
                 "WEBSITE_SITE_NAME", "CONSOLE_IMMUTABLE_SOURCE_STORE",
                 "CONSOLE_BOOTSTRAP_USERNAME", "CONSOLE_BOOTSTRAP_PASSWORD",
@@ -53,7 +53,7 @@ def test_no_selector_combination_starts_without_postgres(bits, azure, monkeypatc
         if enabled:
             monkeypatch.setenv(key, "postgres")
     if azure:
-        monkeypatch.setenv("WEBSITE_SITE_NAME", "test-app")
+        monkeypatch.setenv("WEBSITE_SITE_NAME", "vvn-metis-console-test")
     touched = _forbid_storage(monkeypatch)
     with pytest.raises(RuntimeError, match="^postgres_authority_configuration_required$"):
         asgi.build_app()
@@ -96,7 +96,8 @@ def test_postgres_configuration_reaches_storage(monkeypatch, azure, kind, connec
         for key in SETTINGS:
             monkeypatch.setenv(key, kind)
     if azure:
-        monkeypatch.setenv("WEBSITE_SITE_NAME", "test-app")
+        monkeypatch.setenv("WEBSITE_SITE_NAME", "vvn-metis-console-test")
+        monkeypatch.setenv("CONSOLE_PUBLIC_ORIGIN", "https://console.example.test")
     class ReachedStorage(Exception):
         pass
     def storage():
@@ -127,7 +128,7 @@ def test_native_complete_build_login_and_restart(azure, tmp_path, monkeypatch, r
     monkeypatch.setenv("METIS_CANONICAL_DB_DSN", recovery_postgres.dsn)
     monkeypatch.setattr(asgi, "_postgres_credential", lambda: None)
     if azure:
-        monkeypatch.setenv("WEBSITE_SITE_NAME", "test-app")
+        monkeypatch.setenv("WEBSITE_SITE_NAME", "vvn-metis-console-test")
         monkeypatch.setenv("CONSOLE_PUBLIC_ORIGIN", "https://console.example.test")
         # Immutable bytes are outside this configuration/PG proof. No paid calls.
         from tests.test_publication_chain_recovery_v1 import FakeBlobStore

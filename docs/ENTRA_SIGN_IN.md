@@ -16,7 +16,9 @@ publicatie-/documentlifecycle niet. Het volledige contract staat in issue #434.
 
 ## Gedrag
 
-- `METIS_CONSOLE_AUTH=local` (standaard): bestaand gedrag, ook vóór Azure-inrichting.
+- De console vereist een expliciete modus. Productie accepteert uitsluitend
+  `METIS_CONSOLE_AUTH=entra`. Zie [opstart en herstel](CONSOLE_AUTH_RECOVERY.md)
+  voor de voorwaarden voor lokaal ontwikkelen en testen.
 - `METIS_CONSOLE_AUTH=entra`: alleen Microsoft-aanmelding; oude wachtwoordroutes,
   accountaanmaak en lokale roltoekenning worden geweigerd, inclusief directe
   aanroepen van de bestaande consolemethoden. Bootstrapaccounts worden overgeslagen.
@@ -83,8 +85,7 @@ Migratie `012_console_entra_identity.sql` voegt drie tabellen toe:
 
 De bestaande `workflow.accounts` en `workflow.sessions` blijven de account- en
 sessieopslag. Geen lokale JSON-bestanden of tweede accountstore. Geen nieuwe jobs.
-Na gewone herstart blijft een nog geldige sessie maximaal de resterende vijf
-minuten bruikbaar. Na backup/herstel is verse Microsoft-aanmelding verplicht.
+Na een gewone herstart blijven de bestaande idle- en absolute sessiegrenzen gelden. Na backup/herstel is verse Microsoft-aanmelding verplicht.
 Een backup met Entra-koppelingen mag niet zonder tabel 012 worden hersteld.
 Oude backups zonder Entra-koppelingen blijven leesbaar; vóór activering moeten
 alle bestaande accounts opnieuw expliciet gekoppeld en blokkeringen gecontroleerd
@@ -135,11 +136,8 @@ Bij een lege database kan de eerste toegewezen Microsoft-gebruiker direct starte
 7. Verwijder oude bootstrapwachtwoorden uit de App Service-configuratie na bewezen
    omschakeling. De code negeert ze in Entra-modus; productie wordt nu niet gewijzigd.
 
-Rollback is een bewuste beheerhandeling: zet `METIS_CONSOLE_AUTH=local` terug,
-herstart en controleer wie via de bestaande lokale wachtwoorden toegang heeft.
-Blokkeringen van Entra gelden niet als lokale wachtwoordautorisatie; rollback is
-dus geen automatische herstelactie. Oude lokale sessies zijn bij de cutover
-ingetrokken; verwijder ook resterende sessies bij een bewuste rollback.
+Volg bij een storing de [Entra-herstelprocedure](CONSOLE_AUTH_RECOVERY.md).
+Ook tijdens herstel blijft productie uitsluitend via Entra toegankelijk.
 
 ## Bewijs en resterende grens
 
@@ -170,7 +168,7 @@ De tweede reviewpass controleert de omzeilingen, niet alleen de happy path:
 - Blokkeren en aanmelding gebruiken dezelfde SQL-lock. Blokkering wint voor volgende
   aanvragen; eerder begonnen inhoudelijke transacties worden niet geannuleerd.
 - Expiry wordt server-side gelezen, inclusief een absolute bovengrens; wijziging
-  van de cookie of de opslagduur kan de vijf minuten niet verlengen.
+  van de cookie of de opslagduur kan de absolute grens niet verlengen.
 - Restore bewaart koppeling, blokkering en bewijs, maar geen tijdelijke flows of
   Entra-sessiemarkers. Verkeerde tenant/ontbrekende schema/incomplete mapping faalt.
 - Rollback is expliciet en offline: lokaal wachtwoordbeheer krijgt nooit door een
@@ -192,7 +190,7 @@ toewijzingen en besluiten blijven ongewijzigd. Herverdeling van open werk is een
 aparte handeling. Een historisch account hoeft niet aan Entra gekoppeld te zijn;
 een actief ongekoppeld account blokkeert de omschakeling nog steeds.
 
-1. Houd `METIS_CONSOLE_AUTH=local` totdat de voorbereiding en herstelroute zijn
+1. Houd de console offline totdat de voorbereiding en herstelroute zijn
    gecontroleerd. Maak een herstelbare back-up en bewaar de huidige configuratie.
 2. Pas `015_historical_accounts.sql` toe als databasebeheerder, met
    `ON_ERROR_STOP` en één transactie. De migratie voegt alleen ondersteuning toe;
@@ -220,8 +218,7 @@ verandert het oorspronkelijke bewijs niet. Zelfuitfasering is geweigerd.
 4. Controleer de status **Historisch account — aanmelden uitgeschakeld** onder
    Accounts. Controleer dat het oude wachtwoord en een oude sessie niet werken.
 5. Koppel uitsluitend actieve accounts aan hun echte tenant/object-identiteit.
-   Controleer een Microsoft-aanmelding en de rollen voordat de lokale
-   herstelmogelijkheid voor het actieve beheerdersaccount wordt opgegeven.
+   Controleer een Microsoft-aanmelding en de rollen vóór heropening.
    Deze wijziging activeert Entra niet automatisch.
 
 ### Herstart, terugrollen en herstellen
@@ -230,15 +227,13 @@ Migratie 015 blijft staan bij het terugrollen van applicatiecode. Databasetrigge
 voorkomen opnieuw instellen van een historisch wachtwoord, nieuwe/weer actieve
 sessies en verwijderen van de historische status. Oude Entra-code kan bij een
 ongekoppeld historisch account weigeren te starten; dat is geen reden om de status
-of triggers te verwijderen. Lokale toegang voor het actieve beheerdersaccount is
-de voorbereide herstelroute, mits de bijbehorende configuratie en credentials
-vooraf zijn gecontroleerd.
+of triggers te verwijderen. Herstel de laatste werkende Entra-configuratie terwijl de console offline is.
 
-Workflow-back-ups gebruiken voortaan formaatversie **5**, inclusief historische
-accountstatus. Oudere versies van de herstelsoftware weigeren dit formaat;
-herstellen met oude software mag deze status niet stilzwijgend verliezen.
-Versie-4 workflow-archieven moeten opnieuw worden geëxporteerd vóór gebruik met
-de nieuwe herstelsoftware. Azure-herstel naar een tijdstip vóór uitfasering bevat
+Sinds versie 5 bevatten workflowarchieven de historische accountstatus.
+Gebruik voor nieuwe back-ups en herstel de [actuele herstelprocedure](RUNTIME_DATA_RECOVERY.md).
+Gebruik geen oudere herstelsoftware die de accountstatus kan verliezen.
+Exporteer versie-4-archieven opnieuw vanuit de oorspronkelijke database.
+Azure-herstel naar een tijdstip vóór uitfasering bevat
 uiteraard de toenmalige toegang: pas uitfasering opnieuw toe voordat die database
 voor aanmelding beschikbaar komt. Herstellen betekent geen heractivering.
 

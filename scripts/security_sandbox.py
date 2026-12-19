@@ -178,7 +178,7 @@ def sandbox_environment(*, postgres: bool = False) -> dict[str, str]:
     env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "LC_ALL", "TERM") + OFFLINE_ASSET_ENV
            if key in os.environ}
     env.update(PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1",
-               METIS_CONSOLE_AUTH="local", CONSOLE_DATA_ROOT=str(RUNTIME),
+               METIS_CONSOLE_AUTH="local", METIS_DEPLOY_ENVIRONMENT="development", CONSOLE_DATA_ROOT=str(RUNTIME),
                CONSOLE_RUNTIME=str(RUNTIME / "console"), CONSOLE_SOURCE_STORE=str(RUNTIME / "sources"),
                SEMGREP_SEND_METRICS="off", SEMGREP_ENABLE_VERSION_CHECK="0",
                HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",

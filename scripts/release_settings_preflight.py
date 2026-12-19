@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts.console_auth_preflight import production_auth_valid, settings_map
 from src.g2_source_store import load_g2_store
 from src.vorming.llm_provider_v1 import LLM_API_KEY_ENV, LLM_MODEL_ENV, load_llm_provider_config
 from src.vorming.passage_formation_policy_v1 import PassageFormationPolicyError, resolve_passage_formation_strategy
@@ -35,17 +36,6 @@ SOURCE_STORE_ENV = "CONSOLE_IMMUTABLE_SOURCE_STORE"
 VIEW_CHECK_ORIGIN_ENV = "METIS_VIEW_CHECK_ORIGIN"
 VIEW_CHECK_CONTAINER_ENV = "METIS_VIEW_CHECK_EVIDENCE_CONTAINER"
 SOURCE_CONTAINER_ENV = "G2_BLOB_CONTAINER"
-
-
-def settings_map(rows: Any) -> dict[str, str]:
-    if not isinstance(rows, list):
-        raise ValueError("release_settings_not_a_list")
-    settings = {}
-    for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get("name"), str):
-            raise ValueError("release_settings_row_invalid")
-        settings[row["name"]] = "" if row.get("value") is None else str(row["value"])
-    return settings
 
 
 def view_check_findings(settings: dict[str, str]) -> list[str]:
@@ -73,6 +63,8 @@ def view_check_findings(settings: dict[str, str]) -> list[str]:
 
 def assess(settings: dict[str, str]) -> dict[str, Any]:
     blocking = []
+    if not production_auth_valid(settings):
+        blocking.append("production_entra_settings_invalid")
     # Same reading as the runtime: empty means the default semantic contract.
     mode = settings.get(FORMATION_MODE_ENV, "").strip() or DEFAULT_FORMATION_MODE
     try:

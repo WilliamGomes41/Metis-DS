@@ -6,7 +6,7 @@ from pathlib import Path
 from src.console_asgi import _console_public_origin, bootstrap_accounts, build_app
 
 
-def test_bootstrap_creates_owner_once(production_console, monkeypatch) -> None:
+def test_bootstrap_creates_owner_once(local_console_auth, production_console, monkeypatch) -> None:
     monkeypatch.setenv("CONSOLE_BOOTSTRAP_USERNAME", "william")
     monkeypatch.setenv("CONSOLE_BOOTSTRAP_PASSWORD", "Metis2026!")
     monkeypatch.setenv("CONSOLE_BOOTSTRAP_REVIEWER_USERNAME", "reviewer")

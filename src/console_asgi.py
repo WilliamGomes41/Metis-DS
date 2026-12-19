@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from src.console_auth_config import EntraConfig, local_auth_enabled
 from src.azure_postgres_credential_v1 import CachedAzurePostgresCredential
 from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
 from src.review.closed_review_loop_v1 import install_closed_review_routes
@@ -121,7 +122,7 @@ def _immutable_source_store() -> AzureBlobSourceStore | None:
 
 
 def bootstrap_accounts(console: OperationsConsole) -> None:
-    if os.getenv("METIS_CONSOLE_AUTH", "local").strip().lower() == "entra":
+    if not local_auth_enabled(os.environ):
         return
     username = os.environ.get("CONSOLE_BOOTSTRAP_USERNAME", "").strip()
     password = os.environ.get("CONSOLE_BOOTSTRAP_PASSWORD", "")
@@ -155,7 +156,9 @@ def build_app() -> object:
     install_structured_logging()
     validate_workflow_store_configuration()
     topology = assert_supported_topology()
-    console, running_in_azure = compose_console()
+    origin = _console_public_origin(running_in_azure=_running_in_azure())
+    EntraConfig.from_environ(origin)
+    console, _ = compose_console()
 
     # Gunicorn workers initialize independently. Keep migration and local-copy
     # reconciliation inside the same process-shared store lock used by runtime
@@ -167,7 +170,7 @@ def build_app() -> object:
         console.reconcile_durable_publications()
 
     return build_console_app(
-        console, trusted_origin=_console_public_origin(running_in_azure=running_in_azure),
+        console, trusted_origin=origin,
         topology=topology,
     )
 
