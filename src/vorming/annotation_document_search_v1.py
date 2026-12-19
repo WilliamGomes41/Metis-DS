@@ -60,7 +60,9 @@ def _passages(role, blocks):
             continue
         heading = path[-1] if path else ''
         title = heading.casefold()
-        if LOCAL.search(title) or READERS.search(title):
+        # A local subsection can have the same title as a guideline-wide field.
+        # Check its ancestry before either a direct match or a model request.
+        if any(LOCAL.search(part.casefold()) for part in path) or READERS.search(title):
             continue
         priority = any(key in title for key in HEADINGS[role])
         for match in re.finditer(r'\S.*?(?:[.!?](?=\s)|$)', text, re.S):

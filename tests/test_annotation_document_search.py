@@ -58,6 +58,19 @@ def test_local_readers_studies_and_silence_never_become_document_fields(monkeypa
         assert search.search(role, [block(text)]) == ('not_found', [])
 
 
+@pytest.mark.parametrize('parent,heading,text', [
+    ('Studies', 'Doelpopulatie', 'Doelpopulatie: volwassenen van 65 jaar en ouder.'),
+    ('Onderzoek', 'Setting', 'Setting: ziekenhuis.'),
+    ('Aanbeveling 2', 'Exclusiecriteria', 'Kinderen zijn uitgesloten.'),
+    ('Beoogde gebruikers', 'Reikwijdte', 'De thuiszorg en wijkverpleging.'),
+])
+def test_nested_local_fields_never_supply_guideline_context(monkeypatch, parent, heading, text):
+    monkeypatch.setattr(meaning, 'logged_post_json', lambda *args: pytest.fail('local passage sent'))
+    passage = {**block(text), 'section_path': ['Inleiding', parent, heading]}
+    for role in search.TASK:
+        assert search.search(role, [passage]) == ('not_found', [])
+
+
 @pytest.mark.parametrize('answer,expected', [
     ({'numbers': [1], 'status': 'found'}, 'uncertain'),
     ({'numbers': [-1], 'status': 'found'}, 'uncertain'),
