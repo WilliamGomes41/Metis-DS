@@ -140,6 +140,20 @@ def test_exact_release_and_recovery(scenario):
     assert states(s.check([old])) == ["unconfirmed"]
 
 
+def test_conflicting_successor_cannot_prove_document_supersession(scenario):
+    first, = scenario.publish("x", "r1", ["first-object"])
+    scenario.publish("x", "r2", ["second-object"], day=1)
+    active, = scenario.publish("x", "r3", ["third-object"], day=2)
+    assert states(scenario.check([first, active])) == ["superseded", "active"]
+
+    with scenario.store._connect() as con:
+        con.execute("""
+            UPDATE audit_events SET details=jsonb_set(details, '{object_release}', 'null'::jsonb)
+            WHERE entity_id='r2' AND event_type='release_published'
+        """)
+    assert states(scenario.check([first, active])) == ["unconfirmed", "active"]
+
+
 def test_scope_and_disclosure(scenario):
     s = scenario
     child, _ = s.publish("x", "r1", ["child", "parent"], parent=True)
