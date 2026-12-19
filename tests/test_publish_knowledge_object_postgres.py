@@ -8,6 +8,7 @@
 # release-control-evidence: releasebewijs
 """
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from html.parser import HTMLParser
 import json
 import re
@@ -111,6 +112,27 @@ def case(production_console, tmp_path):
     return _build_case(production_console, tmp_path)
 
 
+def assert_preview_unpublished(store):
+    with store._connect() as con:
+        for query in ("SELECT 1 FROM publication_releases",
+                      "SELECT 1 FROM audit_events WHERE event_type='release_published'"):
+            assert con.execute(query).fetchone() is None
+    assert store.active_publication_rows() == []
+    return datetime.now(timezone.utc)
+
+
+def assert_published_evidence(store, release, after_preview):
+    with store._connect() as con:
+        rows = con.execute("""
+            SELECT r.release_version, r.published_at, e.event_at, e.entity_version
+            FROM publication_releases r JOIN audit_events e ON e.entity_id=r.release_id
+            WHERE r.release_id=%s AND e.entity_type='release' AND e.event_type='release_published'
+        """, (release["release_id"],)).fetchall()
+    row, = rows
+    assert row["release_version"] == row["entity_version"] == release["release_version"] != "preview"
+    assert after_preview <= row["published_at"] == row["event_at"] == datetime.fromisoformat(release["published_at"])
+
+
 @pytest.mark.parametrize("azure", [False, True])
 def test_publish_exact_ko_in_open_workflow_and_replay_through_restart(production_console, tmp_path, azure):
     console, sid, a, b, actor_id, reviewer, settings, _ = _build_case(production_console, tmp_path, azure=azure)
@@ -121,6 +143,7 @@ def test_publish_exact_ko_in_open_workflow_and_replay_through_restart(production
     client = _session(console, "publisher", "test-publisher-pass", origin=origin)
     selection = _selection(client, sid, aid, label="Productie" if azure else "Intern testkanaal")
     assert selection["channel"] == channel
+    after_preview = assert_preview_unpublished(console.canonical_publication_store)
 
     bad = _post(client, {**selection, "content_hash": "0" * 64})
     assert bad.status_code == 409, bad.text
@@ -209,6 +232,7 @@ def test_publish_exact_ko_in_open_workflow_and_replay_through_restart(production
         assert result["object_version"] == selection["object_version"]
         assert result["content_hash"] == selection["content_hash"]
         assert result["release"]["release_id"] == release_id
+        assert_published_evidence(store, result["release"], after_preview)
         assert result["release"]["channel"] == channel
         assert result["source"]["persistent_id"] == SOURCE["persistent_id"]
         assert api.get("/v1/knowledge/" + bid, headers=headers).status_code == 404

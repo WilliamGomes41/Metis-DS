@@ -117,10 +117,7 @@ def _prepare(console, snapshot_id, object_ids, identity, *, expected=None):
             "binding": {"object_id": oid, "object_version": obj["object_version"], "release_id": release_id,
                         "content_hash": item["content_hash"], "source_checksum": env["sha256"],
                         "snapshot_id": snapshot_id},
-            "envelope": {"knowledge_object": obj, "publication": {
-                "release_id": release_id, "release_version": release_version,
-                "published_at": "2000-01-01T00:00:00+00:00",
-            }},
+            "envelope": objects.preview_envelope(obj, release_id=release_id, release_version=release_version),
         }
     selection = {"confirmation_id": str(identity), "snapshot_id": snapshot_id,
                  "working_revision_id": env["working_revision_id"], "channel": channel,
