@@ -44,6 +44,24 @@ def test_literal_guideline_clauses_and_negation_survive_separate_searches(monkey
             'role': role, 'quote': expected, 'block_id': 'a', 'start': start, 'end': start + len(expected)}])
 
 
+@pytest.mark.parametrize('qualification', [
+    'patiënten m.u.v. kinderen.',
+    'volwassenen met bijv. dementie.',
+    'patiënten met o.a. COPD en bijv. astma.',
+    'cliënten van ca. 65 jaar en ouder.',
+    'patiënten met code xbijv.',
+    'patiënten met code xm.u.v.',
+])
+def test_population_keeps_qualification_after_abbreviations(monkeypatch, qualification):
+    monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model route'))
+    prefix = 'Inleiding. '
+    population = 'Deze richtlijn geldt voor ' + qualification
+    text = prefix + population + ' Deze richtlijn geldt in ziekenhuizen.'
+    assert search.search('population', [block(text)]) == ('found', [{
+        'block_id': 'a', 'start': len(prefix), 'end': len(prefix + population),
+        'quote': population, 'role': 'population'}])
+
+
 def test_guideline_exclusion_with_bij_is_literal_and_needs_no_model(monkeypatch):
     monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model route'))
     prefix = 'Afbakening. '

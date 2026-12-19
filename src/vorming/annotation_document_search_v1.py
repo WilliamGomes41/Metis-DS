@@ -52,6 +52,23 @@ MAX_CHARS = 12000
 MAX_RESULTS = 12
 
 
+_ABBREVIATION = re.compile(r'(?<![\w.])(?:(?:[a-z]\.){2,}|(?:bijv|bv|ca|incl|excl|resp|evt|nr)\.)$', re.I)
+
+
+def _sentence_spans(text):
+    """Keep qualifiers such as 'm.u.v. kinderen' intact at their source offsets."""
+    start = None
+    for word in re.finditer(r'\S+', text):
+        if start is None:
+            start = word.start()
+        token = word.group()
+        if token.endswith(('.', '!', '?')) and not _ABBREVIATION.search(token):
+            yield start, word.end()
+            start = None
+    if start is not None:
+        yield start, len(text.rstrip())
+
+
 def _passages(role, blocks):
     """Use only the requested topic, even when two tasks share one source block."""
     for block in blocks:
@@ -66,8 +83,8 @@ def _passages(role, blocks):
         if any(LOCAL.search(part.casefold()) for part in path) or READERS.search(title):
             continue
         priority = any(key in title for key in HEADINGS[role])
-        for match in re.finditer(r'\S.*?(?:[.!?](?=\s)|$)', text, re.S):
-            quote = match.group().rstrip()
+        for start, end in _sentence_spans(text):
+            quote = text[start:end]
             sentence = quote.lower()
             if LOCAL.search(sentence) or not TOPIC[role].search(sentence):
                 continue
@@ -77,13 +94,12 @@ def _passages(role, blocks):
                 continue
             if role != 'exception' and TOPIC['exception'].search(sentence):
                 continue
-            start = match.start()
             domain = ANY_DOMAIN.search(quote)
             direct = DIRECT[role].search(sentence)
             if domain and DIRECT['population'].match(sentence) and recipients and recipients.start() < domain.start():
                 if role == 'scope':
                     start += domain.start()
-                    quote = text[start:match.end()].rstrip()
+                    quote = text[start:end]
                     direct = True
                 elif role == 'population':
                     quote = quote[:domain.start()].rstrip(' ,')
