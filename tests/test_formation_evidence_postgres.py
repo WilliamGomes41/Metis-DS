@@ -27,6 +27,7 @@ import pytest
 
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+from tests.production_support import restart_production
 from tests.test_d5_4_review_interaction_evidence import _system
 from tests.test_formation_task_store_postgres import validator_data, checkpoint_context
 
@@ -193,6 +194,35 @@ def test_pinned_activation_rejects_changed_or_downgraded_receipt(pending_proof, 
     else: changed.pop('processing_storage')
     with pytest.raises(WorkflowDocumentStoreError, match='formation_evidence_'):
         store.write_bundle(envelope=changed, objects=objects, expected_revision=revision)
+
+
+@pytest.mark.parametrize('missing', ['storage', 'input', 'version'])
+def test_incompatible_activation_writer_preserves_pinned_evidence_after_restart(pending_proof, missing):
+    console, _, writer, envelope, ref = pending_proof
+    store = writer.store.documents
+    sid = envelope['snapshot_id']
+    objects, revision = console.snapshot_objects(sid), console.objects_revision(sid)
+    proof = writer.store.read_formation_evidence(ref, envelope=envelope)
+    store.write_bundle(envelope=envelope, objects=objects, expected_revision=revision, formation_activation_ref=ref)
+
+    changed = deepcopy(envelope)
+    diagnostic = changed['processing_attempts'][-1]['diagnostic']
+    if missing == 'storage':
+        changed.pop('processing_storage')
+    elif missing == 'input':
+        diagnostic.pop('validator_input_ref')
+    else:
+        diagnostic['final_validation']['version'] = 2
+    with pytest.raises(WorkflowDocumentStoreError, match='^formation_evidence_compatible_writer_required$'):
+        store.write_bundle(envelope=changed, objects=objects, expected_revision=revision, formation_activation_ref=ref)
+
+    restarted = restart_production(console)
+    reopened = restarted.workflow_document_store
+    with reopened._connect() as con:
+        pin = con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()
+    assert pin['formation_evidence_id'] == ref['proof_id']
+    assert FormationTaskStore(reopened).read_formation_evidence(ref, envelope=reopened.get_envelope(sid)) == proof
+    assert restarted.snapshot_objects(sid) == objects
 
 
 def test_metadata_write_cannot_detach_or_change_pinned_producer_evidence(pending_proof):

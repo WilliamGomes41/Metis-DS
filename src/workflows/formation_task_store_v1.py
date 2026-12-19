@@ -281,19 +281,13 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
                     or not diagnostic.get('validator_input_ref')
                     or (diagnostic.get('final_validation') or {}).get('version') != 3):
                 raise WorkflowDocumentStoreError('formation_evidence_compatible_writer_required')
-        if available(con):
+        elif available(con):
             pinned = con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s',
                                  (envelope['snapshot_id'],)).fetchone()
             if pinned and pinned['formation_evidence_id'] is not None:
-                if formation_activation_ref is None:
-                    from src.workflows.formation_evidence_v1 import retain_active_evidence
-                    retain_active_evidence(con, envelope, pinned['formation_evidence_id'])
-                    return
-                submitted = next(reversed(envelope.get('processing_attempts') or []), {})
-                diagnostic = submitted.get('diagnostic') or {}
-                if (envelope.get('processing_storage') != 'task-v1' or not diagnostic.get('validator_input_ref')
-                        or (diagnostic.get('final_validation') or {}).get('version') != 3):
-                    raise WorkflowDocumentStoreError('formation_evidence_compatible_writer_required')
+                from src.workflows.formation_evidence_v1 import retain_active_evidence
+                retain_active_evidence(con, envelope, pinned['formation_evidence_id'])
+                return
         if envelope.get("processing_storage") != "task-v1":
             return
         latest = next(reversed(envelope.get("processing_attempts") or []),{})
