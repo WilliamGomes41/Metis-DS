@@ -1396,15 +1396,13 @@ html[data-theme="dark"] .metis-mark-frame { background: #fff; }
   cursor: pointer;
 }
 .care-toggle:focus-visible, .care-close:focus-visible { outline: 3px solid var(--paars); outline-offset: 2px; }
-.care-owl { width: 100%; height: 100%; display: block; }
-.care-owl-body { fill: var(--paars); }
-.care-owl-belly { fill: var(--water-light); }
-.care-owl-eye { fill: #fff; }
-.care-owl-pupil { fill: var(--brand-ink); transition: transform .2s ease; }
-html[data-theme="dark"] .care-owl-pupil { fill: #0b1b34; }
-.care-owl-beak { fill: #f0a020; }
-.care-owl-cross { stroke: var(--rood); stroke-width: 2.5; stroke-linecap: round; }
-.care-companion[data-mood="concerned"] .care-owl-pupil { transform: translateY(1.5px); }
+.care-nox {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  object-position: center;
+}
 .care-companion[data-mood="concerned"] .care-toggle { border-color: var(--alert-line); }
 .care-dot {
   position: absolute;

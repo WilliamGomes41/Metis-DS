@@ -7,6 +7,7 @@ authorization; a report is composed in the browser and never stored here.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 from hashlib import sha256
 from html import escape
 from pathlib import Path
@@ -18,20 +19,9 @@ from fastapi.responses import JSONResponse
 from src.console_error import ConsoleError
 
 SCRIPT = Path(__file__).resolve().parents[1] / "assets" / "brand" / "care-companion.js"
+NOX = SCRIPT.parent / "nox.png"
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 STATES = ("queued", "running", "completed", "failed", "cancelled")
-
-OWL = (
-    '<svg class="care-owl" viewBox="0 0 64 64" aria-hidden="true" focusable="false">'
-    '<path class="care-owl-body" d="M14 22 L18 8 L26 16 Q32 14 38 16 L46 8 L50 22 '
-    'Q56 34 52 46 Q46 58 32 58 Q18 58 12 46 Q8 34 14 22 Z"/>'
-    '<ellipse class="care-owl-belly" cx="32" cy="44" rx="11" ry="10"/>'
-    '<circle class="care-owl-eye" cx="24" cy="30" r="7"/><circle class="care-owl-eye" cx="40" cy="30" r="7"/>'
-    '<circle class="care-owl-pupil" cx="24" cy="30" r="3"/><circle class="care-owl-pupil" cx="40" cy="30" r="3"/>'
-    '<path class="care-owl-beak" d="M29 36 L35 36 L32 41 Z"/>'
-    '<path class="care-owl-cross" d="M45 44 h6 M48 41 v6"/>'
-    '</svg>'
-)
 
 
 def _script_url() -> str:
@@ -40,6 +30,25 @@ def _script_url() -> str:
         return "/brand/care-companion.js?v=" + sha256(SCRIPT.read_bytes()).hexdigest()[:16]
     except OSError:
         return "/brand/care-companion.js"
+
+
+@lru_cache(maxsize=1)
+def _nox_url(path: Path, _revision: tuple[int, int, int]) -> str:
+    # File metadata invalidates the local cache. ZIP deployments have fixed
+    # timestamps, so only the content hash belongs in the browser URL.
+    return "/brand/nox.png?v=" + sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def _nox_markup() -> str:
+    try:
+        info = NOX.stat()
+        url = _nox_url(NOX, (info.st_ino, info.st_mtime_ns, info.st_ctime_ns))
+    except OSError:
+        url = "/brand/nox.png"
+    return (
+        f'<img class="care-nox" src="{url}" alt="" width="1024" height="1536" '
+        'aria-hidden="true">'
+    )
 
 
 def markup(current: str = "") -> str:
@@ -58,7 +67,7 @@ def markup(current: str = "") -> str:
     <div class="care-panel-body" data-care-body></div>
   </div>
   <button class="care-toggle" type="button" data-care-toggle aria-expanded="false" aria-controls="care-panel"
-          aria-label="Open Raad: hulp, meldingen en weergavecontrole">{OWL}<span class="care-dot" data-care-dot hidden></span></button>
+          aria-label="Open Raad: hulp, meldingen en weergavecontrole">{_nox_markup()}<span class="care-dot" data-care-dot hidden></span></button>
 </div>
 <script src="/brand/page-readiness.js?v={sha256((SCRIPT.parent / "page-readiness.js").read_bytes()).hexdigest()[:16]}" defer></script>
 <script src="{_script_url()}" defer></script>'''
