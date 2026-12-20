@@ -253,7 +253,8 @@ async function check(page, width) {
     const span = ({block_id, start, end}) => ({block_id, start, end});
     assert.deepEqual(saved.field_evidence.target_group_span.span, span(linked));
     await asDefinition(true);
-    await row('population').locator('button.annotation-sign').click();
+    assert(!await row('population').getByText(linked.quote, {exact:true}).count());
+    await row('previous').getByRole('button', {name:'Voor wie weghalen: ' + linked.quote, exact:true}).click();
     await ready.waitFor();
     const removed = await asRecommendation();
     assert(!removed.ranges.some(r => r.role === 'population'));
