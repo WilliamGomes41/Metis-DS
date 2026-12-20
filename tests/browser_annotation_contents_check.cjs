@@ -87,6 +87,7 @@ const preference = 'metis-annotation-contents:annoteren';
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     assert.equal(await state(), 'expanded');
     await page.screenshot({path: output + '/contents-expanded.png'});
+    await page.locator('#annotation-question').selectOption('legacy');
 
     const block = page.locator('.annotation-paragraph [data-source-block]').first();
     await block.evaluate(node => {
