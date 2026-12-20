@@ -11,7 +11,12 @@ from src.vorming.source_bound_fields_v3 import FIELDS, IMPERATIVE_RE, TYPE_FIELD
 
 
 _NEGATION = re.compile(r'\b(?:geen|niet|nooit)\b', re.I)
-_AMBIGUOUS = re.compile(r'\b(?:vermijd|ontraad|stop|voorkom|afgeraden|ontraden)\b', re.I)
+# These cues can reverse the action. Leave their scope to the reviewer,
+# both in the first instruction and in any later part of the selection.
+_AMBIGUOUS = re.compile(
+    r'\b(?:vermijd|ontraad|stop|voorkom|afgeraden|ontraden|noch|nimmer|geenszins|allerminst|achterwege)\b',
+    re.I,
+)
 
 
 def _span(row, start, end):
