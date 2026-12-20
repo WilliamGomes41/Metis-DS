@@ -4,6 +4,7 @@ import json
 import regex
 
 from src.console_error import ConsoleError
+from src.vorming import annotation_definition_v1 as definition
 from src.vorming import annotation_editor_read_v1 as editor
 from src.vorming import annotation_recommendation_v1 as recommendation
 from src.vorming.bounded_model_call_v1 import ModelCallLimits, extract_output_text, logged_post_json
@@ -148,7 +149,7 @@ def read_card(console, actor_id, request):
     required = {'snapshot_id', 'annotation_id', 'revision', 'basis'}
     if not isinstance(request, dict) or set(request) not in (required, required | {'question'}):
         raise ConsoleError('annotation_suggestion_invalid')
-    if type(request['revision']) is not int or ('question' in request and request['question'] != 'recommendation'):
+    if type(request['revision']) is not int or ('question' in request and request['question'] not in ('recommendation', 'definition')):
         raise ConsoleError('annotation_suggestion_invalid')
     arguments = read_arguments(actor_id, request)
     view = editor.overview(console, annotation_id=request['annotation_id'], **arguments)
@@ -199,7 +200,9 @@ def _legacy_proposal(selected, kind, post_json):
 
 def suggest(console, *, actor_id, request, post_json=None):
     selected, kind = _capture(console, actor_id, request)
-    if 'question' in request:
+    if request.get('question') == 'definition':
+        proposal = definition.propose(selected)
+    elif request.get('question') == 'recommendation':
         proposal = recommendation.propose(selected)
     else:
         proposal = _legacy_proposal(selected, kind, post_json)

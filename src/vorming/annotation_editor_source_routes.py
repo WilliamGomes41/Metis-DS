@@ -15,7 +15,7 @@ QUESTION_ROW = """<div id="annotation-question-row">
 <select id="annotation-question" aria-describedby="annotation-question-help" disabled>
 <option value="">Kies een vraag</option>
 <option value="recommendation">Wat wordt aanbevolen of afgeraden? (Aanbeveling)</option>
-<option value="definition" disabled>Wat wordt onder een begrip verstaan? (Begripsomschrijving)</option>
+<option value="definition">Wat wordt onder een begrip verstaan? (Begripsomschrijving)</option>
 <option value="factual_finding" disabled>Wat is bekend over een verschijnsel, verband of effect? (Kennisbevinding)</option>
 <option value="legacy">Andere uitspraak (bestaande werkwijze)</option>
 </select>
@@ -23,6 +23,7 @@ QUESTION_ROW = """<div id="annotation-question-row">
 QUESTION_STYLE = """#annotation-question-row label{display:block;font-weight:600;margin-bottom:.375rem}
 #annotation-question{box-sizing:border-box;width:100%;min-width:0;height:auto;min-height:2.75rem;white-space:normal;line-height:1.4}
 #annotation-question:has(option:checked:not([value=""])){min-height:4.5rem}
+#annotation-question:has(option[value="definition"]:checked){min-height:5.25rem}
 #annotation-question:focus-visible{outline:2px solid var(--paars);outline-offset:3px}
 #annotation-question-help{margin:.5rem 0 0;font-size:.9375rem;line-height:1.5}
 #annotation-question-help:empty{display:none}
@@ -34,7 +35,7 @@ CONTEXT_PANEL = (
 
 
 def guideline_panel(state):
-    state['card_tasks'] = {'recommendation': card_tasks('recommendation')}
+    state['card_tasks'] = {kind: card_tasks(kind) for kind in ('recommendation', 'definition')}
     return CONTEXT_PANEL
 
 

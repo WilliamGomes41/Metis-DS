@@ -146,6 +146,62 @@ def test_recommendation_ignores_unclear_or_unrelated_rows(other):
     assert proposals.recommendation_rows(blocks, [core]) == ([], 0)
 
 
+def test_definition_requires_an_explicit_link_to_the_literal_term_in_the_same_section():
+    texts = [
+        'A+B', 'Een combinatie van verschijnselen.', 'Setting: wijkverpleging.',
+        'Voorwaarde: pijn.', 'Afbakening: alleen pijn.', 'Afbakening van AAAB: pijn.',
+        'Onder A+B vallen uitsluitend pijnklachten. Gebruik een zalf.',
+        'Onder A+B vallen uitsluitend pijnklachten.', 'Uitsluitingscriteria voor A+B: koorts.',
+        'Onderscheidend kenmerk van A+B: jeuk.', 'Afbakening van A+B: al gekoppeld.',
+        'Afbakening van A+B: andere sectie.',
+    ]
+    blocks = [dict(block_id=str(i), text=text, section_path=['A']) for i, text in enumerate(texts)]
+    blocks[-1]['section_path'] = ['B']
+    ranges = [dict(block_id=str(i), start=0, end=len(texts[i]), role=role)
+              for i, role in [(0, 'core'), (1, 'core'), (10, 'context')]]
+    rows, dropped = proposals.definition_rows(proposals.window(blocks, '1'), ranges, 'A+B')
+    assert rows == [dict(block_id=str(i), start=0, end=len(texts[i]), quote=texts[i],
+                         task='K11', role='condition') for i in (7, 8, 9)]
+    assert dropped == 1
+
+
+@pytest.mark.parametrize('row', [
+    'Onder huidletsel vallen uitsluitend open wonden.',
+    'Onder huidletsel valt geen intacte blaar.',
+    'Insluitingscriteria voor huidletsel: een open wond.',
+    'Onderscheidend criterium voor huidletsel: een open wond.',
+])
+def test_definition_without_its_own_boundary_stays_empty(row):
+    blocks = [{'block_id': 'a', 'text': row, 'start': 0}]
+    assert proposals.definition_rows(blocks, [], 'Huidletsel')[0][0]['quote'] == row
+    assert proposals.definition_rows(blocks, [], 'Huid') == ([], 0)
+    assert proposals.definition_rows(_blocks(), [], 'Huidletsel') == ([], 0)
+
+
+@pytest.mark.parametrize('case', ['unbound', 'term_only', 'outside_core', 'linked', 'in_core'])
+def test_definition_does_not_open_a_window_without_an_actionable_boundary(monkeypatch, case):
+    core = dict(role='core', block_id='a', start=3, end=23, quote='Koorts is verhoging.')
+    fields = {'defined_term': {'span': dict(block_id='a', start=3, end=9)},
+              'definiens_span': {'span': dict(block_id='a', start=13, end=23)}}
+    entry = dict(status='draft', ranges=[core], field_evidence=fields)
+    if case == 'unbound':
+        del entry['field_evidence']
+    elif case == 'term_only':
+        fields['definiens_span']['span'] = None
+    elif case == 'outside_core':
+        fields['defined_term']['span']['start'] = 0
+    elif case == 'linked':
+        entry['ranges'].append(dict(role='condition', block_id='b', start=0, end=6))
+    else:
+        fields['condition_span'] = {'span': fields['definiens_span']['span']}
+    request = dict(question='definition', annotation_id='id', revision=1, basis=dict.fromkeys(meaning.BASIS))
+    monkeypatch.setattr(meaning, 'read_card', lambda *args: ({}, entry))
+    monkeypatch.setattr(meaning.editor, 'basis', lambda *args, **kwargs: dict(request['basis'], revision=1))
+    monkeypatch.setattr(meaning.editor, 'window', lambda *args, **kwargs: pytest.fail('unexpected window'))
+    monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model request'))
+    assert proposals.suggest(None, actor_id='owner', request=request)['proposals'] == []
+
+
 def test_application_request_is_local_read_only_and_bound_to_stored_question(
         production_console, production_app, tmp_path, monkeypatch):
     console, actor, _, sid, view, _ = source(production_console, tmp_path)

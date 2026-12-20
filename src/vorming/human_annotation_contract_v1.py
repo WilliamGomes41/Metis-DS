@@ -52,6 +52,8 @@ STATUSES = ('draft', 'ready', 'uncertain', 'withdrawn')
 
 def card_tasks(object_type):
     """Guideline task IDs stay distinct even when they feed the same card row."""
+    if object_type == 'definition':
+        return {'K11': {'role': 'condition', 'label': 'Afbakening'}}
     if object_type != 'recommendation':
         return {}
     return {

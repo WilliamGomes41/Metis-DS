@@ -16,6 +16,9 @@ inhoudelijk oordeel.
 Bij een bewerkbare richtlijn begint de kaart met de keuze van de vraag.
 Voor Aanbeveling staan de instructie, het actuele werkproces en de betekenis
 van de labels in [MET-309](../change-contracts/1626-aanbeveling.md).
+Voor Begripsomschrijving beschrijft [MET-310](../change-contracts/1628-begripsomschrijving.md)
+hoe één uitspraak het begrip en de volledige omschrijving bewaart. De kaart
+biedt alleen voor een ontbrekende afbakening een gerichte zoekactie aan.
 De bestaande keuzeroute blijft bereikbaar via ‘Andere uitspraak’.
 
 ## Besluit en afbakening
