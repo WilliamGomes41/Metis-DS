@@ -151,6 +151,8 @@ def target(lines, branch, head):
 
 
 def verify_local(tests, base):
+    # Without positional arguments pytest would collect the full CI suite.
+    require(tests, "No local acceptance tests selected")
     commands = [
         ["scripts/repository_preflight.py"],
         ["scripts/release_control_preflight.py", "--base", base],
@@ -162,8 +164,9 @@ def verify_local(tests, base):
     for command in commands:
         subprocess.run([sys.executable, *command], check=True)
     with tempfile.TemporaryDirectory() as tmp:
-        report = Path(tmp) / "suite.xml"
-        subprocess.run([sys.executable, "-m", "pytest", "-q", f"--junitxml={report}"], check=True)
+        report = Path(tmp) / "acceptance.xml"
+        subprocess.run([sys.executable, "-m", "pytest", "-q", f"--junitxml={report}",
+                        *tests.values()], check=True)
         local_results(report, tests)
 
 

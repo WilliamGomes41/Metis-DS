@@ -74,6 +74,9 @@ def test_each_criterion_requires_its_own_executed_test_or_open_deploy_observatio
     case = '<testcase classname="tests.test_example" name="test_delivery">{}</testcase>'
     report.write_text("<testsuite>" + case.format("") + "</testsuite>")
     proof.local_results(report, mapping)
+    report.write_text("<testsuite/>")
+    with pytest.raises(ValueError, match="AC1"):
+        proof.local_results(report, mapping)
     for inner in ("<failure/>", "<error/>", "<skipped/>", '<skipped type="pytest.xfail"/>'):
         report.write_text("<testsuite>" + case.format(inner) + "</testsuite>")
         with pytest.raises(ValueError):
@@ -122,6 +125,37 @@ def test_missing_duplicate_and_changed_acceptance_rows_are_rejected():
                   dict(github=999), dict(linear="MET-12"), dict(project="other")):
         with pytest.raises(ValueError):
             proof.validate_map({**plan(), **patch}, assigned())
+
+
+def test_local_push_runs_only_mapped_cases_after_required_checks(monkeypatch):
+    tests = {"AC1": NODE, "AC2": "tests/test_more.py::TestCard::test_save[two words]"}
+    calls = []
+
+    def run(argv, *, check):
+        assert check and argv[0] == sys.executable
+        calls.append(argv[1:])
+        if argv[1:4] == ["-m", "pytest", "-q"] and argv[4].startswith("--junitxml="):
+            Path(argv[4].split("=", 1)[1]).write_text(
+                '<testsuite><testcase classname="tests.test_example" name="test_delivery"/>'
+                '<testcase classname="tests.test_more.TestCard" name="test_save[two words]"/></testsuite>'
+            )
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(ValueError, match="No local acceptance"):
+        proof.verify_local({}, BASE)
+    assert not calls
+    proof.verify_local(tests, BASE)
+    assert calls[:-1] == [
+        ["scripts/repository_preflight.py"],
+        ["scripts/release_control_preflight.py", "--base", BASE],
+        ["-m", "compileall", "-q", "src", "tests"],
+        ["scripts/check_architecture_boundaries.py"],
+        ["-m", "pytest", "-q", "tests/test_architecture_invariants.py"],
+        ["scripts/check_move_tests.py", "--base", BASE],
+    ]
+    assert calls[-1][:3] == ["-m", "pytest", "-q"]
+    assert calls[-1][3].startswith("--junitxml=")
+    assert calls[-1][4:] == list(tests.values())
 
 
 def test_push_stops_at_first_failing_command(monkeypatch):
