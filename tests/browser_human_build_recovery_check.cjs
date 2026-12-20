@@ -39,7 +39,7 @@ const assert = require('node:assert/strict');
 
   await builder.goto(base + '/');
   await builder.getByRole('link', { name: /Open actuele Documentcontrole/ }).click();
-  await builder.getByRole('heading', { name: 'Documentcontrole' }).waitFor();
+  await builder.getByRole('heading', { name: 'Geselecteerde kennisobjecten' }).waitFor();
   await builder.locator('[data-build-recovery]').getByText(/kon de vastgelegde bron/).waitFor();
   await browser.close();
 })().catch(error => {

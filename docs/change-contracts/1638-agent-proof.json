@@ -1,0 +1,34 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "cef87797b90c6ec8e1b79d799a57f63d63d2b3bf86a200d8d6331156e4e6d001",
+    "AC10": "c3322ffbce6212828511877d620e56a9f192e1f7406bfdba436e59cddd5a31c4",
+    "AC11": "9f666ec4c277c19e36dda66bd51bd4c544444f9dc74a80746021f7fbf18b8a38",
+    "AC12": "cc542e34a5e0bcd6c841cc7712b1bff4da75366515d57bafc036a1d705290167",
+    "AC2": "ddae8a7c34ece2d056ebb39846019477907fcdf9337e8b598286c7eff475622c",
+    "AC3": "e6c4ed1b11c5dadbbe37b265cde4f277ad0c9c84e33dcac317f93e7bc1f9f0ed",
+    "AC4": "4af79daf4ba65bb1c69a485a0e04ad959debd908f12de6046876f104f7a70a0a",
+    "AC5": "33a90983ad71b966bcd7df2793ccb2c65773392a2c5adbac0dd240e5b422a996",
+    "AC6": "130c11b5c42b0547b278d7ce8147221e49d4aa5d88626f2c6edb495f7fa26572",
+    "AC7": "ba3a1fa3d7dd820b178df860a0ccbcf48fddd771c6a6050f15eca3cbcbdefe38",
+    "AC8": "cfc45c9b89a514d7461d870d57352bdb91f2c7c62490787b67ee677e295d4399",
+    "AC9": "3e5e9764918b4c1728414d7d48fb990f527236a66212dc65981153762029a072"
+  },
+  "github": 1638,
+  "linear": "MET-349",
+  "project": "75a987b7-462b-407a-a61f-a698a8387afb",
+  "tests": {
+    "AC1": "tests/test_guideline_selection_overview.py::test_show_all_selected_cards_in_source_order",
+    "AC10": "tests/test_guideline_selection_overview.py::test_preserve_history_review_and_other_profiles",
+    "AC11": "tests/test_guideline_selection_overview.py::test_group_both_lists_by_ko_type_across_pages",
+    "AC12": "tests/test_guideline_selection_overview.py::test_grouping_preserves_work_and_tracks_card_changes",
+    "AC2": "tests/test_guideline_selection_overview.py::test_expand_multiple_cards_without_side_effects",
+    "AC3": "tests/test_guideline_selection_overview.py::test_read_type_specific_fields_and_shared_context",
+    "AC4": "tests/test_guideline_selection_overview.py::test_edit_original_card_and_return_to_position",
+    "AC5": "tests/test_guideline_selection_overview.py::test_withdraw_only_selected_card",
+    "AC6": "tests/test_guideline_selection_overview.py::test_protect_bound_cards_and_read_only_access",
+    "AC7": "tests/test_guideline_selection_overview.py::test_preserve_newer_revision_on_conflict",
+    "AC8": "tests/test_guideline_selection_overview.py::test_return_or_build_exact_selection_once",
+    "AC9": "tests/test_guideline_selection_overview.py::test_keep_coverage_and_recovery_without_extra_page"
+  }
+}

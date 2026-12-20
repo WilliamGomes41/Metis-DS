@@ -313,7 +313,7 @@ jobs:
 
   suite:
     needs: [change-contract, architecture-boundaries, preflight]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -363,6 +363,21 @@ jobs:
       - run: pip install --no-deps --no-build-isolation -e .
       - name: Require PostgreSQL command-line test tooling before the suite
         run: psql --version
+      # The suite comparison rejects new skips even when the separate browser job passes.
+      - name: Locate the selection tests in the current partition
+        id: selection
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+        run: |
+          plan="$RUNNER_TEMP/selection-shard.json"
+          python -m pytest --collect-only -qq -p scripts.ci_test_shards \
+            --metis-shard-index "$SHARD_INDEX" --metis-shard-count 10 \
+            --metis-shard-manifest "$plan"
+          jq -r '"browser=" + (any(.selected[]; startswith("tests/test_guideline_selection_overview.py::")) | tostring)' \
+            "$plan" >> "$GITHUB_OUTPUT"
+      - name: Install Chromium only for the selection partition
+        if: steps.selection.outputs.browser == 'true'
+        uses: ./.github/actions/install-test-browser
       - name: Measure unchanged database fixture alternatives
         if: matrix.shard == 0
         run: |
@@ -371,7 +386,11 @@ jobs:
       - name: Execute complete suite partition with live test names and timings
         env:
           SHARD_INDEX: ${{ matrix.shard }}
+          SELECTION_BROWSER: ${{ steps.selection.outputs.browser }}
         run: |
+          if [[ "$SELECTION_BROWSER" == true ]]; then
+            export METIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/metis-browser/node_modules/playwright"
+          fi
           mkdir -p output/shard
           python scripts/measure_test_suite.py --output output/shard/result.json \
             --shard-index "$SHARD_INDEX" --shard-count 10
@@ -445,6 +464,7 @@ jobs:
           export METIS_BROWSER_EXECUTABLE="$(node -e 'process.stdout.write(require(process.env.METIS_PLAYWRIGHT_MODULE).chromium.executablePath())')"
           pytest -v --junitxml=output/browser.xml --basetemp="$RUNNER_TEMP/metis-browser-proof" \
             tests/test_browser_evidence.py tests/test_browser_knowledge_context.py tests/test_browser_deploy_check.py \
+            tests/test_guideline_selection_overview.py \
             tests/test_browser_source_selection.py tests/test_browser_view_check.py \
             tests/test_browser_metis_explained.py tests/test_ko_review_discrepancy_browser.py \
             tests/test_ko3_readiness_browser.py tests/test_ko4_transitions_browser.py \
@@ -649,7 +669,7 @@ jobs:
           checker=$(mktemp -d)
           mkdir "$checker/scripts"
           touch "$checker/scripts/__init__.py"
-          for file in agent_proof linear_github_sync compare_suite ci_test_shards ci_move_proof check_move_tests; do
+          for file in agent_proof linear_github_sync compare_suite ci_test_shards ci_move_proof ci_move_evidence check_move_tests; do
             path="scripts/$file.py"
             if git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
               git show "$BASE_SHA:$path" > "$checker/$path"

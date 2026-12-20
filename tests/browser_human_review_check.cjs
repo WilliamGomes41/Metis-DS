@@ -44,16 +44,14 @@ const assert = require('node:assert/strict');
   assert.deepEqual(await page.locator('.annotation-task-actions button:visible').allInnerTexts(),[]);
   await page.screenshot({path:output+'/annotation-original-desktop.png',fullPage:true});
   const save = page.getByRole('button', {name:'Aanpassing opslaan',exact:true});
-  const finish = page.getByRole('button', {name:'Afronden en bouwen',exact:true});
+  const finish = page.getByRole('button', {name:'Ga door met bouwen',exact:true});
   async function saveInDocumentCheck() {
     await save.click();
     await page.waitForFunction(() => document.activeElement.id==='annotation-document-check-title');
     await finish.waitFor();
     assert.equal(await finish.count(), 1);
     assert.equal(await page.locator('.annotation-workspace-intro .ko-route').getAttribute('data-route'),'check');
-    // Documentcontrole keeps the saved annotations under the contents, behind one disclosure.
-    const saved = page.locator('details.annotation-check-saved');
-    if (!await saved.evaluate(node => node.open)) await saved.locator('summary').click();
+    await page.locator('#annotation-saved-list summary').first().waitFor();
     await page.locator('#annotation-saved-list').getByText('Aanpassing opgeslagen', {exact:true}).waitFor();
     assert.equal(await page.getByRole('link',{name:/Opbouw bekijken|Opgeslagen bouwopdracht bekijken/}).count(),0);
   }
@@ -113,7 +111,7 @@ const assert = require('node:assert/strict');
   assert.equal(new URL(page.url()).searchParams.get('annotation'),m.annotation);
   await page.locator('#annotation-controls [data-build-recovery]').waitFor();
   assert.equal(await page.locator('#annotation-discard-card').isVisible(),false);
-  await page.getByRole('link',{name:'Open Documentcontrole',exact:true}).click();
+  await page.getByRole('link',{name:'Open selectieoverzicht',exact:true}).click();
   const mobileAttempt = await startBuild();
   assert.ok(mobileAttempt && mobileAttempt !== stoppedAttempt);
   await page.locator('[data-build-state=succeeded]').waitFor();

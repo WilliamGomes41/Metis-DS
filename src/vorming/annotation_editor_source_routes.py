@@ -20,14 +20,6 @@ QUESTION_ROW = """<div id="annotation-question-row">
 <option value="factual_finding">Wat is bekend over een verschijnsel, verband of effect? (Kennisbevinding)</option>
 </select>
 <p id="annotation-question-help" aria-live="polite"></p></div>"""
-QUESTION_STYLE = """#annotation-question-row label{display:block;font-weight:600;margin-bottom:.375rem}
-#annotation-question{box-sizing:border-box;width:100%;min-width:0;height:auto;min-height:2.75rem;white-space:normal;line-height:1.4}
-#annotation-question:has(option:checked:not([value=""])){min-height:4.5rem}
-#annotation-question:has(option:is([value="definition"],[value="factual_finding"]):checked){min-height:5.25rem}
-#annotation-question:focus-visible{outline:2px solid var(--paars);outline-offset:3px}
-#annotation-question-help{margin:.5rem 0 0;font-size:.9375rem;line-height:1.5}
-#annotation-question-help:empty{display:none}
-"""
 CONTEXT_PANEL = (
     '<details id="annotation-document-context"><summary>Gedeelde richtlijninformatie</summary>'
     '<div id="annotation-document-fields"></div></details>'
@@ -130,6 +122,6 @@ def install_source_routes(app, console, require, *, source_document_html, confir
 
     @app.get('/annotations/saved-cards')
     def saved_cards(request: Request, document: str, offset: int = Query(0, ge=0),
-                    sharing: bool = False, objects_revision: str | None = None):
+                    sharing: bool = False, selection: bool = False, objects_revision: str | None = None):
         return respond(request, document, editor_read.cards, offset=offset,
-                       sharing=sharing, expected_objects_revision=objects_revision)
+                       sharing=sharing, selection=selection, expected_objects_revision=objects_revision)

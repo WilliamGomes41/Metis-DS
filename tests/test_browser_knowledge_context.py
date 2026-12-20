@@ -87,10 +87,11 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                                env=env, cwd=root, check=True, timeout=90)
 
             run_browser_check(script)
-            expected_screenshots = {'browser_guided_annotation_check.cjs':9,
+            expected_screenshots = {'browser_guideline_selection_check.cjs':5,
+                                    'browser_guided_annotation_check.cjs':9,
                                     'browser_quality_refresh_check.cjs':4,'browser_annotation_suggestions_check.cjs':7,
                                     'browser_personal_review_check.cjs':16,
-                                    'browser_saved_annotations_check.cjs':4,
+                                    'browser_saved_annotations_check.cjs':5,
                                     'browser_heading_workplace_check.cjs':2,
                                     'browser_continuation_workplace_check.cjs':2,
                                     'browser_source_context_check.cjs':2,

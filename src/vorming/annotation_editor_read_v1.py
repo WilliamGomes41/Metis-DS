@@ -11,6 +11,7 @@ from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import annotation_section_coverage_v1 as coverage
 from src.vorming import human_annotation_records_v1 as records
 from src.vorming.human_annotation_contract_v1 import card_tasks, historical_finding, selection_block_ids, shareable
+from src.vorming.human_annotation_preview_v1 import witnessed_selection
 from src.vorming.source_selection_authorization_v1 import authorize_account
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
 from src.workflows.workflow_transaction_v1 import (
@@ -381,7 +382,8 @@ def _overview(console, con, row, nav, header, annotation_id, block, position, ex
     return state
 
 
-def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, expected_objects_revision=None):
+def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, selection=False,
+          expected_objects_revision=None):
     if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=100:
         raise ConsoleError('annotation_source_position_invalid')
     with capture_source(console,actor_id,snapshot_id) as (con,row,nav,header):
@@ -401,7 +403,7 @@ def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, 
         entries=rows['page']
         ids={a['block_id'] for e in entries for a in e['cores']}
         extra = {}
-        if sharing:
+        if sharing or selection:
             if row['class'] != 'richtlijn':
                 raise ConsoleError('annotation_selection_invalid')
             extra['basis'] = captured_basis(console, con, row, expected_objects_revision)
@@ -409,6 +411,9 @@ def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, 
                 con, snapshot_id, [e['annotation_id'] for e in entries])
             for e in entries:
                 payload = cards_by_id[e['annotation_id']]['payload']
+                if selection:
+                    ids.update(selection_block_ids(payload))
+                    continue
                 tasks = card_tasks(payload.get('object_type')) if (not historical_finding(payload)
                     and any(a['role'] == 'core' for a in payload['ranges'])) else {}
                 e['object_type'] = payload.get('object_type')
@@ -419,11 +424,26 @@ def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, 
                                   if shareable(payload, anchor)]
                 ids.update(a['block_id'] for a in e['shareable'])
         blocks={b['block_id']:b for b in source.read_blocks(con,nav,header,block_ids=ids)}
+        if selection:
+            positions = source.ordinals(con, nav, header, ids)
         for e in entries:
+            if selection:
+                first = min(e['cores'], key=lambda a: (positions[a['block_id']], a['start']))
+                e['source_order'] = [positions[first['block_id']], first['start']]
+                payload = cards_by_id[e['annotation_id']]['payload']
+                anchors = [*payload['ranges'], *payload.get('declined_context', [])]
+                for anchor in [*anchors, payload.get('pending_range'), payload.get('recommendation_strength_label')]:
+                    if anchor:
+                        literal_quote(anchor, blocks)
+                e['selection'] = witnessed_selection(payload, blocks)
+                e['historical'] = historical_finding(payload)
+                e['places'] = {key: positions[key] + 1 for key in selection_block_ids(payload)}
             for anchor in e.get('shareable', []):
                 anchor['quote'] = literal_quote(anchor, blocks)
                 del anchor['quote_sha256']
             cores=e.pop('cores')
+            if selection:
+                continue
             text=' '.join(literal_quote(a,blocks) for a in cores)
             e.update(block_id=cores[0]['block_id'],excerpt=text[:100]+('…' if len(text)>100 else ''))
         return {**extra, 'entries':entries,'object_bindings':_bindings(con,row,[e['annotation_id'] for e in entries]),

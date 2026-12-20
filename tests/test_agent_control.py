@@ -399,6 +399,26 @@ def test_browser_proof_matches_exact_skipped_case_and_merge(monkeypatch, tmp_pat
         verify()
 
 
+def test_isolated_ci_checker_can_reject_a_non_merge_commit(tmp_path):
+    """Run the workflow step without access to imports from the working tree."""
+    jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
+    step = next(s for s in jobs["test"]["steps"] if s.get("name") == control.STEP)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for path in Path("scripts").glob("*.py"):
+        (scripts / path.name).write_bytes(path.read_bytes())
+    env = {"PATH": os.environ["PATH"], "TMPDIR": str(tmp_path)}
+    for args in (["init", "-q"], ["add", "scripts"],
+                 ["-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base"]):
+        subprocess.run(["git", *args], cwd=tmp_path, env=env, check=True)
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]], cwd=tmp_path,
+        env={**env, "BASE_SHA": "HEAD", "HEAD_SHA": HEAD}, capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert "Expected the merge of the exact PR base and head" in result.stderr, result.stderr
+
+
 def test_browser_evidence_comes_from_required_browser_job(tmp_path):
     jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
     assert "browser" in jobs["test"]["needs"]

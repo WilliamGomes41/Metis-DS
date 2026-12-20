@@ -23,9 +23,11 @@ MILESTONES = (
 )
 
 
-def route_html(current: str, next_step: str, *, second_review: bool) -> str:
+def route_html(current: str, next_step: str, *, second_review: bool, guideline: bool = False) -> str:
     """Render the milestones with ``current`` marked and the next step underneath."""
     shown = [(key, label) for key, label in MILESTONES if key != 'second_review' or second_review]
+    if guideline:
+        shown = [(key, 'Selectie' if key == 'check' else label) for key, label in shown]
     keys = [key for key, _label in shown]
     if current not in keys:
         raise ValueError('unknown_route_milestone')
@@ -62,19 +64,27 @@ def annotation_build_phase(state) -> str:
     return phase if current else ''
 
 
-def annotation_route(*, checking: bool, second_review: bool, finalized: str = '', round_open: bool = False) -> str:
+def annotation_route(*, checking: bool, second_review: bool, finalized: str = '', round_open: bool = False,
+                     guideline: bool = False) -> str:
     """The annotation card and the document check. ``finalized`` is the build state after closing, if any."""
     if finalized == 'running':
         return route_html('build', 'Hierna: Metis bouwt de kennisobjecten. Daarna gaan ze naar de review.',
-                          second_review=second_review)
+                          second_review=second_review, guideline=guideline)
     if finalized == 'succeeded':
-        return route_html('review', 'Hierna: de reviewer beoordeelt elk kennisobject.', second_review=second_review)
+        return route_html('review', 'Hierna: de reviewer beoordeelt elk kennisobject.', second_review=second_review, guideline=guideline)
+    if guideline:
+        if checking:
+            return route_html('check', 'Bekijk de geselecteerde uitspraken en ga door met bouwen.',
+                              second_review=second_review, guideline=True)
+        next_step = ('Open het selectieoverzicht om verder te gaan.' if round_open else
+                     'Kies ‘Ik ben klaar met dit document’ om de geselecteerde uitspraken te bekijken.')
+        return route_html('annotate', next_step, second_review=second_review, guideline=True)
     if checking:
         return route_html('check', 'Gebruik ‘Afronden en bouwen’ zodra de documentcontrole gereed is.',
-                          second_review=second_review)
+                          second_review=second_review, guideline=guideline)
     next_step = ('Open Documentcontrole om de bestaande controle te hervatten.' if round_open else
                  'Kies ‘Ik ben klaar met dit document’ om de documentcontrole te openen.')
-    return route_html('annotate', next_step, second_review=second_review)
+    return route_html('annotate', next_step, second_review=second_review, guideline=guideline)
 
 
 def review_route(state: str | None, *, stage_second: bool, required_second: bool, rebuilding: str = '',
