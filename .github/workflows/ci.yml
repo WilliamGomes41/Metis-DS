@@ -313,7 +313,7 @@ jobs:
 
   suite:
     needs: [change-contract, architecture-boundaries, preflight]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -363,6 +363,21 @@ jobs:
       - run: pip install --no-deps --no-build-isolation -e .
       - name: Require PostgreSQL command-line test tooling before the suite
         run: psql --version
+      # The suite comparison rejects new skips even when the separate browser job passes.
+      - name: Locate the selection tests in the current partition
+        id: selection
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+        run: |
+          plan="$RUNNER_TEMP/selection-shard.json"
+          python -m pytest --collect-only -qq -p scripts.ci_test_shards \
+            --metis-shard-index "$SHARD_INDEX" --metis-shard-count 10 \
+            --metis-shard-manifest "$plan"
+          jq -r '"browser=" + (any(.selected[]; startswith("tests/test_guideline_selection_overview.py::")) | tostring)' \
+            "$plan" >> "$GITHUB_OUTPUT"
+      - name: Install Chromium only for the selection partition
+        if: steps.selection.outputs.browser == 'true'
+        uses: ./.github/actions/install-test-browser
       - name: Measure unchanged database fixture alternatives
         if: matrix.shard == 0
         run: |
@@ -371,7 +386,11 @@ jobs:
       - name: Execute complete suite partition with live test names and timings
         env:
           SHARD_INDEX: ${{ matrix.shard }}
+          SELECTION_BROWSER: ${{ steps.selection.outputs.browser }}
         run: |
+          if [[ "$SELECTION_BROWSER" == true ]]; then
+            export METIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/metis-browser/node_modules/playwright"
+          fi
           mkdir -p output/shard
           python scripts/measure_test_suite.py --output output/shard/result.json \
             --shard-index "$SHARD_INDEX" --shard-count 10

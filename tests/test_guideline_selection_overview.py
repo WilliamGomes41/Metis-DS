@@ -339,7 +339,9 @@ def browser_selection(tmp_path_factory):
         test_desktop_mobile_review_context_exact_revision_and_separate_paths,
     )
 
-    if not os.environ.get("METIS_BROWSER_EXECUTABLE"):
+    # The suite shard uses Playwright's own Chromium. The browser job also
+    # supplies an explicit executable for the other browser scenarios.
+    if not (os.environ.get("METIS_BROWSER_EXECUTABLE") or os.environ.get("METIS_PLAYWRIGHT_MODULE")):
         pytest.skip("Requires the Chromium job")
     output = tmp_path_factory.mktemp("selection")
     test_desktop_mobile_review_context_exact_revision_and_separate_paths(
