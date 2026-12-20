@@ -19,12 +19,14 @@ NORMALIZATION_SCHEMES = ("source_literal_v1",)
 
 SOURCE_LITERAL_STRONG_RE = re.compile(
     r"\bsterk(?:e)?\s*(?:\([^)]*\)\s*)?(?:aanbeveling|advies)\b|"
-    r"\b(?:aanbeveling|advies)\s*[:\-]\s*sterk\b",
+    r"\b(?:aanbeveling|advies)\s*[:\-]\s*sterk\b|"
+    r"\bsterkte van deze aanbeveling is sterk\b",
     re.I,
 )
 SOURCE_LITERAL_WEAK_RE = re.compile(
     r"\bzwak(?:ke)?\s*(?:\([^)]*\)\s*)?(?:aanbeveling|advies)\b|"
-    r"\b(?:aanbeveling|advies)\s*[:\-]\s*zwak\b",
+    r"\b(?:aanbeveling|advies)\s*[:\-]\s*zwak\b|"
+    r"\bsterkte van deze aanbeveling is zwak\b",
     re.I,
 )
 SOURCE_DIRECTIONAL_LABEL_RE = re.compile(

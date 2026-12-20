@@ -50,6 +50,12 @@ EVIDENCE_FUNCTIONS = ('supported_by', 'explains')
 STATUSES = ('draft', 'ready', 'uncertain', 'withdrawn')
 
 
+def has_task_ranges(card):
+    """Identify labelled annotations without assigning roles to historical selections."""
+    return isinstance(card, dict) and any(
+        isinstance(a, dict) and 'tasks' in a for a in card.get('ranges') or [])
+
+
 def card_tasks(object_type):
     """Guideline task IDs stay distinct even when they feed the same card row."""
     if object_type == 'definition':
@@ -125,6 +131,8 @@ def _relationship_history(previous, payload, annotation_id):
     if len(bound)!=len(ranges):
         fail('annotation_relationship_duplicate')
     if previous and payload['status'] != 'withdrawn':
+        # A client that predates task labels can remove an entire relationship,
+        # but must not silently erase the functions of a relationship it keeps.
         for old in previous['ranges']:
             if old.get('tasks') and (retained := bound.get(identity(old))) and 'tasks' not in retained:
                 fail('annotation_client_contract_stale')

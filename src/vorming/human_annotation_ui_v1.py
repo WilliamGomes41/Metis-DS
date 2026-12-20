@@ -11,6 +11,7 @@ from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from src.console_error import ConsoleError
+from src.vorming.annotation_task_bindings import MESSAGES as TASK_MESSAGES
 from src.vorming.annotation_build_results_ui_v1 import build_results
 from src.vorming.annotation_editor_source_routes import QUESTION_ROW, QUESTION_STYLE, guideline_panel, install_source_routes
 from src.vorming.human_annotation_scripts import install_annotation_scripts
@@ -48,9 +49,8 @@ FIELD_LABELS={'subject_span':'Over wie of wat gaat de uitspraak?','predicate_spa
 SOURCE_LABELS={'document_metadata':'Documentgegevens','page_furniture':'Kop- of voettekst',
     'navigation':'Navigatie','document_structure':'Kop of documentstructuur',
     'unformed_meaning':'Nog niet tot een uitspraak gevormd','uncertain_source_role':'Bronfunctie nog onzeker'}
-ERRORS = {
+ERRORS = {**TASK_MESSAGES,
     'annotation_finding_incomplete':'Wijs de volledige bevinding aan als Uitspraak, inclusief de onzekerheid uit de bron.',
-    'annotation_task_incompatible':'Controleer of de gekoppelde passage en het label bij de gekozen vraag horen.',
     HISTORICAL_NEUTRAL:'Deze annotatie heeft een oud opslagformaat. Controleer de selectie en sla de kaart op; Metis zet haar dan om.',
     HISTORICAL_DECISION:'Deze annotatie is opgeslagen in een eerder formaat. Je kunt haar op de annotatiewerkplek bekijken. Omzetten is nodig voordat je haar kunt wijzigen of het document kunt afsluiten.',
     'annotation_core_duplicate':'Deze kernbereiken horen al bij een andere annotatie. Verwijder het dubbele kernbereik of wijs andere kernbereiken aan om dit concept te bewaren. De oorspronkelijke annotatie blijft bewaard.',

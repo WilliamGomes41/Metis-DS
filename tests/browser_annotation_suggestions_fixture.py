@@ -33,8 +33,25 @@ def suggestion_calls():
 
 
 def controlled_transport(url, headers, payload, limits):
-    _transport_calls.append(payload['text']['format']['name'])
-    if payload['text']['format']['name'] == 'application_proposal':
+    name = payload['text']['format']['name']
+    _transport_calls.append(name)
+    if name.startswith('annotation_K'):
+        rows = json.loads(payload['input'][1]['content'])['passages']
+        target = {
+            'annotation_K02': 'Setting: In de thuiszorg.',
+            'annotation_K03': 'Situatie: Tijdens de ochtendronde.',
+            'annotation_K04': 'Rationale: Doe dit alleen bij jeuk.',
+            'annotation_K08': 'Rationale: Doe dit alleen bij jeuk.',
+            'annotation_K09': 'Overweging: De kosten zijn laag.',
+            'annotation_K10': 'Twee onderzoeken ondersteunen deze bevinding over pijn.',
+            'annotation_K12': 'De bewijskracht voor pijn is laag.',
+            'annotation_K13': 'Volgens de werkgroep blijft het effect op pijn onzeker.',
+        }.get(name)
+        numbers = [r['number'] for r in rows if r['text'] == target]
+        if numbers and name == 'annotation_K09':
+            return provider({'status': 'uncertain', 'numbers': []})
+        return provider({'status': 'found' if numbers else 'not_found', 'numbers': numbers})
+    if name == 'application_proposal':
         return application_proposal(json.loads(payload['input'][1]['content']))
     selected = json.loads(payload['input'][1]['content'])['selected']
     text = selected[0]['text']

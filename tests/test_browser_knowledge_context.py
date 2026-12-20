@@ -82,8 +82,8 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                     time.sleep(.1)
             else:
                 pytest.fail((tmp_path/'server.log').read_text())
-            def run_browser_check(filename):
-                subprocess.run([env.get('METIS_BROWSER_NODE', 'node'), str(root/'tests'/filename)],
+            def run_browser_check(filename, *arguments):
+                subprocess.run([env.get('METIS_BROWSER_NODE', 'node'), str(root/'tests'/filename), *arguments],
                                env=env, cwd=root, check=True, timeout=90)
 
             run_browser_check(script)
@@ -123,6 +123,16 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                 env['METIS_BROWSER_OUTPUT'] = str(output)
                 run_browser_check('browser_finding_check.cjs')
                 assert len(list(output.glob('*.png'))) == 6
+            if script == 'browser_card_actions_check.cjs':
+                # Separate browser, document and output on the same live fixture.
+                output = tmp_path / 'fields'
+                output.mkdir()
+                env['METIS_BROWSER_OUTPUT'] = str(output)
+                for width in (1440, 390):
+                    run_browser_check('browser_field_search_check.cjs', str(width))
+                assert {p.name for p in output.glob('*.png')} == {
+                    f'fields-{width}-{step}.png' for width in (1440, 390)
+                    for step in ('independent', 'menu', 'reopened', 'finding')}
             if script == 'browser_card_application_check.cjs':
                 # Exercise both card-level and shared proposals against the same
                 # running application, each in a fresh browser with its own source.

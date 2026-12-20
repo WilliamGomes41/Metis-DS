@@ -15,7 +15,7 @@ from src.review.knowledge_object_state_v1 import derive_ko_state, object_release
 from src.review.knowledge_route_v1 import review_route
 from src.review.ko_document_context_ui_v1 import read_document_context, render_document_context
 from src.review.ko_page_shell_v1 import review_page_shell, source_breadcrumb
-from src.review.ko_receipt_ui_v1 import _review_application, finding_labels, receipt_location, review_type_label
+from src.review.ko_receipt_ui_v1 import _review_application, receipt_location, review_type_label, task_labels
 from src.review.review_assessment_v1 import ReviewAssessment, displayed_review_descriptor
 from src.review.review_cockpit_v1 import found_under_path, knowledge_review_projection
 from src.review.review_duty_v1 import exact_current_approver_ids, reviewer_route_for
@@ -24,6 +24,7 @@ from src.review.review_support_evidence_v1 import recorded_not_applicable
 from src.review.source_context_review_v1 import projection
 from src.vorming.admission_gate_v1 import admission_of
 from src.vorming.heading_parent_list_v1 import heading_visible_text
+from src.vorming.human_annotation_contract_v1 import has_task_ranges
 from src.vorming.human_annotation_projection_v1 import has_literal_support
 from src.vorming.recommendation_semantics_v1 import annotation_strength_label_text
 
@@ -57,15 +58,19 @@ def summary_rows(obj, objects, descriptor=None, *, review_path='richtlijn'):
             rows[label].append((str(item.get('text') or ''),
                                 '' if item.get('status') == 'bound' else 'Nog te controleren', ''))
     if human:
-        finding = finding_labels(obj) or {}
+        labels = task_labels(obj)
+        stale = labels is None and has_task_ranges(human)
         for entry in ((obj.get('metadata') or {}).get('source_bound_context') or {}).get('entries', []):
+            # A stale task must not be reinterpreted as a legacy evidence link.
+            if entry.get('annotation_role') == 'evidence' and labels is None and (stale or 'tasks' in entry):
+                continue
             label = {'exception':'Uitzondering',
                 'evidence':'Onderbouwing', 'explanation':'Toelichting', 'context':'Aanvullende context',
                 'actor':'Uitvoerder', 'timing':'Tijdstip',
                 'list_introduction':'Bronstructuur', 'row_header':'Bronstructuur', 'column_header':'Bronstructuur'}.get(entry.get('annotation_role'))
             text = str(entry.get('text') or '')
-            task_label = finding.get(entry.get('relationship_id'))
-            if text and (task_label or (finding and entry.get('annotation_role') == 'context')):
+            task_label = (labels or {}).get(entry.get('relationship_id'))
+            if text and (task_label or (labels and entry.get('annotation_role') == 'context')):
                 task_label = task_label or ''
                 rows.setdefault(label, []).append((text, task_label, 'aangewezen bronpassage'))
             elif label and text and not any(value[0] == text for value in rows.get(label, [])):

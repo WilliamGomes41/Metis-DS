@@ -47,7 +47,7 @@ async function holdApplicationAnswer(page) {
     const hold = new Promise(resolve => { window.releaseProposal = resolve; });
     Response.prototype.json = async function (...args) {
       const result = await decode.apply(this, args);
-      if (new URL(this.url).pathname === '/annotations/application-proposal') {
+      if (new URL(this.url).pathname === '/annotations/application-proposal' && result.task === 'K04') {
         Response.prototype.json = decode;
         window.earlierProposals = result.proposals;
         await hold;
@@ -221,7 +221,8 @@ async function exercise(page, width) {
   await assertDefinition();
   assert.equal(await controls.locator('[data-application=accept]').count(), 0);
   assert.deepEqual(calls.filter(([path, kind]) => path !== '/annotations/suggest' || kind !== 'definition'),
-    width === 1440 ? [['/annotations/suggest','recommendation'], ['/annotations/application-proposal','recommendation']] : []);
+    width === 1440 ? [['/annotations/suggest','recommendation'],
+      ...Array.from({length:10}, () => ['/annotations/application-proposal','recommendation'])] : []);
   await save(complete);
   await page.reload();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();

@@ -13,7 +13,7 @@ from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
 from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
 from src.vorming.admission_gate_v1 import literal_field_codes
-from src.vorming.annotation_task_bindings import checked_tasks, validate_finding
+from src.vorming.annotation_task_bindings import check_application, checked_tasks, validate_finding
 from src.vorming.human_annotation_contract_v1 import (
     CORE_FIELDS, EVIDENCE_FUNCTIONS, ROLES as ANNOTATION_ROLES, STATUSES,
     _relationship_history, _validate_historical_links, document_decisions, fail, historical_finding,
@@ -94,6 +94,8 @@ def _validate(selection, blocks):
             fail('annotation_core_required')
         if kind == 'factual_finding':
             validate_finding(selection)
+        if any('tasks' in a for a in result):
+            check_application(ranges)
         evidence = any(a['role']=='evidence' for a in result)
         # #1060: the worker links evidence when the source has it. Whether a claim
         # without linked evidence needs none is the reviewer's decision, which the
