@@ -133,6 +133,10 @@ def is_complete(selected, evidence=None):
     if (_LINK.search(text) or not has_terminal_sentence_boundary(text)
             or text.endswith(('?', '...')) or len(_words(text)) < 3):
         return False
+    # Legacy cards can also contain complete passive statements. A bare
+    # auxiliary without a participle does not complete the selection.
+    if re.search(r'\s(?:wordt|worden|werd|werden)\s+(?:\w+\s+)*\w{3,}(?:d|t|en)[.!]$', text, re.IGNORECASE):
+        return True
     return bool((IMPERATIVE_RE.match(text) and re.match(r'\w+\s+(?:de|het|een)\s+', text, re.IGNORECASE))
                 or re.search(r'\s(?:verklaart|beschrijft|veroorzaakt|beïnvloedt)\s+\w', text, re.IGNORECASE))
 

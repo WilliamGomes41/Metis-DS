@@ -118,7 +118,7 @@ def test_no_second_term_selection_for_separate_description():
 
 @pytest.mark.parametrize('parts', [
     ('Huidletsel',), ('Het zorgplan',), ('Het zorgplan.',), ('Een overzicht van afspraken.',),
-    ('Contact met een zorgverlener.',), ('Onderzoek naar de huid.',),
+    ('Contact met een zorgverlener.',), ('De huid wordt.',), ('Onderzoek naar de huid.',),
     ('Chronische', 'niet genezende wond.'), ('Chronische', 'pijn'), ('Chronische', 'pijn.'), ('Chronische', 'pijn is een symptoom.'),
     ('Beschadiging', 'van de huid.'), ('Smetten', 'In het verpleeghuis.'),
     ('Het zorgplan', 'Het zorgplan.'), ('Zorgplan is het zorgplan.',),
@@ -142,6 +142,8 @@ def test_term_stays_bound_while_waiting_for_more_core_text():
 
 @pytest.mark.parametrize('parts', [
     ('De kwetsbare huid verklaart de pijn.',),
+    ('De huid wordt dagelijks gecontroleerd.',),
+    ('De wond wordt verbonden.',),
     ('Controleer de huid dagelijks.', 'Bespreek de bevindingen.'),
 ])
 def test_existing_manual_type_correction_does_not_invent_new_evidence(parts):
