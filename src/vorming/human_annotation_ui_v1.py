@@ -1243,7 +1243,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             body += (f'<form method="post" action="/annotations/build/recovery">{fields}'
                      '<label>Behandelaar <select name="recipient" required>'
                      '<option value="">Kies een bevoegde behandelaar</option>' + options + '</select></label>'
-                     f'<p><button class="btn-primary" type="submit"{pending}>{action}</button></p></form>')
+                     f'<p><button class="btn-primary" type="submit">{action}</button></p></form>')
         else:
             body += '<p>Wijs eerst een bevoegde researcher of reviewer aan volgens de bestaande afspraken voor dit document.</p>'
         body += ('<details><summary>Technische details</summary>'
