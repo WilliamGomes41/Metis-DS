@@ -1,0 +1,16 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "b121e704b9419ad756c0d49195c5593ad3407e40526bb7bb26bb2fbdad450b0d",
+    "AC2": "28fe5a92a92074a3d74af74ef4cf8d8ff3a3688dedf68e64e8bdbaa27bffe9e0",
+    "AC3": "d425a540fdd9136ffacbdb230827a8967f8580995e226209370df698aab48e47"
+  },
+  "github": 1640,
+  "linear": "MET-351",
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "tests": {
+    "AC1": "tests/test_agent_control.py::test_local_push_runs_only_mapped_cases_after_required_checks",
+    "AC2": "tests/test_agent_control.py::test_each_criterion_requires_its_own_executed_test_or_open_deploy_observation",
+    "AC3": "tests/test_agent_control.py::test_suite_checks_merge_tree_and_actual_test_on_trusted_map"
+  }
+}

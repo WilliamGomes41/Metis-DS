@@ -26,6 +26,8 @@ Voer de opdrachten voor de planning uit vanuit een vertrouwde installatie van de
 3. Haal main opnieuw op. Laat de vertrouwde regisseur voor die werkbranch `python -m scripts.agent_proof prepare MET-211 /pad/naar/werkbranch` uitvoeren. Het resultaat blijft in de gitdirectory en geldt voor één branch, basis en commit. De push moet binnen vijftien minuten starten.
 4. Push één gelijknamige werkbranch naar origin met de normale repositoryomgeving, PostgreSQL en Chromium. De hook draait de verplichte controles en koppelt de lokale JUnit-uitkomst per criterium aan de commit. Bij een fout, een gewijzigde basis of gewijzigde bestanden stopt de push. Wijzigingen vragen een nieuwe controle.
 
+Voor alle wijzigingsklassen volgt de hook [de lokale verificatieafspraken](../../AGENTS.md#verify). Na de basiscontroles en de verplaatsingscontrole voert pytest uitsluitend de exacte test-ID’s uit de gevalideerde toetslijst uit. Een lege selectie blokkeert de push. Voer aanvullende gerichte proeven voor risico’s en foutgevallen apart uit. GitHub Actions draait de volledige suite parallel en controleert het bewijs op de actuele PR. Leg een concrete aanleiding voor een volledige lokale diagnose vooraf vast.
+
 De lokale hook beschermt deze route. Een andere clone, een API-aanroep of het overslaan van de hook valt daarbuiten. Laat de agent in een beheerde omgeving alleen via de regisseur schrijven. Onder het gedeelde account blijft die scheiding een operationele afspraak.
 
 ## Beoordelen en besluiten
