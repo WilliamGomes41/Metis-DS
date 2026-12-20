@@ -34,7 +34,9 @@ TOPIC = {
     'exception': re.compile(r'\b(?:^(?:deze |de )?richtlijn geldt niet bij|geldt niet (?:voor|in)|'
                             r'niet (?:van toepassing|bedoeld) (?:op|voor|in)|'
                             r'buiten (?:de |het )?(?:reikwijdte|bereik|toepassingsgebied|scope)|'
-                            r'uitgezonderd|uitgesloten|geen betrekking op|sluit .+ uit)\b'),
+                            r'uitgesloten|geen betrekking op|sluit .+ uit|'
+                            r'(?P<qualifier>uitgezonderd|m\.u\.v(?=\.)|met uitzondering van|behalve|'
+                            r'maar niet (?:voor|in|bij)))\b'),
 }
 LOCAL = re.compile(r'\b(?:onderzoek\w*|studie\w*|aanbeveling\w*|voorbeeld\w*|beoogde gebruikers|'
                    r'geen bewijs|onvoldoende bewijs|bewijs ontbreekt|ontbreekt bewijs|sluit geen)\b')
@@ -69,6 +71,42 @@ def _sentence_spans(text):
         yield start, len(text.rstrip())
 
 
+def _included_before_exclusion(role, before, direct):
+    """A label followed by a comma list does not assert inclusion."""
+    if not direct:
+        return False
+    # "De richtlijn geldt voor ..." asserts inclusion. A bare field label
+    # requires a separate clause, not just another comma in a list.
+    separator = r';|\bmaar\b' if ':' in direct.group() else r'[,;]|\bmaar\b'
+    clauses = re.split(separator, before, maxsplit=1)
+    return len(clauses) == 2 and bool(TOPIC[role].search(clauses[0]))
+
+
+def _positive_statement(role, sentence, direct):
+    """A heading or the excluded group alone is not a positive answer."""
+    content = sentence[direct.end():].lstrip() if direct else sentence
+    if not content or content.startswith(('niet ', 'geen ')) or sentence.rstrip(': ') == 'setting':
+        return False
+    exclusion = TOPIC['exception'].search(sentence)
+    if not exclusion:
+        return True
+    before = sentence[direct.end() if direct else 0:exclusion.start()].rstrip()
+    if not TOPIC[role].search(before):
+        return False
+    if exclusion.group() in {'uitgezonderd', 'uitgesloten'}:
+        # A qualifier introduces the excluded group. A passive predicate
+        # ("kinderen zijn hiervan uitgezonderd") excludes the subject itself.
+        following = sentence[exclusion.end():]
+        clause = re.split(r'[,;]', before)[-1]
+        if (exclusion.group() == 'uitgezonderd' and re.search(r'\w', following)
+                and not re.search(r'\b(?:zijn|is|worden|wordt)\b', clause)):
+            return True
+        return _included_before_exclusion(role, before, direct)
+    if exclusion.group('qualifier'):
+        return True
+    return bool(direct and before.endswith((',', ';', ' maar')))
+
+
 def _passages(role, blocks):
     """Use only the requested topic, even when two tasks share one source block."""
     for block in blocks:
@@ -92,16 +130,20 @@ def _passages(role, blocks):
             recipients = TOPIC['population'].search(sentence)
             if readers and (not recipients or readers.start() < recipients.start()):
                 continue
-            if role != 'exception' and TOPIC['exception'].search(sentence):
-                continue
+            direct = DIRECT[role].match(sentence)
             domain = ANY_DOMAIN.search(quote)
-            direct = DIRECT[role].search(sentence)
-            if domain and DIRECT['population'].match(sentence) and recipients and recipients.start() < domain.start():
-                if role == 'scope':
-                    start += domain.start()
-                    quote = text[start:end]
-                    direct = True
-                elif role == 'population':
+            # Only split a trailing setting. A subsequent qualification can
+            # restrict the population and must remain in the literal passage.
+            split = (domain and not TOPIC['exception'].search(sentence, domain.end())
+                     and DIRECT['population'].match(sentence) and recipients and recipients.start() < domain.start())
+            if split and role == 'scope':
+                start += domain.start()
+                quote = text[start:end]
+                direct = True
+            elif role != 'exception':
+                if not _positive_statement(role, sentence, direct):
+                    continue
+                if split:
                     quote = quote[:domain.start()].rstrip(' ,')
             if not quote or not (priority or direct or 'richtlijn' in sentence or 'reikwijdte' in sentence):
                 continue
