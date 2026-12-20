@@ -99,12 +99,19 @@ import {bindRange} from '/annotations/binding.mjs';
     exception: ['Wijs aan in welk geval iets anders geldt en wat de bron voor dat geval zegt, als ze dat vermeldt.'],
     context: ['Wijs aan wat nodig is om de uitspraak te begrijpen of uit te voeren, bijvoorbeeld een lijst, definitie of tabelkop.'],
     strength_label: ['Wijs alleen de sterkteaanduiding aan die direct bij deze aanbeveling staat.'],
+    criteria: ['Wijs de klinische kenmerken aan die bij deze bevinding horen. Houd de aanhef en de bijbehorende lijst bij elkaar.'],
+    certainty: ['Wijs de bewijskracht bij deze uitkomstmaat aan. Controleer in een tabel de rij en de kolom. Een sterktelabel bij een advies hoort hier niet.'],
     evidence: ['Wijs de redenen of het bewijs voor de uitspraak aan. Een onderzoeksvraag of oproep tot vervolgonderzoek geeft op zichzelf geen onderbouwing.'],
   };
   const DEFINITION_HELP = {
     core: ['Wijs het begrip en de volledige omschrijving aan. Staan ze apart? Voeg elk deel in leesvolgorde toe aan Uitspraak.'],
     condition: ['Wijs de kenmerken of criteria aan die bepalen wat wel of niet onder dit begrip valt.'],
     context: ['Wijs tekst aan die je nodig hebt om deze omschrijving te begrijpen, zoals een lijstinleiding.'],
+  };
+  const FINDING_HELP = {
+    core: ['Wijs de volledige bevinding aan. Neem de groep, vergelijking, uitkomst en onzekerheid over zoals ze in de bron staan.',
+      'Dient de tekst alleen als reden voor een aanbeveling? Koppel hem dan als onderbouwing bij die aanbeveling.'],
+    evidence: ['Kies Wetenschappelijke onderbouwing voor onderzoeksresultaten of Deskundigenoordeel voor een oordeel van experts. Wijs de bewijskracht apart aan.'],
   };
   const helpOpen=new Set();
   const savedRows=new Map();
@@ -125,8 +132,12 @@ import {bindRange} from '/annotations/binding.mjs';
   const documentPanel=el('document-context');
   // Only guideline cards have a question. The question steers requests, never the saved source text.
   const question=el('question');
+  const findingTasks=state.card_tasks?.factual_finding;
+  const finding=()=>entry.object_type==='factual_finding' && !!findingTasks;
+  const findingRows={K06:'criteria',K12:'certainty',K10:'evidence',K13:'evidence'};
   const questionTasks=()=>state.card_tasks?.[question?.value];
-  const questionRequest=()=>question && question.value!=='legacy' ? {question:question.value} : {};
+  const questionRequest=()=>finding() ? {question:entry.object_type} :
+    question && question.value!=='legacy' ? {question:question.value} : {};
   const definitionTask=()=>questionTasks()?.K11;
   const roleLabel=role=>role==='condition' && definitionTask() ? definitionTask().label : ROLE_LABELS[role] || ROLE_LABELS.context;
   // Additional context is always available by hand, even without a search task.
@@ -273,7 +284,8 @@ import {bindRange} from '/annotations/binding.mjs';
   // The meaning parts a kind has: the kernel binds exactly these, and a kind keeps no others.
   function relevantFields(kind) {
     const relevant=new Set(['subject_span','predicate_span',...(fieldContract.type_fields[kind] || [])]);
-    if(kind==='recommendation') for(const field of ['actor_span','target_group_span','scope_span','condition_span']) relevant.add(field);
+    if(kind==='recommendation' || kind==='factual_finding')
+      for(const field of ['actor_span','target_group_span','scope_span','condition_span']) relevant.add(field);
     if(kind==='definition' && entry.ranges.some(span=>span.role==='condition')) relevant.add('condition_span');
     return relevant;
   }
@@ -319,14 +331,15 @@ import {bindRange} from '/annotations/binding.mjs';
   }
 
   // Bind the selected source range using its existing annotation role.
-  function bindAs(role) {
+  function bindAs(role,task) {
     try {
       // What the card links belongs; '−' simply removes it. Evidence supports the statement.
-      entry=bindRange(entry,selected,{role,evidenceFunction:'supported_by'},fieldContract).entry;
+      entry=bindRange(entry,selected,{role,task,evidenceFunction:'supported_by'},fieldContract).entry;
+      if(role==='evidence') entry.evidence_not_applicable=false;
       if(role===definitionTask()?.role) clearApplicationProposals();
       // #1258: proposals belong to the statement they were made for; a changed statement drops them.
       if(role==='core') {
-        if(questionTasks()) {
+        if(questionTasks() || finding()) {
           if(rangeOrder.has(linkId(entry.ranges.at(-1)))) {
             rememberOrder();
             entry.ranges.sort((a,b)=>rangeOrder.get(linkId(a))-rangeOrder.get(linkId(b)));
@@ -351,7 +364,7 @@ import {bindRange} from '/annotations/binding.mjs';
     if(!other) return field==='defined_term';
     return other.block_id!==span.block_id || other.end<=span.start || span.end<=other.start;
   }
-  async function useAs(kind) {
+  async function useAs(kind,task) {
     if(!selected || finalizing || deriving) return;
     if(kind==='core') {bindAs('core');if(selected) return;await derive();return;}
     if(kind==='defined_term' || kind==='definiens_span') {
@@ -369,15 +382,15 @@ import {bindRange} from '/annotations/binding.mjs';
       window.getSelection().removeAllRanges();
       change();render();await runCheck();return;
     }
-    if(kind==='evidence') entry.evidence_not_applicable=false;
-    bindAs(kind);await runCheck();
+    bindAs(kind,task);await runCheck();
   }
   // The menu next to the selection: the selection goes where the worker chooses. Without a statement it can only
   // become the statement; with one, 'Uitspraak' adds the next piece of it.
-  function add(kind) {
+  function add(kind,task) {
     (async()=>{
       if(finalizing || deriving || !selected) return;
-      await useAs(hasCore() ? kind : 'core');
+      if(task && (!finding() || findingTasks[task]?.role!==kind)) return;
+      await useAs(hasCore() ? kind : 'core',task);
     })().catch(()=>{});
   }
   function onSelection() {
@@ -385,8 +398,12 @@ import {bindRange} from '/annotations/binding.mjs';
     renderCard();
     if(!hasCore()) runCheck();
   }
-  function removeRange(anchor) {
+  function removeRange(anchor,task) {
     const index=entry.ranges.indexOf(anchor);if(index<0) return;
+    if(task && anchor.tasks.length>1) {
+      anchor.tasks=anchor.tasks.filter(code=>code!==task);
+      change();render();runCheck();return;
+    }
     entry.ranges.splice(index,1);clearDependentFields(anchor);
     if(entry.document_links) entry.document_links=entry.document_links.filter(link=>!link.accepted || !sameRole(link,anchor));
     // '−' means: this does not belong. For a list introduction that is the answer to Metis' proposal.
@@ -415,9 +432,9 @@ import {bindRange} from '/annotations/binding.mjs';
     const rest=anchor ? entry.ranges.filter(a=>a.role==='core' && a!==anchor) : [];
     if(!rest.length && !built()) {discardObject().catch(()=>{});return;}
     clearApplicationProposals();
-    if(questionTasks()) rememberOrder();
+    if(questionTasks() || finding()) rememberOrder();
     entry.ranges=entry.ranges.filter(a=>anchor ? a!==anchor : a.role!=='core');
-    if(questionTasks()) {
+    if(questionTasks() || finding()) {
       if(anchor) clearDependentFields(anchor);
       entry.recommendation_semantics=null;
     } else {
@@ -477,7 +494,7 @@ import {bindRange} from '/annotations/binding.mjs';
     return [sign('+',acceptLabel+': '+proposal.quote,true),sign('−',declineLabel+': '+proposal.quote,false)];
   }
   function applicationLine(dd,label,proposal) {
-    const task=questionTasks()?.[proposal.task];
+    const task=(finding() ? findingTasks : questionTasks())?.[proposal.task];
     const origin=task ? 'Voorstel van Metis · '+task.label : 'Voorstel van Metis';
     const [yes,no]=proposalLine(dd,proposal,origin,'Overnemen bij '+label,'Afwijzen, hoort niet bij '+label,
       accept=>answerApplication([proposal],accept));
@@ -499,7 +516,7 @@ import {bindRange} from '/annotations/binding.mjs';
       if(appRequest!==controller) return;
       if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision)
         throw Error('Je kaart is intussen gewijzigd.');
-      const tasks=questionTasks();
+      const tasks=finding() ? findingTasks : questionTasks();
       appProposals=data.proposals.filter(p=>(!tasks || tasks[p.task]?.role===p.role) &&
         !documentFields.get(p.role)?.ranges.some(span=>sameSpan(p,span)));
       appNote=appProposals.length ? '' : definitionTask()
@@ -529,7 +546,8 @@ import {bindRange} from '/annotations/binding.mjs';
       // Like choosing Onderbouwing by hand: linked evidence replaces an earlier 'not applicable'.
       if(proposal.role==='evidence') entry.evidence_not_applicable=false;
       const evidenceFunction=questionTasks()?.[proposal.task]?.evidence_function || 'supported_by';
-      try {entry=bindRange(entry,proposal,{role:proposal.role,evidenceFunction},fieldContract).entry;added=true;}
+      const task=finding() && findingRows[proposal.task] ? proposal.task : undefined;
+      try {entry=bindRange(entry,proposal,{role:proposal.role,evidenceFunction,task},fieldContract).entry;added=true;}
       catch(error) {status(error.message);}
     }
     if(!appProposals.length) sendApplicationAnswers();
@@ -595,6 +613,7 @@ import {bindRange} from '/annotations/binding.mjs';
   }
 
   question?.addEventListener('change',()=>{
+    showApplicationChoices(false);
     // The question stays available during a request. A late answer must never own the new card.
     const interrupted=deriving;
     if(meaningRequest) {
@@ -830,8 +849,8 @@ import {bindRange} from '/annotations/binding.mjs';
       if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision || JSON.stringify(data.basis)!==JSON.stringify(basis))
         throw Error('Je selectie of opgeslagen werk is gewijzigd. Het oude voorstel is niet toegepast.');
       // Ordinary draft save remains the only writer; no approval/status shortcut.
-      if(questionTasks()) {
-        if(data.object_type!==question.value) throw Error('Het voorstel past niet bij de gekozen vraag.');
+      if(questionTasks() || finding()) {
+        if(data.object_type!==questionRequest().question) throw Error('Het voorstel past niet bij de gekozen vraag.');
         keepLinkedFields(data.field_evidence);
       } else entry.object_type=data.object_type;
       entry.field_evidence=data.field_evidence;
@@ -968,6 +987,7 @@ import {bindRange} from '/annotations/binding.mjs';
   // it; it comes right after the source block, so Tab reaches it from a keyboard selection.
   const menu=document.createElement('span'),menuButtons={};
   const applicationButton=document.createElement('button'),applicationChoices=document.createElement('span');
+  const evidenceChoices=document.createElement('span'),findingButtons={};
   const documentChoices=document.createElement('span');
   // This one selection is for the guideline. It never becomes a provisional statement
   // or triggers the card's autosave, even when the annotator pauses over the menu.
@@ -988,6 +1008,7 @@ import {bindRange} from '/annotations/binding.mjs';
     }
   }
   function showApplicationChoices(open) {
+    evidenceChoices.hidden=true;
     applicationChoices.hidden=!open;
     applicationButton.setAttribute('aria-expanded',String(open));
   }
@@ -996,7 +1017,13 @@ import {bindRange} from '/annotations/binding.mjs';
     menu.setAttribute('aria-label','Selectie toevoegen aan');menu.hidden=true;
     const addButton=(parent,role,label)=>{
       const button=document.createElement('button');button.type='button';button.dataset.add=role;button.textContent=label;
-      button.addEventListener('click',()=>add(role));menuButtons[role]=button;parent.append(button);
+      button.addEventListener('click',()=>{
+        if(role!=='evidence' || !finding()) return add(role);
+        evidenceChoices.hidden=!evidenceChoices.hidden;
+        renderMenu();
+        if(!evidenceChoices.hidden) evidenceChoices.querySelector('button').focus();
+      });
+      menuButtons[role]=button;parent.append(button);
     };
     addButton(menu,'core',ROLE_LABELS.core);
     addButton(menu,'defined_term','Begrip');
@@ -1014,6 +1041,18 @@ import {bindRange} from '/annotations/binding.mjs';
     menu.append(applicationButton,applicationChoices);
     showApplicationChoices(false);
     for(const [role,label] of EXTRA_ROLES) addButton(menu,role,label);
+    if(findingTasks) {
+      evidenceChoices.id='annotation-evidence-choices';evidenceChoices.className='annotation-application-choices';
+      evidenceChoices.setAttribute('role','group');evidenceChoices.setAttribute('aria-label','Onderbouwing');
+      menuButtons.evidence.after(evidenceChoices);
+      for(const [code,row] of Object.entries(findingRows)) {
+        const {role,label}=findingTasks[code];
+        const button=action(row==='evidence' ? evidenceChoices : menu,label,()=>add(role,code),'');
+        button.dataset.task=code;findingButtons[code]=button;
+      }
+      menuButtons.evidence.before(findingButtons.K12);
+      findingButtons.K06.remove();
+    }
     if(documentPanel) {
       documentChoices.className='annotation-application-choices';documentChoices.hidden=true;
       documentChoices.setAttribute('role','group');documentChoices.setAttribute('aria-label','Opslaan voor de richtlijn');
@@ -1045,6 +1084,8 @@ import {bindRange} from '/annotations/binding.mjs';
           selectDocumentText(false);block?.focus();
         } else if(!applicationChoices.hidden) {
           showApplicationChoices(false);renderMenu();applicationButton.focus();
+        } else if(!evidenceChoices.hidden) {
+          evidenceChoices.hidden=true;renderMenu();menuButtons.evidence.focus();
         } else {
           const block=menu.previousElementSibling;dismissMenu();block?.focus?.();
         }
@@ -1104,15 +1145,28 @@ import {bindRange} from '/annotations/binding.mjs';
       menuButtons.condition.textContent=ROLE_LABELS.condition;
     }
     const choosingApplication=core && !applicationChoices.hidden;
+    if(finding()) {
+      if(!findingButtons.K06.isConnected) applicationChoices.append(findingButtons.K06);
+      menuButtons.evidence.setAttribute('aria-controls',evidenceChoices.id);
+      menuButtons.evidence.setAttribute('aria-expanded',String(!evidenceChoices.hidden));
+    } else {
+      findingButtons.K06?.remove();
+      evidenceChoices.hidden=true;
+      menuButtons.evidence.removeAttribute('aria-controls');
+      menuButtons.evidence.removeAttribute('aria-expanded');
+    }
+    const choosingEvidence=core && !evidenceChoices.hidden;
+    if(findingButtons.K12) findingButtons.K12.hidden=!finding() || !core || selectingDocument || choosingApplication || choosingEvidence;
     documentChoices.hidden=!selectingDocument;
     for(const button of documentChoices.children) button.disabled=!!documentFields.get(button.dataset.documentAdd)?.pending;
-    menuButtons.core.hidden=choosingApplication || selectingDocument;
+    menuButtons.core.hidden=choosingApplication || choosingEvidence || selectingDocument;
     for(const field of ['defined_term','definiens_span'])
       menuButtons[field].hidden=!canBindDefinition(field,target);
     for(const [role] of APPLICATION_ROLES) menuButtons[role].hidden=!core || selectingDocument || !supportsRole(role);
-    applicationButton.hidden=!!boundary || !core || selectingDocument || !APPLICATION_ROLES.some(([role])=>supportsRole(role));
+    applicationButton.hidden=!!boundary || !core || selectingDocument || choosingEvidence || !APPLICATION_ROLES.some(([role])=>supportsRole(role));
     for(const [role] of EXTRA_ROLES)
-      menuButtons[role].hidden=selectingDocument || !core || choosingApplication || !supportsRole(role) || (role==='strength_label' && entry.object_type!=='recommendation');
+      menuButtons[role].hidden=selectingDocument || !core || choosingApplication || (choosingEvidence && role!=='evidence') ||
+        !supportsRole(role) || (role==='strength_label' && entry.object_type!=='recommendation');
     menu.hidden=false;
     // Below the selection: a phone shows its own menu above it.
     const rects=[...range.getClientRects()].filter(r=>r.width || r.height),last=rects.at(-1) || range.getBoundingClientRect();
@@ -1154,7 +1208,12 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   function renderRows() {
     const boundary=definitionTask();
-    const core=entry.ranges.filter(a=>a.role==='core'),evidence=entry.ranges.filter(a=>a.role==='evidence');
+    const core=entry.ranges.filter(a=>a.role==='core');
+    // Never turn a previous evidence link into a scientific or expert claim by changing the question.
+    const previous=entry.ranges.filter(a=>a.tasks ? !finding() :
+      a.role==='evidence' && finding() || APP_ROLES.has(a.role) && !supportsRole(a.role));
+    const evidence=entry.ranges.filter(a=>a.role==='evidence' && !previous.includes(a) &&
+      (!a.tasks || a.tasks.some(code=>findingRows[code]==='evidence')));
     const done=entry.status==='ready' && dirty===committed && !built(),current=checkIsCurrent(),provisional=!core.length && !!selected;
     const instruction=needsQuestion() ? 'Kies eerst een centrale vraag' : 'Selecteer de uitspraak in de bron';
     el('simple-heading').textContent=!core.length && !selected ? instruction : done ? 'Klaar voor documentcontrole' : '';
@@ -1165,15 +1224,23 @@ import {bindRange} from '/annotations/binding.mjs';
     let beforeType=typeDt.isConnected ? typeDt : null;
     const hint=(dd,value)=>{const p=document.createElement('p');p.textContent=value;p.className='annotation-hint';dd.append(p);};
     const sign=(parent,glyph,label,run,pressed=null)=>{const button=document.createElement('button');button.type='button';button.className='annotation-sign';button.textContent=glyph;button.setAttribute('aria-label',label);button.title=label;if(pressed!==null) button.setAttribute('aria-pressed',String(pressed));button.addEventListener('click',run);parent.append(button);return button;};
-    const line=(dd,value,label,remove,anchor)=>{
+    const line=(dd,value,label,remove,anchor,sublabel)=>{
       const div=document.createElement('div'),p=document.createElement('p');div.className='annotation-line';
       const origin=anchor && entry.document_links?.find(item=>item.accepted && sameRole(item,anchor));
       if(origin) {
         const source=passageLink(anchor,'Richtlijn · '+documentLabels[origin.role]+' · versie '+origin.revision);
         source.className='annotation-proposal-label';p.append(source);
       }
+      if(sublabel) {
+        const source=passageLink(anchor,sublabel);
+        source.className='annotation-proposal-label';p.append(source);
+      }
       const quote=document.createElement('span');quote.textContent=value;
       p.append(quote);div.append(p);sign(div,'−',label,remove);dd.append(div);
+    };
+    const taskLine=(dd,anchor,code,showLabel)=>{
+      const label=findingTasks[code].label;
+      line(dd,anchor.quote,label+' weghalen: '+anchor.quote,()=>removeRange(anchor,code),anchor,showLabel ? label : null);
     };
     // #1067: a '?' opens what to select in this row, under the row itself; it stays open while you work.
     const explain=(name,dd,key,label)=>{
@@ -1182,7 +1249,8 @@ import {bindRange} from '/annotations/binding.mjs';
       button.setAttribute('aria-label','Uitleg bij '+label);button.setAttribute('aria-controls','annotation-help-'+key);
       button.setAttribute('aria-expanded',String(helpOpen.has(key)));
       box.id='annotation-help-'+key;box.className='annotation-help';box.hidden=!helpOpen.has(key);
-      const parts=boundary && DEFINITION_HELP[key] ? DEFINITION_HELP[key] : key==='core' && entry.object_type==='recommendation'
+      const parts=finding() && FINDING_HELP[key] ? FINDING_HELP[key] :
+        boundary && DEFINITION_HELP[key] ? DEFINITION_HELP[key] : key==='core' && entry.object_type==='recommendation'
         ? [...HELP.core, 'Een los sterktelabel kun je apart aanwijzen.'] : HELP[key];
       for(const part of parts) {
         const p=document.createElement('p');p.textContent=part;box.append(p);
@@ -1198,13 +1266,16 @@ import {bindRange} from '/annotations/binding.mjs';
       const name=document.createElement('span'),text=document.createElement('span');
       if(kind) {dt.replaceChildren();for(const child of [...dd.childNodes]) if(child!==kindBox) child.remove();}
       else {dt.dataset.row=key;dd.dataset.row=key;}
-      if(applicationRoles.has(key) || key==='exception' || key==='context') dt.dataset.related='true';
+      if(applicationRoles.has(key) || key==='exception' || key==='context' || key==='criteria') dt.dataset.related='true';
       text.textContent=label;name.className='annotation-row-name';name.append(text);dt.append(name);
       if(HELP[key]) explain(name,dd,key,label);
       if(kind && kindBox.parentNode===dd) for(const child of [...dd.childNodes]) if(child!==kindBox) dd.insertBefore(child,kindBox);
       build(dd);
       if(!boundary && core.length && documentFields.has(key)) documentSuggestions(dd,documentFields.get(key));
-      if(APP_ROLES.has(key)) for(const proposal of appProposals.filter(p=>p.role===key)) applicationLine(dd,label,proposal);
+      for(const proposal of appProposals) {
+        const target=finding() && findingRows[proposal.task] || proposal.role;
+        if(APP_ROLES.has(proposal.role) && target===key) applicationLine(dd,label,proposal);
+      }
       if(kind) {if(!dt.isConnected) rows.append(dt,dd);beforeType=null;}
       else if(beforeType) {rows.insertBefore(dt,beforeType);rows.insertBefore(dd,beforeType);}
       else rows.append(dt,dd);
@@ -1240,6 +1311,12 @@ import {bindRange} from '/annotations/binding.mjs';
     // #1067: the kind of statement is a row like the others: Metis proposes it, anyone working in the card corrects it.
     if(showType) row('type','Soort',dd=>{
       // The control stays mounted (see typeDd), so a choice in progress keeps its focus.
+      // Entering the legacy form from a finding keeps the current value visible until corrected.
+      const currentFinding=kindSelect.querySelector('option[value="factual_finding"]');
+      if(finding() && !currentFinding) {
+        const option=new Option('Kennisbevinding',entry.object_type);
+        option.disabled=true;kindSelect.add(option);
+      } else if(!finding()) currentFinding?.remove();
       if(document.activeElement!==kindSelect) kindSelect.value=entry.object_type || '';
       kindSelect.disabled=saving;kindSelect.options[0].disabled=!!entry.object_type;
       if(kindBox.parentNode!==dd) dd.append(kindBox);
@@ -1258,8 +1335,11 @@ import {bindRange} from '/annotations/binding.mjs';
       if(supportsRole('exception')) row('exception',ROLE_LABELS.exception,dd=>{
         for(const a of entry.ranges.filter(a=>a.role==='exception')) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a),a);
       });
+      if(finding()) row('criteria',findingTasks.K06.label,dd=>{
+        for(const a of entry.ranges.filter(a=>a.tasks?.includes('K06'))) taskLine(dd,a,'K06');
+      });
       if(supportsRole('context')) row('context',ROLE_LABELS.context,dd=>{
-        const context=entry.ranges.filter(a=>!applicationRoles.has(a.role) && !['core','evidence','exception'].includes(a.role));
+        const context=entry.ranges.filter(a=>!a.tasks && !applicationRoles.has(a.role) && !['core','evidence','exception'].includes(a.role));
         for(const a of context) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
         for(const proposal of proposals) {
           const div=document.createElement('div'),text=document.createElement('p'),label=document.createElement('span'),quote=document.createElement('span'),signs=document.createElement('span');
@@ -1279,20 +1359,29 @@ import {bindRange} from '/annotations/binding.mjs';
           change();render();runCheck();
         });
       });
+      if(finding()) row('certainty',findingTasks.K12.label,dd=>{
+        for(const a of entry.ranges.filter(a=>a.tasks?.includes('K12'))) taskLine(dd,a,'K12');
+      });
       if(supportsRole('evidence')) row('evidence','Onderbouwing',dd=>{
-        for(const a of evidence) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
+        for(const a of evidence) {
+          if(!a.tasks) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
+          else for(const code of a.tasks) if(findingRows[code]==='evidence') taskLine(dd,a,code,true);
+        }
         // An earlier explicit choice stays visible and removable; the card no longer asks for it.
         if(!evidence.length && entry.evidence_not_applicable) line(dd,'Vastgelegd als niet van toepassing.','Keuze weghalen: niet van toepassing',()=>{setNoEvidence(false).catch(()=>{});});
-        if(core.length && !evidence.length && !entry.evidence_not_applicable) hint(dd,'Niets gekoppeld. Staat de onderbouwing in de bron? Selecteer haar en kies Onderbouwing.');
+        if(core.length && !evidence.length && !entry.evidence_not_applicable) hint(dd,finding() ?
+          'Staat er wetenschappelijke onderbouwing of een deskundigenoordeel in de bron? Selecteer de tekst en kies Onderbouwing.' :
+          'Niets gekoppeld. Staat de onderbouwing in de bron? Selecteer haar en kies Onderbouwing.');
       });
-      if(boundary) {
-        const previous=entry.ranges.filter(a=>APP_ROLES.has(a.role) && !supportsRole(a.role));
-        if(previous.length || entry.evidence_not_applicable) row('previous','Eerdere koppelingen',dd=>{
-          hint(dd,'Controleer welke koppelingen bij dit begrip horen. Verwijder wat hier niet van toepassing is.');
-          for(const a of previous) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a),a);
-          if(entry.evidence_not_applicable) line(dd,'Vastgelegd als niet van toepassing.','Keuze weghalen: niet van toepassing',()=>{setNoEvidence(false).catch(()=>{});});
-        });
-      }
+      if(previous.length || boundary && entry.evidence_not_applicable) row('previous','Eerdere koppelingen',dd=>{
+        hint(dd,boundary ? 'Controleer welke koppelingen bij dit begrip horen. Verwijder wat hier niet van toepassing is.' :
+          'Controleer deze koppelingen na de vraagwissel. Verwijder ze en wijs de passages zo nodig opnieuw aan.');
+        for(const a of previous) {
+          if(a.tasks) for(const code of a.tasks) taskLine(dd,a,code,true);
+          else line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a),a);
+        }
+        if(boundary && entry.evidence_not_applicable) line(dd,'Vastgelegd als niet van toepassing.','Keuze weghalen: niet van toepassing',()=>{setNoEvidence(false).catch(()=>{});});
+      });
     }
     const own=finding=>finding.code==='annotation_core_required' && !entry.object_type || finding.code==='annotation_context_proposal_open';
     el('simple-status').textContent=deriving ? 'Metis leest de uitspraak…'+(queued ? ' Je selectie wordt daarna toegevoegd.' : '') : !selected && lostSelection ||
@@ -1373,9 +1462,10 @@ import {bindRange} from '/annotations/binding.mjs';
             if (entry.disposition) {
               mark.title='Geen uitspraak';
             } else {
-              const roles=covering.filter(a=>a.current).map(a=>a.role);
+              const current=covering.filter(a=>a.current),roles=current.map(a=>a.role);
               mark.dataset.role=roles.includes('core') ? 'core' : roles.includes('evidence') ? 'evidence' : 'belongs';
-              mark.title=[...new Set(roles.map(roleLabel))].join(' · ');
+              const labels=current.flatMap(a=>a.tasks ? a.tasks.map(code=>findingTasks[code].label) : roleLabel(a.role));
+              mark.title=[...new Set(labels)].join(' · ');
             }
           }
           else {mark.dataset.annotation=covering[0].owner;mark.title='Deze annotatie openen';}
@@ -2223,6 +2313,7 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   function requestForCurrent() {
     const reference = a => ({block_id:a.block_id,start:a.start,end:a.end,quote:a.quote,role:a.role,evidence_function:a.evidence_function,
+      ...(a.tasks ? {tasks:[...a.tasks]} : {}),
       ...(a.relationship_id ? {relationship_id:a.relationship_id} : {})});
     const ranges = entry.ranges.map(reference);
     return {snapshot_id:state.snapshot_id,command_id:crypto.randomUUID(),annotation_id:entry.annotation_id,

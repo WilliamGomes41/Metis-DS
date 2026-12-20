@@ -31,8 +31,8 @@ from .publication.canonical_publication_postgres_v1 import CanonicalPublicationS
 from .g2_source_store import AzureBlobSourceStore, G2SourceStoreError
 from .product_api_config_v1 import ProductPaths, _read_json
 from .product_api_projection_v1 import (
-    _applicability_context, _attach_advice_bounds, _confirmed_knowledge_relations,
-    _confirmed_recommendation_semantics, _corpus_revision, knowledge_payload,
+    FactualFinding, _applicability_context, _attach_advice_bounds, _confirmed_knowledge_relations,
+    _confirmed_recommendation_semantics, _corpus_revision, attach_finding, knowledge_payload,
 )
 from .retrieval.hybrid_retrieval_v1 import HybridConfig
 from .retrieval.lexical_retrieval_v1 import RetrievalConfig
@@ -139,6 +139,7 @@ class RetrieveResultPayload(ProductContractModel):
     chunk_readiness: dict[str, Any] | None = None
     advice_weight: bool
     labels: list[str]
+    factual_finding: FactualFinding | None = None
     recommendation_semantics: dict[str, Any] | None = None
     knowledge_relations: list[dict[str, Any]] | None = None
     applies_if: list[AdviceBoundPayload] = Field(default_factory=list)
@@ -193,6 +194,7 @@ class KnowledgeResponse(ProductContractModel):
     content_hash: str | None = None
     projection_hash: str | None = None
     chunk_readiness: dict[str, Any] | None = None
+    factual_finding: FactualFinding | None = None
     recommendation_semantics: dict[str, Any] | None = None
     knowledge_relations: list[dict[str, Any]] | None = None
     request_id: str
@@ -639,6 +641,7 @@ class ProductState:
                 continue
             md = record.get("metadata") or {}
             result = {"knowledge_object_id": item["object_id"], "object_version": item.get("object_version"), "document_id": md.get("document_id"), "object_type": item.get("object_type") or md.get("object_type"), "content": record.get("retrieval_text"), "structured_logic": record.get("structured_logic"), "source": {"title": md.get("source_title"), "url": md.get("source_url"), "page": md.get("source_page"), "version": md.get("source_version"), "locator": md.get("source_locator"), "publication_date": md.get("source_publication_date")}, **_applicability_context(md), "release": {"release_id": md.get("release_id"), "release_version": md.get("release_version"), "published_at": md.get("published_at")}, "scores": {"hybrid_rrf": item.get("rrf_score"), "lexical": item.get("lexical_score"), "vector": item.get("vector_score")}, "content_hash": md.get("content_hash"), "projection_hash": record.get("projection_hash"), "chunk_readiness": md.get("chunk_readiness"), "advice_weight": bool(item.get("advice_weight")), "labels": item.get("labels") or (["V", "VN"] if raw.get("answerability") == "supported" else [])}
+            attach_finding(result, md)
             semantics = _confirmed_recommendation_semantics(record)
             if semantics is not None:
                 result["recommendation_semantics"] = semantics

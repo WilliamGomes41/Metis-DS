@@ -54,6 +54,13 @@ def card_tasks(object_type):
     """Guideline task IDs stay distinct even when they feed the same card row."""
     if object_type == 'definition':
         return {'K11': {'role': 'condition', 'label': 'Afbakening'}}
+    if object_type == 'factual_finding':
+        shared = card_tasks('recommendation')
+        return {
+            **{code: shared[code] for code in ('K01', 'K02', 'K03', 'K04', 'K05', 'K06', 'K10')},
+            'K12': {'role': 'evidence', 'label': 'Bewijskracht', 'evidence_function': 'supported_by'},
+            'K13': {'role': 'evidence', 'label': 'Deskundigenoordeel', 'evidence_function': 'supported_by'},
+        }
     if object_type != 'recommendation':
         return {}
     return {
@@ -117,6 +124,10 @@ def _relationship_history(previous, payload, annotation_id):
     bound={identity(a):a for a in ranges}
     if len(bound)!=len(ranges):
         fail('annotation_relationship_duplicate')
+    if previous and payload['status'] != 'withdrawn':
+        for old in previous['ranges']:
+            if old.get('tasks') and (retained := bound.get(identity(old))) and 'tasks' not in retained:
+                fail('annotation_client_contract_stale')
     identities=list(bound.items())
     pending=payload.get('pending_range')
     if pending and 'relationship_id' in pending:

@@ -35,6 +35,7 @@ from src.knowledge_relations_v1 import (
     confirmed_semantic_relations_for_serving,
     knowledge_relation_errors,
 )
+from src.vorming.human_annotation_fields_v1 import finding_entries
 from src.vorming.recommendation_semantics_v1 import (
     CONFIRMED_FIELD as CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD,
     SOURCE_DIRECTIONAL_LABEL_RE,
@@ -180,6 +181,29 @@ def _source_locator(obj: dict[str, Any]) -> dict[str, Any] | None:
     )
 
 
+def _finding_payload(obj):
+    """Project literal evidence only. Keep workflow identifiers and card task IDs internal."""
+    entries = finding_entries(obj)
+    if entries is None:
+        return None
+    functions = {"K10": "scientific_evidence", "K12": "evidence_certainty", "K13": "expert_opinion"}
+    evidence = []
+    for entry in entries:
+        if entry["annotation_role"] != "evidence":
+            continue
+        locators = []
+        for ref in entry["source_refs"]:
+            locator = ref.get("source_locator") or {}
+            if locator.get("locator_value"):
+                locators.append({key: locator[key] for key in ("locator_type", "locator_value")})
+        evidence.append({
+            "functions": [functions[task] for task in entry["tasks"]],
+            "text": entry["text"],
+            "source_locators": locators,
+        })
+    return {"claim": obj["content"]["clean_text"], "evidence": evidence}
+
+
 def _context_roles(
     obj: dict[str, Any],
     semantic_relations: list[dict[str, Any]],
@@ -315,6 +339,11 @@ def build_projection(envelopes: list[dict[str, Any]]) -> tuple[list[dict[str, An
         ):
             blocked.append({"object_id": obj["object_id"], "errors": ["source_bound_context_invalid"]})
             continue
+        try:
+            finding = _finding_payload(obj) if served_type == "explanation" else None
+        except (ValueError, KeyError, TypeError, AttributeError):
+            blocked.append({"object_id": obj["object_id"], "errors": ["annotation_finding_invalid"]})
+            continue
         raw_context = (obj.get("metadata") or {}).get("confirmed_source_context")
         if raw_context is not None and (
             not isinstance(raw_context, list) or len(literal_context) != len(raw_context)
@@ -403,6 +432,7 @@ def build_projection(envelopes: list[dict[str, Any]]) -> tuple[list[dict[str, An
             "context_relations": context_entries,
             **({"confirmed_source_context": deepcopy(literal_context)} if literal_context else {}),
             **({"source_bound_context": deepcopy(bound_context)} if bound_context else {}),
+            **({"factual_finding": finding} if finding is not None else {}),
             "applies_if_object_ids": applies_ids,
             "except_if_object_ids": except_ids,
             "confirmed_knowledge_relations": semantic_relations,

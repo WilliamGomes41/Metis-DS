@@ -15,7 +15,7 @@ from src.review.knowledge_object_state_v1 import derive_ko_state, object_release
 from src.review.knowledge_route_v1 import review_route
 from src.review.ko_document_context_ui_v1 import read_document_context, render_document_context
 from src.review.ko_page_shell_v1 import review_page_shell, source_breadcrumb
-from src.review.ko_receipt_ui_v1 import _review_application, receipt_location
+from src.review.ko_receipt_ui_v1 import _review_application, finding_labels, receipt_location, review_type_label
 from src.review.review_assessment_v1 import ReviewAssessment, displayed_review_descriptor
 from src.review.review_cockpit_v1 import found_under_path, knowledge_review_projection
 from src.review.review_duty_v1 import exact_current_approver_ids, reviewer_route_for
@@ -57,13 +57,18 @@ def summary_rows(obj, objects, descriptor=None, *, review_path='richtlijn'):
             rows[label].append((str(item.get('text') or ''),
                                 '' if item.get('status') == 'bound' else 'Nog te controleren', ''))
     if human:
+        finding = finding_labels(obj) or {}
         for entry in ((obj.get('metadata') or {}).get('source_bound_context') or {}).get('entries', []):
             label = {'exception':'Uitzondering',
                 'evidence':'Onderbouwing', 'explanation':'Toelichting', 'context':'Aanvullende context',
                 'actor':'Uitvoerder', 'timing':'Tijdstip',
                 'list_introduction':'Bronstructuur', 'row_header':'Bronstructuur', 'column_header':'Bronstructuur'}.get(entry.get('annotation_role'))
             text = str(entry.get('text') or '')
-            if label and text and not any(value[0] == text for value in rows.get(label, [])):
+            task_label = finding.get(entry.get('relationship_id'))
+            if text and (task_label or (finding and entry.get('annotation_role') == 'context')):
+                task_label = task_label or ''
+                rows.setdefault(label, []).append((text, task_label, 'aangewezen bronpassage'))
+            elif label and text and not any(value[0] == text for value in rows.get(label, [])):
                 function = {'supported_by':'Onderbouwt de uitspraak', 'explains':'Verklaart de uitspraak'}.get(entry.get('evidence_function'), '')
                 rows.setdefault(label, []).append((text, function, 'aangewezen bronpassage'))
     relations = descriptor.relations if descriptor is not None else ()
@@ -378,7 +383,7 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
             '<h2 id="ko-object-title">Vastgelegd kennisobject</h2>'
             '<p class="ko-claim" data-full-knowledge-passage data-reviewed-version="'
             + escape(descriptor.object_version, quote=True) + '">' + escape(descriptor.text)
-            + '</p><p class="ko-type">' + escape(_object_type_label(descriptor.object_type)) + '</p>'
+            + '</p><p class="ko-type">' + escape(review_type_label(obj, _object_type_label(descriptor.object_type))) + '</p>'
             + (notice if rebuilding else '') + advice + semantics + _summary_table(rows) + evidence_note + '<p>' + placement + '</p>'
             + '<details class="ko-evidence"><summary>Bekijk gekoppelde onderbouwing, broncontext en bronbewijs</summary>'
             + context_html + _additional_relations(descriptor) + _source_bound_fields_html(obj)
@@ -413,7 +418,7 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
             + _source_panel(console, inputs, obj, task=task)
             + '<section class="ko-object-panel" aria-labelledby="ko-object-title"><h2 id="ko-object-title">Te beoordelen kennisobject</h2>'
             '<p class="ko-claim" data-full-knowledge-passage data-reviewed-version="' + escape(descriptor.object_version, quote=True) + '">'
-            + escape(descriptor.text) + '</p><p class="ko-type">' + escape(_object_type_label(descriptor.object_type))
+            + escape(descriptor.text) + '</p><p class="ko-type">' + escape(review_type_label(obj, _object_type_label(descriptor.object_type)))
             + (' · voorgesteld type' if annotation and not obj.get('confirmed_object_type') else '') + '</p>'
             + ('' if choose_semantics else semantics) + _summary_table(rows)
             + '<details class="ko-evidence"' + (' open' if context_open else '') + '><summary>Bekijk gekoppelde onderbouwing, broncontext en bronbewijs</summary>'

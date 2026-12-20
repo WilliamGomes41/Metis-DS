@@ -16,6 +16,8 @@ from src.review.review_cockpit_v1 import found_under_path, knowledge_review_proj
 from src.review.review_interaction_v1 import _is_decision_event
 from src.review.revision_workflow import current_revisions
 from src.vorming import source_bound_fields_v2 as source_fields
+from src.vorming.human_annotation_contract_v1 import card_tasks
+from src.vorming.human_annotation_fields_v1 import finding_entries
 from src.workflows import workflow_transaction_v1 as transactions
 
 
@@ -164,6 +166,29 @@ def _scope_connections(obj, *, annotated):
     return rows
 
 
+def finding_labels(obj):
+    """Use the recorded roles on this exact version, including every role of a shared literal."""
+    try:
+        entries = finding_entries(obj)
+    except ValueError:
+        return None
+    if entries is None:
+        return None
+    tasks = card_tasks('factual_finding')
+    return {entry['relationship_id']: ' · '.join(tasks[code]['label'] for code in entry['tasks'])
+            for entry in entries if entry.get('tasks')}
+
+
+def review_type_label(obj, label):
+    if finding_labels(obj) is not None:
+        return 'Kennisbevinding · ' + label
+    card = (obj.get('metadata') or {}).get('human_annotation')
+    if (isinstance(card, dict) and card.get('question') == 'factual_finding'
+            and obj.get('confirmed_object_type') in (None, '', 'explanation')):
+        return 'Controleer de bronbinding van de kennisbevinding'
+    return label
+
+
 def _source_origin(entry):
     locators = (str((ref.get('source_locator') or {}).get('locator_value') or '')
                 for ref in entry.get('source_refs') or [])
@@ -227,6 +252,15 @@ def _knowledge_connections(obj, objects, *, include_proposals=False):
     projected = knowledge_review_projection(obj, list(objects))
     rows, scopes, essential = _review_application(obj, projected['essential_context'])
     rows.extend(scopes)
+    finding = finding_labels(obj)
+    if finding is not None:
+        # The receipt has a separate condition branch. Avoid showing a condition
+        # under applicability and then declaring that same branch empty.
+        rows = [replace(row, label='Geldt wanneer') if row.label == 'Voorwaarde' else row for row in rows]
+        for entry in obj['metadata']['source_bound_context']['entries']:
+            if entry['annotation_role'] == 'evidence':
+                rows.append(KnowledgeConnection('Onderbouwd door', entry['text'],
+                                                status=finding[entry['relationship_id']]))
     for item in essential:
         label = _CONTEXT_LABELS.get(item['role'], str(item['role']))
         if item['role'] == 'context' and (obj.get('metadata') or {}).get('human_annotation'):
@@ -234,7 +268,10 @@ def _knowledge_connections(obj, objects, *, include_proposals=False):
         status = 'Nog niet geldig verbonden' if item.get('status') != 'bound' else ''
         record = ((obj.get('metadata') or {}).get('source_bound_context') or {})
         entry = next((row for row in record.get('entries') or []
-            if row.get('role') == item['role'] and row.get('text') == item.get('text')), {})
+            if row.get('role') == item['role'] and row.get('text') == item.get('text')
+            and (not item.get('relationship_id') or row.get('relationship_id') == item['relationship_id'])), {})
+        if finding and entry.get('relationship_id') in finding:
+            label = finding[entry['relationship_id']]
         origin = _source_origin(entry)
         source_id = item.get('source_object_id')
         linked = next((row for row in objects if row.get('object_id') == source_id), None)
@@ -339,6 +376,7 @@ def render_ko_receipt(receipt):
     details = event.get('details') or {}
     comment = str(details.get('comment') or '')
     connections = _knowledge_connections(obj, [obj, *receipt.related])
+    category = _object_type_label(str(obj.get('confirmed_object_type') or obj.get('object_type') or ''))
     return (f'<section class="ko-receipt" data-review-receipt aria-label="Bon van opgeslagen review">'
             f'<header><h2>Review opgeslagen</h2><p>{escape(action)}</p></header>'
             f'<p data-receipt-current-state><strong>Actuele reviewtoestand</strong> '
@@ -346,7 +384,7 @@ def render_ko_receipt(receipt):
             'De bon hieronder hoort bij de opgeslagen handeling en versie.</p>'
             f'<h3>{escape(title)}</h3><h3>Zo is het kennisobject vastgelegd</h3>'
             f'<div class="ko-receipt-claim"><p>{escape(text)}</p>'
-            f'<span class="meta">{escape(_object_type_label(str(obj.get("confirmed_object_type") or obj.get("object_type") or "")))}'
+            f'<span class="meta">{escape(review_type_label(obj, category))}'
             f' · versie {escape(str(event.get("object_version") or ""))}</span>'
             + _connection_scope_html(obj, connections) + '</div>'
             + _connection_branches_html(connections)
@@ -407,16 +445,18 @@ def render_receipt_page(account, receipt, snapshot_id, continuation):
     source = '/review/brondocument?' + urlencode({'document': snapshot_id, 'object': obj['object_id'], 'download': 'true'})
     stage_note = ('<p class="ko-saved-version">Je eigen eerste akkoord bevestigt geen eventueel vereiste onafhankelijke tweede beoordeling.</p>'
                   if approved and kind != 'second_review_approve' else '')
+    category = _object_type_label(str(obj.get('confirmed_object_type') or obj.get('object_type') or ''))
+    type_label = review_type_label(obj, category)
     body = ('<div data-review-receipt><header class="ko-receipt-heading"><span class="ko-result-mark">' + check
         + '</span><div><h1 tabindex="-1" autofocus>Review opgeslagen</h1><p>' + heading + '</p></div></header>'
         + source_breadcrumb(snapshot_id, obj, title=receipt.document_title) + current_note
         + '<div class="ko-result-layout"><section class="ko-result-main"><dl class="ko-result-metadata">'
-        '<div><dt>Kennisobject</dt><dd><strong>' + escape((obj.get('structure') or {}).get('section_path', [''])[-1] if (obj.get('structure') or {}).get('section_path') else _object_type_label(str(obj.get('confirmed_object_type') or obj.get('object_type') or '')))
+        '<div><dt>Kennisobject</dt><dd><strong>' + escape((obj.get('structure') or {}).get('section_path', [''])[-1] if (obj.get('structure') or {}).get('section_path') else type_label)
         + '</strong></dd></div><div><dt>Actuele reviewstatus</dt><dd><span class="' + status_class + '">' + escape(receipt.current_review_state)
         + '</span></dd></div><div><dt>Opgeslagen versie</dt><dd>Versie ' + escape(saved_version)
         + '</dd></div><div><dt>Publicatie document</dt><dd><span class="ko-status ko-status-neutral">' + escape(publication)
         + '</span></dd></div></dl><section class="ko-result-diagram" aria-label="Samenhang van het opgeslagen kennisobject"><h2>Zo is het kennisobject vastgelegd</h2>'
-        '<div class="ko-result-claim"><span class="ko-type-badge">' + escape(_object_type_label(str(obj.get('confirmed_object_type') or obj.get('object_type') or '')))
+        '<div class="ko-result-claim"><span class="ko-type-badge">' + escape(type_label)
         + '</span><p data-full-knowledge-passage>' + escape(str((obj.get('content') or {}).get('clean_text') or '')) + '</p>'
         + _connection_scope_html(obj, connections) + '</div>'
         '<ul class="ko-result-branches" data-knowledge-connections>' + ''.join(branches) + '</ul>'

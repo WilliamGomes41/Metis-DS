@@ -323,6 +323,10 @@ def knowledge_review_projection(obj, objects):
             essential.append({'role': entry.get('role'), 'text': entry.get('text'),
                               'status': 'stale' if not context_matches_target(obj) else
                                         'unresolved' if entry.get('unresolved_reason') else 'bound'})
+            # Bind equal text at different positions to the label actually selected there.
+            if (entry.get('annotation_role') == 'context' and entry.get('relationship_id')
+                    and ((obj.get('metadata') or {}).get('human_annotation') or {}).get('question') == 'factual_finding'):
+                essential[-1]['relationship_id'] = entry['relationship_id']
     stale = context_issues(objects).get(str(obj.get('object_id') or ''), [])
     for link in links_of(obj):
         present = next((row for row in essential if row.get('text') == link.get('text')), None)

@@ -117,6 +117,12 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                                     'browser_human_review_check.cjs':11,
                                     'browser_my_work_publication_check.cjs':2}.get(script,6)
             assert len(list(tmp_path.glob('*.png'))) == expected_screenshots
+            if script == 'browser_card_discard_check.cjs':
+                output = tmp_path / 'findings'
+                output.mkdir()
+                env['METIS_BROWSER_OUTPUT'] = str(output)
+                run_browser_check('browser_finding_check.cjs')
+                assert len(list(output.glob('*.png'))) == 6
             if script == 'browser_card_application_check.cjs':
                 # Exercise both card-level and shared proposals against the same
                 # running application, each in a fresh browser with its own source.
