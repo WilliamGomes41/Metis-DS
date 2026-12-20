@@ -17,8 +17,15 @@ pytestmark = [
 ]
 
 
-@pytest.mark.parametrize("dependency", ["binding.mjs", "sharing.mjs"])
-def test_version_change_and_rollback_keep_exact_module_pairs(tmp_path, monkeypatch, dependency):
+def test_version_change_and_rollback_keep_exact_module_pairs(tmp_path, monkeypatch):
+    _check_module_pair(tmp_path, monkeypatch, "binding.mjs")
+
+
+def test_version_change_and_rollback_keep_exact_sharing_module(tmp_path, monkeypatch):
+    _check_module_pair(tmp_path, monkeypatch, "sharing.mjs")
+
+
+def _check_module_pair(tmp_path, monkeypatch, dependency):
     root = Path(scripts.__file__).parent
     for name in ("editor.js", "binding.mjs", "sharing.mjs", "contents_confirm.js", "tree.js", "build_status.js",
                  "source_status.js"):
@@ -35,8 +42,8 @@ def test_version_change_and_rollback_keep_exact_module_pairs(tmp_path, monkeypat
         return TestClient(app), urls
 
     old, old_urls = deploy()
-    binding = tmp_path / ("human_annotation_" + dependency)
-    binding.write_bytes(binding.read_bytes() + b"\n// next release\n")
+    module = tmp_path / ("human_annotation_" + dependency)
+    module.write_bytes(module.read_bytes() + b"\n// next release\n")
     new, new_urls = deploy()
     auth = {"Authorization": "fixture"}
     for client, urls in ((old, old_urls), (new, new_urls)):
