@@ -552,7 +552,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         from src.review.four_eyes_v1 import document_requires_second_review
 
         round_open = (state.get('document_round') or {}).get('phase') == 'checking'
-        return annotation_route(checking=round_open and 'inspection' in state, round_open=round_open,
+        return annotation_route(guideline=envelope['class'] == 'richtlijn', checking=round_open and 'inspection' in state, round_open=round_open,
                                 finalized='' if after_edit else annotation_build_phase(state),
                                 second_review=document_requires_second_review(envelope, state['entries']))
 
@@ -568,13 +568,14 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         reasons = dict.fromkeys(FINDINGS.get(code, fallback) for code in codes)
         return ''.join(f'<p>{esc(reason)}</p>' for reason in reasons)
 
-    def document_check_heading(document, source_position=None):
+    def document_check_heading(document, source_position=None, *, guideline=False):
+        title = 'Geselecteerde kennisobjecten' if guideline else 'Documentcontrole'
         resume = annotation_passage_url(document, source_position)
-        return ('<h2 id="annotation-document-check-title" tabindex="-1">Documentcontrole</h2>'
+        return (f'<h2 id="annotation-document-check-title" tabindex="-1">{title}</h2>'
                 f'<a data-resume-annotations href="{esc(resume)}">Terug naar annoteren</a>')
 
     def document_check_panel(state, document, annotation=None, *, actor=None, published=None, source_position=None,
-                             recovery_notice='', include_heading=True):
+                             recovery_notice='', include_heading=True, guideline=False):
         if console.snapshot_is_published(document) if published is None else published:
             return ''
         if (state.get('document_round') or {}).get('phase') != 'checking':
@@ -586,11 +587,12 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             if annotation:
                 params['annotation'] = annotation
             url = '/annotations?' + urlencode(params) + '#annotation-document-check-title'
-            return f'<a class="btn-secondary" data-open-document-check href="{esc(url)}">Open Documentcontrole</a>'
+            label = 'Open selectieoverzicht' if guideline else 'Open Documentcontrole'
+            return f'<a class="btn-secondary" data-open-document-check href="{esc(url)}">{label}</a>'
         findings = state['inspection']['findings']
         body = '<section class="annotation-document-check" aria-labelledby="annotation-document-check-title">'
         if include_heading:
-            body += document_check_heading(document, source_position)
+            body += document_check_heading(document, source_position, guideline=guideline)
         document_findings = [finding for finding in findings if not finding.get('section')]
         body += '<div data-document-annotation-findings>'
         if document_findings:
@@ -622,7 +624,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 body += f'<li><a data-open-card id="{esc(key)}" href="{esc(url)}">{label}</a></li>'
             body += '</ul>'
         signals = [entry for entry in state['inspection']['entries'] if entry.get('signals')]
-        if signals:
+        if signals and not guideline:
             body += '<details><summary>Signalen voor Review</summary><ul>'
             for entry in signals:
                 destination = 'signal-' + entry['annotation_id']
@@ -660,8 +662,9 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             fields = {'document': document, 'command_id': str(uuid4()), 'overview_hash': state['overview_hash'],
                       'expected_generation': str(state['generation']), 'expected_revision': state['objects_revision']}
             hidden = ''.join(f'<input type="hidden" name="{key}" value="{esc(value)}">' for key, value in fields.items())
+            action = 'Ga door met bouwen' if guideline else 'Afronden en bouwen'
             body += ('<form method="post" action="/annotations/finalize" data-confirmed-document-build>'
-                     + hidden + '<button class="btn-primary" type="submit">Afronden en bouwen</button></form>')
+                     + hidden + f'<button class="btn-primary" type="submit">{action}</button></form>')
         return body + '</div></section>'
 
     @app.get('/annotations/source-status', response_class=JSONResponse)
@@ -813,6 +816,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                                     for loc in block.get('locations') or [] if loc.get('page'))))
         page_options = ''.join('<option value="source-page-'+str(p)+'">Pagina '+str(p)+'</option>' for p in pages)
         from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
+        if envelope['class'] == 'richtlijn' and not published:
+            state['selection_types'] = {**TYPES, 'definition': 'Begripsomschrijving'}
         state['kinds'] = [{'value':key,'label':label} for key,label in TYPES.items() if key in CLOSED_OBJECT_TYPES]
         query = request.query_params
         block = query.get('block')
@@ -839,10 +844,11 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 elif finding['kind'] == 'technical' or (finding['kind'] == 'section' and finding['target'] == block):
                     section_notice = notice
         view = 'controle' if 'inspection' in state else 'annoteren'
-        panel = document_check_panel(state, document, requested, actor=actor, published=published,
+        guideline = envelope['class'] == 'richtlijn'
+        panel = document_check_panel(state, document, requested, guideline=guideline, actor=actor, published=published,
                                      source_position=source_position, recovery_notice=section_notice,
                                      include_heading=view != 'controle')
-        page_heading = (document_check_heading(document, source_position)
+        page_heading = (document_check_heading(document, source_position, guideline=guideline)
                         if view == 'controle' and not published else '')
         visibility = '' if page_heading else ' hidden'
         intro += f'<div id="annotation-document-check-heading"{visibility}>{page_heading}</div>'
@@ -894,6 +900,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 <div class="annotation-task-actions"><button class="btn-primary" type="button" id="annotation-ready" hidden disabled>Opslaan</button><a class="btn-secondary annotation-icon-action" id="annotation-close-card" hidden aria-label="Sluit kaart" title="Sluit kaart"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></a><button type="button" class="btn-secondary annotation-icon-action annotation-discard" id="annotation-discard-card" hidden aria-label="Kaart verwijderen" title="Kaart verwijderen"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></button><div id="annotation-discard-confirm" class="annotation-discard-confirm" role="group" aria-labelledby="annotation-discard-question" hidden><p id="annotation-discard-question">Kaart verwijderen? De uitspraak en de gekoppelde tekst verdwijnen uit je annotaties.</p><button type="button" class="btn-secondary annotation-discard" id="annotation-discard-yes">Verwijderen</button><button type="button" class="btn-secondary" id="annotation-discard-no">Annuleren</button></div></div>
 </fieldset>
 <section id="annotation-saved" aria-labelledby="annotation-saved-heading">
+<label id="annotation-order-label" hidden>Volgorde
+<select id="annotation-order"><option value="source">Bronvolgorde</option><option value="type">Per KO-type</option></select></label>
 <h2 id="annotation-saved-heading">Opgeslagen annotaties</h2>
 <p id="annotation-saved-summary" role="status" aria-live="polite">De opgeslagen annotaties worden geladen.</p>
 <ol id="annotation-saved-list"></ol>
@@ -930,6 +938,14 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 #annotation-controls #annotation-saved-summary{margin:.25rem 0 .5rem;font-size:.8125rem;color:var(--muted)}
 #annotation-saved-list{list-style:none;padding:0;margin:0;max-height:18rem;overflow:auto;scroll-padding:.25rem}
 #annotation-saved-list li{margin:0;padding:.25rem 0 .75rem;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#annotation-order-label:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-bottom:.75rem}
+#annotation-order{min-height:2.75rem;font:inherit}
+#annotation-saved-list h3{margin:.5rem 0 0;font-size:1rem}
+#annotation-document-check-sidebar div.annotation-check-saved #annotation-saved-list{max-height:none;overflow:visible}
+#annotation-saved-list li:has(details){display:flex;flex-direction:column}
+#annotation-saved-list li>details{order:-1}
+#annotation-saved-list summary{cursor:pointer;min-height:2.75rem;padding-block:.5rem}
+#annotation-saved-list dd{margin:0 0 .75rem;white-space:pre-wrap}
 #annotation-saved-list li:last-child{border-bottom:0}
 #annotation-saved-list a{display:block;min-height:2.75rem;align-content:center;line-height:1.45;font-size:.9375rem;text-decoration:none;text-underline-offset:.2em}
 #annotation-saved-list a:hover{text-decoration:underline}
@@ -1417,8 +1433,10 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 if before != after or any(after[k] != state[k] for k in ('working_revision_id', 'extraction_hash', 'generation')):
                     return JSONResponse({'error': 'annotation_overview_stale'}, status_code=409, headers={'Cache-Control': 'no-store'})
                 output['objects_revision'] = after['objects_revision']
-            output['document_check_html'] = document_check_panel(state, document, actor=actor)
-            output['workplace_route_html'] = workplace_route(state, console._envelope(document))
+            envelope = console._envelope(document)
+            output['document_check_html'] = document_check_panel(
+                state, document, actor=actor, guideline=envelope['class'] == 'richtlijn')
+            output['workplace_route_html'] = workplace_route(state, envelope)
             if section_coverage.KEY in state:
                 output['contents'] = confirmed_contents(state, document)
             state = output

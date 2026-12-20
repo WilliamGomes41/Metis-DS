@@ -119,7 +119,7 @@ def test_document_check_route_follows_the_real_build(tmp_path, production_consol
             return current(response.json()['workplace_route_html'])
 
         assert current(page(view='source')) == 'Annoteren'
-        assert current(page(overview='true')) == refreshed_check() == 'Documentcontrole'
+        assert current(page(overview='true')) == refreshed_check() == 'Selectie'
         receipt = build.finalize(console, actor_id=actor, **build_command(build.overview(console, actor_id=actor, snapshot_id=sid)))
         assert current(page(overview='true')) == refreshed_check() == 'Bouwen'
         console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=native_attempt(console, sid, receipt['attempt_id']))
@@ -133,7 +133,7 @@ def test_document_check_route_follows_the_real_build(tmp_path, production_consol
         correction['selection']['field_evidence']['subject_span'] = {'span': None, 'missing_reason': 'not_stated'}
         annotation.save(console, actor_id=actor, **correction)
         assert current(page(annotation=request['annotation_id'])) == 'Annoteren'
-        assert current(page(overview='true')) == refreshed_check() == 'Documentcontrole'
+        assert current(page(overview='true')) == refreshed_check() == 'Selectie'
         execute_build(console, actor, sid)
         assert candidate(console, sid)['object_id'] == built['object_id']
         assert current(page()) == refreshed_check() == 'Review'

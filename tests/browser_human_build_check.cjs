@@ -39,8 +39,8 @@ const assert = require('node:assert/strict');
   await page.getByRole('button', {name:'Bevestig en ga annoteren'}).click();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
   await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
-  await page.getByRole('heading',{name:'Documentcontrole',exact:true}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Afronden en bouwen',exact:true}).count(),0);
+  await page.getByRole('heading',{name:'Geselecteerde kennisobjecten',exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Ga door met bouwen',exact:true}).count(),0);
   assert.equal(await page.locator('form[action="/annotations/source-role"]').count(),0);
   for (const width of [1440,390]) {
     await page.setViewportSize({width,height:1000});
@@ -97,7 +97,7 @@ const assert = require('node:assert/strict');
   const after = (await page.evaluate(async sid => (await fetch('/annotations/api?document='+sid)).json(), sid)).entries;
   assert.equal(after.filter(entry => entry.status !== 'withdrawn').length,1);
   await page.goto(base+'/annotations?document='+sid+'&overview=true');
-  await page.getByRole('button',{name:'Afronden en bouwen',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Ga door met bouwen',exact:true}).waitFor();
   assert.match(await page.locator('body').innerText(), /De kwetsbare huid verklaart de pijn\./);
   for (const width of [1440,390]) {
     await page.setViewportSize({width,height:1000});
@@ -105,7 +105,7 @@ const assert = require('node:assert/strict');
     await page.screenshot({path:`${output}/human-overview-${width}.png`,fullPage:true});
   }
   await page.locator('[name=overview_hash]').evaluate(input => {input.value='stale-view';});
-  await page.getByRole('button',{name:'Afronden en bouwen',exact:true}).click();
+  await page.getByRole('button',{name:'Ga door met bouwen',exact:true}).click();
   await page.getByRole('heading',{name:'Document nog niet afgesloten'}).waitFor();
   for (const width of [1440,390]) {
     await page.setViewportSize({width,height:1000});
@@ -114,7 +114,7 @@ const assert = require('node:assert/strict');
   }
   await page.getByRole('link',{name:'Terug naar documentcontrole'}).click();
   await page.route('**/annotations/build/api?*', route => route.abort(), {times:1});
-  await page.getByRole('button',{name:'Afronden en bouwen',exact:true}).click();
+  await page.getByRole('button',{name:'Ga door met bouwen',exact:true}).click();
   await page.waitForURL(url => url.pathname === '/annotations/build');
   await page.getByText('Verversen lukt tijdelijk niet. De laatst bekende status blijft zichtbaar.').waitFor();
   await page.locator('[data-build-step="3"][data-step-state="complete"]').waitFor();
@@ -140,7 +140,7 @@ const assert = require('node:assert/strict');
   await page.keyboard.press('Enter');
   await page.getByText('processing_timeout',{exact:true}).waitFor();
   await page.goto(base+'/annotations?'+new URLSearchParams({document:sid,overview:'true'}));
-  await page.getByRole('button',{name:'Afronden en bouwen',exact:true}).click();
+  await page.getByRole('button',{name:'Ga door met bouwen',exact:true}).click();
   await page.waitForURL(url => url.pathname === '/annotations/build');
   await page.waitForFunction(() => document.getElementById('annotation-build-status').dataset.buildState === 'succeeded', {timeout:30000});
   const completedAttempt = new URL(page.url()).searchParams.get('attempt');
@@ -181,8 +181,8 @@ const assert = require('node:assert/strict');
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
   await page.setViewportSize({width:390,height:1000});
   await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
-  await page.getByRole('heading',{name:'Documentcontrole',exact:true}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Afronden en bouwen',exact:true}).count(),0);
+  await page.getByRole('heading',{name:'Geselecteerde kennisobjecten',exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Ga door met bouwen',exact:true}).count(),0);
   assert.equal(await page.locator('form[action="/annotations/source-role"]').count(),0);
   await page.getByText('Versie: 2.3',{exact:true}).waitFor();
   await page.getByText('Controleer de huid dagelijks.',{exact:true}).waitFor();
@@ -197,7 +197,7 @@ const assert = require('node:assert/strict');
   await convert.waitFor();
   await page.locator('#annotation-ready:enabled').waitFor({timeout:15000});
   await convert.click();
-  await page.getByRole('heading',{name:'Documentcontrole',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Geselecteerde kennisobjecten',exact:true}).waitFor();
   const builtAfter=(await page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid))
     .entries.find(entry=>entry.annotation_id===builtId);
   assert.equal(builtAfter.historical_finding,undefined,'the built card is stored in the current format');

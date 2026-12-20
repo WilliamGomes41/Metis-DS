@@ -42,7 +42,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     assert.equal(old.revision,card.revision+1);
     await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
     const archived=page.locator('.annotation-check-saved');
-    await archived.locator('summary').click();
+    await archived.waitFor();
     const earlier=archived.getByRole('link',{name:'Eerdere annotatieversie',exact:true});
     await earlier.click();
     await page.locator('.annotation-document #annotation-controls .annotation-historical').waitFor();

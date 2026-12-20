@@ -174,7 +174,7 @@ const preference = 'metis-annotation-contents:annoteren';
     assert.equal(await toggle.evaluate(node => node === document.activeElement), true);
     assert.equal(await toc.getByRole('button', {name:'Markeer als nagekeken', exact:false}).count(), 0);
     await page.unroute('**/annotations/section-coverage?*');
-    await page.getByRole('link', {name:'Open Documentcontrole'}).click();
+    await page.getByRole('link', {name:'Open selectieoverzicht'}).click();
     await page.locator('#annotation-document-check-title').waitFor();
     assert.equal(await toggle.isVisible(), false);
     assert.equal(await state(), null);

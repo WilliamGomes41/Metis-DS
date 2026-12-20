@@ -385,7 +385,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  await page.setViewportSize({width:1440,height:1000});
  // Ending source selection saves and opens the document check, where the next phase starts.
  await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
- await page.getByRole('heading',{name:'Documentcontrole',exact:true}).waitFor();
+ await page.getByRole('heading',{name:'Geselecteerde kennisobjecten',exact:true}).waitFor();
  assert.equal(await page.locator('form[action="/annotations/source-role"]').count(),0);
  await page.locator('[data-source-block]').filter({hasText:/^Smetten$/}).waitFor();
  await page.screenshot({path:output+'/document-check-gaps.png',fullPage:true});
