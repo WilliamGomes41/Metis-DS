@@ -43,6 +43,12 @@ def bind_candidate(candidate, decision, *, fragments):
         'ranges':deepcopy(decision['annotation_ranges']),
         'evidence_not_applicable':decision['evidence_not_applicable']}}
     candidate['semantic_passage'].update(formation_mode=MODE,annotation_ref=deepcopy(reference))
+    # Only an explicitly chosen guideline question identifies the new card.
+    # Older producer decisions may have proposed the same type without this choice.
+    if 'question' in decision:
+        if decision['question'] != 'factual_finding' or decision['proposed_object_type'] != decision['question']:
+            raise ValueError('annotation_selection_invalid')
+        candidate['metadata'][REFERENCE_KEY]['question'] = decision['question']
     if decision['proposed_object_type'] == 'recommendation':
         from src.vorming.semantic_passage_v1 import (
             STRENGTH_LABEL_EVIDENCE, STRENGTH_LABEL_SELECTION,

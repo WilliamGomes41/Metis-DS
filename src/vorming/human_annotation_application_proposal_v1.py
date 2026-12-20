@@ -89,8 +89,11 @@ _LOCAL_ROWS = {
 
 
 def recommendation_rows(blocks, ranges):
+    return _adjacent_rows(blocks, ranges, card_tasks('recommendation'))
+
+
+def _adjacent_rows(blocks, ranges, tasks):
     """Propose only consecutive, single-purpose rows after the selected core."""
-    tasks = card_tasks('recommendation')
     core = {a['block_id'] for a in ranges if a['role'] == 'core'}
     if not core or not core.issubset(block['block_id'] for block in blocks):
         return [], 0  # No reliable last fragment in this bounded section.
@@ -107,6 +110,8 @@ def recommendation_rows(blocks, ranges):
     rows, by_block = [], {}
     for block in blocks[last + 1:]:
         for task, pattern in _LOCAL_ROWS.items():
+            if task not in tasks:
+                continue
             match = re.fullmatch(pattern, block['text'].strip(), re.I)
             if match:
                 quote = match.group(1) if match.lastindex else match.group()
@@ -179,6 +184,8 @@ def suggest(console, *, actor_id, request):
     if 'question' in request:
         if term:
             proposals, dropped = definition_rows(blocks, entry['ranges'], term)
+        elif request['question'] == 'factual_finding':
+            proposals, dropped = _adjacent_rows(blocks, entry['ranges'], card_tasks('factual_finding'))
         else:
             proposals, dropped = recommendation_rows(blocks, entry['ranges'])
         return _result(console, request, arguments, proposals, dropped)

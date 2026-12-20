@@ -2,9 +2,12 @@
 
 from copy import deepcopy
 
+from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
+from src.vorming.annotation_task_bindings import checked_tasks, validate_finding
 from src.vorming.human_annotation_contract_v1 import CORE_FIELDS, FIELDS_VERSION
 from src.vorming.source_bound_fields_v3 import FIELDS, bind_fields as bind_v3
+from src.vorming.source_context_binding_v1 import context_matches_target
 
 
 def bind_fields(raw, *, selected, candidate_text, proposed_type, context=()):
@@ -56,3 +59,41 @@ def bound_values(record, *, text, proposed_type, context=()):
     legacy['binding_hash']=stable_hash(legacy)
     read_v3(legacy,text=text,proposed_type=proposed_type,context=context)
     return deepcopy(record['values'])
+
+
+def finding_entries(obj):
+    """Read an explicit finding and its bound context. Historical proposals have no question."""
+    metadata = obj.get('metadata') or {}
+    card = metadata.get('human_annotation')
+    if not isinstance(card, dict) or card.get('question') != 'factual_finding':
+        return None
+    if obj.get('confirmed_object_type') not in (None, '', 'explanation'):
+        return None
+    try:
+        passage = metadata['semantic_passage']
+        core = [{k: anchor[k] for k in ('block_id', 'start', 'end')}
+                for anchor in card['ranges'] if anchor['role'] == 'core']
+        if (not core or core != passage['spans'] or obj.get('proposed_object_type') != card['question']
+                or passage['selection_origin'] != 'human_annotation'
+                or passage['annotation_ref'] != {k: card[k] for k in ('annotation_id', 'revision', 'payload_hash')}
+                or not context_matches_target(obj)):
+            raise ValueError('annotation_reference_invalid')
+        entries = metadata['source_bound_context']['entries']
+        fields = metadata['source_bound_fields']
+        bound_values(fields, text=obj['content']['clean_text'], proposed_type=card['question'], context=entries)
+        anchors = [a for a in card['ranges'] if a['role'] != 'core']
+        witnessed = []
+        for anchor, entry in zip(anchors, entries, strict=True):
+            if (entry['annotation_role'] != anchor['role']
+                    or entry['span'] != {k: anchor[k] for k in ('block_id', 'start', 'end')}
+                    or entry['relationship_id'] != anchor['relationship_id']
+                    or entry['evidence_function'] != anchor['evidence_function']
+                    or entry.get('tasks') != anchor.get('tasks')):
+                raise ValueError('source_bound_context_stale')
+            if 'tasks' in anchor:
+                checked_tasks(anchor, card['question'], 'ready')
+            witnessed.append({**anchor, 'quote': entry['text']})
+        validate_finding({'field_evidence': fields['evidence'], 'ranges': witnessed})
+        return entries
+    except (ConsoleError, KeyError, TypeError, AttributeError) as error:
+        raise ValueError('annotation_finding_invalid') from error

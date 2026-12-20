@@ -16,7 +16,17 @@ export function bindRange(current, selected, options, contract) {
     if (previous.core || previous.span && !same) fieldBinding = 'preserved';
     else {entry.field_evidence[field] = {span:anchor,missing_reason:null};fieldBinding = 'bound';}
   }
-  entry.ranges.push(added);
+  // Several explicit labels can refer to one evidence relationship. Never
+  // reinterpret an older, unlabelled link as a particular finding function.
+  const existing = entry.ranges.find(item => (options.task || item.tasks) && item.role === role &&
+    item.block_id === anchor.block_id && item.start === anchor.start && item.end === anchor.end);
+  if (existing && (!options.task || !existing.tasks))
+    throw new Error('Deze passage is al gekoppeld. Verwijder eerst de eerdere koppeling om het label te wijzigen.');
+  if (options.task) {
+    const range = existing || added;
+    range.tasks = [...new Set([...(range.tasks || []), options.task])].sort();
+  }
+  if (!existing) entry.ranges.push(added);
   entry.pending_range = null;
   entry.status = 'draft';
   return {entry,field,fieldBinding};

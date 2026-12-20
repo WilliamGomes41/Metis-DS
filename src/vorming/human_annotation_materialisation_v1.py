@@ -67,6 +67,10 @@ def build_objects(seal, entries, *, fragments):
             'recommendation_semantics': deepcopy(payload.get('recommendation_semantics'))
                 if usable_annotation_semantics(payload, fragments=fragments) is not None else None,
             'human_annotation': {key: entry[key] for key in ('annotation_id', 'revision', 'payload_hash')}})
+        if payload['object_type'] == 'factual_finding':
+            if seal['context']['class'] != 'richtlijn':
+                raise ValueError('annotation_selection_invalid')
+            decisions[-1]['question'] = 'factual_finding'
         for anchor in payload['ranges']:
             if anchor['role'] == 'core':
                 occupied[anchor['block_id']].append((anchor['start'], anchor['end']))

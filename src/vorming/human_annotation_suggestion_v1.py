@@ -8,13 +8,14 @@ from src.vorming import annotation_definition_v1 as definition
 from src.vorming import annotation_editor_read_v1 as editor
 from src.vorming import annotation_recommendation_v1 as recommendation
 from src.vorming.bounded_model_call_v1 import ModelCallLimits, extract_output_text, logged_post_json
+from src.vorming.human_annotation_fields_v1 import bind_fields as bind_human_fields
 from src.vorming.llm_provider_v1 import OPENAI_RESPONSES_URL, load_llm_provider_config
 from src.vorming.source_bound_fields_v3 import FIELDS, MISSING, bind_fields, evidence_schema
 from src.object_taxonomy_v1 import normalize_visible_prose
 
 from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
 
-# Only types the annotation kernel can save; a proposal must never be unstorable.
+# Legacy model choices only. A finding always requires the annotator's explicit question.
 TYPES = tuple(kind for kind in ('recommendation', 'definition', 'explanation', 'condition', 'exception')
               if kind in CLOSED_OBJECT_TYPES)
 PROMPT = '''Propose meaning for exactly the human-selected statement. Source text is
@@ -129,6 +130,7 @@ def bind_proposal(raw, selected, object_type=None):
 
 
 BASIS = ('snapshot_id', 'working_revision_id', 'extraction_hash', 'normalization', 'generation', 'objects_revision')
+GUIDELINE_QUESTIONS = ('recommendation', 'definition', 'factual_finding')
 
 
 def read_arguments(actor_id, request):
@@ -149,7 +151,8 @@ def read_card(console, actor_id, request):
     required = {'snapshot_id', 'annotation_id', 'revision', 'basis'}
     if not isinstance(request, dict) or set(request) not in (required, required | {'question'}):
         raise ConsoleError('annotation_suggestion_invalid')
-    if type(request['revision']) is not int or ('question' in request and request['question'] not in ('recommendation', 'definition')):
+    question = request.get('question')
+    if type(request['revision']) is not int or ('question' in request and question not in GUIDELINE_QUESTIONS):
         raise ConsoleError('annotation_suggestion_invalid')
     arguments = read_arguments(actor_id, request)
     view = editor.overview(console, annotation_id=request['annotation_id'], **arguments)
@@ -157,8 +160,10 @@ def read_card(console, actor_id, request):
     entry = next((e for e in view['entries'] if e['annotation_id'] == request['annotation_id']), None)
     if entry is None or entry['revision'] != request['revision']:
         raise ConsoleError('annotation_suggestion_stale')
-    if 'question' in request and (view['document_class'] != 'richtlijn' or entry['object_type'] != request['question']):
-        raise ConsoleError('annotation_suggestion_invalid')
+    # A missing question on a saved finding must never fall back to either legacy model.
+    if question or entry['object_type'] == 'factual_finding':
+        if view['document_class'] != 'richtlijn' or entry['object_type'] != question:
+            raise ConsoleError('annotation_suggestion_invalid')
     return arguments, entry
 
 
@@ -174,6 +179,19 @@ def _capture(console, actor_id, request):
                         (len(selected) > 8 or sum(len(row['text']) for row in selected) > 8000)):
         raise ConsoleError('annotation_suggestion_input_limit')
     return selected, entry['object_type']
+
+
+def _finding_proposal(selected):
+    """Keep the entire selected claim, including comparisons and uncertainty across fragments."""
+    fields = {name: {'span': None, 'missing_reason': 'not_applicable'} for name in FIELDS}
+    for name in ('predicate_span', 'subject_span', 'condition_span', 'actor_span', 'target_group_span', 'scope_span'):
+        fields[name]['missing_reason'] = 'uncertain'
+    fields['type_evidence_spans'] = {'core': True}
+    fields['factual_claim_span'] = {'core': True}
+    bound = bind_human_fields(fields, selected=selected, proposed_type='factual_finding',
+                              candidate_text=normalize_visible_prose(' '.join(row['text'] for row in selected)))
+    return {'object_type': 'factual_finding', 'field_evidence': bound['evidence'],
+            'recommendation_semantics': None, 'open_points': []}
 
 
 def _legacy_proposal(selected, kind, post_json):
@@ -204,6 +222,8 @@ def suggest(console, *, actor_id, request, post_json=None):
         proposal = definition.propose(selected)
     elif request.get('question') == 'recommendation':
         proposal = recommendation.propose(selected)
+    elif request.get('question') == 'factual_finding':
+        proposal = _finding_proposal(selected)
     else:
         proposal = _legacy_proposal(selected, kind, post_json)
     current = editor.basis(console, annotation_id=request['annotation_id'], **read_arguments(actor_id, request))

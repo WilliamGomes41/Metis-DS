@@ -23,7 +23,17 @@ def application_proposal(request):
     return provider({'proposals': proposals})
 
 
+# The per-process fixture records operation names only, never prompts or credentials.
+_transport_calls = []
+
+
+@app.get('/browser-test/suggestion-calls')
+def suggestion_calls():
+    return list(_transport_calls)
+
+
 def controlled_transport(url, headers, payload, limits):
+    _transport_calls.append(payload['text']['format']['name'])
     if payload['text']['format']['name'] == 'application_proposal':
         return application_proposal(json.loads(payload['input'][1]['content']))
     selected = json.loads(payload['input'][1]['content'])['selected']

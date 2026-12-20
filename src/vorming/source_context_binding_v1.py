@@ -142,6 +142,8 @@ def bind_human_context(ranges, *, fragments):
         result.append({**raw,**resolved,'annotation_role':anchor['role'],
                        'relationship_id':anchor['relationship_id'],
                        'evidence_function':anchor['evidence_function']})
+        if 'tasks' in anchor:
+            result[-1]['tasks'] = list(anchor['tasks'])
     return result
 
 

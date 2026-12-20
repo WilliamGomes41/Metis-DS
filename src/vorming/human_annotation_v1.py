@@ -254,6 +254,9 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
             validate_historical_display(head['payload'], fragments=historical_fragments, annotation_id=annotation_id)
         if head and head['payload'].get('selection_version') and payload.get('selection_version')!=head['payload']['selection_version']:
             fail('annotation_client_contract_stale')
+        if current['class'] != 'richtlijn' and (payload.get('object_type') == 'factual_finding'
+                or any('tasks' in a for a in payload['ranges'])):
+            fail('annotation_selection_invalid')
         previous_links = head['payload'].get('document_links', []) if head else []
         if previous_links and 'document_links' not in selection and payload['status'] != 'withdrawn':
             fail('annotation_client_contract_stale')

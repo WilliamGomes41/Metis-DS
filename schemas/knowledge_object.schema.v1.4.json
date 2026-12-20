@@ -67,6 +67,7 @@
       "enum": [
         "heading",
         "definition",
+        "factual_finding",
         "explanation",
         "condition",
         "exception",
@@ -947,6 +948,28 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "required": ["proposed_object_type"],
+        "properties": {"proposed_object_type": {"const": "factual_finding"}}
+      },
+      "then": {
+        "required": ["metadata"],
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "required": ["human_annotation", "source_bound_fields"],
+            "properties": {
+              "human_annotation": {
+                "type": "object",
+                "required": ["question"],
+                "properties": {"question": {"const": "factual_finding"}}
+              }
+            }
+          }
+        }
+      }
+    },
     {
       "if": {
         "properties": {

@@ -13,6 +13,7 @@ from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
 from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
 from src.vorming.admission_gate_v1 import literal_field_codes
+from src.vorming.annotation_task_bindings import checked_tasks, validate_finding
 from src.vorming.human_annotation_contract_v1 import (
     CORE_FIELDS, EVIDENCE_FUNCTIONS, ROLES as ANNOTATION_ROLES, STATUSES,
     _relationship_history, _validate_historical_links, document_decisions, fail, historical_finding,
@@ -46,7 +47,7 @@ def _validate(selection, blocks):
             fail('annotation_source_disposition_invalid')
         if 'field_evidence' in selection or selection.get('recommendation_semantics') is not None or selection.get('evidence_not_applicable'):
             fail('annotation_source_disposition_invalid')
-    if status not in STATUSES or (kind is not None and kind not in tuple(t for t in CLOSED_OBJECT_TYPES if t!='heading')):
+    if status not in STATUSES or (kind not in (None, 'factual_finding') and (kind == 'heading' or kind not in tuple(CLOSED_OBJECT_TYPES))):
         fail('annotation_selection_invalid')
     ranges = selection.get('ranges', [])
     if not isinstance(ranges, list) or len(ranges)>256:
@@ -55,7 +56,7 @@ def _validate(selection, blocks):
         fail('annotation_selection_invalid')
     result, seen = [], set()
     for anchor in ranges:
-        if not isinstance(anchor, dict) or set(anchor) - {'block_id','start','end','quote','role','evidence_function','relationship_id'}:
+        if not isinstance(anchor, dict) or set(anchor) - {'block_id','start','end','quote','role','evidence_function','relationship_id','tasks'}:
             fail('annotation_anchor_invalid')
         if not isinstance(anchor.get('block_id'),str):
             fail('annotation_anchor_invalid')
@@ -80,6 +81,8 @@ def _validate(selection, blocks):
         seen.add(key)
         result.append({'block_id':block['block_id'],'start':start,'end':end,'role':role,'evidence_function':function,
             'quote_sha256':hashlib.sha256(exact.encode('utf-8')).hexdigest()})
+        if 'tasks' in anchor:
+            result[-1]['tasks'] = checked_tasks(anchor, kind, status)
         if 'relationship_id' in anchor:
             if role=='core' or not isinstance(anchor['relationship_id'],str) or len(anchor['relationship_id'])>1024:
                 fail('annotation_relationship_invalid')
@@ -89,6 +92,8 @@ def _validate(selection, blocks):
             fail('annotation_pending_range')
         if (kind is None and disposition is None) or not any(a['role']=='core' for a in result):
             fail('annotation_core_required')
+        if kind == 'factual_finding':
+            validate_finding(selection)
         evidence = any(a['role']=='evidence' for a in result)
         # #1060: the worker links evidence when the source has it. Whether a claim
         # without linked evidence needs none is the reviewer's decision, which the
@@ -100,10 +105,12 @@ def _validate(selection, blocks):
             fail('annotation_source_disposition_unresolved')
     pending = selection.get('pending_range')
     if pending is not None:
+        if isinstance(pending, dict) and 'tasks' in pending:
+            fail('annotation_task_incompatible')
         pending = _validate({'status':'draft','ranges':[pending]},blocks)['ranges'][0]
     payload={'status':status,'object_type':kind,'ranges':result,'pending_range':pending,
              'evidence_not_applicable':selection.get('evidence_not_applicable',False)}
-    if any(a['role'] in ANNOTATION_ROLES[7:] or 'relationship_id' in a for a in [*result,*([pending] if pending else [])]):
+    if any(a['role'] in ANNOTATION_ROLES[7:] or 'relationship_id' in a or 'tasks' in a for a in [*result,*([pending] if pending else [])]):
         payload['selection_version']='human-annotation-input-v2'
     if disposition is not None:
         payload.update(disposition=dict(disposition),selection_version='human-annotation-input-v2')

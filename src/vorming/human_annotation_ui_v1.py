@@ -14,8 +14,7 @@ from src.console_error import ConsoleError
 from src.vorming.annotation_build_results_ui_v1 import build_results
 from src.vorming.annotation_editor_source_routes import QUESTION_ROW, QUESTION_STYLE, guideline_panel, install_source_routes
 from src.vorming.human_annotation_scripts import install_annotation_scripts
-from src.vorming import annotation_document_check_v1 as document_check
-from src.vorming import annotation_section_coverage_v1 as section_coverage
+from src.vorming import annotation_document_check_v1 as document_check, annotation_section_coverage_v1 as section_coverage
 from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import human_annotation_recovery_v1 as recovery, human_annotation_v1 as domain
 from src.vorming.human_annotation_contract_v1 import HISTORICAL_DECISION, HISTORICAL_NEUTRAL, historical_finding
@@ -38,7 +37,7 @@ LABELS = {'core':'Kernuitspraak','population':'Doelgroep','context':'Context','c
     'exception':'Uitzondering','explanation':'Toelichting','evidence':'Onderbouwing',
     'actor':'Uitvoerder','scope':'Toepassingssituatie','timing':'Tijdstip of periode',
     'list_introduction':'Inleiding bij een lijst','row_header':'Rijkop','column_header':'Kolomkop'}
-TYPES = {'recommendation':'Aanbeveling','definition':'Definitie','explanation':'Toelichting','condition':'Voorwaarde','exception':'Uitzondering','factual_finding':'Feitelijke bevinding'}
+TYPES = {'recommendation':'Aanbeveling','definition':'Definitie','explanation':'Toelichting','condition':'Voorwaarde','exception':'Uitzondering','factual_finding':'Kennisbevinding'}
 FIELD_LABELS={'subject_span':'Over wie of wat gaat de uitspraak?','predicate_span':'Wat wordt daarover gezegd?',
     'recommended_action':'Welke handeling wordt aanbevolen?','action_object_or_goal':'Waarop is de handeling gericht?',
     'defined_term':'Welk begrip wordt gedefinieerd?','definiens_span':'Wat is de definitie?',
@@ -50,6 +49,8 @@ SOURCE_LABELS={'document_metadata':'Documentgegevens','page_furniture':'Kop- of 
     'navigation':'Navigatie','document_structure':'Kop of documentstructuur',
     'unformed_meaning':'Nog niet tot een uitspraak gevormd','uncertain_source_role':'Bronfunctie nog onzeker'}
 ERRORS = {
+    'annotation_finding_incomplete':'Wijs de volledige bevinding aan als Uitspraak, inclusief de onzekerheid uit de bron.',
+    'annotation_task_incompatible':'Controleer of de gekoppelde passage en het label bij de gekozen vraag horen.',
     HISTORICAL_NEUTRAL:'Deze annotatie heeft een oud opslagformaat. Controleer de selectie en sla de kaart op; Metis zet haar dan om.',
     HISTORICAL_DECISION:'Deze annotatie is opgeslagen in een eerder formaat. Je kunt haar op de annotatiewerkplek bekijken. Omzetten is nodig voordat je haar kunt wijzigen of het document kunt afsluiten.',
     'annotation_core_duplicate':'Deze kernbereiken horen al bij een andere annotatie. Verwijder het dubbele kernbereik of wijs andere kernbereiken aan om dit concept te bewaren. De oorspronkelijke annotatie blijft bewaard.',
@@ -812,7 +813,6 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                                     for loc in block.get('locations') or [] if loc.get('page'))))
         page_options = ''.join('<option value="source-page-'+str(p)+'">Pagina '+str(p)+'</option>' for p in pages)
         from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
-        # #1060 slice 5: the card offers the kinds of statement; Metis proposes one, the worker may correct it.
         state['kinds'] = [{'value':key,'label':label} for key,label in TYPES.items() if key in CLOSED_OBJECT_TYPES]
         query = request.query_params
         block = query.get('block')
@@ -993,7 +993,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 .annotation-source-text{border-radius:2px;cursor:text;scroll-margin-top:5rem}.annotation-source-text:focus-visible{outline:2px solid var(--paars);outline-offset:3px}.annotation-source-text mark{color:inherit;background:var(--water-soft);border-radius:2px}.annotation-source-text mark[data-current][data-role=core]{background:color-mix(in srgb,var(--paars) 25%,var(--wit))}.annotation-source-text mark[data-current]:not([data-role]){background:var(--surface-soft)}.annotation-source-text mark[data-annotation]{cursor:pointer}.annotation-source-text mark[data-proposal]{background:none;outline:2px dashed var(--paars);outline-offset:1px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 /* #1123: the open object's passages show their role; the card's row names carry the same mark. */
 .annotation-source-text mark[data-current][data-role=belongs]{background:color-mix(in srgb,var(--water) 30%,var(--wit));text-decoration:underline dotted 2px var(--water);text-underline-offset:3px}.annotation-source-text mark[data-current][data-role=evidence]{background:none;text-decoration:underline solid 3px var(--paars);text-underline-offset:3px}
-#annotation-simple-rows dt:is([data-row=core],[data-related],[data-row=evidence]) .annotation-row-name::before{content:'';display:inline-block;width:1.1em;height:.75em;margin-right:.4em;border-radius:2px;vertical-align:baseline}#annotation-simple-rows dt[data-row=core] .annotation-row-name::before{background:color-mix(in srgb,var(--paars) 25%,var(--wit))}#annotation-simple-rows dt[data-related] .annotation-row-name::before{background:color-mix(in srgb,var(--water) 30%,var(--wit));border-bottom:2px dotted var(--water)}#annotation-simple-rows dt[data-row=evidence] .annotation-row-name::before{background:none;border-bottom:3px solid var(--paars);border-radius:0}
+#annotation-simple-rows dt:is([data-row=core],[data-related],[data-row=evidence],[data-row=certainty]) .annotation-row-name::before{content:'';display:inline-block;width:1.1em;height:.75em;margin-right:.4em;border-radius:2px;vertical-align:baseline}#annotation-simple-rows dt[data-row=core] .annotation-row-name::before{background:color-mix(in srgb,var(--paars) 25%,var(--wit))}#annotation-simple-rows dt[data-related] .annotation-row-name::before{background:color-mix(in srgb,var(--water) 30%,var(--wit));border-bottom:2px dotted var(--water)}#annotation-simple-rows dt:is([data-row=evidence],[data-row=certainty]) .annotation-row-name::before{background:none;border-bottom:3px solid var(--paars);border-radius:0}
 .annotation-toc{padding:1rem 1.5rem;border-bottom:1px solid var(--line)}.annotation-toc>summary{font-weight:700;color:var(--paars);cursor:pointer}.annotation-toc .annotation-page{padding-inline:.75rem}.annotation-toc-row{line-height:1.6;margin:.35rem 0;overflow-wrap:anywhere}
 .annotation-workplace aside{align-self:start;position:sticky;top:1rem;max-height:var(--annotation-pane-height,90dvh);overflow:auto;min-width:0;background:var(--wit);border:1px solid var(--line);border-radius:12px;padding:1.25rem}.annotation-workplace aside h2{color:var(--paars)}.annotation-workplace label{display:block;margin-top:1rem}.annotation-workplace select{max-width:100%}.annotation-workplace .btn-secondary{min-height:2.75rem;white-space:normal}.annotation-workplace li{overflow-wrap:anywhere;margin-block:1rem}.annotation-workplace .actions{display:flex;flex-wrap:wrap;gap:.75rem}.annotation-workplace [hidden]{display:none!important}.annotation-workplace ::selection{background:var(--water-soft)}#annotation-controls{scroll-margin-top:6rem}.annotation-mobile-nav{display:none}
 @media(max-width:800px){.annotation-mobile-nav{display:flex;flex-wrap:wrap;gap:.75rem;margin-block:1rem;background:var(--wit);padding:.75rem;border:1px solid var(--line);border-radius:12px}.annotation-workplace{grid-template-columns:1fr}.annotation-document{max-height:65vh}.annotation-page{padding:1.25rem}.annotation-workplace aside{position:static;max-height:none}}
