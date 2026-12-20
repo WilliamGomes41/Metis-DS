@@ -17,7 +17,7 @@ _REQUEST = fields("route method elapsed_ms")
 _CAUSE = fields("type code sqlstate fingerprint", frames=[None])
 _ERROR = fields("handled", causes=[_CAUSE], **_CAUSE)
 _TIMING = fields("calls inclusive_ms exclusive_ms")
-_ROLES = fields("population scope condition exception context evidence")
+_ROLES = fields("population scope condition exception context evidence strength_label")
 _PUBLICATION = fields("source_hash revision_sha256 authority omitted_item_count",
                       runtime=_RUNTIME, items=[fields("object_version content_hash")],
                       readiness=fields("publication_ready publish_allowed blockers_omitted", blockers=[None]))
@@ -35,7 +35,10 @@ _EVENTS = {
     "log_record": fields("level logger message", error=_ERROR),
     "unhandled_exception": fields("origin", error=_ERROR),
     "annotation_application_proposal_offered": fields("dropped", offered=_ROLES),
-    "annotation_application_proposal_answered": fields(accepted=_ROLES, declined=_ROLES),
+    "annotation_field_model_request": fields("task"),
+    "annotation_field_search": fields("task status offered elapsed_ms"),
+    "annotation_application_proposal_answered": fields(accepted=_ROLES, declined=_ROLES,
+        tasks={f"K{index:02}": fields("accepted declined") for index in range(1, 14)}),
     "annotation_click_observed": fields("opening sample_id selectable_ms first_selection_ms"),
     "process_started": fields("python"),
     "telemetry_span_failed": fields("error_type"),

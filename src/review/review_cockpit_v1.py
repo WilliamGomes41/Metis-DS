@@ -17,6 +17,7 @@ from src.vorming.heading_parent_list_v1 import (
     parent_proposal_may_bind,
     parse_outline_number,
 )
+from src.vorming.human_annotation_contract_v1 import has_task_ranges
 from src.vorming.semantic_passage_v1 import (
     SELECTION_ORIGIN_COVERAGE,
     SELECTION_ORIGIN_PROPOSAL,
@@ -318,14 +319,15 @@ def knowledge_review_projection(obj, objects):
         essential.append({**row, 'status': 'bound' if proof else 'unresolved'})
     from src.vorming.source_bound_fields_v2 import CONTEXT_KEY, context_matches_target
     record = (obj.get('metadata') or {}).get(CONTEXT_KEY) or {}
+    card = (obj.get('metadata') or {}).get('human_annotation')
+    labelled = has_task_ranges(card) or (isinstance(card, dict) and card.get('question') == 'factual_finding')
     for entry in record.get('entries') or []:
         if entry.get('role') != 'support':
             essential.append({'role': entry.get('role'), 'text': entry.get('text'),
                               'status': 'stale' if not context_matches_target(obj) else
                                         'unresolved' if entry.get('unresolved_reason') else 'bound'})
             # Bind equal text at different positions to the label actually selected there.
-            if (entry.get('annotation_role') == 'context' and entry.get('relationship_id')
-                    and ((obj.get('metadata') or {}).get('human_annotation') or {}).get('question') == 'factual_finding'):
+            if labelled and entry.get('annotation_role') == 'context' and entry.get('relationship_id'):
                 essential[-1]['relationship_id'] = entry['relationship_id']
     stale = context_issues(objects).get(str(obj.get('object_id') or ''), [])
     for link in links_of(obj):

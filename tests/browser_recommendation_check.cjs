@@ -131,9 +131,13 @@ async function check(page, width) {
   await tasks.choose(page, 'core');
   await ready.waitFor();
   assert.deepEqual(requests, [['/annotations/suggest', 'recommendation']]);
-  const proposal = page.waitForResponse(response => new URL(response.url()).pathname === '/annotations/application-proposal');
+  const taskIds = Array.from({length:10}, (_, i) => 'K' + String(i + 1).padStart(2, '0'));
+  const answers = taskIds.map(task => page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/annotations/application-proposal' && response.request().postDataJSON().task === task));
   await page.locator('#annotation-application-fill:enabled').click();
-  assert.deepEqual((await (await proposal).json()).proposals.map(p => [p.task, p.role, p.quote]), [
+  const result = await Promise.all(answers.map(async response => (await response).json()));
+  assert.deepEqual(result.map(answer => answer.task), taskIds);
+  assert.deepEqual(result.flatMap(answer => answer.proposals.map(p => [p.task, p.role, p.quote])), [
     ['K01', 'population', 'patiënten in de thuiszorg'], ['K04', 'condition', condition],
   ]);
   await row('condition').locator('[data-application=decline]').click();
@@ -179,7 +183,7 @@ async function check(page, width) {
   assert.equal(saved.object_type, 'recommendation');
   assert.equal(saved.status, 'ready');
   const derive = ['/annotations/suggest', 'recommendation'];
-  assert.deepEqual(requests, [derive, ['/annotations/application-proposal', 'recommendation'], derive, derive, derive]);
+  assert.deepEqual(requests, [derive, ...taskIds.map(() => ['/annotations/application-proposal', 'recommendation']), derive, derive, derive]);
 
   if (width === 1440) {
     await delayLegacyAnswer(page);
@@ -225,10 +229,16 @@ async function check(page, width) {
   if (width === 1440) {
     // The core is unchanged. Restoring its type must not undo changes made to a
     // population in a separate block while the card was a definition.
-    const asDefinition = async () => {
+    const asDefinition = async incompatible => {
       await choice.selectOption('legacy');
       await page.locator('#annotation-simple-type-select').selectOption('definition');
-      await ready.waitFor();
+      if (incompatible) {
+        await page.locator('#annotation-simple-notes').getByText(/Een eerdere koppeling past niet bij deze vraag/).waitFor();
+        assert(await page.locator('#annotation-ready').isDisabled());
+        const [earlier] = (await read()).filter(item => item.annotation_id === saved.annotation_id);
+        assert.equal(earlier.status, 'draft');
+        assert.deepEqual(earlier.ranges.find(anchor => anchor.role === 'population'), linked);
+      } else await ready.waitFor();
     };
     const asRecommendation = async () => {
       const savedChange = page.waitForResponse(response =>
@@ -242,14 +252,15 @@ async function check(page, width) {
     };
     const span = ({block_id, start, end}) => ({block_id, start, end});
     assert.deepEqual(saved.field_evidence.target_group_span.span, span(linked));
-    await asDefinition();
-    await row('population').locator('button.annotation-sign').click();
+    await asDefinition(true);
+    assert(!await row('population').getByText(linked.quote, {exact:true}).count());
+    await row('previous').getByRole('button', {name:'Voor wie weghalen: ' + linked.quote, exact:true}).click();
     await ready.waitFor();
     const removed = await asRecommendation();
     assert(!removed.ranges.some(r => r.role === 'population'));
     assert.equal(removed.field_evidence.target_group_span.span, null);
     await ready.waitFor();
-    await asDefinition();
+    await asDefinition(false);
     await tasks.addAs(page, block(population), 'patiënten', 'population');
     await ready.waitFor();
     const changed = await asRecommendation();

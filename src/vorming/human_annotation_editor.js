@@ -1,5 +1,5 @@
 /* Source references only. Canonical text and object identity belong to the kernel. */
-import {bindRange} from '/annotations/binding.mjs';
+import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
 // #1060 slice 5: the card is the only way to annotate. The worker selects source text and chooses, in the menu
 // next to the selection, where it goes: the statement, what belongs to it, or its evidence. '−' in the card
 // removes. Metis derives the meaning; the reviewer confirms it. (Besluit William 2026-11-15: one way to add.)
@@ -133,9 +133,13 @@ import {bindRange} from '/annotations/binding.mjs';
   // Only guideline cards have a question. The question steers requests, never the saved source text.
   const question=el('question');
   const findingTasks=state.card_tasks?.factual_finding;
-  const finding=()=>entry.object_type==='factual_finding' && !!findingTasks;
-  const findingRows={K06:'criteria',K12:'certainty',K10:'evidence',K13:'evidence'};
-  const questionTasks=()=>state.card_tasks?.[question?.value];
+  const finding=()=>entry?.object_type==='factual_finding' && !!findingTasks;
+  const selectedQuestion=()=>state.card_tasks?.[question?.value];
+  // Keep the finding contract while the legacy kind selector is open for correction.
+  const questionTasks=()=>selectedQuestion() || (finding() ? findingTasks : undefined);
+  const vocabulary=Object.assign({},...Object.values(state.card_tasks || {}));
+  const fieldSearches=new Map();
+  const searching=()=>[...fieldSearches.values()].some(field=>field.controller);
   const questionRequest=()=>finding() ? {question:entry.object_type} :
     question && question.value!=='legacy' ? {question:question.value} : {};
   const definitionTask=()=>questionTasks()?.K11;
@@ -334,12 +338,13 @@ import {bindRange} from '/annotations/binding.mjs';
   function bindAs(role,task) {
     try {
       // What the card links belongs; '−' simply removes it. Evidence supports the statement.
-      entry=bindRange(entry,selected,{role,task,evidenceFunction:'supported_by'},fieldContract).entry;
+      entry=bindRange(entry,selected,{role,task,vocabulary,evidenceFunction:'supported_by'},fieldContract).entry;
+      if(task) clearFieldSearch(task);
       if(role==='evidence') entry.evidence_not_applicable=false;
       if(role===definitionTask()?.role) clearApplicationProposals();
       // #1258: proposals belong to the statement they were made for; a changed statement drops them.
       if(role==='core') {
-        if(questionTasks() || finding()) {
+        if(questionTasks()) {
           if(rangeOrder.has(linkId(entry.ranges.at(-1)))) {
             rememberOrder();
             entry.ranges.sort((a,b)=>rangeOrder.get(linkId(a))-rangeOrder.get(linkId(b)));
@@ -377,6 +382,7 @@ import {bindRange} from '/annotations/binding.mjs';
       change();render();await runCheck();return;
     }
     if(kind==='strength_label') {
+      clearFieldSearch('K07');
       entry.recommendation_strength_label={...selected};
       selected=null;entry.pending_range=null;
       window.getSelection().removeAllRanges();
@@ -389,7 +395,7 @@ import {bindRange} from '/annotations/binding.mjs';
   function add(kind,task) {
     (async()=>{
       if(finalizing || deriving || !selected) return;
-      if(task && (!finding() || findingTasks[task]?.role!==kind)) return;
+      if(task && questionTasks()?.[task]?.role!==kind) return;
       await useAs(hasCore() ? kind : 'core',task);
     })().catch(()=>{});
   }
@@ -400,8 +406,9 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   function removeRange(anchor,task) {
     const index=entry.ranges.indexOf(anchor);if(index<0) return;
+    if(task) clearFieldSearch(task);
     if(task && anchor.tasks.length>1) {
-      anchor.tasks=anchor.tasks.filter(code=>code!==task);
+      setRangeTasks(anchor,anchor.tasks.filter(code=>code!==task),vocabulary);
       change();render();runCheck();return;
     }
     entry.ranges.splice(index,1);clearDependentFields(anchor);
@@ -432,9 +439,9 @@ import {bindRange} from '/annotations/binding.mjs';
     const rest=anchor ? entry.ranges.filter(a=>a.role==='core' && a!==anchor) : [];
     if(!rest.length && !built()) {discardObject().catch(()=>{});return;}
     clearApplicationProposals();
-    if(questionTasks() || finding()) rememberOrder();
+    if(questionTasks()) rememberOrder();
     entry.ranges=entry.ranges.filter(a=>anchor ? a!==anchor : a.role!=='core');
-    if(questionTasks() || finding()) {
+    if(questionTasks()) {
       if(anchor) clearDependentFields(anchor);
       entry.recommendation_semantics=null;
     } else {
@@ -462,16 +469,95 @@ import {bindRange} from '/annotations/binding.mjs';
     if(!entry.revision && !hasCore()) el('simple-heading').focus();
   });
   // ---- #1258: Toepassing automatisch invullen. The worker's own selection stays the ordinary way to fill the rows.
+  function needsTask(code) {
+    const task=questionTasks()?.[code];
+    if(!task) return false;
+    if(code==='K11') return needsBoundary();
+    if(code==='K07') return !entry.recommendation_strength_label && !entry.recommendation_semantics?.strength_evidence;
+    const name=task.role==='exception' ? 'exception_span' : fieldContract.context_bindings[task.role];
+    const field=entry.field_evidence?.[name];
+    if(field?.core || field?.span && entry.ranges.some(span=>span.role==='core' && contains(span,field.span))) return false;
+    return !entry.ranges.some(span=>{
+      if(span.role!==task.role) return false;
+      if(span.tasks) return span.tasks.includes(code);
+      // A general guideline value can still have a narrower local restriction.
+      if(entry.document_links?.some(link=>link.accepted && sameRole(link,span))) return false;
+      return !['context','evidence'].includes(span.role);
+    });
+  }
+  function clearFieldSearch(code) {
+    fieldSearches.get(code)?.controller?.abort();
+    fieldSearches.delete(code);
+    appProposals=appProposals.filter(proposal=>proposal.task!==code);
+  }
   function clearApplicationProposals() {
     appRequest?.abort();appRequest=null;
-    if(appProposals.length) sendApplicationAnswers();
+    for(const code of fieldSearches.keys()) clearFieldSearch(code);
+    sendApplicationAnswers();
     appProposals=[];appNote='';
+  }
+  // All searches start from a saved draft. Only the affected search is invalidated
+  // by a field edit. A save for a different field may have advanced the revision.
+  async function searchField(code) {
+    if(!needsTask(code) || fieldSearches.get(code)?.controller) return;
+    const controller=new AbortController(),field={controller};
+    fieldSearches.set(code,field);
+    const current=()=>fieldSearches.get(code)===field;
+    let deadline;
+    try {
+      await flush();
+      if(!current()) return;
+      const {annotation_id,revision}=entry,basis=suggestionBasis();
+      const body={snapshot_id:state.snapshot_id,annotation_id,revision,basis,...questionRequest(),task:code};
+      deadline=setTimeout(()=>controller.abort(),55000);
+      const response=await fetch('/annotations/application-proposal',{method:'POST',
+        headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify(body)});
+      const data=await response.json();
+      if(!current()) return;
+      if(!response.ok || data.task!==code || data.annotation_id!==annotation_id || data.revision!==revision ||
+         Object.keys(basis).some(key=>data.basis?.[key]!==basis[key]) ||
+         !['found','empty','uncertain'].includes(data.status)) throw Error();
+      if(!needsTask(code) || entry.annotation_id!==annotation_id || questionRequest().question!==body.question ||
+         ['snapshot_id','working_revision_id','extraction_hash','normalization'].some(key=>state[key]!==basis[key])) return;
+      const {role}=questionTasks()[code];
+      field.status=data.status;
+      if(data.status==='found') {
+        const valid=data.proposals.filter(p=>p.task===code && p.role===role &&
+          Number.isInteger(p.start) && Number.isInteger(p.end) && p.start>=0 && p.end>p.start &&
+          typeof p.block_id==='string' && typeof p.quote==='string' && Array.from(p.quote).length===p.end-p.start &&
+          literal(p)===p.quote && !entry.ranges.some(a=>a.role==='core' && contains(a,p)));
+        if(!valid.length) throw Error();
+        for(const p of valid) {
+          if(documentFields.get(role)?.ranges.some(span=>sameSpan(p,span)) ||
+             entry.ranges.some(span=>sameRole(p,span) && !span.tasks) ||
+             appProposals.some(span=>span.task===code && sameSpan(span,p))) continue;
+          appProposals.push(p);
+        }
+      }
+    } catch {
+      if(current()) field.status='failed';
+    } finally {
+      clearTimeout(deadline);
+      if(current()) {field.controller=null;render();}
+    }
   }
   function applicationActions() {
     const dd=document.createElement('dd'),note=document.createElement('p');
     dd.className='annotation-application-actions';dd.dataset.row='application';
     const button=(text,run,primary)=>{const b=document.createElement('button');b.type='button';b.className=primary ? 'btn-secondary annotation-application-fill' : 'btn-secondary';b.textContent=text;b.disabled=deriving || finalizing || saving;b.addEventListener('click',run);dd.append(b);return b;};
     if(appRequest) {note.textContent='Metis zoekt voorstellen in deze sectie…';note.setAttribute('role','status');dd.append(note);return dd;}
+    const message=text=>{const p=document.createElement('p');p.setAttribute('role','status');p.textContent=text;dd.append(p);};
+    if(searching()) message('Metis zoekt nog. Je kunt ondertussen zelf tekst aanwijzen.');
+    const uncertain=[];
+    for(const [code,field] of fieldSearches) {
+      const label=questionTasks()[code].label;
+      if(field.status==='uncertain') uncertain.push(label);
+      if(field.status==='failed') {
+        message('Zoeken naar ‘'+label+'’ is mislukt.');
+        button(label+' opnieuw zoeken',()=>{searchField(code);renderCard();});
+      }
+    }
+    if(uncertain.length) message('Geen eenduidige passage voor '+uncertain.join(', ')+'. Wijs de tekst zo nodig zelf aan.');
     if(appProposals.length) {
       note.textContent=appProposals.length===1 ? '1 voorstel van Metis. Neem het over met + of wijs het af met −.' :
         appProposals.length+' voorstellen van Metis. Beoordeel ze per rij met + en −, of in één keer.';
@@ -480,7 +566,10 @@ import {bindRange} from '/annotations/binding.mjs';
       button('Weigeren',()=>answerAllApplication(false)).id='annotation-application-decline-all';
       return dd;
     }
-    if(entry.revision>0 && !built() && !entry.disposition)
+    if(searching()) return dd;
+    if(fieldSearches.size && [...fieldSearches.values()].every(field=>field.status==='empty'))
+      message(definitionTask() ? 'Metis vond hier geen afbakening. Wijs die zo nodig zelf aan in de bron.' : 'Geen passage gevonden. Wijs de tekst zo nodig zelf aan.');
+    if(entry.revision>0 && !built() && !entry.disposition && (!questionTasks() || Object.keys(questionTasks()).some(needsTask)))
       button((definitionTask()?.label || 'Toepassing')+' automatisch invullen',()=>{proposeApplication().catch(()=>{});},true).id='annotation-application-fill';
     if(appNote) {note.textContent=appNote;note.setAttribute('role','status');dd.append(note);}
     return dd;
@@ -494,15 +583,20 @@ import {bindRange} from '/annotations/binding.mjs';
     return [sign('+',acceptLabel+': '+proposal.quote,true),sign('−',declineLabel+': '+proposal.quote,false)];
   }
   function applicationLine(dd,label,proposal) {
-    const task=(finding() ? findingTasks : questionTasks())?.[proposal.task];
-    const origin=task ? 'Voorstel van Metis · '+task.label : 'Voorstel van Metis';
+    const task=questionTasks()?.[proposal.task];
+    const origin=task ? passageLink(proposal,'Voorstel van Metis · '+task.label) : 'Voorstel van Metis';
+    if(task) label=task.label;
     const [yes,no]=proposalLine(dd,proposal,origin,'Overnemen bij '+label,'Afwijzen, hoort niet bij '+label,
       accept=>answerApplication([proposal],accept));
     yes.dataset.application='accept';no.dataset.application='decline';
   }
   async function proposeApplication() {
-    if(appRequest || !hasCore() || built() || entry.disposition || deriving || finalizing) return;
-    if(definitionTask() && !needsBoundary()) return;
+    if(appRequest || searching() || !hasCore() || built() || entry.disposition || deriving || finalizing) return;
+    if(questionTasks()) {
+      clearApplicationProposals();
+      for(const code of Object.keys(questionTasks())) searchField(code);
+      renderCard();return;
+    }
     const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),55000);
     appRequest=controller;appNote='';renderCard();
     try {
@@ -516,16 +610,11 @@ import {bindRange} from '/annotations/binding.mjs';
       if(appRequest!==controller) return;
       if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision)
         throw Error('Je kaart is intussen gewijzigd.');
-      const tasks=finding() ? findingTasks : questionTasks();
-      appProposals=data.proposals.filter(p=>(!tasks || tasks[p.task]?.role===p.role) &&
-        !documentFields.get(p.role)?.ranges.some(span=>sameSpan(p,span)));
-      appNote=appProposals.length ? '' : definitionTask()
-        ? 'Metis vond hier geen afbakening. Wijs die zo nodig zelf aan in de bron.'
-        : 'Metis vond in deze sectie niets om voor te stellen. Vul de Toepassing zelf in.';
+      appProposals=data.proposals.filter(p=>!documentFields.get(p.role)?.ranges.some(span=>sameSpan(p,span)));
+      appNote=appProposals.length ? '' : 'Metis vond in deze sectie niets om voor te stellen. Vul de Toepassing zelf in.';
     } catch(error) {
       if(appRequest!==controller) return;
-      appNote=(error.name==='AbortError' ? 'Het voorstel duurde te lang.' : error.message)+
-        (definitionTask() ? ' Je kunt de afbakening zelf aanwijzen.' : ' Je kunt de Toepassing zelf invullen.');
+      appNote=(error.name==='AbortError' ? 'Het voorstel duurde te lang.' : error.message)+' Je kunt de Toepassing zelf invullen.';
     } finally {
       clearTimeout(deadline);
       if(appRequest===controller) {appRequest=null;render();}
@@ -539,16 +628,29 @@ import {bindRange} from '/annotations/binding.mjs';
       if(!appProposals.includes(proposal)) continue;
       appProposals=appProposals.filter(p=>p!==proposal);
       // Checked again against the card as it is now: text linked by hand meanwhile is never added a second time.
-      if(accept && entry.ranges.some(range=>overlaps(range,proposal))) {stale+=1;continue;}
+      if(accept && !proposal.task && entry.ranges.some(range=>overlaps(range,proposal))) {stale+=1;continue;}
+      if(accept) {
+        const {role,task}=proposal;
+        if(role==='strength_label') {
+          if(entry.recommendation_strength_label) {stale+=1;continue;}
+          const {block_id,start,end,quote}=proposal;
+          entry.recommendation_strength_label={block_id,start,end,quote};
+        } else {
+          const pending=entry.pending_range;
+          try {entry=bindRange(entry,proposal,{role,task,vocabulary,evidenceFunction:'supported_by'},fieldContract).entry;}
+          catch(error) {status(error.message);continue;}
+          entry.pending_range=pending;
+          if(role==='evidence') entry.evidence_not_applicable=false;
+        }
+        added=true;
+      }
       const bucket=accept ? appAnswers.accepted : appAnswers.declined;
       bucket[proposal.role]=(bucket[proposal.role] || 0)+1;
-      if(!accept) continue;
-      // Like choosing Onderbouwing by hand: linked evidence replaces an earlier 'not applicable'.
-      if(proposal.role==='evidence') entry.evidence_not_applicable=false;
-      const evidenceFunction=questionTasks()?.[proposal.task]?.evidence_function || 'supported_by';
-      const task=finding() && findingRows[proposal.task] ? proposal.task : undefined;
-      try {entry=bindRange(entry,proposal,{role:proposal.role,evidenceFunction,task},fieldContract).entry;added=true;}
-      catch(error) {status(error.message);}
+      if(proposal.task) {
+        appAnswers.tasks ??= {};
+        const counts=appAnswers.tasks[proposal.task] ??= {accepted:0,declined:0};
+        counts[accept ? 'accepted' : 'declined']++;
+      }
     }
     if(!appProposals.length) sendApplicationAnswers();
     if(added) {change();render();runCheck();} else render();
@@ -623,7 +725,7 @@ import {bindRange} from '/annotations/binding.mjs';
     el('suggestion-note').textContent='';
     el('question-help').textContent='';
     clearApplicationProposals();
-    if(questionTasks()) {
+    if(selectedQuestion()) {
       if(entry.object_type!==question.value) setKind(question.value);
       else if(hasCore() && (interrupted || definitionTask() && !hasDefinition())) derive();
     } else if(!hasCore() && entry.object_type) {
@@ -849,7 +951,7 @@ import {bindRange} from '/annotations/binding.mjs';
       if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision || JSON.stringify(data.basis)!==JSON.stringify(basis))
         throw Error('Je selectie of opgeslagen werk is gewijzigd. Het oude voorstel is niet toegepast.');
       // Ordinary draft save remains the only writer; no approval/status shortcut.
-      if(questionTasks() || finding()) {
+      if(questionTasks()) {
         if(data.object_type!==questionRequest().question) throw Error('Het voorstel past niet bij de gekozen vraag.');
         keepLinkedFields(data.field_evidence);
       } else entry.object_type=data.object_type;
@@ -921,7 +1023,7 @@ import {bindRange} from '/annotations/binding.mjs';
     el('discard-yes').disabled=busy || saving;
     if(confirmingDiscard) el('ready').hidden=true;
     // #1258: requested proposals are answered (+, −, or in one go) before the card is finished.
-    if(appProposals.length || appRequest) el('ready').disabled=true;
+    if(appProposals.length || appRequest || searching()) el('ready').disabled=true;
     renderRows();
     if(inDocumentCheck()) placeDocumentCheckCard();
     renderMenu();
@@ -987,7 +1089,9 @@ import {bindRange} from '/annotations/binding.mjs';
   // it; it comes right after the source block, so Tab reaches it from a keyboard selection.
   const menu=document.createElement('span'),menuButtons={};
   const applicationButton=document.createElement('button'),applicationChoices=document.createElement('span');
-  const evidenceChoices=document.createElement('span'),findingButtons={};
+  const evidenceChoices=document.createElement('span');
+  const fieldButtons=new Map();
+  let menuTasks=null;
   const documentChoices=document.createElement('span');
   // This one selection is for the guideline. It never becomes a provisional statement
   // or triggers the card's autosave, even when the annotator pauses over the menu.
@@ -1008,9 +1112,10 @@ import {bindRange} from '/annotations/binding.mjs';
     }
   }
   function showApplicationChoices(open) {
-    evidenceChoices.hidden=true;
     applicationChoices.hidden=!open;
     applicationButton.setAttribute('aria-expanded',String(open));
+    evidenceChoices.hidden=true;
+    if(menuButtons.evidence?.hasAttribute('aria-expanded')) menuButtons.evidence.setAttribute('aria-expanded','false');
   }
   {
     menu.id='annotation-selection-menu';menu.className='annotation-selection-menu';menu.setAttribute('role','toolbar');
@@ -1018,10 +1123,14 @@ import {bindRange} from '/annotations/binding.mjs';
     const addButton=(parent,role,label)=>{
       const button=document.createElement('button');button.type='button';button.dataset.add=role;button.textContent=label;
       button.addEventListener('click',()=>{
-        if(role!=='evidence' || !finding()) return add(role);
-        evidenceChoices.hidden=!evidenceChoices.hidden;
-        renderMenu();
-        if(!evidenceChoices.hidden) evidenceChoices.querySelector('button').focus();
+        if(role==='evidence' && questionTasks()) {
+          evidenceChoices.hidden=!evidenceChoices.hidden;
+          button.setAttribute('aria-expanded',String(!evidenceChoices.hidden));
+          renderMenu();
+          if(!evidenceChoices.hidden) evidenceChoices.querySelector('button:not([hidden])')?.focus();
+          return;
+        }
+        add(role,role==='condition' && definitionTask() ? 'K11' : undefined);
       });
       menuButtons[role]=button;parent.append(button);
     };
@@ -1041,17 +1150,16 @@ import {bindRange} from '/annotations/binding.mjs';
     menu.append(applicationButton,applicationChoices);
     showApplicationChoices(false);
     for(const [role,label] of EXTRA_ROLES) addButton(menu,role,label);
-    if(findingTasks) {
-      evidenceChoices.id='annotation-evidence-choices';evidenceChoices.className='annotation-application-choices';
-      evidenceChoices.setAttribute('role','group');evidenceChoices.setAttribute('aria-label','Onderbouwing');
-      menuButtons.evidence.after(evidenceChoices);
-      for(const [code,row] of Object.entries(findingRows)) {
-        const {role,label}=findingTasks[code];
-        const button=action(row==='evidence' ? evidenceChoices : menu,label,()=>add(role,code),'');
-        button.dataset.task=code;findingButtons[code]=button;
-      }
-      menuButtons.evidence.before(findingButtons.K12);
-      findingButtons.K06.remove();
+    evidenceChoices.id='annotation-evidence-choices';evidenceChoices.className='annotation-application-choices';
+    evidenceChoices.setAttribute('role','group');evidenceChoices.setAttribute('aria-label','Onderbouwing');
+    menuButtons.evidence.after(evidenceChoices);
+    for(const code of Object.keys(vocabulary).sort()) {
+      if(code==='K07' || code==='K11') continue;
+      const {role,label}=vocabulary[code];
+      const parent=role==='evidence' ? evidenceChoices : applicationChoices;
+      const button=action(parent,label,()=>add(role,code),'');
+      button.dataset.task=code;
+      fieldButtons.set(code,button);
     }
     if(documentPanel) {
       documentChoices.className='annotation-application-choices';documentChoices.hidden=true;
@@ -1085,7 +1193,7 @@ import {bindRange} from '/annotations/binding.mjs';
         } else if(!applicationChoices.hidden) {
           showApplicationChoices(false);renderMenu();applicationButton.focus();
         } else if(!evidenceChoices.hidden) {
-          evidenceChoices.hidden=true;renderMenu();menuButtons.evidence.focus();
+          showApplicationChoices(false);renderMenu();menuButtons.evidence.focus();
         } else {
           const block=menu.previousElementSibling;dismissMenu();block?.focus?.();
         }
@@ -1144,29 +1252,36 @@ import {bindRange} from '/annotations/binding.mjs';
       applicationChoices.append(menuButtons.condition);
       menuButtons.condition.textContent=ROLE_LABELS.condition;
     }
-    const choosingApplication=core && !applicationChoices.hidden;
-    if(finding()) {
-      if(!findingButtons.K06.isConnected) applicationChoices.append(findingButtons.K06);
+    const tasks=questionTasks(),choosingApplication=core && !applicationChoices.hidden;
+    const choosingEvidence=core && !evidenceChoices.hidden;
+    if(tasks) {
       menuButtons.evidence.setAttribute('aria-controls',evidenceChoices.id);
-      menuButtons.evidence.setAttribute('aria-expanded',String(!evidenceChoices.hidden));
+      menuButtons.evidence.setAttribute('aria-expanded',String(choosingEvidence));
     } else {
-      findingButtons.K06?.remove();
-      evidenceChoices.hidden=true;
       menuButtons.evidence.removeAttribute('aria-controls');
       menuButtons.evidence.removeAttribute('aria-expanded');
     }
-    const choosingEvidence=core && !evidenceChoices.hidden;
-    if(findingButtons.K12) findingButtons.K12.hidden=!finding() || !core || selectingDocument || choosingApplication || choosingEvidence;
+    // Keep shared choices in the same order when returning from another question.
+    if(menuTasks!==tasks) {
+      menuTasks=tasks;
+      for(const [code,button] of fieldButtons) {
+        if(!tasks?.[code]) button.remove();
+        else if(code==='K12') menuButtons.evidence.before(button);
+        else (tasks[code].role==='evidence' ? evidenceChoices : applicationChoices).append(button);
+      }
+    }
+    if(tasks?.K12) fieldButtons.get('K12').hidden=!core || selectingDocument || choosingApplication || choosingEvidence;
     documentChoices.hidden=!selectingDocument;
     for(const button of documentChoices.children) button.disabled=!!documentFields.get(button.dataset.documentAdd)?.pending;
     menuButtons.core.hidden=choosingApplication || choosingEvidence || selectingDocument;
     for(const field of ['defined_term','definiens_span'])
       menuButtons[field].hidden=!canBindDefinition(field,target);
-    for(const [role] of APPLICATION_ROLES) menuButtons[role].hidden=!core || selectingDocument || !supportsRole(role);
-    applicationButton.hidden=!!boundary || !core || selectingDocument || choosingEvidence || !APPLICATION_ROLES.some(([role])=>supportsRole(role));
+    for(const [role] of APPLICATION_ROLES)
+      menuButtons[role].hidden=!core || selectingDocument || !supportsRole(role) || !!tasks && !boundary;
+    applicationButton.hidden=!!boundary || !core || choosingEvidence || selectingDocument || !APPLICATION_ROLES.some(([role])=>supportsRole(role));
     for(const [role] of EXTRA_ROLES)
-      menuButtons[role].hidden=selectingDocument || !core || choosingApplication || (choosingEvidence && role!=='evidence') ||
-        !supportsRole(role) || (role==='strength_label' && entry.object_type!=='recommendation');
+      menuButtons[role].hidden=selectingDocument || !core || choosingApplication || !supportsRole(role) ||
+        choosingEvidence && role!=='evidence' || !!tasks && role==='exception' || (role==='strength_label' && entry.object_type!=='recommendation');
     menu.hidden=false;
     // Below the selection: a phone shows its own menu above it.
     const rects=[...range.getClientRects()].filter(r=>r.width || r.height),last=rects.at(-1) || range.getBoundingClientRect();
@@ -1206,41 +1321,71 @@ import {bindRange} from '/annotations/binding.mjs';
       yes.disabled=no.disabled=deriving || finalizing || saving;
     }
   }
+  async function reusePassage(anchor) {
+    const node=await revealSource(anchor.block_id);
+    if(!node || !entry.ranges.includes(anchor) || selected || deriving || finalizing || selectingDocument) return;
+    const range=spanRange(anchor);
+    if(!range) return;
+    node.focus({preventScroll:true});
+    const selection=getSelection();
+    selection.removeAllRanges();selection.addRange(range);
+    const {block_id,start,end,quote}=anchor;
+    startCardSelection({block_id,start,end,quote});
+    menu.scrollIntoView({block:'nearest'});
+    menuButtons.core.focus({preventScroll:true});
+  }
   function renderRows() {
     const boundary=definitionTask();
     const core=entry.ranges.filter(a=>a.role==='core');
-    // Never turn a previous evidence link into a scientific or expert claim by changing the question.
-    const previous=entry.ranges.filter(a=>a.tasks ? !finding() :
-      a.role==='evidence' && finding() || APP_ROLES.has(a.role) && !supportsRole(a.role));
-    const evidence=entry.ranges.filter(a=>a.role==='evidence' && !previous.includes(a) &&
-      (!a.tasks || a.tasks.some(code=>findingRows[code]==='evidence')));
+    // A single anchor can have both compatible and earlier labels after a question change.
+    const targetRow=(role,task)=>{
+      if(task && !state.card_tasks?.[entry.object_type]?.[task]) return 'previous';
+      if(finding() && task==='K06') return 'criteria';
+      if(finding() && task==='K12') return 'certainty';
+      if(finding() && role==='evidence' && !task) return 'previous';
+      if(APP_ROLES.has(role)) return supportsRole(role) ? role : 'previous';
+      return role==='strength_label' ? role : 'context';
+    };
+    const links=entry.ranges.filter(a=>a.role!=='core').flatMap(anchor=>
+      (anchor.tasks || [null]).map(task=>({anchor,task,row:targetRow(anchor.role,task)})));
+    const linksFor=key=>links.filter(link=>link.row===key);
+    const previous=linksFor('previous'),evidence=linksFor('evidence');
     const done=entry.status==='ready' && dirty===committed && !built(),current=checkIsCurrent(),provisional=!core.length && !!selected;
     const instruction=needsQuestion() ? 'Kies eerst een centrale vraag' : 'Selecteer de uitspraak in de bron';
     el('simple-heading').textContent=!core.length && !selected ? instruction : done ? 'Klaar voor documentcontrole' : '';
     el('simple-heading').hidden=!el('simple-heading').textContent;
     const findings=current ? check.findings : [],signals=current ? check.signals || [] : [],proposals=openProposals();
-    const rows=el('simple-rows'),showType=!entry.disposition && core.length>0 && !deriving && !questionTasks();
+    const rows=el('simple-rows'),showType=!entry.disposition && core.length>0 && !deriving && !selectedQuestion();
     for(const child of [...rows.childNodes]) if(!showType || (child!==typeDt && child!==typeDd)) child.remove();
     let beforeType=typeDt.isConnected ? typeDt : null;
     const hint=(dd,value)=>{const p=document.createElement('p');p.textContent=value;p.className='annotation-hint';dd.append(p);};
     const sign=(parent,glyph,label,run,pressed=null)=>{const button=document.createElement('button');button.type='button';button.className='annotation-sign';button.textContent=glyph;button.setAttribute('aria-label',label);button.title=label;if(pressed!==null) button.setAttribute('aria-pressed',String(pressed));button.addEventListener('click',run);parent.append(button);return button;};
-    const line=(dd,value,label,remove,anchor,sublabel)=>{
+    const line=(dd,value,label,remove,anchor,task)=>{
       const div=document.createElement('div'),p=document.createElement('p');div.className='annotation-line';
       const origin=anchor && entry.document_links?.find(item=>item.accepted && sameRole(item,anchor));
       if(origin) {
         const source=passageLink(anchor,'Richtlijn · '+documentLabels[origin.role]+' · versie '+origin.revision);
         source.className='annotation-proposal-label';p.append(source);
-      }
-      if(sublabel) {
-        const source=passageLink(anchor,sublabel);
+      } else if(task && (!questionTasks()?.[task] || ['scope','context','evidence'].includes(dd.dataset.row))) {
+        const source=passageLink(anchor,vocabulary[task].label);
         source.className='annotation-proposal-label';p.append(source);
       }
       const quote=document.createElement('span');quote.textContent=value;
-      p.append(quote);div.append(p);sign(div,'−',label,remove);dd.append(div);
+      p.append(quote);div.append(p);dd.append(div);
+      let signs=div;
+      if(task && questionTasks()?.[task] && !boundary && !selected && !selectingDocument) {
+        signs=document.createElement('span');signs.className='annotation-signs';div.append(signs);
+        sign(signs,'+','Ook gebruiken als ander label: '+value,()=>reusePassage(anchor));
+      }
+      sign(signs,'−',label,remove);
     };
-    const taskLine=(dd,anchor,code,showLabel)=>{
-      const label=findingTasks[code].label;
-      line(dd,anchor.quote,label+' weghalen: '+anchor.quote,()=>removeRange(anchor,code),anchor,showLabel ? label : null);
+    const linkedLine=(dd,{anchor,task})=>{
+      if(!task) {
+        line(dd,anchor.quote,'Weghalen: '+anchor.quote,()=>removeRange(anchor),anchor);
+        return;
+      }
+      const label=vocabulary[task].label;
+      line(dd,anchor.quote,label+' weghalen: '+anchor.quote,()=>removeRange(anchor,task),anchor,task);
     };
     // #1067: a '?' opens what to select in this row, under the row itself; it stays open while you work.
     const explain=(name,dd,key,label)=>{
@@ -1272,10 +1417,7 @@ import {bindRange} from '/annotations/binding.mjs';
       if(kind && kindBox.parentNode===dd) for(const child of [...dd.childNodes]) if(child!==kindBox) dd.insertBefore(child,kindBox);
       build(dd);
       if(!boundary && core.length && documentFields.has(key)) documentSuggestions(dd,documentFields.get(key));
-      for(const proposal of appProposals) {
-        const target=finding() && findingRows[proposal.task] || proposal.role;
-        if(APP_ROLES.has(proposal.role) && target===key) applicationLine(dd,label,proposal);
-      }
+      for(const proposal of appProposals.filter(p=>targetRow(p.role,p.task)===key)) applicationLine(dd,label,proposal);
       if(kind) {if(!dt.isConnected) rows.append(dt,dd);beforeType=null;}
       else if(beforeType) {rows.insertBefore(dt,beforeType);rows.insertBefore(dd,beforeType);}
       else rows.append(dt,dd);
@@ -1329,18 +1471,18 @@ import {bindRange} from '/annotations/binding.mjs';
         if(core.length) rows.append(applicationActions());
       }
       for(const [role] of APPLICATION_ROLES) if(supportsRole(role)) row(role,roleLabel(role),dd=>{
-        for(const a of entry.ranges.filter(a=>a.role===role)) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a),a);
+        for(const link of linksFor(role)) linkedLine(dd,link);
       });
       if(boundary && core.length && needsBoundary() && !built()) rows.append(applicationActions());
       if(supportsRole('exception')) row('exception',ROLE_LABELS.exception,dd=>{
-        for(const a of entry.ranges.filter(a=>a.role==='exception')) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a),a);
+        for(const link of linksFor('exception')) linkedLine(dd,link);
       });
       if(finding()) row('criteria',findingTasks.K06.label,dd=>{
-        for(const a of entry.ranges.filter(a=>a.tasks?.includes('K06'))) taskLine(dd,a,'K06');
+        for(const link of linksFor('criteria')) linkedLine(dd,link);
       });
       if(supportsRole('context')) row('context',ROLE_LABELS.context,dd=>{
-        const context=entry.ranges.filter(a=>!a.tasks && !applicationRoles.has(a.role) && !['core','evidence','exception'].includes(a.role));
-        for(const a of context) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
+        const context=linksFor('context');
+        for(const a of context) linkedLine(dd,a);
         for(const proposal of proposals) {
           const div=document.createElement('div'),text=document.createElement('p'),label=document.createElement('span'),quote=document.createElement('span'),signs=document.createElement('span');
           div.className='annotation-line annotation-proposal';label.className='annotation-proposal-label';label.textContent='Voorstel van Metis';
@@ -1360,13 +1502,10 @@ import {bindRange} from '/annotations/binding.mjs';
         });
       });
       if(finding()) row('certainty',findingTasks.K12.label,dd=>{
-        for(const a of entry.ranges.filter(a=>a.tasks?.includes('K12'))) taskLine(dd,a,'K12');
+        for(const link of linksFor('certainty')) linkedLine(dd,link);
       });
       if(supportsRole('evidence')) row('evidence','Onderbouwing',dd=>{
-        for(const a of evidence) {
-          if(!a.tasks) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
-          else for(const code of a.tasks) if(findingRows[code]==='evidence') taskLine(dd,a,code,true);
-        }
+        for(const a of evidence) linkedLine(dd,a);
         // An earlier explicit choice stays visible and removable; the card no longer asks for it.
         if(!evidence.length && entry.evidence_not_applicable) line(dd,'Vastgelegd als niet van toepassing.','Keuze weghalen: niet van toepassing',()=>{setNoEvidence(false).catch(()=>{});});
         if(core.length && !evidence.length && !entry.evidence_not_applicable) hint(dd,finding() ?
@@ -1376,10 +1515,7 @@ import {bindRange} from '/annotations/binding.mjs';
       if(previous.length || boundary && entry.evidence_not_applicable) row('previous','Eerdere koppelingen',dd=>{
         hint(dd,boundary ? 'Controleer welke koppelingen bij dit begrip horen. Verwijder wat hier niet van toepassing is.' :
           'Controleer deze koppelingen na de vraagwissel. Verwijder ze en wijs de passages zo nodig opnieuw aan.');
-        for(const a of previous) {
-          if(a.tasks) for(const code of a.tasks) taskLine(dd,a,code,true);
-          else line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a),a);
-        }
+        for(const link of previous) linkedLine(dd,link);
         if(boundary && entry.evidence_not_applicable) line(dd,'Vastgelegd als niet van toepassing.','Keuze weghalen: niet van toepassing',()=>{setNoEvidence(false).catch(()=>{});});
       });
     }
@@ -1464,7 +1600,7 @@ import {bindRange} from '/annotations/binding.mjs';
             } else {
               const current=covering.filter(a=>a.current),roles=current.map(a=>a.role);
               mark.dataset.role=roles.includes('core') ? 'core' : roles.includes('evidence') ? 'evidence' : 'belongs';
-              const labels=current.flatMap(a=>a.tasks ? a.tasks.map(code=>findingTasks[code].label) : roleLabel(a.role));
+              const labels=current.flatMap(a=>a.tasks ? a.tasks.map(code=>vocabulary[code].label) : roleLabel(a.role));
               mark.title=[...new Set(labels)].join(' · ');
             }
           }

@@ -12,6 +12,7 @@ from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
 from src.vorming import annotation_definition_v1 as definition
 from src.vorming.annotation_document_context_v1 import validate_links
+from src.vorming.annotation_task_bindings import missing_leading_condition
 from src.vorming.human_annotation_contract_v1 import (
     CORE_FIELDS, EVIDENCE_FUNCTIONS, HISTORICAL_DECISION, HISTORICAL_NEUTRAL,
     NORMALIZATION, ROLES, ROLE_MAP, STATUSES, TYPE_CORE_FIELDS, _relationship_history,
@@ -279,6 +280,8 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
         # Leave historical reads and replay of an already accepted command intact.
         if payload['status'] == 'ready' and not tree_source and _incomplete_definition(payload, current['class'], source_blocks):
             fail('annotation_definition_incomplete')
+        if payload['status'] == 'ready' and not tree_source and missing_leading_condition(payload, current['class'], proposal_blocks):
+            fail('annotation_condition_required')
         if producer:
             bound = con.execute("SELECT payload FROM workflow.document_objects WHERE snapshot_id=%s "
                 "AND payload#>>'{metadata,human_annotation,annotation_id}'=%s ORDER BY position DESC LIMIT 1",
@@ -460,6 +463,8 @@ def check_current(console, *, actor_id, snapshot_id, annotation_id, expected_obj
         codes = inspect_annotation(entry, fragments=fragments, blocks=blocks, require_ready=False, signals=signals)
         if entry['payload']['status'] == 'draft' and _incomplete_definition(entry['payload'], document_class, blocks):
             codes.append('annotation_definition_incomplete')
+        if entry['payload']['status'] == 'draft' and missing_leading_condition(entry['payload'], document_class, proposal_blocks):
+            codes.append('annotation_condition_required')
         proposals = open_proposals(proposal_blocks, entry['payload']) if entry['payload'].get('disposition') is None else []
         if proposals:
             codes.append('annotation_context_proposal_open')

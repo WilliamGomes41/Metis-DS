@@ -17,7 +17,7 @@ from src.review.review_interaction_v1 import _is_decision_event
 from src.review.revision_workflow import current_revisions
 from src.vorming import source_bound_fields_v2 as source_fields
 from src.vorming.human_annotation_contract_v1 import card_tasks
-from src.vorming.human_annotation_fields_v1 import finding_entries
+from src.vorming.human_annotation_fields_v1 import finding_entries, recommendation_task_entries
 from src.workflows import workflow_transaction_v1 as transactions
 
 
@@ -166,21 +166,22 @@ def _scope_connections(obj, *, annotated):
     return rows
 
 
-def finding_labels(obj):
+def task_labels(obj):
     """Use the recorded roles on this exact version, including every role of a shared literal."""
     try:
-        entries = finding_entries(obj)
+        kind = obj.get('proposed_object_type')
+        entries = recommendation_task_entries(obj) if kind == 'recommendation' else finding_entries(obj)
     except ValueError:
         return None
     if entries is None:
         return None
-    tasks = card_tasks('factual_finding')
+    tasks = card_tasks(kind)
     return {entry['relationship_id']: ' · '.join(tasks[code]['label'] for code in entry['tasks'])
-            for entry in entries if entry.get('tasks')}
+            for entry in entries if entry.get('tasks') and entry['annotation_role'] in ('context', 'evidence')}
 
 
 def review_type_label(obj, label):
-    if finding_labels(obj) is not None:
+    if obj.get('proposed_object_type') == 'factual_finding' and task_labels(obj) is not None:
         return 'Kennisbevinding · ' + label
     card = (obj.get('metadata') or {}).get('human_annotation')
     if (isinstance(card, dict) and card.get('question') == 'factual_finding'
@@ -252,15 +253,16 @@ def _knowledge_connections(obj, objects, *, include_proposals=False):
     projected = knowledge_review_projection(obj, list(objects))
     rows, scopes, essential = _review_application(obj, projected['essential_context'])
     rows.extend(scopes)
-    finding = finding_labels(obj)
-    if finding is not None:
+    labels = task_labels(obj)
+    if labels is not None:
         # The receipt has a separate condition branch. Avoid showing a condition
         # under applicability and then declaring that same branch empty.
         rows = [replace(row, label='Geldt wanneer') if row.label == 'Voorwaarde' else row for row in rows]
         for entry in obj['metadata']['source_bound_context']['entries']:
             if entry['annotation_role'] == 'evidence':
-                rows.append(KnowledgeConnection('Onderbouwd door', entry['text'],
-                                                status=finding[entry['relationship_id']]))
+                function = {'explains': 'Verklaart de uitspraak', 'supported_by': 'Onderbouwt de uitspraak'}
+                status = labels.get(entry['relationship_id']) or function.get(entry.get('evidence_function'), '')
+                rows.append(KnowledgeConnection('Onderbouwd door', entry['text'], status=status))
     for item in essential:
         label = _CONTEXT_LABELS.get(item['role'], str(item['role']))
         if item['role'] == 'context' and (obj.get('metadata') or {}).get('human_annotation'):
@@ -270,8 +272,8 @@ def _knowledge_connections(obj, objects, *, include_proposals=False):
         entry = next((row for row in record.get('entries') or []
             if row.get('role') == item['role'] and row.get('text') == item.get('text')
             and (not item.get('relationship_id') or row.get('relationship_id') == item['relationship_id'])), {})
-        if finding and entry.get('relationship_id') in finding:
-            label = finding[entry['relationship_id']]
+        if labels and entry.get('relationship_id') in labels:
+            label = labels[entry['relationship_id']]
         origin = _source_origin(entry)
         source_id = item.get('source_object_id')
         linked = next((row for row in objects if row.get('object_id') == source_id), None)

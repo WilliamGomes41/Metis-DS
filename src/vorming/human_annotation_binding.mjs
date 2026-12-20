@@ -1,4 +1,11 @@
 /* Builds one existing save command; durable validation stays in the kernel. */
+export function setRangeTasks(range, codes, vocabulary) {
+  range.tasks = [...new Set(codes)].sort();
+  if (range.role === 'evidence')
+    range.evidence_function = range.tasks.some(key => vocabulary[key].evidence_function === 'supported_by')
+      ? 'supported_by' : 'explains';
+}
+
 export function bindRange(current, selected, options, contract) {
   if (!selected) throw new Error('Wijs eerst tekst in één bronblok aan.');
   const entry = JSON.parse(JSON.stringify(current));
@@ -23,8 +30,7 @@ export function bindRange(current, selected, options, contract) {
   if (existing && (!options.task || !existing.tasks))
     throw new Error('Deze passage is al gekoppeld. Verwijder eerst de eerdere koppeling om het label te wijzigen.');
   if (options.task) {
-    const range = existing || added;
-    range.tasks = [...new Set([...(range.tasks || []), options.task])].sort();
+    setRangeTasks(existing || added, [...(existing?.tasks || []), options.task], options.vocabulary);
   }
   if (!existing) entry.ranges.push(added);
   entry.pending_range = null;
