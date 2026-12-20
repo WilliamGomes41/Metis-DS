@@ -13,6 +13,7 @@ from src.console_error import ConsoleError
 from src.telemetry import hub
 from src.vorming import annotation_field_search_v1 as fields
 from src.vorming import human_annotation_suggestion_v1 as meaning
+from src.vorming.annotation_task_bindings import CONDITION_ROW
 from src.vorming.human_annotation_contract_v1 import CONTEXT_BINDING_FIELDS, card_tasks
 from src.vorming.human_annotation_preview_v1 import validate_ranges
 from src.vorming.recommendation_semantics_v1 import source_strength_cues
@@ -87,7 +88,7 @@ _LOCAL_ROWS = {
     'K01': r'(?:Dit geldt voor |Voor wie: )((?:patiënten|cliënten|volwassenen|kinderen|ouderen)\b[^.!?;:\r\n]*)\.?',
     'K02': r'Setting: [^\W_][^.!?;:\r\n]*\.?',
     'K03': r'Situatie: [^\W_][^.!?;:\r\n]*\.?',
-    'K04': r'(?:Alleen bij |Voorwaarde: )[^\W_][^.!?;:\r\n]*\.?',
+    'K04': CONDITION_ROW,
     'K05': r'Uitzondering: [^\W_][^.!?;:\r\n]*\.?',
     'K10': r'Dit blijkt uit (?:het |de )?(?:onderzoek|studie|literatuur)\b[^.!?;:\r\n]*\.?',
 }

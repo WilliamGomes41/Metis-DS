@@ -15,7 +15,10 @@ _ADVICE_STRENGTH = re.compile(
 _TASKS = {key: spec for name in ('recommendation', 'definition', 'factual_finding')
           for key, spec in card_tasks(name).items()}
 
+CONDITION_ROW = r'(?:Alleen bij |Voorwaarde: )[^\W_][^.!?;:\r\n]*\.?'
+
 MESSAGES = {
+    'annotation_condition_required': 'Selecteer de voorwaarde uit de vorige alinea en kies Toepassing → Voorwaarde.',
     'annotation_task_incompatible': 'Een eerdere koppeling past niet bij deze vraag. Controleer het label of kies de eerdere vraag.',
     'annotation_application_conflict': 'De toepassing en uitsluiting spreken elkaar tegen. Vergelijk beide passages en corrigeer de koppeling.',
 }
@@ -95,3 +98,43 @@ def check_application(ranges):
             positive.add(subject)
     if positive & excluded:
         fail('annotation_application_conflict')
+
+
+def missing_leading_condition(payload, document_class, blocks):
+    """Check only a standalone K04 line introducing the first statement of a section.
+
+    A row following another statement may belong to that statement instead.
+    The live card has the original preceding blocks, even when none were selected.
+    """
+    if document_class != 'richtlijn' or 'K04' not in card_tasks(payload.get('object_type')):
+        return False
+    ranges = payload['ranges']
+    first = next((a for a in ranges if a['role'] == 'core'), None)
+    if not first:
+        return False
+    index = next((i for i, b in enumerate(blocks) if b['block_id'] == first['block_id']), -1)
+    if index < 1:
+        return False
+    lead, statement = blocks[index - 1:index + 1]
+    if (lead.get('section_path') != statement.get('section_path')
+            or lead.get('heading') == lead['text'] or statement.get('heading') == statement['text']
+            or statement['text'][:first['start']].strip()
+            or not re.fullmatch(CONDITION_ROW, lead['text'].strip(), re.IGNORECASE)):
+        return False
+    if index >= 2:
+        previous = blocks[index - 2]
+        if previous.get('section_path') == lead.get('section_path') and previous.get('heading') != previous['text']:
+            return False
+    required = lead['text'].strip().rstrip('.').casefold()
+    if required in ('voorwaarde: geen', 'voorwaarde: niet van toepassing'):
+        return False
+    for a in ranges:
+        if a['role'] in ('condition', 'context') and a['block_id'] == lead['block_id']:
+            linked = lead['text'][a['start']:a['end']].strip().rstrip('.').casefold()
+            if linked == required:
+                return False
+        if a['role'] == 'core' and a['block_id'] == statement['block_id']:
+            literal = statement['text'][a['start']:a['end']].casefold()
+            if re.search(r'(?<!\w)' + re.escape(required) + r'(?!\w)', literal):
+                return False
+    return True

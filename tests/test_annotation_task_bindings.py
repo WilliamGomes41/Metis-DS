@@ -13,7 +13,10 @@ import pytest
 
 from src.console_error import ConsoleError
 from src.vorming import human_annotation_v1 as annotation
-from src.vorming.annotation_task_bindings import evidence_functions
+from src.vorming.annotation_task_bindings import (
+    evidence_functions,
+    missing_leading_condition,
+)
 from src.vorming.human_annotation_preview_v1 import _validate
 from src.vorming.source_context_binding_v1 import validated_context
 from tests import test_annotation_document_context_build as context_build
@@ -22,6 +25,7 @@ from tests.test_annotation_document_context_build import (
     CHECK,
     EXCLUSION,
     LOCAL,
+    RECORD,
     card,
     confirm,
     span,
@@ -147,3 +151,64 @@ def test_document_exclusion_and_local_condition_remain_visible_after_refused_sav
     saved, = annotation.overview(restart_production(console), **scope)['entries']
     assert saved['status'] == 'ready' and saved['document_links'][0]['accepted'] is False
     assert [a['role'] for a in saved['ranges']] == ['core', 'condition']
+
+
+@pytest.mark.parametrize('condition', [
+    'Voorwaarde: de deelnemer heeft toestemming gegeven.',
+    'Alleen bij toestemming van de deelnemer.',
+])
+def test_manual_confirmation_requires_the_preceding_condition(production_console, tmp_path, condition):
+    from tests.test_annotation_field_search import _prepared
+
+    core = 'Controleer het formulier.'
+    html = f'<p>{condition}</p><p>{core}</p>'
+    console, actor, before, _, _ = _prepared(production_console, tmp_path, html, core=core)
+    scope = {'actor_id': actor, 'snapshot_id': before['snapshot_id']}
+    draft, = before['entries']
+    assert draft['status'] == 'draft'
+    checked = annotation.check_current(console, **scope, annotation_id=draft['annotation_id'])
+    assert 'annotation_condition_required' in checked['codes']
+    ready = card(before, core, None, {})
+    ready.update(annotation_id=draft['annotation_id'], expected_revision=draft['revision'])
+    with pytest.raises(ConsoleError, match='annotation_condition_required'):
+        annotation.save(console, actor_id=actor, **ready)
+    console = restart_production(console)
+    assert annotation.overview(console, **scope) == before
+
+    linked = dict(anchor(before, condition, role='condition'), tasks=['K04'])
+    ready['command_id'] = str(uuid4())
+    ready['selection']['ranges'].append(linked)
+    ready['selection']['field_evidence']['condition_span'] = {
+        'span': span(linked), 'quote': condition, 'missing_reason': None}
+    saved = annotation.save(console, actor_id=actor, **ready)
+    console = restart_production(console)
+    assert annotation.save(console, actor_id=actor, **ready) == saved
+    after = annotation.overview(console, **scope)
+    assert after['generation'] == before['generation'] + 1
+    entry, = after['entries']
+    assert entry['status'] == 'ready' and entry['revision'] == draft['revision'] + 1
+    assert [a['quote'] for a in entry['ranges']] == [core, condition]
+    assert entry['ranges'][1]['tasks'] == ['K04']
+
+
+def test_leading_condition_respects_section_role_and_statement_boundaries():
+    lead = {'block_id': 'a', 'text': LOCAL, 'section_path': ['Advies']}
+    statement = {'block_id': 'b', 'text': CHECK, 'section_path': ['Advies']}
+    core = {'block_id': 'b', 'role': 'core', 'start': 0, 'end': len(CHECK)}
+    condition = {'block_id': 'a', 'role': 'condition', 'start': 0, 'end': len(LOCAL)}
+    item = {'object_type': 'recommendation', 'ranges': [core]}
+    blocks = [lead, statement]
+    assert missing_leading_condition(item, 'richtlijn', blocks)
+    assert missing_leading_condition({**item, 'object_type': 'factual_finding'}, 'richtlijn', blocks)
+    assert not missing_leading_condition({**item, 'object_type': 'definition'}, 'richtlijn', blocks)
+    assert not missing_leading_condition(item, 'protocol', blocks)
+    for partial in ({**condition, 'end': 6}, {**condition, 'role': 'evidence'}, {**condition, 'block_id': 'c'}):
+        assert missing_leading_condition({**item, 'ranges': [core, partial]}, 'richtlijn', blocks)
+    for other in ({**lead, 'section_path': ['Ander advies']}, {**lead, 'heading': LOCAL},
+                  {**lead, 'text': 'Voorwaarde: geen.'}, {**lead, 'text': 'Voorwaarde: niet van toepassing.'}):
+        assert not missing_leading_condition(item, 'richtlijn', [other, statement])
+    earlier = {**statement, 'block_id': 'c', 'text': RECORD}
+    assert not missing_leading_condition(item, 'richtlijn', [earlier, *blocks])
+    repeated = {**statement, 'text': 'Controleer dagelijks de huid alleen bij roodheid.'}
+    full = {**core, 'end': len(repeated['text'])}
+    assert not missing_leading_condition({**item, 'ranges': [full]}, 'richtlijn', [lead, repeated])

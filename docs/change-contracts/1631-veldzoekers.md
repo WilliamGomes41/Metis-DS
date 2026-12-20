@@ -13,6 +13,7 @@ Rewrite risk: none
 3. Controleer per voorstel de passage en de betekenis. Met **+** neem je de koppeling over. Met **−** wijs je dat voorstel af. Herhaal bij een fout alleen de betreffende zoekopdracht. Aanvullende context wijs je zelf aan.
 4. Motiveert een afweging de aanbeveling en beperkt diezelfde tekst het gebruik? Koppel de passage als **Voorwaarde**. Gebruik **+** bij de gekoppelde passage om het bronmenu opnieuw te openen. Kies daar ook **Rationale**. Controleer beide functies na heropenen. Verwijder bij een fout alleen het betreffende label.
 5. Vergelijk lokale beperkingen met de gekozen richtlijngegevens. Corrigeer strijdige passages voordat je bevestigt. De kaart kan een concept met beide passages bewaren. De controle herkent letterlijke tegenspraak over hetzelfde onderwerp. Beoordeel zelf verwijzingen en anders geformuleerde tegenstrijdigheden.
+6. Begint de sectie met een aparte regel “Voorwaarde: …” of “Alleen bij …” direct voor de aanbeveling of kennisbevinding? Wijs de hele regel aan via **Toepassing → Voorwaarde** als die nog ontbreekt. Je kunt de kaart als concept bewaren. De controle bij bevestiging gebruikt dezelfde herkenningsregel als K04. Bij een eerdere uitspraak in dezelfde sectie kan de regel daarbij horen. Beoordeel dan zelf welke beperking van toepassing is.
 
 ## Werkproces
 
