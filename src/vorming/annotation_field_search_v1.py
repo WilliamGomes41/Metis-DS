@@ -1,6 +1,6 @@
 """One guideline field at a time, using literal, already verified source blocks."""
-from bisect import bisect_right
 import re
+from bisect import bisect_right
 
 from src.console_error import ConsoleError
 from src.vorming import annotation_document_search_v1 as document
@@ -10,7 +10,6 @@ from src.vorming import human_annotation_suggestion_v1 as meaning
 from src.vorming.annotation_task_bindings import is_advice_strength
 from src.vorming.semantic_passage_v1 import annotation_strength_label
 from src.vorming.source_bound_fields_v3 import IMPERATIVE_RE
-
 
 # K07 uses only the existing strength binder. A model cannot establish adjacency.
 INSTRUCTION = {
@@ -63,8 +62,9 @@ _OUTCOME = re.compile(
     r'\b(?:(?:bewijskracht|grade|(?:kwaliteit|zekerheid) van (?:het )?bewijs) (?:voor|bij)|'
     r'effect op|invloed op|verband met) (?:de uitkomst(?:maat)? )?'
     r'([^.:;!?=]+?)(?= (?:is|was|blijft|onzeker|volgens grade)\b| \(grade\)|[.:;!?=]|$)')
-_BARE_GRADE = re.compile(r'(?:bewijskracht|grade)(?: \(grade\))?[: ]+(?:zeer laag|laag|matig|hoog)\.?', re.I)
-_LIST = re.compile(r'^(?:[•–—-]|\d+[.)])\s+')
+_BARE_GRADE = re.compile(r'(?:bewijskracht|grade)(?: \(grade\))?[: ]+(?:zeer laag|laag|matig|hoog)\.?', re.IGNORECASE)
+_LIST = re.compile(r'^\s*(?:[•–—-]|(\d+)[.)])\s+')
+_UNFINISHED = re.compile(r'(?:\b(?:en|of|in combinatie met)|[,:])\s*$', re.IGNORECASE)
 _DIRECT = {
     'K01': r'(?:Deze (?:aanbeveling|bevinding|uitspraak)|Dit advies) geldt voor \w.+',
     'K02': r'(?:Deze (?:aanbeveling|bevinding|uitspraak)|Dit advies) geldt (?:alleen )?(?:in|binnen) \w.+',
@@ -93,10 +93,10 @@ def _sections(nav, position, task):
             heading = headings[i]
             # Do not cross a parent, an unrelated sibling or a new statement.
             title = heading['title']
-            if (heading['level'] < level or re.match(r'(?:module|aanbeveling|bevinding)\b', title, re.I)
-                    or heading['level'] == level and not any(re.search(p, title, re.I) for p in _HEADINGS.values())):
+            if (heading['level'] < level or re.match(r'(?:module|aanbeveling|bevinding)\b', title, re.IGNORECASE)
+                    or heading['level'] == level and not any(re.search(p, title, re.IGNORECASE) for p in _HEADINGS.values())):
                 break
-            if re.search(_HEADINGS[task], title, re.I):
+            if re.search(_HEADINGS[task], title, re.IGNORECASE):
                 stop = starts[i + 1] if i + 1 < len(starts) else nav['total']
                 yield starts[i], min(stop, starts[i] + source.SIZE + 1), False
 
@@ -116,7 +116,7 @@ def table_grade(record, blocks, core):
         if not any(references.get((ref, i)) in by_id for i in range(len(cells))):
             continue
         headings = [c for c in cells if c.get('column_header') and
-                    re.fullmatch(r'(?:bewijskracht(?: \(GRADE\))?|GRADE)', c['text'].strip(), re.I)]
+                    re.fullmatch(r'(?:bewijskracht(?: \(GRADE\))?|GRADE)', c['text'].strip(), re.IGNORECASE)]
         if not headings:
             continue
         rows = [c for c in cells if c.get('row_header') and c['text'].strip()
@@ -135,9 +135,9 @@ def table_grade(record, blocks, core):
         block = by_id.get(references.get((ref, index)))
         if (not block or len(block['source_fragment_ids']) != 1 or block['text'] != cell['text'].strip()
                 or cell.get('row_span') != 1 or cell.get('col_span') != 1
-                or not re.fullmatch(r'(?:zeer laag|laag|matig|hoog)', block['text'], re.I)):
+                or not re.fullmatch(r'(?:zeer laag|laag|matig|hoog)', block['text'], re.IGNORECASE)):
             return 'uncertain', []
-        results.append(dict(block_id=block['block_id'], start=0, end=len(block['text']), quote=block['text']))
+        results.append({'block_id': block['block_id'], 'start': 0, 'end': len(block['text']), 'quote': block['text']})
     if results:
         return ('found', results) if len(results) == 1 else ('uncertain', [])
     return None
@@ -171,7 +171,7 @@ def read_source(console, arguments, request, entry, core):
             # Keep the whole standalone stamp, including terminal punctuation.
             if not block['text'][:start].strip() and not block['text'][end:].strip(' .!?:;,'):
                 end = len(block['text'].rstrip())
-            anchor = dict(block_id=block['block_id'], start=start, end=end, quote=block['text'][start:end])
+            anchor = {'block_id': block['block_id'], 'start': start, 'end': end, 'quote': block['text'][start:end]}
             return following, [], ('found', [anchor])
         local, related = [], []
         for start, end, nearby in _sections(nav, position, task):
@@ -183,9 +183,9 @@ def read_source(console, arguments, request, entry, core):
             # through a list must never result in a proposal for a partial list.
             peek = task == 'K06' and end < nav['total'] and end not in nav['section_starts']
             blocks = source.read_blocks(con, nav, header, start=start, end=end + int(peek))
-            if peek and _LIST.match(blocks.pop()['text']):
-                if blocks[-1]['text'].rstrip().endswith(':') or _LIST.match(blocks[-1]['text']):
-                    return [], [], ('uncertain', [])
+            if (peek and _LIST.match(blocks.pop()['text'])
+                    and (blocks[-1]['text'].rstrip().endswith(':') or _LIST.match(blocks[-1]['text']))):
+                return [], [], ('uncertain', [])
             (local if nearby else related).extend(blocks)
         if task == 'K12' and row['content_kind'] == 'pdf':
             blocks = [*local, *related]
@@ -211,7 +211,7 @@ def _matches(task, quote, heading, core, term):
         return False
     if task == 'K02' and re.match(r'dit geldt voor ', text):
         return False  # A population qualified by location is not a separate setting.
-    if task == 'K11' and not re.search(r'(?<!\w)' + re.escape(term) + r'(?!\w)', quote, re.I):
+    if task == 'K11' and not re.search(r'(?<!\w)' + re.escape(term) + r'(?!\w)', quote, re.IGNORECASE):
         return False
     if task in ('K12', 'K13'):
         if 'aanbeveling' in text or 'advies' in text or is_advice_strength(text):
@@ -221,7 +221,7 @@ def _matches(task, quote, heading, core, term):
         for outcome in _OUTCOME.findall(text):
             if not _contains(outcome.strip(), core):
                 return False
-    if task == 'K10' and not (_LINK.search(text) or re.search(_HEADINGS[task], heading, re.I)
+    if task == 'K10' and not (_LINK.search(text) or re.search(_HEADINGS[task], heading, re.IGNORECASE)
                               or text.startswith(('wetenschappelijke onderbouwing:', 'dit blijkt uit'))):
         return False
     if task == 'K13' and not re.search(
@@ -231,7 +231,7 @@ def _matches(task, quote, heading, core, term):
     if task == 'K09' and _TOPIC['K08'].search(text):
         return False
     return bool(_TOPIC[task].search(text) or
-                task in ('K08', 'K09', 'K10') and re.search(_HEADINGS[task], heading, re.I))
+                task in ('K08', 'K09', 'K10') and re.search(_HEADINGS[task], heading, re.IGNORECASE))
 
 
 def _value(quote):
@@ -243,6 +243,28 @@ def _value(quote):
 def already_known(quote, confirmed, core):
     value = _value(quote)
     return value in {_value(q) for q in confirmed} or _contains(value, ' '.join(a['quote'] for a in core).casefold())
+
+
+def _criteria_list(intro, block, section):
+    """Offer one numbered choice, but bind each literal at its own position."""
+    anchors = [intro]
+    numbered = None
+    for item in section[section.index(block) + 1:]:
+        marker = _LIST.match(item['text'])
+        if (item.get('section_path') != block.get('section_path') or item.get('heading') == item['text']
+                or not marker):
+            break
+        if numbered is None:
+            numbered = bool(marker[1])
+        if numbered != bool(marker[1]) or (numbered and marker[1] != str(len(anchors))):
+            return None
+        anchors.append({'block_id': item['block_id'], 'start': 0, 'end': len(item['text']), 'quote': item['text']})
+    if not 2 <= len(anchors) <= document.MAX_RESULTS or _UNFINISHED.search(anchors[-1]['quote']):
+        return None
+    joined = '\n'.join(anchor['quote'] for anchor in anchors)
+    if len(joined) > document.MAX_CHARS:
+        return None
+    return {'quote': joined, 'anchors': anchors}
 
 
 def _candidates(task, local, related, core, confirmed, term):
@@ -273,31 +295,33 @@ def _candidates(task, local, related, core, confirmed, term):
                 continue  # Flattened neighbouring rows carry no outcome identity.
             if not _matches(task, quote, heading, literal, term) or already_known(quote, confirmed, core):
                 continue
-            row = dict(block_id=block['block_id'], start=start, end=end, quote=quote)
-            explicit = direct and task in _DIRECT and re.fullmatch(_DIRECT[task], quote, re.I)
-            if task == 'K06' and quote.endswith(':') and block in following:
-                items = []
-                for item in following[following.index(block) + 1:]:
-                    if not _LIST.match(item['text']):
-                        break
-                    items.append(dict(block_id=item['block_id'], start=0, end=len(item['text']), quote=item['text']))
-                    seen.add(item['block_id'])
-                if items:
-                    yield True, row, heading
-                    for item in items:
-                        yield True, item, heading
-                    continue
+            row = {'block_id': block['block_id'], 'start': start, 'end': end, 'quote': quote}
+            explicit = direct and task in _DIRECT and re.fullmatch(_DIRECT[task], quote, re.IGNORECASE)
+            if task == 'K06' and quote.endswith(':'):
+                adjacent = block in following
+                section = following if adjacent else related
+                group = _criteria_list(row, block, section) if block in section else None
+                if group:
+                    seen.update(a['block_id'] for a in group['anchors'])
+                yield adjacent, group, heading
+                continue
+            if task == 'K06' and _LIST.match(text):
+                # A detached list item without its lead-in is not a criterion on its own.
+                yield False, None, heading
+                continue
             yield bool(explicit), row, heading
 
 
 def search(task, core, local, related, *, kind, term=None, confirmed=()):
     if term:
-        term = re.sub(r'^(?:een|de|het)\s+', '', term, flags=re.I)
+        term = re.sub(r'^(?:een|de|het)\s+', '', term, flags=re.IGNORECASE)
     direct, candidates = [], []
     budget = document.MAX_CHARS
     for explicit, row, heading in _candidates(task, local, related, core, confirmed, term):
+        if row is None:
+            return 'uncertain', []
         if explicit:
-            direct.append(row)
+            direct.extend(row.get('anchors', [row]))
         elif len(candidates) < document.MAX_PASSAGES:
             budget -= len(heading) + len(row['quote'])
             if budget >= 0:
@@ -320,4 +344,7 @@ def search(task, core, local, related, *, kind, term=None, confirmed=()):
         'annotation_' + task, INSTRUCTION[task] +
         ' Kies uitsluitend passages die expliciet bij deze kern horen. Geef een al bevestigde gelijke waarde niet terug.',
         candidates, context=context)
-    return ('empty' if status == 'not_found' else status), rows
+    selected = [a for row in rows for a in row.get('anchors', [row])]
+    if len(selected) > document.MAX_RESULTS:
+        return 'uncertain', []
+    return ('empty' if status == 'not_found' else status), selected

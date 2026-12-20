@@ -5,8 +5,8 @@
 # release-control-evidence: toegang
 # release-control-evidence: opslag concurrent stale recovery
 """
-from concurrent.futures import ThreadPoolExecutor
 import json
+from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from uuid import uuid4
 
@@ -27,8 +27,8 @@ def test_single_task_read_only_authorized_card(production_console, production_ap
     cmd = command(view, ranges=[anchor(view, 'Controleer')])
     annotation.save(console, actor_id=actor, **cmd)
     before = annotation.overview(console, actor_id=actor, snapshot_id=sid)
-    body = dict(snapshot_id=sid, annotation_id=cmd['annotation_id'], revision=1,
-                question='recommendation', task='K04', basis={k: before[k] for k in meaning.BASIS})
+    body = {'snapshot_id': sid, 'annotation_id': cmd['annotation_id'], 'revision': 1,
+                'question': 'recommendation', 'task': 'K04', 'basis': {k: before[k] for k in meaning.BASIS}}
     monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model request'))
     client = TestClient(production_app(console), base_url='https://testserver')
     client.post('/login', data={'username': 'annotator', 'password': 'annotation-secret'})
@@ -44,19 +44,19 @@ def test_single_task_read_only_authorized_card(production_console, production_ap
     assert client.post(path, json={**body, 'revision': 2}).status_code == 409
     for invalid in [None, 'K11', 'K12', 'K13', '', ['K04']]:
         assert client.post(path, json={**body, 'task': invalid}).status_code == 422
-    for bad in [dict(question='definition'), dict(role='evidence'), dict(revision=True)]:
+    for bad in [{'question': 'definition'}, {'role': 'evidence'}, {'revision': True}]:
         assert client.post(path, json={**body, **bad}).status_code == 422
     assert annotation.overview(console, actor_id=actor, snapshot_id=sid) == before
 
 
 def _rows(*texts, heading='Advies'):
-    return [dict(block_id=str(i), text=text, section_path=[heading]) for i, text in enumerate(texts)]
+    return [{'block_id': str(i), 'text': text, 'section_path': [heading]} for i, text in enumerate(texts)]
 
 
 def _search(task, literal, *passages, kind='recommendation', **kwargs):
     local = _rows(literal, *passages)
-    core = [dict(block_id='0', start=0, end=len(literal), quote=literal, role='core',
-                 quote_sha256='private', relationship_id='private')]
+    core = [{'block_id': '0', 'start': 0, 'end': len(literal), 'quote': literal, 'role': 'core',
+                 'quote_sha256': 'private', 'relationship_id': 'private'}]
     return fields.search(task, core, local, [], kind=kind, **kwargs)
 
 
@@ -103,9 +103,9 @@ def test_one_field_with_right_wrong_and_missing_passage(monkeypatch, task, good,
     kind = {'K11': 'definition', 'K12': 'factual_finding', 'K13': 'factual_finding'}.get(task, 'recommendation')
     literal = {'recommendation': 'Controleer het formulier.', 'definition': 'Een formulier is een overzicht.',
                'factual_finding': 'Een kort formulier hangt samen met minder fouten.'}[kind]
-    options = dict(kind=kind, term='Een formulier' if task == 'K11' else None)
+    options = {'kind': kind, 'term': 'Een formulier' if task == 'K11' else None}
     status, actual = _search(task, literal, good, **options)
-    assert status == 'found' and actual == [dict(block_id='1', start=0, end=len(good), quote=good)]
+    assert status == 'found' and actual == [{'block_id': '1', 'start': 0, 'end': len(good), 'quote': good}]
     assert len(calls) <= 1
     if calls:
         (name, data), = calls
@@ -158,7 +158,7 @@ def test_existing_core_value_must_match_whole_words():
 def test_finding_rejects_unrelated_or_conflicting_grades_before_model_selection(monkeypatch):
     calls = _select_all(monkeypatch)
     claim = 'De hoofdpijn neemt mogelijk af.'
-    options = dict(kind='factual_finding')
+    options = {'kind': 'factual_finding'}
     for wrong in ('Bewijskracht voor pijn (GRADE): matig.', 'Sterk geadviseerd volgens GRADE.',
                   'Volgens GRADE sterk ontraden.', 'Kwaliteit van het bewijs voor jeuk: hoog.'):
         assert _search('K12', claim, wrong, **options) == ('empty', [])
@@ -194,8 +194,8 @@ def _prepared(production_console, tmp_path, content, *, question='recommendation
     cmd['selection']['object_type'] = question
     annotation.save(console, actor_id=actor, **cmd)
     saved = annotation.overview(console, actor_id=actor, snapshot_id=sid)
-    body = dict(snapshot_id=sid, annotation_id=cmd['annotation_id'], revision=1,
-                question=question, basis={k: saved[k] for k in meaning.BASIS})
+    body = {'snapshot_id': sid, 'annotation_id': cmd['annotation_id'], 'revision': 1,
+                'question': question, 'basis': {k: saved[k] for k in meaning.BASIS}}
     return console, actor, saved, body, cmd
 
 
@@ -231,8 +231,8 @@ def test_finding_tasks_use_only_matching_outcomes_and_leave_the_card_unchanged(
             block = next(b for b in view['blocks'] if quote in b['text'])
             start = block['text'].index(quote)
             assert result['status'] == 'found', task
-            assert result['proposals'] == [dict(task=task, role=role, quote=quote, block_id=block['block_id'],
-                                                start=start, end=start + len(quote))]
+            assert result['proposals'] == [{'task': task, 'role': role, 'quote': quote, 'block_id': block['block_id'],
+                                                'start': start, 'end': start + len(quote)}]
             assert len(calls) <= 1
             if calls:
                 (name, data), = calls
@@ -245,10 +245,99 @@ def test_finding_tasks_use_only_matching_outcomes_and_leave_the_card_unchanged(
     assert annotation.overview(console, actor_id=actor, snapshot_id=request['snapshot_id']) == view
 
 
+_CRITERIA = ['Klinische criteria voor deze controle:', '• Roodheid en jeuk', '• Of pijn in combinatie met koorts.']
+
+
+def _criteria_model(monkeypatch, answer):
+    configure(monkeypatch)
+    calls = []
+
+    def select(url, headers, payload, limits):
+        assert payload['text']['format']['name'] == 'annotation_K06' and limits.max_attempts == 1
+        calls.append(json.loads(payload['input'][1]['content'])['passages'])
+        return provider(answer)
+
+    monkeypatch.setattr(meaning, 'logged_post_json', select)
+    return calls
+
+
+def _related_criteria(parts):
+    claim = 'Controleer het formulier.'
+    rows = _rows(claim, *parts, heading='Klinische criteria')
+    core = [{'block_id': '0', 'start': 0, 'end': len(claim), 'quote': claim}]
+    return fields.search('K06', core, rows[:1], rows[1:], kind='recommendation')
+
+
+@pytest.mark.parametrize('answer,expected', [
+    ({'numbers': [0], 'status': 'found'}, 'found'),
+    ({'numbers': [], 'status': 'not_found'}, 'empty'),
+    ({'numbers': [], 'status': 'uncertain'}, 'uncertain'),
+])
+def test_related_criteria_are_one_choice_per_list_and_expand_only_after_selection(monkeypatch, answer, expected):
+    calls = _criteria_model(monkeypatch, answer)
+    other = ['Klinische criteria voor de vervolgcontrole:', '1. Roodheid', '2. En koorts.']
+    status, proposals = _related_criteria([*_CRITERIA, *other])
+    assert calls == [[{'number': i, 'heading': 'Klinische criteria', 'text': '\n'.join(parts)}
+                      for i, parts in enumerate((_CRITERIA, other))]]
+    assert status == expected
+    selected = _CRITERIA if expected == 'found' else []
+    assert proposals == [{'block_id': str(i), 'start': 0, 'end': len(text), 'quote': text}
+                         for i, text in enumerate(selected, start=1)]
+
+
+@pytest.mark.parametrize('items', [
+    [],
+    ['1. Roodheid', '3. Of koorts.'],
+    ['1. Roodheid en', 'koorts.', '2. Of jeuk.'],
+    ['• Roodheid'] * fields.document.MAX_RESULTS,
+    ['• ' + 'x' * fields.document.MAX_CHARS, '• En koorts.'],
+])
+def test_related_criteria_without_a_complete_bounded_list_are_uncertain(monkeypatch, items):
+    calls = _criteria_model(monkeypatch, {'numbers': [0], 'status': 'found'})
+    assert _related_criteria([_CRITERIA[0], *items]) == ('uncertain', [])
+    assert not calls
+
+
+def test_detached_criterion_cannot_be_chosen_without_its_intro(monkeypatch):
+    calls = _criteria_model(monkeypatch, {'numbers': [0], 'status': 'found'})
+    assert _related_criteria([_CRITERIA[-1]]) == ('uncertain', [])
+    assert not calls
+
+
+def test_related_criteria_never_truncate_after_expanding_selected_groups(monkeypatch):
+    calls = _criteria_model(monkeypatch, {'numbers': [0, 1], 'status': 'found'})
+    items = [f'{i}. Kenmerk {i}' for i in range(1, fields.document.MAX_RESULTS // 2 + 1)]
+    parts = [_CRITERIA[0], *items, 'Klinische criteria voor de vervolgcontrole:', *items]
+    assert _related_criteria(parts) == ('uncertain', [])
+    [choices] = calls
+    assert len(choices) == 2
+
+
+def test_related_criteria_http_keeps_source_order_and_module_boundary(
+        production_console, production_app, tmp_path, monkeypatch):
+    calls = _criteria_model(monkeypatch, {'numbers': [0], 'status': 'found'})
+    content = ('<h1>Module A</h1><h2>Aanbevelingen</h2><p>Controleer het formulier.</p>'
+               '<h2>Klinische criteria</h2>' + ''.join(f'<p>{text}</p>' for text in _CRITERIA) +
+               '<h1>Module B</h1><h2>Klinische criteria</h2>'
+               '<p>Klinische criteria voor een andere controle:</p><p>• Hoesten</p><p>• En koorts.</p>')
+    console, actor, view, request, _ = _prepared(production_console, tmp_path, content)
+    with TestClient(production_app(console), base_url='https://testserver') as client:
+        client.post('/login', data={'username': 'annotator', 'password': 'synthetic-key'})
+        response = client.post('/annotations/application-proposal', json=dict(request, task='K06'))
+    assert response.status_code == 200, response.text
+    assert calls == [[{'number': 0, 'heading': 'Klinische criteria', 'text': '\n'.join(_CRITERIA)}]]
+    result = response.json()
+    assert result['status'] == 'found'
+    assert result['proposals'] == [
+        {'task': 'K06', 'role': 'context', 'block_id': anchor(view, text)['block_id'], 'start': 0, 'end': len(text), 'quote': text}
+        for text in _CRITERIA]
+    assert annotation.overview(console, actor_id=actor, snapshot_id=request['snapshot_id']) == view
+
+
 def test_criteria_list_is_complete_or_uncertain_across_source_window_edge(production_console, tmp_path, monkeypatch):
-    parts = ['Klinische criteria voor deze controle:', '• Roodheid en jeuk', '• Of pijn in combinatie met koorts.']
+    parts = _CRITERIA
     content = '<p>Controleer het formulier.</p>' + ''.join(f'<p>{text}</p>' for text in [*parts, 'Slot.'])
-    console, actor, _, request, _ = _prepared(production_console, tmp_path, content)
+    console, actor, view, request, _ = _prepared(production_console, tmp_path, content)
     monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model request'))
     for size in (1, 2, 3):
         monkeypatch.setattr(fields.source, 'SIZE', size)
@@ -256,7 +345,10 @@ def test_criteria_list_is_complete_or_uncertain_across_source_window_edge(produc
         if size < len(parts):
             assert reply['status'] == 'uncertain' and not reply['proposals']
         else:
-            assert reply['status'] == 'found' and [r['quote'] for r in reply['proposals']] == parts
+            assert reply['status'] == 'found'
+            assert reply['proposals'] == [
+                {'task': 'K06', 'role': 'context', 'block_id': anchor(view, text)['block_id'], 'start': 0, 'end': len(text), 'quote': text}
+                for text in parts]
 
 
 def test_bound_strength_label_belongs_only_to_the_right_adjacent_statement(production_console, tmp_path, monkeypatch):
@@ -391,19 +483,19 @@ def test_finding_grade_follows_one_outcome_and_one_column(case):
     for r, row in enumerate(values):
         for c, text in enumerate(row):
             fid = f'{r}-{c}'
-            bindings.append(dict(item_ref='#/tables/0', table_cell=len(cells), fragment_id=fid))
-            cells.append(dict(text=text, start_row_offset_idx=r, start_col_offset_idx=c, row_span=1, col_span=1,
-                              column_header=r == 0, row_header=c == 0 and r > 0))
-            blocks.append(dict(block_id=fid, text=text, source_fragment_ids=[fid]))
+            bindings.append({'item_ref': '#/tables/0', 'table_cell': len(cells), 'fragment_id': fid})
+            cells.append({'text': text, 'start_row_offset_idx': r, 'start_col_offset_idx': c, 'row_span': 1, 'col_span': 1,
+                              'column_header': r == 0, 'row_header': c == 0 and r > 0})
+            blocks.append({'block_id': fid, 'text': text, 'source_fragment_ids': [fid]})
     if case == 'missing':
         blocks.pop(4)
     if case == 'merged':
         cells[4]['row_span'] = 2
-    table = dict(self_ref='#/tables/0', data={'table_cells': cells})
-    record = dict(bindings=bindings, document={'tables': [table]})
+    table = {'self_ref': '#/tables/0', 'data': {'table_cells': cells}}
+    record = {'bindings': bindings, 'document': {'tables': [table]}}
     answer = fields.table_grade(record, blocks[::-1], [{'quote': 'De behandeling geeft minder pijn.'}])
     if case == 'correct':
-        assert answer == ('found', [dict(block_id='1-1', start=0, end=4, quote='Laag')])
+        assert answer == ('found', [{'block_id': '1-1', 'start': 0, 'end': 4, 'quote': 'Laag'}])
     else:
         assert answer == ('uncertain', [])
 
@@ -435,16 +527,16 @@ def test_multiple_sentences_of_one_argument_stay_together(monkeypatch):
     calls = _select_all(monkeypatch)
     argument = 'Volgens de werkgroep wegen de kosten mee. Dat geldt alleen bij langdurig gebruik.'
     answer = _search('K09', 'Controleer het formulier.', argument)
-    assert answer == ('found', [dict(block_id='1', start=0, end=len(argument), quote=argument)])
+    assert answer == ('found', [{'block_id': '1', 'start': 0, 'end': len(argument), 'quote': argument}])
     assert len(calls) == 1
 
 
 def test_scope_evidence_in_core_needs_no_lookup_but_a_setting_does_not_close_situation(monkeypatch):
-    core = dict(role='core', block_id='a', start=0, end=23, quote='Controleer dit in huis.')
-    scope = dict(block_id='a', start=15, end=22)
-    entry = dict(status='draft', ranges=[core], field_evidence={'scope_span': {'span': scope}})
-    request = dict(question='recommendation', annotation_id='id', revision=1, snapshot_id='s',
-                   basis=dict.fromkeys(meaning.BASIS, 'value'))
+    core = {'role': 'core', 'block_id': 'a', 'start': 0, 'end': 23, 'quote': 'Controleer dit in huis.'}
+    scope = {'block_id': 'a', 'start': 15, 'end': 22}
+    entry = {'status': 'draft', 'ranges': [core], 'field_evidence': {'scope_span': {'span': scope}}}
+    request = {'question': 'recommendation', 'annotation_id': 'id', 'revision': 1, 'snapshot_id': 's',
+                   'basis': dict.fromkeys(meaning.BASIS, 'value')}
     request['basis']['generation'] = 1
     monkeypatch.setattr(meaning, 'read_card', lambda *args: ({}, entry))
     monkeypatch.setattr(meaning.editor, 'basis', lambda *args, **kwargs: dict(request['basis'], revision=1))
