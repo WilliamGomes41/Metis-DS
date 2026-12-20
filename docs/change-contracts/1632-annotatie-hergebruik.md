@@ -10,7 +10,7 @@ Rewrite risk: none
 
 1. Bewaar de uitspraken op de afzonderlijke kaarten. Controleer en bevestig op de bronkaart de passage met de juiste functie. Een open voorstel kun je nog niet delen.
 2. Open **Passage delen of hergebruiken** en kies **Delen** bij de bevestigde passage. Selecteer de bedoelde kaarten. Controleer de tekst, alle functies en de lijst met geraakte kaarten. Kies **Koppelen**. Om later een kaart toe te voegen, open je die kaart en kies je **Hier hergebruiken** bij de passage van de bronkaart.
-3. Hoort de passage alleen bij één kaart niet meer? Kies op die kaart **Alleen hier ontkoppelen**. De overige kaarten houden de verwijzing.
+3. Hoort de passage alleen bij één kaart niet meer? Kies op die kaart **Alleen hier ontkoppelen**. De overige kaarten houden de verwijzing. Zou een kaart haar noodzakelijke voorwaarde verliezen, dan blijft de hele groep ongewijzigd. Controleer de voorwaarde op die kaart voordat je de koppeling wijzigt.
 4. Is de passage op alle gekoppelde kaarten onjuist? Kies **Nieuwe versie aanwijzen**, selecteer de nieuwe tekst in de bron en kies **Als nieuwe versie gebruiken**. Controleer alle getoonde kaarten en kies **Nieuwe versie opslaan**. Een eerdere versie blijft in de historie staan.
 5. Heropen de kaarten. Controleer ook de gegevens die maar op één kaart staan. Ga daarna via Documentcontrole naar bouwen en controleer de nieuwe kennisobjecten.
 

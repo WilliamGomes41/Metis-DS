@@ -210,7 +210,9 @@ export function installSharing({el, action, passageLink, roleLabel, cardTasks, s
         body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
       if(!response.ok && response.status<500) {
         const {error}=await response.json().catch(()=>({}));
-        note.textContent=error==='annotation_shared_field_invalid' ?
+        note.textContent=error==='annotation_condition_required' ?
+          'Een kaart zou de noodzakelijke voorwaarde verliezen. Koppel de voorwaarde op die kaart. Er is niets gewijzigd.' :
+          error==='annotation_shared_field_invalid' ?
           'Een handmatig gekoppeld veld zou zijn bron verliezen. Controleer eerst die veldkoppeling.' :
           response.status===409 ? changed : response.status===422 ?
             'Controleer de gekozen passage en kaarten. Er is niets gewijzigd.' : 'Je hebt geen toegang tot deze kaarten.';

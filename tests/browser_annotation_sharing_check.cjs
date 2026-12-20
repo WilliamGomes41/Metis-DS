@@ -164,6 +164,20 @@ async function check(page,width) {
   await checkImpact(B);
   await preview.evaluate(node=>node.scrollIntoView({block:'center',behavior:'instant'}));
   await shot('unlink');
+  if(width===390) {
+    // Exercise the refusal message before the real, optional unlink.
+    const before=await read();
+    await page.route('**/annotations/share',route=>route.fulfill({
+      status:422,json:{error:'annotation_condition_required'}
+    }),{times:1});
+    await button('Alleen hier ontkoppelen').click();
+    await host.getByText(/Een kaart zou de noodzakelijke voorwaarde verliezen/).waitFor();
+    assert.deepEqual(await read(),before);
+    await button('Sluiten').click();
+    await row('condition').getByRole('button',{name:/Alleen hier ontkoppelen/}).click();
+    await button('Alleen hier ontkoppelen').waitFor();
+    await checkImpact(B);
+  }
   await button('Alleen hier ontkoppelen').click();
   await saved();
   await page.reload();
