@@ -16,7 +16,7 @@ from src.vorming.admission_gate_v1 import literal_field_codes
 from src.vorming.annotation_task_bindings import check_application, checked_tasks, validate_finding
 from src.vorming.human_annotation_contract_v1 import (
     CORE_FIELDS, EVIDENCE_FUNCTIONS, ROLES as ANNOTATION_ROLES, STATUSES,
-    _relationship_history, _validate_historical_links, document_decisions, fail, historical_finding,
+    _relationship_history, _validate_historical_links, card_reference, document_decisions, fail, historical_finding,
 )
 from src.vorming.human_annotation_projection_v1 import bind_context, bind_fields
 from src.vorming.knowledge_materialisation_v1 import resolve_source_selection
@@ -56,7 +56,8 @@ def _validate(selection, blocks):
         fail('annotation_selection_invalid')
     result, seen = [], set()
     for anchor in ranges:
-        if not isinstance(anchor, dict) or set(anchor) - {'block_id','start','end','quote','role','evidence_function','relationship_id','tasks'}:
+        if not isinstance(anchor, dict) or set(anchor) - {
+                'block_id','start','end','quote','role','evidence_function','relationship_id','tasks','shared'}:
             fail('annotation_anchor_invalid')
         if not isinstance(anchor.get('block_id'),str):
             fail('annotation_anchor_invalid')
@@ -83,6 +84,10 @@ def _validate(selection, blocks):
             'quote_sha256':hashlib.sha256(exact.encode('utf-8')).hexdigest()})
         if 'tasks' in anchor:
             result[-1]['tasks'] = checked_tasks(anchor, kind, status)
+        if 'shared' in anchor:
+            if role == 'core' or 'relationship_id' not in anchor:
+                fail('annotation_relationship_invalid')
+            result[-1]['shared'] = card_reference(anchor['shared'], with_index=True)
         if 'relationship_id' in anchor:
             if role=='core' or not isinstance(anchor['relationship_id'],str) or len(anchor['relationship_id'])>1024:
                 fail('annotation_relationship_invalid')
@@ -106,6 +111,8 @@ def _validate(selection, blocks):
                 or any(a['role']!='core' for a in result)):
             fail('annotation_source_disposition_unresolved')
     pending = selection.get('pending_range')
+    if isinstance(pending, dict) and "shared" in pending:
+        fail("annotation_relationship_invalid")
     if pending is not None:
         if isinstance(pending, dict) and 'tasks' in pending:
             fail('annotation_task_incompatible')
@@ -229,13 +236,8 @@ def validate_historical_display(payload, *, fragments, annotation_id):
         validate_stored_selection(selection, fragments=fragments, annotation_id=annotation_id)
 
 
-def validate_stored_selection(payload, *, fragments, annotation_id=None):
-    """Check imported immutable input with the same source/role rules as save.
-
-    Recovery has no live author decision to repeat. Rebuilding transient quote
-    witnesses only validates the retained exact anchor; it never reanchors it.
-    """
-    blocks = {b['block_id']:b for b in semantic_source_blocks(fragments)}
+def witnessed_selection(payload, blocks):
+    """Reconstruct transient quotes for the exact saved positions, without reanchoring."""
     selection = deepcopy(payload)
     for anchor in [*selection['ranges'], *([selection['pending_range']] if selection.get('pending_range') else [])]:
         block = blocks.get(anchor['block_id'])
@@ -263,6 +265,17 @@ def validate_stored_selection(payload, *, fragments, annotation_id=None):
             fail('annotation_representation_stale')
         label['quote'] = block['text'][label['start']:label['end']]
         label.pop('quote_sha256')
+    return selection
+
+
+def validate_stored_selection(payload, *, fragments, annotation_id=None):
+    """Check imported immutable input with the same source/role rules as save.
+
+    Recovery has no live author decision to repeat. Rebuilding transient quote
+    witnesses only validates the retained exact anchor; it never reanchors it.
+    """
+    blocks = {b['block_id']:b for b in semantic_source_blocks(fragments)}
+    selection = witnessed_selection(payload, blocks)
     if _validate(selection, blocks) != payload:
         fail('annotation_integrity_failed')
     if annotation_id is not None:

@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from src.console_error import ConsoleError
 from src.vorming import annotation_document_context_v1 as context
+from src.vorming import human_annotation_v1 as annotations
 from src.vorming import annotation_document_search_v1 as search
 from src.vorming import annotation_editor_read_v1 as editor_read
 from src.vorming.human_annotation_contract_v1 import card_tasks
@@ -58,10 +59,12 @@ def install_source_routes(app, console, require, *, source_document_html, confir
     def document_context(request: Request, document: str):
         return respond(request, document, context.read)
 
+    @app.post('/annotations/share')
     @app.post('/annotations/document-context')
     @app.post('/annotations/document-context/search')
     async def document_action(request: Request):
-        operation = search.suggest if request.url.path.endswith('/search') else context.save
+        operation = {'/annotations/share': annotations.share, '/annotations/document-context': context.save,
+                     '/annotations/document-context/search': search.suggest}[request.scope['route'].path]
         headers = {'Cache-Control': 'private, no-store'}
         try:
             actor = await asyncio.to_thread(require, request)
@@ -85,7 +88,7 @@ def install_source_routes(app, console, require, *, source_document_html, confir
                 status = 404
             elif code.endswith(('_conflict', '_stale')):
                 status = 409
-            elif code.endswith(('_invalid', '_mismatch', '_limit', '_duplicate')):
+            elif code.endswith(('_invalid', '_mismatch', '_limit', '_duplicate')) or operation is annotations.share:
                 status = 422
             else:
                 status = 503
@@ -127,5 +130,7 @@ def install_source_routes(app, console, require, *, source_document_html, confir
                        expected_objects_revision=objects_revision)
 
     @app.get('/annotations/saved-cards')
-    def saved_cards(request: Request, document: str, offset: int = Query(0, ge=0)):
-        return respond(request, document, editor_read.cards, offset=offset)
+    def saved_cards(request: Request, document: str, offset: int = Query(0, ge=0),
+                    sharing: bool = False, objects_revision: str | None = None):
+        return respond(request, document, editor_read.cards, offset=offset,
+                       sharing=sharing, expected_objects_revision=objects_revision)

@@ -10,7 +10,7 @@ from src.vorming import annotation_source_window_v1 as source
 from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import annotation_section_coverage_v1 as coverage
 from src.vorming import human_annotation_records_v1 as records
-from src.vorming.human_annotation_contract_v1 import selection_block_ids
+from src.vorming.human_annotation_contract_v1 import card_tasks, historical_finding, selection_block_ids, shareable
 from src.vorming.source_selection_authorization_v1 import authorize_account
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
 from src.workflows.workflow_transaction_v1 import (
@@ -381,7 +381,7 @@ def _overview(console, con, row, nav, header, annotation_id, block, position, ex
     return state
 
 
-def cards(console, *,actor_id,snapshot_id,offset=0,limit=40):
+def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, expected_objects_revision=None):
     if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=100:
         raise ConsoleError('annotation_source_position_invalid')
     with capture_source(console,actor_id,snapshot_id) as (con,row,nav,header):
@@ -400,12 +400,33 @@ def cards(console, *,actor_id,snapshot_id,offset=0,limit=40):
             """,(snapshot_id,offset,limit)).fetchone()
         entries=rows['page']
         ids={a['block_id'] for e in entries for a in e['cores']}
+        extra = {}
+        if sharing:
+            if row['class'] != 'richtlijn':
+                raise ConsoleError('annotation_selection_invalid')
+            extra['basis'] = captured_basis(console, con, row, expected_objects_revision)
+            cards_by_id = console.workflow_document_store.annotation_sharing.heads(
+                con, snapshot_id, [e['annotation_id'] for e in entries])
+            for e in entries:
+                payload = cards_by_id[e['annotation_id']]['payload']
+                tasks = card_tasks(payload.get('object_type')) if (not historical_finding(payload)
+                    and any(a['role'] == 'core' for a in payload['ranges'])) else {}
+                e['object_type'] = payload.get('object_type')
+                e['eligible_roles'] = sorted({t['role'] for t in tasks.values()})
+                e['eligible_tasks'] = list(tasks)
+                e['shareable'] = [dict(anchor, index=index, source_type=e['object_type'])
+                                  for index, anchor in enumerate(payload['ranges'])
+                                  if shareable(payload, anchor)]
+                ids.update(a['block_id'] for a in e['shareable'])
         blocks={b['block_id']:b for b in source.read_blocks(con,nav,header,block_ids=ids)}
         for e in entries:
+            for anchor in e.get('shareable', []):
+                anchor['quote'] = literal_quote(anchor, blocks)
+                del anchor['quote_sha256']
             cores=e.pop('cores')
             text=' '.join(literal_quote(a,blocks) for a in cores)
             e.update(block_id=cores[0]['block_id'],excerpt=text[:100]+('…' if len(text)>100 else ''))
-        return {'entries':entries,'object_bindings':_bindings(con,row,[e['annotation_id'] for e in entries]),
+        return {**extra, 'entries':entries,'object_bindings':_bindings(con,row,[e['annotation_id'] for e in entries]),
                 'total':rows['total'],'offset':offset,'generation':row['generation']}
 
 

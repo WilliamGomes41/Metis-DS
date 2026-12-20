@@ -187,6 +187,18 @@
       ]
     ],
     [
+      "/annotations/share",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/annotations/sharing.mjs",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/annotations/source",
       [
         "POST"

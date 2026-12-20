@@ -5,6 +5,7 @@ from src.integrity_kernel import stable_hash
 from src.review.revision_workflow import current_revisions, diff_objects, knowledge_revision, with_current_revision
 from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import human_annotation_v1 as annotations
+from src.vorming import annotation_sharing_v1 as sharing
 from src.vorming.annotation_storage_guards_v1 import require_revision_storage, require_storage
 from src.vorming.human_annotation_contract_v1 import MODE
 from src.vorming.human_annotation_records_v1 import latest_build
@@ -27,6 +28,8 @@ def _capture(con, snapshot_id, store, actor_id):
         'FROM workflow.annotation_heads h JOIN workflow.annotation_versions v '
         'USING(snapshot_id,annotation_id,revision) WHERE h.snapshot_id=%s ORDER BY h.position',
         (snapshot_id,)).fetchall()
+    sharing.verify([entry['payload'] for entry in entries],
+                   lambda refs: store.annotation_sharing.originals(con, snapshot_id, refs))
     basis = {key: row[key] for key in ('snapshot_id', 'working_revision_id', 'extraction_hash',
                                      'source_identity', 'objects_revision', 'normalization', 'generation', 'context')}
     from src.vorming import confirmed_document_structure_v1 as structure

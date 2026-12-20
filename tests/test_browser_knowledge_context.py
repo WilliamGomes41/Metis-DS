@@ -118,11 +118,14 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                                     'browser_my_work_publication_check.cjs':2}.get(script,6)
             assert len(list(tmp_path.glob('*.png'))) == expected_screenshots
             if script == 'browser_card_discard_check.cjs':
-                output = tmp_path / 'findings'
-                output.mkdir()
-                env['METIS_BROWSER_OUTPUT'] = str(output)
-                run_browser_check('browser_finding_check.cjs')
-                assert len(list(output.glob('*.png'))) == 6
+                # Each route gets a fresh browser, source and output on the same live fixture.
+                for folder, check in [('findings', 'browser_finding_check.cjs'),
+                                      ('sharing', 'browser_annotation_sharing_check.cjs')]:
+                    output = tmp_path / folder
+                    output.mkdir()
+                    env['METIS_BROWSER_OUTPUT'] = str(output)
+                    run_browser_check(check)
+                    assert len(list(output.glob('*.png'))) == 6
             if script == 'browser_card_actions_check.cjs':
                 # Separate browser, document and output on the same live fixture.
                 output = tmp_path / 'fields'

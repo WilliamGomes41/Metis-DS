@@ -90,8 +90,16 @@ const fs=require('node:fs');
   });
   await page.locator('#annotation-ready:enabled').click();
   const read=p=>p.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
-  await page.waitForFunction(async sid=>((await (await fetch('/annotations/api?document='+sid)).json()).entries[0]?.ranges||[]).length===1,sid);
-  let saved=(await read(page)).entries[0];
+  // The earlier autosave may still contain only a pending selection. Assert on
+  // the exact server snapshot that first contains the committed range.
+  const deadline=Date.now()+10000;
+  let saved;
+  do {
+    saved=(await read(page)).entries[0];
+    if(saved?.ranges?.length===1) break;
+    await new Promise(resolve=>setTimeout(resolve,100));
+  } while(Date.now()<deadline);
+  assert.equal(saved?.ranges?.length,1,'Expected one committed source range');
   assert.equal(saved.ranges[0].block_id,firstId);assert.equal(saved.ranges[0].start,2);assert.equal(saved.ranges[0].end,7);assert.equal(saved.ranges[0].quote,emoji);
   // Reversed keyboard selection must also cross the newly rendered <mark>.
   await block.focus();await page.keyboard.press('End');

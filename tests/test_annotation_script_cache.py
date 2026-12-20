@@ -18,8 +18,16 @@ pytestmark = [
 
 
 def test_version_change_and_rollback_keep_exact_module_pairs(tmp_path, monkeypatch):
+    _check_module_pair(tmp_path, monkeypatch, "binding.mjs")
+
+
+def test_version_change_and_rollback_keep_exact_sharing_module(tmp_path, monkeypatch):
+    _check_module_pair(tmp_path, monkeypatch, "sharing.mjs")
+
+
+def _check_module_pair(tmp_path, monkeypatch, dependency):
     root = Path(scripts.__file__).parent
-    for name in ("editor.js", "binding.mjs", "contents_confirm.js", "tree.js", "build_status.js",
+    for name in ("editor.js", "binding.mjs", "sharing.mjs", "contents_confirm.js", "tree.js", "build_status.js",
                  "source_status.js"):
         copy(root / ("human_annotation_" + name), tmp_path)
     monkeypatch.setattr(scripts, "__file__", str(tmp_path / "scripts.py"))
@@ -34,8 +42,8 @@ def test_version_change_and_rollback_keep_exact_module_pairs(tmp_path, monkeypat
         return TestClient(app), urls
 
     old, old_urls = deploy()
-    binding = tmp_path / "human_annotation_binding.mjs"
-    binding.write_bytes(binding.read_bytes() + b"\n// next release\n")
+    module = tmp_path / ("human_annotation_" + dependency)
+    module.write_bytes(module.read_bytes() + b"\n// next release\n")
     new, new_urls = deploy()
     auth = {"Authorization": "fixture"}
     for client, urls in ((old, old_urls), (new, new_urls)):
@@ -46,9 +54,9 @@ def test_version_change_and_rollback_keep_exact_module_pairs(tmp_path, monkeypat
             assert url == f"/annotations/assets/{sha256(response.content).hexdigest()}/{name}"
             assert response.headers["cache-control"] == "private, max-age=31536000, immutable"
         editor = client.get(urls["editor.js"], headers=auth).text
-        assert re.search(r"import .*? from '([^']+)'", editor)[1] == urls["binding.mjs"]
+        assert urls[dependency] in re.findall(r"import .*? from '([^']+)'", editor)
 
-    for name in ("binding.mjs", "editor.js"):
+    for name in (dependency, "editor.js"):
         for client, stale_url in ((new, old_urls[name]), (old, new_urls[name])):
             mismatch = client.get(stale_url, headers=auth)
             assert mismatch.status_code == 404
