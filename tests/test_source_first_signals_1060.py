@@ -117,7 +117,8 @@ def test_list_item_leaning_on_its_introduction_goes_from_annotation_to_approved_
     request = command(view, ranges=[core, introduction], status='ready')
     request['selection'].update(object_type='explanation', evidence_not_applicable=False,
                                 field_evidence=fields)
-    annotation.save(console, actor_id=actor, **request)
+    from tests.test_human_annotation_postgres import prior_guideline_card
+    prior_guideline_card(console, actor, request)
 
     checked = annotation.check_current(console, actor_id=actor, snapshot_id=sid, annotation_id=request['annotation_id'])
     assert checked['codes'] == []

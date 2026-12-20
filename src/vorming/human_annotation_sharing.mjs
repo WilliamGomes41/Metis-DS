@@ -92,8 +92,11 @@ export function installSharing({el, action, passageLink, roleLabel, cardTasks, s
       const shown=[];
       for(const source of [active,...all.filter(card=>card!==active)]) {
         if(source.status!=='ready') continue;
-        const anchors=source.shareable.filter(a=>source===active ||
-          (eligible(active,a) && !shown.some(ref=>sameVersion(ref,a.shared))));
+        // Historical proof without a chosen function can still be unlinked.
+        // A new link or replacement needs the annotator's explicit label.
+        const anchors=source.shareable.filter(a=>
+          (a.role!=='evidence' || a.tasks?.length) &&
+          (source===active || eligible(active,a) && !shown.some(ref=>sameVersion(ref,a.shared))));
         if(!anchors.length) continue;
         element('strong',element('p',panel),source===active ? 'Deze kaart' : source.excerpt);
         for(const anchor of anchors) {

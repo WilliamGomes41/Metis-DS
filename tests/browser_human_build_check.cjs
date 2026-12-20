@@ -62,14 +62,12 @@ const assert = require('node:assert/strict');
   await page.mouse.move(points.x1,points.y1); await page.mouse.down();
   await page.mouse.move(points.x2,points.y2,{steps:20}); await page.mouse.up();
   await page.locator('#annotation-question:focus').waitFor();
-  await page.locator('#annotation-question').selectOption('legacy');
-  // #1067: the card is the only way in. The selection is the statement; without a provider the card asks the type.
+  await page.locator('#annotation-question').selectOption('factual_finding');
+  // The card retains the selection made before answering the central question.
   const row = key => page.locator('#annotation-simple-rows dd[data-row='+key+']');
   await row('core').getByText('De kwetsbare huid verklaart de pijn.',{exact:true}).waitFor();
   assert.equal(await page.locator('#annotation-steps').isVisible(),false);
-  await page.locator('#annotation-ready:enabled').click();
-  await page.locator('#annotation-simple-type').waitFor();
-  await page.locator('#annotation-simple-type-select').selectOption('explanation');
+  await tasks.choose(page,'core');
   await page.locator('#annotation-ready:enabled').click();
   await page.locator('#annotation-controls:not([data-card-open])').waitFor({state:'attached'});
   await context.close();
@@ -77,7 +75,7 @@ const assert = require('node:assert/strict');
   page = await context.newPage(); globalThis.metisProofPage=page; await login();
   await page.goto(base+'/annotations?document='+sid);
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
-  await page.locator('#annotation-question').selectOption('legacy');
+  await page.locator('#annotation-question').selectOption('factual_finding');
   const saved = await page.evaluate(async sid => (await fetch('/annotations/api?document='+sid)).json(), sid);
   assert.equal(saved.entries.length,1); assert.equal(saved.entries[0].status,'ready');
   // A duplicate stays unsaved and points back to the original; nothing is merged or overwritten.
@@ -95,7 +93,7 @@ const assert = require('node:assert/strict');
   await page.setViewportSize({width:1440,height:1000});
   // '−' takes the refused statement away; no empty draft is left to block the document.
   await page.locator('#annotation-simple-rows dd[data-row=core] .annotation-line button.annotation-sign').click();
-  await page.getByRole('heading',{name:'Selecteer de uitspraak in de bron'}).waitFor();
+  await page.getByRole('heading',{name:'Kies eerst een centrale vraag'}).waitFor();
   const after = (await page.evaluate(async sid => (await fetch('/annotations/api?document='+sid)).json(), sid)).entries;
   assert.equal(after.filter(entry => entry.status !== 'withdrawn').length,1);
   await page.goto(base+'/annotations?document='+sid+'&overview=true');

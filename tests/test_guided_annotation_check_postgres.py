@@ -51,7 +51,7 @@ def test_check_is_authorized_read_only_and_names_exact_saved_basis(production_co
         annotations.check_current(console, actor_id=actor, snapshot_id=sid, annotation_id=str(uuid4()))
     newer = {**request, 'command_id':str(uuid4()), 'expected_revision':receipt['revision'],
              'expected_generation':receipt['generation']}
-    newer['selection'] = {**request['selection'], 'object_type':'explanation'}
+    newer['selection'] = {**request['selection'], 'object_type':'definition'}
     annotations.save(console, actor_id=actor, **newer)
     current = annotations.check_current(console, actor_id=actor, snapshot_id=sid, annotation_id=request['annotation_id'])
     assert current['revision'] != check['revision']

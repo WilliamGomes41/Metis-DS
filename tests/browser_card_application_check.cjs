@@ -1,3 +1,4 @@
+// Articles retain the broad proposal route and the general kind selector.
 // #1258: "Toepassing automatisch invullen" proposes rows on request; nothing is stored until the worker accepts.
 const {chromium}=require(process.env.METIS_PLAYWRIGHT_MODULE || 'playwright');
 const assert=require('node:assert/strict');
@@ -25,14 +26,14 @@ const tasks=require('./browser_annotation_tasks.cjs');
       '<html><body><p>'+core+'</p><p>Dit geldt voor patiënten in de thuiszorg.</p><p>Alleen bij jeuk.</p><p>Dit blijkt uit het onderzoek.</p></body></html>')});
     for(const [name,value] of Object.entries({title:'Toepassing invullen',version:'1',date:'2026-12-03',family:'test'}))
       await page.locator(`[name=${name}]`).fill(value);
-    await page.locator('[name=class_]').selectOption('richtlijn');
+    await page.locator('[name=class_]').selectOption('artikel');
     await page.locator('[name=review_option][value=uploader_sole]').check();
     await Promise.all([page.waitForURL(url=>url.pathname==='/annotations'),page.locator('#ingest-submit').click()]);
     const sid=new URL(page.url()).searchParams.get('document');
     await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
     await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
-    await page.locator('#annotation-question').selectOption('legacy');
+    assert.equal(await page.locator('#annotation-question').count(),0);
     const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
     const fill=page.getByRole('button',{name:'Toepassing automatisch invullen',exact:true});
     const row=key=>page.locator('#annotation-simple-rows dd[data-row='+key+']');

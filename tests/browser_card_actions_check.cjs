@@ -29,7 +29,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
     await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
-    await page.locator('#annotation-question').selectOption('legacy');
+    await page.locator('#annotation-question').selectOption('recommendation');
     const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
 
     // F1: an empty card asks for the worker's own statement; Metis proposes none.
@@ -39,8 +39,8 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:second}),second,'core');
     await page.locator('#annotation-simple-rows dd[data-row=core]').getByText(second,{exact:true}).waitFor();
     await page.locator('#annotation-ready:enabled').click();
-    await page.getByText('Opgeslagen. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
-    await page.locator('#annotation-simple-heading').getByText('Selecteer de uitspraak in de bron',{exact:true}).waitFor();
+    await page.getByText('Opgeslagen.',{exact:true}).waitFor();
+    await page.locator('#annotation-simple-heading').getByText('Kies eerst een centrale vraag',{exact:true}).waitFor();
     const saved=(await read()).entries;
     assert.equal(saved.length,1);
     assert.deepEqual(saved[0].ranges.map(range=>range.role),['core']);

@@ -1,7 +1,7 @@
 """Validate the chosen functions of a single, already witnessed card range."""
 import re
 
-from src.vorming.human_annotation_contract_v1 import card_tasks, fail
+from src.vorming.human_annotation_contract_v1 import card_tasks, fail, relationship_id
 from src.vorming.recommendation_semantics_v1 import (
     source_strength_cues,
     source_verbal_strength_cues,
@@ -54,6 +54,31 @@ def checked_tasks(anchor, kind, status):
     elif anchor.get('evidence_function') is not None:
         fail('annotation_task_incompatible')
     return sorted(tasks)
+
+
+def require_guideline_input(payload, previous, annotation_id):
+    """Apply the current questions to live edits, never reclassify saved work."""
+    if payload.get('disposition') is not None:
+        return
+    kind = payload['object_type']
+    if not card_tasks(kind):
+        if not previous or previous.get('object_type') != kind or previous.get('disposition') is not None:
+            fail('annotation_client_contract_stale')
+        if kind is None and payload['status'] != 'withdrawn':
+            fail('annotation_client_contract_stale')
+    if kind != 'recommendation':
+        return
+    # Older evidence did not distinguish rationale from considerations. Keep
+    # its exact source and function until the annotator makes an explicit choice.
+    def evidence(card):
+        for anchor in card['ranges']:
+            if anchor['role'] == 'evidence' and not anchor.get('tasks'):
+                # The editor supplies the deterministic ID on first edit of a v1 card.
+                yield {'relationship_id': relationship_id(annotation_id, anchor), **anchor}
+
+    original = list(evidence(previous)) if previous else []
+    if any(anchor not in original for anchor in evidence(payload)):
+        fail('annotation_task_incompatible')
 
 
 def validate_finding(selection):

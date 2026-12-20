@@ -102,7 +102,8 @@ def test_document_check_route_follows_the_real_build(tmp_path, production_consol
     fields = {key: {'span': None, 'missing_reason': 'uncertain'} for key in FIELDS}
     fields.update(type_evidence_spans={'core': True}, **{TYPE_CORE_FIELDS['explanation']: {'core': True}})
     request['selection'].update(object_type='explanation', field_evidence=fields)
-    annotation.save(console, actor_id=actor, **request)
+    from tests.test_human_annotation_postgres import prior_guideline_card
+    prior_guideline_card(console, actor, request)
     open_document_check(console, actor, sid)
     # Drive the native worker once, from its receipt. Only the HTTP handlers run in the client.
     with closing(TestClient(application_for(console))) as client:

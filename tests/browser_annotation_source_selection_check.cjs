@@ -78,17 +78,22 @@ const fs=require('node:fs');
   await page.keyboard.press('Shift+ArrowRight');
   assert.equal(await page.evaluate(()=>getSelection().toString()),emoji,'One key must select the complete emoji grapheme');
   await page.locator('#annotation-question:focus').waitFor();
-  await page.locator('#annotation-question').selectOption('legacy');
+  await page.locator('#annotation-question').selectOption('factual_finding');
   // #1067: the card shows the selection as the statement; saving commits it.
   assert.match(await page.locator('#annotation-simple-rows dd[data-row=core]').innerText(),new RegExp(emoji));
   // As in CI: the answer to the save arrives after the server stored it, so the card re-renders while the next
   // selection is already being made.
-  let slowSave=true;
+  let releaseCore;
+  const holdCore=new Promise(resolve=>{releaseCore=resolve;});
   await page.route('**/annotations/api',async route=>{
-    if(slowSave && route.request().method()==='POST') {const response=await route.fetch();await new Promise(r=>setTimeout(r,2500));await route.fulfill({response});}
-    else await route.continue();
+    const request=route.request();
+    if(request.method()!=='POST' || !request.postDataJSON().selection.ranges.some(span=>span.role==='core'))
+      return route.continue();
+    const response=await route.fetch();
+    await holdCore;
+    await route.fulfill({response});
   });
-  await page.locator('#annotation-ready:enabled').click();
+  await page.locator('#annotation-selection-menu button[data-add=core]').click();
   const read=p=>p.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
   // The earlier autosave may still contain only a pending selection. Assert on
   // the exact server snapshot that first contains the committed range.
@@ -107,7 +112,14 @@ const fs=require('node:fs');
   await page.keyboard.press('Shift+ArrowLeft');
   assert.equal(await page.evaluate(()=>getSelection().toString()),emoji);
   // The late answer re-renders the marks; the selection being made must survive it.
-  await page.waitForTimeout(3500);slowSave=false;
+  const pendingSave=page.waitForResponse(response=>{
+    const request=response.request();
+    if(request.method()!=='POST' || new URL(response.url()).pathname!=='/annotations/api') return false;
+    const {annotation_id,selection}=request.postDataJSON();
+    return annotation_id===saved.annotation_id && selection.pending_range?.role==='context' && selection.pending_range.quote===emoji;
+  });
+  releaseCore();
+  assert.ok((await pendingSave).ok());
   assert.equal(await page.evaluate(()=>getSelection().toString()),emoji,'A re-render must keep the selection being made');
   await page.keyboard.type('x');assert.equal(await block.textContent(),text,'The source remains read-only');
   await page.waitForFunction(()=>document.getElementById('annotation-status').textContent==='Concept opgeslagen.');

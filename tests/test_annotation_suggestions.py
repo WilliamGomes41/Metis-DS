@@ -86,10 +86,11 @@ def test_closed_provider_contract(corruption):
         suggestions.bind_proposal(raw, [{'block_id':'b','start':0,'text':'Controleer de huid.'}])
 
 
-def setup(production_console, tmp_path):
-    console, actor, reviewer, sid, view, _ = source(production_console, tmp_path)
+def setup(production_console, tmp_path, *, profile='artikel', kind=None):
+    # Articles retain the broad model for drafts without a selected type.
+    console, actor, reviewer, sid, view, _ = source(production_console, tmp_path, profile=profile)
     cmd = command(view, ranges=[anchor(view, 'Controleer')])
-    cmd['selection']['object_type'] = None
+    cmd['selection']['object_type'] = kind
     annotation.save(console, actor_id=actor, **cmd)
     view = annotation.overview(console, actor_id=actor, snapshot_id=sid)
     request = {'snapshot_id': sid, 'annotation_id': cmd['annotation_id'], 'revision': 1,
@@ -114,12 +115,21 @@ def test_guideline_question_uses_pinned_card_without_general_model(production_co
     monkeypatch.setattr(suggestions, 'load_llm_provider_config', lambda: pytest.fail('general model route'))
     client = TestClient(production_app(console), base_url='https://testserver')
     client.post('/login', data={'username': 'annotator', 'password': 'annotation-secret'})
-    for path in ('/annotations/suggest', '/annotations/application-proposal'):
-        assert client.post(path, json={**request, 'question': 'definition'}).status_code == 422
-        assert client.post(path, json={**request, 'question': None}).status_code == 422
-        assert client.post(path, json={**request, 'revision': True}).status_code == 422
-        assert client.post(path, json={**request, 'revision': 0}).status_code == 409
-        result = client.post(path, json=request)
+
+    def fail_local(selected):
+        raise ConsoleError('annotation_suggestion_invalid')
+
+    with monkeypatch.context() as broken:
+        broken.setattr(suggestions.recommendation, 'propose', fail_local)
+        assert client.post('/annotations/suggest', json=request).status_code == 422
+
+    for path, query in [('/annotations/suggest', request),
+                        ('/annotations/application-proposal', dict(request, task='K04'))]:
+        assert client.post(path, json={**query, 'question': 'definition'}).status_code == 422
+        assert client.post(path, json={**query, 'question': None}).status_code == 422
+        assert client.post(path, json={**query, 'revision': True}).status_code == 422
+        assert client.post(path, json={**query, 'revision': 0}).status_code == 409
+        result = client.post(path, json=query)
         assert result.status_code == 200, result.text
         answer = result.json()
         assert (answer['basis'], answer['revision'], answer['annotation_id']) == (
@@ -138,7 +148,7 @@ def test_guideline_question_uses_pinned_card_without_general_model(production_co
 
 
 def test_question_cannot_replace_the_stored_type_or_apply_a_late_answer(production_console, tmp_path, monkeypatch):
-    console, actor, _, sid, view, cmd, request = setup(production_console, tmp_path)
+    console, actor, _, sid, view, cmd, request = setup(production_console, tmp_path, profile='richtlijn', kind='definition')
     request['question'] = 'recommendation'
     monkeypatch.setattr(suggestions, 'load_llm_provider_config', lambda: pytest.fail('general model route'))
     with pytest.raises(ConsoleError, match='annotation_suggestion_invalid'):
@@ -183,6 +193,7 @@ def test_http_suggestion_readonly_then_draft_save_resume_and_correct(production_
     result = response.json()
     assert result['basis'] == request['basis'] and result['revision'] == 1
     assert len(calls) == 1 and calls[0]['store'] is False
+    assert calls[0]['text']['format']['name'] == 'annotation_meaning'
     sent = json.loads(calls[0]['input'][1]['content'])
     assert len(sent['selected']) == 1 and 'Alleen bij klachten' not in json.dumps(sent)
     assert annotation.overview(console, actor_id=actor, snapshot_id=sid) == view  # query cannot write

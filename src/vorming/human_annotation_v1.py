@@ -14,7 +14,7 @@ from src.integrity_kernel import stable_hash
 from src.vorming import annotation_definition_v1 as definition
 from src.vorming import annotation_sharing_v1 as sharing
 from src.vorming.annotation_document_context_v1 import validate_links
-from src.vorming.annotation_task_bindings import missing_leading_condition
+from src.vorming.annotation_task_bindings import missing_leading_condition, require_guideline_input
 from src.vorming.human_annotation_contract_v1 import (
     CORE_FIELDS, EVIDENCE_FUNCTIONS, HISTORICAL_DECISION, HISTORICAL_NEUTRAL,
     NORMALIZATION, ROLES, ROLE_MAP, STATUSES, TYPE_CORE_FIELDS, _relationship_history,
@@ -318,6 +318,8 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
                 raise AnnotationCoreConflict(duplicate['annotation_id'])
         if producer and not bound:
             fail('annotation_replacement_required')
+        if current['class'] == 'richtlijn' and not tree_source:
+            require_guideline_input(payload, head['payload'] if head else None, annotation_id)
         revision, generation = expected_revision+1, expected_generation+1
         con.execute('INSERT INTO workflow.annotation_versions(snapshot_id,annotation_id,revision,status,author_id,payload,payload_hash) '
             'VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s)',

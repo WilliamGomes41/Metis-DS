@@ -14,15 +14,17 @@ from uuid import uuid4
 
 import pytest
 
+from src.vorming import human_annotation_application_proposal_v1 as application
 from src.vorming import human_annotation_suggestion_v1 as suggestions
 from src.vorming import human_annotation_v1 as annotations
 from src.workflows.workflow_transaction_v1 import workflow_transaction
 from tests.test_annotation_suggestions import configure, proposal, provider, setup
 
 
-@pytest.mark.parametrize("operation", ["meaning", "save", "save_in_command"])
+@pytest.mark.parametrize("operation", ["meaning", "save", "save_in_command", "guideline"])
 def test_warm_interaction_uses_only_selected_source(production_console, tmp_path, monkeypatch, operation):
-    console, actor, _, sid, view, cmd, request = setup(production_console, tmp_path)
+    options = dict(profile="richtlijn", kind="recommendation") if operation == "guideline" else {}
+    console, actor, _, sid, view, cmd, request = setup(production_console, tmp_path, **options)
     configure(monkeypatch)
     calls = []
 
@@ -36,7 +38,14 @@ def test_warm_interaction_uses_only_selected_source(production_console, tmp_path
     monkeypatch.setattr(annotations, "overview", full_read)
     monkeypatch.setattr(annotations, "_read_set", full_read)
     monkeypatch.setattr("src.vorming.human_annotation_records_v1.read_set", full_read)
-    if operation == "meaning":
+    if operation == "guideline":
+        monkeypatch.setattr(suggestions, "logged_post_json", transport)
+        query = dict(request, question="recommendation")
+        result = suggestions.suggest(console, actor_id=actor, request=query)
+        assert result["revision"] == 1 and result["object_type"] == "recommendation"
+        result = application.suggest(console, actor_id=actor, request=dict(query, task="K04"))
+        assert [row["quote"] for row in result["proposals"]] == ["Alleen bij klachten."]
+    elif operation == "meaning":
         result = suggestions.suggest(console, actor_id=actor, request=request, post_json=transport)
         assert result["revision"] == 1 and result["object_type"] == proposal()["object_type"]
     else:

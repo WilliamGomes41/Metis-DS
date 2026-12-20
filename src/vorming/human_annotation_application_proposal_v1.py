@@ -94,12 +94,9 @@ _LOCAL_ROWS = {
 }
 
 
-def recommendation_rows(blocks, ranges):
-    return _adjacent_rows(blocks, ranges, card_tasks('recommendation'))
-
-
-def _adjacent_rows(blocks, ranges, tasks, *, only=None):
-    """Propose only consecutive, single-purpose rows after the selected core."""
+def adjacent_rows(blocks, ranges, kind, task):
+    """Scan consecutive explicit rows after the selected core for one requested field."""
+    tasks = card_tasks(kind)
     core = {a['block_id'] for a in ranges if a['role'] == 'core'}
     if not core or not core.issubset(block['block_id'] for block in blocks):
         return [], 0  # No reliable last fragment in this bounded section.
@@ -113,24 +110,21 @@ def _adjacent_rows(blocks, ranges, tasks, *, only=None):
             end = anchor['end']
     if re.search(r'\w', final['text'][end:]):
         return [], 0
-    rows, by_block = [], {}
+    rows = []
     for block in blocks[last + 1:]:
-        for task, pattern in _LOCAL_ROWS.items():
-            if task not in tasks:
+        for key, pattern in _LOCAL_ROWS.items():
+            if key not in tasks:
                 continue
             match = re.fullmatch(pattern, block['text'].strip(), re.I)
             if match:
-                quote = match.group(1) if match.lastindex else match.group()
-                if only is None or only == task:
+                if key == task:
+                    quote = match.group(1) if match.lastindex else match.group()
                     rows.append({'block_id': block['block_id'], 'role': tasks[task]['role'], 'quote': quote})
-                by_block[block['block_id']] = task
                 break
         else:
             break
     kept, dropped = bind({'proposals': rows}, blocks, ranges)
-    for row in kept:
-        row['task'] = by_block[row['block_id']]
-    return kept, dropped
+    return [{**row, 'task': task} for row in kept], dropped
 
 
 def _definition_term(entry, core):
@@ -267,7 +261,7 @@ def _explicit_rows(task, local, core, field, entry):
         # Only its occupied offsets matter, never another field's answer.
         occupied = [dict(block_id=a['block_id'], start=a['start'], end=a['end'], role=a['role'])
                     for a in entry['ranges'] if a['block_id'] == core[-1]['block_id'] and a['role'] != 'core']
-        direct, _ = _adjacent_rows(blocks, [*core, *occupied], card_tasks(entry['object_type']), only=task)
+        direct, _ = adjacent_rows(blocks, [*core, *occupied], entry['object_type'], task)
     return [row for row in direct if not fields.already_known(row['quote'], field.confirmed, core)]
 
 
@@ -299,22 +293,12 @@ def suggest(console, *, actor_id, request):
     if isinstance(request, dict) and 'task' in request:
         return _suggest_task(console, actor_id, request)
     arguments, entry, core = _card(console, actor_id, request)
-    term = None
-    if request.get('question') == 'definition':
-        term = _definition_term(entry, core)
-        if not term:
-            return _result(console, request, arguments, [], 0)
+    if 'question' in request:
+        raise ConsoleError('annotation_suggestion_invalid')
+    # Only non-guideline profiles can request the combined proposal.
     view = meaning.editor.window(console, block=core[0]['block_id'], **arguments)
     meaning.require_basis(view, request)
     blocks = window(view['blocks'], core[0]['block_id'])
-    if 'question' in request:
-        if term:
-            proposals, dropped = definition_rows(blocks, entry['ranges'], term)
-        elif request['question'] == 'factual_finding':
-            proposals, dropped = _adjacent_rows(blocks, entry['ranges'], card_tasks('factual_finding'))
-        else:
-            proposals, dropped = recommendation_rows(blocks, entry['ranges'])
-        return _result(console, request, arguments, proposals, dropped)
     taken = [{key: a[key] for key in ('block_id', 'start', 'end')} for a in entry['ranges']]
     config = meaning.load_llm_provider_config()
     if not config.configured:

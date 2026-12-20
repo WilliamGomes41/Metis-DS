@@ -56,6 +56,7 @@ def approve(console, sid, oid, actor):
 
 
 def save_second_claim(console, actor, sid, *, with_evidence=True):
+    from tests.test_human_annotation_postgres import prior_guideline_card
     view = annotation.overview(console, actor_id=actor, snapshot_id=sid)
     core = anchor(view, 'De beoordeling')
     fields = {key: {'span': None, 'missing_reason': 'not_applicable'} for key in FIELDS}
@@ -71,7 +72,7 @@ def save_second_claim(console, actor, sid, *, with_evidence=True):
     request = command(view, ranges=ranges, status='ready')
     request['selection'].update(object_type='explanation', evidence_not_applicable=not with_evidence,
                                 field_evidence=fields)
-    annotation.save(console, actor_id=actor, **request)
+    prior_guideline_card(console, actor, request)
     return request
 
 
@@ -674,7 +675,7 @@ def test_full_http_upload_pause_correction_build_review_publish_api_mcp_chain(
     with TestClient(application_for(console)) as client:
         login(client)
         uploaded = client.post('/ingest', data={'ingest_kind':'new','title':'Volledige menselijke HTTP-keten',
-            'version':'1.0','date':'2026-11-08','class_':'richtlijn','family':'test','review_mode':'choice',
+            'version':'1.0','date':'2026-11-08','class_':'artikel','family':'test','review_mode':'choice',
             'review_option':'uploader_sole','source_status':'established'}, files={'file':('human.html',html.encode(),'text/html')})
         assert uploaded.status_code == 200, uploaded.text
         assert urlsplit(str(uploaded.url)).path == '/annotations'

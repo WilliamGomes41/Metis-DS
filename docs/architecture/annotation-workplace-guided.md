@@ -19,7 +19,13 @@ van de labels in [MET-309](../change-contracts/1626-aanbeveling.md).
 Voor Begripsomschrijving beschrijft [MET-310](../change-contracts/1628-begripsomschrijving.md)
 hoe één uitspraak het begrip en de volledige omschrijving bewaart. De kaart
 biedt alleen voor een ontbrekende afbakening een gerichte zoekactie aan.
-De bestaande keuzeroute blijft bereikbaar via ‘Andere uitspraak’.
+Bij [Kennisbevinding](../change-contracts/1630-kennisbevinding.md) blijft de
+volledige uitspraak met de onzekerheid en bewijskracht per uitkomst bewaard.
+Deze drie vragen vormen de enige ingang voor nieuwe richtlijnkaarten.
+De editor toont een eerder opgeslagen soort zoals Toelichting alleen bij de
+bijbehorende kaart. Bij een volgende kaart kiest de medewerker opnieuw.
+Zie [MET-314](../change-contracts/1636-richtlijnkaarten.md) voor de controle
+op verouderde invoer en het behoud van andere bronprofielen.
 
 ## Besluit en afbakening
 

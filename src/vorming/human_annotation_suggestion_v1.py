@@ -8,6 +8,7 @@ from src.vorming import annotation_definition_v1 as definition
 from src.vorming import annotation_editor_read_v1 as editor
 from src.vorming import annotation_recommendation_v1 as recommendation
 from src.vorming.bounded_model_call_v1 import ModelCallLimits, extract_output_text, logged_post_json
+from src.vorming.human_annotation_contract_v1 import card_tasks
 from src.vorming.human_annotation_fields_v1 import bind_fields as bind_human_fields
 from src.vorming.llm_provider_v1 import OPENAI_RESPONSES_URL, load_llm_provider_config
 from src.vorming.source_bound_fields_v3 import FIELDS, MISSING, bind_fields, evidence_schema
@@ -130,7 +131,6 @@ def bind_proposal(raw, selected, object_type=None):
 
 
 BASIS = ('snapshot_id', 'working_revision_id', 'extraction_hash', 'normalization', 'generation', 'objects_revision')
-GUIDELINE_QUESTIONS = ('recommendation', 'definition', 'factual_finding')
 
 
 def read_arguments(actor_id, request):
@@ -152,7 +152,7 @@ def read_card(console, actor_id, request):
     if not isinstance(request, dict) or set(request) not in (required, required | {'question'}):
         raise ConsoleError('annotation_suggestion_invalid')
     question = request.get('question')
-    if type(request['revision']) is not int or ('question' in request and question not in GUIDELINE_QUESTIONS):
+    if type(request['revision']) is not int or ('question' in request and not card_tasks(question)):
         raise ConsoleError('annotation_suggestion_invalid')
     arguments = read_arguments(actor_id, request)
     view = editor.overview(console, annotation_id=request['annotation_id'], **arguments)
@@ -160,10 +160,12 @@ def read_card(console, actor_id, request):
     entry = next((e for e in view['entries'] if e['annotation_id'] == request['annotation_id']), None)
     if entry is None or entry['revision'] != request['revision']:
         raise ConsoleError('annotation_suggestion_stale')
-    # A missing question on a saved finding must never fall back to either legacy model.
-    if question or entry['object_type'] == 'factual_finding':
-        if view['document_class'] != 'richtlijn' or entry['object_type'] != question:
+    # A client cannot opt into the general models by omitting the guideline question.
+    if view['document_class'] == 'richtlijn':
+        if not question or entry['object_type'] != question:
             raise ConsoleError('annotation_suggestion_invalid')
+    elif question or entry['object_type'] == 'factual_finding':
+        raise ConsoleError('annotation_suggestion_invalid')
     return arguments, entry
 
 
@@ -218,14 +220,16 @@ def _legacy_proposal(selected, kind, post_json):
 
 def suggest(console, *, actor_id, request, post_json=None):
     selected, kind = _capture(console, actor_id, request)
-    if request.get('question') == 'definition':
+    if 'question' not in request:
+        proposal = _legacy_proposal(selected, kind, post_json)
+    elif kind == 'definition':
         proposal = definition.propose(selected)
-    elif request.get('question') == 'recommendation':
+    elif kind == 'recommendation':
         proposal = recommendation.propose(selected)
-    elif request.get('question') == 'factual_finding':
+    elif kind == 'factual_finding':
         proposal = _finding_proposal(selected)
     else:
-        proposal = _legacy_proposal(selected, kind, post_json)
+        raise ConsoleError('annotation_suggestion_invalid')
     current = editor.basis(console, annotation_id=request['annotation_id'], **read_arguments(actor_id, request))
     require_basis(current, request)
     if current['revision'] != request['revision']:
