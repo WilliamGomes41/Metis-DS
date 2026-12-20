@@ -20,7 +20,7 @@ from src.azure_postgres_credential_v1 import (
 )
 from src.publication.canonical_publication_postgres_v1 import AZURE_POSTGRES_SCOPE, PostgresCanonicalConfig
 from src.documents.topic_identity_v1 import topic_identity
-from src.workflows import annotation_document_context_postgres_v1
+from src.workflows import annotation_document_context_postgres_v1, annotation_sharing_postgres_v1
 from src.workflows.workflow_transaction_v1 import workflow_store_connection
 
 REQUIRED_WORKFLOW_DOCUMENT_TABLES = frozenset(
@@ -98,6 +98,7 @@ class PostgresWorkflowDocumentStore:
     """Transactional authority for mutable document envelopes and work objects."""
 
     document_context = annotation_document_context_postgres_v1
+    annotation_sharing = annotation_sharing_postgres_v1
 
     @staticmethod
     def _release_history_locked(con: Any, snapshot_id: str, *, include_objects: bool = False) -> Mapping[str, Any] | None:

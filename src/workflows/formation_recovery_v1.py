@@ -9,6 +9,7 @@ from copy import deepcopy
 from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError, _json_safe
 
 from src.vorming.annotation_document_context_v1 import validate_history
+from src.vorming import annotation_sharing_v1 as sharing
 
 CONTEXT_TABLE = 'annotation_document_context'
 
@@ -234,6 +235,8 @@ def _validate_annotations(con, contexts):
                 _relationship_history(previous['payload'] if previous else None,deepcopy(row['payload']),key)
             latest[key] = row['revision']
             history[key,row['revision']] = row
+        sharing.verify([v['payload'] for v in versions],
+                       lambda refs: {k: history[k]['payload'] for k in refs if k in history})
         if len(heads) != len(latest) or {h['annotation_id']:h['revision'] for h in heads} != latest:
             fail('annotation_heads_invalid')
         generations, seen, first = set(), set(), {}
@@ -269,6 +272,11 @@ def _validate_annotations(con, contexts):
                     'expected_revision':expected_revision,'expected_generation':expected_generation,
                     'extraction_hash':source['extraction_hash'],'normalization':source['normalization'],
                     'selection':version['payload']}), 'objects_revision':precondition['objects_revision']})
+            prior = history.get((key, expected_revision))
+            if sharing.bindings(prior and prior['payload']) != sharing.bindings(version['payload']):
+                if not row['command_id'].startswith(sharing.PREFIX):
+                    fail('annotation_command_invalid')
+                expected = stable_hash({'request': expected, 'command_id': row['command_id']})
             if row['request_hash'] != expected:
                 fail('annotation_command_invalid')
             if unchanged:

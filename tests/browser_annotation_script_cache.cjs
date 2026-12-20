@@ -166,7 +166,8 @@ async function checkColdModules(browser, page, base, first) {
     await page.getByRole('button', {name:'Titels in de inhoudsopgave', exact:true}).click();
     await page.getByRole('button',{name:'Dekking hele richtlijn controleren',exact:true}).waitFor();
     assert.ok(first.document && second.document && first.document !== second.document);
-    assert.equal(first.scripts.length, 2);
+    assert.equal(first.scripts.length, 3);
+    assert.ok(first.scripts.some(s => s.url.endsWith('/sharing.mjs')));
     assert.deepEqual(first.scripts.map(s => s.url), second.scripts.map(s => s.url));
     assert.ok(first.scripts.every(s => s.transfer > 0 && s.bytes > 0));
     assert.ok(second.scripts.every(s => s.transfer === 0 && s.bytes > 0));

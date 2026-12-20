@@ -6,11 +6,13 @@ this module never creates candidate text, identities, review or publication.
 import hashlib
 import json
 from copy import deepcopy
+from functools import partial
 from uuid import UUID
 
 from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
 from src.vorming import annotation_definition_v1 as definition
+from src.vorming import annotation_sharing_v1 as sharing
 from src.vorming.annotation_document_context_v1 import validate_links
 from src.vorming.annotation_task_bindings import missing_leading_condition
 from src.vorming.human_annotation_contract_v1 import (
@@ -144,12 +146,21 @@ def _incomplete_definition(payload, document_class, blocks):
     return bool(selected) and not definition.is_complete(selected, payload.get('field_evidence'))
 
 
+_SHARING = object()
+
+
+def share(console, *, actor_id, request):
+    return sharing.apply(console, actor_id=actor_id, request=request, write=partial(save, _operation=_SHARING))
+
+
 def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_revision,
-         expected_generation, extraction_hash, normalization, selection, expected_objects_revision=None):
+         expected_generation, extraction_hash, normalization, selection, expected_objects_revision=None,
+         _operation=None):
     if not isinstance(snapshot_id,str) or not 1<=len(snapshot_id)<=512 or '\x00' in snapshot_id:
         fail('annotation_command_invalid')
     authorize(console, actor_id, console._envelope(snapshot_id))
     if (not isinstance(command_id,str) or not 1<=len(command_id)<=128 or '\x00' in command_id
+            or command_id.startswith(sharing.PREFIX) != (_operation is _SHARING)
             or type(expected_revision) is not int or expected_revision<0
             or type(expected_generation) is not int or expected_generation<0
             or (expected_objects_revision is not None and not isinstance(expected_objects_revision,str))):
@@ -214,6 +225,8 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
         'expected_generation':expected_generation,'extraction_hash':extraction_hash,'normalization':normalization,'selection':payload})
     if expected_objects_revision is not None:
         request_hash = stable_hash({'request': request_hash, 'objects_revision': expected_objects_revision})
+    if _operation is _SHARING:
+        request_hash = stable_hash({'request': request_hash, 'command_id': command_id})
     with console._store_write_lock(), workflow_transaction(console.workflow_document_store) as con:
         current = _locked(console, con, actor_id, snapshot_id, document_context=bool(payload.get('document_links')))
         active = con.execute('SELECT * FROM workflow.annotation_sets WHERE snapshot_id=%s FOR UPDATE', (snapshot_id,)).fetchone()
@@ -258,6 +271,10 @@ def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_
         if current['class'] != 'richtlijn' and (payload.get('object_type') == 'factual_finding'
                 or any('tasks' in a for a in payload['ranges'])):
             fail('annotation_selection_invalid')
+        if _operation is not _SHARING:
+            sharing.unchanged(head['payload'] if head else None, payload)
+            sharing.verify([payload], lambda refs: console.workflow_document_store.annotation_sharing.originals(
+                con, snapshot_id, refs))
         previous_links = head['payload'].get('document_links', []) if head else []
         if previous_links and 'document_links' not in selection and payload['status'] != 'withdrawn':
             fail('annotation_client_contract_stale')

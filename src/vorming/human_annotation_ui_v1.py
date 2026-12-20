@@ -493,7 +493,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 
     script_urls = install_annotation_scripts(app, require)
     editor_modules = ', '.join(f'<{script_urls[name]}>; rel=modulepreload; as=script'
-                               for name in ('editor.js', 'binding.mjs'))
+                               for name in ('editor.js', 'binding.mjs', 'sharing.mjs'))
     def editor_state(actor, document, *, include_coverage=False, inspect_document=False):
         # Build state is read before and after the overview. A build read as running keeps the
         # editor polling; a build that changed in between means the overview may be older or

@@ -73,3 +73,15 @@ for(const codes of [['K08','K10'],['K10','K08']]) {
   assert.equal(evidence.evidence_function,'explains');
   assert.deepEqual(draft.field_evidence.condition_span,{span,missing_reason:null});
 }
+
+// Another role may reuse the same position, but cannot rewrite a shared role.
+for (const original of [grade, unlabelled]) {
+  const pinned=structuredClone(original);
+  pinned.ranges[0].shared={annotation_id:'origin',revision:2,index:1};
+  const before=structuredClone(pinned);
+  for (const task of [undefined,'K10'])
+    assert.throws(()=>bindRange(pinned,selected,{...support,task},contract),/al gedeeld/);
+  const local=bindRange(pinned,selected,{role:'context',task:'K06'},contract).entry;
+  assert.deepEqual(local.ranges[0],before.ranges[0]);
+  assert.deepEqual(pinned,before);
+}

@@ -11,6 +11,7 @@ def annotation_scripts(directory: Path):
     bodies = {}
     for name, filename in (
         ("binding.mjs", "human_annotation_binding.mjs"),
+        ("sharing.mjs", "human_annotation_sharing.mjs"),
         ("editor.js", "human_annotation_editor.js"),
         ("contents-confirm.js", "human_annotation_contents_confirm.js"),
         ("tree.js", "human_annotation_tree.js"),
@@ -19,8 +20,9 @@ def annotation_scripts(directory: Path):
     ):
         body = (directory / filename).read_bytes()
         if name == "editor.js":
-            # Fingerprint the delivered module, including its exact dependency.
-            body = body.replace(b"'/annotations/binding.mjs'", repr(urls["binding.mjs"]).encode())
+            # A change in either dependency must invalidate the importing module.
+            for dependency in ("binding.mjs", "sharing.mjs"):
+                body = body.replace(f"'/annotations/{dependency}'".encode(), repr(urls[dependency]).encode())
         digest = sha256(body).hexdigest()
         urls[name] = f"/annotations/assets/{digest}/{name}"
         bodies[(digest, name)] = body
@@ -29,6 +31,12 @@ def annotation_scripts(directory: Path):
 
 def install_annotation_scripts(app, require):
     urls, bodies = annotation_scripts(Path(__file__).parent)
+
+    @app.get("/annotations/sharing.mjs")
+    def sharing_script(request: Request):
+        require(request)
+        return Response(Path(__file__).with_name("human_annotation_sharing.mjs").read_bytes(),
+                        media_type="text/javascript", headers={"Cache-Control": "no-store"})
 
     @app.get("/annotations/assets/{digest}/{name}")
     def versioned_script(request: Request, digest: str, name: str):

@@ -1,5 +1,6 @@
 """Closed human input/projection vocabulary; no storage or candidate creator."""
 import json
+from uuid import UUID
 
 import regex
 
@@ -110,6 +111,36 @@ def document_decisions(links, selected):
             fail('annotation_selection_invalid')
         seen.add(anchor)
     return [dict(link) for link in links]
+
+
+def card_reference(value, *, with_index=False):
+    keys = {'annotation_id', 'revision'}
+    if with_index:
+        keys.add('index')
+    if (not isinstance(value, dict) or set(value) != keys
+            or not isinstance(value['annotation_id'], str) or len(value['annotation_id']) != 36
+            or type(value['revision']) is not int or not 1 <= value['revision'] < 2**63
+            or with_index and (type(value['index']) is not int or not 0 <= value['index'] < 256)):
+        fail('annotation_relationship_invalid')
+    try:
+        if str(UUID(value['annotation_id'])) != value['annotation_id']:
+            fail('annotation_relationship_invalid')
+    except ValueError:
+        fail('annotation_relationship_invalid')
+    return dict(value)
+
+
+def shareable(payload, anchor):
+    if (payload.get('disposition') is not None or historical_finding(payload)
+            or payload['status'] == 'withdrawn' or anchor['role'] == 'core'
+            or not any(a['role'] == 'core' for a in payload['ranges'])):
+        return False
+    if any(all(link[k] == anchor[k] for k in ('role', 'block_id', 'start', 'end'))
+           for link in payload.get('document_links', [])):
+        return False
+    tasks = card_tasks(payload.get('object_type'))
+    return (any(task['role'] == anchor['role'] for task in tasks.values())
+            and all(code in tasks for code in anchor.get('tasks', [])))
 
 
 def relationship_id(annotation_id, anchor):

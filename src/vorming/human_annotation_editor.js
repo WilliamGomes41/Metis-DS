@@ -1,5 +1,6 @@
 /* Source references only. Canonical text and object identity belong to the kernel. */
 import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
+import {installSharing} from '/annotations/sharing.mjs';
 // #1060 slice 5: the card is the only way to annotate. The worker selects source text and chooses, in the menu
 // next to the selection, where it goes: the statement, what belongs to it, or its evidence. '−' in the card
 // removes. Metis derives the meaning; the reviewer confirms it. (Besluit William 2026-11-15: one way to add.)
@@ -529,7 +530,7 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
         if(!valid.length) throw Error();
         for(const p of valid) {
           if(documentFields.get(role)?.ranges.some(span=>sameSpan(p,span)) ||
-             entry.ranges.some(span=>sameRole(p,span) && !span.tasks) ||
+             entry.ranges.some(span=>sameRole(p,span) && (span.shared || !span.tasks)) ||
              appProposals.some(span=>span.task===code && sameSpan(span,p))) continue;
           appProposals.push(p);
         }
@@ -716,6 +717,13 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
 
   question?.addEventListener('change',()=>{
     showApplicationChoices(false);
+    const incompatible=entry.ranges.find(anchor=>anchor.shared && question.value!==entry.object_type &&
+      (!anchor.tasks?.length || !anchor.tasks.every(code=>selectedQuestion()?.[code])));
+    if(incompatible) {
+      question.value=entry.object_type;
+      status('Deze vraag past niet bij alle gedeelde passages. Ontkoppel eerst op deze kaart “'+incompatible.quote+'”.');
+      return;
+    }
     // The question stays available during a request. A late answer must never own the new card.
     const interrupted=deriving;
     if(meaningRequest) {
@@ -747,6 +755,49 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
 
   // ---- Metis' proposal: kind and meaning, derived in the background from the statement.
   const suggestionBasis=()=>Object.fromEntries(['snapshot_id','working_revision_id','extraction_hash','normalization','generation','objects_revision'].map(key=>[key,state[key]]));
+
+  // A share is a single write. Keep the current card and its independent searches mounted.
+  let replacementSelection=null;
+  const sharing=question && !historicalOnly ? installSharing({
+    el,action,passageLink,roleLabel,cardTasks:state.card_tasks,sameRole,current:()=>entry,
+    basis:suggestionBasis,read:sourceResponse,flush,renderMenu,renderCard,
+    focusSource() {
+      replacementSelection=null;
+      const block=visibleSourceNode('[data-source-block]') || sourceElements.values().next().value;
+      block?.focus({preventScroll:true});
+      if(matchMedia('(max-width:800px)').matches) block?.scrollIntoView({block:'center'});
+    },
+    lock(active) {
+      saving=active;
+      el('editor-inputs').disabled=active;
+      renderCard();
+    },
+    refresh(data,results,pin) {
+      const updated=new Set(results.map(row=>row.annotation_id));
+      const saved=data.entries.filter(item=>updated.has(item.annotation_id));
+      state.entries=[...state.entries.filter(item=>!updated.has(item.annotation_id)),...saved];
+      Object.assign(savedBindings,data.object_bindings);
+      state.generation=pin.generation;
+      state.objects_revision=pin.objects_revision;
+      const active=saved.find(item=>item.annotation_id===entry.annotation_id);
+      if(active) {
+        entry=clone(active);
+        // A shared edit may fill one field while its neighbours are still searching.
+        for(const code of fieldSearches.keys()) if(!needsTask(code)) clearFieldSearch(code);
+        appProposals=appProposals.filter(proposal=>!entry.ranges.some(span=>
+          sameRole(span,proposal) && (span.shared || !span.tasks || span.tasks.includes(proposal.task))));
+      }
+      check=null;
+      status(loadedStatus());
+      render();
+      runCheck();
+      if(el('document-check-title')) refreshDocumentCheck().catch(error=>{el('document-check-feedback').textContent=error.message;});
+      else {
+        for(const input of documentCheckHost.querySelectorAll('[name=expected_generation]')) input.value=state.generation;
+        loadSectionCoverage();
+      }
+    },
+  }) : null;
 
   // Shared information belongs to the pinned source, not to the card currently in view.
   // Each field owns its request and retry. A slow answer cannot undo a manual edit.
@@ -1025,6 +1076,9 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
     // #1258: requested proposals are answered (+, −, or in one go) before the card is finished.
     if(appProposals.length || appRequest || searching()) el('ready').disabled=true;
     renderRows();
+    if(sharing?.open) el('ready').disabled=true;
+    sharing?.sync(!!questionTasks() && hasCore() && !entry.disposition && !entry.historical_finding,
+      !!selected || selectingDocument || deriving || finalizing || saving || leaving || confirmingDiscard);
     if(inDocumentCheck()) placeDocumentCheckCard();
     renderMenu();
     renderSavedAnnotations();
@@ -1093,9 +1147,17 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
   const fieldButtons=new Map();
   let menuTasks=null;
   const documentChoices=document.createElement('span');
+  const useReplacement=action(menu,'Als nieuwe versie gebruiken',()=>{
+    if(!sharing?.picking || !replacementSelection) return;
+    getSelection().removeAllRanges();
+    sharing.replace(replacementSelection);
+    replacementSelection=null;
+  },'');
+  useReplacement.hidden=true;
   // This one selection is for the guideline. It never becomes a provisional statement
   // or triggers the card's autosave, even when the annotator pauses over the menu.
   function selectDocumentText(active) {
+    if(active) sharing?.close();
     selectingDocument=active;documentSelection=null;
     const button=el('document-select');
     button.setAttribute('aria-pressed',String(active));
@@ -1187,7 +1249,9 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
       const buttons=[...menu.querySelectorAll('button')].filter(button=>!button.closest('[hidden]'));
       const at=buttons.indexOf(document.activeElement);
       if(event.key==='Escape') {
-        if(selectingDocument) {
+        if(sharing?.picking) {
+          sharing.cancel();
+        } else if(selectingDocument) {
           const block=menu.previousElementSibling;
           selectDocumentText(false);block?.focus();
         } else if(!applicationChoices.hidden) {
@@ -1222,6 +1286,7 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
   // hidden pending selection keeps the card from being finished.
   function dismissMenu() {
     showApplicationChoices(false);
+    if(sharing?.picking) {replacementSelection=null;renderMenu();return;}
     if(selectingDocument) {documentSelection=null;renderMenu();return;}
     if(!hasCore()) {menuClosed=true;renderMenu();return;}
     if(!selected && !entry.pending_range) {menuClosed=true;renderMenu();return;}
@@ -1230,7 +1295,8 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
     change();renderMenu();runCheck();
   }
   function renderMenu() {
-    const target=selectingDocument ? documentSelection : selected;
+    const target=sharing?.picking ? replacementSelection : selectingDocument ? documentSelection : selected;
+    useReplacement.hidden=!sharing?.picking;
     const show=!!target && !menuClosed && !entry.disposition && !finalizing && !deriving;
     const block=show ? sourceElements.get(target.block_id) : null,host=block?.closest('.annotation-document'),range=block ? spanRange(target) : null;
     // A choice clears the selection before the menu hides: focus returns to the passage the menu stood by, so
@@ -1282,6 +1348,7 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
     for(const [role] of EXTRA_ROLES)
       menuButtons[role].hidden=selectingDocument || !core || choosingApplication || !supportsRole(role) ||
         choosingEvidence && role!=='evidence' || !!tasks && role==='exception' || (role==='strength_label' && entry.object_type!=='recommendation');
+    if(sharing?.picking) for(const child of menu.children) child.hidden=child!==useReplacement;
     menu.hidden=false;
     // Below the selection: a phone shows its own menu above it.
     const rects=[...range.getClientRects()].filter(r=>r.width || r.height),last=rects.at(-1) || range.getBoundingClientRect();
@@ -1369,6 +1436,12 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
       } else if(task && (!questionTasks()?.[task] || ['scope','context','evidence'].includes(dd.dataset.row))) {
         const source=passageLink(anchor,vocabulary[task].label);
         source.className='annotation-proposal-label';p.append(source);
+      }
+      if(anchor?.shared && sharing) {
+        const source=passageLink(anchor,'Gedeeld · versie '+anchor.shared.revision);
+        source.className='annotation-proposal-label';p.append(source);
+        label='Alleen hier ontkoppelen · '+value;
+        remove=()=>sharing.unlink(anchor);
       }
       const quote=document.createElement('span');quote.textContent=value;
       p.append(quote);div.append(p);dd.append(div);
@@ -1630,7 +1703,7 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
       Math.hypot(point.clientX-pressedMark.x,point.clientY-pressedMark.y)<4;
   }
   function rememberSelection(event) {
-    if(historicalOnly) return;
+    if(historicalOnly || sharing?.writing) return;
     // Sidebar clicks must never replace an explicitly chosen block with the
     // browser's older, still-visible selection.
     if (event.type==='mouseup' || event.type==='touchend') {
@@ -1646,6 +1719,7 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
     const parent = node => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest('[data-source-block]');
     const first = parent(range.startContainer), last = parent(range.endContainer);
     if (!first || first !== last) {
+      if(sharing?.picking) {replacementSelection=null;renderMenu();status(LOST_SELECTION);return;}
       if(selectingDocument) {documentSelection=null;renderMenu();el('document-instructions').textContent=LOST_SELECTION;return;}
       checkSelection=null;
       // Nothing was selected, so nothing changes: an invalid drag must not create an empty draft.
@@ -1656,6 +1730,10 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
     const prefix = document.createRange(); prefix.selectNodeContents(first); prefix.setEnd(range.startContainer,range.startOffset);
     const endPrefix = document.createRange(); endPrefix.selectNodeContents(first); endPrefix.setEnd(range.endContainer,range.endOffset);
     const value={block_id:first.dataset.sourceBlock,start:Array.from(prefix.toString()).length,end:Array.from(endPrefix.toString()).length,quote:range.toString()};
+    if(sharing?.picking) {
+      replacementSelection=value;menuClosed=false;lastSource=value;
+      el('to-source').href='#'+value.block_id;renderMenu();return;
+    }
     if(selectingDocument) {
       documentSelection=value;menuClosed=false;lastSource=value;
       el('to-source').href='#'+value.block_id;renderMenu();return;
@@ -2429,6 +2507,7 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
     if(issue) status(issue.message);
   }
   function change() {
+    sharing?.close();
     // A formerly declined proposal may now have been selected by hand.
     if(entry.document_links)
       entry.document_links=entry.document_links.filter(link=>link.accepted || !entry.ranges.some(span=>sameRole(link,span)));
@@ -2449,6 +2528,7 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
   }
   function requestForCurrent() {
     const reference = a => ({block_id:a.block_id,start:a.start,end:a.end,quote:a.quote,role:a.role,evidence_function:a.evidence_function,
+      ...(a.shared ? {shared:clone(a.shared)} : {}),
       ...(a.tasks ? {tasks:[...a.tasks]} : {}),
       ...(a.relationship_id ? {relationship_id:a.relationship_id} : {})});
     const ranges = entry.ranges.map(reference);
@@ -2679,6 +2759,7 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
   });
   // ---- Loading a statement's card.
   function load(id) {
+    sharing?.close();
     confirmingDiscard=false;discarding=false;checkSelection=null;clearApplicationProposals();
     const saved = state.entries.find(e => e.annotation_id === id);
     // A history-only card shows the read-only version itself instead of sending focus back to the list.
@@ -2714,7 +2795,7 @@ import {bindRange,setRangeTasks} from '/annotations/binding.mjs';
     return true;
   }
   window.addEventListener('beforeunload',event => {
-    if(dirty!==committed || running || [...documentFields.values()].some(field=>field.pending)) {
+    if(sharing?.writing || dirty!==committed || running || [...documentFields.values()].some(field=>field.pending)) {
       event.preventDefault();event.returnValue='';
     }
   });
