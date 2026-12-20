@@ -6,7 +6,8 @@ const fs=require('node:fs');
   const m=await (await fetch(base+'/browser-manifest')).json();
   const browser=await chromium.launch({executablePath:process.env.METIS_BROWSER_EXECUTABLE});
   try {
-    const page=await browser.newPage({viewport:{width:1440,height:1000}});
+    const context=await browser.newContext({viewport:{width:1440,height:1000}});
+    const page=await context.newPage();
     page.setDefaultTimeout(9000);
     const errors=[], requests=[];
     page.on('pageerror',e=>{errors.push(e.message); console.error(e.message);});
@@ -110,7 +111,7 @@ const fs=require('node:fs');
     assert.deepEqual(withdrawn.entries.filter(e=>e.annotation_id!==m.ids[1]),before.entries.filter(e=>e.annotation_id!==m.ids[1]));
     assert.equal(withdrawn.entries.find(e=>e.annotation_id===m.ids[1]).status,'withdrawn');
     const tasks=require('./browser_annotation_tasks.cjs');
-    const stale=await page.context().newPage();
+    const stale=await context.newPage();
     await stale.goto(open+'&overview=true');
     const oldRow=stale.locator('[data-annotation-id="'+m.ids[4]+'"]');
     await oldRow.locator('.remove-card').waitFor();
