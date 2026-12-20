@@ -73,11 +73,11 @@ def smetten(tmp_path, production_console):
                        'four_eyes_required': False, 'reviewers': [], 'readers': []})['snapshot_id']
     view = annotation.prepare(console, actor_id=actor, snapshot_id=sid, expected_revision=console.objects_revision(sid))
     fields = {key: {'span': None, 'missing_reason': 'uncertain'} for key in FIELDS}
-    fields.update(type_evidence_spans={'core': True}, support_span={'core': True})
+    fields.update(type_evidence_spans={'core': True}, factual_claim_span={'core': True})
 
     def save(ranges=(), *, declined=None, status='ready', previous=None):
         request = command(view, ranges=[anchor(view, 'Bij diabetes'), *ranges], status=status)
-        request['selection'].update(object_type='explanation', field_evidence=fields)
+        request['selection'].update(object_type='factual_finding', field_evidence=fields)
         if declined is not None:
             request['selection']['declined_context'] = declined
         if previous:
