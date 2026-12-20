@@ -126,6 +126,11 @@ def test_finding_does_not_infer_a_grade_or_survive_reclassification():
     records, errors = projection(obj)
     assert not errors
     assert records[0]['metadata']['factual_finding'] == {'claim': 'De huid is droog.', 'evidence': []}
+    obj.update(object_type='explanation', confirmed_object_type='explanation')
+    event = {'event_type': 'first_review_approve', 'object_version': obj['object_version']}
+    receipt = render_ko_receipt(SavedReviewReceipt('snapshot', event, obj, (), obj['object_version'], 'Goedgekeurd'))
+    assert receipt.count('Alleen bij jeuk.') == 1
+    assert 'Geldt wanneer</strong><p>Alleen bij jeuk.</p>' in receipt
     obj.update(object_type='definition', confirmed_object_type='definition')
     records, errors = build_projection([published_envelope(obj)])
     assert not errors and 'factual_finding' not in records[0]['metadata']

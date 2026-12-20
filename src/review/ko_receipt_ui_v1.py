@@ -253,7 +253,10 @@ def _knowledge_connections(obj, objects, *, include_proposals=False):
     rows, scopes, essential = _review_application(obj, projected['essential_context'])
     rows.extend(scopes)
     finding = finding_labels(obj)
-    if finding:
+    if finding is not None:
+        # The receipt has a separate condition branch. Avoid showing a condition
+        # under applicability and then declaring that same branch empty.
+        rows = [replace(row, label='Geldt wanneer') if row.label == 'Voorwaarde' else row for row in rows]
         for entry in obj['metadata']['source_bound_context']['entries']:
             if entry['annotation_role'] == 'evidence':
                 rows.append(KnowledgeConnection('Onderbouwd door', entry['text'],
