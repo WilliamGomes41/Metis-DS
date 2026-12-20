@@ -165,6 +165,7 @@ const assert = require('node:assert/strict');
   await page.setViewportSize({width:1440,height:1000});
   await page.getByRole('link', {name:'Aanpassen in de kaart', exact:true}).click();
   assert.equal(new URL(page.url()).searchParams.get('annotation'),m.annotation);
+  await page.locator('#annotation-question:enabled').selectOption('legacy');
   await page.locator('#annotation-simple-type-select').selectOption('explanation');
   await saveInDocumentCheck();
   const desktopAttempt = await startBuild();

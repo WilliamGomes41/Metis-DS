@@ -127,6 +127,10 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                 assert {p.name for p in tmp_path.glob('recommendation-*.png')} == {
                     f'recommendation-{width}-{step}.png' for width in (1440, 390)
                     for step in ('question', 'selection', 'reopened')}
+                run_browser_check('browser_definition_check.cjs')
+                assert {p.name for p in tmp_path.glob('definition-*.png')} == {
+                    f'definition-{width}-{step}.png' for width in (1440, 390)
+                    for step in ('question', 'selection', 'reopened')}
         finally:
             server.terminate()
             server.wait(timeout=15)

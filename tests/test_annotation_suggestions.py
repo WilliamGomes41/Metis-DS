@@ -265,3 +265,38 @@ def test_each_basis_component_refuses_before_external_io(production_console, tmp
 def test_selected_type_cannot_be_changed_by_provider():
     with pytest.raises(ConsoleError, match='annotation_suggestion_invalid'):
         suggestions.bind_proposal(proposal(), [{'block_id':'b','start':0,'text':'Controleer.'}], 'definition')
+
+
+def test_definition_question_keeps_incomplete_draft_and_rejects_late_binding(
+        production_console, tmp_path, monkeypatch):
+    console, actor, _, sid, view, _ = source(production_console, tmp_path)
+    cmd = command(view, ranges=[anchor(view, 'Onderzoek', end=9), anchor(view, 'Alleen', role='context')])
+    cmd['selection']['object_type'] = 'definition'
+    receipt = annotation.save(console, actor_id=actor, **cmd)
+    scope = dict(actor_id=actor, snapshot_id=sid, annotation_id=cmd['annotation_id'])
+    current = suggestions.editor.overview(console, **scope)
+    witness = current['objects_revision']
+    assert witness.startswith(suggestions.editor.WITNESS)
+    for token in (None, witness):
+        check = annotation.check_current(console, **scope, expected_objects_revision=token)
+        assert 'annotation_definition_incomplete' in check['codes']
+    request = dict(snapshot_id=sid, annotation_id=cmd['annotation_id'], revision=1,
+                   basis={key: current[key] for key in suggestions.BASIS}, question='definition')
+    monkeypatch.setattr(suggestions, 'load_llm_provider_config', lambda: pytest.fail('general model route'))
+    answer = suggestions.suggest(console, actor_id=actor, request=request)
+    assert answer['object_type'] == 'definition'
+    assert answer['open_points'] == [{'field': 'definiens_span', 'reason': 'definition_incomplete'}]
+    assert answer['field_evidence']['definiens_span']['span'] is None
+    assert annotation.save(console, actor_id=actor, **cmd) == receipt
+    assert suggestions.editor.overview(console, **scope) == current
+    propose = suggestions.definition.propose
+
+    def while_reading(selected):
+        cmd.update(command_id=str(uuid4()), expected_revision=1, expected_generation=current['generation'])
+        cmd['selection']['object_type'] = 'recommendation'
+        annotation.save(console, actor_id=actor, **cmd)
+        return propose(selected)
+
+    monkeypatch.setattr(suggestions.definition, 'propose', while_reading)
+    with pytest.raises(ConsoleError, match='annotation_suggestion_stale'):
+        suggestions.suggest(console, actor_id=actor, request=request)

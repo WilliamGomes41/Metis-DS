@@ -88,7 +88,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     // Confirming withdraws exactly this card through the ordinary save.
     await trash.click();
     await page.getByRole('button',{name:'Verwijderen',exact:true}).click();
-    await page.getByText('Weggehaald. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
+    await page.getByText('Weggehaald.',{exact:true}).waitFor();
     await page.waitForURL(url=>!url.searchParams.has('annotation'));
     const withdraw=writes.slice(before);
     assert.equal(withdraw.length,1,'one save withdraws the card');

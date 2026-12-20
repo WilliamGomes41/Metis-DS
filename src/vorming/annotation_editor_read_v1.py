@@ -481,6 +481,7 @@ def check_input(console, *, actor_id, snapshot_id, annotation_id):
             if row['class'] == 'beslisboom':
                 raise ConsoleError('annotation_source_window_unavailable')
             entry = _entry(con, snapshot_id, annotation_id, stored=True)
+            entry['document_class'] = row['class']
             payload = entry['payload']
             basis = captured_basis(console, con, row)
             if historical_finding(payload):

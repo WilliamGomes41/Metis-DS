@@ -17,9 +17,8 @@ from src.vorming.human_annotation_scripts import install_annotation_scripts
 from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import annotation_section_coverage_v1 as section_coverage
 from src.vorming import confirmed_document_structure_v1 as structure
-from src.vorming import human_annotation_v1 as domain
+from src.vorming import human_annotation_recovery_v1 as recovery, human_annotation_v1 as domain
 from src.vorming.human_annotation_contract_v1 import HISTORICAL_DECISION, HISTORICAL_NEUTRAL, historical_finding
-from src.vorming import human_annotation_recovery_v1 as recovery
 from src.vorming.source_accountability_v1 import ROLES as SOURCE_ROLES
 
 PREPARATION_PHASES = {
@@ -71,6 +70,7 @@ ERRORS = {
     'annotation_grapheme_boundary_invalid':'De selectie knipt een samengesteld teken door. Selecteer het volledige teken.',
     'annotation_representation_stale':'De bronversie wijkt af. Hervat de oorspronkelijke werkversie; oude selecties worden niet verplaatst.',
     'annotation_evidence_required':'Er is onderbouwing gekoppeld én vastgelegd dat die niet van toepassing is. Kies één van beide.',
+    'annotation_definition_incomplete':'Voeg het begrip en de volledige omschrijving toe als Uitspraak.',
     'annotation_core_required':'Wijs een kernuitspraak aan en kies het type voordat je deze selectie gereed meldt.',
     'annotation_pending_range':'Er staat nog een aanwijzing klaar. Voeg die toe aan de annotatie of neem haar terug.',
     'annotation_evidence_function_required':'Kies bij onderbouwing of deze de uitspraak onderbouwt of verklaart.',

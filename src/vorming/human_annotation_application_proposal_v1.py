@@ -121,6 +121,41 @@ def recommendation_rows(blocks, ranges):
     return kept, dropped
 
 
+def _definition_term(entry, core):
+    """Use only the saved term within the verified selection, and only for an open boundary."""
+    fields = entry.get('field_evidence') or {}
+    boundary = fields.get('condition_span', {})
+    if boundary.get('span') or boundary.get('core') or any(a['role'] == 'condition' for a in entry['ranges']):
+        return None
+    term = fields.get('defined_term', {}).get('span')
+    description = fields.get('definiens_span', {}).get('span')
+    if not term or not description or _overlaps(term, description):
+        return None
+
+    def literal(span):
+        for anchor in core:
+            if (anchor['block_id'] == span['block_id']
+                    and anchor['start'] <= span['start'] < span['end'] <= anchor['end']):
+                return anchor['quote'][span['start'] - anchor['start']:span['end'] - anchor['start']].strip()
+
+    return literal(term) if literal(description) else None
+
+
+def definition_rows(blocks, ranges, term):
+    """K11 requires the literal term in the boundary itself, never a neighbouring heading or setting."""
+    name = re.escape(term)
+    boundary = re.compile(
+        rf'(?:Onder {name} (?:valt|vallen) |'
+        rf'(?:Afbakening van|(?:In|Uit)sluitingscriteria voor|Onderscheidend kenmerk van|'
+        rf'Onderscheidend criterium voor) {name}: )'
+        r'[^\W_][^.!?;:\r\n]*\.?', re.I)
+    role = card_tasks('definition')['K11']['role']
+    rows = [{'block_id': block['block_id'], 'role': role, 'quote': block['text'].strip()}
+            for block in blocks if boundary.fullmatch(block['text'].strip())]
+    kept, dropped = bind({'proposals': rows}, blocks, ranges)
+    return [{**row, 'task': 'K11'} for row in kept], dropped
+
+
 def _card(console, actor_id, request):
     arguments, entry = meaning.read_card(console, actor_id, request)
     if entry['status'] == 'withdrawn' or entry.get('disposition') or entry.get('historical_finding'):
@@ -133,11 +168,19 @@ def _card(console, actor_id, request):
 
 def suggest(console, *, actor_id, request):
     arguments, entry, core = _card(console, actor_id, request)
+    term = None
+    if request.get('question') == 'definition':
+        term = _definition_term(entry, core)
+        if not term:
+            return _result(console, request, arguments, [], 0)
     view = meaning.editor.window(console, block=core[0]['block_id'], **arguments)
     meaning.require_basis(view, request)
     blocks = window(view['blocks'], core[0]['block_id'])
     if 'question' in request:
-        proposals, dropped = recommendation_rows(blocks, entry['ranges'])
+        if term:
+            proposals, dropped = definition_rows(blocks, entry['ranges'], term)
+        else:
+            proposals, dropped = recommendation_rows(blocks, entry['ranges'])
         return _result(console, request, arguments, proposals, dropped)
     taken = [{key: a[key] for key in ('block_id', 'start', 'end')} for a in entry['ranges']]
     config = meaning.load_llm_provider_config()

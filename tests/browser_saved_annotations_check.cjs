@@ -114,9 +114,10 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.reload();await page.locator('#annotation-editor-inputs:enabled').waitFor();
     await savedRow(first).getByText('Opgeslagen',{exact:true}).waitFor();
     // Withdrawing a statement removes its row, then a new annotation can cover that same source.
-    await page.locator('#annotation-simple-rows dd[data-row=core] button.annotation-sign').click();await blank();
+    await page.locator('#annotation-simple-rows dd[data-row=core] button.annotation-sign').click();await freshPage();
     assert.equal(await list().count(),1);
     assert.equal((await read()).entries.find(item=>item.annotation_id===firstId).status,'withdrawn');
+    await page.locator('#annotation-question').selectOption('legacy');
     await save(first);
     assert.equal(await page.locator('#annotation-finish').isVisible(),false,'one document-completion action is enough once the list is available');
     for(const width of [1440,1024,768,390]) {
@@ -171,6 +172,8 @@ const tasks=require('./browser_annotation_tasks.cjs');
       assert.equal(response.status(),200);
       accepted=await response.json();await route.abort('failed');
     });
+    assert.equal(await page.locator('#annotation-question').inputValue(),'definition');
+    await page.locator('#annotation-question').selectOption('legacy');
     const kind=page.locator('#annotation-simple-type-select');
     const changedKind=await kind.inputValue()==='definition' ? 'explanation' : 'definition';
     await kind.selectOption(changedKind);

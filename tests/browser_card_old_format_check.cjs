@@ -104,7 +104,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     await page.getByRole('button',{name:'Kaart verwijderen',exact:true}).click();
     await page.getByRole('button',{name:'Verwijderen',exact:true}).click();
-    await page.getByText('Weggehaald. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
+    await page.getByText('Weggehaald.',{exact:true}).waitFor();
     const withdrawn=(await read()).entries.find(entry=>entry.annotation_id===gone.annotation_id);
     assert.equal(withdrawn.status,'withdrawn');
     const oldWithdrawn=await page.evaluate(async body=>(await fetch('/browser-test/old-format',{method:'POST',
@@ -116,7 +116,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     // Wait until the card is checked; then the ordinary save is offered and is the risk.
     await page.locator('#annotation-ready:enabled').waitFor({timeout:15000});
     await page.locator('#annotation-ready:enabled').click();
-    await page.getByText('Opgeslagen. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
+    await page.getByText('Opgeslagen.',{exact:true}).waitFor();
     const after=(await read()).entries.find(entry=>entry.annotation_id===gone.annotation_id);
     assert.equal(after?.status ?? 'withdrawn','withdrawn','a withdrawn card is never revived');
     assert.ok(!after || after.revision>=oldWithdrawn.revision);
