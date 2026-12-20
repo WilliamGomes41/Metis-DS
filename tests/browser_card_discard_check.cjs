@@ -30,6 +30,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
     await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await page.locator('#annotation-question').selectOption('legacy');
     const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
     const trash=page.getByRole('button',{name:'Kaart verwijderen',exact:true});
     const confirm=page.getByRole('group',{name:/^Kaart verwijderen\?/});
@@ -98,6 +99,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     assert.equal(await page.locator('#annotation-saved-list a').filter({hasText:first.slice(0,20)}).count(),0);
     await page.reload();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await page.locator('#annotation-question').selectOption('legacy');
     // The saved list loads after the page; wait for the card that stays before counting the removed one.
     await page.locator('#annotation-saved-list a').filter({hasText:second.slice(0,20)}).waitFor();
     assert.equal(await page.locator('#annotation-saved-list a').filter({hasText:first.slice(0,20)}).count(),0,'the deletion survives a new page');
@@ -134,13 +136,14 @@ const tasks=require('./browser_annotation_tasks.cjs');
       'the failed save changed nothing');
     await page.unroute('**/annotations/api');
     await retry.click();
-    await page.getByText('Weggehaald. Selecteer de volgende uitspraak.',{exact:true}).waitFor();
-    await page.locator('#annotation-simple-heading').getByText('Selecteer de uitspraak in de bron',{exact:true}).waitFor();
+    await page.getByText('Weggehaald.',{exact:true}).waitFor();
+    await page.locator('#annotation-simple-heading').getByText('Kies eerst een centrale vraag',{exact:true}).waitFor();
     await page.waitForURL(url=>!url.searchParams.has('annotation'));
     assert.equal(await trash.count(),0,'the cleared card has nothing to delete');
     assert.equal((await read()).entries.filter(entry=>entry.status!=='withdrawn').length,0);
     // Codex review #1260 (P1): the first save of a new card is stored, but its answer is lost. The trash must
     // resolve that save (replaying the same command) and withdraw the stored draft, not only clear the screen.
+    await page.locator('#annotation-question').selectOption('legacy');
     const lost='Het zorgplan is een overzicht van afspraken.';
     let dropAnswer=true;
     await page.route('**/annotations/api',async route=>{

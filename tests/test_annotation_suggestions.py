@@ -103,6 +103,67 @@ def configure(monkeypatch):
     monkeypatch.setenv('METIS_LLM_MODEL', 'synthetic-model')
 
 
+def test_guideline_question_uses_pinned_card_without_general_model(production_console, production_app,
+                                                                  tmp_path, monkeypatch):
+    console, actor, _, sid, view, _ = source(production_console, tmp_path)
+    cmd = command(view, ranges=[anchor(view, 'Controleer')])
+    annotation.save(console, actor_id=actor, **cmd)
+    saved = annotation.overview(console, actor_id=actor, snapshot_id=sid)
+    request = {'snapshot_id': sid, 'annotation_id': cmd['annotation_id'], 'revision': 1,
+               'basis': {key: saved[key] for key in suggestions.BASIS}, 'question': 'recommendation'}
+    monkeypatch.setattr(suggestions, 'load_llm_provider_config', lambda: pytest.fail('general model route'))
+    client = TestClient(production_app(console), base_url='https://testserver')
+    client.post('/login', data={'username': 'annotator', 'password': 'annotation-secret'})
+    for path in ('/annotations/suggest', '/annotations/application-proposal'):
+        assert client.post(path, json={**request, 'question': 'definition'}).status_code == 422
+        assert client.post(path, json={**request, 'question': None}).status_code == 422
+        assert client.post(path, json={**request, 'revision': True}).status_code == 422
+        assert client.post(path, json={**request, 'revision': 0}).status_code == 409
+        result = client.post(path, json=request)
+        assert result.status_code == 200, result.text
+        answer = result.json()
+        assert (answer['basis'], answer['revision'], answer['annotation_id']) == (
+            request['basis'], 1, cmd['annotation_id'])
+        if path.endswith('/suggest'):
+            assert answer['object_type'] == 'recommendation'
+            assert answer['recommendation_semantics']['direction'] == 'for'
+            assert answer['field_evidence']['recommended_action']['span']['block_id'] == cmd['selection']['ranges'][0]['block_id']
+    assert annotation.overview(console, actor_id=actor, snapshot_id=sid) == saved
+    # Request data alone cannot enable the guideline flow on another profile.
+    overview = suggestions.editor.overview
+    monkeypatch.setattr(suggestions.editor, 'overview',
+                        lambda *args, **kwargs: dict(overview(*args, **kwargs), document_class='beslisboom'))
+    with pytest.raises(ConsoleError, match='annotation_suggestion_invalid'):
+        suggestions.suggest(console, actor_id=actor, request=request)
+
+
+def test_question_cannot_replace_the_stored_type_or_apply_a_late_answer(production_console, tmp_path, monkeypatch):
+    console, actor, _, sid, view, cmd, request = setup(production_console, tmp_path)
+    request['question'] = 'recommendation'
+    monkeypatch.setattr(suggestions, 'load_llm_provider_config', lambda: pytest.fail('general model route'))
+    with pytest.raises(ConsoleError, match='annotation_suggestion_invalid'):
+        suggestions.suggest(console, actor_id=actor, request=request)
+    cmd['selection']['object_type'] = 'recommendation'
+    cmd.update(command_id=str(uuid4()), expected_revision=1, expected_generation=view['generation'])
+    annotation.save(console, actor_id=actor, **cmd)
+    current = annotation.overview(console, actor_id=actor, snapshot_id=sid)
+    request.update(revision=2, basis={key: current[key] for key in suggestions.BASIS})
+    propose = suggestions.recommendation.propose
+
+    def while_reading(selected):
+        cmd.update(command_id=str(uuid4()), expected_revision=2, expected_generation=current['generation'])
+        cmd['selection']['object_type'] = 'definition'
+        annotation.save(console, actor_id=actor, **cmd)
+        return propose(selected)
+
+    monkeypatch.setattr(suggestions.recommendation, 'propose', while_reading)
+    with pytest.raises(ConsoleError, match='annotation_suggestion_stale'):
+        suggestions.suggest(console, actor_id=actor, request=request)
+    reopened = annotation.overview(console, actor_id=actor, snapshot_id=sid)['entries'][0]
+    assert reopened['revision'] == 3 and reopened['object_type'] == 'definition'
+    assert reopened['ranges'] == current['entries'][0]['ranges']
+
+
 def test_http_suggestion_readonly_then_draft_save_resume_and_correct(production_console, production_app, tmp_path, monkeypatch):
     console, actor, _, sid, view, cmd, request = setup(production_console, tmp_path)
     configure(monkeypatch)

@@ -32,6 +32,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
     await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await page.locator('#annotation-question').selectOption('legacy');
     const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
     const fill=page.getByRole('button',{name:'Toepassing automatisch invullen',exact:true});
     const row=key=>page.locator('#annotation-simple-rows dd[data-row='+key+']');

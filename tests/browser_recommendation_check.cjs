@@ -1,0 +1,274 @@
+// MET-309. Exercise the real card, authentication, source and PostgreSQL writes.
+// The existing fixture substitutes the external model on the explicit legacy path.
+const assert = require('node:assert/strict');
+const {chromium} = require(process.env.METIS_PLAYWRIGHT_MODULE || 'playwright');
+const {withBrowserEvidence} = require('./browser_evidence.cjs');
+const tasks = require('./browser_annotation_tasks.cjs');
+
+const base = process.env.METIS_BROWSER_BASE, output = process.env.METIS_BROWSER_OUTPUT;
+const first = 'Controleer de huid dagelijks.', next = 'Bespreek de bevindingen.';
+const against = 'Gebruik geen zeep.', strength = 'Sterk – tegen';
+const population = 'Dit geldt voor patiënten in de thuiszorg.', condition = 'Alleen bij jeuk.';
+const question = 'Wat wordt aanbevolen of afgeraden? (Aanbeveling)';
+
+async function openGuideline(page, width) {
+  const account = await (await fetch(base + '/browser-manifest')).json();
+  await page.goto(base + '/login');
+  await page.locator('[name=username]').fill(account.username);
+  await page.locator('[name=password]').fill(account.password);
+  await page.locator('button[type=submit]').click();
+  await page.waitForURL(url => url.pathname !== '/login');
+  await page.goto(base + '/ingest');
+  const html = '<html><body><h1>Huidzorg ' + width + '</h1>' +
+    [first, population, condition, next, against, strength].map(text => '<p>' + text + '</p>').join('') +
+    '</body></html>';
+  await page.locator('[name=file]').setInputFiles({
+    name: 'advies.html', mimeType: 'text/html', buffer: Buffer.from(html),
+  });
+  const metadata = {title: 'Advies ' + width, date: '2026-12-03', version: '1', family: 'test'};
+  for (const [field, value] of Object.entries(metadata)) await page.locator('[name=' + field + ']').fill(value);
+  await page.locator('[name=class_]').selectOption('richtlijn');
+  await page.locator('[name=review_option][value=uploader_sole]').check();
+  await page.locator('#ingest-submit').click();
+  await page.waitForURL(url => url.pathname === '/annotations');
+  const sid = new URL(page.url()).searchParams.get('document');
+  await page.getByRole('button', {name: 'Bron openen voor annotatie', exact: true}).click();
+  await page.getByRole('button', {name: 'Bevestig en ga annoteren', exact: true}).click();
+  await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  return sid;
+}
+
+async function drag(page, block, text) {
+  await block.scrollIntoViewIfNeeded();
+  const [start, end] = await block.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const rects = [...range.getClientRects()];
+    return [rects[0], rects.at(-1)].map(r => ({left:r.left, right:r.right, y:r.top+r.height/2}));
+  });
+  await page.mouse.move(start.left + 1, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.right + 1, end.y, {steps: 12});
+  await page.mouse.up();
+  assert.equal(await page.evaluate(() => getSelection().toString()), text);
+}
+
+// Hold an already decoded response. Cancelling an in-flight request alone cannot
+// prevent this obsolete result from reaching the original caller.
+async function delayLegacyAnswer(page) {
+  await page.evaluate(() => {
+    const decode = Response.prototype.json;
+    const hold = new Promise(resolve => { window.releaseAnswer = resolve; });
+    Response.prototype.json = async function (...args) {
+      const result = await decode.apply(this, args);
+      if (new URL(this.url).pathname === '/annotations/suggest') {
+        Response.prototype.json = decode;
+        window.earlierType = result.object_type;
+        await hold;
+      }
+      return result;
+    };
+  });
+}
+
+async function check(page, width) {
+  const errors = [], requests = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('request', request => {
+    if (request.method() !== 'POST') return;
+    const path = new URL(request.url()).pathname;
+    if (['/annotations/suggest', '/annotations/application-proposal', '/annotations/document-context/search'].includes(path))
+      requests.push([path, request.postDataJSON().question]);
+  });
+  const sid = await openGuideline(page, width);
+  const read = () => page.evaluate(async id => (await (await fetch('/annotations/api?document=' + id)).json()).entries, sid);
+  const choice = page.locator('#annotation-question'), menu = page.locator('#annotation-selection-menu');
+  const block = text => page.locator('[data-source-block]').filter({hasText: text});
+  const row = role => page.locator('#annotation-simple-rows dd[data-row=' + role + ']');
+  const list = text => page.locator('#annotation-saved-list li').filter({hasText: text});
+  const ready = page.locator('#annotation-ready:enabled');
+  const shot = async name => {
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.screenshot({path: output + '/recommendation-' + width + '-' + name + '.png', fullPage:true});
+  };
+  const save = async text => {
+    await ready.click();
+    await list(text).getByText('Opgeslagen', {exact:true}).waitFor();
+    await page.waitForURL(url => !url.searchParams.has('annotation'));
+    assert.equal(await choice.inputValue(), '', 'The next statement needs its own question');
+  };
+
+  assert.equal(await choice.inputValue(), '');
+  await tasks.selectText(page, block(first), first);
+  assert(await choice.evaluate(node => document.activeElement === node));
+  assert(await menu.isHidden());
+  await choice.selectOption({label:question});
+  assert.equal(await choice.inputValue(), 'recommendation');
+  assert.deepEqual(requests, []);
+  assert.deepEqual(await read(), []);
+  await shot('question');
+
+  await block(first).focus();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Shift+End');
+  await menu.waitFor();
+  assert.equal(await page.evaluate(() => getSelection().toString()), first);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.add), 'core');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+  assert(await block(first).evaluate(node => document.activeElement === node));
+  await page.keyboard.press('Home');
+  await drag(page, block(first), first);
+  await menu.waitFor();
+  assert(await menu.evaluate(node => {
+    const bounds = node.getBoundingClientRect(), pane = document.querySelector('.annotation-document').getBoundingClientRect();
+    const last = [...getSelection().getRangeAt(0).getClientRects()].at(-1);
+    return bounds.left >= pane.left && bounds.right <= pane.right && bounds.top >= last.bottom && bounds.top <= last.bottom + 16;
+  }));
+  assert.deepEqual(requests, [], 'Selection alone must not trigger a model request');
+  await shot('selection');
+  await tasks.choose(page, 'core');
+  await ready.waitFor();
+  assert.deepEqual(requests, [['/annotations/suggest', 'recommendation']]);
+  const proposal = page.waitForResponse(response => new URL(response.url()).pathname === '/annotations/application-proposal');
+  await page.locator('#annotation-application-fill:enabled').click();
+  assert.deepEqual((await (await proposal).json()).proposals.map(p => [p.task, p.role, p.quote]), [
+    ['K01', 'population', 'patiënten in de thuiszorg'], ['K04', 'condition', condition],
+  ]);
+  await row('condition').locator('[data-application=decline]').click();
+  await row('population').locator('[data-application=accept]').click();
+  await ready.waitFor();
+  const [initial] = await read();
+  const linked = initial.ranges.find(anchor => anchor.role === 'population');
+  assert.equal(linked.quote, 'patiënten in de thuiszorg');
+  assert(!initial.ranges.some(anchor => anchor.role === 'condition'));
+
+  async function extend(fragment) {
+    await block(fragment).focus();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+End');
+    await menu.waitFor();
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.add), 'core');
+    await page.keyboard.press('Enter');
+    await row('core').getByText(fragment, {exact:true}).waitFor();
+    await ready.waitFor();
+    const entries = await read();
+    assert.equal(entries.length, 1);
+    const [item] = entries;
+    assert.equal(item.annotation_id, initial.annotation_id);
+    assert.deepEqual(item.ranges.filter(r => r.role !== 'core'), [linked]);
+    const spans = item.ranges.filter(r => r.role === 'core');
+    assert.deepEqual(spans.map(r => r.quote), [first, next]);
+    for (const span of spans)
+      assert.deepEqual([span.block_id, span.start, span.end], [await block(span.quote).getAttribute('data-source-block'), 0, span.quote.length]);
+    return item;
+  }
+  const combined = await extend(next);
+  await row('core').locator('.annotation-line').filter({hasText:first}).locator('button.annotation-sign').click();
+  await row('core').getByText(first, {exact:true}).waitFor({state:'detached'});
+  await ready.waitFor();
+  const [reduced] = await read();
+  assert.deepEqual(reduced.ranges, combined.ranges.filter(r => r.quote !== first));
+  assert.equal(reduced.recommendation_semantics.direction, 'for');
+  assert.deepEqual((await extend(first)).ranges, combined.ranges);
+  await save(first);
+  const [saved] = await read();
+  assert.equal(saved.recommendation_semantics.direction, 'for');
+  assert.equal(saved.object_type, 'recommendation');
+  assert.equal(saved.status, 'ready');
+  const derive = ['/annotations/suggest', 'recommendation'];
+  assert.deepEqual(requests, [derive, ['/annotations/application-proposal', 'recommendation'], derive, derive, derive]);
+
+  if (width === 1440) {
+    await delayLegacyAnswer(page);
+    await choice.selectOption('legacy');
+    await tasks.addAs(page, block(against), against, 'core');
+    await page.waitForFunction(() => window.earlierType === 'definition');
+    await choice.selectOption('recommendation');
+    await page.evaluate(() => window.releaseAnswer());
+  } else {
+    await choice.selectOption('recommendation');
+    await tasks.addAs(page, block(against), against, 'core');
+  }
+  await ready.waitFor();
+  assert.equal(await choice.inputValue(), 'recommendation');
+  await tasks.addAs(page, block(strength), strength, 'strength_label');
+  await row('strength_label').getByText(strength, {exact:true}).waitFor();
+  await save(against);
+  await page.reload();
+  await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  const persisted = await read();
+  assert.equal(persisted.length, 2);
+  const negative = persisted.find(item => item.annotation_id !== saved.annotation_id);
+  assert.equal(negative.object_type, 'recommendation');
+  assert.equal(negative.recommendation_semantics.direction, 'against');
+  assert.equal(negative.recommendation_strength_label.quote, strength);
+  assert.deepEqual(negative.ranges.map(r => r.quote), [against]);
+
+  const reopen = async () => {
+    await page.waitForURL(url => url.searchParams.get('annotation') === saved.annotation_id);
+    await row('core').getByText(next, {exact:true}).waitFor();
+    assert.equal(await choice.inputValue(), 'recommendation');
+    for (const text of [first, next]) await block(text).locator('mark[data-current][data-role=core]').waitFor();
+    assert.deepEqual((await read()).find(item => item.annotation_id === saved.annotation_id), saved);
+  };
+  await list(first).getByRole('link').click();
+  await reopen();
+  await page.getByRole('link', {name:'Sluit kaart', exact:true}).click();
+  await page.waitForURL(url => !url.searchParams.has('annotation'));
+  await block(first).locator('mark[data-annotation]').first().click();
+  await reopen();
+  await shot('reopened');
+
+  if (width === 1440) {
+    // The core is unchanged. Restoring its type must not undo changes made to a
+    // population in a separate block while the card was a definition.
+    const asDefinition = async () => {
+      await choice.selectOption('legacy');
+      await page.locator('#annotation-simple-type-select').selectOption('definition');
+      await ready.waitFor();
+    };
+    const asRecommendation = async () => {
+      const savedChange = page.waitForResponse(response =>
+        response.request().method() === 'POST' && new URL(response.url()).pathname === '/annotations/api');
+      await choice.selectOption('recommendation');
+      assert((await savedChange).ok());
+      const current = (await read()).find(item => item.annotation_id === saved.annotation_id);
+      assert.equal(current.object_type, 'recommendation');
+      assert.deepEqual(current.ranges.filter(r => r.role === 'core'), saved.ranges.filter(r => r.role === 'core'));
+      return current;
+    };
+    const span = ({block_id, start, end}) => ({block_id, start, end});
+    assert.deepEqual(saved.field_evidence.target_group_span.span, span(linked));
+    await asDefinition();
+    await row('population').locator('button.annotation-sign').click();
+    await ready.waitFor();
+    const removed = await asRecommendation();
+    assert(!removed.ranges.some(r => r.role === 'population'));
+    assert.equal(removed.field_evidence.target_group_span.span, null);
+    await ready.waitFor();
+    await asDefinition();
+    await tasks.addAs(page, block(population), 'patiënten', 'population');
+    await ready.waitFor();
+    const changed = await asRecommendation();
+    const replacement = changed.ranges.find(r => r.role === 'population');
+    assert.equal(replacement.quote, 'patiënten');
+    assert.deepEqual(changed.field_evidence.target_group_span.span, span(replacement));
+    await ready.waitFor();
+  }
+  assert.deepEqual(requests.filter(([,kind]) => kind !== 'recommendation'),
+    width === 1440 ? [['/annotations/suggest', undefined]] : []);
+  assert.deepEqual(errors, []);
+}
+
+withBrowserEvidence(chromium, {base, output, label:'recommendation',
+  launchOptions:{executablePath:process.env.METIS_BROWSER_EXECUTABLE, headless:true}}, async ({newContext}) => {
+  for (const width of [1440, 390]) {
+    const context = await newContext({viewport:{width, height:width === 390 ? 844 : 1000}}, true);
+    const page = await context.newPage();
+    try { await check(page, width); }
+    catch (error) { await tasks.describeCard(page); throw error; }
+  }
+}).catch(error => { console.error(error); process.exit(1); });

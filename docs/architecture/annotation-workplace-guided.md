@@ -11,6 +11,13 @@ te moeten coördineren. De werkplek voorkomt voorspelbare bedieningsfouten en
 maakt resterende inhoudelijke twijfel zichtbaar. Zij garandeert geen foutloos
 inhoudelijk oordeel.
 
+## Richtlijnen met een centrale vraag
+
+Bij een bewerkbare richtlijn begint de kaart met de keuze van de vraag.
+Voor Aanbeveling staan de instructie, het actuele werkproces en de betekenis
+van de labels in [MET-309](../change-contracts/1626-aanbeveling.md).
+De bestaande keuzeroute blijft bereikbaar via ‘Andere uitspraak’.
+
 ## Besluit en afbakening
 
 Kies **een begeleide client boven de bestaande annotatiekernel**. De gebruiker

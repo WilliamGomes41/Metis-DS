@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from src.console_error import ConsoleError
 from src.vorming.annotation_build_results_ui_v1 import build_results
-from src.vorming.annotation_editor_source_routes import CONTEXT_PANEL, install_source_routes
+from src.vorming.annotation_editor_source_routes import QUESTION_ROW, QUESTION_STYLE, guideline_panel, install_source_routes
 from src.vorming.human_annotation_scripts import install_annotation_scripts
 from src.vorming import annotation_document_check_v1 as document_check
 from src.vorming import annotation_section_coverage_v1 as section_coverage
@@ -803,7 +803,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                                      title='Inhoudsopgave bevestigen', stylesheets=('annotation-contents.css',)),
                                 headers={'Cache-Control': 'no-store'})
         published = document in console.published_snapshot_ids([document])
-        context_panel = CONTEXT_PANEL if envelope['class'] == 'richtlijn' and not (published or history_only) else ''
+        context_panel = guideline_panel(state) if envelope['class'] == 'richtlijn' and not (published or history_only) else ''
         contents = (confirmed_contents(state, document, published=published) if confirmed is not None else
                     source_contents_html(proposed_contents, positions=state.get('contents_positions')))
         blocks = source_document_html(state['blocks'])
@@ -881,7 +881,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 <p id="annotation-coverage-status" role="status"></p>
 '''+contents_setup+'''<div class="annotation-workplace" data-annotation-mode="'''+view+'''">'''+contents+'''<div id="annotation-document-check-sidebar" hidden></div><div class="annotation-document" tabindex="-1" aria-label="Document in leesvolgorde"><div class="annotation-document-tools"><strong>Documenttekst</strong><span id="annotation-keyboard-hint" class="sr-only">Selecteer rechtstreeks in de bron. Met toetsenbord: focus een passage en gebruik Shift met de pijltoetsen naar links of rechts. Home en End gaan naar begin en einde van de passage.</span>'''+('<label for="annotation-page-nav">Ga naar pagina</label><select id="annotation-page-nav">'+page_options+'</select>' if pages else '')+source_tools+'''</div>'''+before+'''<div id="annotation-source-windows">'''+blocks+'''</div>'''+after+'''<p id="annotation-window-status" role="status"></p></div>
 <aside id="annotation-controls" tabindex="-1" aria-label="Huidige annotatie"'''+history_attrs+'''><h2>Kennisobject voorbereiden</h2>'''+card_notice+'''
-<p id="annotation-initializing" role="status">De annotatiewerkplek wordt klaargezet.</p>
+<p id="annotation-initializing" role="status">De annotatiewerkplek wordt klaargezet.</p>'''+(QUESTION_ROW if context_panel else '')+'''
 <fieldset id="annotation-editor-inputs" aria-label="Annotatie bewerken" disabled>
 <p id="annotation-status" role="status" aria-live="polite"></p>'''+context_panel+'''
 <section id="annotation-simple" aria-labelledby="annotation-simple-heading"><h3 id="annotation-simple-heading" tabindex="-1">Selecteer de uitspraak in de bron</h3>
@@ -941,7 +941,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 .annotation-task-actions:not(:has(:not([hidden]))){display:none}
 #annotation-controls>h2:first-child{font-size:1.125rem;color:var(--text);margin-bottom:.75rem}
 #annotation-controls #annotation-simple-heading{margin:1rem 0 .5rem;font-size:1rem}
-#annotation-status:empty{display:none}
+'''+QUESTION_STYLE+'''#annotation-status:empty{display:none}
 #annotation-document-check-host:not(:empty){margin-block:1rem}
 #annotation-document-check-feedback:empty{display:none}
 .annotation-document-check{border-block:1px solid var(--line);padding-block:.75rem}

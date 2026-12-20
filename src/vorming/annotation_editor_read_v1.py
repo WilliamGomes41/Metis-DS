@@ -371,7 +371,8 @@ def _overview(console, con, row, nav, header, annotation_id, block, position, ex
     definition = structure.read(con,snapshot_id)
     current_round = read_round(con,snapshot_id)
     active = records.latest_build(con,snapshot_id)
-    state.update(source_identity=row['source_identity'], title=row['title'], entries=[entry] if entry else [],
+    state.update(source_identity=row['source_identity'], document_class=row['class'],
+                 title=row['title'], entries=[entry] if entry else [],
                  anchor_blocks=extra,object_bindings=_bindings(con,row,[annotation_id] if entry else []),
                  document_round=current_round,current_build=active,
                  build_is_current=bool(row['current_seal_id'] and row['sealed_generation']==row['generation']))

@@ -21,6 +21,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  const sid=new URL(page.url()).searchParams.get('document');
  await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
   await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  await page.locator('#annotation-question').selectOption('legacy');
  await page.locator('.annotation-instruction summary').click();await page.getByText('Wijs een eigen uitspraak aan:',{exact:false}).waitFor();await page.locator('.annotation-instruction summary').click();
  const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
  const current=async()=>(await read()).entries.find(e=>e.annotation_id===new URL(page.url()).searchParams.get('annotation'));
@@ -135,6 +136,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  // 4. Besluit William 2026-11-14: switching away and back restores Metis' proposal, also direction.
  await page.goto(base+'/annotations?'+new URLSearchParams({document:sid}));
  await page.locator('#annotation-editor-inputs:enabled').waitFor();
+ await page.locator('#annotation-question').selectOption('legacy');
  const advice=page.locator('[data-source-block]').filter({hasText:'Controleer de huid'});
  await tasks.addAs(page,advice,'Controleer de huid dagelijks.','core');
  await page.locator('#annotation-simple-type-select:enabled').waitFor();
