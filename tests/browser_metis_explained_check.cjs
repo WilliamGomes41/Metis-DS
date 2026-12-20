@@ -55,8 +55,8 @@ const assert = require('node:assert/strict');
       await page.getByRole('link', {name: 'Context- en relatiemodel', exact: true}).click();
       await page.getByRole('heading', {name: 'Context- en relatiemodel', exact: true}).waitFor();
       await page.getByRole('navigation', {name: 'Op deze modelpagina'}).getByRole('link', {name: 'Beperkingen', exact: true}).focus();
-      await page.keyboard.press('Enter');
-      assert.equal(new URL(page.url()).hash, '#model-grenzen');
+      await Promise.all([page.waitForURL(url => url.hash === '#model-grenzen'), page.keyboard.press('Enter')]);
+      assert.ok(await page.locator('#model-grenzen').isVisible());
       await page.evaluate(() => scrollTo(0, 0));
       await verify('uitleg-model', width);
 

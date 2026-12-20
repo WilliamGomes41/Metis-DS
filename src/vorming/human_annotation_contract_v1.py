@@ -131,8 +131,13 @@ def card_reference(value, *, with_index=False):
 
 
 def shareable(payload, anchor):
+    return payload['status'] != 'withdrawn' and valid_shared_range(payload, anchor)
+
+
+def valid_shared_range(payload, anchor):
+    """Withdrawal preserves existing references but ends active sharing."""
     if (payload.get('disposition') is not None or historical_finding(payload)
-            or payload['status'] == 'withdrawn' or anchor['role'] == 'core'
+            or anchor['role'] == 'core'
             or not any(a['role'] == 'core' for a in payload['ranges'])):
         return False
     if any(all(link[k] == anchor[k] for k in ('role', 'block_id', 'start', 'end'))

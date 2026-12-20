@@ -12,6 +12,7 @@ from src.vorming.human_annotation_contract_v1 import (
     relationship_id,
     selection_block_ids,
     shareable,
+    valid_shared_range,
 )
 from src.vorming.human_annotation_preview_v1 import witnessed_selection
 from src.vorming.human_annotation_suggestion_v1 import BASIS
@@ -38,7 +39,7 @@ def unchanged(previous, payload):
     """Ordinary saves may retain links, never invent, replace or detach one."""
     if bindings(previous) != bindings(payload):
         fail('annotation_client_contract_stale')
-    if any(not shareable(payload, a) for a in _links(payload)):
+    if any(not valid_shared_range(payload, a) for a in _links(payload)):
         fail('annotation_relationship_invalid')
 
 
@@ -55,7 +56,7 @@ def verify(payloads, load):
             fail('annotation_relationship_invalid')
         anchor = original['ranges'][ref['index']]
         # A legacy 'condition' does not distinguish applicability from definition scope.
-        if (not shareable(original, anchor) or not shareable(target, link)
+        if (not shareable(original, anchor) or not valid_shared_range(target, link)
                 or not anchor.get('tasks') and target['object_type'] != original['object_type']
                 or anchor.get('shared', ref) != ref
                 or any(anchor.get(k) != link.get(k) for k in (*_POSITION, 'quote_sha256', 'role',
@@ -167,6 +168,8 @@ def _edit(request, card, anchor, blocks):
             linked = {**anchor, 'quote': editor.literal_quote(anchor, blocks)}
             del linked['quote_sha256']
             ranges.append(linked)
+            if linked['role'] == 'evidence':
+                selection['evidence_not_applicable'] = False
             _bind_field(selection, anchor['role'], None, linked)
         linked['shared'] = pin or source_ref
     else:

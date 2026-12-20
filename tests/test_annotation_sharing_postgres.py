@@ -155,23 +155,62 @@ def test_versioned_sharing_rebuild_and_local_unlink(guideline):
     assert role(final_b, 'evidence') == role(b, 'evidence') and role(final_b, 'exception') == role(b, 'exception')
 
 
-@pytest.mark.parametrize('order', [('condition', 'evidence'), ('evidence', 'condition')])
-def test_shared_tasks_keep_same_passage_and_prevent_local_overwrite(guideline, order):
+def edit_card(console, scope, view, entry):
     from src.vorming.human_annotation_preview_v1 import witnessed_selection
 
+    blocks = {b['block_id']: b for b in view['blocks']}
+    row, = [r for r in history(console, scope['snapshot_id']) if r['annotation_id'] == entry['annotation_id']
+            and r['revision'] == entry['revision']]
+    return dict(scope, command_id=str(uuid4()), annotation_id=entry['annotation_id'],
+                expected_revision=entry['revision'], expected_generation=view['generation'],
+                extraction_hash=view['extraction_hash'], normalization=view['normalization'],
+                selection=witnessed_selection(row['payload'], blocks))
+
+
+@pytest.mark.parametrize('removed', [0, 1], ids=['source', 'recipient'])
+def test_ordinary_withdrawal_only_detaches_that_card(guideline, removed):
+    console, scope, _ = guideline
+    sid = scope['snapshot_id']
+    link = action(console, scope)
+    annotation.share(console, actor_id=scope['actor_id'], request=link)
+    view = annotation.overview(console, **scope)
+    entries = view['entries']
+    request = edit_card(console, scope, view, entries[removed])
+    assert role(request['selection'], 'condition')['shared'] == link['source']
+    request['selection']['status'] = 'withdrawn'
+    receipt = annotation.save(console, **request)
+    console = restart_production(console)
+    assert annotation.save(console, **request) == receipt
+    current = annotation.overview(console, **scope)
+    assert current['generation'] == view['generation'] + 1
+    survivor = entries[1 - removed]
+    assert [entry for entry in current['entries'] if entry['status'] != 'withdrawn'] == [survivor, entries[2]]
+    store = console.workflow_document_store
+    with store._connect() as con:
+        assert store.annotation_sharing.members(con, sid, link['source']) == {survivor['annotation_id']}
+
+
+@pytest.mark.parametrize('status', ['ready', 'draft'])
+def test_linked_evidence_clears_not_applicable_on_target(guideline, status):
+    console, scope, view = guideline
+    request = edit_card(console, scope, view, view['entries'][1])
+    request['selection'].update(status=status, evidence_not_applicable=True)
+    annotation.save(console, **request)
+    before = annotation.overview(console, **scope)['entries'][1]
+    assert before['evidence_not_applicable'] is True
+    link = action(console, scope, role='evidence')
+    annotation.share(console, actor_id=scope['actor_id'], request=link)
+    a, b, _ = annotation.overview(restart_production(console), **scope)['entries']
+    assert b['status'] == status and b['evidence_not_applicable'] is False
+    assert role(b, 'evidence')['shared'] == role(a, 'evidence')['shared'] == link['source']
+    assert role(b, 'exception') == role(before, 'exception')
+
+
+@pytest.mark.parametrize('order', [('condition', 'evidence'), ('evidence', 'condition')])
+def test_shared_tasks_keep_same_passage_and_prevent_local_overwrite(guideline, order):
     console, scope, view = guideline
     actor, sid = scope['actor_id'], scope['snapshot_id']
-    blocks = {b['block_id']: b for b in view['blocks']}
-
-    def edit(current, entry):
-        row, = [r for r in history(console, sid) if r['annotation_id'] == entry['annotation_id']
-                and r['revision'] == entry['revision']]
-        return dict(scope, command_id=str(uuid4()), annotation_id=entry['annotation_id'],
-                    expected_revision=entry['revision'], expected_generation=current['generation'],
-                    extraction_hash=current['extraction_hash'], normalization=current['normalization'],
-                    selection=witnessed_selection(row['payload'], blocks))
-
-    request = edit(view, view['entries'][0])
+    request = edit_card(console, scope, view, view['entries'][0])
     selection = request['selection']
     role(selection, 'condition')['tasks'] = ['K04']
     selection['ranges'].remove(role(selection, 'evidence'))
@@ -193,7 +232,7 @@ def test_shared_tasks_keep_same_passage_and_prevent_local_overwrite(guideline, o
 
     # K09 is valid for this evidence role, but a local edit cannot alter a shared choice.
     before = history(console, sid)
-    overwrite = edit(current, b)
+    overwrite = edit_card(console, scope, current, b)
     role(overwrite['selection'], 'evidence')['tasks'] = ['K09']
     with pytest.raises(ConsoleError, match='annotation_client_contract_stale'):
         annotation.save(console, **overwrite)
