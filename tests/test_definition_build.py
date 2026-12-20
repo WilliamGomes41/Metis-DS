@@ -24,14 +24,13 @@ from tests.test_annotation_document_context_build import confirm, span
 from tests.test_human_annotation_postgres import anchor, command
 from tests.test_human_annotation_review_postgres import execute_build
 
-
 TERM = 'Observatieperiode'
 DESCRIPTION = 'Een afgebakend tijdvak met beide kenmerken:'
 CORE = (TERM, DESCRIPTION, '• De start is vastgelegd.', '• Het einde ligt vast.')
 LIMIT = 'Afbakening van observatieperiode: uitsluitend de eerste drie dagen.'
 EXTRA = 'Een dag begint om middernacht.'
 SETTING = 'In het verpleeghuis.'
-PREVIOUS = 'Dagdeel is een deel van een dag.'
+PREVIOUS = 'Dagdeel duidt op een deel van een dag.'
 
 
 def guard_model_calls(monkeypatch):
@@ -128,7 +127,7 @@ def test_list_keeps_order_and_local_boundary_without_inheriting_setting(guidelin
     old = command(view, ranges=[anchor(view, PREVIOUS)], status='ready')
     fields = {key: {'span': None, 'missing_reason': 'uncertain'} for key in FIELDS}
     fields['type_evidence_spans'] = {'core': True}
-    for key, text in [('subject_span', 'Dagdeel'), ('defined_term', 'Dagdeel'), ('predicate_span', 'is'),
+    for key, text in [('subject_span', 'Dagdeel'), ('defined_term', 'Dagdeel'), ('predicate_span', 'duidt'),
                       ('definiens_span', 'een deel van een dag.')]:
         start = PREVIOUS.index(text)
         fields[key] = {'span': span(anchor(view, PREVIOUS, start=start, end=start + len(text))),

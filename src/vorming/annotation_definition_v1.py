@@ -35,9 +35,13 @@ def _separate_description(text):
     """A second fragment could just be the rest of a compound term."""
     if _LIST_ITEM.match(text) or _ARTICLE.match(text):
         return True
-    if _LINK.search(text.rstrip(':')) or re.match(r'(?:van|voor|met|bij|in)\b', text, re.IGNORECASE):
+    if re.match(r'(?:van|voor|met|bij|in|naar|op|onder|door|uit)\b', text, re.IGNORECASE):
         return False
-    return len(_words(text)) >= 3
+    # A separate sentence may contain a relative clause. A lower-case
+    # continuation needs its own cue, e.g. 'beschadiging van de huid'.
+    if text[:1].isupper():
+        return len(_words(text)) >= 2
+    return bool(re.match(r'\w+\s+(?:van|door|met|bij|in|na)\s+\w', text))
 
 
 def _term(first, link, end):
@@ -93,19 +97,44 @@ def _parts(selected):
     return spans
 
 
-def is_complete(selected):
-    """Reject bare terms even when the caller supplied its own field positions."""
+def _bound_pair(selected, evidence):
+    """Manual bindings remain usable outside the grammar of local suggestions."""
+    term = evidence.get('defined_term', {}).get('span')
+    meaning = evidence.get('definiens_span', {}).get('span')
+    if not term or not meaning or (term['block_id'] == meaning['block_id']
+            and term['start'] < meaning['end'] and meaning['start'] < term['end']):
+        return False
+
+    def words(span):
+        for row in selected:
+            if row['block_id'] != span['block_id'] or not row['start'] <= span['start'] < span['end'] <= row['end']:
+                continue
+            start, end = span['start'] - row['start'], span['end'] - row['start']
+            text = row['text']
+            if ((start and text[start - 1].isalnum() and text[start].isalnum()) or
+                    (end < len(text) and text[end - 1].isalnum() and text[end].isalnum())):
+                return []
+            return _words(_ARTICLE.sub('', text[start:end].strip()))
+        return []
+
+    name, description = words(term), words(meaning)
+    return bool(name and description and name != description)
+
+
+def is_complete(selected, evidence=None):
+    """Check core text and any explicit, non-overlapping manual bindings."""
     if not selected:
         return False
-    if 'definiens_span' in _parts(selected):
+    if 'definiens_span' in _parts(selected) or _bound_pair(selected, evidence or {}):
         return True
     # Existing manual corrections can be independent statements with another
-    # verb. Preserve them without pretending to know their term or predicate.
+    # verb. Preserve them without inventing fields from the sentence.
     text = selected[0]['text'].strip()
-    return bool(not _LINK.search(text) and has_terminal_sentence_boundary(text)
-                and not text.endswith(('?', '...')) and len(_words(text)) >= 3
-                and (IMPERATIVE_RE.match(text) or
-                     re.search(r'\s\w+(?:t|en)\s+(?:de|het|een)\s+\w', text, re.IGNORECASE)))
+    if (_LINK.search(text) or not has_terminal_sentence_boundary(text)
+            or text.endswith(('?', '...')) or len(_words(text)) < 3):
+        return False
+    return bool((IMPERATIVE_RE.match(text) and re.match(r'\w+\s+(?:de|het|een)\s+', text, re.IGNORECASE))
+                or re.search(r'\s(?:verklaart|beschrijft|veroorzaakt|beïnvloedt)\s+\w', text, re.IGNORECASE))
 
 
 def propose(selected):

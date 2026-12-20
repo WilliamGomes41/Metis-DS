@@ -140,7 +140,7 @@ def _incomplete_definition(payload, document_class, blocks):
     by_id = {block['block_id']: block['text'] for block in blocks}
     selected = [{**a, 'text': by_id[a['block_id']][a['start']:a['end']]}
                 for a in payload['ranges'] if a['role'] == 'core']
-    return bool(selected) and not definition.is_complete(selected)
+    return bool(selected) and not definition.is_complete(selected, payload.get('field_evidence'))
 
 
 def save(console, *, actor_id, snapshot_id, command_id, annotation_id, expected_revision,

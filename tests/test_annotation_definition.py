@@ -118,7 +118,8 @@ def test_no_second_term_selection_for_separate_description():
 
 @pytest.mark.parametrize('parts', [
     ('Huidletsel',), ('Het zorgplan',), ('Het zorgplan.',), ('Een overzicht van afspraken.',),
-    ('Chronische', 'pijn'), ('Chronische', 'pijn.'), ('Chronische', 'pijn is een symptoom.'),
+    ('Contact met een zorgverlener.',), ('Onderzoek naar de huid.',),
+    ('Chronische', 'niet genezende wond.'), ('Chronische', 'pijn'), ('Chronische', 'pijn.'), ('Chronische', 'pijn is een symptoom.'),
     ('Beschadiging', 'van de huid.'), ('Smetten', 'In het verpleeghuis.'),
     ('Het zorgplan', 'Het zorgplan.'), ('Zorgplan is het zorgplan.',),
     ('Het zorgplan is',), ('Het zorgplan', 'is een'), ('Het zorgplan is ...',),
@@ -157,3 +158,24 @@ def test_local_fields_still_reject_a_truncated_source_owner():
     rows[1]['end'] -= 1
     with pytest.raises(ValueError, match='source_bound_field_outside_candidate'):
         propose(rows)
+
+
+@pytest.mark.parametrize(('term', 'description'), [
+    ('Koorts', 'Verhoogde lichaamstemperatuur.'),
+    ('Pijn', 'Onaangename gewaarwording die verbonden is met weefselschade.'),
+])
+def test_separate_description_can_be_short_or_contain_an_embedded_verb(term, description):
+    values, _ = reread(selected(term, description))
+    assert (values['defined_term'], values['definiens_span']) == (term, description)
+
+
+def test_manual_evidence_cannot_split_a_word_repeat_a_term_or_use_context():
+    def fields(term, meaning):
+        return {'defined_term': {'span': term}, 'definiens_span': {'span': meaning}}
+
+    rows = selected('Valrisico')
+    term = {'block_id': '0', 'start': 12, 'end': 21}
+    assert not is_complete(rows, fields(term, term))
+    assert not is_complete(rows, fields(dict(term, end=15), dict(term, start=15)))
+    assert not is_complete(rows, fields(term, dict(term, block_id='1')))
+    assert not is_complete(selected('Valrisico', 'Valrisico'), fields(term, dict(term, block_id='1')))
