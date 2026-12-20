@@ -2,7 +2,18 @@
 import re
 
 from src.vorming.human_annotation_contract_v1 import card_tasks, fail
-from src.vorming.recommendation_semantics_v1 import is_source_strength_label
+from src.vorming.recommendation_semantics_v1 import source_strength_cues, source_verbal_strength_cues
+
+
+_ADVICE_STRENGTH = re.compile(
+    r'\b(?:(?:sterkte van (?:(?:deze|dit|de|het) )?(?:aanbeveling|advies)|'
+    r'aanbevelingssterkte|adviessterkte)|(?:sterk|zwak) (?:aanbevolen|afgeraden|ontraden|geadviseerd)|'
+    r'(?:aanbeveling|advies) (?:is )?(?:sterk|zwak))\b', re.I)
+
+
+def _advice_strength(text):
+    return (any(source_strength_cues(text)) or any(source_verbal_strength_cues(text))
+            or _ADVICE_STRENGTH.search(text))
 
 
 def checked_tasks(anchor, kind, status):
@@ -34,7 +45,5 @@ def validate_finding(selection):
             continue
         if not anchor.get('tasks'):
             fail('annotation_task_incompatible')
-        if 'K12' in anchor['tasks'] and (is_source_strength_label(anchor['quote']) or re.search(
-                r'\b(?:sterkte van (?:deze |de )?aanbeveling|(?:sterk|zwak) (?:aanbevolen|afgeraden)|'
-                r'aanbeveling (?:is )?(?:sterk|zwak))\b', anchor['quote'], re.I)):
+        if 'K12' in anchor['tasks'] and _advice_strength(anchor['quote']):
             fail('annotation_task_incompatible')

@@ -63,12 +63,20 @@ def test_missing_or_shortened_claim_cannot_be_confirmed(name, partial):
 
 
 @pytest.mark.parametrize('proof', ['Sterk – tegen', 'Sterk aanbevolen', 'Zwakke aanbeveling',
-                                    'Sterkte van deze aanbeveling is sterk.'])
+                                    'Sterkte van deze aanbeveling is sterk.', 'Sterk ontraden',
+                                    'Sterk geadviseerd', 'Sterke aanbeveling tegen', 'Sterkte van het advies: sterk',
+                                    'Zwak afgeraden', 'Dit advies is sterk.', 'Aanbevelingssterkte: zwak'])
 def test_recommendation_stamp_is_not_certainty_of_a_finding(proof):
     card, blocks = selection(proof)
     assert _validate({**card, 'status': 'draft'}, blocks)['ranges'][1]['tasks'] == ['K12']
     with pytest.raises(ConsoleError, match='annotation_task_incompatible'):
         _validate(card, blocks)
+
+
+@pytest.mark.parametrize('proof', ['GRADE zeer laag', 'Sterk bewijs', 'De bewijskracht is zwak.'])
+def test_finding_accepts_grade_and_evidence_descriptions(proof):
+    card, blocks = selection(proof)
+    assert _validate(card, blocks)['ranges'][1]['tasks'] == ['K12']
 
 
 @pytest.mark.parametrize('tasks', [[], ['K07'], ['K06'], ['K12', 'K12'], ['K08'], [{}], 'K10'])

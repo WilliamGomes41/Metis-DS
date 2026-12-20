@@ -22,6 +22,8 @@ from src.review.ko_receipt_ui_v1 import (
 from src.review.ko_review_page_v1 import summary_rows
 from src.review.review_assessment_v1 import displayed_review_descriptor
 from src.vorming.human_annotation_contract_v1 import relationship_id
+from src.vorming.semantic_passage_v1 import semantic_source_blocks
+from tests.test_t7_creator_cut import _fragment
 from tests.test_human_annotation_materialisation import canonical, inputs
 from tests.test_product_api_consumer_contract_v1 import _assert_matches_openapi
 from tests.test_product_api_v1 import headers, paths, registry
@@ -135,3 +137,27 @@ def test_finding_does_not_infer_a_grade_or_survive_reclassification():
     records, errors = build_projection([published_envelope(obj)])
     assert not errors and 'factual_finding' not in records[0]['metadata']
     assert review_type_label(obj, 'Definitie') == 'Definitie'
+
+
+@pytest.mark.parametrize('criterion_first', [True, False])
+def test_same_words_at_two_positions_keep_their_own_context_label(criterion_first):
+    fragments, choice = inputs()
+    choice['question'] = 'factual_finding'
+    criterion, support = choice['annotation_ranges'][1:]
+    support['tasks'] = ['K10']
+    criterion.update(role='context')
+    fragments.append(_fragment('condition2', 'Alleen bij jeuk.'))
+    other = dict(criterion, block_id=semantic_source_blocks(fragments)[-1]['block_id'])
+    choice['annotation_ranges'].append(other)
+    for anchor in (criterion, other):
+        anchor['relationship_id'] = relationship_id(choice['human_annotation']['annotation_id'], anchor)
+    (criterion if criterion_first else other)['tasks'] = ['K06']
+    obj = canonical(fragments, choice)
+    context = summary_rows(obj, [obj])['Aanvullende context']
+    assert sorted((text, status) for text, status, _ in context) == [
+        ('Alleen bij jeuk.', ''), ('Alleen bij jeuk.', 'Klinische criteria')]
+    obj.update(object_type='explanation', confirmed_object_type='explanation')
+    event = {'event_type': 'first_review_approve', 'object_version': obj['object_version']}
+    receipt = render_ko_receipt(SavedReviewReceipt('snapshot', event, obj, (), obj['object_version'], 'Goedgekeurd'))
+    assert receipt.count('Alleen bij jeuk.') == 2
+    assert 'Klinische criteria' in receipt and 'Aanvullende context' in receipt

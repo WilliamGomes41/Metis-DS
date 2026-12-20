@@ -65,7 +65,8 @@ def summary_rows(obj, objects, descriptor=None, *, review_path='richtlijn'):
                 'list_introduction':'Bronstructuur', 'row_header':'Bronstructuur', 'column_header':'Bronstructuur'}.get(entry.get('annotation_role'))
             text = str(entry.get('text') or '')
             task_label = finding.get(entry.get('relationship_id'))
-            if task_label and text:
+            if text and (task_label or (finding and entry.get('annotation_role') == 'context')):
+                task_label = task_label or ''
                 rows.setdefault(label, []).append((text, task_label, 'aangewezen bronpassage'))
             elif label and text and not any(value[0] == text for value in rows.get(label, [])):
                 function = {'supported_by':'Onderbouwt de uitspraak', 'explains':'Verklaart de uitspraak'}.get(entry.get('evidence_function'), '')

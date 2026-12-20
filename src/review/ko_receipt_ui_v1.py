@@ -268,7 +268,8 @@ def _knowledge_connections(obj, objects, *, include_proposals=False):
         status = 'Nog niet geldig verbonden' if item.get('status') != 'bound' else ''
         record = ((obj.get('metadata') or {}).get('source_bound_context') or {})
         entry = next((row for row in record.get('entries') or []
-            if row.get('role') == item['role'] and row.get('text') == item.get('text')), {})
+            if row.get('role') == item['role'] and row.get('text') == item.get('text')
+            and (not item.get('relationship_id') or row.get('relationship_id') == item['relationship_id'])), {})
         if finding and entry.get('relationship_id') in finding:
             label = finding[entry['relationship_id']]
         origin = _source_origin(entry)
