@@ -48,6 +48,7 @@ const {selectText} = require('./browser_annotation_tasks.cjs');
     await page.waitForFunction(stored,fixture);
     await page.reload();
     await quote.waitFor();
+    await page.locator('#annotation-question').selectOption('legacy');
     // A temporary switch to another kind keeps the label for this statement.
     const kind = page.locator('#annotation-simple-type-select');
     const other = await kind.evaluate(select=>[...select.options].map(o=>o.value).find(v=>v && v!=='recommendation'));

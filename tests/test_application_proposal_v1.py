@@ -2,11 +2,19 @@
 
 # release-control-evidence: scope/belofte
 # release-control-evidence: kwaliteit
+# release-control-evidence: opslag concurrent stale recovery
 """
+from uuid import uuid4
+
 import pytest
+from starlette.testclient import TestClient
 
 from src.operations_console_v1 import ConsoleError
 from src.vorming import human_annotation_application_proposal_v1 as proposals
+from src.vorming import human_annotation_suggestion_v1 as meaning
+from src.vorming import human_annotation_v1 as annotation
+from tests.test_annotation_suggestions import configure, provider
+from tests.test_human_annotation_postgres import anchor, command, source
 
 
 def _blocks():
@@ -79,3 +87,124 @@ def test_answers_are_counts_per_row_without_text(monkeypatch):
                 {'accepted': {'population': 99}, 'declined': {}}, {'accepted': {}}):
         with pytest.raises(ConsoleError):
             proposals.record_answers(bad)
+
+
+def test_recommendation_local_rows_keep_literals_and_stop_at_another_statement():
+    texts = [
+        'Controleer de huid dagelijks.', 'Dit geldt voor patiënten in de thuiszorg.',
+        'Setting: wijkverpleging.', 'Situatie: bij het eerste contact.',
+        'Alleen bij jeuk.', 'Dit blijkt uit het onderzoek.',
+        'Bespreek het zorgplan.', 'Alleen bij pijn.',
+    ]
+    blocks = [dict(block_id=str(i), text=text, start=0) for i, text in enumerate(texts)]
+    core = {'block_id': '0', 'start': 0, 'end': len(texts[0]), 'role': 'core'}
+    result, _ = proposals.recommendation_rows(blocks, [core])
+    assert [(p['task'], p['role'], p['quote']) for p in result] == [
+        ('K01', 'population', 'patiënten in de thuiszorg'),
+        ('K02', 'scope', texts[2]), ('K03', 'scope', texts[3]),
+        ('K04', 'condition', texts[4]), ('K10', 'evidence', texts[5]),
+    ]
+    for p in result:
+        assert texts[int(p['block_id'])][p['start']:p['end']] == p['quote']
+    linked = {**result[0], 'role': 'context'}
+    repeated, _ = proposals.recommendation_rows(blocks, [core, linked])
+    assert repeated == result[1:]
+
+
+@pytest.mark.parametrize('other_section', [True, False])
+def test_incomplete_core_window_never_links_the_first_fragments_neighbours(other_section):
+    blocks = _blocks()
+    blocks[1]['text'] = 'Alleen bij jeuk.'
+    if not other_section:
+        blocks.extend(dict(block_id=str(i), text='Tekst.') for i in range(10))
+    blocks.append(dict(block_id='last', text='En droog goed af.', section_path=['B'] if other_section else None))
+    core = [{'role': 'core', 'block_id': b['block_id'], 'start': 0, 'end': len(b['text'])}
+            for b in (blocks[0], blocks[-1])]
+    window = proposals.window(blocks, 'a')
+    assert proposals.recommendation_rows(window, core[:1])[0]
+    assert proposals.recommendation_rows(window, core) == ([], 0)
+
+
+def test_application_rows_must_belong_to_the_selected_statement_even_within_one_block():
+    blocks = _blocks()
+    core = {'role': 'core', 'block_id': 'a', 'start': 0, 'end': len(blocks[0]['text'])}
+    blocks[0]['text'] += ' Breng een zalf aan.'
+    blocks[1]['text'] = 'Alleen bij ernstige klachten.'
+    assert proposals.recommendation_rows(blocks, [core]) == ([], 0)
+
+
+@pytest.mark.parametrize('other', [
+    'Dit geldt voor verpleegkundigen.', 'Dit geldt niet voor kinderen.',
+    'Alleen bij jeuk. Geef dan een andere behandeling.', 'Bewijskracht: sterk.',
+    'Deskundigenoordeel: dit is wenselijk.', 'Afbakening: kinderen.',
+    'Setting: -', 'Voorwaarde: jeuk\nGebruik een zalf.',
+])
+def test_recommendation_ignores_unclear_or_unrelated_rows(other):
+    blocks = _blocks()
+    blocks[1]['text'] = other
+    core = {'block_id': 'a', 'start': 0, 'end': len(blocks[0]['text']), 'role': 'core'}
+    assert proposals.recommendation_rows(blocks, [core]) == ([], 0)
+
+
+def test_application_request_is_local_read_only_and_bound_to_stored_question(
+        production_console, production_app, tmp_path, monkeypatch):
+    console, actor, _, sid, view, _ = source(production_console, tmp_path)
+    cmd = command(view, ranges=[anchor(view, 'Controleer')])
+    annotation.save(console, actor_id=actor, **cmd)
+    before = annotation.overview(console, actor_id=actor, snapshot_id=sid)
+    body = dict(snapshot_id=sid, annotation_id=cmd['annotation_id'], revision=1,
+                question='recommendation', basis={k: before[k] for k in meaning.BASIS})
+    monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model request'))
+    client = TestClient(production_app(console), base_url='https://testserver')
+    client.post('/login', data={'username': 'annotator', 'password': 'annotation-secret'})
+    path = '/annotations/application-proposal'
+    response = client.post(path, json=body)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    condition = anchor(before, 'Alleen bij klachten.')
+    assert result['proposals'] == [{**{k: condition[k] for k in ('block_id', 'start', 'end', 'quote')},
+                                    'role': 'condition', 'task': 'K04'}]
+    assert result['basis'] == body['basis'] and result['revision'] == 1
+    assert client.post(path, json=body).json() == result
+    assert client.post(path, json={**body, 'revision': 2}).status_code == 409
+    for invalid in [None, 'definition', '']:
+        assert client.post(path, json={**body, 'question': invalid}).status_code == 422
+    assert annotation.overview(console, actor_id=actor, snapshot_id=sid) == before
+
+
+def test_updated_card_rejects_late_application_rows_and_still_supports_legacy_request(
+        production_console, tmp_path, monkeypatch):
+    console, actor, _, sid, view, _ = source(production_console, tmp_path)
+    cmd = command(view, ranges=[anchor(view, 'Controleer')])
+    annotation.save(console, actor_id=actor, **cmd)
+
+    def request(revision):
+        state = annotation.overview(console, actor_id=actor, snapshot_id=sid)
+        return dict(snapshot_id=sid, annotation_id=cmd['annotation_id'], revision=revision,
+                    basis={k: state[k] for k in meaning.BASIS})
+
+    initial = request(1)
+    derive = proposals.recommendation_rows
+
+    def change_question(blocks, ranges):
+        rows = derive(blocks, ranges)
+        assert rows[0]
+        update = dict(cmd, command_id=str(uuid4()), expected_revision=1,
+                      expected_generation=initial['basis']['generation'],
+                      selection={**cmd['selection'], 'object_type': 'definition'})
+        annotation.save(console, actor_id=actor, **update)
+        return rows
+
+    monkeypatch.setattr(proposals, 'recommendation_rows', change_question)
+    with pytest.raises(ConsoleError, match='annotation_suggestion_stale'):
+        proposals.suggest(console, actor_id=actor, request=dict(initial, question='recommendation'))
+    current = request(2)
+    with pytest.raises(ConsoleError, match='annotation_suggestion_invalid'):
+        proposals.suggest(console, actor_id=actor, request=dict(current, question='recommendation'))
+    configure(monkeypatch)
+    item = anchor(view, 'Alleen bij klachten.', role='condition')
+    monkeypatch.setattr(meaning, 'logged_post_json', lambda *args: provider({'proposals': [item]}))
+    result = proposals.suggest(console, actor_id=actor, request=current)
+    assert result['proposals'] == [{k: item[k] for k in ('block_id', 'start', 'end', 'role', 'quote')}]
+    saved = annotation.overview(console, actor_id=actor, snapshot_id=sid)['entries'][0]
+    assert saved['object_type'] == 'definition' and saved['revision'] == 2

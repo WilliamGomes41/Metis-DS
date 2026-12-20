@@ -118,11 +118,28 @@ import {bindRange} from '/annotations/binding.mjs';
   const APP_ROLES=new Set(['population','scope','condition','exception','context','evidence']);
   let appProposals=[], appRequest=null, appNote='', appAnswers={accepted:{},declined:{}};
   const documentPanel=el('document-context');
+  // Only guideline cards have a question. The question steers requests, never the saved source text.
+  const question=el('question');
+  const questionTasks=()=>state.card_tasks?.[question?.value];
+  const questionRequest=()=>question && question.value!=='legacy' ? {question:question.value} : {};
+  const supportsRole=role=>!questionTasks() || Object.values(questionTasks()).some(task=>task.role===role);
+  const needsQuestion=()=>question && !question.value;
+  // In Documentcontrole a drag first reveals the hidden card. Nothing is saved before the choice.
+  let checkSelection=null;
   const documentLabels={population:'Doelpopulatie',scope:'Setting',exception:'Algemene uitsluitingen'};
   const documentFields=new Map();
   let selectingDocument=false,documentSelection=null;
   const sameSpan=(a,b)=>a.block_id===b.block_id && a.start===b.start && a.end===b.end;
   const sameRole=(a,b)=>a.role===b.role && sameSpan(a,b);
+  const contains=(outer,inner)=>outer.block_id===inner.block_id && outer.start<=inner.start && outer.end>=inner.end;
+  // Keep the original reading order if a removed statement fragment is selected again on this card.
+  const rangeOrder=new Map();
+  function rememberOrder() {
+    for(const span of entry.ranges) {
+      const key=linkId(span);
+      if(!rangeOrder.has(key)) rangeOrder.set(key,rangeOrder.size);
+    }
+  }
   // A selection made while Metis reads waits in 'queued'. The menu stands at the selection; 'menuClosed' says the
   // worker closed it for this selection.
   // #1060 slice 4: a proposal is answered with + or −, never by ignoring it; 'asked' says saving met an open one.
@@ -219,6 +236,7 @@ import {bindRange} from '/annotations/binding.mjs';
       location.assign(destination);
     } catch(error) {
       leaving=false;
+      renderCard();
       status(error.message+' Je werk blijft op deze kaart.');
     }
   }
@@ -265,7 +283,6 @@ import {bindRange} from '/annotations/binding.mjs';
   }
   // A meaning reference that lay only inside a removed range no longer has a source.
   function clearDependentFields(removed) {
-    const contains=(outer,inner)=>outer.block_id===inner.block_id && outer.start<=inner.start && outer.end>=inner.end;
     // The field a role binds stays only while a range of that same role still covers it.
     const owned=fieldContract.context_bindings?.[removed.role];
     for(const [field,evidence] of Object.entries(entry.field_evidence || {})) {
@@ -275,6 +292,19 @@ import {bindRange} from '/annotations/binding.mjs';
         entry.field_evidence[field]={span:null,missing_reason:'uncertain'};
     }
   }
+  // A proposal or remembered type owns its core fields. Context can have changed independently.
+  function keepLinkedFields(fields) {
+    for(const [role,field] of Object.entries(fieldContract.context_bindings)) {
+      if(fields[field]?.core) continue;
+      const current=entry.field_evidence[field]?.span,previous=fields[field]?.span;
+      const owns=span=>span.role===role;
+      if(current && entry.ranges.some(span=>owns(span) && sameSpan(span,current)))
+        fields[field]=clone(entry.field_evidence[field]);
+      else if(previous && !entry.ranges.some(span=>(owns(span) || span.role==='core') && contains(span,previous)))
+        fields[field]={span:null,missing_reason:'uncertain'};
+    }
+    return fields;
+  }
 
   // Bind the selected source range using its existing annotation role.
   function bindAs(role) {
@@ -282,7 +312,16 @@ import {bindRange} from '/annotations/binding.mjs';
       // What the card links belongs; '−' simply removes it. Evidence supports the statement.
       entry=bindRange(entry,selected,{role,evidenceFunction:'supported_by'},fieldContract).entry;
       // #1258: proposals belong to the statement they were made for; a changed statement drops them.
-      if(role==='core') {resetFields();clearApplicationProposals();}
+      if(role==='core') {
+        if(questionTasks()) {
+          if(rangeOrder.has(linkId(entry.ranges.at(-1)))) {
+            rememberOrder();
+            entry.ranges.sort((a,b)=>rangeOrder.get(linkId(a))-rangeOrder.get(linkId(b)));
+          }
+          entry.recommendation_semantics=null;
+        }
+        resetFields();clearApplicationProposals();
+      }
     } catch(error) {status(error.message);return;}
     window.getSelection().removeAllRanges();
     selected=null;entry.pending_range=null;
@@ -343,8 +382,15 @@ import {bindRange} from '/annotations/binding.mjs';
     const rest=anchor ? entry.ranges.filter(a=>a.role==='core' && a!==anchor) : [];
     if(!rest.length && !built()) {discardObject().catch(()=>{});return;}
     clearApplicationProposals();
-    entry.ranges=entry.ranges.filter(a=>anchor ? a!==anchor : a.role!=='core');entry.object_type=null;
-    entry.field_evidence=null;resetFields();change();render();
+    if(questionTasks()) rememberOrder();
+    entry.ranges=entry.ranges.filter(a=>anchor ? a!==anchor : a.role!=='core');
+    if(questionTasks()) {
+      if(anchor) clearDependentFields(anchor);
+      entry.recommendation_semantics=null;
+    } else {
+      entry.object_type=null;entry.field_evidence=null;
+    }
+    resetFields();change();render();
     if(hasCore()) derive().catch(()=>{});
   }
   // #1256: deleting a card asks once, in the card itself; the safe answer has the focus.
@@ -398,7 +444,9 @@ import {bindRange} from '/annotations/binding.mjs';
     return [sign('+',acceptLabel+': '+proposal.quote,true),sign('−',declineLabel+': '+proposal.quote,false)];
   }
   function applicationLine(dd,label,proposal) {
-    const [yes,no]=proposalLine(dd,proposal,'Voorstel van Metis','Overnemen bij '+label,'Afwijzen, hoort niet bij '+label,
+    const task=questionTasks()?.[proposal.task];
+    const origin=task ? 'Voorstel van Metis · '+task.label : 'Voorstel van Metis';
+    const [yes,no]=proposalLine(dd,proposal,origin,'Overnemen bij '+label,'Afwijzen, hoort niet bij '+label,
       accept=>answerApplication([proposal],accept));
     yes.dataset.application='accept';no.dataset.application='decline';
   }
@@ -408,15 +456,18 @@ import {bindRange} from '/annotations/binding.mjs';
     appRequest=controller;appNote='';renderCard();
     try {
       await flush();
+      if(appRequest!==controller) return;
       const id=entry.annotation_id,revision=entry.revision,version=dirty,basis=suggestionBasis();
       const response=await fetch('/annotations/application-proposal',{method:'POST',headers:{'Content-Type':'application/json'},
-        signal:controller.signal,body:JSON.stringify({snapshot_id:state.snapshot_id,annotation_id:id,revision,basis})});
+        signal:controller.signal,body:JSON.stringify({snapshot_id:state.snapshot_id,annotation_id:id,revision,basis,...questionRequest()})});
       const data=await response.json();
       if(!response.ok) throw Error(data.error==='annotation_suggestion_stale' ? 'Je kaart is intussen gewijzigd.' : data.message || 'Het voorstel kon niet worden gemaakt.');
       if(appRequest!==controller) return;
       if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision)
         throw Error('Je kaart is intussen gewijzigd.');
-      appProposals=data.proposals.filter(p=>!documentFields.get(p.role)?.ranges.some(span=>sameSpan(p,span)));
+      const tasks=questionTasks();
+      appProposals=data.proposals.filter(p=>(!tasks || tasks[p.task]?.role===p.role) &&
+        !documentFields.get(p.role)?.ranges.some(span=>sameSpan(p,span)));
       appNote=appProposals.length ? '' : 'Metis vond in deze sectie niets om voor te stellen. Vul de Toepassing zelf in.';
     } catch(error) {
       if(appRequest!==controller) return;
@@ -440,7 +491,8 @@ import {bindRange} from '/annotations/binding.mjs';
       if(!accept) continue;
       // Like choosing Onderbouwing by hand: linked evidence replaces an earlier 'not applicable'.
       if(proposal.role==='evidence') entry.evidence_not_applicable=false;
-      try {entry=bindRange(entry,proposal,{role:proposal.role,evidenceFunction:'supported_by'},fieldContract).entry;added=true;}
+      const evidenceFunction=questionTasks()?.[proposal.task]?.evidence_function || 'supported_by';
+      try {entry=bindRange(entry,proposal,{role:proposal.role,evidenceFunction},fieldContract).entry;added=true;}
       catch(error) {status(error.message);}
     }
     if(!appProposals.length) sendApplicationAnswers();
@@ -457,7 +509,7 @@ import {bindRange} from '/annotations/binding.mjs';
       .then(response=>{if(!response.ok) missed();},missed);
   }
   function finishDiscard() {
-    load('');status('Weggehaald. Selecteer de volgende uitspraak.');
+    load('');status(needsQuestion() ? 'Weggehaald.' : 'Weggehaald. Selecteer de volgende uitspraak.');
   }
   async function discardObject() {
     queued=null;
@@ -479,25 +531,61 @@ import {bindRange} from '/annotations/binding.mjs';
     if(value && !hasCore()) {await useAs('core');if(!hasCore()) return;}
     entry.evidence_not_applicable=value;change();await runCheck();
   }
+  const statementKey=()=>entry.annotation_id+'|'+JSON.stringify(entry.ranges.filter(a=>a.role==='core').map(a=>[a.block_id,a.start,a.end]));
   // A changed kind keeps the selections; meaning parts of the old kind are cleared and stay open for the reviewer.
   function setKind(value) {
     if(saving || finalizing || deriving) {kindSelect.value=entry.object_type || '';return;}
     // The visible control always shows the stored kind; an empty choice never hides a kind that is still saved.
     if(!value || value===entry.object_type) {kindSelect.value=entry.object_type || '';return;}
     // The memory belongs to this exact statement: a changed statement never gets meaning derived from the old one.
-    const statement=entry.annotation_id+'|'+JSON.stringify(entry.ranges.filter(a=>a.role==='core').map(a=>[a.block_id,a.start,a.end]));
-    const memory=kindMemory[statement] ||= {};
+    clearApplicationProposals();
+    el('suggestion-note').textContent='';
+    const memory=kindMemory[statementKey()] ||= {};
     if(entry.object_type) memory[entry.object_type]={field_evidence:clone(entry.field_evidence || null),
       recommendation_semantics:clone(entry.recommendation_semantics || null),
       recommendation_strength_label:clone(entry.recommendation_strength_label || null)};
     delete entry.disposition;entry.object_type=value;
     if(memory[value]) {
-      entry.field_evidence=clone(memory[value].field_evidence);entry.recommendation_semantics=clone(memory[value].recommendation_semantics);
+      entry.field_evidence=keepLinkedFields(clone(memory[value].field_evidence));
+      entry.recommendation_semantics=clone(memory[value].recommendation_semantics);
       if(memory[value].recommendation_strength_label) entry.recommendation_strength_label=clone(memory[value].recommendation_strength_label);
       else delete entry.recommendation_strength_label;
     } else resetFields();
-    change();renderCard();runCheck();
+    if(!hasCore() && !selected && !entry.revision) {renderCard();return;}
+    change();render();
+    if(questionTasks() && hasCore() && !memory[value]) derive();
+    else runCheck();
   }
+
+  question?.addEventListener('change',()=>{
+    // The question stays available during a request. A late answer must never own the new card.
+    const interrupted=deriving;
+    if(meaningRequest) {
+      meaningRequest.abort();meaningRequest=null;deriving=false;
+      el('editor-inputs').disabled=false;
+    }
+    el('suggestion-note').textContent='';
+    el('question-help').textContent='';
+    clearApplicationProposals();
+    if(questionTasks()) {
+      if(entry.object_type!==question.value) setKind(question.value);
+      else if(interrupted && hasCore()) derive();
+    } else if(!hasCore() && entry.object_type) {
+      entry.object_type=null;resetFields();
+      if(selected) {change();runCheck();}
+    }
+    if(checkSelection) {
+      const value=checkSelection;
+      checkSelection=null;
+      startCardSelection(value);
+      return;
+    }
+    render();
+    if(!deriving && interrupted) {
+      if(queued) {const value=queued;queued=null;captureSelection(value);}
+      runCheck();
+    }
+  });
 
   // ---- Metis' proposal: kind and meaning, derived in the background from the statement.
   const suggestionBasis=()=>Object.fromEntries(['snapshot_id','working_revision_id','extraction_hash','normalization','generation','objects_revision'].map(key=>[key,state[key]]));
@@ -674,36 +762,42 @@ import {bindRange} from '/annotations/binding.mjs';
   }
 
   async function derive() {
+    if(entry.disposition) return;
+    const controller=new AbortController();
+    meaningRequest=controller;
+    // Keep source selection and the question usable, but disable edits from the first save onwards.
+    el('editor-inputs').disabled=true;
     deriving=true;renderCard();
-    try {await proposeMeaning();}
+    try {await proposeMeaning(controller);}
     finally {
-      deriving=false;el('suggestion-note').textContent='';
-      if(!leaving) await runCheck();
-      if(queued) {const value=queued;queued=null;captureSelection(value);}
+      if(meaningRequest===controller) {
+        meaningRequest=null;deriving=false;el('editor-inputs').disabled=false;
+        if(!leaving) await runCheck();
+        if(!deriving && queued) {const value=queued;queued=null;captureSelection(value);}
+      }
     }
   }
-  async function proposeMeaning() {
-    if(entry.disposition) return;
-    const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),55000);
-    meaningRequest=controller;
+  async function proposeMeaning(controller) {
+    const deadline=setTimeout(()=>controller.abort(),55000);
     el('suggestion-note').textContent='Metis leest je selectie. Dit kan tot een minuut duren.';
     try {
       if(!hasCore()) throw Error('Selecteer eerst de volledige uitspraak.');
       await flush();
-      if(controller.signal.aborted) return;
+      controller.signal.throwIfAborted();
       const id=entry.annotation_id,version=dirty,revision=entry.revision,basis=suggestionBasis();
-      // Controls cannot change the meaning while this response is outstanding.
-      // Source selection remains usable; its dirty version invalidates the answer.
-      el('editor-inputs').disabled=true;
       const response=await fetch('/annotations/suggest',{method:'POST',headers:{'Content-Type':'application/json'},
-        signal:controller.signal,body:JSON.stringify({snapshot_id:state.snapshot_id,annotation_id:id,revision,basis})});
+        signal:controller.signal,body:JSON.stringify({snapshot_id:state.snapshot_id,annotation_id:id,revision,basis,...questionRequest()})});
       const data=await response.json();
-      if(controller.signal.aborted) return;
+      controller.signal.throwIfAborted();
       if(!response.ok) throw Error(data.error==='annotation_suggestion_stale' ? 'Het opgeslagen werk is gewijzigd. Heropen de annotatie voordat je opnieuw een voorstel vraagt.' : data.message || 'Het voorstel kon niet worden gemaakt.');
       if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision || JSON.stringify(data.basis)!==JSON.stringify(basis))
         throw Error('Je selectie of opgeslagen werk is gewijzigd. Het oude voorstel is niet toegepast.');
       // Ordinary draft save remains the only writer; no approval/status shortcut.
-      entry.object_type=data.object_type;entry.field_evidence=data.field_evidence;
+      if(questionTasks()) {
+        if(data.object_type!==question.value) throw Error('Het voorstel past niet bij de gekozen vraag.');
+        keepLinkedFields(data.field_evidence);
+      } else entry.object_type=data.object_type;
+      entry.field_evidence=data.field_evidence;
       entry.recommendation_semantics=data.recommendation_semantics;
       // A strength label belongs to a recommendation only; another inferred kind drops it.
       if(entry.object_type!=='recommendation') delete entry.recommendation_strength_label;
@@ -711,18 +805,31 @@ import {bindRange} from '/annotations/binding.mjs';
       el('controls').scrollTop=0;
       if(window.matchMedia('(max-width:800px)').matches) el('controls').scrollIntoView({block:'start'});
       await flush();
+      if(meaningRequest!==controller) return;
       await runCheck();
-      el('suggestion-note').textContent='';
+      if(meaningRequest===controller) el('suggestion-note').textContent='';
     } catch(error) {
-      el('suggestion-note').textContent=(error.name==='AbortError' ? 'Het voorstel duurde te lang.' : error.message)+' Je opgeslagen werk blijft bewaard. Kies het soort en ga verder.';
+      if(meaningRequest!==controller || leaving) return;
+      const next=questionTasks() ? ' Je keuze blijft staan. Controleer de uitspraak.' : ' Je opgeslagen werk blijft bewaard. Kies het soort en ga verder.';
+      el('suggestion-note').textContent=(error.name==='AbortError' ? 'Het voorstel duurde te lang.' : error.message)+next;
     } finally {
-      if(meaningRequest===controller) meaningRequest=null;
-      clearTimeout(deadline);el('editor-inputs').disabled=false;renderCard();
+      clearTimeout(deadline);
     }
   }
 
   // ---- The card.
   function renderCard() {
+    if(question) {
+      el('question-row').hidden=!!entry.disposition || historicalOnly;
+      question.disabled=saving || finalizing || leaving || !!entry.disposition || historicalOnly;
+      question.options[0].disabled=!!question.value;
+      const help=el('question-help');
+      if(question.value) {
+        const label=entry.object_type!=='recommendation' && kindMemory[statementKey()]?.recommendation?.recommendation_strength_label;
+        const warning=label ? 'Sterktelabel “'+label.quote+'” past niet bij dit soort uitspraak. Kies Aanbeveling om het terug te zetten.' : '';
+        if(help.textContent!==warning) help.textContent=warning;
+      }
+    }
     const confirmedReady=entry.status==='ready' && dirty===committed;
     // An open proposal keeps the buttons usable: saving then points at the proposal to answer.
     // #1257: an old storage format is not a fault of the work; the ordinary save converts it (see finishCurrent).
@@ -741,7 +848,7 @@ import {bindRange} from '/annotations/binding.mjs';
       el('ready').disabled=busy || !(provisional || complete);
     }
     const close=el('close-card');
-    close.hidden=(!entry.revision && !(inDocumentCheck() && selected)) || confirmingDiscard;
+    close.hidden=(!entry.revision && !(inDocumentCheck() && (selected || checkSelection))) || confirmingDiscard;
     if(!close.hidden) close.href=cardReturn();
     // #1256: a built object keeps its card (the kernel refuses to withdraw it); an empty card has nothing to delete.
     const discardable=!object && !finalizing && (entry.revision>0 || hasCore() || !!selected);
@@ -857,7 +964,7 @@ import {bindRange} from '/annotations/binding.mjs';
     applicationButton.addEventListener('click',()=>{
       showApplicationChoices(applicationChoices.hidden);
       renderMenu();
-      if(!applicationChoices.hidden) menuButtons.population.focus();
+      if(!applicationChoices.hidden) applicationChoices.querySelector('button:not([hidden])')?.focus();
     });
     menu.append(applicationButton,applicationChoices);
     showApplicationChoices(false);
@@ -945,9 +1052,10 @@ import {bindRange} from '/annotations/binding.mjs';
     documentChoices.hidden=!selectingDocument;
     for(const button of documentChoices.children) button.disabled=!!documentFields.get(button.dataset.documentAdd)?.pending;
     menuButtons.core.hidden=choosingApplication || selectingDocument;
-    applicationButton.hidden=!core || selectingDocument;
+    for(const [role] of APPLICATION_ROLES) menuButtons[role].hidden=!supportsRole(role);
+    applicationButton.hidden=!core || selectingDocument || !APPLICATION_ROLES.some(([role])=>supportsRole(role));
     for(const [role] of EXTRA_ROLES)
-      menuButtons[role].hidden=selectingDocument || !core || choosingApplication || (role==='strength_label' && entry.object_type!=='recommendation');
+      menuButtons[role].hidden=selectingDocument || !core || choosingApplication || !supportsRole(role) || (role==='strength_label' && entry.object_type!=='recommendation');
     menu.hidden=false;
     // Below the selection: a phone shows its own menu above it.
     const rects=[...range.getClientRects()].filter(r=>r.width || r.height),last=rects.at(-1) || range.getBoundingClientRect();
@@ -990,10 +1098,11 @@ import {bindRange} from '/annotations/binding.mjs';
   function renderRows() {
     const core=entry.ranges.filter(a=>a.role==='core'),evidence=entry.ranges.filter(a=>a.role==='evidence');
     const done=entry.status==='ready' && dirty===committed && !built(),current=checkIsCurrent(),provisional=!core.length && !!selected;
-    el('simple-heading').textContent=!core.length && !selected ? 'Selecteer de uitspraak in de bron' : done ? 'Klaar voor documentcontrole' : '';
+    const instruction=needsQuestion() ? 'Kies eerst een centrale vraag' : 'Selecteer de uitspraak in de bron';
+    el('simple-heading').textContent=!core.length && !selected ? instruction : done ? 'Klaar voor documentcontrole' : '';
     el('simple-heading').hidden=!el('simple-heading').textContent;
     const findings=current ? check.findings : [],signals=current ? check.signals || [] : [],proposals=openProposals();
-    const rows=el('simple-rows'),showType=!entry.disposition && core.length>0 && !deriving;
+    const rows=el('simple-rows'),showType=!entry.disposition && core.length>0 && !deriving && !questionTasks();
     for(const child of [...rows.childNodes]) if(!showType || (child!==typeDt && child!==typeDd)) child.remove();
     let beforeType=typeDt.isConnected ? typeDt : null;
     const hint=(dd,value)=>{const p=document.createElement('p');p.textContent=value;p.className='annotation-hint';dd.append(p);};
@@ -1050,10 +1159,12 @@ import {bindRange} from '/annotations/binding.mjs';
       el('simple-status').textContent='';el('simple-notes').replaceChildren();
       return;
     }
-    if(core.length || provisional) row('core','Uitspraak',dd=>{
+    if(core.length || provisional || questionTasks()) row('core','Uitspraak',dd=>{
       if(provisional) line(dd,selected.quote,'Selectie weghalen',()=>removeStatement());
       for(const a of core) line(dd,a.quote,'Weghalen uit de uitspraak: '+a.quote,()=>removeStatement(a));
       if(signals.some(item=>broken.has(item.code))) hint(dd,'Dit lijkt een afgebroken zin. Is de hele zin geselecteerd?');
+      if(questionTasks() && signals.some(item=>item.code==='recommendation_semantics_open'))
+        hint(dd,'De reviewer stelt richting en sterkte vast. Ontbreekt er tekst? Voeg die toe aan de uitspraak of wijs een los sterktelabel aan.');
     });
     // #1067: the kind of statement is a row like the others: Metis proposes it, anyone working in the card corrects it.
     if(showType) row('type','Soort',dd=>{
@@ -1063,17 +1174,17 @@ import {bindRange} from '/annotations/binding.mjs';
       if(kindBox.parentNode!==dd) dd.append(kindBox);
       hint(dd,entry.object_type ? 'Klopt het soort niet? Kies het juiste soort.' : 'Metis kon het soort niet bepalen. Kies het soort.');
     });
-    if(core.length || provisional) {
+    if(core.length || provisional || questionTasks()) {
       const application=document.createElement('dt');
       application.className='annotation-row-group';application.textContent='Toepassing';rows.append(application);
       if(core.length) rows.append(applicationActions());
-      for(const [role,label] of APPLICATION_ROLES) row(role,label,dd=>{
+      for(const [role,label] of APPLICATION_ROLES) if(supportsRole(role)) row(role,label,dd=>{
         for(const a of entry.ranges.filter(a=>a.role===role)) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a),a);
       });
-      row('exception',ROLE_LABELS.exception,dd=>{
+      if(supportsRole('exception')) row('exception',ROLE_LABELS.exception,dd=>{
         for(const a of entry.ranges.filter(a=>a.role==='exception')) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a),a);
       });
-      row('context',ROLE_LABELS.context,dd=>{
+      if(supportsRole('context')) row('context',ROLE_LABELS.context,dd=>{
         const context=entry.ranges.filter(a=>!applicationRoles.has(a.role) && !['core','evidence','exception'].includes(a.role));
         for(const a of context) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
         for(const proposal of proposals) {
@@ -1087,18 +1198,18 @@ import {bindRange} from '/annotations/binding.mjs';
         if(asked && proposals.length) hint(dd,'Beantwoord eerst het voorstel: + voegt de tekst toe, − wijst het af.');
         if(!context.length && !proposals.length && signals.some(item=>leaning.has(item.code))) hint(dd,'De uitspraak leunt mogelijk op andere tekst. Hoort er een zin bij?');
       });
-      if(entry.object_type==='recommendation' && core.length) row('strength_label','Sterktelabel',dd=>{
+      if(entry.object_type==='recommendation' && (core.length || questionTasks())) row('strength_label','Sterktelabel',dd=>{
         const label=entry.recommendation_strength_label;
         if(label) line(dd,label.quote,'Sterktelabel weghalen',()=>{
           delete entry.recommendation_strength_label;
           change();render();runCheck();
         });
       });
-      row('evidence','Onderbouwing',dd=>{
+      if(supportsRole('evidence')) row('evidence','Onderbouwing',dd=>{
         for(const a of evidence) line(dd,a.quote,'Weghalen: '+a.quote,()=>removeRange(a));
         // An earlier explicit choice stays visible and removable; the card no longer asks for it.
         if(!evidence.length && entry.evidence_not_applicable) line(dd,'Vastgelegd als niet van toepassing.','Keuze weghalen: niet van toepassing',()=>{setNoEvidence(false).catch(()=>{});});
-        if(!evidence.length && !entry.evidence_not_applicable) hint(dd,'Niets gekoppeld. Staat de onderbouwing in de bron? Selecteer haar en kies Onderbouwing.');
+        if(core.length && !evidence.length && !entry.evidence_not_applicable) hint(dd,'Niets gekoppeld. Staat de onderbouwing in de bron? Selecteer haar en kies Onderbouwing.');
       });
     }
     const own=finding=>finding.code==='annotation_core_required' && !entry.object_type || finding.code==='annotation_context_proposal_open';
@@ -1228,6 +1339,7 @@ import {bindRange} from '/annotations/binding.mjs';
     const first = parent(range.startContainer), last = parent(range.endContainer);
     if (!first || first !== last) {
       if(selectingDocument) {documentSelection=null;renderMenu();el('document-instructions').textContent=LOST_SELECTION;return;}
+      checkSelection=null;
       // Nothing was selected, so nothing changes: an invalid drag must not create an empty draft.
       const had=!!(selected || entry.pending_range);selected = null;entry.pending_range=null;lostSelection=LOST_SELECTION;
       if(had) change();else renderCard();
@@ -1240,8 +1352,20 @@ import {bindRange} from '/annotations/binding.mjs';
       documentSelection=value;menuClosed=false;lastSource=value;
       el('to-source').href='#'+value.block_id;renderMenu();return;
     }
+    if(needsQuestion()) {
+      if(inDocumentCheck()) {
+        checkSelection=value;lastSource=value;
+        el('question-help').textContent='Kies de vraag die bij deze selectie hoort.';
+        renderCard();
+      } else el('question-help').textContent='Kies eerst een vraag. Selecteer daarna de uitspraak in de bron.';
+      if(event.type!=='keyup' || !event.shiftKey) question.focus();
+      return;
+    }
     // A key that does not change the selection (Escape, Tab back) does not reopen a menu the worker closed.
     if(event.type==='keyup' && selected && ['block_id','start','end'].every(key=>selected[key]===value[key])) return;
+    startCardSelection(value);
+  }
+  function startCardSelection(value) {
     menuClosed=false;
     if (clickTime !== null && readyMs !== null && firstSelectionMs === null) firstSelectionMs = elapsedFromClick();
     captureSelection(value);
@@ -1321,11 +1445,11 @@ import {bindRange} from '/annotations/binding.mjs';
   let savedDisclosure;
 
   function placeDocumentCheckCard() {
-    const anchor = selected || entry.ranges.find(range=>range.role==='core') || entry.pending_range;
+    const anchor = checkSelection || selected || entry.ranges.find(range=>range.role==='core') || entry.pending_range;
     const source = sourceElements.get(anchor?.block_id);
     const target = source?.isConnected ? source.parentElement : sourceToolbar;
     if(target.nextElementSibling!==controls) target.after(controls);
-    controls.toggleAttribute('data-card-open',Boolean(selected || entry.revision));
+    controls.toggleAttribute('data-card-open',Boolean(checkSelection || selected || entry.revision));
     el('to-controls').hidden=!controls.hasAttribute('data-card-open');
   }
 
@@ -2181,7 +2305,7 @@ import {bindRange} from '/annotations/binding.mjs';
       return;
     }
     if(await saveCard()) {
-      load('');status('Opgeslagen. Selecteer de volgende uitspraak.');
+      load('');status(needsQuestion() ? 'Opgeslagen.' : 'Opgeslagen. Selecteer de volgende uitspraak.');
     }
   });
   async function finishSourceSelection(continueAfterSave) {
@@ -2246,7 +2370,7 @@ import {bindRange} from '/annotations/binding.mjs';
   });
   // ---- Loading a statement's card.
   function load(id) {
-    confirmingDiscard=false;discarding=false;clearApplicationProposals();
+    confirmingDiscard=false;discarding=false;checkSelection=null;clearApplicationProposals();
     const saved = state.entries.find(e => e.annotation_id === id);
     // A history-only card shows the read-only version itself instead of sending focus back to the list.
     if (!historicalOnly) {
@@ -2255,7 +2379,14 @@ import {bindRange} from '/annotations/binding.mjs';
         return false;
       }
     }
+    const continueLegacy=entry && question?.value==='legacy';
+    rangeOrder.clear();
     entry = saved ? clone(saved) : {annotation_id:crypto.randomUUID(),revision:0,status:'draft',object_type:null,ranges:[],evidence_not_applicable:false};
+    if(question) {
+      if(saved) question.value=state.card_tasks?.[entry.object_type] ? entry.object_type : 'legacy';
+      else question.value=continueLegacy ? 'legacy' : '';
+      el('question-help').textContent='';
+    }
     for(const a of entry.ranges) if(a.role!=='core') a.relationship_id=linkId(a);
     if(!entry.field_evidence) resetFields();
     check=null;deriving=false;queued=null;asked=false;lostSelection='';menuClosed=false;

@@ -170,6 +170,13 @@ def _bound_values(record, *, text, proposed_type, context):
     return deepcopy(record["values"])
 
 
+IMPERATIVE_RE = re.compile(
+    r"^(?:Breng|Overweeg|Gebruik|Stel|Zet|Pas|Evalueer|Consulteer|Wees|Controleer|"
+    r"Bespreek|Verwijs|Start|Stop|Vermijd|Houd|Neem|Bied|Adviseer|Beoordeel|Monitor|"
+    r"Meet|Geef|Vraag|Onderzoek|Leg|Voorkom|Was|Droog|Mobiliseer|Behandel|Overleg)\b", re.I,
+)
+
+
 def recommendation_codes(row, *, context):
     """Conservative source tests, not a proof of clinical truth/completeness."""
     core = str(row.get("recommendation_evidence_span") or "")
@@ -196,11 +203,7 @@ def recommendation_codes(row, *, context):
     imperative_text = core
     if leading_condition_cue(core):
         imperative_text = core.split(",", 1)[1].lstrip()
-    imperative = re.match(
-        r"^(?:Breng|Overweeg|Gebruik|Stel|Zet|Pas|Evalueer|Consulteer|Wees|Controleer|"
-        r"Bespreek|Verwijs|Start|Stop|Vermijd|Houd|Neem|Bied|Adviseer|Beoordeel|Monitor|"
-        r"Meet|Geef|Vraag|Onderzoek|Leg|Voorkom|Was|Droog|Mobiliseer|Behandel|Overleg)\b", imperative_text, re.I,
-    )
+    imperative = IMPERATIVE_RE.match(imperative_text)
     if not row.get("subject_span") and not imperative:
         codes.append("recommendation_subject_missing")
     if not row.get("predicate_span"):

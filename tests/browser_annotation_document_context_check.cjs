@@ -113,6 +113,7 @@ async function exercise({newContext}) {
   assert.equal(calls.length, 4, 'Document edits must not run broad suggestion requests');
   await page.reload();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  await page.locator('#annotation-question').selectOption('legacy');
   await summary.click();
   for (const role of Object.keys(source)) await saved(role).waitFor();
   await page.setViewportSize({width: 390, height: 844});

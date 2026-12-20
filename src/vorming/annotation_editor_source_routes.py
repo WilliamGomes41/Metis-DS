@@ -8,11 +8,34 @@ from src.console_error import ConsoleError
 from src.vorming import annotation_document_context_v1 as context
 from src.vorming import annotation_document_search_v1 as search
 from src.vorming import annotation_editor_read_v1 as editor_read
+from src.vorming.human_annotation_contract_v1 import card_tasks
 
+QUESTION_ROW = """<div id="annotation-question-row">
+<label for="annotation-question">Centrale vraag</label>
+<select id="annotation-question" aria-describedby="annotation-question-help" disabled>
+<option value="">Kies een vraag</option>
+<option value="recommendation">Wat wordt aanbevolen of afgeraden? (Aanbeveling)</option>
+<option value="definition" disabled>Wat wordt onder een begrip verstaan? (Begripsomschrijving)</option>
+<option value="factual_finding" disabled>Wat is bekend over een verschijnsel, verband of effect? (Kennisbevinding)</option>
+<option value="legacy">Andere uitspraak (bestaande werkwijze)</option>
+</select>
+<p id="annotation-question-help" aria-live="polite"></p></div>"""
+QUESTION_STYLE = """#annotation-question-row label{display:block;font-weight:600;margin-bottom:.375rem}
+#annotation-question{box-sizing:border-box;width:100%;min-width:0;height:auto;min-height:2.75rem;white-space:normal;line-height:1.4}
+#annotation-question:has(option:checked:not([value=""])){min-height:4.5rem}
+#annotation-question:focus-visible{outline:2px solid var(--paars);outline-offset:3px}
+#annotation-question-help{margin:.5rem 0 0;font-size:.9375rem;line-height:1.5}
+#annotation-question-help:empty{display:none}
+"""
 CONTEXT_PANEL = (
     '<details id="annotation-document-context"><summary>Gedeelde richtlijninformatie</summary>'
     '<div id="annotation-document-fields"></div></details>'
 )
+
+
+def guideline_panel(state):
+    state['card_tasks'] = {'recommendation': card_tasks('recommendation')}
+    return CONTEXT_PANEL
 
 
 def install_source_routes(app, console, require, *, source_document_html, confirmed_contents):

@@ -21,8 +21,8 @@ const assert = require('node:assert/strict');
     const pages = page.locator('#annotation-page-nav');
     const blocks = pane.locator('[data-source-block]');
     const next = pane.getByRole('button', {name: 'Verder lezen'});
-    // An empty card asks for a statement; reading must never fill it with an old selection.
-    const emptyCard = page.locator('#annotation-simple-heading', {hasText: 'Selecteer de uitspraak in de bron'});
+    // An empty card asks for a question; reading must never fill it with an old selection.
+    const emptyCard = page.locator('#annotation-simple-heading', {hasText: 'Kies eerst een centrale vraag'});
     const toc = pane.locator('details.annotation-toc');
     const browserScroll = () => page.evaluate(() => window.scrollY);
 

@@ -27,6 +27,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
     await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await page.locator('#annotation-question').selectOption('legacy');
     const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
 
     await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:statement}),statement,'core');
@@ -91,6 +92,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     assert.equal(converted.status,'ready');
     assert.equal(converted.historical_finding,undefined,'the old format is gone');
     assert.deepEqual(converted.ranges.map(range=>range.quote),[statement],'the selection is kept');
+    await page.locator('#annotation-question').selectOption('legacy');
     // Codex review #1261 (P1): a withdrawn card in the old format is converted, but stays withdrawn.
     const other='Het zorgplan is een overzicht van afspraken.';
     await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:other}),other,'core');

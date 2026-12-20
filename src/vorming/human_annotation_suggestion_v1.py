@@ -5,6 +5,7 @@ import regex
 
 from src.console_error import ConsoleError
 from src.vorming import annotation_editor_read_v1 as editor
+from src.vorming import annotation_recommendation_v1 as recommendation
 from src.vorming.bounded_model_call_v1 import ModelCallLimits, extract_output_text, logged_post_json
 from src.vorming.llm_provider_v1 import OPENAI_RESPONSES_URL, load_llm_provider_config
 from src.vorming.source_bound_fields_v3 import FIELDS, MISSING, bind_fields, evidence_schema
@@ -142,8 +143,12 @@ def require_basis(view, request):
         raise ConsoleError('annotation_suggestion_stale')
 
 
-def _capture(console, actor_id, request):
-    if not isinstance(request, dict) or set(request) != {'snapshot_id', 'annotation_id', 'revision', 'basis'}:
+def read_card(console, actor_id, request):
+    """Pin proposals to the current card and the document's actual ingest profile."""
+    required = {'snapshot_id', 'annotation_id', 'revision', 'basis'}
+    if not isinstance(request, dict) or set(request) not in (required, required | {'question'}):
+        raise ConsoleError('annotation_suggestion_invalid')
+    if type(request['revision']) is not int or ('question' in request and request['question'] != 'recommendation'):
         raise ConsoleError('annotation_suggestion_invalid')
     arguments = read_arguments(actor_id, request)
     view = editor.overview(console, annotation_id=request['annotation_id'], **arguments)
@@ -151,17 +156,26 @@ def _capture(console, actor_id, request):
     entry = next((e for e in view['entries'] if e['annotation_id'] == request['annotation_id']), None)
     if entry is None or entry['revision'] != request['revision']:
         raise ConsoleError('annotation_suggestion_stale')
+    if 'question' in request and (view['document_class'] != 'richtlijn' or entry['object_type'] != request['question']):
+        raise ConsoleError('annotation_suggestion_invalid')
+    return arguments, entry
+
+
+def _capture(console, actor_id, request):
+    _, entry = read_card(console, actor_id, request)
     if entry['status'] != 'draft' or entry.get('disposition'):
         raise ConsoleError('annotation_suggestion_invalid')
     selected = [{'block_id': anchor['block_id'], 'start': anchor['start'], 'end': anchor['end'],
                  'text': anchor['quote']} for anchor in entry['ranges'] if anchor['role'] == 'core']
-    if not selected or len(selected) > 8 or sum(len(row['text']) for row in selected) > 8000:
+    # The provider budget does not apply to a local reading of an already
+    # validated card. A recommendation may span both parts of a long list.
+    if not selected or ('question' not in request and
+                        (len(selected) > 8 or sum(len(row['text']) for row in selected) > 8000)):
         raise ConsoleError('annotation_suggestion_input_limit')
     return selected, entry['object_type']
 
 
-def suggest(console, *, actor_id, request, post_json=None):
-    selected, kind = _capture(console, actor_id, request)
+def _legacy_proposal(selected, kind, post_json):
     config = load_llm_provider_config()
     if not config.configured:
         raise ConsoleError('annotation_suggestion_unavailable')
@@ -176,11 +190,19 @@ def suggest(console, *, actor_id, request, post_json=None):
     try:
         response = (post_json or logged_post_json)(OPENAI_RESPONSES_URL, headers, payload,
                     ModelCallLimits(connect=10, idle=45, total=45, attempt=120, max_attempts=1))
-        proposal = bind_proposal(json.loads(extract_output_text(response)), selected, kind)
+        return bind_proposal(json.loads(extract_output_text(response)), selected, kind)
     except ConsoleError:
         raise
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         raise ConsoleError('annotation_suggestion_invalid') from exc
+
+
+def suggest(console, *, actor_id, request, post_json=None):
+    selected, kind = _capture(console, actor_id, request)
+    if 'question' in request:
+        proposal = recommendation.propose(selected)
+    else:
+        proposal = _legacy_proposal(selected, kind, post_json)
     current = editor.basis(console, annotation_id=request['annotation_id'], **read_arguments(actor_id, request))
     require_basis(current, request)
     if current['revision'] != request['revision']:

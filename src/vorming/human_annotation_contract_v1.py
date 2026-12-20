@@ -50,6 +50,24 @@ EVIDENCE_FUNCTIONS = ('supported_by', 'explains')
 STATUSES = ('draft', 'ready', 'uncertain', 'withdrawn')
 
 
+def card_tasks(object_type):
+    """Guideline task IDs stay distinct even when they feed the same card row."""
+    if object_type != 'recommendation':
+        return {}
+    return {
+        'K01': {'role': 'population', 'label': 'Voor wie'},
+        'K02': {'role': 'scope', 'label': 'Setting'},
+        'K03': {'role': 'scope', 'label': 'Situatie'},
+        'K04': {'role': 'condition', 'label': 'Voorwaarde'},
+        'K05': {'role': 'exception', 'label': 'Uitzondering'},
+        'K06': {'role': 'context', 'label': 'Klinische criteria'},
+        'K07': {'role': 'strength_label', 'label': 'Sterktelabel'},
+        'K08': {'role': 'evidence', 'label': 'Rationale', 'evidence_function': 'explains'},
+        'K09': {'role': 'evidence', 'label': 'Overwegingen', 'evidence_function': 'explains'},
+        'K10': {'role': 'evidence', 'label': 'Wetenschappelijke onderbouwing', 'evidence_function': 'supported_by'},
+    }
+
+
 def fail(code):
     raise ConsoleError(code)
 

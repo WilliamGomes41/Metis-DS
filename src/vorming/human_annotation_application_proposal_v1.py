@@ -5,9 +5,12 @@ Toepassing rows from the same section. Nothing is stored here: the worker accept
 in the card, and only the ordinary save writes what was accepted. This is never a candidate creator.
 """
 import json
+import re
 
 from src.console_error import ConsoleError
+from src.telemetry import hub
 from src.vorming import human_annotation_suggestion_v1 as meaning
+from src.vorming.human_annotation_contract_v1 import card_tasks
 
 # The Toepassing rows of the card, in card order.
 ROLES = ('population', 'scope', 'condition', 'exception', 'context', 'evidence')
@@ -73,15 +76,53 @@ def bind(raw, blocks, taken):
     return sorted(result, key=lambda a: ROLES.index(a['role'])), dropped
 
 
+# Only explicit, adjacent rows. Never infer a field from an arbitrary
+# paragraph elsewhere in the section or send the card to a model.
+_LOCAL_ROWS = {
+    'K01': r'(?:Dit geldt voor |Voor wie: )((?:patiënten|cliënten|volwassenen|kinderen|ouderen)\b[^.!?;:\r\n]*)\.?',
+    'K02': r'Setting: [^\W_][^.!?;:\r\n]*\.?',
+    'K03': r'Situatie: [^\W_][^.!?;:\r\n]*\.?',
+    'K04': r'(?:Alleen bij |Voorwaarde: )[^\W_][^.!?;:\r\n]*\.?',
+    'K05': r'Uitzondering: [^\W_][^.!?;:\r\n]*\.?',
+    'K10': r'Dit blijkt uit (?:het |de )?(?:onderzoek|studie|literatuur)\b[^.!?;:\r\n]*\.?',
+}
+
+
+def recommendation_rows(blocks, ranges):
+    """Propose only consecutive, single-purpose rows after the selected core."""
+    tasks = card_tasks('recommendation')
+    core = {a['block_id'] for a in ranges if a['role'] == 'core'}
+    if not core or not core.issubset(block['block_id'] for block in blocks):
+        return [], 0  # No reliable last fragment in this bounded section.
+    last = max(i for i, block in enumerate(blocks) if block['block_id'] in core)
+    # An unselected statement can still intervene within the final block.
+    final = blocks[last]
+    linked = [a for a in ranges if a['block_id'] == final['block_id']]
+    end = max(a['end'] for a in linked if a['role'] == 'core')
+    for anchor in sorted(linked, key=lambda a: a['start']):
+        if anchor['end'] > end and not final['text'][end:anchor['start']].strip():
+            end = anchor['end']
+    if re.search(r'\w', final['text'][end:]):
+        return [], 0
+    rows, by_block = [], {}
+    for block in blocks[last + 1:]:
+        for task, pattern in _LOCAL_ROWS.items():
+            match = re.fullmatch(pattern, block['text'].strip(), re.I)
+            if match:
+                quote = match.group(1) if match.lastindex else match.group()
+                rows.append({'block_id': block['block_id'], 'role': tasks[task]['role'], 'quote': quote})
+                by_block[block['block_id']] = task
+                break
+        else:
+            break
+    kept, dropped = bind({'proposals': rows}, blocks, ranges)
+    for row in kept:
+        row['task'] = by_block[row['block_id']]
+    return kept, dropped
+
+
 def _card(console, actor_id, request):
-    if not isinstance(request, dict) or set(request) != {'snapshot_id', 'annotation_id', 'revision', 'basis'}:
-        raise ConsoleError('annotation_suggestion_invalid')
-    arguments = meaning.read_arguments(actor_id, request)
-    view = meaning.editor.overview(console, annotation_id=request['annotation_id'], **arguments)
-    meaning.require_basis(view, request)
-    entry = next((e for e in view['entries'] if e['annotation_id'] == request['annotation_id']), None)
-    if entry is None or entry['revision'] != request['revision']:
-        raise ConsoleError('annotation_suggestion_stale')
+    arguments, entry = meaning.read_card(console, actor_id, request)
     if entry['status'] == 'withdrawn' or entry.get('disposition') or entry.get('historical_finding'):
         raise ConsoleError('annotation_suggestion_invalid')
     core = [a for a in entry['ranges'] if a['role'] == 'core']
@@ -95,6 +136,9 @@ def suggest(console, *, actor_id, request):
     view = meaning.editor.window(console, block=core[0]['block_id'], **arguments)
     meaning.require_basis(view, request)
     blocks = window(view['blocks'], core[0]['block_id'])
+    if 'question' in request:
+        proposals, dropped = recommendation_rows(blocks, entry['ranges'])
+        return _result(console, request, arguments, proposals, dropped)
     taken = [{key: a[key] for key in ('block_id', 'start', 'end')} for a in entry['ranges']]
     config = meaning.load_llm_provider_config()
     if not config.configured:
@@ -116,13 +160,16 @@ def suggest(console, *, actor_id, request):
         proposals, dropped = bind(json.loads(meaning.extract_output_text(response)), blocks, taken)
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         raise ConsoleError('annotation_suggestion_invalid') from exc
+    return _result(console, request, arguments, proposals, dropped)
+
+
+def _result(console, request, arguments, proposals, dropped):
     current = meaning.editor.basis(console, annotation_id=request['annotation_id'], **arguments)
     meaning.require_basis(current, request)
     if current['revision'] != request['revision']:
         raise ConsoleError('annotation_suggestion_stale')
-    from src.telemetry.hub import record_event
-    record_event('annotation_application_proposal_offered', kind='measurement',
-                 offered={role: sum(p['role'] == role for p in proposals) for role in ROLES}, dropped=dropped)
+    hub.record_event('annotation_application_proposal_offered', kind='measurement',
+                     offered={role: sum(p['role'] == role for p in proposals) for role in ROLES}, dropped=dropped)
     return {'proposals': proposals, 'annotation_id': request['annotation_id'], 'revision': request['revision'],
             'basis': request['basis']}
 
@@ -138,6 +185,5 @@ def record_answers(body):
                 or any(type(n) is not int or not 0 <= n <= MAX_PROPOSALS for n in value.values())):
             raise ConsoleError('annotation_suggestion_invalid')
         counts[answer] = {role: value.get(role, 0) for role in ROLES}
-    from src.telemetry.hub import record_event
-    record_event('annotation_application_proposal_answered', kind='measurement', **counts)
+    hub.record_event('annotation_application_proposal_answered', kind='measurement', **counts)
     return counts

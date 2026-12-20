@@ -23,6 +23,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  const sid=new URL(page.url()).searchParams.get('document');
  await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
   await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  await page.locator('#annotation-question').selectOption('legacy');
  const block=text=>page.locator('[data-source-block]').filter({hasText:text.slice(0,25)});
  const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
  const current=async()=>(await read()).entries.find(e=>e.annotation_id===new URL(page.url()).searchParams.get('annotation'));

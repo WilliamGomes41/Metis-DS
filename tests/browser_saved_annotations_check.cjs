@@ -27,6 +27,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
   await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await page.locator('#annotation-question').selectOption('legacy');
     assert.equal(await page.locator('#annotation-saved').count(),1,'the saved list must stay in the annotation workplace');
     const list=()=>page.locator('#annotation-saved-list li');
     const savedRow=text=>list().filter({hasText:text});
