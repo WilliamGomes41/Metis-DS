@@ -28,3 +28,9 @@ Beide routes gebruiken de bestaande ronde en één POST naar /annotations/finali
 | AC10 | Historie en andere routes behouden | Oude fase, historische kaart, herbouw, terugkeer uit Review en artikelroute gecontroleerd. |
 | AC11 | Eén groep per aanwezig type | [Opgeslagen annotaties](1638/saved.png) en overzicht tellen ook de volgende pagina mee. Bronvolgorde hersteld na terugschakelen. |
 | AC12 | Wisselen zonder verlies | Open details en invoer bleven staan. Na opslaan stond de kaart [in de nieuwe groep](1638/changed.png). Terugnemen werkte in beide tellingen door. |
+
+## Overdracht van het testbewijs
+
+De [CI-run op 10f19baf](https://github.com/WilliamGomes41/Metis-DS/actions/runs/50682870920) bevestigde de twaalf proeven. Toch kon de agentcontrole de overdracht niet vaststellen. De push en de latere aanpassing van de PR-beschrijving startten elk een geslaagde overdrachtscontrole voor dezelfde commit ([eerste run](https://github.com/WilliamGomes41/Metis-DS/actions/runs/50682870884), [tweede run](https://github.com/WilliamGomes41/Metis-DS/actions/runs/50682897766)). De controle op main verlangt precies één resultaat per naam.
+
+Werk voor deze PR de verwijzing naar de geteste toetslijst bij vóór het pushen van de bijbehorende commit. Controleer daarna dat GitHub één geslaagde `handoff-contract` en één geslaagde `test` voor die commit meldt. Leg de onafhankelijke tegenproef en het besluit elk vast als nieuwe reactie.
