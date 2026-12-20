@@ -669,7 +669,7 @@ jobs:
           checker=$(mktemp -d)
           mkdir "$checker/scripts"
           touch "$checker/scripts/__init__.py"
-          for file in agent_proof linear_github_sync compare_suite ci_test_shards ci_move_proof check_move_tests; do
+          for file in agent_proof linear_github_sync compare_suite ci_test_shards ci_move_proof ci_move_evidence check_move_tests; do
             path="scripts/$file.py"
             if git cat-file -e "$BASE_SHA:$path" 2>/dev/null; then
               git show "$BASE_SHA:$path" > "$checker/$path"
