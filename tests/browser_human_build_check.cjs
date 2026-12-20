@@ -112,7 +112,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
     await page.screenshot({path:`${output}/human-stale-${width}.png`,fullPage:true});
   }
-  await page.getByRole('link',{name:'Terug naar documentcontrole'}).click();
+  await page.getByRole('link',{name:'Open de actuele selectie'}).click();
   await page.route('**/annotations/build/api?*', route => route.abort(), {times:1});
   await page.getByRole('button',{name:'Ga door met bouwen',exact:true}).click();
   await page.waitForURL(url => url.pathname === '/annotations/build');

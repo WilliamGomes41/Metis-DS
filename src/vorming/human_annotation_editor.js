@@ -251,7 +251,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     return url;
   }
   async function leaveFor(destination) {
-    if(leaving || saving || finalizing) return;
+    if(leaving || saving || finalizing || withdrawing) return;
     leaving=true;
     meaningRequest?.abort();
     if(queued) {const pending=queued;queued=null;captureSelection(pending,true);}
@@ -1122,20 +1122,96 @@ import {installSharing} from '/annotations/sharing.mjs';
     return [...groups].filter(([,items])=>items.length);
   }
 
+  let withdrawing=false;
+  async function withdrawCard(item) {
+    if(withdrawing || saving || finalizing || changingRound || leaving) return;
+    const feedback=el('saved-feedback');
+    if(dirty!==committed || selected || queued || running || saveIssue || checkSelection) {
+      feedback.textContent='Sla eerst je wijziging op of sluit de kaart.';
+      return;
+    }
+    const back=readerUrl();
+    back.searchParams.set('overview','true');
+    back.hash='annotation-document-check-title';
+    withdrawing=true;
+    workplace.inert=true;
+    const body={
+      snapshot_id:state.snapshot_id,annotation_id:item.annotation_id,command_id:crypto.randomUUID(),
+      expected_revision:item.revision,expected_generation:state.selectionGeneration,
+      expected_objects_revision:state.objects_revision,extraction_hash:state.extraction_hash,
+      normalization:state.normalization,selection:{...item.selection,status:'withdrawn'}
+    };
+    try {
+      const response=await fetch('/annotations/api',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+      });
+      const result=await response.json();
+      if(!response.ok) throw new Error(result.message || 'De selectie is gewijzigd.');
+      if(location.pathname+location.search===back.pathname+back.search) location.reload();
+      else location.assign(back);
+    } catch(error) {
+      withdrawing=false;
+      workplace.inert=false;
+      const link=document.createElement('a');
+      link.href=back;
+      link.addEventListener('click',event=>{
+        if(ordinaryClick(event) && location.pathname+location.search===back.pathname+back.search) {
+          event.preventDefault();
+          location.reload();
+        }
+      });
+      link.textContent='Open de actuele selectie';
+      feedback.replaceChildren(error.message+' ',link);
+      link.focus();
+    }
+  }
+
+  function removeButton(item,text,binding) {
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='remove-card';
+    button.innerHTML='<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></svg>Verwijderen';
+    button.setAttribute('aria-label','Verwijder '+text);
+    if(binding || item.historical) {
+      button.disabled=true;
+      button.title=binding ? 'Dit kennisobject is al gebouwd.' : 'Deze historische versie is beschermd.';
+      button.setAttribute('aria-describedby','protected-'+item.annotation_id);
+    } else button.addEventListener('click',()=>withdrawCard(item));
+    return button;
+  }
+
   function selectionDetails(item,text) {
     const details=document.createElement('details'), summary=document.createElement('summary');
     summary.textContent=typeName(item.object_type)+' · '+text;
     const fields=document.createElement('dl');
-    function field(name,value) {
+    function field(name,value,span) {
       const term=document.createElement('dt'), description=document.createElement('dd');
       term.textContent=name;
       description.textContent=value;
+      if(span) {
+        const place=document.createElement('small');
+        const label=sourceElements.get(span.block_id)?.title || 'Bronblok '+item.places[span.block_id];
+        place.textContent=label+' · teken '+(span.start+1)+'–'+span.end;
+        description.append(place);
+      }
       fields.append(term,description);
     }
-    for(const span of item.ranges) {
+    const spans=[...item.ranges];
+    if(item.pending_range) spans.push(item.pending_range);
+    if(item.recommendation_strength_label) spans.push({...item.recommendation_strength_label,role:'strength_label'});
+    for(const span of spans) {
       const tasks=(span.tasks || []).map(code=>state.card_tasks?.[item.object_type]?.[code]?.label).filter(Boolean);
       const label=tasks.join(', ') || ROLE_LABELS[span.role] || span.role;
-      field(label+(span.shared ? ' (gedeeld)' : ''),span.quote);
+      const shared=span.shared || item.document_links?.some(link=>link.accepted && sameRole(link,span));
+      field(label+(shared ? ' (gedeeld)' : ''),span.quote,span);
+    }
+    const visible=new Set(spans.map(span=>span.block_id+':'+span.start+':'+span.end));
+    for(const [name,value] of Object.entries(item.field_evidence || {})) {
+      const span=value.span;
+      if(span && value.quote && state.selection_fields[name] &&
+         !visible.has(span.block_id+':'+span.start+':'+span.end)) {
+        field(state.selection_fields[name],value.quote,span);
+      }
     }
     if(item.evidence_not_applicable) field('Onderbouwing','Niet van toepassing');
     details.append(summary,fields);
@@ -1179,20 +1255,32 @@ import {installSharing} from '/annotations/sharing.mjs';
         }
         const [link,status,note]=row.children;
         const text=item.ranges?.filter(range=>range.role==='core').map(range=>range.quote).join(' ') || item.pending_range?.quote || item.excerpt || 'Uitspraak nog aanvullen';
-        const chars=Array.from(text),excerpt=chars.slice(0,100).join('')+(chars.length>100 ? '…' : '');
-        link.textContent=excerpt;link.setAttribute('aria-label','Opgeslagen annotatie openen: '+excerpt);
         if(state.selection_types && inDocumentCheck()) {
           const previous=row.querySelector('details');
           if(!previous || row.dataset.revision!==String(item.revision)) {
             const details=selectionDetails(item,text);
             details.open=previous?.open || false;
             previous?.remove();
-            row.append(details);
+            row.querySelector('.remove-card')?.remove();
+            row.querySelector('small.protected')?.remove();
+            const remove=removeButton(item,text,binding);
+            row.append(details,remove);
+            if(remove.disabled) {
+              const reason=document.createElement('small');
+              reason.id='protected-'+id;
+              reason.className='protected';
+              reason.textContent=remove.title;
+              row.append(reason);
+            }
             row.dataset.revision=String(item.revision);
           }
           link.textContent='✎ Bewerken';
           link.setAttribute('aria-label','Bewerk '+text);
           status.hidden=!binding?.pending;note.hidden=true;
+        } else {
+          const chars=Array.from(text),excerpt=chars.slice(0,100).join('')+(chars.length>100 ? '…' : '');
+          link.textContent=excerpt;
+          link.setAttribute('aria-label','Opgeslagen annotatie openen: '+excerpt);
         }
         const focus=item.ranges?.find(range=>range.role==='core') || item.pending_range || item;
         link.href=cardUrl(id,savedCardOrigin(id),focus);
@@ -1206,6 +1294,10 @@ import {installSharing} from '/annotations/sharing.mjs';
       if(list.children[index]!==node) list.insertBefore(node,list.children[index] || null);
     });
     while(list.children.length>children.length) list.lastElementChild.remove();
+    if(state.selection_types) {
+      const build=documentCheckHost.querySelector('[data-confirmed-document-build] button');
+      if(build && !changingRound) build.disabled=!entries.length || state.selectionGeneration!==state.generation;
+    }
     const total=state.source_window || state.selection_types ? state.cardsTotal : entries.length;
     el('saved-summary').textContent=total==null ? 'De opgeslagen annotaties worden geladen.' :
       state.selection_types && inDocumentCheck() ? total+(total===1 ? ' kaart geselecteerd.' : ' kaarten geselecteerd.') :
@@ -1917,6 +2009,7 @@ import {installSharing} from '/annotations/sharing.mjs';
 
   function mountDocumentCheck() {
     const contents=workplace.querySelector('.annotation-contents');
+    sectionRecovery(contents);
     if(contents && contents.parentElement!==checkSidebar) checkSidebar.prepend(contents);
     const panel=documentCheckHost.querySelector('.annotation-document-check');
     if(!panel) {
@@ -1943,12 +2036,16 @@ import {installSharing} from '/annotations/sharing.mjs';
     const findings=panel.querySelector('[data-document-annotation-findings]');
     if(state.selection_types) findings.before(savedDisclosure);
     else findings.after(savedDisclosure);
-    const resume=panel.querySelector('[data-resume-annotations]');
+    const resume=panel.querySelector('[data-resume-annotations]') || checkHeading.querySelector('[data-resume-annotations]');
     const heading=panel.querySelector('#annotation-document-check-title');
     if(heading && resume) {
       resume.href=readerUrl();
       checkHeading.replaceChildren(heading,resume);
       checkHeading.hidden=false;
+    }
+    if(state.selection_types && resume) {
+      const actions=panel.querySelector('[data-document-check-build]');
+      if(actions) actions.prepend(resume);
     }
     checkSidebar.hidden=false;
     el('to-controls').hidden=!controls.hasAttribute('data-card-open');
@@ -1956,6 +2053,30 @@ import {installSharing} from '/annotations/sharing.mjs';
   const contentsMode = document.documentElement.dataset;
   const contentsPreference = 'metis-annotation-contents:annoteren';
   const contentsToggle = () => workplace.querySelector('.annotation-contents-toggle');
+
+  // The only writer of section confirmations is the existing form in Annoteren.
+  function sectionRecovery(contents) {
+    if(!state.selection_types || !inDocumentCheck() || !contents) return;
+    const sections=contents.querySelectorAll('li[data-chapter-status]');
+    sections.forEach((section,index)=>{
+      const form=section.querySelector('form[data-coverage-kind=section]');
+      if(!form) return;
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent='Nakijken in Annoteren';
+      button.setAttribute('aria-label',button.textContent+' · '+section.querySelector('a').title);
+      const block=form.elements.section.value;
+      button.addEventListener('click',()=>{
+        const url=readerUrl({block_id:block});
+        url.searchParams.set('section_offset',String(index-index%state.coverage_page_size));
+        leaveFor(url);
+      });
+      const recovery=document.createElement('div');
+      recovery.dataset.coverageKind='section';
+      recovery.append(button);
+      form.replaceWith(recovery);
+    });
+  }
 
   function syncContentsToggle() {
     const button = contentsToggle();
@@ -2291,7 +2412,13 @@ import {installSharing} from '/annotations/sharing.mjs';
     searchForm.addEventListener('submit',event=>{event.preventDefault();findText(false);});
     more.addEventListener('click',()=>findText(true));
   }
+  const sectionOffset=parameters.get('section_offset');
   let coverageSaving=false, coverageRequest=0, coverageOffset=0, coverageController=null;
+  if(state.selection_types && !inDocumentCheck() && /^\d{1,9}$/.test(sectionOffset)) {
+    coverageOffset=Number(sectionOffset);
+    contentsMode.annotationContents='expanded';
+    syncContentsToggle();
+  }
   async function loadSectionCoverage(offset=coverageOffset) {
     if(!state.source_window || !state.confirmed_document_structure ||
        state.document_round?.phase!=='checking' || coverageSaving || el('document-check-title')) return;
@@ -2334,6 +2461,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     const scroll = [previousList.scrollLeft, previousList.scrollTop];
     contents.outerHTML=next;
     const updated=document.querySelector('.annotation-contents');
+    sectionRecovery(updated);
     updated.querySelector('ul').scrollTo(...scroll);
     syncContentsToggle();
     syncCurrentContents();
@@ -2436,7 +2564,7 @@ import {installSharing} from '/annotations/sharing.mjs';
   });
   function sourceLink(target) {
     const link=target.closest?.('.annotation-contents a,#annotation-search-results a,.annotation-document-check a');
-    if(!link?.hash) return null;
+    if(!link?.hash || link.hasAttribute('data-resume-annotations')) return null;
     const id=anchorId(link.hash);
     if(!id.startsWith('semblock-')) return null;
     const url=new URL(location.href);
@@ -2473,7 +2601,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       if(destination.link.closest('.annotation-contents')) {
         chosenSection=destination.id;
         syncCurrentContents();
-        const resume=checkHeading.querySelector('[data-resume-annotations]');
+        const resume=workplace.querySelector('[data-resume-annotations]');
         if(resume) resume.href=readerUrl();
       }
       followSource(destination.id);
@@ -2557,7 +2685,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       total=data.total;
       for(const row of data.entries) {
         if(rows.has(row.annotation_id)) throw new Error('De selectie is gewijzigd. Open de werkplek opnieuw.');
-        rows.set(row.annotation_id,row);
+        rows.set(row.annotation_id,{...row.selection,...row});
       }
       Object.assign(bindings,data.object_bindings);
     } while(rows.size<total);
@@ -2813,6 +2941,10 @@ import {installSharing} from '/annotations/sharing.mjs';
   }
   el('ready').addEventListener('click',async()=>{
     if(saving || finalizing) return;
+    if(state.selection_types && inDocumentCheck() && requested===entry.annotation_id && state.card_return?.endsWith('#saved-'+requested)) {
+      if(await saveCard()) await leaveFor(cardReturn());
+      return;
+    }
     if(built()) {
       if(await saveCard()) await openDocumentCheck();
       return;
@@ -2834,7 +2966,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     const buildForm=form.matches('[data-confirmed-document-build]');
     if(!buildForm && !form.matches('[data-annotation-round]')) return;
     event.preventDefault();
-    if(changingRound || saving || finalizing) return;
+    if(changingRound || saving || finalizing || withdrawing) return;
     if(buildForm && state.selection_types && (!state.cardsTotal || state.selectionGeneration!==state.generation)) {
       el('document-check-feedback').textContent='Wacht tot de actuele selectie is geladen.';
       return;
@@ -2886,6 +3018,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       if(!submitted) {
         if(submitter) submitter.disabled=false;
         changingRound=false;
+        if(buildForm && state.selection_types) renderSavedAnnotations();
       }
     }
   });

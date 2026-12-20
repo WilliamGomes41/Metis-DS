@@ -445,6 +445,7 @@ jobs:
           export METIS_BROWSER_EXECUTABLE="$(node -e 'process.stdout.write(require(process.env.METIS_PLAYWRIGHT_MODULE).chromium.executablePath())')"
           pytest -v --junitxml=output/browser.xml --basetemp="$RUNNER_TEMP/metis-browser-proof" \
             tests/test_browser_evidence.py tests/test_browser_knowledge_context.py tests/test_browser_deploy_check.py \
+            tests/test_guideline_selection_overview.py \
             tests/test_browser_source_selection.py tests/test_browser_view_check.py \
             tests/test_browser_metis_explained.py tests/test_ko_review_discrepancy_browser.py \
             tests/test_ko3_readiness_browser.py tests/test_ko4_transitions_browser.py \

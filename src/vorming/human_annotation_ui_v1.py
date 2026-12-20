@@ -663,8 +663,9 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                       'expected_generation': str(state['generation']), 'expected_revision': state['objects_revision']}
             hidden = ''.join(f'<input type="hidden" name="{key}" value="{esc(value)}">' for key, value in fields.items())
             action = 'Ga door met bouwen' if guideline else 'Afronden en bouwen'
+            pending = ' disabled' if guideline else ''
             body += ('<form method="post" action="/annotations/finalize" data-confirmed-document-build>'
-                     + hidden + f'<button class="btn-primary" type="submit">{action}</button></form>')
+                     + hidden + f'<button class="btn-primary" type="submit"{pending}>{action}</button></form>')
         return body + '</div></section>'
 
     @app.get('/annotations/source-status', response_class=JSONResponse)
@@ -817,6 +818,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         page_options = ''.join('<option value="source-page-'+str(p)+'">Pagina '+str(p)+'</option>' for p in pages)
         from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
         if envelope['class'] == 'richtlijn' and not published:
+            state['coverage_page_size'] = editor_read.COVERAGE_PAGE
+            state['selection_fields'] = FIELD_LABELS
             state['selection_types'] = {**TYPES, 'definition': 'Begripsomschrijving'}
         state['kinds'] = [{'value':key,'label':label} for key,label in TYPES.items() if key in CLOSED_OBJECT_TYPES]
         query = request.query_params
@@ -942,7 +945,13 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 #annotation-order{min-height:2.75rem;font:inherit}
 #annotation-saved-list h3{margin:.5rem 0 0;font-size:1rem}
 #annotation-document-check-sidebar div.annotation-check-saved #annotation-saved-list{max-height:none;overflow:visible}
-#annotation-saved-list li:has(details){display:flex;flex-direction:column}
+#annotation-saved-list li:has(details){display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .75rem}
+#annotation-saved-list li>details{flex-basis:100%;min-width:0}
+#annotation-saved-list .remove-card{font:inherit;background:transparent;color:var(--paars);border:0;cursor:pointer;min-height:2.75rem;display:flex;align-items:center;gap:.35rem}
+#annotation-saved-list .remove-card:disabled{color:var(--muted);cursor:default}
+#annotation-saved-list dt{font-weight:600}
+#annotation-saved-list small{display:block;color:var(--muted)}
+#annotation-saved-list summary:focus-visible{outline:2px solid var(--paars);outline-offset:-2px}
 #annotation-saved-list li>details{order:-1}
 #annotation-saved-list summary{cursor:pointer;min-height:2.75rem;padding-block:.5rem}
 #annotation-saved-list dd{margin:0 0 .75rem;white-space:pre-wrap}
@@ -1156,15 +1165,22 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 overview_hash=str(form.get('overview_hash') or ''), expected_generation=generation,
                 expected_revision=str(form.get('expected_revision') or ''))
         except ConsoleError as error:
-            if error.code in {'not_authenticated', 'researcher_role_required', 'reviewer_not_named_on_snapshot'}:
+            if error.code in {'researcher_role_required', 'reviewer_not_named_on_snapshot'}:
+                return HTMLResponse('Geen toegang tot deze bouwopdracht.', status_code=403,
+                                    headers={'Cache-Control': 'no-store'})
+            if error.code == 'not_authenticated':
                 raise
             params = {'document': document, 'overview': 'true'}
             if form.get('annotation'):
                 params['annotation'] = str(form['annotation'])
             return_url = '/annotations?' + urlencode(params) + '#annotation-document-check-title'
-            body = '<h1>Document nog niet afgesloten</h1><p role="alert">'+esc(ERRORS.get(error.code,
-                'Afsluiten is niet gelukt. Je opgeslagen annotaties blijven bewaard.'))+'</p>'
-            body += '<p><a href="'+esc(return_url)+'">Terug naar documentcontrole</a></p>'
+            guideline = console._envelope(document)['class'] == 'richtlijn'
+            message = ERRORS.get(error.code, 'Afsluiten is niet gelukt. Je opgeslagen annotaties blijven bewaard.')
+            if guideline and error.code == 'annotation_overview_stale':
+                message = 'De selectie of het document is gewijzigd. Bekijk de actuele selectie voordat je bouwt.'
+            body = '<h1>Document nog niet afgesloten</h1><p role="alert">'+esc(message)+'</p>'
+            label = 'Open de actuele selectie' if guideline else 'Terug naar documentcontrole'
+            body += '<p><a href="'+esc(return_url)+'">' + label + '</a></p>'
             return HTMLResponse(page(nav(actor,'selection')+'<section class="room">'+body+'</section>', title='Document controleren'),
                                 status_code=409, headers={'Cache-Control':'no-store'})
         from src.vorming.worker_handover_v1 import native_attempt
@@ -1227,7 +1243,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             body += (f'<form method="post" action="/annotations/build/recovery">{fields}'
                      '<label>Behandelaar <select name="recipient" required>'
                      '<option value="">Kies een bevoegde behandelaar</option>' + options + '</select></label>'
-                     f'<p><button class="btn-primary" type="submit">{action}</button></p></form>')
+                     f'<p><button class="btn-primary" type="submit"{pending}>{action}</button></p></form>')
         else:
             body += '<p>Wijs eerst een bevoegde researcher of reviewer aan volgens de bestaande afspraken voor dit document.</p>'
         body += ('<details><summary>Technische details</summary>'

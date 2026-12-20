@@ -411,14 +411,7 @@ def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, 
             for e in entries:
                 payload = cards_by_id[e['annotation_id']]['payload']
                 if selection:
-                    e['object_type'] = payload.get('object_type')
-                    e['ranges'] = [dict(a) for a in payload['ranges']]
-                    ids.update(a['block_id'] for a in e['ranges'])
-                    if payload.get('pending_range'):
-                        e['pending_range'] = dict(payload['pending_range'])
-                        ids.add(e['pending_range']['block_id'])
-                    if payload.get('evidence_not_applicable'):
-                        e['evidence_not_applicable'] = True
+                    ids.update(selection_block_ids(payload))
                     continue
                 tasks = card_tasks(payload.get('object_type')) if (not historical_finding(payload)
                     and any(a['role'] == 'core' for a in payload['ranges'])) else {}
@@ -431,15 +424,21 @@ def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, 
                 ids.update(a['block_id'] for a in e['shareable'])
         blocks={b['block_id']:b for b in source.read_blocks(con,nav,header,block_ids=ids)}
         if selection:
+            from src.vorming.human_annotation_preview_v1 import witnessed_selection
+
             positions = source.ordinals(con, nav, header, ids)
         for e in entries:
             if selection:
                 first = min(e['cores'], key=lambda a: (positions[a['block_id']], a['start']))
                 e['source_order'] = [positions[first['block_id']], first['start']]
-                for anchor in [*e['ranges'], e.get('pending_range')]:
+                payload = cards_by_id[e['annotation_id']]['payload']
+                anchors = [*payload['ranges'], *payload.get('declined_context', [])]
+                for anchor in [*anchors, payload.get('pending_range'), payload.get('recommendation_strength_label')]:
                     if anchor:
-                        anchor['quote'] = literal_quote(anchor, blocks)
-                        del anchor['quote_sha256']
+                        literal_quote(anchor, blocks)
+                e['selection'] = witnessed_selection(payload, blocks)
+                e['historical'] = historical_finding(payload)
+                e['places'] = {key: positions[key] + 1 for key in selection_block_ids(payload)}
             for anchor in e.get('shareable', []):
                 anchor['quote'] = literal_quote(anchor, blocks)
                 del anchor['quote_sha256']

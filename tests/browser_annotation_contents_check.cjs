@@ -155,8 +155,11 @@ const preference = 'metis-annotation-contents:annoteren';
     assert.equal(await toggle.isVisible(), false);
     await toc.getByRole('button', {name:'Dekking hele richtlijn controleren'}).click();
     await toc.locator('[data-section-status=open]').first().waitFor();
+    await toc.getByRole('button',{name:/Nakijken in Annoteren/}).first().click();
     await toc.getByRole('button', {name:'Markeer als nagekeken', exact:false}).first().click();
     await toc.locator('[data-section-status=checked]').waitFor();
+    await page.getByRole('link',{name:'Open selectieoverzicht'}).click();
+    await page.locator('#annotation-document-check-title').waitFor();
     let releaseCoverage;
     const coverageGate = new Promise(resolve => { releaseCoverage = resolve; });
     await page.route('**/annotations/section-coverage?*', async route => {
