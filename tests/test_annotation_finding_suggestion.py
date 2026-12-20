@@ -69,22 +69,32 @@ def test_explicit_guideline_questions_are_local_and_read_only(
                 basis={key: initial[key] for key in meaning.BASIS})
     client = TestClient(production_app(console), base_url='https://testserver')
     client.post('/login', data={'username': 'annotator', 'password': 'annotation-secret'})
-    answers = {}
+    tasks = ('K11',) if question == 'definition' else ('K04', 'K10')
+    rows = []
+    missing = {key: value for key, value in body.items() if key != 'question'}
     for route in ('suggest', 'application-proposal'):
         path = '/annotations/' + route
-        response = client.post(path, json=body)
-        assert response.status_code == 200, response.text
-        answers[route] = response.json()
-        assert answers[route]['basis'] == body['basis'] and answers[route]['revision'] == 1
-        assert client.post(path, json={**body, 'revision': 2}).status_code == 409
-        for other in QUESTIONS.keys() - {question}:
-            assert client.post(path, json={**body, 'question': other}).status_code == 422
-        if question == FINDING:
-            missing = {key: value for key, value in body.items() if key != 'question'}
+        for _ in range(2):
             assert client.post(path, json=missing).status_code == 422
-    proposal = answers['suggest']
-    assert proposal['object_type'] == question
-    rows = answers['application-proposal']['proposals']
+        assert client.post(path, json={**missing, 'revision': 2}).status_code == 409
+    assert client.post('/annotations/application-proposal', json=body).status_code == 422
+    for task in (None, *tasks):
+        path = '/annotations/application-proposal' if task else '/annotations/suggest'
+        query = dict(body, task=task) if task else body
+        response = client.post(path, json=query)
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result['basis'] == body['basis'] and result['revision'] == 1
+        assert client.post(path, json=query).json() == result
+        assert client.post(path, json={**query, 'revision': 2}).status_code == 409
+        for other in QUESTIONS.keys() - {question}:
+            assert client.post(path, json={**query, 'question': other}).status_code == 422
+        if task:
+            assert result['task'] == task
+            rows.extend(result['proposals'])
+        else:
+            proposal = result
+            assert proposal['object_type'] == question
     assert [(row['task'], row['quote']) for row in rows] == (
         [] if question == 'definition' else [('K04', CONDITION), ('K10', EVIDENCE)])
     assert all(row['role'] == card_tasks(question)[row['task']]['role'] for row in rows)
@@ -114,6 +124,8 @@ def test_authority_and_concurrent_switch_are_checked_on_both_routes(
     initial = annotation.overview(console, actor_id=actor, snapshot_id=sid)
     body = dict(snapshot_id=sid, annotation_id=cmd['annotation_id'], revision=1, question=FINDING,
                 basis={key: initial[key] for key in meaning.BASIS})
+    if route is application.suggest:
+        body['task'] = 'K04'
     with pytest.raises(ConsoleError, match='reviewer_not_named_on_snapshot'):
         route(console, actor_id=outsider['account_id'], request=body)
     basis = meaning.editor.basis
@@ -139,13 +151,22 @@ def test_authority_and_concurrent_switch_are_checked_on_both_routes(
     ('richtlijn', FINDING, 'explanation'),
     ('richtlijn', FINDING, None),
     ('richtlijn', FINDING, [FINDING]),
+    ('richtlijn', 'explanation', 'explanation'),
+    ('richtlijn', 'condition', 'condition'),
+    ('richtlijn', 'exception', 'exception'),
 ])
 def test_wrong_profile_unselected_or_forged_card_is_rejected(monkeypatch, route, profile, stored, question):
     basis = dict.fromkeys(meaning.BASIS, 'value')
+    basis['generation'] = 1
     entry = {'annotation_id': 'a', 'revision': 1, 'object_type': stored}
     view = {**basis, 'document_class': profile, 'entries': [entry]}
     monkeypatch.setattr(meaning.editor, 'overview', lambda *args, **kwargs: view)
     body = dict(snapshot_id='value', annotation_id='a', revision=1, basis=basis, question=question)
+    if profile == 'richtlijn':
+        with pytest.raises(ConsoleError, match='annotation_suggestion_invalid'):
+            route(None, actor_id='owner', request={k: v for k, v in body.items() if k != 'question'})
+    if route is application.suggest:
+        body['task'] = 'K04'
     with pytest.raises(ConsoleError, match='annotation_suggestion_invalid'):
         route(None, actor_id='owner', request=body)
 

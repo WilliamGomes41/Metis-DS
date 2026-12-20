@@ -43,16 +43,15 @@ const assert=require('node:assert/strict');
   releaseModule();await page.waitForLoadState('load');
   await page.unroute('**/annotations/assets/*/binding.mjs');
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
-  await page.locator('#annotation-question').selectOption('legacy');
+  await page.locator('#annotation-question').selectOption('recommendation');
   assert.equal(await page.locator('#annotation-steps').isVisible(),false);
   const row=key=>page.locator('#annotation-simple-rows dd[data-row='+key+']');
   await tasks.selectText(page,page.locator('[data-source-block]').filter({hasText:'Beoordeel de huid.'}),'Beoordeel de huid.');
   await row('core').getByText('Beoordeel de huid.',{exact:true}).waitFor();
-  // #1067: a slow check (as in CI) keeps 'Gereed' running; the kind control must wait instead of completing that save.
+  // A slow check must not turn a core edit into a completed card.
   await page.route('**/annotations/check**',async route=>{await new Promise(r=>setTimeout(r,1500));await route.continue();});
-  await page.locator('#annotation-ready:enabled').click();
-  await page.locator('#annotation-simple-type').waitFor();
-  await page.locator('#annotation-simple-type-select').selectOption('recommendation');
+  await tasks.choose(page,'core');
+  await page.locator('#annotation-editor-inputs:enabled').waitFor();
   const condition=page.locator('[data-source-block]').filter({hasText:'Alleen bij klachten.'});
   const blockId=await condition.getAttribute('data-source-block');
   // The card renders the edit before autosave commits it. Wait for the POST

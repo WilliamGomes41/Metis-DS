@@ -1,3 +1,4 @@
+// Articles retain the broad proposal route and the general kind selector.
 const {chromium}=require(process.env.METIS_PLAYWRIGHT_MODULE || 'playwright');
 const assert=require('node:assert/strict');const fs=require('node:fs');
 const tasks=require('./browser_annotation_tasks.cjs');
@@ -16,12 +17,12 @@ const tasks=require('./browser_annotation_tasks.cjs');
  const core='Het zorgplan is een overzicht van afspraken.';
  await page.locator('[name=file]').setInputFiles({name:'meaning.html',mimeType:'text/html',buffer:Buffer.from('<html><body><h1>Begrip</h1><p>'+core+'</p><p>Een zorgplan is een overzicht van afspraken.</p><p>Foutvoorbeeld voor handmatig herstel.</p><p>De huid is droog en de huid is rood.</p><p>Controleer de huid dagelijks.</p><p>Doe dit elke ochtend.</p></body></html>')});
  for(const [name,value] of Object.entries({title:'Voorstel controleren',version:'1',date:'2026-11-11',family:'test'}))await page.locator(`[name=${name}]`).fill(value);
- await page.locator('[name=class_]').selectOption('richtlijn');await page.locator('[name=review_option][value=uploader_sole]').check();
+ await page.locator('[name=class_]').selectOption('artikel');await page.locator('[name=review_option][value=uploader_sole]').check();
  await Promise.all([page.waitForURL(u=>u.pathname==='/annotations'),page.locator('#ingest-submit').click()]);
  const sid=new URL(page.url()).searchParams.get('document');
  await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
   await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();await page.locator('#annotation-editor-inputs:enabled').waitFor();
-  await page.locator('#annotation-question').selectOption('legacy');
+  assert.equal(await page.locator('#annotation-question').count(),0);
  await page.locator('.annotation-instruction summary').click();await page.getByText('Wijs een eigen uitspraak aan:',{exact:false}).waitFor();await page.locator('.annotation-instruction summary').click();
  const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
  const current=async()=>(await read()).entries.find(e=>e.annotation_id===new URL(page.url()).searchParams.get('annotation'));
@@ -136,7 +137,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  // 4. Besluit William 2026-11-14: switching away and back restores Metis' proposal, also direction.
  await page.goto(base+'/annotations?'+new URLSearchParams({document:sid}));
  await page.locator('#annotation-editor-inputs:enabled').waitFor();
- await page.locator('#annotation-question').selectOption('legacy');
+ assert.equal(await page.locator('#annotation-question').count(),0);
  const advice=page.locator('[data-source-block]').filter({hasText:'Controleer de huid'});
  await tasks.addAs(page,advice,'Controleer de huid dagelijks.','core');
  await page.locator('#annotation-simple-type-select:enabled').waitFor();

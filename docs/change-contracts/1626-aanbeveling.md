@@ -8,7 +8,7 @@ Rewrite risk: none
 
 ## Instructie voor de annotator
 
-1. Open een bewerkbare richtlijn. Kies bij **Centrale vraag** de vraag over de aanbeveling. De vragen over begrippen en kennisbevindingen worden in volgende werkpakketten actief. Gebruik in de tussentijd **Andere uitspraak (bestaande werkwijze)** voor die uitspraken.
+1. Open een bewerkbare richtlijn. Kies bij **Centrale vraag** de vraag over de aanbeveling. Kies voor andere uitspraken **Begripsomschrijving** of **Kennisbevinding**.
 2. Selecteer de volledige handeling, inclusief woorden die de strekking bepalen, zoals ‘overweeg’, ‘geen’ of ‘alleen’. Kies **Uitspraak** bij de tekst. Voeg bij een opsomming de aanhef, de relevante delen en de verbindende voorwaarde toe aan dezelfde kaart. Geef zelfstandige uitspraken elk een kaart.
 3. Met de muis of Shift en de pijltjestoetsen kies je tekst. Escape sluit het menu. Met **−** verwijder je alleen het betreffende deel. Selecteer het opnieuw en voeg het weer toe met **Uitspraak**. Controleer de volgorde en de bronmarkeringen.
 4. Wijs een afzonderlijk sterktelabel apart aan. Controleer de richting van de handeling los van de sterkte van de aanbeveling en de kwaliteit van het bewijs. Neem een ontbrekend deel van de uitspraak op als de strekking onduidelijk blijft. De reviewer beoordeelt open betekenisvragen.
@@ -21,10 +21,10 @@ Rewrite risk: none
 flowchart TD
     A[Bewerkbare richtlijn] --> B{Centrale vraag}
     B -->|Aanbeveling| C[Annotator kiest Uitspraak bij de bron]
-    B -->|Andere uitspraak| D[Bestaande typering en voorstellen]
+    B -->|Begripsomschrijving of Kennisbevinding| D[Annotator volgt de gekozen vraag op dezelfde kaart]
     C --> E[Metis controleert de aangewezen tekst met lokale regels]
     E --> F[Annotator beoordeelt context en afzonderlijk sterktelabel]
-    F -->|Op verzoek| G[Metis zoekt expliciete aansluitende regels]
+    F -->|Op verzoek| G[Metis zoekt per ontbrekend veld]
     G --> H[Annotator accepteert of weigert per voorstel]
     H --> I[Opslaan en heropenen]
     F --> I
@@ -52,7 +52,7 @@ K11–K13 ontbreken bij Aanbeveling.
 | K09 | Overwegingen | evidence / explains |
 | K10 | Wetenschappelijke onderbouwing | evidence / supported_by |
 
-De knop herkent nu expliciete aansluitende regels voor K01–K05 en K10 binnen het bestaande bronvenster. Een onderbreking of een kern buiten dat venster stopt deze herkenning. Handmatige koppeling blijft mogelijk. De afzonderlijke zoekers en verdere onderscheiding per veld volgen in MET-312. K02 en K03 krijgen elk hun eigen taakcode en delen de bestaande opslagrol. Ook K08 en K09 delen nog een functie. De keuze zelf voegt geen opslagveld toe. MET-314 behandelt de afbouw van de oude route.
+**Toepassing automatisch invullen** zoekt op verzoek per ontbrekend veld. Controleer ieder voorstel aan de bron. Je kunt ook zelf een passage selecteren en bij **Onderbouwing** kiezen voor **Rationale**, **Overwegingen** of **Wetenschappelijke onderbouwing**. De kaart bewaart de gekozen functies afzonderlijk, ook als meerdere functies bij dezelfde tekst horen.
 
 ## Grenzen en herstel
 

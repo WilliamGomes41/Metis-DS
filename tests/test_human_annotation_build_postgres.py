@@ -18,7 +18,7 @@ from src.vorming import human_annotation_v1 as annotation
 from src.vorming import human_annotation_build_v1 as build
 from src.vorming.source_bound_fields_v3 import FIELDS
 from tests.production_support import restart_production
-from tests.test_human_annotation_postgres import anchor, command
+from tests.test_human_annotation_postgres import anchor, command, prior_guideline_card
 
 
 def saved_source(production_console, tmp_path, *, review_option=None, four_eyes=False, source_status="unknown",
@@ -58,7 +58,7 @@ def saved_source(production_console, tmp_path, *, review_option=None, four_eyes=
         condition=anchor(view,'Alleen',role='condition')
         fields['condition_span']={'span':{k:condition[k] for k in ('block_id','start','end')},
                                   'quote':condition['quote'],'missing_reason':None}
-    annotation.save(console, actor_id=actor, **request)
+    prior_guideline_card(console, actor, request)
     if for_build:
         open_document_check(console, actor, sid)
     return console, actor, sid, request
@@ -423,7 +423,7 @@ def test_multiple_core_ranges_across_paragraphs_build_one_claim_with_essential_c
     fields.update(type_evidence_spans={'core':True},support_span={'core':True})
     request = command(view, ranges=[first,last,condition], status='ready')
     request['selection'].update(object_type='explanation', evidence_not_applicable=True, field_evidence=fields)
-    annotation.save(console, actor_id=actor, **request)
+    prior_guideline_card(console, actor, request)
     open_document_check(console, actor, sid)
     receipt = build.finalize(console, actor_id=actor, **closing(build.overview(console, actor_id=actor, snapshot_id=sid)))
     from src.vorming.worker_handover_v1 import native_attempt

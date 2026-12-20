@@ -120,7 +120,7 @@ async function checkColdModules(browser, page, base, first) {
     const anchor = await last.getAttribute('data-source-block');
     const saved=page.waitForResponse(response=>new URL(response.url()).pathname==='/annotations/api'
       && response.request().method()==='POST' && response.ok());
-    await page.locator('#annotation-question').selectOption('legacy');
+    await page.locator('#annotation-question').selectOption('recommendation');
     await last.focus();
     await page.keyboard.press('Home');
     await page.keyboard.press('Shift+ArrowRight');
@@ -157,7 +157,7 @@ async function checkColdModules(browser, page, base, first) {
     assert.ok(!(await editor.text()).includes('data-section-status="'));
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     await Promise.all(pending);
-    await page.locator('#annotation-question').selectOption('legacy');
+    await page.locator('#annotation-question').selectOption('recommendation');
     await last.focus(); await page.keyboard.press('Home'); await page.keyboard.press('Shift+ArrowRight');
     await page.getByRole('button',{name:'Toevoegen als uitspraak',exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>getSelection().toString()),'L',

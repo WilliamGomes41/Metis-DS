@@ -71,7 +71,7 @@ def guideline(production_console, tmp_path):
         selection = command['selection']
         if statement == CHECK:
             selected = anchor(view, CONDITION, role='condition')
-            selection['ranges'] += [selected, anchor(view, WHY, role='evidence', function='explains')]
+            selection['ranges'] += [selected, dict(anchor(view, WHY, role='evidence', function='explains'), tasks=['K08'])]
             selection['field_evidence']['condition_span'] = {
                 'span': span(selected), 'quote': CONDITION, 'missing_reason': None}
         elif statement == RECORD:

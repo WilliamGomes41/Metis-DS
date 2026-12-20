@@ -113,7 +113,7 @@ async function exercise({newContext}) {
   assert.equal(calls.length, 4, 'Document edits must not run broad suggestion requests');
   await page.reload();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
-  await page.locator('#annotation-question').selectOption('legacy');
+  await page.locator('#annotation-question').selectOption('recommendation');
   await summary.click();
   for (const role of Object.keys(source)) await saved(role).waitFor();
   await page.setViewportSize({width: 390, height: 844});
@@ -123,7 +123,7 @@ async function exercise({newContext}) {
   await summary.click();
 
   await tasks.addAs(page, block(core), core, 'core');
-  await page.locator('#annotation-simple-type-select:enabled').waitFor();
+  await page.locator('#annotation-editor-inputs:enabled').waitFor();
   const row = role => page.locator('#annotation-simple-rows dd[data-row=' + role + ']');
   for (const [role, text] of Object.entries(source)) {
     await row(role).getByText(text, {exact: true}).waitFor();

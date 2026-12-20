@@ -47,9 +47,9 @@ def _document(production_console, tmp_path, *, option, four_eyes):
         start = core['quote'].index(text)
         fields[field] = {'span': {'block_id': core['block_id'], 'start': start, 'end': start + len(text)},
                          'missing_reason': None, 'quote': text}
-    fields.update(type_evidence_spans={'core': True}, support_span={'core': True})
+    fields.update(type_evidence_spans={'core': True}, factual_claim_span={'core': True})
     request = command(view, ranges=[core], status='ready')
-    request['selection'].update(object_type='explanation', evidence_not_applicable=True, field_evidence=fields)
+    request['selection'].update(object_type='factual_finding', evidence_not_applicable=True, field_evidence=fields)
     annotation.save(console, actor_id=uploader, **request)
     execute_build(console, uploader, sid)
     oid = next(o['object_id'] for o in console.snapshot_objects(sid) if (o.get('metadata') or {}).get('human_annotation'))

@@ -4,6 +4,7 @@
 # release-control-evidence: kwaliteit
 # release-control-evidence: opslag concurrent stale recovery
 """
+from functools import partial
 from uuid import uuid4
 
 import pytest
@@ -98,7 +99,11 @@ def test_recommendation_local_rows_keep_literals_and_stop_at_another_statement()
     ]
     blocks = [dict(block_id=str(i), text=text, start=0) for i, text in enumerate(texts)]
     core = {'block_id': '0', 'start': 0, 'end': len(texts[0]), 'role': 'core'}
-    result, _ = proposals.recommendation_rows(blocks, [core])
+    def read_fields(ranges):
+        return [row for task in proposals.card_tasks('recommendation')
+                for row in proposals.adjacent_rows(blocks, ranges, 'recommendation', task)[0]]
+
+    result = read_fields([core])
     assert [(p['task'], p['role'], p['quote']) for p in result] == [
         ('K01', 'population', 'patiënten in de thuiszorg'),
         ('K02', 'scope', texts[2]), ('K03', 'scope', texts[3]),
@@ -107,7 +112,7 @@ def test_recommendation_local_rows_keep_literals_and_stop_at_another_statement()
     for p in result:
         assert texts[int(p['block_id'])][p['start']:p['end']] == p['quote']
     linked = {**result[0], 'role': 'context'}
-    repeated, _ = proposals.recommendation_rows(blocks, [core, linked])
+    repeated = read_fields([core, linked])
     assert repeated == result[1:]
 
 
@@ -121,8 +126,8 @@ def test_incomplete_core_window_never_links_the_first_fragments_neighbours(other
     core = [{'role': 'core', 'block_id': b['block_id'], 'start': 0, 'end': len(b['text'])}
             for b in (blocks[0], blocks[-1])]
     window = proposals.window(blocks, 'a')
-    assert proposals.recommendation_rows(window, core[:1])[0]
-    assert proposals.recommendation_rows(window, core) == ([], 0)
+    assert proposals.adjacent_rows(window, core[:1], 'recommendation', 'K04')[0]
+    assert proposals.adjacent_rows(window, core, 'recommendation', 'K04') == ([], 0)
 
 
 def test_application_rows_must_belong_to_the_selected_statement_even_within_one_block():
@@ -130,7 +135,8 @@ def test_application_rows_must_belong_to_the_selected_statement_even_within_one_
     core = {'role': 'core', 'block_id': 'a', 'start': 0, 'end': len(blocks[0]['text'])}
     blocks[0]['text'] += ' Breng een zalf aan.'
     blocks[1]['text'] = 'Alleen bij ernstige klachten.'
-    assert proposals.recommendation_rows(blocks, [core]) == ([], 0)
+    for task in proposals.card_tasks('recommendation'):
+        assert proposals.adjacent_rows(blocks, [core], 'recommendation', task) == ([], 0)
 
 
 @pytest.mark.parametrize('other', [
@@ -143,7 +149,8 @@ def test_recommendation_ignores_unclear_or_unrelated_rows(other):
     blocks = _blocks()
     blocks[1]['text'] = other
     core = {'block_id': 'a', 'start': 0, 'end': len(blocks[0]['text']), 'role': 'core'}
-    assert proposals.recommendation_rows(blocks, [core]) == ([], 0)
+    for task in proposals.card_tasks('recommendation'):
+        assert proposals.adjacent_rows(blocks, [core], 'recommendation', task) == ([], 0)
 
 
 def test_definition_requires_an_explicit_link_to_the_literal_term_in_the_same_section():
@@ -194,10 +201,11 @@ def test_definition_does_not_open_a_window_without_an_actionable_boundary(monkey
         entry['ranges'].append(dict(role='condition', block_id='b', start=0, end=6))
     else:
         fields['condition_span'] = {'span': fields['definiens_span']['span']}
-    request = dict(question='definition', annotation_id='id', revision=1, basis=dict.fromkeys(meaning.BASIS))
+    request = dict(snapshot_id='snap', question='definition', task='K11', annotation_id='id', revision=1,
+                   basis=dict.fromkeys(meaning.BASIS, 1))
     monkeypatch.setattr(meaning, 'read_card', lambda *args: ({}, entry))
     monkeypatch.setattr(meaning.editor, 'basis', lambda *args, **kwargs: dict(request['basis'], revision=1))
-    monkeypatch.setattr(meaning.editor, 'window', lambda *args, **kwargs: pytest.fail('unexpected window'))
+    monkeypatch.setattr(proposals.fields, 'read_source', lambda *args: pytest.fail('unexpected window'))
     monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model request'))
     assert proposals.suggest(None, actor_id='owner', request=request)['proposals'] == []
 
@@ -209,7 +217,7 @@ def test_application_request_is_local_read_only_and_bound_to_stored_question(
     annotation.save(console, actor_id=actor, **cmd)
     before = annotation.overview(console, actor_id=actor, snapshot_id=sid)
     body = dict(snapshot_id=sid, annotation_id=cmd['annotation_id'], revision=1,
-                question='recommendation', basis={k: before[k] for k in meaning.BASIS})
+                question='recommendation', task='K04', basis={k: before[k] for k in meaning.BASIS})
     monkeypatch.setattr(meaning, 'load_llm_provider_config', lambda: pytest.fail('unexpected model request'))
     client = TestClient(production_app(console), base_url='https://testserver')
     client.post('/login', data={'username': 'annotator', 'password': 'annotation-secret'})
@@ -240,10 +248,10 @@ def test_updated_card_rejects_late_application_rows_and_still_supports_legacy_re
                     basis={k: state[k] for k in meaning.BASIS})
 
     initial = request(1)
-    derive = proposals.recommendation_rows
+    derive = proposals.adjacent_rows
 
-    def change_question(blocks, ranges):
-        rows = derive(blocks, ranges)
+    def change_question(blocks, ranges, kind, task):
+        rows = derive(blocks, ranges, kind, task)
         assert rows[0]
         update = dict(cmd, command_id=str(uuid4()), expected_revision=1,
                       expected_generation=initial['basis']['generation'],
@@ -251,16 +259,36 @@ def test_updated_card_rejects_late_application_rows_and_still_supports_legacy_re
         annotation.save(console, actor_id=actor, **update)
         return rows
 
-    monkeypatch.setattr(proposals, 'recommendation_rows', change_question)
+    monkeypatch.setattr(proposals, 'adjacent_rows', change_question)
     with pytest.raises(ConsoleError, match='annotation_suggestion_stale'):
-        proposals.suggest(console, actor_id=actor, request=dict(initial, question='recommendation'))
+        proposals.suggest(console, actor_id=actor, request=dict(initial, question='recommendation', task='K04'))
     current = request(2)
     with pytest.raises(ConsoleError, match='annotation_suggestion_invalid'):
-        proposals.suggest(console, actor_id=actor, request=dict(current, question='recommendation'))
+        proposals.suggest(console, actor_id=actor, request=dict(current, question='recommendation', task='K04'))
     configure(monkeypatch)
+    calls = []
+
+    def transport(url, headers, body, limits):
+        calls.append(body['text']['format']['name'])
+        return provider({'proposals': [item]})
+
+    monkeypatch.setattr(meaning, 'logged_post_json', transport)
     item = anchor(view, 'Alleen bij klachten.', role='condition')
-    monkeypatch.setattr(meaning, 'logged_post_json', lambda *args: provider({'proposals': [item]}))
-    result = proposals.suggest(console, actor_id=actor, request=current)
-    assert result['proposals'] == [{k: item[k] for k in ('block_id', 'start', 'end', 'role', 'quote')}]
+    with pytest.raises(ConsoleError, match='annotation_suggestion_invalid'):
+        proposals.suggest(console, actor_id=actor, request=current)
+    assert calls == []
     saved = annotation.overview(console, actor_id=actor, snapshot_id=sid)['entries'][0]
     assert saved['object_type'] == 'definition' and saved['revision'] == 2
+
+    # The same legacy input shape is still valid for an article.
+    console, actor, _, sid, view, _ = source(partial(production_console, isolated=True),
+                                             tmp_path / 'article', profile='artikel')
+    cmd = command(view, ranges=[anchor(view, 'Controleer')])
+    cmd['selection']['object_type'] = 'definition'
+    annotation.save(console, actor_id=actor, **cmd)
+    before = annotation.overview(console, actor_id=actor, snapshot_id=sid)
+    item = anchor(view, 'Alleen bij klachten.', role='condition')
+    result = proposals.suggest(console, actor_id=actor, request=request(1))
+    assert calls == ['application_proposal']
+    assert result['proposals'] == [{k: item[k] for k in ('block_id', 'start', 'end', 'role', 'quote')}]
+    assert annotation.overview(console, actor_id=actor, snapshot_id=sid) == before

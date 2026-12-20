@@ -1,5 +1,4 @@
 // MET-309. Exercise the real card, authentication, source and PostgreSQL writes.
-// The existing fixture substitutes the external model on the explicit legacy path.
 const assert = require('node:assert/strict');
 const {chromium} = require(process.env.METIS_PLAYWRIGHT_MODULE || 'playwright');
 const {withBrowserEvidence} = require('./browser_evidence.cjs');
@@ -11,21 +10,20 @@ const against = 'Gebruik geen zeep.', strength = 'Sterk – tegen';
 const population = 'Dit geldt voor patiënten in de thuiszorg.', condition = 'Alleen bij jeuk.';
 const question = 'Wat wordt aanbevolen of afgeraden? (Aanbeveling)';
 
-async function openGuideline(page, width) {
-  const account = await (await fetch(base + '/browser-manifest')).json();
-  await page.goto(base + '/login');
-  await page.locator('[name=username]').fill(account.username);
-  await page.locator('[name=password]').fill(account.password);
-  await page.locator('button[type=submit]').click();
-  await page.waitForURL(url => url.pathname !== '/login');
+const evidence = [
+  ['K08', 'Rationale', 'Vroege herkenning voorkomt schade.', 'explains'],
+  ['K09', 'Overwegingen', 'De controle vraagt weinig tijd.', 'explains'],
+  ['K10', 'Wetenschappelijke onderbouwing', 'Een studie vond minder huidletsel.', 'supported_by'],
+];
+
+async function upload(page, title, heading, passages) {
   await page.goto(base + '/ingest');
-  const html = '<html><body><h1>Huidzorg ' + width + '</h1>' +
-    [first, population, condition, next, against, strength].map(text => '<p>' + text + '</p>').join('') +
-    '</body></html>';
+  const html = '<html><body><h1>' + heading + '</h1>' +
+    passages.map(text => '<p>' + text + '</p>').join('') + '</body></html>';
   await page.locator('[name=file]').setInputFiles({
     name: 'advies.html', mimeType: 'text/html', buffer: Buffer.from(html),
   });
-  const metadata = {title: 'Advies ' + width, date: '2026-12-03', version: '1', family: 'test'};
+  const metadata = {title, date: '2026-12-03', version: '1', family: 'test'};
   for (const [field, value] of Object.entries(metadata)) await page.locator('[name=' + field + ']').fill(value);
   await page.locator('[name=class_]').selectOption('richtlijn');
   await page.locator('[name=review_option][value=uploader_sole]').check();
@@ -55,7 +53,7 @@ async function drag(page, block, text) {
 
 // Hold an already decoded response. Cancelling an in-flight request alone cannot
 // prevent this obsolete result from reaching the original caller.
-async function delayLegacyAnswer(page) {
+async function delayEarlierAnswer(page) {
   await page.evaluate(() => {
     const decode = Response.prototype.json;
     const hold = new Promise(resolve => { window.releaseAnswer = resolve; });
@@ -80,8 +78,15 @@ async function check(page, width) {
     if (['/annotations/suggest', '/annotations/application-proposal', '/annotations/document-context/search'].includes(path))
       requests.push([path, request.postDataJSON().question]);
   });
-  const sid = await openGuideline(page, width);
-  const read = () => page.evaluate(async id => (await (await fetch('/annotations/api?document=' + id)).json()).entries, sid);
+  const account = await (await fetch(base + '/browser-manifest')).json();
+  await page.goto(base + '/login');
+  await page.locator('[name=username]').fill(account.username);
+  await page.locator('[name=password]').fill(account.password);
+  await page.locator('button[type=submit]').click();
+  await page.waitForURL(url => url.pathname !== '/login');
+  const sid = await upload(page, 'Advies ' + width, 'Huidzorg ' + width, [first, population, condition, next, against, strength]);
+  const read = (documentId = sid) => page.evaluate(async id =>
+    (await (await fetch('/annotations/api?document=' + id)).json()).entries, documentId);
   const choice = page.locator('#annotation-question'), menu = page.locator('#annotation-selection-menu');
   const block = text => page.locator('[data-source-block]').filter({hasText: text});
   const row = role => page.locator('#annotation-simple-rows dd[data-row=' + role + ']');
@@ -99,6 +104,13 @@ async function check(page, width) {
   };
 
   assert.equal(await choice.inputValue(), '');
+  assert.deepEqual(await choice.locator('option').evaluateAll(options =>
+    options.map(option => [option.value, option.text, option.disabled])), [
+    ['', 'Kies een vraag', false],
+    ['recommendation', question, false],
+    ['definition', 'Wat wordt onder een begrip verstaan? (Begripsomschrijving)', false],
+    ['factual_finding', 'Wat is bekend over een verschijnsel, verband of effect? (Kennisbevinding)', false],
+  ]);
   await tasks.selectText(page, block(first), first);
   assert(await choice.evaluate(node => document.activeElement === node));
   assert(await menu.isHidden());
@@ -130,6 +142,7 @@ async function check(page, width) {
   await shot('selection');
   await tasks.choose(page, 'core');
   await ready.waitFor();
+  assert.equal(await page.locator('#annotation-simple-type-select').count(), 0);
   assert.deepEqual(requests, [['/annotations/suggest', 'recommendation']]);
   const taskIds = Array.from({length:10}, (_, i) => 'K' + String(i + 1).padStart(2, '0'));
   const answers = taskIds.map(task => page.waitForResponse(response =>
@@ -186,8 +199,8 @@ async function check(page, width) {
   assert.deepEqual(requests, [derive, ...taskIds.map(() => ['/annotations/application-proposal', 'recommendation']), derive, derive, derive]);
 
   if (width === 1440) {
-    await delayLegacyAnswer(page);
-    await choice.selectOption('legacy');
+    await delayEarlierAnswer(page);
+    await choice.selectOption('definition');
     await tasks.addAs(page, block(against), against, 'core');
     await page.waitForFunction(() => window.earlierType === 'definition');
     await choice.selectOption('recommendation');
@@ -227,22 +240,11 @@ async function check(page, width) {
   await shot('reopened');
 
   if (width === 1440) {
-    // The core is unchanged. Restoring its type must not undo changes made to a
-    // population in a separate block while the card was a definition.
-    const asDefinition = async incompatible => {
-      await choice.selectOption('legacy');
-      await page.locator('#annotation-simple-type-select').selectOption('definition');
-      if (incompatible) {
-        await page.locator('#annotation-simple-notes').getByText(/Een eerdere koppeling past niet bij deze vraag/).waitFor();
-        assert(await page.locator('#annotation-ready').isDisabled());
-        const [earlier] = (await read()).filter(item => item.annotation_id === saved.annotation_id);
-        assert.equal(earlier.status, 'draft');
-        assert.deepEqual(earlier.ranges.find(anchor => anchor.role === 'population'), linked);
-      } else await ready.waitFor();
-    };
+    // Removing or replacing a population on another question must survive the round trip.
     const asRecommendation = async () => {
       const savedChange = page.waitForResponse(response =>
-        response.request().method() === 'POST' && new URL(response.url()).pathname === '/annotations/api');
+        response.request().method() === 'POST' && new URL(response.url()).pathname === '/annotations/api' &&
+        response.request().postDataJSON().selection.object_type === 'recommendation');
       await choice.selectOption('recommendation');
       assert((await savedChange).ok());
       const current = (await read()).find(item => item.annotation_id === saved.annotation_id);
@@ -252,16 +254,25 @@ async function check(page, width) {
     };
     const span = ({block_id, start, end}) => ({block_id, start, end});
     assert.deepEqual(saved.field_evidence.target_group_span.span, span(linked));
-    await asDefinition(true);
+    await choice.selectOption('definition');
+    await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await page.locator('#annotation-simple-notes').getByText(/Een eerdere koppeling past niet bij deze vraag/).waitFor();
+    assert(await page.locator('#annotation-ready').isDisabled());
+    const earlier = (await read()).find(item => item.annotation_id === saved.annotation_id);
+    assert.equal(earlier.status, 'draft');
+    assert.deepEqual(earlier.ranges.find(anchor => anchor.role === 'population'), linked);
     assert(!await row('population').getByText(linked.quote, {exact:true}).count());
     await row('previous').getByRole('button', {name:'Voor wie weghalen: ' + linked.quote, exact:true}).click();
-    await ready.waitFor();
+    await row('previous').waitFor({state:'detached'});
     const removed = await asRecommendation();
     assert(!removed.ranges.some(r => r.role === 'population'));
     assert.equal(removed.field_evidence.target_group_span.span, null);
     await ready.waitFor();
-    await asDefinition(false);
-    await tasks.addAs(page, block(population), 'patiënten', 'population');
+    await choice.selectOption('factual_finding');
+    await ready.waitFor();
+    await tasks.selectText(page, block(population), 'patiënten');
+    await menu.getByRole('button', {name:'Toepassing', exact:true}).click();
+    await menu.locator('[data-task=K01]').click();
     await ready.waitFor();
     const changed = await asRecommendation();
     const replacement = changed.ranges.find(r => r.role === 'population');
@@ -269,8 +280,25 @@ async function check(page, width) {
     assert.deepEqual(changed.field_evidence.target_group_span.span, span(replacement));
     await ready.waitFor();
   }
+  // Keep the original source for comparison. Link evidence by hand on a new card.
+  const other = await upload(page, 'Argumenten ' + width, 'Onderbouwing ' + width, [first, ...evidence.map(([, , text]) => text)]);
+  await choice.selectOption('recommendation');
+  await tasks.addAs(page, block(first), first, 'core');
+  await ready.waitFor();
+  for (const [code, label, text, relation] of evidence) {
+    await tasks.addAs(page, block(text), text, 'evidence');
+    assert.deepEqual(await menu.locator('[data-task]:visible').allInnerTexts(), evidence.map(([, name]) => name));
+    await menu.locator('[data-task=' + code + ']').click();
+    await row('evidence').getByText(text, {exact:true}).waitFor();
+    await ready.waitFor();
+    const [entry] = await read(other);
+    const anchor = entry.ranges.find(r => r.quote === text);
+    assert.deepEqual([anchor.role, anchor.tasks, anchor.evidence_function], ['evidence', [code], relation]);
+    await row('evidence').getByRole('button', {name:label + ' weghalen: ' + text, exact:true}).click();
+    await ready.waitFor();
+  }
   assert.deepEqual(requests.filter(([,kind]) => kind !== 'recommendation'),
-    width === 1440 ? [['/annotations/suggest', undefined]] : []);
+    width === 1440 ? ['definition', 'definition', 'factual_finding'].map(kind => ['/annotations/suggest', kind]) : []);
   assert.deepEqual(errors, []);
 }
 

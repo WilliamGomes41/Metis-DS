@@ -19,7 +19,7 @@ from src.vorming import human_annotation_build_v1 as build
 from src.vorming import human_annotation_preview_v1 as preview
 from src.vorming import human_annotation_v1 as annotations
 from tests.production_support import restart_production
-from tests.test_human_annotation_postgres import command, source
+from tests.test_human_annotation_postgres import command, prior_guideline_card, source
 from tests.test_t7_creator_cut import _fragment
 
 
@@ -105,7 +105,7 @@ def test_upgrade_reopens_mixed_overview_and_protects_saved_head(tmp_path, produc
     install_migration('035_annotation_meaning_input.sql')
     with monkeypatch.context() as old_writer:
         old_writer.setattr(annotations, '_validate', lambda selection, blocks: deepcopy(entry['payload']))
-        annotations.save(console, actor_id=actor, **request)
+        prior_guideline_card(console, actor, request)
     install_migration('042_retire_essential_relationships.sql')
     console = restart_production(console)
     from src.vorming import confirmed_document_structure_v1 as structure

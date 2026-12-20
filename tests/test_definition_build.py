@@ -81,6 +81,7 @@ def save_definition(console, actor, view, ranges):
     # Request K11 only after the annotator has saved the source-bound term.
     if boundary := [r for r in ranges if r['role'] == 'condition']:
         row, = boundary
+        query['task'] = 'K11'
         accepted = annotation.save(console, actor_id=actor, **request)
         with pytest.raises(ConsoleError, match='annotation_suggestion_stale'):
             application.suggest(console, actor_id=actor, request=query)

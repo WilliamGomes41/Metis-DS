@@ -150,7 +150,7 @@ def test_preview_reads_persisted_versions_after_restart_without_writing_objects(
     monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
     if storage == 'v1':
         monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
-    console, actor, _, sid, view, _ = source(production_console, tmp_path)
+    console, actor, _, sid, view, _ = source(production_console, tmp_path, profile='artikel')
     core = anchor(view, 'Onderzoek')
     fields = {key: {'span': None, 'missing_reason': 'not_applicable'} for key in FIELDS}
     for field, text in [('subject_span', 'Onderzoek'), ('predicate_span', 'beschrijft'),

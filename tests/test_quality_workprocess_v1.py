@@ -197,7 +197,8 @@ def test_frozen_ko_and_publication_follow_cutover_and_partial_evidence(tmp_path,
             if field.get('span'):
                 field['span']['block_id'] = core['block_id']
         selection['selection'].update(object_type='explanation', evidence_not_applicable=True, field_evidence=fields)
-        annotation.save(console, actor_id=actor, **selection)
+        from tests.test_human_annotation_postgres import prior_guideline_card
+        prior_guideline_card(console, actor, selection)
         execute_build(console, actor, sid)
         return sid
 

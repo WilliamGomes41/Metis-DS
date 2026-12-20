@@ -135,14 +135,11 @@ import {installSharing} from '/annotations/sharing.mjs';
   const question=el('question');
   const findingTasks=state.card_tasks?.factual_finding;
   const finding=()=>entry?.object_type==='factual_finding' && !!findingTasks;
-  const selectedQuestion=()=>state.card_tasks?.[question?.value];
-  // Keep the finding contract while the legacy kind selector is open for correction.
-  const questionTasks=()=>selectedQuestion() || (finding() ? findingTasks : undefined);
+  const questionTasks=()=>state.card_tasks?.[entry.object_type];
   const vocabulary=Object.assign({},...Object.values(state.card_tasks || {}));
   const fieldSearches=new Map();
   const searching=()=>[...fieldSearches.values()].some(field=>field.controller);
-  const questionRequest=()=>finding() ? {question:entry.object_type} :
-    question && question.value!=='legacy' ? {question:question.value} : {};
+  const questionRequest=()=>question ? {question:entry.object_type} : {};
   const definitionTask=()=>questionTasks()?.K11;
   const roleLabel=role=>role==='condition' && definitionTask() ? definitionTask().label : ROLE_LABELS[role] || ROLE_LABELS.context;
   // Additional context is always available by hand, even without a search task.
@@ -150,7 +147,7 @@ import {installSharing} from '/annotations/sharing.mjs';
   const hasDefinition=()=>entry.field_evidence?.defined_term?.span && entry.field_evidence?.definiens_span?.span;
   const needsBoundary=()=>hasDefinition() && !entry.field_evidence.condition_span?.span &&
     !entry.field_evidence.condition_span?.core && !entry.ranges.some(span=>span.role==='condition');
-  const needsQuestion=()=>question && !question.value;
+  const needsQuestion=()=>question && !entry.object_type && !entry.disposition;
   // In Documentcontrole a drag first reveals the hidden card. Nothing is saved before the choice.
   let checkSelection=null;
   const documentLabels={population:'Doelpopulatie',scope:'Setting',exception:'Algemene uitsluitingen'};
@@ -177,7 +174,7 @@ import {installSharing} from '/annotations/sharing.mjs';
   // #1067: the kind row stays mounted while it is shown. Moving or re-inserting the control would drop its focus and
   // close an open choice, so the other rows are rebuilt around it.
   const kindBox=document.createElement('div'),kindSelect=document.createElement('select');
-  {
+  if(!question) {
     const label=document.createElement('label');
     kindBox.id='annotation-simple-type';kindBox.className='annotation-type-row';
     kindSelect.id='annotation-simple-type-select';label.htmlFor=kindSelect.id;label.className='sr-only';label.textContent='Soort uitspraak';
@@ -440,9 +437,9 @@ import {installSharing} from '/annotations/sharing.mjs';
     const rest=anchor ? entry.ranges.filter(a=>a.role==='core' && a!==anchor) : [];
     if(!rest.length && !built()) {discardObject().catch(()=>{});return;}
     clearApplicationProposals();
-    if(questionTasks()) rememberOrder();
+    if(question) rememberOrder();
     entry.ranges=entry.ranges.filter(a=>anchor ? a!==anchor : a.role!=='core');
-    if(questionTasks()) {
+    if(question) {
       if(anchor) clearDependentFields(anchor);
       entry.recommendation_semantics=null;
     } else {
@@ -570,7 +567,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     if(searching()) return dd;
     if(fieldSearches.size && [...fieldSearches.values()].every(field=>field.status==='empty'))
       message(definitionTask() ? 'Metis vond hier geen afbakening. Wijs die zo nodig zelf aan in de bron.' : 'Geen passage gevonden. Wijs de tekst zo nodig zelf aan.');
-    if(entry.revision>0 && !built() && !entry.disposition && (!questionTasks() || Object.keys(questionTasks()).some(needsTask)))
+    if(entry.revision>0 && !built() && !entry.disposition && (!question || Object.keys(questionTasks() || {}).some(needsTask)))
       button((definitionTask()?.label || 'Toepassing')+' automatisch invullen',()=>{proposeApplication().catch(()=>{});},true).id='annotation-application-fill';
     if(appNote) {note.textContent=appNote;note.setAttribute('role','status');dd.append(note);}
     return dd;
@@ -593,7 +590,8 @@ import {installSharing} from '/annotations/sharing.mjs';
   }
   async function proposeApplication() {
     if(appRequest || searching() || !hasCore() || built() || entry.disposition || deriving || finalizing) return;
-    if(questionTasks()) {
+    if(question) {
+      if(!questionTasks()) return;
       clearApplicationProposals();
       for(const code of Object.keys(questionTasks())) searchField(code);
       renderCard();return;
@@ -605,7 +603,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       if(appRequest!==controller) return;
       const id=entry.annotation_id,revision=entry.revision,version=dirty,basis=suggestionBasis();
       const response=await fetch('/annotations/application-proposal',{method:'POST',headers:{'Content-Type':'application/json'},
-        signal:controller.signal,body:JSON.stringify({snapshot_id:state.snapshot_id,annotation_id:id,revision,basis,...questionRequest()})});
+        signal:controller.signal,body:JSON.stringify({snapshot_id:state.snapshot_id,annotation_id:id,revision,basis})});
       const data=await response.json();
       if(!response.ok) throw Error(data.error==='annotation_suggestion_stale' ? 'Je kaart is intussen gewijzigd.' : data.message || 'Het voorstel kon niet worden gemaakt.');
       if(appRequest!==controller) return;
@@ -716,9 +714,11 @@ import {installSharing} from '/annotations/sharing.mjs';
   }
 
   question?.addEventListener('change',()=>{
+    const tasks=state.card_tasks[question.value];
+    if(!tasks || question.disabled) {question.value=entry.object_type || '';return;}
     showApplicationChoices(false);
     const incompatible=entry.ranges.find(anchor=>anchor.shared && question.value!==entry.object_type &&
-      (!anchor.tasks?.length || !anchor.tasks.every(code=>selectedQuestion()?.[code])));
+      (!anchor.tasks?.length || !anchor.tasks.every(code=>tasks[code])));
     if(incompatible) {
       question.value=entry.object_type;
       status('Deze vraag past niet bij alle gedeelde passages. Ontkoppel eerst op deze kaart “'+incompatible.quote+'”.');
@@ -733,13 +733,9 @@ import {installSharing} from '/annotations/sharing.mjs';
     el('suggestion-note').textContent='';
     el('question-help').textContent='';
     clearApplicationProposals();
-    if(selectedQuestion()) {
-      if(entry.object_type!==question.value) setKind(question.value);
-      else if(hasCore() && (interrupted || definitionTask() && !hasDefinition())) derive();
-    } else if(!hasCore() && entry.object_type) {
-      entry.object_type=null;resetFields();
-      if(selected) {change();runCheck();}
-    }
+    question.querySelector('option[data-original]')?.remove();
+    if(entry.object_type!==question.value) setKind(question.value);
+    else if(hasCore() && (interrupted || definitionTask() && !hasDefinition())) derive();
     if(checkSelection) {
       const value=checkSelection;
       checkSelection=null;
@@ -972,6 +968,8 @@ import {installSharing} from '/annotations/sharing.mjs';
 
   async function derive() {
     if(entry.disposition) return;
+    // Historical guideline types keep their saved meaning and allow manual edits only.
+    if(question && !questionTasks()) return runCheck();
     const controller=new AbortController();
     meaningRequest=controller;
     // Keep source selection and the question usable, but disable edits from the first save onwards.
@@ -1002,8 +1000,8 @@ import {installSharing} from '/annotations/sharing.mjs';
       if(entry.annotation_id!==id || entry.revision!==revision || dirty!==version || data.annotation_id!==id || data.revision!==revision || JSON.stringify(data.basis)!==JSON.stringify(basis))
         throw Error('Je selectie of opgeslagen werk is gewijzigd. Het oude voorstel is niet toegepast.');
       // Ordinary draft save remains the only writer; no approval/status shortcut.
-      if(questionTasks()) {
-        if(data.object_type!==questionRequest().question) throw Error('Het voorstel past niet bij de gekozen vraag.');
+      if(question) {
+        if(data.object_type!==entry.object_type) throw Error('Het voorstel past niet bij de gekozen vraag.');
         keepLinkedFields(data.field_evidence);
       } else entry.object_type=data.object_type;
       entry.field_evidence=data.field_evidence;
@@ -1019,7 +1017,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       if(meaningRequest===controller) el('suggestion-note').textContent='';
     } catch(error) {
       if(meaningRequest!==controller || leaving) return;
-      const next=questionTasks() ? ' Je keuze blijft staan. Controleer de uitspraak.' : ' Je opgeslagen werk blijft bewaard. Kies het soort en ga verder.';
+      const next=question ? ' Je keuze blijft staan. Controleer de uitspraak.' : ' Je opgeslagen werk blijft bewaard. Kies het soort en ga verder.';
       el('suggestion-note').textContent=(error.name==='AbortError' ? 'Het voorstel duurde te lang.' : error.message)+next;
     } finally {
       clearTimeout(deadline);
@@ -1074,7 +1072,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     el('discard-yes').disabled=busy || saving;
     if(confirmingDiscard) el('ready').hidden=true;
     // #1258: requested proposals are answered (+, −, or in one go) before the card is finished.
-    if(appProposals.length || appRequest || searching()) el('ready').disabled=true;
+    if(needsQuestion() || appProposals.length || appRequest || searching()) el('ready').disabled=true;
     renderRows();
     if(sharing?.open) el('ready').disabled=true;
     sharing?.sync(!!questionTasks() && hasCore() && !entry.disposition && !entry.historical_finding,
@@ -1297,7 +1295,7 @@ import {installSharing} from '/annotations/sharing.mjs';
   function renderMenu() {
     const target=sharing?.picking ? replacementSelection : selectingDocument ? documentSelection : selected;
     useReplacement.hidden=!sharing?.picking;
-    const show=!!target && !menuClosed && !entry.disposition && !finalizing && !deriving;
+    const show=!!target && (selectingDocument || !needsQuestion()) && !menuClosed && !entry.disposition && !finalizing && !deriving;
     const block=show ? sourceElements.get(target.block_id) : null,host=block?.closest('.annotation-document'),range=block ? spanRange(target) : null;
     // A choice clears the selection before the menu hides: focus returns to the passage the menu stood by, so
     // the next Tab continues from there (Codex P2).
@@ -1422,7 +1420,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     el('simple-heading').textContent=!core.length && !selected ? instruction : done ? 'Klaar voor documentcontrole' : '';
     el('simple-heading').hidden=!el('simple-heading').textContent;
     const findings=current ? check.findings : [],signals=current ? check.signals || [] : [],proposals=openProposals();
-    const rows=el('simple-rows'),showType=!entry.disposition && core.length>0 && !deriving && !selectedQuestion();
+    const rows=el('simple-rows'),showType=!question && !entry.disposition && core.length>0 && !deriving;
     for(const child of [...rows.childNodes]) if(!showType || (child!==typeDt && child!==typeDd)) child.remove();
     let beforeType=typeDt.isConnected ? typeDt : null;
     const hint=(dd,value)=>{const p=document.createElement('p');p.textContent=value;p.className='annotation-hint';dd.append(p);};
@@ -1503,6 +1501,13 @@ import {installSharing} from '/annotations/sharing.mjs';
       el('simple-status').textContent='';el('simple-notes').replaceChildren();
       return;
     }
+    // Keep an untyped draft intact until its owner chooses the question, including a pending selection.
+    if(needsQuestion() && entry.revision) {
+      if(core.length) row('core','Uitspraak',dd=>{for(const a of core) hint(dd,a.quote);});
+      if(selected) row('pending','Selectie',dd=>hint(dd,selected.quote));
+      el('simple-status').textContent='';el('simple-notes').replaceChildren();
+      return;
+    }
     if(core.length || provisional || questionTasks()) row('core','Uitspraak',dd=>{
       if(provisional) line(dd,selected.quote,'Selectie weghalen',()=>removeStatement());
       for(const a of core) line(dd,a.quote,'Weghalen uit de uitspraak: '+a.quote,()=>removeStatement(a));
@@ -1526,12 +1531,6 @@ import {installSharing} from '/annotations/sharing.mjs';
     // #1067: the kind of statement is a row like the others: Metis proposes it, anyone working in the card corrects it.
     if(showType) row('type','Soort',dd=>{
       // The control stays mounted (see typeDd), so a choice in progress keeps its focus.
-      // Entering the legacy form from a finding keeps the current value visible until corrected.
-      const currentFinding=kindSelect.querySelector('option[value="factual_finding"]');
-      if(finding() && !currentFinding) {
-        const option=new Option('Kennisbevinding',entry.object_type);
-        option.disabled=true;kindSelect.add(option);
-      } else if(!finding()) currentFinding?.remove();
       if(document.activeElement!==kindSelect) kindSelect.value=entry.object_type || '';
       kindSelect.disabled=saving;kindSelect.options[0].disabled=!!entry.object_type;
       if(kindBox.parentNode!==dd) dd.append(kindBox);
@@ -1722,6 +1721,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       if(sharing?.picking) {replacementSelection=null;renderMenu();status(LOST_SELECTION);return;}
       if(selectingDocument) {documentSelection=null;renderMenu();el('document-instructions').textContent=LOST_SELECTION;return;}
       checkSelection=null;
+      if(needsQuestion()) {el('question-help').textContent=LOST_SELECTION;return;}
       // Nothing was selected, so nothing changes: an invalid drag must not create an empty draft.
       const had=!!(selected || entry.pending_range);selected = null;entry.pending_range=null;lostSelection=LOST_SELECTION;
       if(had) change();else renderCard();
@@ -2674,6 +2674,7 @@ import {installSharing} from '/annotations/sharing.mjs';
   }
   // Saving first commits a statement that was only selected.
   async function saveCard() {
+    if(needsQuestion()) {question.focus();return false;}
     // #1067: while 'Gereed' runs the kind cannot change; a choice made now would complete this save unseen.
     saving=true;kindSelect.disabled=true;
     let saved=false;
@@ -2769,13 +2770,17 @@ import {installSharing} from '/annotations/sharing.mjs';
         return false;
       }
     }
-    const continueLegacy=entry && question?.value==='legacy';
     rangeOrder.clear();
     entry = saved ? clone(saved) : {annotation_id:crypto.randomUUID(),revision:0,status:'draft',object_type:null,ranges:[],evidence_not_applicable:false};
     if(question) {
-      if(saved) question.value=state.card_tasks?.[entry.object_type] ? entry.object_type : 'legacy';
-      else question.value=continueLegacy ? 'legacy' : '';
-      el('question-help').textContent='';
+      question.querySelector('option[data-original]')?.remove();
+      if(entry.object_type && !questionTasks() && !entry.disposition) {
+        const kind=state.kinds.find(kind=>kind.value===entry.object_type);
+        const original=new Option('Bestaande kaart · '+(kind?.label || entry.object_type),entry.object_type);
+        original.disabled=true;original.dataset.original='';question.add(original);
+      }
+      question.value=entry.object_type || '';
+      el('question-help').textContent=saved && needsQuestion() ? 'Kies een vraag om deze selectie aan te vullen.' : '';
     }
     for(const a of entry.ranges) if(a.role!=='core') a.relationship_id=linkId(a);
     if(!entry.field_evidence) resetFields();

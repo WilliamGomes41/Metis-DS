@@ -18,7 +18,6 @@ QUESTION_ROW = """<div id="annotation-question-row">
 <option value="recommendation">Wat wordt aanbevolen of afgeraden? (Aanbeveling)</option>
 <option value="definition">Wat wordt onder een begrip verstaan? (Begripsomschrijving)</option>
 <option value="factual_finding">Wat is bekend over een verschijnsel, verband of effect? (Kennisbevinding)</option>
-<option value="legacy">Andere uitspraak (bestaande werkwijze)</option>
 </select>
 <p id="annotation-question-help" aria-live="polite"></p></div>"""
 QUESTION_STYLE = """#annotation-question-row label{display:block;font-weight:600;margin-bottom:.375rem}

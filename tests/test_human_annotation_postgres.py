@@ -25,14 +25,14 @@ from tests.production_support import restart_production
 from starlette.testclient import TestClient
 
 
-def source(production_console, tmp_path):
+def source(production_console, tmp_path, *, profile='richtlijn'):
     console = production_console(root=tmp_path)
     researcher = console.create_account(username='annotator',password='annotation-secret',roles=('researcher',))
     reviewer = console.create_account(username='observer',password='annotation-secret',roles=('reviewer',))
     actor = researcher['account_id']
     sid = console.receive_source(actor_id=actor,filename='annotation.html',content_type='text/html',
         data='<html><body><h1>Advies</h1><p>Controleer 👩🏽‍⚕️ de huid bij café.</p><p>Alleen bij klachten.</p><p>Gelijke tekst. Gelijke tekst.</p><p>Herhaalde paragraaf.</p><p>Herhaalde paragraaf.</p><p>Onderzoek beschrijft de bevinding.</p></body></html>'.encode(),
-        ingest_kind='new',title='Annotatieproef',version='1.0',date='2026-11-08',live_url='',class_='richtlijn',family='test',named_reviewers=[reviewer['account_id']])['snapshot_id']
+        ingest_kind='new',title='Annotatieproef',version='1.0',date='2026-11-08',live_url='',class_=profile,family='test',named_reviewers=[reviewer['account_id']])['snapshot_id']
     before = console.workflow_document_store.get_envelope(sid)
     view = annotation.prepare(console,actor_id=actor,snapshot_id=sid,expected_revision=console.objects_revision(sid))
     return console, actor, reviewer, sid, view, before
@@ -43,6 +43,19 @@ def anchor(view, text, *, role='core', start=0, end=None, function=None):
     end = len(block['text']) if end is None else end
     return {'block_id':block['block_id'],'start':start,'end':end,'quote':block['text'][start:end],
         'role':role,'evidence_function':function}
+
+
+def prior_guideline_card(console, actor, request):
+    """Seed pre-MET-314 input only. All later edits use the live question policy."""
+    from unittest.mock import patch
+
+    assert request['expected_revision'] == 0
+    assert request['selection']['object_type'] in ('explanation', 'condition', 'exception', None, 'recommendation')
+    with patch.object(annotation, 'require_guideline_input') as old_writer:
+        receipt = annotation.save(console, actor_id=actor, **request)
+        old_writer.assert_called_once()
+        assert old_writer.call_args.args[1] is None
+    return receipt
 
 
 def command(view, *, ranges=None, status='draft'):
@@ -58,7 +71,7 @@ def test_save_pause_restart_multiple_ranges_overview_and_exact_commands(tmp_path
         monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE','v1')
     console, actor, reviewer, sid, view, before = source(production_console,tmp_path)
     ranges = [anchor(view,'Controleer'),anchor(view,'Alleen',role='condition'),
-        anchor(view,'Onderzoek',role='evidence',function='supported_by')]
+        dict(anchor(view,'Onderzoek',role='evidence',function='supported_by'),tasks=['K10'])]
     request = command(view,ranges=ranges)
     result = annotation.save(console,actor_id=actor,**request)
     assert result['revision']==1 and result['generation']==1
@@ -78,6 +91,8 @@ def test_save_pause_restart_multiple_ranges_overview_and_exact_commands(tmp_path
         input=json.dumps({'root':str(console.root),'config':asdict(console.workflow_document_store.config),'actor':actor,'sid':sid}),
         text=True,capture_output=True,timeout=60,check=True)
     assert json.loads(probe.stdout.splitlines()[-1])==loaded
+    for item in ranges[1:]:
+        item['relationship_id'] = annotation.relationship_id(request['annotation_id'], item)
     assert loaded['entries'][0]['ranges']==[{**a,'quote_sha256':loaded['entries'][0]['ranges'][i]['quote_sha256']} for i,a in enumerate(ranges)]
     assert loaded['entries'][0]['status']=='draft'
     ready = {**request,'command_id':str(uuid4()),'expected_revision':1,'expected_generation':1,
@@ -163,6 +178,7 @@ def test_unicode_duplicate_positions_stale_witness_and_roles(tmp_path, productio
         else:
             evidence_request.update(command_id=str(uuid4()),expected_generation=view['generation'],expected_revision=1)
             evidence_request['selection']['ranges'][-1]['evidence_function']=function
+        evidence_request['selection']['ranges'][-1]['tasks'] = ['K10' if function == 'supported_by' else 'K08']
         annotation.save(console,actor_id=actor,**evidence_request)
 
 
