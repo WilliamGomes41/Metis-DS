@@ -11,6 +11,7 @@ from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import annotation_section_coverage_v1 as coverage
 from src.vorming import human_annotation_records_v1 as records
 from src.vorming.human_annotation_contract_v1 import card_tasks, historical_finding, selection_block_ids, shareable
+from src.vorming.human_annotation_preview_v1 import witnessed_selection
 from src.vorming.source_selection_authorization_v1 import authorize_account
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
 from src.workflows.workflow_transaction_v1 import (
@@ -424,8 +425,6 @@ def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, 
                 ids.update(a['block_id'] for a in e['shareable'])
         blocks={b['block_id']:b for b in source.read_blocks(con,nav,header,block_ids=ids)}
         if selection:
-            from src.vorming.human_annotation_preview_v1 import witnessed_selection
-
             positions = source.ordinals(con, nav, header, ids)
         for e in entries:
             if selection:
