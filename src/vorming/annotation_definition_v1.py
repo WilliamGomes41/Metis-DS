@@ -114,7 +114,10 @@ def _bound_pair(selected, evidence):
             if ((start and text[start - 1].isalnum() and text[start].isalnum()) or
                     (end < len(text) and text[end - 1].isalnum() and text[end].isalnum())):
                 return []
-            return _words(_ARTICLE.sub('', text[start:end].strip()))
+            part = text[start:end].strip()
+            if _UNFINISHED.search(part) or _LINK.fullmatch(part.rstrip('.')):
+                return []
+            return _words(_ARTICLE.sub('', part))
         return []
 
     name, description = words(term), words(meaning)

@@ -181,3 +181,11 @@ def test_manual_evidence_cannot_split_a_word_repeat_a_term_or_use_context():
     assert not is_complete(rows, fields(dict(term, end=15), dict(term, start=15)))
     assert not is_complete(rows, fields(term, dict(term, block_id='1')))
     assert not is_complete(selected('Valrisico', 'Valrisico'), fields(term, dict(term, block_id='1')))
+
+
+@pytest.mark.parametrize('tail', ['is', 'een', 'is een', 'verwijst naar een'])
+def test_manual_pair_needs_more_than_a_connector_or_article(tail):
+    rows = selected('Koorts', tail)
+    fields = {key: {'span': {k: row[k] for k in ('block_id', 'start', 'end')}}
+              for key, row in zip(('defined_term', 'definiens_span'), rows, strict=True)}
+    assert not is_complete(rows, fields)

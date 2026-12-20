@@ -179,3 +179,34 @@ def test_term_without_definition_remains_draft_after_rejected_confirmation(guide
     loaded = annotation.overview(restart_production(console), **scope)
     assert loaded['generation'] == before['generation'] and loaded['entries'] == before['entries']
     assert loaded['entries'][0]['status'] == 'draft'
+
+
+def test_manual_pair_inside_one_statement_reaches_admission_without_a_suggested_verb(guideline, monkeypatch):
+    console, scope, view = guideline
+    calls = guard_model_calls(monkeypatch)
+    request = command(view, ranges=[anchor(view, PREVIOUS)])
+    request['selection']['object_type'] = 'definition'
+    draft = annotation.save(console, actor_id=scope['actor_id'], **request)
+    query = {'snapshot_id': scope['snapshot_id'], 'annotation_id': request['annotation_id'],
+             'revision': draft['revision'], 'question': 'definition',
+             'basis': {**{k: view[k] for k in suggestion.BASIS}, 'generation': draft['generation']}}
+    fields = suggestion.suggest(console, actor_id=scope['actor_id'], request=query)['field_evidence']
+    assert not fields['predicate_span']['span'] and not fields['definiens_span']['span']
+    request['selection']['field_evidence'] = fields
+    for key, text in [('defined_term', 'Dagdeel'), ('definiens_span', 'een deel van een dag.')]:
+        start = PREVIOUS.index(text)
+        fields[key] = {'span': span(anchor(view, PREVIOUS, start=start, end=start + len(text))),
+                       'missing_reason': None, 'quote': text}
+        request.update(command_id=str(uuid4()), expected_revision=draft['revision'],
+                       expected_generation=draft['generation'])
+        draft = annotation.save(console, actor_id=scope['actor_id'], **request)
+        check = annotation.check_current(console, **scope, annotation_id=request['annotation_id'])
+        assert ('annotation_definition_incomplete' in check['codes']) == (key == 'defined_term')
+    request.update(command_id=str(uuid4()), expected_revision=draft['revision'], expected_generation=draft['generation'])
+    request['selection']['status'] = 'ready'
+    annotation.save(console, actor_id=scope['actor_id'], **request)
+    execute_build(console, scope['actor_id'], scope['snapshot_id'])
+    console = restart_production(console)
+    obj, = [o for o in console.snapshot_objects(scope['snapshot_id']) if o.get('metadata', {}).get('human_annotation')]
+    verify_definition(console, scope['snapshot_id'], obj, request['selection']['ranges'], 'Dagdeel', 'een deel van een dag.')
+    assert not calls

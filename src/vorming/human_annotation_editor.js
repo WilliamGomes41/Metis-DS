@@ -340,9 +340,29 @@ import {bindRange} from '/annotations/binding.mjs';
     selected=null;entry.pending_range=null;
     change();render();
   }
+  // A manual binding identifies words inside the statement. It must not
+  // append the same text as another fragment or become a context link.
+  function canBindDefinition(field,span) {
+    if(!definitionTask() || selectingDocument || !span || entry.disposition) return false;
+    const fields=entry.field_evidence;
+    if(!fields || (hasDefinition() && fields.subject_span?.span)) return false;
+    if(!entry.ranges.some(a=>a.role==='core' && contains(a,span))) return false;
+    const other=fields[field==='defined_term' ? 'definiens_span' : 'defined_term']?.span;
+    if(!other) return field==='defined_term';
+    return other.block_id!==span.block_id || other.end<=span.start || span.end<=other.start;
+  }
   async function useAs(kind) {
     if(!selected || finalizing || deriving) return;
     if(kind==='core') {bindAs('core');if(selected) return;await derive();return;}
+    if(kind==='defined_term' || kind==='definiens_span') {
+      if(!canBindDefinition(kind,selected)) return;
+      const {block_id,start,end}=selected;
+      clearApplicationProposals();
+      entry.field_evidence[kind]={span:{block_id,start,end},missing_reason:null};
+      selected=null;entry.pending_range=null;
+      window.getSelection().removeAllRanges();
+      change();render();await runCheck();return;
+    }
     if(kind==='strength_label') {
       entry.recommendation_strength_label={...selected};
       selected=null;entry.pending_range=null;
@@ -979,6 +999,8 @@ import {bindRange} from '/annotations/binding.mjs';
       button.addEventListener('click',()=>add(role));menuButtons[role]=button;parent.append(button);
     };
     addButton(menu,'core',ROLE_LABELS.core);
+    addButton(menu,'defined_term','Begrip');
+    addButton(menu,'definiens_span','Omschrijving');
     applicationButton.type='button';applicationButton.textContent='Toepassing';
     applicationButton.setAttribute('aria-controls','annotation-application-choices');
     applicationChoices.id='annotation-application-choices';applicationChoices.className='annotation-application-choices';
@@ -1085,6 +1107,8 @@ import {bindRange} from '/annotations/binding.mjs';
     documentChoices.hidden=!selectingDocument;
     for(const button of documentChoices.children) button.disabled=!!documentFields.get(button.dataset.documentAdd)?.pending;
     menuButtons.core.hidden=choosingApplication || selectingDocument;
+    for(const field of ['defined_term','definiens_span'])
+      menuButtons[field].hidden=!canBindDefinition(field,target);
     for(const [role] of APPLICATION_ROLES) menuButtons[role].hidden=!core || selectingDocument || !supportsRole(role);
     applicationButton.hidden=!!boundary || !core || selectingDocument || !APPLICATION_ROLES.some(([role])=>supportsRole(role));
     for(const [role] of EXTRA_ROLES)
@@ -1196,6 +1220,19 @@ import {bindRange} from '/annotations/binding.mjs';
     if(core.length || provisional || questionTasks()) row('core','Uitspraak',dd=>{
       if(provisional) line(dd,selected.quote,'Selectie weghalen',()=>removeStatement());
       for(const a of core) line(dd,a.quote,'Weghalen uit de uitspraak: '+a.quote,()=>removeStatement(a));
+      if(boundary && core.length && !entry.field_evidence?.subject_span?.span) {
+        const term=entry.field_evidence?.defined_term?.span;
+        const name=term && literal(term);
+        if(hasDefinition()) {
+          const meaning=literal(entry.field_evidence.definiens_span.span);
+          if(name && meaning) hint(dd,'Begrip ‘'+name+'’ met omschrijving ‘'+meaning+'’.');
+        } else if(findings.some(item=>item.code==='annotation_definition_incomplete')) {
+          if(!term || (core.length===1 && sameSpan(core[0],term) && name.includes(' ')))
+            hint(dd,'Staat alles al in de uitspraak? Selecteer daarin het begrip en kies Begrip. Selecteer daarna de omschrijving en kies Omschrijving.');
+          else if(name && (core.length>1 || !sameSpan(core[0],term)))
+            hint(dd,'Begrip ‘'+name+'’. Selecteer de omschrijving binnen de uitspraak en kies Omschrijving.');
+        }
+      }
       if(signals.some(item=>broken.has(item.code))) hint(dd,'Dit lijkt een afgebroken zin. Is de hele zin geselecteerd?');
       if(questionTasks() && signals.some(item=>item.code==='recommendation_semantics_open'))
         hint(dd,'De reviewer stelt richting en sterkte vast. Ontbreekt er tekst? Voeg die toe aan de uitspraak of wijs een los sterktelabel aan.');

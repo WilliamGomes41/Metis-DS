@@ -15,6 +15,10 @@ Rewrite risk: none
 5. Voeg uitleg die nodig is om de omschrijving te begrijpen met **Aanvullende context** toe. Laat algemene informatie over de zorgsetting buiten de omschrijving.
 6. Sla op en heropen via een markering of **Opgeslagen annotaties**. Controleer de volgorde, vindplaatsen en koppelingen. Bij een typewissel blijven eerdere koppelingen zichtbaar voor correctie.
 
+### Een andere formulering koppelen
+
+Staat de volledige omschrijving al in de uitspraak en vraagt Metis nog om een aanvulling? Selecteer het begrip binnen de gemarkeerde tekst en kies **Begrip**. Is het begrip al gekoppeld, ga dan direct naar de omschrijving. Selecteer de omschrijving binnen dezelfde uitspraak en kies **Omschrijving**. Controleer het resultaat en sla op. Deze keuzes koppelen de woorden aan de bestaande uitspraak. De kaart krijgt geen extra fragment. Beide delen moeten binnen de uitspraak vallen en mogen elkaar niet overlappen.
+
 ## Werkproces
 
 ```mermaid

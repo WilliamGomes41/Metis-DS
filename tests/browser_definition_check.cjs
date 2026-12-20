@@ -12,6 +12,7 @@ const term = 'Huidletsel', meaning = 'Een beschadiging van de huid.';
 const boundary = 'Onder huidletsel vallen uitsluitend open wonden.';
 const context = 'Een open wond kan pijnlijk zijn.';
 const complete = 'Het zorgplan is een overzicht van afspraken.', otherCondition = 'Alleen bij jeuk.';
+const manual = 'Pijn duidt op een onaangename ervaring.';
 
 async function openGuideline(page, width) {
   const account = await (await fetch(base + '/browser-manifest')).json();
@@ -22,7 +23,7 @@ async function openGuideline(page, width) {
   await page.waitForURL(url => url.pathname !== '/login');
   await page.goto(base + '/ingest');
   const html = '<html><body><h1>Begrippen ' + width + '</h1>' +
-    [setting, term, meaning, boundary, context, complete, otherCondition].map(s => '<p>' + s + '</p>').join('') +
+    [setting, term, meaning, boundary, context, complete, otherCondition, manual].map(s => '<p>' + s + '</p>').join('') +
     '</body></html>';
   await page.locator('[name=file]').setInputFiles({
     name: 'begrippen.html', mimeType: 'text/html', buffer: Buffer.from(html),
@@ -261,6 +262,37 @@ async function exercise(page, width) {
   // The manually reattached boundary follows the links that remained in place.
   const [first, secondPart, condition, extra] = saved.ranges;
   assert.deepEqual(updated.ranges, [first, secondPart, extra, condition]);
+
+  // An unfamiliar phrasing needs two manual bindings inside the same statement.
+  calls.length = 0;
+  const passage = block(manual), blockId = await passage.getAttribute('data-source-block');
+  await choice.selectOption('definition');
+  await tasks.addAs(page, passage, manual, 'core');
+  await note.waitFor();
+  assert(await page.locator('#annotation-ready').isDisabled());
+  await tasks.selectText(page, passage, 'Pijn');
+  await menu.waitFor();
+  assert(await menu.locator('[data-add=defined_term]').isVisible());
+  await tasks.choose(page, 'defined_term');
+  await menu.waitFor({state:'hidden'});
+  assert(await page.locator('#annotation-ready').isDisabled());
+  await tasks.addAs(page, passage, 'een onaangename ervaring.', 'definiens_span');
+  await ready.waitFor();
+  await assertDefinition();
+  await save(manual);
+  await page.reload();
+  await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  const restored = await read();
+  assert.equal(restored.length, 3);
+  for (const card of final) assert.deepEqual(restored.find(c => c.annotation_id === card.annotation_id), card);
+  const third = restored.find(c => c.ranges.some(r => r.block_id === blockId));
+  assert.equal(third.status, 'ready');
+  assert.equal(third.object_type, 'definition');
+  assert.deepEqual(third.ranges.map(r => [r.role, r.block_id, r.start, r.end, r.quote]),
+    [['core', blockId, 0, manual.length, manual]]);
+  assert.deepEqual(third.field_evidence.defined_term.span, {block_id:blockId, start:0, end:'Pijn'.length});
+  assert.deepEqual(third.field_evidence.definiens_span.span, {block_id:blockId, start:manual.indexOf('een'), end:manual.length});
+  assert(calls.every(([path, kind]) => path === '/annotations/suggest' && kind === 'definition'));
   assert.deepEqual(errors, []);
 }
 
