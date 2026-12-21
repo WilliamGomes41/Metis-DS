@@ -1,0 +1,16 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "982d0d6099a65f53f002594a00db8eb236d37d240b78132cb788948728a9cc1d",
+    "AC2": "dab5b6d112925fecafbe0106ce3679bc3b6f6a3a731f414838bc362dba5fa6df",
+    "AC3": "bb3f47e40f2c7ed1a07f2fabf90942c1712e5ddbf03c6e40860091b685b926c3"
+  },
+  "github": 1644,
+  "linear": "MET-366",
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "tests": {
+    "AC1": "tests/test_review_utc.py::test_decision_day_matches_utc_across_midnight",
+    "AC2": "tests/test_review_utc.py::test_review_payload_persists_and_fallback_respects_explicit_dates",
+    "AC3": "tests/test_review_utc.py::test_replay_preserves_review_evidence_on_next_utc_day"
+  }
+}
