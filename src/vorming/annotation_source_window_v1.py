@@ -11,8 +11,7 @@ from src.vorming.source_extraction_record_v1 import KEY
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.review_source_records_v1 import block_fragments
-from src.workflows.workflow_documents_postgres_v1 import json_text
-from src.workflows.workflow_transaction_v1 import session_lock_for_digest
+from src.workflows.workflow_documents_postgres_v1 import json_text, session_lock_for_digest
 
 VERSION = 'annotation-source-navigation-v1'
 SIZE = 24
@@ -90,7 +89,7 @@ def navigation(con, row):
 def upgrade_legacy(store, row):
     """One indexed projection of previously pinned bytes. Concurrent callers share the immutable winner."""
     digest = navigation_id(row['extraction_hash'])
-    with session_lock_for_digest(store.open_independent_connection, digest) as con:
+    with session_lock_for_digest(store._connect, digest) as con:
         if navigation(con, row) is not None:
             return False
         record = con.execute('SELECT payload FROM workflow.prepared_extraction_versions '

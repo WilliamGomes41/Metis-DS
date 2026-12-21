@@ -19,7 +19,7 @@ from typing import Any, Callable
 from src.integrity_kernel import stable_hash
 from src.settings.quality_evidence_v1 import instant
 from src.settings.quality_metrics_v1 import DEFINITION_VERSION
-from src.workflows.workflow_transaction_v1 import session_lock_for_digest
+from src.workflows.workflow_documents_postgres_v1 import session_lock_for_digest
 
 
 class QualityStoreError(RuntimeError):
