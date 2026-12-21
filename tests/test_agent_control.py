@@ -493,7 +493,7 @@ class Registration(Remote):
             assert variables["id"] == "uuid"
             self.writes.append(variables["description"])
             if self.persist:
-                self.row["description"] = variables["description"]
+                self.row["description"] = variables["description"].replace("[x]", "[X]")
             return {"issueUpdate": {"success": True}}
         return {"issue": deepcopy(self.row)}
 

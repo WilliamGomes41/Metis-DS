@@ -116,7 +116,11 @@ def register_verified(api, expected):
         result = api.linear(UPDATE, {"id": row["id"], "description": description})
         require(result["issueUpdate"]["success"] is True, "Linear update failed")
     confirmed = read()
-    require(confirmed["id"] == row["id"] and confirmed["description"] == description,
+    # Linear normalizes checked tasks to [X]. Ignore only the marker's case.
+    def normalized(text):
+        return re.sub(r"^([ \t]*[-*] \[)X(?=\]\s)", r"\1x", text, flags=re.M)
+
+    require(confirmed["id"] == row["id"] and normalized(confirmed["description"]) == normalized(description),
             "Linear did not confirm verified criteria")
     return sorted(expected["tests"])
 
