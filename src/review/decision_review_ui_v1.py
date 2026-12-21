@@ -92,7 +92,7 @@ def _change_passage_type(console, actor_id, document, object_id, selected, revis
     )
 
 
-def render_graph(console, actor, document, *, editing=False):
+def render_graph(console, actor, document, *, editing=False, saved=False):
     """Separate the existing graph editor from interpretation confirmation."""
     env = console._envelope(document)
     if 'reviewer' not in actor.get('roles', []) or actor['account_id'] not in env.get('named_reviewers', []):
@@ -175,6 +175,8 @@ def render_graph(console, actor, document, *, editing=False):
     evidence_view += ''.join('<li>' + esc(by_id.get(e['from'], e['from'])) + ' → ' + esc(by_id.get(e['to'], e['to']))
         + ' · ' + esc(e.get('label') or {'continue': 'Onvoorwaardelijk vervolg', 'answer': 'Antwoord'}.get(e['kind'], e['kind'])) + ' · bronbewijs: ' + esc('; '.join(dict(text_evidence + graphic_evidence).get(k, k) for k in e.get('evidence_ids', []))) + '</li>' for e in graph['edges']) + '</ol>'
     heading = '<h1>Vorming</h1><h2>Beslisstructuur vastleggen</h2>' if editing else '<h1>Beslisroutes beoordelen</h1>'
+    if editing and saved:
+        heading += '<p class="banner ok" role="status">De beslisstructuur is opgeslagen. Beoordeel de huidige graaf in Review.</p>'
     links = '<p><a href="' + esc(original) + '">Open origineel</a> · <a href="' + esc(review if editing else owner) + '">' + ('Deze beslisroutes beoordelen in Review' if editing else 'Beslisstructuur herstellen in Vorming') + '</a></p>'
     if (env.get('decision_tree_formation') or {}).get('route') == 'decision-tree-annotation-v1' and not immutable:
         links = '<p><a href="/annotations?' + esc(urlencode({'document': document})) + '">Annotatie bekijken of aanpassen</a></p>'

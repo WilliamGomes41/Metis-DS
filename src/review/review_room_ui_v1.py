@@ -87,7 +87,7 @@ def _render_review_room(
     read_inputs=None,
     queue_page: int = 1,
     review_revision: str = "",
-    overview_url: str = "",
+    workboard_params: dict[str, str | int] | None = None,
     expected_source_list: str = "",
 ) -> str:
     reviewer_id = str(account.get("account_id") or "")
@@ -122,10 +122,19 @@ def _render_review_room(
     objects_html = ""
     evidence_link = ""
     if chosen_row:
+        overview_url = ""
+        if workboard_params is None:
+            back = '<a class="btn-secondary" href="/review">Ander document kiezen</a>'
+        else:
+            params = {"document": chosen, "q": "", "page": 1, **workboard_params}
+            href = "/review?" + urlencode(params)
+            back = f'<a class="btn-secondary" href="{_esc(href)}">Terug naar documenten</a>'
+            if workboard_params:
+                overview_url = href
         objects_html = (
             f'<div class="doc-card review-document-card">'
             '<div class="review-document-card-top"><span class="review-document-kicker">Document in review</span>'
-            '<a class="btn-secondary" href="/review">Ander document kiezen</a></div>'
+            f'{back}</div>'
             f'{_document_card_heading({**chosen_row, "status": chosen_row["state"]})}'
             "</div>"
         )
@@ -158,6 +167,7 @@ def _render_review_room(
                 bindings=bindings,
                 reviewer_id=reviewer_id, fragments=fragments,
                 page=queue_page, console=console, batch_selection=batch_selection,
+                workboard_params=workboard_params,
                 pending_object_ids=pending_object_ids,
             )
         else:

@@ -1,0 +1,16 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "2b0e762f66bc713897c8a1efd739b33ad77871533507bbfdb56b520568b8808d",
+    "AC2": "62fe4a94444873e7ac53a2d3a4806b754ff69aa1a6de613af92d86769321c5d9",
+    "AC3": "6ed9fc5696d5a6f3b6c0427e3cb9e047f56d5e1957dad24121ab3d0f3b1bf9df"
+  },
+  "github": 1646,
+  "linear": "MET-370",
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "tests": {
+    "AC1": "tests/test_review_explicit_rendering.py::test_question_is_independent_of_default_copy",
+    "AC2": "tests/test_review_explicit_rendering.py::test_workboard_preserves_context_and_manage_link",
+    "AC3": "tests/test_review_explicit_rendering.py::test_graph_save_notice_only_on_success"
+  }
+}

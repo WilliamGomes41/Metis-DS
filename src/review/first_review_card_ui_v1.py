@@ -476,7 +476,7 @@ def _render_review_card(
 
                     {f'<p>{_esc(admission_notice)}</p>' if admission_notice else ''}{repair_guidance}
                     <section class="review-step" data-review-step="c">
-                      {suitability_choices_html(str(draft.get("suitability", ""))).replace('Is deze passage op zichzelf bruikbaar?', 'Is dit toepasbaar?')}
+                      {suitability_choices_html(str(draft.get("suitability", "")), question="Is dit toepasbaar?")}
                       {closed_steps_note()}
                     </section>
                     <section class="review-step" data-review-question="completeness">

@@ -103,7 +103,8 @@ def regular_individual_review_queue(objects: Iterable[dict[str, Any]], *, review
     key=review_priority_rank)
 
 
-def review_queue_page(rows, snapshot_id, task, page, *, page_size=25, label='passages', worklist=''):
+def review_queue_page(rows, snapshot_id, task, page, *, page_size=25, label='passages', worklist='',
+                      workboard_params=None):
     """Page a fully validated queue; required context remains outside the slice."""
     total = len(rows)
     pages = max(1, (total + page_size - 1) // page_size)
@@ -114,7 +115,7 @@ def review_queue_page(rows, snapshot_id, task, page, *, page_size=25, label='pas
     links = []
     for number, text in ((page - 1, 'Vorige'), (page + 1, 'Volgende')):
         if 1 <= number <= pages:
-            query = urlencode({'document': snapshot_id, 'task': task, 'queue_page': number,
+            query = urlencode({**(workboard_params or {}), 'document': snapshot_id, 'task': task, 'queue_page': number,
                                **({'worklist': worklist} if worklist else {})})
             links.append(f'<a href="/review?{escape(query, quote=True)}">{text}</a>')
     navigation = (f'<nav aria-label="Paginering">{total} {label} · pagina {page} van {pages}'
@@ -130,6 +131,7 @@ def render_normal_risk_batch_panel(
     include_individual: bool = True,
     source_inputs: tuple | None = None,
     page: int | None = None,
+    workboard_params: dict[str, str | int] | None = None,
 ) -> str:
     """Render reachable normal-risk review work in bounded coherent batches."""
     envelope = console._envelope(snapshot_id)
@@ -169,7 +171,8 @@ def render_normal_risk_batch_panel(
         batches, navigation = ([batches[i] for i in retry_groups], '')
     else:
         batches, navigation = ((batches, '') if page is None else
-            review_queue_page(batches, snapshot_id, 'batch', page, page_size=1, label='groepen'))
+            review_queue_page(batches, snapshot_id, 'batch', page, page_size=1, label='groepen',
+                              workboard_params=workboard_params))
     revision = escape(revision, quote=True)
     safe_snapshot = escape(snapshot_id, quote=True)
     from src.review.review_task_copy_v1 import REVIEW_TASK_COPY

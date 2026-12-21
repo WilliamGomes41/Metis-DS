@@ -173,21 +173,26 @@ def test_task_page_returns_to_selected_document(monkeypatch, task, current_heads
     def read(console, account, snapshot_id, *, current_only=False):
         assert snapshot_id == 'two' and account['account_id'] == 'reviewer'
         assert current_only is current_heads
-        inputs = ReviewDocumentInputs(console._envelope(snapshot_id), [], [], 'captured-revision', None)
+        envelope = dict(console._envelope(snapshot_id), _review_check_formation=False)
+        inputs = ReviewDocumentInputs(envelope, [], [], 'captured-revision', None)
         captured.append(inputs)
         return inputs
 
     monkeypatch.setattr('src.review.review_passage_read_v1.read_review_document', read)
+    from src.review.review_room_ui_v1 import _render_review_room
     selected_task = task
     def render(console, account, document, object='', *, task='', counts=None,
                context_target='', context_mode='', context_saved=False, read_inputs=None, queue_page=1,
-               review_revision='', overview_url='', expected_source_list=''):
+               review_revision='', workboard_params=None, expected_source_list=''):
         assert document == 'two' and task == selected_task
         assert (context_target, context_mode, context_saved) == ('', '', False)
         assert captured == [read_inputs] and read_inputs.revision == 'captured-revision'
         assert queue_page == 1 and review_revision == ''
-        assert overview_url == '' and expected_source_list == worklist
-        return '<h1>Passages beoordelen</h1><a class="btn-secondary" href="/review">Ander document kiezen</a>'
+        assert workboard_params == {} and expected_source_list == worklist
+        return _render_review_room(console, account, document, task=task, read_inputs=read_inputs,
+                                   workboard_params=workboard_params, expected_source_list=expected_source_list)
+    monkeypatch.setattr('src.review.review_room_ui_v1._render_review_index',
+                        lambda *args, **kwargs: '<h1>Passages beoordelen</h1>')
     monkeypatch.setattr('src.review.review_room_ui_v1._render_review_room', render)
     console = Console(documents=[('one', document('One')), ('two', document('Two'))])
     params = {'document': 'two', 'task': task}
@@ -230,9 +235,13 @@ def test_queue_navigation_only_updates_complete_queue_links(monkeypatch):
     from urllib.parse import parse_qs, urlsplit
 
     ordinary = '<a href="/review?document=one">Document</a>'
-    queue = '<a href="/review?document=one&amp;queue_page=2">Volgende</a>'
-    monkeypatch.setattr('src.review.review_room_ui_v1._render_review_room',
-                        lambda *args, **kwargs: ordinary + queue)
+    from src.review.proportionate_review_v1 import review_queue_page
+
+    def render(*args, workboard_params, **kwargs):
+        _, queue = review_queue_page(range(26), 'one', 'inventory', 1, workboard_params=workboard_params)
+        return ordinary + queue
+
+    monkeypatch.setattr('src.review.review_room_ui_v1._render_review_room', render)
     item = document('One')
     item['envelope']['class'] = 'beslisboom'
     console = Console(documents=[('one', item)])
@@ -243,7 +252,7 @@ def test_queue_navigation_only_updates_complete_queue_links(monkeypatch):
     assert response.text.startswith(ordinary)
     href = unescape(response.text.split('href="')[2].split('"')[0])
     assert parse_qs(urlsplit(href).query) == {
-        'document': ['one'], 'queue_page': ['2'],
+        'document': ['one'], 'task': ['inventory'], 'queue_page': ['2'],
         'q': ['zorg & huid'], 'page': ['3'], 'theme': ['huid']}
 
 

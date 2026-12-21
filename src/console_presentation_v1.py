@@ -753,11 +753,7 @@ def _task_links(topic: str) -> str:
 
 
 def _review_location(
-    console: OperationsConsole,
-    snapshot_id: str,
-    object_id: str | None = None,
-    *,
-    task: str = "",
+    console: OperationsConsole, snapshot_id: str, object_id: str | None = None, *, task: str = "",
 ) -> str:
     """Redirect only to a stored snapshot (and optional object), never raw form bytes."""
     envelope = console._envelope(snapshot_id)
@@ -779,7 +775,8 @@ def _review_location(
 
 
 def _document_list_page(rows: list[dict[str, Any]], *, q: str, page: int, path: str,
-                        quiet_single_page: bool = False) -> tuple[list[dict[str, Any]], str]:
+                        quiet_single_page: bool = False, show_search: bool = True,
+                        page_params: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], str]:
     """Bound rendered document lists; search the complete authorized collection."""
     query = q.strip()
     terms = query.casefold().split()
@@ -792,11 +789,13 @@ def _document_list_page(rows: list[dict[str, Any]], *, q: str, page: int, path: 
     links = []
     for number, label in ((page - 1, "Vorige"), (page + 1, "Volgende")):
         if 1 <= number <= pages:
-            links.append(f'<a href="{path}?{_esc(urlencode({"q": query, "page": number}))}">{label}</a>')
-    controls = f'''<form method="get" action="{path}" class="document-search">
+            params = {**(page_params or {}), "q": query, "page": number}
+            links.append(f'<a href="{path}?{_esc(urlencode(params))}">{label}</a>')
+    form = f'''<form method="get" action="{path}" class="document-search">
       <label>Zoek documenten<input type="search" name="q" value="{_esc(query)}" placeholder="Titel of onderwerp"></label>
       <button class="btn-secondary" type="submit">Zoeken</button>
-    </form><nav class="document-pagination" aria-label="Documentpagina’s">
+    </form>''' if show_search else ""
+    controls = form + f'''<nav class="document-pagination" aria-label="Documentpagina’s">
       <span>{len(matches)} {"document" if len(matches) == 1 else "documenten"}{"" if quiet_single_page and pages == 1 else f" · pagina {page} van {pages}"}</span> {" · ".join(links)}</nav>'''
     return matches[(page - 1) * size:page * size], controls
 

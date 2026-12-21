@@ -710,10 +710,7 @@ def install(app, console, require, page, nav, esc):
                 return RedirectResponse('/annotations?' + urlencode({'document': document}), status_code=303)
         if task == 'graph' and document:
             from src.review.decision_review_ui_v1 import render_graph
-            body = render_graph(console, actor, document, editing=True)
-            if graph_saved == 'yes':
-                body = body.replace('<h2>Beslisstructuur vastleggen</h2>', '<h2>Beslisstructuur vastleggen</h2><p class="banner ok" role="status">De beslisstructuur is opgeslagen. Beoordeel de huidige graaf in Review.</p>')
-            return body
+            return render_graph(console, actor, document, editing=True, saved=graph_saved == 'yes')
         if task == 'disposition' and document:
             return render_source_accountability(console, actor, document)
         # Overview owns compact progress inputs; only the chosen document loads detail.

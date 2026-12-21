@@ -62,6 +62,7 @@ def _review_inventory(
     edit_exclusions: bool = False,
     page: int = 1,
     expected_source_list: str = "",
+    workboard_params: dict[str, str | int] | None = None,
     pending_object_ids: frozenset[str] = frozenset(),
 ) -> str:
     """Render Review work and source audit rows from the current revision."""
@@ -117,6 +118,7 @@ def _review_inventory(
     visible, navigation = ((selected, '') if source_only else
                            _review_queue_page(selected, snapshot_id, task, page,
                                               label='kennisobjecten' if personal_knowledge else 'passages',
+                                              workboard_params=workboard_params,
                                               worklist=source_list if task == 'disposition' else ''))
     handled_ids = {str(obj.get('object_id') or '') for obj, _category, _disposition in handled_sources}
     for obj, category, disposition in [*visible, *handled_sources]:
