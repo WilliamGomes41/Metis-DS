@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 
+APPLICABILITY_QUESTION = "Is dit toepasbaar?"
+
 REVIEW_TASK_COPY = {
     "structure": ("Paden controleren", "Controleer de paden van de beslisboom"),
     "contextual": (

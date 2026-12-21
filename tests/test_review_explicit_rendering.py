@@ -11,7 +11,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 
+from src.console_error import ConsoleError
 from src.review import review_disposition_choices_ui_v1 as choices
+from src.review.review_submission_contract_v1 import ReviewDispositionConflict
 from src.review.first_review_card_ui_v1 import _render_review_card
 from tests.test_decision_graph_chain import _accounts, _console, ingest
 from tests.test_formation_repair_workplace import form_data
@@ -22,6 +24,7 @@ from tests.test_v233_review_audit_regressions import review_system  # noqa: F401
 class Controls(HTMLParser):
     def __init__(self, html):
         super().__init__()
+        self.errors = {}
         self.links = {}
         self.legends = []
         self.statuses = []
@@ -31,7 +34,7 @@ class Controls(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if tag in ('a', 'legend') or attrs.get('role') == 'status':
+        if tag in ('a', 'legend') or attrs.get('role') == 'status' or 'data-error-code' in attrs:
             self.current = (tag, attrs)
             self.label = ''
         if tag == 'input' and attrs.get('name') == 'suitability':
@@ -47,6 +50,8 @@ class Controls(HTMLParser):
             _, attrs = self.current
             if tag == 'a':
                 self.links[self.label.strip()] = attrs
+            elif 'data-error-code' in attrs:
+                self.errors[attrs['data-error-code']] = self.label.strip()
             elif tag == 'legend':
                 self.legends.append(self.label.strip())
             else:
@@ -68,6 +73,33 @@ def test_question_is_independent_of_default_copy(review_system, monkeypatch):
     assert default.options == card.options == {
         value: value == 'mist_context' for value in choices.SUITABILITY_VALUES
     }
+
+
+def test_card_and_conflict_share_question(review_system, monkeypatch):
+    console, http, sid, _, ids = review_system
+    objects = console.snapshot_objects(sid)
+    obj = next(row for row in objects if row['object_id'] == ids[0])
+    card = Controls(_render_review_card(console, sid, obj, objects, 'richtlijn', {}, ''))
+    params = {'document': sid, 'object': ids[0]}
+    compact = http.get('/review', params=params)
+    assert compact.status_code == 200
+    question = Controls(compact.text).legends[0]
+    assert question == 'Is dit toepasbaar?' and question in card.legends
+
+    def banner(error):
+        def refuse(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr('src.review.review_passage_read_v1.read_review_passage', refuse)
+        response = http.get('/review', params=params)
+        assert response.status_code == 400
+        return Controls(response.text).errors['review_disposition_conflict']
+
+    generic = banner(ConsoleError('review_disposition_conflict'))
+    assert f'‘{question}’' in generic and 'Je beoordeling is niet opgeslagen.' in generic
+    specific = banner(ReviewDispositionConflict('mist_context', 'approve'))
+    assert 'Je koos ‘Nee, ik mis uitleg eromheen’ met het besluit ‘Goedkeuren’' in specific
+    assert '‘Afwijzen’ of ‘Later beoordelen’' in specific
 
 
 def test_workboard_preserves_context_and_manage_link(review_system):

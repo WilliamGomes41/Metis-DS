@@ -19,3 +19,9 @@ De proef voor de handmatige graafeditor gebruikt een testdubbel voor de geslaagd
 In Chromium bij 390 en 1440 pixels zijn de lokaal gerenderde pagina’s en het kaartfragment met de bestaande console-CSS gecontroleerd. De keuzegroep behield vijf opties en de geselecteerde optie. De paginalinks van beide lijsten en de terug- en beheerlink hielden de verwachte bestemming en konden focus krijgen. De statusmelding stond alleen op de succesweergave. Bij geen van deze proeven was de pagina breder dan het venster.
 
 Impeccable signaleerde in de negen volledige HTML-documenten telkens de bestaande kaartnesting en twee achtergrondeffecten van de console. De vormgeving blijft ongewijzigd.
+
+## AC4 · Dezelfde vraag in kaart en melding
+
+Beide reviewkaarten en de algemene melding bij een onverenigbaar besluit halen ‘Is dit toepasbaar?’ uit `review_task_copy_v1`. De standaardvraag van het losse keuzeveld blijft onafhankelijk. Als de gekozen combinatie bekend is, blijft de melding de keuze, het besluit en de toegestane alternatieven noemen.
+
+Voor de correctie citeerde de algemene melding in de regressieproef nog ‘Is deze passage op zichzelf bruikbaar?’. Na de correctie slaagden alle vier de gekoppelde proeven. De proef laat de HTTP-foutafhandeling beide soorten conflicten tonen door de leesfunctie tijdelijk een fout te laten geven. In Chromium waren de twee keuzegroepen en beide meldingen zichtbaar op 390 en 1440 pixels zonder horizontale overloop. Impeccable wees ook op de bestaande krappe binnenruimte van een sectie op de compacte kaart. De opmaak is ongewijzigd.

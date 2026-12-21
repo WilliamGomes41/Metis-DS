@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES
 from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
 from src.review.review_duty_v1 import review_duty_lane
+from src.review.review_task_copy_v1 import APPLICABILITY_QUESTION
 from src.review.review_task_v1 import REVIEW_TASKS
 from src.review.source_context_review_v1 import role_of
 from src.review.review_cockpit_v1 import SUITABILITY_VALUES
@@ -233,7 +234,7 @@ ERROR_COPY = {
     "unsupported_locator": "Metis kan deze bronverwijzing niet openen. Laat de beoordeling open en meld dit bij de beheerder.",
     "invalid_review_decision": "Kies een eindoordeel: goedkeuren, goedkeuren na correctie, afwijzen of later beoordelen.",
     "suitability_required": "Kies of de passage geschikt is.",
-    "review_disposition_conflict": "Je keuze bij ‘Is deze passage op zichzelf bruikbaar?’ past niet bij je besluit. Je beoordeling is niet opgeslagen. Ga terug naar de passage en kies een besluit dat past.",
+    "review_disposition_conflict": f"Je keuze bij ‘{APPLICABILITY_QUESTION}’ past niet bij je besluit. Je beoordeling is niet opgeslagen. Ga terug naar de passage en kies een besluit dat past.",
     "review_comment_required": "Geef een toelichting bij goedkeuren na correctie of afwijzen.",
     "source_date_required": "Vul de publicatiedatum uit het colofon in.",
     "invalid_source_date": "Gebruik een geldige kalenderdatum.",
