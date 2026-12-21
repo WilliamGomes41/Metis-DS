@@ -1,0 +1,16 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "dea109ae0242a2b8906e55d91a195d48d946e8bff07e7ebdb68710b4ffac18cf",
+    "AC2": "407b010874361e3863dabda7ba8dd3e737f9d34a8bc7d8c766020875bcc1c7c0",
+    "AC3": "f1a7079089a563a12a41cf6d5897ff9c0afa747eea8c2391c63d4f8450e51198"
+  },
+  "github": 1647,
+  "linear": "MET-371",
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "tests": {
+    "AC1": "tests/test_four_eyes_rules_v1.py::test_mark_four_eyes_preserves_managed_policy_and_completion",
+    "AC2": "tests/test_worker_handover_v1.py::test_late_expired_worker_failure_requeues_instead_of_ending_command",
+    "AC3": "tests/test_four_eyes_rules_v1.py::test_mark_four_eyes_keeps_historical_risk_separate_from_required_review"
+  }
+}
