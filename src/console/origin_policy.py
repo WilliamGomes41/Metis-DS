@@ -1,7 +1,6 @@
 """HTTP Origin rules for console commands, MCP and the view-check worker."""
+from collections.abc import Mapping
 from urllib.parse import urlsplit
-
-from fastapi import Request
 
 
 def configured_origin(trusted_origin: str | None) -> str:
@@ -21,28 +20,29 @@ def configured_origin(trusted_origin: str | None) -> str:
     return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
 
 
-def _origin(request: Request) -> str:
-    return request.headers.get("origin", "")
+def _origin(headers: Mapping[str, str]) -> str:
+    return headers.get("origin", "")
 
 
-def console_allows(request: Request, expected: str) -> bool:
+def console_allows(
+    headers: Mapping[str, str], expected: str, *, method: str, path: str, local_origin: str
+) -> bool:
     """MCP handles its own origin. Local publishing still requires a same-origin request."""
-    if request.method.upper() not in {"POST", "PUT", "PATCH", "DELETE"}:
+    if method.upper() not in {"POST", "PUT", "PATCH", "DELETE"}:
         return True
-    path = request.url.path.removeprefix(request.scope.get("root_path", ""))
     if path == "/mcp":
         return True
     if not expected and path.startswith("/publish/"):
-        expected = f"{request.url.scheme}://{request.url.netloc}".lower()
-    return not expected or _origin(request).strip().lower().rstrip("/") == expected
+        expected = local_origin.lower()
+    return not expected or _origin(headers).strip().lower().rstrip("/") == expected
 
 
-def mcp_allows(request: Request, public_origin: str) -> bool:
+def mcp_allows(headers: Mapping[str, str], public_origin: str) -> bool:
     """Bearer clients can omit Origin. Browser clients must supply an exact allowed origin."""
-    supplied = _origin(request)
+    supplied = _origin(headers)
     return not supplied or supplied in {public_origin, "https://chatgpt.com"}
 
 
-def view_check_allows(request: Request, worker_origin: str) -> bool:
+def view_check_allows(headers: Mapping[str, str], worker_origin: str) -> bool:
     """Require the exact configured worker origin, including in local development."""
-    return _origin(request) == worker_origin
+    return _origin(headers) == worker_origin

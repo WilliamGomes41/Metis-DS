@@ -113,7 +113,7 @@ def install_mcp(app, console, identity, origin, *, require_account, render_page,
         ingress_ok, retry = limiter.allow('mcp:ingress', 300)
         if not ingress_ok:
             return Response(status_code=429, headers={**challenge, 'Retry-After': str(retry)})
-        if not origin_policy.mcp_allows(request, origin):
+        if not origin_policy.mcp_allows(request.headers, origin):
             return JSONResponse({'error': 'Origin niet toegestaan.'}, status_code=403, headers=challenge)
         header = request.headers.get('authorization', '')
         scheme, _, token = header.partition(' ')

@@ -349,7 +349,7 @@ def install(app, state, require, render_page, nav):
         account = await asyncio.to_thread(require, request)
         form = await request.form()
         expected = service().config.origin
-        if not origin_policy.view_check_allows(request, expected):
+        if not origin_policy.view_check_allows(request.headers, expected):
             return JSONResponse({'error': 'origin_denied'}, status_code=403, headers=HEADERS)
         document, attempt, key = str(form.get('document', '')), str(form.get('attempt', '')), str(form.get('request_key', ''))
         if not re.fullmatch(r'[0-9a-f]{32}', key):
@@ -375,7 +375,7 @@ def install(app, state, require, render_page, nav):
     @app.post('/inzicht/weergavecontrole/{identifier}/annuleren')
     def cancel_check(request: Request, identifier: str):
         row, account = record(request, identifier)
-        if not origin_policy.view_check_allows(request, service().config.origin):
+        if not origin_policy.view_check_allows(request.headers, service().config.origin):
             return JSONResponse({'error': 'origin_denied'}, status_code=403, headers=HEADERS)
         service().store.cancel(identifier, account['account_id'])
         return RedirectResponse('/tree?' + urlencode({'document': row['snapshot_id'],

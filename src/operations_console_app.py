@@ -88,7 +88,11 @@ def create_console_app(
 
     @app.middleware("http")
     async def require_same_origin(request: Request, call_next):
-        if not origin_policy.console_allows(request, expected_origin):
+        if not origin_policy.console_allows(
+            request.headers, expected_origin, method=request.method,
+            path=request.url.path.removeprefix(request.scope.get("root_path", "")),
+            local_origin=f"{request.url.scheme}://{request.url.netloc}",
+        ):
             return HTMLResponse("Cross-origin request blocked.", status_code=403)
         return await call_next(request)
 
