@@ -9,7 +9,6 @@ from __future__ import annotations
 from src.request_diagnostics_v1 import diagnostic_count, diagnostic_phase
 
 import html
-import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -614,8 +613,9 @@ def _workboard_page(console: OperationsConsole, *, account: dict[str, Any],
         # One bounded page over all assigned documents: only these are enriched.
         envelopes.sort(key=lambda row: (row.get('acquired_at') or '', row['snapshot_id']))
         filtered = [row for row in envelopes if not theme or row.get('family') == theme]
-        visible, controls = console_ui._document_list_page(
+        visible, pagination = console_ui._document_list_page(
             filtered, q=q, page=page, path='/review', quiet_single_page=True,
+            show_search=False, page_params={'work': 'mine', 'theme': theme},
         )
         if summaries is not None:
             selected = {row['snapshot_id']: summaries[row['snapshot_id']] for row in visible}
@@ -623,7 +623,7 @@ def _workboard_page(console: OperationsConsole, *, account: dict[str, Any],
             items = review_workboard_items(console, account=account, summaries=selected)
         by_id = {item['snapshot_id']: item for item in items}
         page_items = [by_id[row['snapshot_id']] for row in visible if row['snapshot_id'] in by_id]
-        return _personal_workboard_landing(console, account, page_items, rows=envelopes, controls=controls,
+        return _personal_workboard_landing(console, account, page_items, rows=envelopes, pagination=pagination,
                                            q=q, page=page, theme=theme)
     if summaries is not None:
         enrich(account['account_id'], summaries)
@@ -696,7 +696,7 @@ def _other_review_row(item: dict[str, Any], state: str) -> str:
 
 
 def _personal_workboard_landing(console: OperationsConsole, account: dict[str, Any],
-                                items: list[dict[str, Any]], *, rows: list[dict[str, Any]], controls: str,
+                                items: list[dict[str, Any]], *, rows: list[dict[str, Any]], pagination: str,
                                 q: str, page: int, theme: str) -> str:
     """Split one bounded page of assigned documents into actionable and other work."""
     from src.review.review_participation_ui_v1 import filters
@@ -727,9 +727,6 @@ def _personal_workboard_landing(console: OperationsConsole, account: dict[str, A
         + (open_rows or '<p>Geen uitvoerbare beoordelingen op deze pagina.</p>') + '</section>'
     )
 
-    pagination = controls[controls.index('<nav '):].replace(
-        '/review?', '/review?' + _esc(urlencode({'work': 'mine', 'theme': theme})) + '&amp;',
-    )
     other_rows = ''.join(_other_review_row(item, state) for item, state in other)
     if not items:
         if q.strip() or theme:
@@ -897,10 +894,7 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole, *, render
                 return RedirectResponse('/review?' + urlencode({'document':document}), status_code=303)
         if not chosen:
             return _workboard_page(console, account=account, q=q, page=page, theme=theme)
-        back = "/review?" + urlencode({"document": chosen, "q": q, "page": page})
-        if theme:
-            back += '&' + urlencode({'theme': theme})
-        rendered = render_review_room(
+        return render_review_room(
             console,
             account,
             html.escape(document, quote=True),
@@ -911,19 +905,7 @@ def install_review_workboard(app: FastAPI, console: OperationsConsole, *, render
             read_inputs=read_inputs,
             queue_page=queue_page,
             review_revision=review_revision,
-            overview_url=back if q or page != 1 or theme else '',
-        )
-
-        if q or page != 1 or theme:
-            suffix = _esc(urlencode({'q': q, 'page': page, 'theme': theme}))
-            # Match each complete attribute once; overlapping wildcards around
-            # queue_page can backtrack quadratically on an unterminated href.
-            rendered = re.sub(r'href="(/review\?[^"\n]*)"',
-                lambda match: (f'href="{match[1]}&amp;{suffix}"'
-                               if 'queue_page=' in match[1] else match[0]), rendered)
-        return rendered.replace(
-            '<a class="btn-secondary" href="/review">Ander document kiezen</a>',
-            f'<a class="btn-secondary" href="{_esc(back)}">Terug naar documenten</a>',
+            workboard_params=_workboard_return_params(q=q, page=page, theme=theme),
         )
 
     @app.post("/review/headings/batch-confirm")

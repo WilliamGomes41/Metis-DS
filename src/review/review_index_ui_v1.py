@@ -185,6 +185,7 @@ def _render_review_index(
     page: int = 1,
     console: OperationsConsole | None = None,
     batch_selection=None,
+    workboard_params: dict[str, str | int] | None = None,
     expected_source_list: str = "",
     pending_object_ids: frozenset[str] = frozenset(),
 ) -> str:
@@ -194,6 +195,7 @@ def _render_review_index(
         return _review_inventory(snapshot_id, snapshot_objects, review_path=review_path,
                                  bindings=bindings, reviewer_id=reviewer_id, task=task,
                                  snapshot_revision=snapshot_revision, fragments=fragments, page=page,
+                                 workboard_params=workboard_params,
                                  expected_source_list=expected_source_list, pending_object_ids=pending_object_ids)
     if task in {"", "contextual", "batch", "second_review"}:
         eligible = [obj for obj in snapshot_objects if obj['object_id'] not in pending_object_ids]
@@ -210,7 +212,7 @@ def _render_review_index(
                     bindings=bindings, reviewer_id=reviewer_id, canonical_task="batch",
                     fragments=fragments, routes=routes), snapshot_revision),
                 selected_ids=batch_selection or (), include_individual=False,
-                source_inputs=(bindings, fragments), page=page)
+                source_inputs=(bindings, fragments), page=page, workboard_params=workboard_params)
         panels = []
         for lane in ("contextual", "second_review"):
             title, guidance = REVIEW_TASK_COPY[lane]
@@ -218,7 +220,8 @@ def _render_review_index(
                 title, guidance = "Onafhankelijke tweede beoordeling", ""
             queue = _review_route_objects(eligible, review_path=review_path,
                 bindings=bindings, reviewer_id=reviewer_id, canonical_task=lane, fragments=fragments, routes=routes)
-            visible, navigation = _review_queue_page(queue, snapshot_id, lane, page, label='kennisobjecten')
+            visible, navigation = _review_queue_page(queue, snapshot_id, lane, page, label='kennisobjecten',
+                                                     workboard_params=workboard_params)
             if queue:
                 panels.append('<section class="review-lane-' + ('slow' if lane == 'contextual' else 'second') + '"><h3>' + title + '</h3>'
                     + (f'<p>{guidance}</p>' if guidance else '') + navigation +

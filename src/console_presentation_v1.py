@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from src.review.beslisboom_path_v1 import CLOSED_BOOM_TYPES
 from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
 from src.review.review_duty_v1 import review_duty_lane
+from src.review.review_task_copy_v1 import APPLICABILITY_QUESTION
 from src.review.review_task_v1 import REVIEW_TASKS
 from src.review.source_context_review_v1 import role_of
 from src.review.review_cockpit_v1 import SUITABILITY_VALUES
@@ -233,7 +234,7 @@ ERROR_COPY = {
     "unsupported_locator": "Metis kan deze bronverwijzing niet openen. Laat de beoordeling open en meld dit bij de beheerder.",
     "invalid_review_decision": "Kies een eindoordeel: goedkeuren, goedkeuren na correctie, afwijzen of later beoordelen.",
     "suitability_required": "Kies of de passage geschikt is.",
-    "review_disposition_conflict": "Je keuze bij ‘Is deze passage op zichzelf bruikbaar?’ past niet bij je besluit. Je beoordeling is niet opgeslagen. Ga terug naar de passage en kies een besluit dat past.",
+    "review_disposition_conflict": f"Je keuze bij ‘{APPLICABILITY_QUESTION}’ past niet bij je besluit. Je beoordeling is niet opgeslagen. Ga terug naar de passage en kies een besluit dat past.",
     "review_comment_required": "Geef een toelichting bij goedkeuren na correctie of afwijzen.",
     "source_date_required": "Vul de publicatiedatum uit het colofon in.",
     "invalid_source_date": "Gebruik een geldige kalenderdatum.",
@@ -753,11 +754,7 @@ def _task_links(topic: str) -> str:
 
 
 def _review_location(
-    console: OperationsConsole,
-    snapshot_id: str,
-    object_id: str | None = None,
-    *,
-    task: str = "",
+    console: OperationsConsole, snapshot_id: str, object_id: str | None = None, *, task: str = "",
 ) -> str:
     """Redirect only to a stored snapshot (and optional object), never raw form bytes."""
     envelope = console._envelope(snapshot_id)
@@ -779,7 +776,8 @@ def _review_location(
 
 
 def _document_list_page(rows: list[dict[str, Any]], *, q: str, page: int, path: str,
-                        quiet_single_page: bool = False) -> tuple[list[dict[str, Any]], str]:
+                        quiet_single_page: bool = False, show_search: bool = True,
+                        page_params: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], str]:
     """Bound rendered document lists; search the complete authorized collection."""
     query = q.strip()
     terms = query.casefold().split()
@@ -792,11 +790,13 @@ def _document_list_page(rows: list[dict[str, Any]], *, q: str, page: int, path: 
     links = []
     for number, label in ((page - 1, "Vorige"), (page + 1, "Volgende")):
         if 1 <= number <= pages:
-            links.append(f'<a href="{path}?{_esc(urlencode({"q": query, "page": number}))}">{label}</a>')
-    controls = f'''<form method="get" action="{path}" class="document-search">
+            params = {**(page_params or {}), "q": query, "page": number}
+            links.append(f'<a href="{path}?{_esc(urlencode(params))}">{label}</a>')
+    form = f'''<form method="get" action="{path}" class="document-search">
       <label>Zoek documenten<input type="search" name="q" value="{_esc(query)}" placeholder="Titel of onderwerp"></label>
       <button class="btn-secondary" type="submit">Zoeken</button>
-    </form><nav class="document-pagination" aria-label="Documentpagina’s">
+    </form>''' if show_search else ""
+    controls = form + f'''<nav class="document-pagination" aria-label="Documentpagina’s">
       <span>{len(matches)} {"document" if len(matches) == 1 else "documenten"}{"" if quiet_single_page and pages == 1 else f" · pagina {page} van {pages}"}</span> {" · ".join(links)}</nav>'''
     return matches[(page - 1) * size:page * size], controls
 

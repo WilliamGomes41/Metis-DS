@@ -12,6 +12,7 @@ from src.review.four_eyes_v1 import (
     content_requires_four_eyes, requires_four_eyes, second_approval_required,
 )
 from src.review.knowledge_object_state_v1 import derive_ko_state, object_release_status
+from src.review.review_task_copy_v1 import APPLICABILITY_QUESTION
 from src.review.knowledge_route_v1 import review_route
 from src.review.ko_document_context_ui_v1 import read_document_context, render_document_context
 from src.review.ko_page_shell_v1 import review_page_shell, source_breadcrumb
@@ -106,7 +107,7 @@ def _question(name, label, value, *, subline=''):
     options = ''.join(f'<label><input type="radio" name="{name}" value="{answer}" required'
                       + (' checked' if value == answer else '') + f'> {text}</label>'
                       for answer, text in (('yes', 'Ja'), ('adjust', 'Aanpassen')))
-    return ('<fieldset class="ko-question"><legend>' + label + '</legend><div>' + options + '</div>'
+    return ('<fieldset class="ko-question"><legend>' + escape(label) + '</legend><div>' + options + '</div>'
             + ('<p class="ko-question-place">' + subline + '</p>' if subline else '') + '</fieldset>')
 
 
@@ -436,7 +437,7 @@ def render_review_page(console, account, inputs, obj, *, task='', draft=None, er
                + '> Onderbouwing is voor dit kennisobject niet van toepassing.</label></p>'
                if not literal_support and not any(row.get('relation_type') in {'supported_by', 'explains'}
                           and row.get('resolution') == 'current' for row in descriptor.relations) else '')
-            + _question('applicable', 'Is dit toepasbaar?', draft.get('applicable'))
+            + _question('applicable', APPLICABILITY_QUESTION, draft.get('applicable'))
             + _question('complete', 'Is dit compleet?', draft.get('complete'), subline=_completeness_signals(obj))
             + _question('placed_correctly', 'Staat dit op de juiste plek?', draft.get('placed_correctly'), subline=placement)
             + '<div class="ko-actions"><div class="ko-submit-feedback">'

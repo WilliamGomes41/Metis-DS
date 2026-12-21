@@ -69,13 +69,15 @@ def _checked(selected: str, value: str) -> str:
     return " checked" if selected == value else ""
 
 
-def suitability_choices_html(selected: str) -> str:
+def suitability_choices_html(selected: str, *, question: str | None = None) -> str:
+    if question is None:
+        question = SUITABILITY_QUESTION
     options = "".join(
         f'<label class="check"><input type="radio" name="suitability" value="{value}"'
         f'{_checked(selected, value)}> {escape(SUITABILITY_LABELS[value])}</label>'
         for value in SUITABILITY_VALUES
     )
-    return f"<fieldset><legend><h4>{SUITABILITY_QUESTION}</h4></legend>{options}</fieldset>"
+    return f"<fieldset><legend><h4>{escape(question)}</h4></legend>{options}</fieldset>"
 
 
 def _fits_for(eindoordeel: str) -> str:

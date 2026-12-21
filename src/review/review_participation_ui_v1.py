@@ -129,10 +129,9 @@ def overview(console, account, *, theme='', q='', page=1):
         if life['workflow_status'] == 'closed':
             continue
         rows.append({**env, 'meaningful_status': life['workflow_status']})
-    visible, pagination = ui._document_list_page(rows, q=q, page=page, path='/review')
-    pagination = pagination[pagination.index('<nav '):]
-    # Keep the selection on every paging link without changing the query helper.
-    pagination = pagination.replace('/review?', '/review?'+esc(urlencode({'work':'all','theme':theme}))+'&amp;')
+    visible, pagination = ui._document_list_page(
+        rows, q=q, page=page, path='/review', show_search=False, page_params={'work': 'all', 'theme': theme},
+    )
     cards = []
     names = people(console)
     for env in visible:
@@ -171,14 +170,13 @@ def install_routes(app, console, require, page):
         routes = ''.join('<li>'+esc(f'{labels.get(e["from"], "Onbekende stap")} → {labels.get(e["to"], "Onbekende stap")}' + (': '+e['label'] if e.get('label') else ''))+'</li>' for e in graph.get('edges',[]))
         assigned = actor['account_id'] in env['named_reviewers'] and 'reviewer' in actor['roles']
         can_manage = assigned or 'publisher' in actor['roles']
-        manage = f'<a href="/review/participants?{esc(urlencode({"document":document}))}">Deelnemers beheren</a>' if can_manage and not console.snapshot_is_published(document) else ''
+        manage = f'<a class="btn-secondary" href="/review/participants?{esc(urlencode({"document":document}))}">Deelnemers beheren</a>' if can_manage and not console.snapshot_is_published(document) else ''
         bindings = console.object_review_bindings(document)
         decisions = ''.join('<li>'+esc(f'{names.get(b.get("reviewer_id"), b.get("reviewer") or "Voormalige reviewer")}: {DECISION_LABELS.get(b.get("decision"), "Beoordeling vastgelegd")} — {numbers.get(b.get("object_id"), "Eerdere passage")} (versie {b.get("object_version")}) — '+('actueel' if b.get('valid') else 'historisch'))+'</li>' for b in bindings)
         summary = '; '.join(f'{count} {STATUS_LABELS.get(status, "status onbekend")}' for status,count in counts.items()) or 'Nog geen passages beschikbaar.'
         def part(title, items):
             body = '<ul>'+items+'</ul>' if items else '<p class="review-empty">Nog niets vastgelegd.</p>'
             return '<section class="review-trajectory-part"><h2>'+title+'</h2>'+body+'</section>'
-        manage = manage.replace('<a href=', '<a class="btn-secondary" href=', 1)
         return page(navigation(actor)+'<section class="room review-room review-trajectory"><h1>'+esc(env['title'])+'</h1>'
                     '<p class="lead">Trajectoverzicht — alleen lezen. Bekijken geldt niet als beoordeling.</p>'
                     '<div class="doc-card review-about">'+roster(console,env,names)+'<p>'+esc(summary)+'</p>'+manage+'</div>'
