@@ -154,7 +154,6 @@ def prepare_review_type(target, *, current, review_semantics_base_version, decis
         and stamp_type == "recommendation"
         and has_new_recommendation_semantics
     )
-    confirmed_semantics: dict[str, Any] | None = None
     if recommendation_review is not None:
         confirmed_semantics = review_confirmation
         previous = target.get(CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD)
@@ -214,7 +213,6 @@ def prepare_review_type(target, *, current, review_semantics_base_version, decis
                 target["object_version"] = bump_patch(str(target.get("object_version") or "1.0"))
             target["confirmed_recommendation_strength"] = strength
             stamp_canonical_hashes(target)
-    return strength, confirmed_semantics
 
 
 def prepare_review_relations(target, *, current, actor_id, reviewer, object_id, parent_id,
@@ -311,4 +309,3 @@ def prepare_review_relations(target, *, current, actor_id, reviewer, object_id, 
             source_version_after=final_source_version,
         )
     stamp_canonical_hashes(target)
-    return confirmed_relation_set

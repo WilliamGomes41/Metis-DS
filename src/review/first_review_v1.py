@@ -8,10 +8,6 @@ from typing import Any, Iterable
 from src import integrity_kernel, utc_clock
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
 from src.integrity_kernel import compute_canonical_object_hash, stamp_canonical_hashes
-from src.knowledge_relations_v1 import (
-    CONFIRMED_FIELD as CONFIRMED_KNOWLEDGE_RELATIONS_FIELD,
-    PROPOSED_FIELD as PROPOSED_KNOWLEDGE_RELATIONS_FIELD,
-)
 from src.publication.publish_authorization_v1 import invalidate_for_object, still_matches, tuple_record
 from src.review import knowledge_path_v1, ko_transitions_v1, review_policy_v1, review_workflow_v3, source_discrepancy_v1
 from src.review.beslisboom_path_v1 import (
@@ -48,10 +44,6 @@ from src.review.revision_workflow import with_current_revision
 from src.vorming import source_accountability_v1, source_reference_primitives_v1
 from src.vorming.admission_gate_v1 import is_admission_blocked
 from src.vorming.passage_register_v1 import apply_register_from_review
-from src.vorming.recommendation_semantics_v1 import (
-    CONFIRMED_FIELD as CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD,
-    LEGACY_CONFIRMED_FIELD as LEGACY_CONFIRMED_RECOMMENDATION_STRENGTH_FIELD,
-)
 from src.workflows import review_mutation_v1 as review_mutation
 
 
@@ -198,6 +190,7 @@ def apply_review_decision(
             ):
                 # An exact semantic duplicate has no transition, audit or additional authority.
                 return deepcopy(current)
+        check_admission_early = decision == "approve" and review_path != "boom"
         review_domain = "content"
         if review_path != "boom":
             if knowledge_path_v1.is_structural_projection(target):
@@ -208,7 +201,7 @@ def apply_review_decision(
                     raise ConsoleError("source_context_not_knowledge")
             elif not knowledge_path_v1.content_reviewable(target):
                 review_domain = "technical_repair"
-            if decision == "approve":
+            if check_admission_early:
                 if is_admission_blocked(target, review_path=review_path):
                     raise ConsoleError("blocked_candidate_not_reviewable")
                 if not current_duty:
@@ -230,17 +223,15 @@ def apply_review_decision(
         if decision != "later":
             if source_accountability_v1.is_source_record(target) and (decision == "approve" or apply_type):
                 raise ConsoleError("source_context_not_knowledge")
-            if is_admission_blocked(target, review_path=review_path) and (
-                decision == "approve" or apply_type
-            ):
-                raise ConsoleError("blocked_candidate_not_reviewable")
             if decision == "approve" or apply_type:
+                if not check_admission_early and is_admission_blocked(target, review_path=review_path):
+                    raise ConsoleError("blocked_candidate_not_reviewable")
                 self._require_open_original(snapshot_id, object_id)
             if decision == "approve":
                 if not is_confirmable_type_for_path(confirmed, review_path):
                     raise ConsoleError("unknown_object_type")
                 apply_type = True
-            if apply_type and confirmed and not is_confirmable_type_for_path(confirmed, review_path):
+            elif apply_type and confirmed and not is_confirmable_type_for_path(confirmed, review_path):
                 raise ConsoleError("unknown_object_type")
             if decision == "approve" and confirmed == "outcome":
                 errors = outcome_review_errors(target, peers=current)
@@ -315,7 +306,7 @@ def apply_review_decision(
         target = deepcopy(target)
         revision_predecessor = deepcopy(target)
         review_semantics_base_version = str(target.get("object_version") or "1.0")
-        strength, confirmed_semantics = prepare_review_type(
+        prepare_review_type(
             target, current=current, decision=decision, review_path=review_path,
             review_semantics_base_version=review_semantics_base_version,
             apply_type=apply_type, confirmed=confirmed, recommendation_review=recommendation_review,
@@ -324,9 +315,8 @@ def apply_review_decision(
             recommendation_strength_level=recommendation_strength_level,
         )
         reviewed_at = utc_clock.utc_now()
-        confirmed_relation_set = None
         if d4_relation_review and relation_plan is not None:
-            confirmed_relation_set = prepare_review_relations(
+            prepare_review_relations(
                 target, current=current, actor_id=actor_id, reviewer=reviewer, object_id=object_id,
                 parent_id=parent_id, relation_plan=relation_plan, reviewed_at=reviewed_at,
                 review_semantics_base_version=review_semantics_base_version,
@@ -337,8 +327,22 @@ def apply_review_decision(
                 "geen_kenniseenheid" if rejecting else suitability or ""))
         target = self._prepare_knowledge_revision(snapshot_id, revision_predecessor, target,
             reason="review semantic confirmation/change", actor=reviewer["username"])
-        if confirmed_relation_set is not None:
-            confirmed_relation_set = deepcopy(target.get(CONFIRMED_KNOWLEDGE_RELATIONS_FIELD) or [])
+        # Keep legacy projections on the same revision, but finish them before
+        # the core validates and binds the snapshot, never on its reviewed copy.
+        normalized = False
+        if not apply_type and confirmed and target.get("object_type") != "document":
+            target["object_type"] = confirmed
+            mark_four_eyes_on_object(target, confirmed_type=confirmed)
+            normalized = True
+        if (apply_type and confirmed and confirmed not in {"recommendation", "outcome"}
+                and "confirmed_recommendation_strength" in target):
+            del target["confirmed_recommendation_strength"]  # nullable legacy field
+            normalized = True
+        if target.get("no_action") and (target.get("metadata") or {}).get("no_action") is not True:
+            target.setdefault("metadata", {})["no_action"] = True
+            normalized = True
+        if normalized:
+            stamp_canonical_hashes(target)
         current = [target if row["object_id"] == object_id else row for row in current]
         if decision == "revise":
             ko_transitions_v1.consume_revision(repair, self, actor_id, snapshot_id, quality_before, current_revision, comment)
@@ -365,66 +369,13 @@ def apply_review_decision(
             raise ConsoleError("review_failed", json.dumps(report["errors"], ensure_ascii=False))
         history = relation_history if relation_history is not None else self._load_objects(snapshot_id)
         updated_target = next(row for row in updated if row["object_id"] == object_id)
-        passage_meta = dict(passage) if passage else {}
-        if passage_meta:
-            metadata = updated_target.setdefault("metadata", {})
-            metadata["review_passage"] = passage_meta
-            updated_target = apply_register_from_review(
-                updated_target,
-                suitability=(
-                    "geen_kenniseenheid"
-                    if rejecting
-                    else suitability or ""
-                ),
-            )
-        if confirmed and updated_target.get("object_type") != "document":
-            updated_target["confirmed_object_type"] = confirmed
-            updated_target["object_type"] = confirmed
-            mark_four_eyes_on_object(updated_target, confirmed_type=confirmed)
-            stamp_canonical_hashes(updated_target)
-        if target.get("confirmed_relations"):
-            updated_target["confirmed_relations"] = target["confirmed_relations"]
-        elif d4_relation_review:
-            updated_target["confirmed_relations"] = []
-        if confirmed_relation_set is not None:
-            updated_target[CONFIRMED_KNOWLEDGE_RELATIONS_FIELD] = deepcopy(
-                confirmed_relation_set
-            )
-            updated_target.pop(PROPOSED_KNOWLEDGE_RELATIONS_FIELD, None)
-            updated_target["parent_object_id"] = target.get("parent_object_id")
-            relation_review = (target.get("metadata") or {}).get(
-                "knowledge_relation_review"
-            )
-            if isinstance(relation_review, dict):
-                metadata = updated_target.setdefault("metadata", {})
-                metadata["knowledge_relation_review"] = deepcopy(relation_review)
-            stamp_canonical_hashes(updated_target)
-        if confirmed_semantics is not None:
-            updated_target[CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD] = confirmed_semantics
-            updated_target.pop(LEGACY_CONFIRMED_RECOMMENDATION_STRENGTH_FIELD, None)
-            stamp_canonical_hashes(updated_target)
-        elif apply_type and confirmed and confirmed != "recommendation":
-            updated_target.pop(CONFIRMED_RECOMMENDATION_SEMANTICS_FIELD, None)
-            stamp_canonical_hashes(updated_target)
-        if strength:
-            updated_target["confirmed_recommendation_strength"] = strength
-            stamp_canonical_hashes(updated_target)
-        elif apply_type and confirmed and confirmed not in {"recommendation", "outcome"}:
-            updated_target.pop("confirmed_recommendation_strength", None)
-            stamp_canonical_hashes(updated_target)
-        if target.get("no_action"):
-            updated_target["no_action"] = True
-            metadata = updated_target.setdefault("metadata", {})
-            metadata["no_action"] = True
-            stamp_canonical_hashes(updated_target)
-        updated_target["governance"]["review_snapshot_hash"] = compute_canonical_object_hash(updated_target)
         history = with_current_revision(history, updated_target)
         new_bindings = deepcopy(relation_bindings if relation_bindings is not None else review_bindings_view(self))
         if decision == "approve":
             binding = tuple_record(
                 object_id=object_id,
                 object_version=updated_target["object_version"],
-                canonical_object_hash=compute_canonical_object_hash(updated_target),
+                canonical_object_hash=updated_target["governance"]["review_snapshot_hash"],
                 confirmed_object_type=updated_target.get("confirmed_object_type"),
                 reviewer=reviewer["username"],
                 reviewer_id=actor_id,
@@ -441,10 +392,10 @@ def apply_review_decision(
                     (interaction_evidence or {}).get('assessment'),
                 evidence_not_applicable=evidence_not_applicable)
             binding.update(transition_evidence)
-            if passage_meta:
-                binding["suitability"] = passage_meta.get("suitability")
-                binding["eindoordeel"] = passage_meta.get("eindoordeel")
-                binding["documentpositie"] = passage_meta.get("documentpositie")
+            if passage:
+                binding["suitability"] = passage.get("suitability")
+                binding["eindoordeel"] = passage.get("eindoordeel")
+                binding["documentpositie"] = passage.get("documentpositie")
             # Retain historical exact tuples. Current authority matches only this tuple.
             rows = authorization.recorded_authorization(new_bindings.get(snapshot_id, []), binding, reviewer)
             new_bindings[snapshot_id] = rows

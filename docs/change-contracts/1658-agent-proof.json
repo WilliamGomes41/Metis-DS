@@ -1,0 +1,16 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "e2bc79dc74f081824324c0bb78798fe90eb8ee6ee90228db9100b902d031c5ae",
+    "AC2": "eaf314bafd4d259293cf1646eb42e4f8eb561e9b3b234f116e825a6b47e0ccc7",
+    "AC3": "071e88d7d2b0fa4e75a368a2c8cedf069f7f8de6c21901fc764d048ad95fd0e8"
+  },
+  "github": 1658,
+  "linear": "MET-367",
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "tests": {
+    "AC1": "tests/test_first_review_contract.py::test_prepared_fields_survive_review_once",
+    "AC2": "tests/test_first_review_contract.py::test_decisions_and_failure_order",
+    "AC3": "tests/test_live_v1_working_v2_v1.py::test_published_v1_stays_live_while_successor_v2_is_mutable_and_unreleased"
+  }
+}
