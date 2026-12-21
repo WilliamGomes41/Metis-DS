@@ -399,6 +399,19 @@ class _PostgresIdentityMixin:
             raise ConsoleError("workflow_identity_unavailable", str(exc)) from exc
         return self._public_account(record)
 
+    def create_managed_account(
+        self,
+        *,
+        actor_id: str,
+        username: str,
+        password: str,
+        roles: Iterable[str],
+        display_name: str | None = None,
+    ) -> dict[str, Any]:
+        self.console_auth.require_local()
+        self._require_role(actor_id, "publisher")
+        return self.create_account(username, password, roles, display_name=display_name)
+
     def assign_roles(self, *, actor_id: str, account_id: str, roles: Iterable[str]) -> dict[str, Any]:
         self.console_auth.require_local()
         self._require_role(actor_id, "publisher")
