@@ -3,7 +3,7 @@
 ## Huidige controle (MET-300)
 
 De referentie meet 35 scenario’s op PostgreSQL met de productcode van
-`603c2147570882a424988a5365cafc98f3953d12`. De dertien modules onder `MODULES`
+`58e9f1d03b5bab4daef6a05ef9c2b6f0d7b9d1a9`. De dertien modules onder `MODULES`
 in `check_evidence.py` bepalen zowel de meetopdracht als de verwachte bestanden.
 
 - `test_review_room.py` oefent de reviewruimte, index, eerste kaart en broncontext.
@@ -20,6 +20,23 @@ regelposities en logica vereist geen nieuwe referentie. Ontbrekend bewijs en
 afwijkingen blokkeren de controle. De mutatieproef behoudt haar eigen 23
 verwachte rode gevallen van 24. Het historische verslag hieronder verwijst
 naar de [oorspronkelijke bereiken](https://github.com/WilliamGomes41/Metis-DS/blob/131685bb774b3081c5389345a7f56075de1120be/tests/characterization/coverage_baseline.json).
+
+### Hermeting van de reviewweergave (MET-370)
+
+Alle 35 scenario’s behouden hun verwachte uitvoer. De index, inventaris en
+proportionele review geven navigatiegegevens door met dezelfde aantallen
+geraakte regels en takken. De eerste kaart krijgt één extra import voor de
+gedeelde vraagtekst. In de reviewruimte stijgt het aantal geraakte regels
+van 103 naar 106 en het aantal geraakte takken van 31 naar 32. De vijf extra
+ongemeten regels bouwen de teruglink voor het werkbord. De HTTP-proeven in
+`tests/test_review_direct_workspace_v1.py` controleren die bestemming.
+
+Het werkbord verliest de import voor reguliere expressies en de nabewerking
+van HTML. Het houdt 253 geraakte regels en 55 geraakte takken. De bronselectie
+geeft de opslagstatus door aan de renderer. Drie ongeraakte regels en twee
+ongeraakte takken voor tekstvervanging vervallen. De proef in
+`tests/test_review_explicit_rendering.py` controleert zowel de opslagmelding
+als de weigering. De overige modules leveren identieke meetgegevens.
 
 ### Hermeting van de Origin-controle (MET-369)
 
