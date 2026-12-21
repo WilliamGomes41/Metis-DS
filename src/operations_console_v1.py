@@ -601,6 +601,7 @@ class OperationsConsole:
         roles: Iterable[str],
         display_name: str | None = None,
     ) -> dict[str, Any]:
+        self.console_auth.require_local()
         self._require_role(actor_id, "publisher")
         return self.create_account(username, password, roles, display_name=display_name)
 

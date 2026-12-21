@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 
 from src.console_auth_config import EntraConfig, _uuid
 from src.console_error import ConsoleError
-from src.workflows.workflow_identity_postgres_v1 import PostgresWorkflowIdentityStore, _token_hash
+from src.workflows.workflow_identity_postgres_v1 import LocalAuth, PostgresWorkflowIdentityStore, _token_hash
 
 ROLE_MAP = {"Metis.Researcher": "researcher", "Metis.Reviewer": "reviewer", "Metis.Publisher": "publisher"}
 FLOW_COOKIE = "__Host-metis_oidc"
@@ -87,6 +87,9 @@ class EntraIdentity:
     def _lock(con):
         # Serializes rare identity mutations, not document/review work or requests.
         con.execute("SELECT pg_advisory_xact_lock(734821095)")
+
+    def require_local(self) -> None:
+        raise ConsoleError("entra_local_auth_disabled")
 
     def prepare(self):
         """Idempotent explicit binding. Fail atomically if any legacy identity is unbound."""
@@ -276,21 +279,13 @@ class EntraIdentity:
 
 def install_entra(console, origin: str | None):
     config = EntraConfig.from_environ(origin)
-    if config is None:
+    identity = console.console_auth
+    if config is None and isinstance(identity, LocalAuth):
         return None
-    store = getattr(console, "workflow_identity_store", None)
-    if not isinstance(store, PostgresWorkflowIdentityStore):
+    if not isinstance(console.workflow_identity_store, PostgresWorkflowIdentityStore):
         raise ValueError("entra_requires_postgres_identity")
-    identity = EntraIdentity(store, config)
+    if (not isinstance(identity, EntraIdentity) or identity.config != config
+            or identity.store is not console.workflow_identity_store):
+        raise ValueError("console_auth_configuration_changed")
     identity.prepare()
-    # Every installed console route uses this same boundary, not only the base UI.
-    console.session_account = identity.session_account
-
-    def forbidden(*args, **kwargs):
-        raise ConsoleError("entra_local_auth_disabled")
-
-    console.authenticate = forbidden
-    console.create_account = forbidden
-    console.create_managed_account = forbidden
-    console.assign_roles = forbidden
     return identity

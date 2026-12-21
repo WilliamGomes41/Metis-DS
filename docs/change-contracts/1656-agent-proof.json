@@ -1,0 +1,16 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "6986578662c49105a4c9ae6314923726244f00dc166d38aa77c6e0f3b0c3b112",
+    "AC2": "bd00205303994e3d32513098df530610100d21ca6e8290d9cd60719040f5046a",
+    "AC3": "6cee1dc63bf196af15e37c67536ce458b360d22a551b2ead34710de27e98a432"
+  },
+  "github": 1656,
+  "linear": "MET-368",
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "tests": {
+    "AC1": "tests/test_console_auth_composition.py::test_read_only_composition",
+    "AC2": "tests/test_console_auth_composition.py::test_console_operations_before_and_after_installation",
+    "AC3": "tests/test_console_entra_v1.py::test_http_login_migration_revocation_restart_and_no_password_bypass"
+  }
+}

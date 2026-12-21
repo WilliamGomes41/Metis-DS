@@ -99,8 +99,7 @@ def test_both_build_contexts_and_rollback_keep_exact_commit_identity(tmp_path):
 def test_public_sign_in_notes_and_authenticated_home_share_version(
         package, monkeypatch, production_app, production_console):
     monkeypatch.setattr("src.console_release_v1.ROOT", package)
-    state = production_console()
-    client, _ = app_client(monkeypatch, state, production_app=production_app)
+    client, _, state = app_client(production_console, production_app)
     store = state.workflow_identity_store
     # These public reads do not start a handshake or require a database session.
     with store._connect() as connection:
@@ -243,8 +242,7 @@ def test_product_version_is_stable_across_builds(tmp_path):
 def test_product_info_on_public_and_protected_pages(tmp_path, monkeypatch, production_app, production_console):
     _product_package(tmp_path, issued="2026-12-16")
     monkeypatch.setattr("src.console_release_v1.ROOT", tmp_path)
-    state = production_console()
-    client, _ = app_client(monkeypatch, state, production_app=production_app)
+    client, _, state = app_client(production_console, production_app)
     assert client.get("/health").json()["product_version"] == "2.0.0"
     assert "Metis 2.0.0" in client.get("/login").text
     notes = client.get("/wat-is-nieuw").text

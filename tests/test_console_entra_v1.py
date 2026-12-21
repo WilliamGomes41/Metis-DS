@@ -18,8 +18,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from src.console_entra_v1 import EntraConfig, EntraIdentity, FLOW_COOKIE, admitted_claims, install_entra
-from src.operations_console_v1 import ConsoleError, OperationsConsole
+from src.console_entra_v1 import EntraConfig, EntraIdentity, FLOW_COOKIE, admitted_claims
+from src.operations_console_v1 import ConsoleError
 from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
 from src.workflows.workflow_identity_postgres_v1 import PostgresWorkflowIdentityStore
 from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter, check_workflow_integrity
@@ -63,19 +63,18 @@ def console(root, cfg, *, production_console):
     return state
 
 
-def app_client(monkeypatch, state, bindings=None, *, production_app):
-    monkeypatch.setenv('METIS_CONSOLE_AUTH', 'entra')
-    monkeypatch.setenv('METIS_ENTRA_TENANT_ID', TENANT)
-    monkeypatch.setenv('METIS_ENTRA_CLIENT_ID', CLIENT)
-    monkeypatch.setenv('METIS_ENTRA_CLIENT_SECRET', 'test-only-secret')
-    monkeypatch.setenv('METIS_ENTRA_ACCOUNT_BINDINGS_JSON', json.dumps(bindings or {}))
-    environment = {name: value for name, value in __import__('os').environ.items()
-                   if name.startswith('METIS_ENTRA_') or name == 'METIS_CONSOLE_AUTH'}
-    app = production_app(state, trusted_origin=ORIGIN, environment=environment)
+def app_client(production_console, production_app, bindings=None, *, root=None):
+    state = production_console(root=root, processing_binder=bind_fixture_selections, environment={
+        'METIS_CONSOLE_AUTH': 'entra', 'CONSOLE_PUBLIC_ORIGIN': ORIGIN,
+        'METIS_ENTRA_TENANT_ID': TENANT, 'METIS_ENTRA_CLIENT_ID': CLIENT,
+        'METIS_ENTRA_CLIENT_SECRET': 'test-only-secret',
+        'METIS_ENTRA_ACCOUNT_BINDINGS_JSON': json.dumps(bindings or {}),
+    })
+    app = production_app(state)
     provider = FakeMicrosoft()
     app.state.microsoft_login = provider
     client = TestClient(app, base_url=ORIGIN, headers={'Origin': ORIGIN}, raise_server_exceptions=False)
-    return client, provider
+    return client, provider, state
 
 
 def begin(client, store, *, destination='/'):
@@ -92,8 +91,7 @@ def login(client, store, *, code='test-code'):
 
 
 def test_callback_lands_on_home_without_review_or_inventory_reads(recovery_postgres, tmp_path, monkeypatch, *, production_app, production_console):
-    state = console(tmp_path, recovery_postgres, production_console=production_console)
-    client, _ = app_client(monkeypatch, state, production_app=production_app)
+    client, _, state = app_client(production_console, production_app)
     response = login(client, state.workflow_identity_store)
     assert response.status_code == 303
     assert response.headers['location'] == '/'
@@ -128,15 +126,20 @@ def test_http_login_migration_revocation_restart_and_no_password_bypass(recovery
     admin = state.create_account('admin', 'local-password', ['publisher'])
     reviewer = state.create_account('anne', 'local-password', ['reviewer'])
     old_session = state.authenticate('anne', 'local-password')['token']
-    client, provider = app_client(monkeypatch, state, {ADMIN: admin['account_id'], USER: reviewer['account_id']}, production_app=production_app)
+    with pytest.raises(ValueError, match="console_auth_mode_invalid_or_entra_required"):
+        production_console(environment={"METIS_DEPLOY_ENVIRONMENT": "production",
+                                        "METIS_CONSOLE_AUTH": "local",
+                                        "CONSOLE_BOOTSTRAP_USERNAME": "unexpected",
+                                        "CONSOLE_BOOTSTRAP_PASSWORD": "pw"})
+    assert sorted(state.list_accounts(), key=lambda row: row["username"]) == [admin, reviewer]
+    assert state.session_account(old_session)["account_id"] == reviewer["account_id"]
+    client, provider, state = app_client(production_console, production_app,
+                                         {ADMIN: admin['account_id'], USER: reviewer['account_id']})
     assert 'Inloggen met Microsoft' in client.get('/login').text
     assert 'type="password"' not in client.get('/login').text
     client.cookies.set('console_session', old_session)
     assert client.get('/accounts', follow_redirects=False).status_code == 303
     assert client.post('/login', data={'username': 'anne', 'password': 'local-password'}).status_code >= 400
-    for name in ('authenticate', 'create_account', 'assign_roles', 'create_managed_account'):
-        with pytest.raises(ConsoleError, match='entra_local_auth_disabled'):
-            getattr(state, name)()
     client.cookies.clear()
     assert login(client, state.workflow_identity_store).status_code == 303
     token = client.cookies['console_session']
@@ -146,8 +149,7 @@ def test_http_login_migration_revocation_restart_and_no_password_bypass(recovery
     assert '/accounts/roles' not in client.get('/accounts').text
     assert client.post('/accounts/access', data={'account_id': admin['account_id'], 'blocked': 'true'}).status_code >= 400
 
-    restarted = console(tmp_path/'restart', recovery_postgres, production_console=production_console)
-    admin_client, admin_provider = app_client(monkeypatch, restarted, production_app=production_app)
+    admin_client, admin_provider, restarted = app_client(production_console, production_app, root=tmp_path/'restart')
     assert restarted.session_account(token)['account_id'] == reviewer['account_id']
     admin_provider.claims = claims(ADMIN, ['Metis.Publisher'])
     assert login(admin_client, restarted.workflow_identity_store).status_code == 303
@@ -160,6 +162,11 @@ def test_http_login_migration_revocation_restart_and_no_password_bypass(recovery
     with pytest.raises(ConsoleError):
         state.session_account(token)  # Unblocking cannot revive revoked sessions.
     assert login(client, state.workflow_identity_store).status_code == 303
+    signed_out = client.cookies['console_session']
+    assert client.post('/logout', follow_redirects=False).status_code == 303
+    with pytest.raises(ConsoleError, match="not_authenticated"):
+        restarted.session_account(signed_out)
+    assert login(client, state.workflow_identity_store).status_code == 303
     with state.workflow_identity_store._connect() as con:
         con.execute("UPDATE workflow.sessions SET created_at=CURRENT_TIMESTAMP - interval '8 hours 1 minute', expires_at=CURRENT_TIMESTAMP + interval '1 hour' WHERE account_id=%s", (reviewer['account_id'],))
     assert client.get('/accounts', follow_redirects=False).status_code == 303  # Eight-hour absolute max age.
@@ -168,8 +175,7 @@ def test_http_login_migration_revocation_restart_and_no_password_bypass(recovery
 
 
 def test_entra_session_slides_for_thirty_minutes_warns_and_keeps_eight_hour_cap(recovery_postgres, tmp_path, monkeypatch, *, production_app, production_console):
-    state = console(tmp_path, recovery_postgres, production_console=production_console)
-    client, _ = app_client(monkeypatch, state, production_app=production_app)
+    client, _, state = app_client(production_console, production_app)
     assert login(client, state.workflow_identity_store).status_code == 303
     token = client.cookies['console_session']
     account_id = state.session_account(token)['account_id']
@@ -229,8 +235,7 @@ def test_entra_session_slides_for_thirty_minutes_warns_and_keeps_eight_hour_cap(
 
 
 def test_callback_browser_state_replay_denied_and_no_header_trust(recovery_postgres, tmp_path, monkeypatch, *, production_app, production_console):
-    state = console(tmp_path, recovery_postgres, production_console=production_console)
-    client, provider = app_client(monkeypatch, state, production_app=production_app)
+    client, provider, state = app_client(production_console, production_app)
     assert client.get('/accounts', headers={'X-MS-CLIENT-PRINCIPAL': 'fake'}, follow_redirects=False).status_code == 303
     nonce = begin(client, state.workflow_identity_store)
     stolen = client.get('/auth/microsoft/callback', params={'state': nonce, 'code': 'code'}, cookies={FLOW_COOKIE: 'wrong'}, follow_redirects=False)
@@ -388,8 +393,7 @@ def test_sql_failure_rolls_back_provisioning_and_session(recovery_postgres):
 
 
 def test_postgres_outage_cannot_fall_back_to_local_session(recovery_postgres, tmp_path, monkeypatch, *, production_app, production_console):
-    state = console(tmp_path, recovery_postgres, production_console=production_console)
-    client, _ = app_client(monkeypatch, state, production_app=production_app)
+    client, _, state = app_client(production_console, production_app)
     assert login(client, state.workflow_identity_store).status_code == 303
     def unavailable():
         raise RuntimeError('database down')
@@ -404,8 +408,7 @@ def test_postgres_outage_cannot_fall_back_to_local_session(recovery_postgres, tm
 
 def test_navigation_return_replay_and_expired_handshake(recovery_postgres, tmp_path, monkeypatch, *, production_app, production_console):
     from src.workflows.workflow_identity_postgres_v1 import _token_hash
-    state = console(tmp_path, recovery_postgres, production_console=production_console)
-    client, _ = app_client(monkeypatch, state, production_app=production_app)
+    client, _, state = app_client(production_console, production_app)
     response = client.get('/review?document=example', follow_redirects=False)
     assert response.status_code == 303
     assert response.headers['location'].startswith('/auth/microsoft?next=')

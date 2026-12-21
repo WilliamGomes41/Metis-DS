@@ -40,7 +40,7 @@ from src.workflows.workflow_document_concurrency_v1 import PostgresConcurrentWor
 from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDocumentRuntimeStore
 from src.workflows.workflow_identity_cutover_v1 import CutoverPostgresWorkflowIdentityStore
 from src.workflows.workflow_identity_postgres_v1 import (
-    PostgresWorkflowIdentityStore,
+    LocalAuth, PostgresWorkflowIdentityStore,
 )
 from src.workflows.workflow_remaining_postgres_v1 import PostgresWorkflowRemainingStore
 from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
@@ -181,6 +181,10 @@ def compose_console() -> tuple[OperationsConsole, bool]:
     ``build_app`` and read-only tools such as ``scripts/ko_state_inventory.py``
     share this one composition.
     """
+    from src.console_entra_v1 import EntraIdentity
+
+    running_in_azure = _running_in_azure()
+    config = EntraConfig.from_environ(_console_public_origin(running_in_azure=running_in_azure))
     data_root = _env_path("CONSOLE_DATA_ROOT", _default_data_root())
     immutable_store = _immutable_source_store()
     postgres_credential = _postgres_credential()
@@ -189,7 +193,6 @@ def compose_console() -> tuple[OperationsConsole, bool]:
     workflow_document_store = _workflow_document_store(credential=postgres_credential)
     workflow_review_store = _workflow_review_store(credential=postgres_credential)
     workflow_remaining_store = _workflow_remaining_store(credential=postgres_credential)
-    running_in_azure = _running_in_azure()
 
     bind_workflow_stores(
         workflow_identity_store,
@@ -209,6 +212,7 @@ def compose_console() -> tuple[OperationsConsole, bool]:
         immutable_source_store=immutable_store,
         canonical_publication_store=canonical_store,
         workflow_identity_store=workflow_identity_store,
+        console_auth=EntraIdentity(workflow_identity_store, config) if config else LocalAuth(workflow_identity_store),
         workflow_document_store=workflow_document_store,
         workflow_review_store=workflow_review_store,
         workflow_remaining_store=workflow_remaining_store,

@@ -13,7 +13,7 @@ import hashlib
 import secrets
 import uuid
 from copy import deepcopy
-from typing import Any, Iterable
+from typing import Any, Iterable, Protocol
 
 from src.azure_postgres_credential_v1 import (
     azure_postgres_tls_options, postgres_dsn_tls_options, shared_postgres_credential,
@@ -295,12 +295,38 @@ class PostgresWorkflowIdentityStore:
             raise WorkflowIdentityStoreError("workflow_identity_legacy_migration_failed") from exc
 
 
+class ConsoleAuth(Protocol):
+    def require_local(self) -> None: ...
+    def session_account(self, token: str | None) -> dict[str, Any]: ...
+
+
+class LocalAuth:
+    def __init__(self, store: PostgresWorkflowIdentityStore):
+        self.store = store
+
+    def require_local(self) -> None:
+        """Local password and account operations are enabled in test/development."""
+
+    def session_account(self, token: str | None) -> dict[str, Any]:
+        if not token:
+            raise ConsoleError("not_authenticated")
+        try:
+            account = self.store.session_account(token)
+        except WorkflowIdentityStoreError as exc:
+            raise ConsoleError("workflow_identity_unavailable", str(exc)) from exc
+        if account is None or account.get("retirement"):
+            raise ConsoleError("not_authenticated")
+        return {key: account[key] for key in ("account_id", "username", "display_name", "roles")}
+
+
 class _PostgresIdentityMixin:
     workflow_identity_store: PostgresWorkflowIdentityStore
 
-    def __init__(self, *args: Any, workflow_identity_store: PostgresWorkflowIdentityStore, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, workflow_identity_store: PostgresWorkflowIdentityStore,
+                 console_auth: ConsoleAuth, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.workflow_identity_store = workflow_identity_store
+        self.console_auth = console_auth
 
     @staticmethod
     def _public_account(record: dict[str, Any]) -> dict[str, Any]:
@@ -345,6 +371,7 @@ class _PostgresIdentityMixin:
         roles: Iterable[str],
         display_name: str | None = None,
     ) -> dict[str, Any]:
+        self.console_auth.require_local()
         username = username.strip()
         display = (display_name or username).strip()
         if not username or not password:
@@ -373,6 +400,7 @@ class _PostgresIdentityMixin:
         return self._public_account(record)
 
     def assign_roles(self, *, actor_id: str, account_id: str, roles: Iterable[str]) -> dict[str, Any]:
+        self.console_auth.require_local()
         self._require_role(actor_id, "publisher")
         role_set = sorted(set(roles))
         if any(role not in ALLOWED_ROLES for role in role_set):
@@ -425,6 +453,7 @@ class _PostgresIdentityMixin:
         return unique
 
     def authenticate(self, username: str, password: str) -> dict[str, Any]:
+        self.console_auth.require_local()
         try:
             record = self.workflow_identity_store.account_by_username(username)
         except WorkflowIdentityStoreError as exc:
@@ -449,15 +478,7 @@ class _PostgresIdentityMixin:
         return dict(session)
 
     def session_account(self, token: str | None) -> dict[str, Any]:
-        if not token:
-            raise ConsoleError("not_authenticated")
-        try:
-            account = self.workflow_identity_store.session_account(token)
-        except WorkflowIdentityStoreError as exc:
-            raise ConsoleError("workflow_identity_unavailable", str(exc)) from exc
-        if account is None or account.get("retirement"):
-            raise ConsoleError("not_authenticated")
-        return self._public_account(account)
+        return self.console_auth.session_account(token)
 
     def logout(self, token: str | None) -> None:
         if not token:
