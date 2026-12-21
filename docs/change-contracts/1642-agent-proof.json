@@ -1,0 +1,16 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "9bc668570313bf3acd28cffe9227a20a16f8a9d34a681fab47883efaba74f651",
+    "AC2": "f8eac9388936a72c65368f7b75ac9a2d9194877c189a637abd713fbf1084370d",
+    "AC3": "298ec64ef15a6a1d9115da6d7bec91d08b939c0a661b5855b22158c118f77f73"
+  },
+  "github": 1642,
+  "linear": "MET-364",
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "tests": {
+    "AC1": "tests/test_publish_knowledge_object_postgres.py::test_unavailable_release_reads_hide_actions_and_report_once",
+    "AC2": "tests/test_publish_knowledge_object_postgres.py::test_publisher_selects_predecessor_after_review_of_new_source_version",
+    "AC3": "tests/test_publish_knowledge_object_postgres.py::test_bundle_recovers_after_read_failure_and_rechecks_conflicts"
+  }
+}
