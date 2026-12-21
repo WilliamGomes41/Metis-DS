@@ -16,9 +16,13 @@ from scripts.compare_suite import read_suite
 from scripts.ci_move_proof import check_revision
 
 ASSIGNMENT = """query AgentAssignment($id: String!) {
-  issue(id: $id) { identifier description team { id } project { id }
+  issue(id: $id) { id identifier description team { id } project { id }
     state { type } assignee { id } archivedAt }
 }"""
+UPDATE = """mutation RegisterProof($id: String!, $description: String!) {
+  issueUpdate(id: $id, input: {description: $description}) { success }
+}"""
+TASK = re.compile(r"^([ \t]*[-*] \[)([ xX])\]\s+(.+)$")
 MAP = "docs/change-contracts/{}-agent-proof.json"
 BLOCKED = {"needs-info", "needs-triage", "ready-for-human", "wontfix"}
 
@@ -45,9 +49,9 @@ def git(*args):
 def criteria(description):
     rows = []
     for line in description.splitlines():
-        task = re.match(r"^\s*[-*] \[[ xX]\]\s+(.+)$", line)
+        task = TASK.match(line)
         if task:
-            rows.append(task[1])
+            rows.append(task[3])
         elif rows and line.startswith(("  ", "\t")) and line.strip():
             rows[-1] += " " + line.strip()
     require(rows, "No Linear acceptance criteria")
@@ -73,7 +77,7 @@ def assignment(linear, registration):
             "project": linear["project"]["id"], "criteria": criteria(linear["description"])}
 
 
-def live(api, identifier):
+def live_issue(api, identifier):
     require(re.fullmatch(r"MET-[1-9]\d*", identifier), "Expected one MET issue")
     github = sync.GitHub(api)
     bindings = sync.issue_bindings(sync.load_bindings(), github, identifier)
@@ -81,7 +85,44 @@ def live(api, identifier):
     registration = github.issue(bindings[0].github_issue)
     row = api.linear(ASSIGNMENT, {"id": identifier})["issue"]
     require(row["identifier"] == identifier, "Wrong Linear issue")
-    return assignment(row, registration)
+    return row, assignment(row, registration)
+
+
+def live(api, identifier):
+    return live_issue(api, identifier)[1]
+
+
+def register_verified(api, expected):
+    def read():
+        row, current = live_issue(api, expected["linear"])
+        require(current == expected, "Assignment changed during verification")
+        return row
+
+    row = read()
+    lines = row["description"].splitlines(keepends=True)
+    index = 0
+    for pos, line in enumerate(lines):
+        match = TASK.match(line)
+        if not match:
+            continue
+        index += 1
+        key = f"AC{index}"
+        if key in expected["after_deploy"]:
+            require(match[2] == " ", f"{key}: deployment observation must remain open")
+        elif match[2] == " ":
+            lines[pos] = line[:match.start(2)] + "x" + line[match.end(2):]
+    description = "".join(lines)
+    if description != row["description"]:
+        result = api.linear(UPDATE, {"id": row["id"], "description": description})
+        require(result["issueUpdate"]["success"] is True, "Linear update failed")
+    confirmed = read()
+    # Linear normalizes checked tasks to [X]. Ignore only the marker's case.
+    def normalized(text):
+        return re.sub(r"^([ \t]*[-*] \[)X(?=\]\s)", r"\1x", text, flags=re.M)
+
+    require(confirmed["id"] == row["id"] and normalized(confirmed["description"]) == normalized(description),
+            "Linear did not confirm verified criteria")
+    return sorted(expected["tests"])
 
 
 def validate_map(plan, expected):
@@ -163,6 +204,11 @@ def verify_local(tests, base):
     ]
     for command in commands:
         subprocess.run([sys.executable, *command], check=True)
+    verify_mapped(tests)
+
+
+def verify_mapped(tests):
+    require(tests, "No local acceptance tests selected")
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "acceptance.xml"
         subprocess.run([sys.executable, "-m", "pytest", "-q", f"--junitxml={report}",
@@ -174,11 +220,56 @@ def assignment_path():
     return Path(git("rev-parse", "--absolute-git-dir")) / "metis-assignment.json"
 
 
+def probe_marker(remote, url, data):
+    payload = f"{remote}\0{url}\0{data}".encode()
+    return "metis-pre-push:" + hashlib.sha256(payload).hexdigest()
+
+
+def verify_hook():
+    hook = Path(git("rev-parse", "--git-path", "hooks/pre-push")).absolute()
+    require(hook.is_file() and os.access(hook, os.X_OK), "Enable .githooks/pre-push")
+    if hook.resolve() == Path(".githooks/pre-push").resolve():
+        return
+    # A wrapper must forward both arguments and stdin, and propagate a refusal.
+    ref = "refs/heads/metis-probe-" + os.urandom(16).hex()
+    data = f"{ref} {git('rev-parse', 'HEAD')} {ref} {'0' * 40}\n"
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GH_TOKEN", "GITHUB_TOKEN", "LINEAR_API_KEY")}
+    result = subprocess.run([str(hook), "origin", sync.REPO_URL], input=data, text=True,
+                            capture_output=True, timeout=30, env={**env, "METIS_HOOK_PROBE": "1"})
+    require(result.returncode > 0 and
+            probe_marker("origin", sync.REPO_URL, data) in result.stderr.splitlines(),
+            "Chain .githooks/pre-push with arguments, stdin and failure propagation")
+
+
+def prepare_push(api, identifier):
+    path = assignment_path()
+    path.unlink(missing_ok=True)
+    verify_hook()
+    expected = live(api, identifier)
+    head, base = git("rev-parse", "HEAD"), git("rev-parse", "origin/main")
+    branch = git("branch", "--show-current")
+    require(branch and branch != "main", "Expected one work branch")
+    snapshot(head, base)
+    plan = read_json(git("show", f"{head}:" + MAP.format(expected["github"])))
+    tests = validate_map(plan, expected)
+    verify_mapped(tests)
+    snapshot(head, base)
+    confirmed = register_verified(api, expected)
+    record = {"assignment": expected, "issued": int(time.time()), "head": head,
+              "base": base, "branch": branch, "confirmed": confirmed}
+    path.write_text(json.dumps(record))
+    print(json.dumps(expected, sort_keys=True, indent=2))
+
+
 def push(remote, url, lines):
     require(remote == "origin" and url in {sync.REPO_URL, sync.REPO_URL + ".git",
             f"git@github.com:{sync.REPOSITORY}.git"}, "Unexpected push target")
+    require(assignment_path().is_file(), "Missing Linear confirmation. Run prepare first")
     record = read_json(assignment_path().read_bytes())
     head, base = record["head"], record["base"]
+    require(record.get("confirmed") == sorted(record["assignment"]["tests"]),
+            "Missing Linear confirmation. Run prepare again")
     require(0 <= time.time() - record["issued"] <= 900, "Refresh assignment before push")
     target(lines, record["branch"], head)
     require(git("branch", "--show-current") == record["branch"], "Wrong checked out branch")
@@ -234,17 +325,14 @@ def main():
         print(json.dumps(live(api, args.assigned_issue), sort_keys=True, indent=2))
     elif args.mode == "prepare":
         api = sync.Api(os.environ["GITHUB_TOKEN"], os.environ["LINEAR_API_KEY"])
-        expected = live(api, args.assigned_issue)
         for key in ("GITHUB_TOKEN", "LINEAR_API_KEY", "GH_TOKEN"):
             os.environ.pop(key, None)
         os.chdir(args.worktree)
-        record = {"assignment": expected, "issued": int(time.time()),
-                  "head": git("rev-parse", "HEAD"), "base": git("rev-parse", "origin/main"),
-                  "branch": git("branch", "--show-current")}
-        require(not git("status", "--porcelain"), "Commit the test map before authorizing a push")
-        assignment_path().write_text(json.dumps(record))
-        print(json.dumps(record["assignment"], sort_keys=True, indent=2))
+        prepare_push(api, args.assigned_issue)
     elif args.mode == "push":
+        if os.environ.get("METIS_HOOK_PROBE") == "1":
+            print(probe_marker(args.remote, args.url, sys.stdin.read()), file=sys.stderr)
+            raise SystemExit(1)
         push(args.remote, args.url, sys.stdin.readlines())
     else:
         verify_suite(os.environ["BASE_SHA"], os.environ["HEAD_SHA"], Path("output/d6a-after.json"))
