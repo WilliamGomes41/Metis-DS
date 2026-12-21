@@ -768,7 +768,7 @@ def active_publications_page(console, account):
     ), status_code=status, headers=headers)
 
 
-def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, trusted_origin=None) -> None:
+def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole) -> None:
     """Present scoped publication actions and version-bound withdrawal."""
     if getattr(app.state, "publish_readiness_ui_v1", False):
         return
@@ -910,10 +910,6 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
             '''
         )
 
-    def same_origin(request: Request) -> bool:
-        origin = trusted_origin or str(request.base_url)
-        return request.headers.get("origin", "").strip().lower().rstrip("/") == str(origin).strip().lower().rstrip("/")
-
     def publish_object_post(
         request: Request,
         snapshot_id: str = Form(""),
@@ -929,8 +925,6 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
         from src.publication import object_release_v1
 
         account = _publisher_account(console, request)
-        if not same_origin(request):
-            return HTMLResponse("Deze bevestiging moet vanuit Publiceren worden verstuurd.", status_code=403)
         selection = {
             "snapshot_id": snapshot_id, "working_revision_id": working_revision_id,
             "object_id": object_id, "object_version": object_version, "content_hash": content_hash,
@@ -975,8 +969,6 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
         from src.publication import object_bundle_v1
 
         account = _publisher_account(console, request)
-        if not same_origin(request):
-            return HTMLResponse("Open Publiceren om een documentbundel vrij te geven.", status_code=403)
         actor_id = account["account_id"]
         selection = None
         try:
@@ -1044,8 +1036,6 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
         from src.publication import object_release_v1
 
         account = _publisher_account(console, request)
-        if not same_origin(request):
-            return HTMLResponse("Deze bevestiging moet vanuit Publiceren worden verstuurd.", status_code=403)
         if confirmed != "yes":
             return HTMLResponse("Bevestig de gekozen kennisobjectversie.", status_code=400)
         back = _object_release_href(snapshot_id)

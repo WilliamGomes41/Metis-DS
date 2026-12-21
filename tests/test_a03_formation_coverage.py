@@ -366,7 +366,7 @@ def publication_story(tmp_path, monkeypatch, *, recovery=False, postgres=None, p
         raise AssertionError("closure must not invoke model or extraction")
     monkeypatch.setattr(restarted, "_fragments_and_spec", forbidden)
     monkeypatch.setattr(restarted, "_extract", forbidden)
-    client = TestClient(production_app(restarted))
+    client = TestClient(production_app(restarted), headers={"Origin": "https://testserver"})
     data = {"snapshot_id": sid, "publish_confirmed": "yes"}
     assert client.post("/publish/document-release", data=data, follow_redirects=False).status_code in {302, 303, 401, 403}
     client.cookies.set(COOKIE, restarted.authenticate("author", "test-password")["token"])

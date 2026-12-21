@@ -11,13 +11,14 @@ from src.request_diagnostics_v1 import note_handled_error
 import os
 import re
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from src.console import origin_policy
 from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
 from src.publication.publication_routes_ui_v1 import install_active_publications_route, install_document_release_route
 from src.review.review_structure_ui_v1 import install_review_structure_routes
@@ -83,30 +84,16 @@ def create_console_app(
     if BRAND_DIR.is_dir():
         app.mount("/brand", StaticFiles(directory=str(BRAND_DIR)), name="brand")
 
-    expected_origin = ""
-    if trusted_origin is not None:
-        parsed = urlsplit(str(trusted_origin).strip())
-        if (
-            parsed.scheme not in {"http", "https"}
-            or not parsed.netloc
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.path not in {"", "/"}
-            or parsed.query
-            or parsed.fragment
-        ):
-            raise ValueError("console_trusted_origin_invalid")
-        expected_origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    expected_origin = origin_policy.configured_origin(trusted_origin)
 
     @app.middleware("http")
     async def require_same_origin(request: Request, call_next):
-        if expected_origin and request.url.path != "/mcp" and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
-            supplied = str(request.headers.get("origin") or "").strip().lower().rstrip("/")
-            if supplied != expected_origin:
-                return HTMLResponse(
-                    "Cross-origin request blocked.",
-                    status_code=403,
-                )
+        if not origin_policy.console_allows(
+            request.headers, expected_origin, method=request.method,
+            path=request.url.path.removeprefix(request.scope.get("root_path", "")),
+            local_origin=f"{request.url.scheme}://{request.url.netloc}",
+        ):
+            return HTMLResponse("Cross-origin request blocked.", status_code=403)
         return await call_next(request)
 
     if entra is not None:

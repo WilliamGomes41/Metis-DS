@@ -24,6 +24,7 @@ from fastapi import Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from src.console import origin_policy
 from src.integrity_kernel import stable_hash
 from src.console_error import ConsoleError
 from src.settings.view_check_store import ViewCheckConflict, ViewCheckStore
@@ -347,10 +348,8 @@ def install(app, state, require, render_page, nav):
     async def request_check(request: Request):
         account = await asyncio.to_thread(require, request)
         form = await request.form()
-        # These commands require the same origin even in a local console.
-        origin_header = request.headers.get('origin', '')
         expected = service().config.origin
-        if origin_header != expected:
+        if not origin_policy.view_check_allows(request.headers, expected):
             return JSONResponse({'error': 'origin_denied'}, status_code=403, headers=HEADERS)
         document, attempt, key = str(form.get('document', '')), str(form.get('attempt', '')), str(form.get('request_key', ''))
         if not re.fullmatch(r'[0-9a-f]{32}', key):
@@ -376,7 +375,7 @@ def install(app, state, require, render_page, nav):
     @app.post('/inzicht/weergavecontrole/{identifier}/annuleren')
     def cancel_check(request: Request, identifier: str):
         row, account = record(request, identifier)
-        if request.headers.get('origin') != service().config.origin:
+        if not origin_policy.view_check_allows(request.headers, service().config.origin):
             return JSONResponse({'error': 'origin_denied'}, status_code=403, headers=HEADERS)
         service().store.cancel(identifier, account['account_id'])
         return RedirectResponse('/tree?' + urlencode({'document': row['snapshot_id'],

@@ -161,6 +161,7 @@ def _client(console: DurablePublicationConsole, *, production_app) -> TestClient
     return TestClient(
         app,
         base_url="https://testserver",
+        headers={"Origin": "https://testserver"},
         raise_server_exceptions=False,
     )
 

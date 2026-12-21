@@ -106,7 +106,11 @@ def test_http_scope_origin_revision_and_revocation_leave_domain_state_unchanged(
     login(reviewer_client, 'reviewer')
     before = deepcopy(state._envelope(document)), state.objects_revision(document)
     data = {'document': document, 'request_key': uuid4().hex, 'expected_revision': before[1]}
-    assert reviewer_client.post('/inzicht/document/weergavecontrole', data=data, follow_redirects=False).status_code == 403
+    invalid_origins = ({}, {'Origin': 'https://other.invalid'}, {'Origin': 'https://testserver/'})
+    for headers in invalid_origins:
+        denied = reviewer_client.post('/inzicht/document/weergavecontrole', data=data, headers=headers)
+        assert denied.status_code == 403 and denied.json()['error'] == 'origin_denied'
+    assert not service.store.history(document)
     response = reviewer_client.post('/inzicht/document/weergavecontrole', data=data, headers={'Origin':'https://testserver'}, follow_redirects=False)
     assert response.status_code == 303
     row = service.store.history(document)[0]
@@ -175,7 +179,12 @@ def test_http_scope_origin_revision_and_revocation_leave_domain_state_unchanged(
     # Cancellation returns to the job's stored historical reference, not a query override.
     pinned = {**context(state, reviewer, document), 'attempt_id': 'historical-reference'}
     pending = service.store.register(reviewer, document, uuid4().hex, pinned)
-    cancelled = reviewer_client.post('/inzicht/weergavecontrole/'+pending['id']+'/annuleren',
+    cancellation = '/inzicht/weergavecontrole/'+pending['id']+'/annuleren'
+    for headers in invalid_origins:
+        denied = reviewer_client.post(cancellation, headers=headers)
+        assert denied.status_code == 403 and denied.json()['error'] == 'origin_denied'
+    assert service.store.get(pending['id'])['state'] == 'queued'
+    cancelled = reviewer_client.post(cancellation,
                                     headers={'Origin': 'https://testserver'}, follow_redirects=False)
     assert cancelled.status_code == 303
     assert 'attempt=historical-reference' in cancelled.headers['location']

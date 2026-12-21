@@ -242,7 +242,7 @@ def build_console_app(console: OperationsConsole, *, trusted_origin=None, topolo
     from src.settings.insight_v1 import insight_tabs
 
     app = create_console_app(console, trusted_origin=trusted_origin)
-    install_publish_readiness_ui(app, console, trusted_origin=trusted_origin)
+    install_publish_readiness_ui(app, console)
     install_document_status_ui(app, console, session_cookie_name=COOKIE)
     def render_review_room(*args, **kwargs):
         return review_room_ui_v1._render_review_room(*args, **kwargs)

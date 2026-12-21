@@ -146,6 +146,10 @@ def test_protocol_auth_settings_and_unchanged_csrf(connection):
     assert call('search_documents', {'limit': 5000}).json()['error']['code'] == -32602
     assert call('get_document', {'snapshot_id': '../../secret'}).json()['error']['code'] == -32602
     assert client.get('/mcp', headers=headers).status_code == 405
+    for origin in ('https://testserver', 'https://chatgpt.com'):
+        allowed = client.post('/mcp', headers={**headers, 'Origin': origin},
+                              json={'jsonrpc': '2.0', 'method': 'notifications/initialized'})
+        assert allowed.status_code == 202
     assert client.post('/mcp', headers={**headers, 'Origin': 'https://evil.example'}, json={}).status_code == 403
     assert client.post('/login', data={}).status_code == 403
     assert client.get('/settings/chatgpt').status_code == 401

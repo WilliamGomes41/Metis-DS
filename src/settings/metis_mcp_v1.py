@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from jsonschema import Draft202012Validator
 from starlette.concurrency import run_in_threadpool
 
+from src.console import origin_policy
 from src.settings.metis_mcp_auth_v1 import configuration, McpAuthenticator, DELEGATED_READ_SCOPE
 from src.settings.metis_mcp_queries_v1 import McpQueries, McpQueryError, TABLES
 from src.product_security_v1 import SlidingWindowRateLimiter
@@ -112,8 +113,7 @@ def install_mcp(app, console, identity, origin, *, require_account, render_page,
         ingress_ok, retry = limiter.allow('mcp:ingress', 300)
         if not ingress_ok:
             return Response(status_code=429, headers={**challenge, 'Retry-After': str(retry)})
-        supplied_origin = request.headers.get('origin')
-        if supplied_origin and supplied_origin not in {origin, 'https://chatgpt.com'}:
+        if not origin_policy.mcp_allows(request.headers, origin):
             return JSONResponse({'error': 'Origin niet toegestaan.'}, status_code=403, headers=challenge)
         header = request.headers.get('authorization', '')
         scheme, _, token = header.partition(' ')

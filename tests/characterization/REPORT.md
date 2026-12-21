@@ -3,7 +3,7 @@
 ## Huidige controle (MET-300)
 
 De referentie meet 35 scenario’s op PostgreSQL met de productcode van
-`4ffe34b8dcf3f40880138a32e2eb49e3239c80f6`. De twaalf modules onder `MODULES`
+`603c2147570882a424988a5365cafc98f3953d12`. De dertien modules onder `MODULES`
 in `check_evidence.py` bepalen zowel de meetopdracht als de verwachte bestanden.
 
 - `test_review_room.py` oefent de reviewruimte, index, eerste kaart en broncontext.
@@ -20,6 +20,20 @@ regelposities en logica vereist geen nieuwe referentie. Ontbrekend bewijs en
 afwijkingen blokkeren de controle. De mutatieproef behoudt haar eigen 23
 verwachte rode gevallen van 24. Het historische verslag hieronder verwijst
 naar de [oorspronkelijke bereiken](https://github.com/WilliamGomes41/Metis-DS/blob/131685bb774b3081c5389345a7f56075de1120be/tests/characterization/coverage_baseline.json).
+
+### Hermeting van de Origin-controle (MET-369)
+
+De 35 PostgreSQL-scenario’s behouden hun verwachte uitvoer. De routetabel
+bouwt de console zonder vaste publieke origin. De daarbij geraakte tak
+verhuist van `operations_console_app.py` naar `console/origin_policy.py`
+(regels 7–8). De app houdt 102 geraakte regels en drie geraakte takken.
+De meting volgt ook de nieuwe module met negen geraakte regels en één
+geraakte tak. De overige elf modules geven identieke resultaten.
+
+Het registreren van routes voert de middleware zelf niet uit. De HTTP-proeven
+in `tests/test_console_origin.py`, `tests/test_metis_mcp_v1.py` en
+`tests/test_view_check_postgres.py` toetsen afzonderlijk de verzoeken met
+een ontbrekende, afwijkende en toegestane Origin.
 
 ### Hermeting na de verhuizing van consoleroutes (MET-281)
 
