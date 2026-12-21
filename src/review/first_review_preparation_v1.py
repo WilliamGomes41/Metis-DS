@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from src import utc_clock
 from src.console_error import ConsoleError
 from src.integrity_kernel import stamp_canonical_hashes
 from src.knowledge_relations_v1 import (
@@ -219,7 +218,7 @@ def prepare_review_type(target, *, current, review_semantics_base_version, decis
 
 
 def prepare_review_relations(target, *, current, actor_id, reviewer, object_id, parent_id,
-                             relation_plan, review_semantics_base_version):
+                             relation_plan, review_semantics_base_version, reviewed_at):
     """Bind the final source version after type and recommendation changes."""
     structural: list[dict[str, Any]] = []
     if parent_id and parent_id != object_id:
@@ -308,7 +307,7 @@ def prepare_review_relations(target, *, current, actor_id, reviewer, object_id, 
             confirmed_relations=confirmed_relation_set,
             reviewer_id=actor_id,
             reviewer_username=reviewer["username"],
-            reviewed_at=utc_clock.utc_now(),
+            reviewed_at=reviewed_at,
             source_version_after=final_source_version,
         )
     stamp_canonical_hashes(target)
