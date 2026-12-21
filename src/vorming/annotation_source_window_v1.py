@@ -12,6 +12,7 @@ from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.review_source_records_v1 import block_fragments
 from src.workflows.workflow_documents_postgres_v1 import json_text
+from src.workflows.workflow_transaction_v1 import session_lock_for_digest
 
 VERSION = 'annotation-source-navigation-v1'
 SIZE = 24
@@ -88,27 +89,20 @@ def navigation(con, row):
 
 def upgrade_legacy(store, row):
     """One indexed projection of previously pinned bytes. Concurrent callers share the immutable winner."""
-    # A session lock serialises maintenance of this one extraction across processes.
-    # Autocommit leaves no database transaction open while normalizing the source.
-    with store._connect() as con:
-        con.autocommit = True
-        key = int(navigation_id(row['extraction_hash'])[:15], 16)
-        con.execute('SELECT pg_advisory_lock(%s)', (key,))
-        try:
-            if navigation(con, row) is not None:
-                return False
-            record = con.execute('SELECT payload FROM workflow.prepared_extraction_versions '
-                                 'WHERE record_hash=%s AND snapshot_id=%s',
-                                 (row['extraction_hash'], row['snapshot_id'])).fetchone()
-            if (not record or record['payload'].get('source') != row['source_identity'] or
-                    record['payload'].get('record_hash') != row['extraction_hash']):
-                fail()
-            prepared = prepare_index(store, record['payload'])
-            with con.transaction():
-                retain(con, store, prepared)
-            return True
-        finally:
-            con.execute('SELECT pg_advisory_unlock(%s)', (key,))
+    digest = navigation_id(row['extraction_hash'])
+    with session_lock_for_digest(store.open_independent_connection, digest) as con:
+        if navigation(con, row) is not None:
+            return False
+        record = con.execute('SELECT payload FROM workflow.prepared_extraction_versions '
+                             'WHERE record_hash=%s AND snapshot_id=%s',
+                             (row['extraction_hash'], row['snapshot_id'])).fetchone()
+        if (not record or record['payload'].get('source') != row['source_identity'] or
+                record['payload'].get('record_hash') != row['extraction_hash']):
+            fail()
+        prepared = prepare_index(store, record['payload'])
+        with con.transaction():
+            retain(con, store, prepared)
+        return True
 
 
 def prepare_existing_windows(store, *, apply=False, snapshot_id=None):

@@ -19,6 +19,7 @@ from typing import Any, Callable
 from src.integrity_kernel import stable_hash
 from src.settings.quality_evidence_v1 import instant
 from src.settings.quality_metrics_v1 import DEFINITION_VERSION
+from src.workflows.workflow_transaction_v1 import session_lock_for_digest
 
 
 class QualityStoreError(RuntimeError):
@@ -40,14 +41,8 @@ class QualityReportStore:
         if not re.fullmatch(r"[0-9a-f]{64}", key):
             raise QualityStoreError("invalid_calculation_id")
         if self.connect is not None:
-            with self.connect() as con:
-                con.autocommit = True
-                lock_key = int(key[:15], 16)
-                con.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
-                try:
-                    yield con
-                finally:
-                    con.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+            with session_lock_for_digest(self.connect, key) as con:
+                yield con
         else:
             self.directory.mkdir(parents=True, exist_ok=True)
             with (self.directory / (key + ".lock")).open("a") as lock:

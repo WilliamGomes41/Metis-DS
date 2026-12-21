@@ -104,6 +104,21 @@ def workflow_store_connection(
 
 
 @contextmanager
+def session_lock_for_digest(open_independent_connection: Callable[[], Any], digest: str) -> Iterator[Any]:
+    """Serialize work across short transactions on a dedicated PostgreSQL session."""
+    _require_io()
+    # Keep the original 60-bit key so concurrent versions take the same lock.
+    key = int(digest[:15], 16)
+    with open_independent_connection() as connection:
+        connection.autocommit = True
+        connection.execute("SELECT pg_advisory_lock(%s)", (key,))
+        yield connection
+        # On failure, closing the session releases the lock without risking
+        # a second SQL error masking the original exception.
+        connection.execute("SELECT pg_advisory_unlock(%s)", (key,))
+
+
+@contextmanager
 def connected_workflow_transaction(owner: Any) -> Iterator[AbstractContextManager[Any]]:
     """Reserve the connection now. Its transaction starts when the caller enters it."""
     _require_io()
