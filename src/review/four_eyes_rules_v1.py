@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from typing import Any
+
+from src.review import review_policy_rules_v1 as policies
 from src.review.review_risk_fields_v1 import HIGH_RISK_FIELDS
 
 
@@ -40,13 +42,16 @@ def present_risk_fields(obj: dict[str, Any]) -> list[str]:
     return found
 
 
+def _policy_requires_four_eyes(policy: dict[str, Any]) -> bool:
+    return len(policies.required_reviewers(policy)) > 1
+
+
 def requires_four_eyes(obj: dict[str, Any], *, review_configuration: dict[str, Any] | None = None,
                        confirmed_type: str | None = None) -> bool:
     """Read the effective policy, falling back to the chosen configuration."""
-    from src.review.review_policy_rules_v1 import object_policy, required_reviewers
-    policy = object_policy(obj)
+    policy = policies.object_policy(obj)
     if policy is not None:
-        return len(required_reviewers(policy)) > 1
+        return _policy_requires_four_eyes(policy)
     return bool(review_configuration and review_configuration.get("source") == "chosen"
                 and review_configuration.get("four_eyes_required"))
 
@@ -56,10 +61,9 @@ def historical_requires_four_eyes(obj: dict[str, Any], *, confirmed_type: str | 
 
     Only for re-verifying releases that were published under that rule.
     """
-    from src.review.review_policy_rules_v1 import object_policy, required_reviewers
-    policy = object_policy(obj)
+    policy = policies.object_policy(obj)
     if policy is not None:
-        return len(required_reviewers(policy)) > 1
+        return _policy_requires_four_eyes(policy)
     return content_requires_four_eyes(obj, confirmed_type=confirmed_type)
 
 
@@ -74,16 +78,17 @@ def content_requires_four_eyes(obj: dict[str, Any], *, confirmed_type: str | Non
 
 
 def mark_four_eyes_on_object(obj: dict[str, Any], *, confirmed_type: str | None = None) -> None:
-    from src.review.review_policy_rules_v1 import object_policy, MANAGED_CONTRACT
-    policy = object_policy(obj)
+    policy = policies.object_policy(obj)
     confirmed = confirmed_type or obj.get("confirmed_object_type")
-    needed = content_requires_four_eyes(obj, confirmed_type=confirmed) or requires_four_eyes(obj)
+    needed = content_requires_four_eyes(obj, confirmed_type=confirmed) or (
+        policy is not None and _policy_requires_four_eyes(policy)
+    )
     risk = obj.setdefault("risk", {})
     fields = present_risk_fields(obj)
     if confirmed == "exception" and "exception" not in fields:
         fields.append("exception")
     risk["risk_fields"] = fields
-    if policy and policy["contract"] == MANAGED_CONTRACT:
+    if policy and policy["contract"] == policies.MANAGED_CONTRACT:
         # Risk facts still follow content/type changes. Membership itself does
         # not rewrite hash-bound risk flags; gates read effective governance.
         return
@@ -104,8 +109,7 @@ def mark_four_eyes_on_object(obj: dict[str, Any], *, confirmed_type: str | None 
             }
     else:
         risk.setdefault("risk_level", "standard")
-        from src.review.review_policy_rules_v1 import object_policy
-        if object_policy(obj) is not None:
+        if policy is not None:
             risk["requires_second_review"] = False
         else:
             risk.setdefault("requires_second_review", False)
