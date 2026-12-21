@@ -22,7 +22,7 @@ from src.publication.durable_publication_console_v1 import DurablePublicationCon
 from src.publication.publication_readiness_v1 import READINESS_AUTHORITY_UNAVAILABLE
 from src.review.knowledge_object_state_v1 import is_definitively_approved
 from src.documents.document_status_v1 import derive_lifecycle_status
-from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error
+from src.request_diagnostics_v1 import diagnostic_phase, note_handled_error, note_handled_exception
 
 from src.console_presentation_v1 import (
     BLOCKER_LABELS,
@@ -630,6 +630,11 @@ _RELEASE_DISPLAY = {
 }
 
 
+def _release_unavailable(view: dict[str, Any], exc: Exception) -> None:
+    note_handled_exception(exc)
+    view["overall_state"] = "authority_unavailable"
+
+
 def _apply_release_state(console: OperationsConsole, envelope: dict[str, Any], view: dict[str, Any]) -> None:
     """Opgeslagen release-autoriteit; leest NOOIT objecten of bronblokken."""
     if isinstance(console, DurablePublicationConsole) and isinstance(
@@ -646,12 +651,15 @@ def _apply_release_state(console: OperationsConsole, envelope: dict[str, Any], v
                     state = summary["release_status"]
                     view["overall_state"] = state if state in {"withdrawn", "superseded"} else "inactive"
         except (ConsoleError, CanonicalPublicationStoreError) as exc:
-            from src.request_diagnostics_v1 import note_handled_exception
-            note_handled_exception(exc)
-            view["overall_state"] = "authority_unavailable"
+            _release_unavailable(view, exc)
 
 
 def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str, *, can_review: bool = False) -> str:
+    # A later read can fail after a preview or bundle selection has already been prepared.
+    objects = ""
+    if view["overall_state"] != "authority_unavailable":
+        objects = (_object_release_confirmation(view) + _bundle_setup(view)
+                   + _approved_objects(view) + _active_objects(view))
     proof = ""
     if not (view.get("object_releases") or view.get("historical_object_cards") or view.get("bundle_setup")):
         snapshot = quote(str(envelope["snapshot_id"]), safe="")
@@ -662,28 +670,12 @@ def _card(envelope: dict[str, Any], view: dict[str, Any], display_status: str, *
                   {_document_card_heading({**envelope, "status": display_status, "meaningful_status": display_status,
                                            # The state line below already names it and carries the action.
                                            "status_shown_below": view["overall_state"] == UNCHECKED_STATE})}
-                  {_object_release_confirmation(view)}
-                  {_bundle_setup(view)}
-                  {_approved_objects(view)}
-                  {_active_objects(view)}
+                  {objects}
                   {_render_publish_state(view, can_review=can_review)}
                   {_render_four_eyes_advice(view)}
                   {proof}
                 </article>
                 '''
-
-
-def _compact_card(console: OperationsConsole, envelope: dict[str, Any]) -> str:
-    """Overzichtskaart uit opgeslagen envelope- en releasestatus (D-PERF-1).
-
-    MAG NIET ``consider_publish``/``publication_readiness`` of bronreconstructie
-    aanroepen. Alleen opgeslagen canonieke releasestatus toont publicatie;
-    zonder release blijft volledigheid ongecontroleerd.
-    """
-    snapshot_id = str(envelope["snapshot_id"])
-    view = unchecked_publish_view(snapshot_id=snapshot_id)
-    _apply_release_state(console, envelope, view)
-    return _card(envelope, view, _RELEASE_DISPLAY[view["overall_state"]])
 
 
 def dashboard_publication_actions(console, account, documents):
@@ -805,7 +797,10 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
             pass  # _apply_release_state renders the existing explicit unknown state
         for envelope in documents:
             if str(envelope["snapshot_id"]) != document:
-                other_rows.append(_compact_card(console, envelope))
+                # Overview cards use stored summaries only, without readiness or source reconstruction.
+                overview = unchecked_publish_view(snapshot_id=str(envelope["snapshot_id"]))
+                _apply_release_state(console, envelope, overview)
+                other_rows.append(_card(envelope, overview, _RELEASE_DISPLAY[overview["overall_state"]]))
                 continue
             try:
                 with diagnostic_phase("publish_check"):
@@ -838,7 +833,7 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
                 revision = document_release_confirmation(console, document)
                 if revision is not None:
                     view["graph_release_revision"] = revision
-            if view["object_mode"] and envelope["class"] != "beslisboom":
+            if view["object_mode"] and envelope["class"] != "beslisboom" and view["overall_state"] != "authority_unavailable":
                 from src.publication import object_release_v1
                 try:
                     view["object_release_channel"] = console.object_release_channel
@@ -853,18 +848,21 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
                     }
                     view["object_release_enabled"] = view["overall_state"] in {"ready", "blocked"}
                     view["bundle_setup"] = bundle
+                    approved_ids = [row["object_id"] for row in view["approved_objects"] or []]
                     if bundle:
-                        view["bundle_conflicts"] = console.canonical_publication_store.object_release_conflicts(
-                            [row["object_id"] for row in view["approved_objects"] or []],
-                        )
-                    approved_ids = {row["object_id"] for row in view["approved_objects"] or []}
-                    if not bundle and confirm_object in approved_ids and view["object_release_enabled"]:
+                        view["bundle_conflicts"] = console.canonical_publication_store.object_release_conflicts(approved_ids)
+                    elif confirm_object in approved_ids and view["object_release_enabled"]:
                         if expected_release_id or not any(key[0] == confirm_object for key in view["object_releases"]):
-                            view["object_release_preview"] = object_release_v1.preview(
-                                console, actor_id=account["account_id"], snapshot_id=document,
-                                object_id=confirm_object, expected_release_id=expected_release_id,
-                            )
-                            if not expected_release_id and envelope.get("replaces_snapshot_id"):
+                            try:
+                                preview = object_release_v1.preview(
+                                    console, actor_id=account["account_id"], snapshot_id=document,
+                                    object_id=confirm_object, expected_release_id=expected_release_id,
+                                )
+                            except ConsoleError as exc:
+                                note_handled_exception(exc)
+                                preview = {"error": exc.code}
+                            view["object_release_preview"] = preview
+                            if not preview.get("error") and not expected_release_id and envelope.get("replaces_snapshot_id"):
                                 ancestors = object_release_v1.predecessor_snapshots(console, envelope)
                                 active = console.canonical_publication_store.active_object_release_line(
                                     envelope["logical_document_id"], channel=console.object_release_channel,
@@ -877,8 +875,7 @@ def install_publish_readiness_ui(app: FastAPI, console: OperationsConsole, *, tr
                                     for row in active if row["snapshot_id"] in ancestors
                                 ]
                 except (ConsoleError, CanonicalPublicationStoreError) as exc:
-                    if confirm_object:
-                        view["object_release_preview"] = {"error": getattr(exc, "code", str(exc))}
+                    _release_unavailable(view, exc)
             display_status = _RELEASE_DISPLAY.get(view["overall_state"]) or derive_lifecycle_status(
                 release_status="none", serving_status="inactive", readiness=considered,
             )["presentation_status"]

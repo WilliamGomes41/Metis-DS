@@ -12,14 +12,16 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 import json
 import re
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
+from src import request_diagnostics_v1 as diagnostics
 from src.operations_console_v1 import ConsoleError
 from src.product_api_v1 import create_product_app
-from src.publication import object_release_v1 as pilot
+from src.publication import object_bundle_v1, object_release_v1 as pilot
 from src.publication.canonical_publication_postgres_v1 import CanonicalPublicationStoreError
 from src.settings.api_access_v1 import CHECK_SCOPE, PostgresApiAccessStore
 from tests.production_support import application_for, production_application, restart_production
@@ -283,6 +285,65 @@ def test_ordinary_deletion_preserves_open_review_and_released_source(case, monke
     assert console.canonical_publication_store.active_object_releases(sid)
 
 
+def _assert_unavailable(client, store, method, params, error_type):
+    events = []
+    error = error_type("canonical_postgres_read_failed")
+    with patch.object(store, method, side_effect=error) as read, patch.object(
+        diagnostics._LOGGER, "info", lambda fmt, data: events.append(json.loads(data)),
+    ):
+        result = client.get("/publish", params=params)
+    read.assert_called_once()
+    assert result.status_code == 200
+    assert "Publicatiestatus onbekend" in result.text
+    assert "Ververs deze pagina" in result.text
+    assert "canonical_postgres_read_failed" not in result.text
+    assert "confirm_object=" not in result.text
+    assert 'action="/publish/knowledge-object' not in result.text
+    assert 'name="expected_release_id"' not in result.text
+    errors = [event["error"] for event in events if event.get("error")]
+    assert len(errors) == 1
+    assert errors[0]["handled"] and errors[0]["type"] == error_type.__name__
+
+
+def test_unavailable_release_reads_hide_actions_and_report_once(case):
+    console, sid, *_ = case
+    client = _session(console, "publisher", "test-publisher-pass")
+    store = console.canonical_publication_store
+    for method, extra in (
+        ("object_release_cards", {}),
+        ("object_release_cards", {"bundle": "1"}),
+        ("object_release_conflicts", {"bundle": "1"}),
+    ):
+        for error_type in (ConsoleError, CanonicalPublicationStoreError):
+            _assert_unavailable(client, store, method, {"document": sid, **extra}, error_type)
+    assert_preview_unpublished(store)
+
+
+def test_bundle_recovers_after_read_failure_and_rechecks_conflicts(case):
+    console, sid, a, _, actor, *_ = case
+    client = _session(console, "publisher", "test-publisher-pass")
+    store = console.canonical_publication_store
+    params = {"document": sid, "bundle": "1"}
+    _assert_unavailable(client, store, "object_release_conflicts", params, CanonicalPublicationStoreError)
+    assert store.object_release_cards(sid, channel=console.object_release_channel) == []
+    restored = client.get("/publish", params=params)
+    assert "Controleer de bundel" in restored.text and "Publicatiestatus onbekend" not in restored.text
+    oid = a["object_id"]
+    selection = object_bundle_v1.preview(console, actor_id=actor, snapshot_id=sid, object_ids=[oid])["selection"]
+    single = _selection(client, sid, oid)
+    assert_preview_unpublished(store)
+    release = pilot.publish(console, actor_id=actor, selection=single)
+    pilot.withdraw(console, actor_id=actor, snapshot_id=sid, object_id=oid, object_version=single["object_version"],
+                   release_id=release, reason="Historische vrijgave")
+    assert store.object_release_conflicts([oid]) == {oid}
+    current = client.get("/publish", params=params)
+    assert "Er zijn geen kennisobjecten beschikbaar voor deze bundel" in current.text
+    assert "Publicatiestatus onbekend" not in current.text
+    refused = client.post("/publish/knowledge-object/bundle", data={"confirmation": json.dumps(selection)})
+    assert refused.status_code == 409 and oid in refused.text
+    assert store.active_publication_rows() == []
+
+
 def test_precommit_failure_and_document_scope_guard(case, monkeypatch):
     console, sid, a, _, actor_id, _, _, _ = case
     client = _session(console, "publisher", "test-publisher-pass")
@@ -326,6 +387,9 @@ def test_missing_source_package_failed_integrity_and_stale_review_refuse_release
     envelope = console._envelope(sid)
     with monkeypatch.context() as missing_package:
         missing_package.setattr(console, "object_release_sources", {"1" * 64: SOURCE})
+        page = client.get("/publish", params={"document": sid, "confirm_object": a["object_id"]})
+        assert "mist herkomst of gebruiksrechten" in page.text
+        assert "Publicatiestatus onbekend" not in page.text
         assert "mist herkomst of gebruiksrechten" in _post(client, selection).text
     with monkeypatch.context() as corrupt_source:
         corrupt_source.setitem(console.immutable_source_store.blobs, envelope["immutable_storage_locator"], b"bad")
@@ -596,6 +660,8 @@ def test_publisher_selects_predecessor_after_review_of_new_source_version(produc
     new_envelope = console._envelope(next_sid)
     console.object_release_sources[new_envelope["sha256"]] = SOURCE
     params = {"document": next_sid, "confirm_object": successor["object_id"]}
+    for error_type in (CanonicalPublicationStoreError, ConsoleError):
+        _assert_unavailable(client, console.canonical_publication_store, "active_object_release_line", params, error_type)
     page = client.get("/publish", params=params)
     assert 'name="expected_release_id"' in page.text and a_release in page.text and b_release in page.text
     choice = _selection(client, next_sid, successor["object_id"], label="Productie", expected_release_id=a_release)
