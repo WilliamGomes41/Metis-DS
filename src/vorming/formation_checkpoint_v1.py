@@ -525,7 +525,6 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
                 store.checkpoint_summary(con,snapshot_id,active)
                 return "handover"
             if leased(active):
-                from datetime import datetime
                 if (dispatch.get("state") == "claimed" and datetime.fromisoformat(dispatch["lease_expires_at"]) <= now()
                         and datetime.fromisoformat(active["expires_at"]) > now()
                         and (not dispatch.get("budget_expires_at") or datetime.fromisoformat(dispatch["budget_expires_at"]) > now())):
