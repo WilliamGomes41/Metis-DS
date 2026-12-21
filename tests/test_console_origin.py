@@ -1,5 +1,7 @@
 """Origin enforcement precedes input validation, authentication and writes."""
+import ast
 import json
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -58,3 +60,42 @@ def test_all_mutations_except_mcp_check_origin_before_dispatch(production_app, p
                 response = client.request(method, path, headers=headers)
                 assert response.status_code == 403, (method, path)
                 assert response.text == "Cross-origin request blocked.", (method, path)
+
+
+def _origin_reads(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
+            headers, key = node.func.value, node.args[0]
+        elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+            headers, key = node.value, node.slice
+        elif isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.In, ast.NotIn)):
+            headers, key = node.comparators[0], node.left
+        else:
+            continue
+        if not isinstance(key, ast.Constant) or not isinstance(key.value, (str, bytes)):
+            continue
+        if key.value.lower() not in ('origin', b'origin'):
+            continue
+        if (isinstance(headers, ast.Attribute) and headers.attr == "headers"
+                or isinstance(headers, ast.Name) and headers.id == "headers"):
+            yield node.lineno
+
+
+def test_origin_header_is_read_only_in_policy_module():
+    src = Path(__file__).resolve().parents[1] / "src"
+    policy = src / "console" / "origin_policy.py"
+    examples = ast.parse("""request.headers.get('Origin')
+request.headers['ORIGIN']
+'origin' in request.headers
+metadata.get('origin')
+""")
+    assert sorted(_origin_reads(examples)) == [1, 2, 3]
+    assert policy.is_file()
+    assert list(_origin_reads(ast.parse(policy.read_text(encoding="utf-8"))))
+    violations = []
+    for path in sorted(src.rglob("*.py")):
+        if path == policy:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        violations.extend(f"{path.relative_to(src)}:{line}" for line in _origin_reads(tree))
+    assert not violations, f"Use the Origin policy instead of reading headers in {violations}"

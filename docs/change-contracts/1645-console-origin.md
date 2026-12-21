@@ -8,7 +8,7 @@
 
 ## Gedrag
 
-De middleware van de console controleert POST, PUT, PATCH en DELETE vóór de router de aanvraag valideert. Met een vaste publieke origin vergelijkt ze de header met die origin, ook wanneer een proxy intern een andere host gebruikt. Azure blijft een expliciete HTTPS-origin vereisen. Hoofdletters en een afsluitende slash maken voor de algemene controle geen verschil.
+De [Origin-module](../../src/console/origin_policy.py) leest de header en bepaalt per soort verzoek welke herkomst is toegestaan. De middleware van de console controleert POST, PUT, PATCH en DELETE vóór de router de aanvraag valideert. Met een vaste publieke origin vergelijkt ze de header met die origin, ook wanneer een proxy intern een andere host gebruikt. Azure blijft een expliciete HTTPS-origin vereisen. Hoofdletters en een afsluitende slash maken voor de algemene controle geen verschil.
 
 Zonder vaste origin vereist de lokale console voor de volgende POST-routes het schema en de host van het verzoek, inclusief een eventuele poort.
 
@@ -28,5 +28,7 @@ Voorheen controleerden alleen de drie objectroutes lokaal de origin. Lokale clie
 - [Weergavecontrole](../../tests/test_view_check_postgres.py) vereist bij aanvragen en annuleren bovendien de exacte origin van de worker, ook lokaal. Bij weigering blijft de opgeslagen taak ongewijzigd.
 
 ## Verificatie
+
+De architectuurproef doorzoekt de Python-modules onder `src` op rechtstreekse Origin-lezingen buiten de beleidsmodule. Ze herkent letterlijke headernamen bij methodeaanroepen, indexering en aanwezigheidstoetsen. Samengestelde sleutels en willekeurige aliassen vallen buiten de controle.
 
 De routerproef controleert alle geregistreerde muterende routes in de console met geactiveerde objectpublicatie. De publicatieproef onderscheidt een weigering door de middleware van een verlopen of ontbrekende sessie. De [documentproef](../../tests/test_console_publication_c5.py) verstuurt dezelfde bevestigde opdracht als ingelogde uitgever met een verkeerde en een geldige origin en controleert de publicatiestatus.

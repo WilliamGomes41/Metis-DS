@@ -24,6 +24,7 @@ from fastapi import Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from src.console import origin_policy
 from src.integrity_kernel import stable_hash
 from src.console_error import ConsoleError
 from src.settings.view_check_store import ViewCheckConflict, ViewCheckStore
@@ -335,11 +336,6 @@ def install(app, state, require, render_page, nav):
             raise HTTPException(503, 'view_check_not_configured')
         return app.state.view_checks
 
-    def checked_origin(request: Request) -> str | None:
-        # Pin the exact worker origin even when the local console has no public origin.
-        expected = service().config.origin
-        return expected if request.headers.get('origin') == expected else None
-
     def record(request, identifier):
         account = require(request)
         row = service().store.get(identifier)
@@ -352,8 +348,8 @@ def install(app, state, require, render_page, nav):
     async def request_check(request: Request):
         account = await asyncio.to_thread(require, request)
         form = await request.form()
-        expected = checked_origin(request)
-        if expected is None:
+        expected = service().config.origin
+        if not origin_policy.view_check_allows(request, expected):
             return JSONResponse({'error': 'origin_denied'}, status_code=403, headers=HEADERS)
         document, attempt, key = str(form.get('document', '')), str(form.get('attempt', '')), str(form.get('request_key', ''))
         if not re.fullmatch(r'[0-9a-f]{32}', key):
@@ -379,7 +375,7 @@ def install(app, state, require, render_page, nav):
     @app.post('/inzicht/weergavecontrole/{identifier}/annuleren')
     def cancel_check(request: Request, identifier: str):
         row, account = record(request, identifier)
-        if checked_origin(request) is None:
+        if not origin_policy.view_check_allows(request, service().config.origin):
             return JSONResponse({'error': 'origin_denied'}, status_code=403, headers=HEADERS)
         service().store.cancel(identifier, account['account_id'])
         return RedirectResponse('/tree?' + urlencode({'document': row['snapshot_id'],
