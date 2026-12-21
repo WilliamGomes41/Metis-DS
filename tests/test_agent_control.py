@@ -568,3 +568,30 @@ def test_hook_requires_registration(tmp_path, monkeypatch):
         path.write_text(json.dumps({**record, **extra}))
         with pytest.raises(ValueError, match="Missing Linear confirmation"):
             proof.push("origin", sync.REPO_URL, [])
+
+
+@pytest.mark.parametrize("wrapper,accepted", [
+    ('exec .githooks/pre-push "$@"', True),
+    ('exit 0', False),
+    ('exit 1', False),
+    ('.githooks/pre-push "$@" || exit 0', False),
+    ('exec .githooks/pre-push "$@" </dev/null', False),
+    ('exec .githooks/pre-push', False),
+])
+def test_prepare_checks_delegation_and_failure_propagation(
+        local_registration, tmp_path, monkeypatch, wrapper, accepted):
+    api, path = local_registration
+    hook = tmp_path / "pre-push"
+    hook.write_text("#!/bin/sh\n" + wrapper + "\n")
+    hook.chmod(0o755)
+    git = proof.git
+    monkeypatch.setattr(proof, "git", lambda *args: str(hook) if args[:2] == (
+        "rev-parse", "--git-path") else git(*args))
+    monkeypatch.setattr(proof, "verify_mapped", lambda tests: None)
+    if accepted:
+        proof.prepare_push(api, "MET-211")
+        assert json.loads(path.read_text())["confirmed"] == ["AC1"]
+    else:
+        with pytest.raises(ValueError, match="pre-push"):
+            proof.prepare_push(api, "MET-211")
+        assert not path.exists() and not api.writes

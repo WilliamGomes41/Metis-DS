@@ -220,12 +220,32 @@ def assignment_path():
     return Path(git("rev-parse", "--absolute-git-dir")) / "metis-assignment.json"
 
 
+def probe_marker(remote, url, data):
+    payload = f"{remote}\0{url}\0{data}".encode()
+    return "metis-pre-push:" + hashlib.sha256(payload).hexdigest()
+
+
+def verify_hook():
+    hook = Path(git("rev-parse", "--git-path", "hooks/pre-push")).absolute()
+    require(hook.is_file() and os.access(hook, os.X_OK), "Enable .githooks/pre-push")
+    if hook.resolve() == Path(".githooks/pre-push").resolve():
+        return
+    # A wrapper must forward both arguments and stdin, and propagate a refusal.
+    ref = "refs/heads/metis-probe-" + os.urandom(16).hex()
+    data = f"{ref} {git('rev-parse', 'HEAD')} {ref} {'0' * 40}\n"
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GH_TOKEN", "GITHUB_TOKEN", "LINEAR_API_KEY")}
+    result = subprocess.run([str(hook), "origin", sync.REPO_URL], input=data, text=True,
+                            capture_output=True, timeout=30, env={**env, "METIS_HOOK_PROBE": "1"})
+    require(result.returncode > 0 and
+            probe_marker("origin", sync.REPO_URL, data) in result.stderr.splitlines(),
+            "Chain .githooks/pre-push with arguments, stdin and failure propagation")
+
+
 def prepare_push(api, identifier):
     path = assignment_path()
     path.unlink(missing_ok=True)
-    hook = Path(git("rev-parse", "--git-path", "hooks/pre-push"))
-    require(hook.resolve() == Path(".githooks/pre-push").resolve() and os.access(hook, os.X_OK),
-            "Enable .githooks/pre-push before preparing a push")
+    verify_hook()
     expected = live(api, identifier)
     head, base = git("rev-parse", "HEAD"), git("rev-parse", "origin/main")
     branch = git("branch", "--show-current")
@@ -310,6 +330,9 @@ def main():
         os.chdir(args.worktree)
         prepare_push(api, args.assigned_issue)
     elif args.mode == "push":
+        if os.environ.get("METIS_HOOK_PROBE") == "1":
+            print(probe_marker(args.remote, args.url, sys.stdin.read()), file=sys.stderr)
+            raise SystemExit(1)
         push(args.remote, args.url, sys.stdin.readlines())
     else:
         verify_suite(os.environ["BASE_SHA"], os.environ["HEAD_SHA"], Path("output/d6a-after.json"))
