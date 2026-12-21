@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from src.console_auth_config import EntraConfig, local_auth_enabled
+from src.console_entra_v1 import EntraIdentity
 from src.azure_postgres_credential_v1 import CachedAzurePostgresCredential
 from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
 from src.review.closed_review_loop_v1 import install_closed_review_routes
@@ -181,8 +182,6 @@ def compose_console() -> tuple[OperationsConsole, bool]:
     ``build_app`` and read-only tools such as ``scripts/ko_state_inventory.py``
     share this one composition.
     """
-    from src.console_entra_v1 import EntraIdentity
-
     running_in_azure = _running_in_azure()
     config = EntraConfig.from_environ(_console_public_origin(running_in_azure=running_in_azure))
     data_root = _env_path("CONSOLE_DATA_ROOT", _default_data_root())
