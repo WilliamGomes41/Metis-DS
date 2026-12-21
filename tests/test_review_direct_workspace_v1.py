@@ -212,9 +212,12 @@ def test_queue_navigation_does_not_backtrack_over_incomplete_hrefs():
     import textwrap
 
     script = textwrap.dedent('''
+        import faulthandler
         from unittest.mock import patch
         from tests.test_review_direct_workspace_v1 import Console, client, document
 
+        # Start the native watchdog after imports so it measures the navigation path.
+        faulthandler.dump_traceback_later(5, exit=True)
         rendered = 'href="/review?' + 'queue_page=' * 50000
         item = document('One')
         item['envelope']['class'] = 'beslisboom'
@@ -224,10 +227,10 @@ def test_queue_navigation_does_not_backtrack_over_incomplete_hrefs():
                 'document': 'one', 'task': 'structure', 'q': 'keep', 'page': 2})
         assert response.status_code == 200
         assert response.text == rendered
+        faulthandler.cancel_dump_traceback_later()
     ''')
-    # A separate process makes a regression terminate even while re holds the GIL.
-    subprocess.run([sys.executable, '-c', script], check=True, timeout=5,
-                   capture_output=True)
+    # Bound interpreter startup and shutdown separately from the five-second check.
+    subprocess.run([sys.executable, '-c', script], check=True, timeout=30)
 
 
 def test_queue_navigation_only_updates_complete_queue_links(monkeypatch):
