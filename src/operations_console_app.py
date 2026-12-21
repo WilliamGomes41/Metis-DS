@@ -100,13 +100,14 @@ def create_console_app(
 
     @app.middleware("http")
     async def require_same_origin(request: Request, call_next):
-        if expected_origin and request.url.path != "/mcp" and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
-            supplied = str(request.headers.get("origin") or "").strip().lower().rstrip("/")
-            if supplied != expected_origin:
-                return HTMLResponse(
-                    "Cross-origin request blocked.",
-                    status_code=403,
-                )
+        path = request.url.path.removeprefix(request.scope.get("root_path", ""))
+        if request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"} and path != "/mcp":
+            # Local publishing also requires a browser origin, even without a configured public host.
+            expected = expected_origin
+            if not expected and path.startswith("/publish/"):
+                expected = f"{request.url.scheme}://{request.url.netloc}".lower()
+            if expected and request.headers.get("origin", "").strip().lower().rstrip("/") != expected:
+                return HTMLResponse("Cross-origin request blocked.", status_code=403)
         return await call_next(request)
 
     if entra is not None:

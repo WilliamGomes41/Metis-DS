@@ -121,6 +121,7 @@ def test_publish_page_requires_explicit_confirmation_and_then_clears_badge(tmp_p
     client = TestClient(
         production_app(console),
         base_url="https://testserver",
+        headers={"Origin": "https://testserver"},
         raise_server_exceptions=False,
     )
     client.post("/login", data={"username": "publisher.carla", "password": TEST_PASSWORD})
@@ -131,9 +132,14 @@ def test_publish_page_requires_explicit_confirmation_and_then_clears_badge(tmp_p
     missing = client.post("/publish/document-release", data={"snapshot_id": receipt["snapshot_id"]})
     assert missing.status_code == 400
 
+    payload = {"snapshot_id": receipt["snapshot_id"], "publish_confirmed": "yes"}
+    blocked = client.post("/publish/document-release", data=payload, headers={"Origin": "https://other.invalid"})
+    assert blocked.status_code == 403
+    assert not console.snapshot_is_published(receipt["snapshot_id"])
+
     published = client.post(
         "/publish/document-release",
-        data={"snapshot_id": receipt["snapshot_id"], "publish_confirmed": "yes"},
+        data=payload,
         follow_redirects=True,
     )
     assert published.status_code == 200
@@ -253,7 +259,7 @@ def test_publication_routes_require_session_and_propagate_internal_errors_once(
     from unittest.mock import Mock
 
     console, accounts, receipt, _store = _ready_console(tmp_path, production_console=production_console)
-    client = TestClient(production_app(console), base_url="https://testserver")
+    client = TestClient(production_app(console), base_url="https://testserver", headers={"Origin": "https://testserver"})
     read = Mock(side_effect=TypeError("catalog failure"))
     write = Mock(side_effect=TypeError("publish failure"))
     monkeypatch.setattr(console.canonical_publication_store, "active_publication_catalog", read)
