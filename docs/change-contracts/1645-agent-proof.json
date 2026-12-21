@@ -3,7 +3,8 @@
   "criteria": {
     "AC1": "83516112c5bc2cad5f617822524fc10aae1b4f836d2631a01ff4da4e93c8058f",
     "AC2": "7350b62de21a8dd2c9866790b8d68a072fc79b399488ec61872fed8d052ee8d9",
-    "AC3": "58a2759d5db6b52bc3f0b90aef69c22fd0db0ade9a56dcee8fc8463cf31ad7cf"
+    "AC3": "58a2759d5db6b52bc3f0b90aef69c22fd0db0ade9a56dcee8fc8463cf31ad7cf",
+    "AC4": "0d3bfbd56bdefa46f610c273b115fc68037a651488c6d8132d857ec1e94a1cfc"
   },
   "github": 1645,
   "linear": "MET-369",
@@ -11,6 +12,7 @@
   "tests": {
     "AC1": "tests/test_console_origin.py::test_publish_requires_origin_with_or_without_configuration",
     "AC2": "tests/test_metis_mcp_v1.py::test_protocol_auth_settings_and_unchanged_csrf",
-    "AC3": "tests/test_console_origin.py::test_all_mutations_except_mcp_check_origin_before_dispatch"
+    "AC3": "tests/test_console_origin.py::test_all_mutations_except_mcp_check_origin_before_dispatch",
+    "AC4": "tests/test_console_origin.py::test_origin_header_is_read_only_in_policy_module"
   }
 }
