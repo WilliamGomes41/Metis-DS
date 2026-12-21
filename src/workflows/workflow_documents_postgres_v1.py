@@ -11,9 +11,10 @@ from src.publication.release_scope_postgres_v1 import snapshot_history
 from src.console_performance_v1 import connect_postgres
 
 import json
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from src.azure_postgres_credential_v1 import (
     azure_postgres_tls_options, postgres_dsn_tls_options, shared_postgres_credential,
@@ -30,6 +31,20 @@ REQUIRED_WORKFLOW_DOCUMENT_TABLES = frozenset(
 
 class WorkflowDocumentStoreError(RuntimeError):
     """Fail-closed workflow document persistence error."""
+
+
+@contextmanager
+def session_lock_for_digest(open_independent_connection: Callable[[], Any], digest: str) -> Iterator[Any]:
+    """Serialize work across short transactions on a dedicated PostgreSQL session."""
+    # Keep the original 60-bit key so concurrent versions take the same lock.
+    key = int(digest[:15], 16)
+    with open_independent_connection() as connection:
+        connection.autocommit = True
+        connection.execute("SELECT pg_advisory_lock(%s)", (key,))
+        yield connection
+        # On failure, closing the session releases the lock without risking
+        # a second SQL error masking the original exception.
+        connection.execute("SELECT pg_advisory_unlock(%s)", (key,))
 
 
 def json_text(value: Any) -> str:

@@ -1,0 +1,16 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "bb5ee9c7eadaa99dadd8cf749a954f55e93c3a2843ca89a8f884dd5668221086",
+    "AC2": "8dadef1be1deb0d09cbd550bafa678e52225747ef4a104fc88aceb80e6924d67",
+    "AC3": "8a6c0fb49192d7be14544cb5ffc548fdd2a6415b7ae0600b037af4d76375cdb5"
+  },
+  "github": 1643,
+  "linear": "MET-365",
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "tests": {
+    "AC1": "tests/test_postgres_session_locks.py::test_primary_and_cleanup_errors",
+    "AC2": "tests/test_postgres_session_locks.py::test_session_exclusion_and_retry",
+    "AC3": "tests/test_postgres_session_locks.py::test_existing_lock_identities"
+  }
+}
