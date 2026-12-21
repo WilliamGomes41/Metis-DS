@@ -22,6 +22,8 @@ from src.publication.canonical_publication_postgres_v1 import (
     PostgresCanonicalPublicationStore,
 )
 from src.g2_source_store import G2SourceStoreError, build_g2_locator
+from src.integrity_kernel import compute_canonical_object_hash
+from src.publication.publish_authorization_v1 import still_matches
 from src.operations_console_v1 import ConsoleError, review_lane
 from src.vorming.passage_register_v1 import passage_register_of
 from src.review.review_disposition_v1 import definitive_review_disposition
@@ -290,10 +292,13 @@ def test_published_v1_stays_live_while_successor_v2_is_mutable_and_unreleased(
             "presentation_status": "published",
         }
         v2_status = console.document_lifecycle_status(snap2)
-        assert v2_status["workflow_status"] in {"processing", "in_review", "blocked"}
+        assert v2_status["workflow_status"] == "in_review"
         assert v2_status["release_status"] == "none"
         assert v2_status["serving_status"] == "inactive"
 
+        registry = PostgresCanonicalPublicationStore(config)
+        published_rows = registry.active_publication_rows()
+        assert not console.publication_readiness(snap2)["publication_ready"]
         target_v2 = next(
             obj for obj in console.snapshot_objects(snap2) if obj.get("object_type") == "unclassified"
         )
@@ -305,6 +310,19 @@ def test_published_v1_stays_live_while_successor_v2_is_mutable_and_unreleased(
             confirmed_object_type="explanation",
             assessment=affirmative_assessment(), evidence_not_applicable=True,
         )
+        reviewed = console._current_object(snap2, target_v2["object_id"])
+        assert reviewed["object_version"] != target_v2["object_version"]
+        assert reviewed["governance"]["validation_status"] == "approved"
+        assert reviewed["governance"]["review_snapshot_hash"] == compute_canonical_object_hash(reviewed)
+        binding, = console.object_review_bindings(snap2)
+        assert still_matches(binding, reviewed)
+        assert not still_matches(binding, target_v2)
+        assert console.document_lifecycle_status(snap2) == v2_status
+        readiness = console.publication_readiness(snap2)
+        assert not readiness["publication_ready"]
+        assert readiness["unresolved_review_object_ids"]
+        assert target_v2["object_id"] not in readiness["unresolved_review_object_ids"]
+        assert registry.active_publication_rows() == published_rows
         with pytest.raises(ConsoleError, match="published_working_revision_immutable"):
             target_v1 = next(
                 obj
@@ -326,6 +344,11 @@ def test_published_v1_stays_live_while_successor_v2_is_mutable_and_unreleased(
         assert {str(row["snapshot_id"]) for row in active} == {snap1}
 
         restarted = _console(tmp_path, config, source, runtime_name="repair5-b")
+        assert restarted.snapshot_objects(snap1) == v1_objects_before
+        assert restarted._current_object(snap2, target_v2["object_id"]) == reviewed
+        assert restarted.object_review_bindings(snap2) == [binding]
+        assert restarted.publication_readiness(snap2) == readiness
+        assert PostgresCanonicalPublicationStore(config).active_publication_rows() == published_rows
         restarted_one = restarted._envelope(snap1)
         restarted_two = restarted._envelope(snap2)
         assert restarted_one["logical_document_id"] == restarted_two["logical_document_id"]
@@ -333,6 +356,7 @@ def test_published_v1_stays_live_while_successor_v2_is_mutable_and_unreleased(
         assert restarted_two["working_revision_number"] == 2
         assert restarted.document_lifecycle_status(snap1)["serving_status"] == "active"
         restarted_v2 = restarted.document_lifecycle_status(snap2)
+        assert restarted_v2 == v2_status
         assert restarted_v2["release_status"] == "none"
         assert restarted_v2["serving_status"] == "inactive"
         assert {
