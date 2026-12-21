@@ -1,0 +1,16 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "b33c41f22be75393d3ff780258c19cd69e214407ae0027d9b3d83c586cae4ef3",
+    "AC2": "a7a54e4d1ef5930af755bf9d7ac1d787053281516fe23d10cc4e7f510f5f6c33",
+    "AC3": "c3722b2da449769d03d81349683033252c8489bd18058a61fc571eabfade8a9a"
+  },
+  "github": 1652,
+  "linear": "MET-372",
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "tests": {
+    "AC1": "tests/test_agent_control.py::test_record_verified_criteria",
+    "AC2": "tests/test_agent_control.py::test_failed_registration_blocks_push",
+    "AC3": "tests/test_agent_control.py::test_hook_requires_registration"
+  }
+}
