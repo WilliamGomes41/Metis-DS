@@ -290,7 +290,7 @@ def test_controller_never_executes_pr_code_or_gets_merge_permission():
 
 
 def test_push_stops_if_commit_or_assignment_changes_during_tests(tmp_path, monkeypatch):
-    record = dict(assignment=assigned(), branch=BRANCH, head=HEAD, base=BASE, issued=100)
+    record = dict(assignment=assigned(), confirmed=["AC1"], branch=BRANCH, head=HEAD, base=BASE, issued=100)
     path = tmp_path / "assignment.json"
     path.write_text(json.dumps(record))
     monkeypatch.setattr(proof, "assignment_path", lambda: path)
@@ -479,3 +479,92 @@ def test_browser_evidence_comes_from_required_browser_job(tmp_path):
         else:
             assert process.returncode == 0, process.stderr
             assert json.loads(output.read_text().removeprefix("cases=")) == [["mod", "test_case"]]
+
+
+class Registration(Remote):
+    def __init__(self):
+        super().__init__()
+        self.row = dict(active()[0], id="uuid")
+        self.writes = []
+        self.persist = True
+
+    def linear(self, query, variables):
+        if query == proof.UPDATE:
+            assert variables["id"] == "uuid"
+            self.writes.append(variables["description"])
+            if self.persist:
+                self.row["description"] = variables["description"]
+            return {"issueUpdate": {"success": True}}
+        return {"issue": deepcopy(self.row)}
+
+
+@pytest.fixture
+def local_registration(tmp_path, monkeypatch):
+    path = tmp_path / "assignment.json"
+    monkeypatch.setattr(proof, "assignment_path", lambda: path)
+    facts = {"branch": BRANCH, "show": json.dumps(plan()), "rev-parse": HEAD, "status": "",
+             "merge-base": BASE, "ls-remote": BASE + " refs/heads/main"}
+
+    def git(*args):
+        if args[:2] == ("rev-parse", "--git-path"):
+            return ".githooks/pre-push"
+        return BASE if args == ("rev-parse", "origin/main") else facts[args[0]]
+
+    monkeypatch.setattr(proof, "git", git)
+    return Registration(), path
+
+
+def test_record_verified_criteria(local_registration, monkeypatch):
+    api, path = local_registration
+    before = api.row["description"]
+    ran = []
+
+    def verify(tests):
+        assert not api.writes
+        ran.append(tests)
+
+    monkeypatch.setattr(proof, "verify_mapped", verify)
+    proof.prepare_push(api, "MET-211")
+    assert ran == [{"AC1": NODE}]
+    assert api.writes == [before.replace("[ ]", "[x]", 1)]
+    assert json.loads(path.read_text())["confirmed"] == ["AC1"]
+    assert proof.register_verified(api, assigned()) == ["AC1"]
+    assert len(api.writes) == 1
+
+
+def test_failed_registration_blocks_push(local_registration, monkeypatch):
+    api, path = local_registration
+    path.write_text("stale")
+    api.persist = False
+    monkeypatch.setattr(proof, "verify_mapped", lambda tests: None)
+    with pytest.raises(ValueError, match="did not confirm"):
+        proof.prepare_push(api, "MET-211")
+    assert len(api.writes) == 1 and not path.exists()
+
+
+@pytest.mark.parametrize("failure", ["test", "scope", "deployment"])
+def test_no_registration_without_matching_evidence(local_registration, monkeypatch, failure):
+    api, path = local_registration
+
+    def verify(tests):
+        if failure == "test":
+            proof.require_passes(tests, {NODE: "skipped"})
+        elif failure == "scope":
+            api.row["description"] = api.row["description"].replace("Example", "Changed")
+        else:
+            api.row["description"] = api.row["description"].replace("[ ] Na", "[x] Na")
+
+    monkeypatch.setattr(proof, "verify_mapped", verify)
+    with pytest.raises(ValueError, match="skipped|Assignment changed|must remain open"):
+        proof.prepare_push(api, "MET-211")
+    assert not api.writes and not path.exists()
+
+
+def test_hook_requires_registration(tmp_path, monkeypatch):
+    path = tmp_path / "assignment.json"
+    monkeypatch.setattr(proof, "assignment_path", lambda: path)
+    record = dict(assignment=assigned(), branch=BRANCH, head=HEAD, base=BASE, issued=100)
+    for extra in ({}, {"confirmed": []}, {"confirmed": ["AC2"]}):
+        path.write_text(json.dumps({**record, **extra}))
+        with pytest.raises(ValueError, match="Missing Linear confirmation"):
+            proof.push("origin", sync.REPO_URL, [])

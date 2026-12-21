@@ -36,9 +36,13 @@ GitHub Actions runs the full suite in parallel for the PR. Only repeat the full 
 For console/PostgreSQL tests, first run `bash scripts/test_postgres.sh`; never count PostgreSQL skips as passing proof.
 For setup and test-database configuration, use [STACK_SETUP_BASELINE.md](docs/STACK_SETUP_BASELINE.md).
 
-### Agent proof pilot
+### Mandatory local pre-push hook
 
-For assignments with a Linear test map, follow the [agent proof procedure](docs/change-contracts/1340-agent-control.md) before pushing. Use an independent session for the required counterexample. Keep the existing checks below and report unverified deployment observations separately.
+Before every agent push and before opening a PR, follow the [agent proof procedure](docs/change-contracts/1340-agent-control.md). Enable the executable repository hook with `git config --local core.hooksPath .githooks` in the agent clone. Preserve any existing hooks. Never bypass the hook or manufacture an assignment file.
+
+1. Review each Linear criterion against its exact test and the behavior it proves. Resolve gaps first. Use an independent session for the required counterexample.
+2. Run `python -m scripts.agent_proof prepare MET-… /path/to/worktree` from the trusted installation. It runs the mapped tests without tracker credentials, checks off proven criteria in Linear and reads them back. Only explicit `after-deploy` observations stay open. Report those separately.
+3. Push the same commit within 15 minutes without tracker credentials. The hook requires the recorded confirmation and reruns the local checks. Stop on any missing evidence, registration failure or changed assignment. Repeat preparation after changes. Keep the additional checks below.
 
 ### Before pushing a Python move or import change
 
