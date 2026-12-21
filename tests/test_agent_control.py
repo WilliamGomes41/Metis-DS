@@ -595,3 +595,28 @@ def test_prepare_checks_delegation_and_failure_propagation(
         with pytest.raises(ValueError, match="pre-push"):
             proof.prepare_push(api, "MET-211")
         assert not path.exists() and not api.writes
+
+
+def test_verify_hook_uses_configured_git_hook_path(tmp_path, monkeypatch):
+    # Exercise Git's actual path selection in an isolated checkout.
+    root = Path(__file__).resolve().parents[1]
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.chdir(tmp_path)
+    proof.git("init", "-q")
+    (tmp_path / ".githooks").symlink_to(root / ".githooks", target_is_directory=True)
+    (tmp_path / "scripts").symlink_to(root / "scripts", target_is_directory=True)
+    custom = tmp_path / "local hooks"
+    custom.mkdir()
+    proof.git("config", "core.hooksPath", str(custom))
+    proof.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
+              "commit", "--allow-empty", "-qm", "fixture")
+    with pytest.raises(ValueError, match="Enable"):
+        proof.verify_hook()
+    hook = custom / "pre-push"
+    hook.write_text('#!/bin/sh\nexec .githooks/pre-push "$@"\n')
+    hook.chmod(0o755)
+    proof.verify_hook()
+    hook.write_text('#!/bin/sh\n.githooks/pre-push "$@" || exit 0\n')
+    with pytest.raises(ValueError, match="failure propagation"):
+        proof.verify_hook()
