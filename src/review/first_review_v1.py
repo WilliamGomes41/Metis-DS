@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from datetime import date
 from typing import Any, Iterable
 
 from src import integrity_kernel, utc_clock
@@ -324,11 +323,12 @@ def apply_review_decision(
             recommendation_direction=recommendation_direction,
             recommendation_strength_level=recommendation_strength_level,
         )
+        reviewed_at = utc_clock.utc_now()
         confirmed_relation_set = None
         if d4_relation_review and relation_plan is not None:
             confirmed_relation_set = prepare_review_relations(
                 target, current=current, actor_id=actor_id, reviewer=reviewer, object_id=object_id,
-                parent_id=parent_id, relation_plan=relation_plan,
+                parent_id=parent_id, relation_plan=relation_plan, reviewed_at=reviewed_at,
                 review_semantics_base_version=review_semantics_base_version,
             )
         if passage:
@@ -347,7 +347,7 @@ def apply_review_decision(
             "object_id": object_id,
             "decision": decision,
             "reviewer": reviewer["username"],
-            "review_date": date.today().isoformat(),
+            "review_date": reviewed_at[:10],
             "reviewed_canonical_object_hash": compute_canonical_object_hash(target),
             "comment": comment or "",
             "proposed_correction": proposed_correction or "",
@@ -431,7 +431,7 @@ def apply_review_decision(
                 decision=decision,
             )
             binding["review_domain"] = review_domain if review_path != "boom" else "decision_tree"
-            binding["reviewed_at"] = utc_clock.utc_now()
+            binding["reviewed_at"] = reviewed_at
             binding["review_command_hash"] = command_hash
             transition_evidence = ko_transitions_v1.apply_ko_event(current=revision_predecessor,
                 prepared=updated_target, event='approve', review_path=review_path,

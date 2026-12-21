@@ -6,9 +6,9 @@ reviewer. This module never applies proposed corrections in place.
 """
 from __future__ import annotations
 from copy import deepcopy
-from datetime import date
 from pathlib import Path
 from typing import Any
+from src import utc_clock
 from src.integrity_kernel import exact_review_snapshot_hash, schema_errors, stamp_canonical_hashes
 from src.review.review_ledger import append_event
 
@@ -17,6 +17,7 @@ ALLOWED={"approve","revise","reject"}
 def _apply_review_state(objects:list[dict[str,Any]], decisions:list[dict[str,Any]], *, track:str, schema_path:Path,
                   ledger_path:Path|None=None)->tuple[list[dict[str,Any]],dict[str,Any]]:
     by={d['object_id']:d for d in decisions}; out=[]; errors=[]; stats={"approved":0,"revise":0,"rejected":0,"pending":0,"snapshot_mismatch":0}
+    fallback_date = None
     for original in objects:
         o=deepcopy(original); g=o['governance']
         if g['review_track']!=track:
@@ -27,7 +28,10 @@ def _apply_review_state(objects:list[dict[str,Any]], decisions:list[dict[str,Any
         decision=str(d['decision']).strip().lower()
         if decision not in ALLOWED:
             errors.append({'object_id':o['object_id'],'error':'invalid_decision'}); out.append(o); continue
-        reviewer=str(d.get('reviewer','')).strip(); rdate=str(d.get('review_date') or date.today()).strip()
+        reviewer = str(d.get('reviewer', '')).strip()
+        if not d.get('review_date') and fallback_date is None:
+            fallback_date = utc_clock.utc_now()[:10]
+        rdate = str(d.get('review_date') or fallback_date).strip()
         if not reviewer:
             errors.append({'object_id':o['object_id'],'error':'reviewer_required'}); out.append(o); continue
         seen=str(d.get('reviewed_canonical_object_hash','')).strip().lower(); current=exact_review_snapshot_hash(o)
