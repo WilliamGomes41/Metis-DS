@@ -3,7 +3,7 @@
 ## Huidige controle (MET-300)
 
 De referentie meet 35 scenario’s op PostgreSQL met de productcode van
-`58e9f1d03b5bab4daef6a05ef9c2b6f0d7b9d1a9`. De dertien modules onder `MODULES`
+`04df80fedf999eb29398628c41b2a4d2c23610e7`. De dertien modules onder `MODULES`
 in `check_evidence.py` bepalen zowel de meetopdracht als de verwachte bestanden.
 
 - `test_review_room.py` oefent de reviewruimte, index, eerste kaart en broncontext.
@@ -20,6 +20,17 @@ regelposities en logica vereist geen nieuwe referentie. Ontbrekend bewijs en
 afwijkingen blokkeren de controle. De mutatieproef behoudt haar eigen 23
 verwachte rode gevallen van 24. Het historische verslag hieronder verwijst
 naar de [oorspronkelijke bereiken](https://github.com/WilliamGomes41/Metis-DS/blob/131685bb774b3081c5389345a7f56075de1120be/tests/characterization/coverage_baseline.json).
+
+### Hermeting van accountbeheer (MET-368)
+
+Alle 35 scenario’s slagen. Alleen de meting van `operations_console_v1.py`
+verandert. De verplaatsing van `create_managed_account` naar de bestaande
+identiteitsmodule verwijdert één geraakte definitieregel en twee ongeraakte
+regels uit het meetbereik. Alle overige regels en alle takken komen na de
+verschuiving van twaalf regels exact overeen met de vorige meting. De
+accountproeven in `tests/test_console_auth_composition.py` en
+`tests/test_v212_kernel_v211_ingest_v210_console.py` toetsen het gedrag
+van de verplaatste methode rechtstreeks.
 
 ### Hermeting van de reviewweergave (MET-370)
 

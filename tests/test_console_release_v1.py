@@ -61,7 +61,14 @@ def test_source_checkout_is_explicitly_development(tmp_path):
     assert console_release(tmp_path)["label"] == "Ontwikkelversie"
 
 
-def test_both_build_contexts_and_rollback_keep_exact_commit_identity(tmp_path):
+@pytest.fixture
+def isolated_git(monkeypatch):
+    """Keep temporary release repositories independent of the invoking Git hook."""
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"):
+        monkeypatch.delenv(key, raising=False)
+
+
+def test_both_build_contexts_and_rollback_keep_exact_commit_identity(tmp_path, isolated_git):
     source = tmp_path / "source"
     source.mkdir()
     def git(*args):
@@ -99,8 +106,7 @@ def test_both_build_contexts_and_rollback_keep_exact_commit_identity(tmp_path):
 def test_public_sign_in_notes_and_authenticated_home_share_version(
         package, monkeypatch, production_app, production_console):
     monkeypatch.setattr("src.console_release_v1.ROOT", package)
-    state = production_console()
-    client, _ = app_client(monkeypatch, state, production_app=production_app)
+    client, _, state = app_client(production_console, production_app)
     store = state.workflow_identity_store
     # These public reads do not start a handshake or require a database session.
     with store._connect() as connection:
@@ -141,7 +147,7 @@ def test_local_sign_in_is_the_same_form_on_both_entry_points(production_app):
             assert 'href="/auth/microsoft"' not in page.text
 
 
-def test_container_builder_preserves_legacy_rebuild_and_requires_new_metadata(tmp_path):
+def test_container_builder_preserves_legacy_rebuild_and_requires_new_metadata(tmp_path, isolated_git):
     """Exercise the actual shell route without Azure or an image build."""
     import sys
     repo = Path(__file__).resolve().parents[1]
@@ -214,7 +220,7 @@ def test_invalid_product_identity_is_unavailable(tmp_path, version, issued, numb
     assert "build" not in result
 
 
-def test_product_version_is_stable_across_builds(tmp_path):
+def test_product_version_is_stable_across_builds(tmp_path, isolated_git):
     source = tmp_path / "source"
     source.mkdir()
     def git(*args):
@@ -243,8 +249,7 @@ def test_product_version_is_stable_across_builds(tmp_path):
 def test_product_info_on_public_and_protected_pages(tmp_path, monkeypatch, production_app, production_console):
     _product_package(tmp_path, issued="2026-12-16")
     monkeypatch.setattr("src.console_release_v1.ROOT", tmp_path)
-    state = production_console()
-    client, _ = app_client(monkeypatch, state, production_app=production_app)
+    client, _, state = app_client(production_console, production_app)
     assert client.get("/health").json()["product_version"] == "2.0.0"
     assert "Metis 2.0.0" in client.get("/login").text
     notes = client.get("/wat-is-nieuw").text

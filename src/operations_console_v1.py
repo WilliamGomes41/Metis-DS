@@ -592,18 +592,6 @@ class OperationsConsole:
                 raise ConsoleError("forbidden_reviewer_identity")
         return policy
 
-    def create_managed_account(
-        self,
-        *,
-        actor_id: str,
-        username: str,
-        password: str,
-        roles: Iterable[str],
-        display_name: str | None = None,
-    ) -> dict[str, Any]:
-        self._require_role(actor_id, "publisher")
-        return self.create_account(username, password, roles, display_name=display_name)
-
     waiting_task_counts = task_counts_v1.waiting_task_counts
 
     def _prepare_knowledge_revision(self, snapshot_id, previous, proposed, *, reason, actor):
