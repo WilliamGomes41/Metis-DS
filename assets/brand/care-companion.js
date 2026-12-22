@@ -461,10 +461,11 @@
     const submit = el('button', {type: 'submit', class: 'btn-primary', text: 'Vraag'});
     const output = el('div', {role: 'status', 'aria-live': 'polite'});
     const form = el('form', {class: 'care-actions'}, input, submit);
-    let context, active;
+    let context, active, pending;
     const clear = () => {
       active?.abort();
-      active = context = null;
+      if (pending) editor.forget();
+      pending = active = context = null;
       submit.disabled = false;
       output.replaceChildren();
     };
@@ -515,11 +516,18 @@
       event.preventDefault();
       if (active || !input.value.trim()) return;
       const text = input.value.toLowerCase().trim().replace(/[.?!]$/, '').replace(/\s+/g, ' ');
-      const requested = commands.get(text) || editor.sourceAction?.(text);
+      const confirmation = pending && ['ja','toepassen'].includes(text) ? pending : null;
+      const plan = confirmation?.plan || editor.plan?.(text,context);
+      const requested = commands.get(text) || (plan ? 'card' : editor.sourceAction?.(text));
       const action = editor.tree && requested === 'findings' ? 'tree' : requested;
-      const original = context;
+      const original = confirmation?.plan.original || context;
+      const cancel = pending && ['annuleer','annuleren','laat vervallen'].includes(text);
       clear();
       input.value = '';
+      if (cancel || plan?.message) {
+        output.textContent = cancel ? 'Geannuleerd. De kaart is ongewijzigd.' : plan.message;
+        return;
+      }
       const source = action === 'preview' || action === 'take';
       if (!source) editor.forget?.();
       if (source && (text === 'laat vervallen' || text === 'selecteer alle kennisobjecten')) {
@@ -546,7 +554,7 @@
         output.textContent = editor.explain(preview).text;
         return;
       }
-      const command = {...original.command, action, tab_id: tab ??= crypto.randomUUID(), request_id: crypto.randomUUID(),
+      const command = confirmation?.payload.command || {...original.command, action, ...(plan ? {target:plan.target} : {}), tab_id: tab ??= crypto.randomUUID(), request_id: crypto.randomUUID(),
         context_id: crypto.randomUUID(), selection_id: source || original.spans.length ? crypto.randomUUID() : null};
       active = new AbortController();
       const {signal} = active;
@@ -555,11 +563,37 @@
       const controller = active;
       const timeout = setTimeout(() => controller.abort('timeout'), 15000);
       try {
-        const session = await post('sessies', command, signal);
-        const permit = await post('opdrachten', {command, ...session}, signal);
+        const payload = confirmation?.payload || {command, ...await post('sessies', command, signal)};
+        const permit = await post('opdrachten', payload, signal);
         if (signal.aborted || !form.isConnected) return;
         if (['request_id','context_id','tab_id','action'].some(key => permit[key] !== command[key])) throw Error();
         const result = editor.prepare(action, original);
+        if (action === 'card' && result.kind === action) {
+          if (!confirmation && !['search','document','sharing'].includes(plan.target.operation)) {
+            if (!editor.showPlan(plan)) { output.textContent = editor.explain({kind:'stale'}).text; return; }
+            const choice = pending = {plan,payload};
+            const control = (label,style) => {
+              const button = el('button', {type:'button',class:style,text:label});
+              button.addEventListener('click', () => {
+                if (pending !== choice || !button.isConnected) return;
+                if (label === 'Toepassen' && input.value.trim()) { form.requestSubmit(); return; }
+                input.value = label;
+                form.requestSubmit();
+              });
+              return button;
+            };
+            output.replaceChildren(el('p',{text:plan.label}),el('p',{},el('strong',{text:plan.quote})),
+              el('div',{class:'care-actions'},control('Toepassen','btn-primary'),control('Annuleren','btn-secondary')));
+            return;
+          }
+          clearTimeout(timeout);
+          output.textContent = confirmation ? 'Kaart bijwerken…' : 'Zoeken…';
+          const message = await editor.applyPlan(plan,command.request_id,async () =>
+            (await post('opdrachten',{...payload,receipt:true},AbortSignal.timeout(10000))).result);
+          if (!signal.aborted && message.manual) setOpen(false,false);
+          else if (!signal.aborted) output.textContent = message;
+          return;
+        }
         if (source && result.kind === action) {
           sourceAnswer(editor.preview(text, original));
           return;
@@ -618,6 +652,8 @@
       form, el('p', {id: 'nox-examples', class: 'care-muted', text: editor.tree ?
         'Vraag “Waarom ontbreekt de pijl?”' : 'Klik in één alinea en typ “Markeer de tweede zin”.'}), output,
       ...(editor.tree ? [] : [el('details', {}, el('summary', {text:'Meer opdrachten'}),
+        el('p', {text:'Wijs tekst aan en typ “Uitspraak” of “Voorwaarde”. Controleer de passage en kies Toepassen of Annuleren.'}),
+        el('p', {text:'Vraag “Zoek doelgroep op de kaart” of “Zoek doelgroep van de richtlijn”. Beoordeel een kaartvoorstel met “Neem de eerste over” of “Wijs de eerste af”.'}),
         el('p', {text:'Zoek op letterlijke woorden met ‘Markeer de zin met “jeuk”’. Kies bij meerdere treffers één passage.'}),
         el('p', {text:'Pas de markering aan met “Neem de vorige zin mee” of “Alleen de tweede zin”.'}),
         el('p', {text:'Of vraag “Waarom kan ik niet opslaan?”, “Waarom is dit een aanbeveling?” of “Selecteer het volgende kennisobject”.'}))]));

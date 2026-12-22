@@ -1,0 +1,24 @@
+{
+  "linear": "MET-357",
+  "github": 1672,
+  "tests": {
+    "AC1": "tests/test_nox_annotate.py::test_parity",
+    "AC2": "tests/test_nox_annotate.py::test_tasks",
+    "AC3": "tests/test_nox_annotate.py::test_stale",
+    "AC4": "tests/test_nox_annotate.py::test_once",
+    "AC5": "tests/test_nox_annotate.py::test_selection",
+    "AC6": "tests/test_nox_annotate.py::test_help_only_on_request",
+    "AC7": "tests/test_nox_annotate.py::test_preview_only"
+  },
+  "after_deploy": {},
+  "project": "2565328f-96f2-44bb-ab53-ea19b25e8aaa",
+  "criteria": {
+    "AC1": "5a504847a27d4b8704e364208fa868aa0c0cacb12a1577831da160e259cd895a",
+    "AC2": "ea77e93d66bf9aff533ef2a88d446ea7a604c3fc07d79e924d5ce4a2d4e4ddcb",
+    "AC3": "7edda367e1b677fe9c5cca7d043b28941a056c9bc0359e1389280a473241e238",
+    "AC4": "644ae9149c37d1e88142e0b664bda382c3a0181c959fd42a3acc86f0754fdb7c",
+    "AC5": "67cf87f1c38118a350e31f5721f5bf21d15d0ab1b83f78618d6208554d1bcb65",
+    "AC6": "d5696cea02d74e98e2886546e60cf7fc78dbbe2b1038d6d1b20d3a96ee390c59",
+    "AC7": "bf7c8b21de57c6e0f022d365496fdff528103204e6559a1b66690e1982875d83"
+  }
+}
