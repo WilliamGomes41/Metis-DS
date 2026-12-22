@@ -26,7 +26,10 @@ async function exercise(name,page,owl,panel) {
     if(request.method()!=='GET'||/search|suggest|formation/.test(path)||
        path==='/annotations/check' && !['domain','unknown'].includes(name)) requests.push(path);
   });
+  // The card check and the saved list load independently. Both are part of
+  // the editor's identity, including after switching reviewer or card.
   const ask = async (text,expected) => {
+    if(!isTree) await page.locator('#annotation-saved-list li[data-annotation-id]').nth(3).waitFor({state:'attached'});
     await input.fill(text);
     await input.press('Enter');
     try {await status.filter({hasText:expected}).waitFor({timeout:8000});}
