@@ -1,0 +1,20 @@
+{
+  "linear": "MET-358",
+  "github": 1674,
+  "tests": {
+    "AC1": "tests/test_nox_practice.py::test_walkthrough",
+    "AC2": "tests/test_nox_practice.py::test_isolation",
+    "AC3": "tests/test_nox_practice.py::test_return",
+    "AC4": "tests/test_nox_practice.py::test_help_only_on_request",
+    "AC5": "tests/test_nox_practice.py::test_practice_selection"
+  },
+  "after_deploy": {},
+  "project": "2565328f-96f2-44bb-ab53-ea19b25e8aaa",
+  "criteria": {
+    "AC1": "45c37693f589aee77896b7491611850dc0e4f16394ec34f44a714e1f3cddb293",
+    "AC2": "dc0b667619c279859b2b7239f70e3b65fdf4e469e8aad5a76f625fe8b540342f",
+    "AC3": "63c93d9a2b96de7e6895df49bdf7e8a762aede67d4c2100d5efa74e3593112b7",
+    "AC4": "a0956c61d14b2e93e1e2438bc8005e8a6434bfd6d7f41dfd041242628e6f2ab4",
+    "AC5": "8aa7617841f418b500ab701c3d630e60bd3dfeaee73204bc7e326408b1ae0fc7"
+  }
+}

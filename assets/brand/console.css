@@ -1480,6 +1480,20 @@ html[data-theme="dark"] .metis-mark-frame { background: #fff; }
 }
 .care-close { font-size: 1.25rem; line-height: 1; padding: .1rem .5rem; }
 .care-panel-body { padding: .25rem 1rem 1rem; }
+.care-panel:has(#nox-practice) { overscroll-behavior: contain; }
+#nox-practice { margin-top: .5rem; overflow-wrap: anywhere; }
+#nox-practice :is(select, input) { min-width: 0; width: 100%; }
+#nox-practice h3 { margin-top: .5rem; color: var(--text); }
+#nox-practice .practice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block: .5rem; }
+#nox-practice .practice-actions:empty { display: none; }
+#nox-practice button { min-height: 2.25rem; border: 1px solid var(--paars); border-radius: .55rem; background: var(--white); color: var(--paars); padding: .35rem .6rem; font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer; }
+#nox-practice button:hover { background: var(--water-light); }
+#nox-practice .practice-actions:first-of-type button:first-child { background: var(--paars); color: var(--white); }
+#nox-practice .practice-actions input { flex: 1; width: auto; }
+#nox-practice .practice-source { user-select: text; line-height: 1.5; padding-block: .25rem; }
+#nox-practice mark { background: var(--water-light); color: var(--text); border-bottom: 2px solid var(--water); }
+#nox-practice .practice-card { background: var(--surface-soft); border: 1px solid var(--line); border-radius: var(--edge); padding: .6rem .8rem; }
+#nox-practice [role=status] { border-left: .2rem solid var(--water); padding-left: .6rem; margin-block: .6rem; }
 .care-section { margin-top: .9rem; }
 .care-section h3 { font-size: 1rem; margin: 0 0 .35rem; }
 .care-section p { margin: .25rem 0; }
