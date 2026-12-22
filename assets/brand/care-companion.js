@@ -219,13 +219,15 @@
         if (checks.length) {
           const list = el('ul', {class: 'care-list'});
           for (const check of checks) {
-            const query = new URLSearchParams({document: documentId, attempt, view_check: check.id});
             const details = [checkResult(check), check.created_at.slice(0, 16).replace('T', ' ')].filter(Boolean);
             list.append(el('li', {},
-              el('a', {href: '/tree?' + query + '#weergavecontrole', text: CHECK_STATES[check.state] || CHECK_STATES.failed}),
+              el('a', {href: '/inzicht/weergavecontrole/' + encodeURIComponent(check.id),
+                target: '_blank', rel: 'noopener', title: 'Onderzoeksgegevens (JSON) in een nieuw tabblad',
+                text: CHECK_STATES[check.state] || CHECK_STATES.failed}),
               el('span', {class: 'care-muted', text: ' — ' + details.join(' · ')})));
           }
-          content.append(list);
+          content.append(list, el('a', {class: 'care-link', text: 'Overzicht van documentcontroles',
+            href: '/tree?' + new URLSearchParams({document: documentId, attempt}) + '#weergavecontrole'}));
         }
       } catch {
         actions.querySelector('form')?.remove();

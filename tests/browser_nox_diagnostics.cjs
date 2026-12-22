@@ -42,6 +42,12 @@ const {METIS_BROWSER_BASE:base, METIS_BROWSER_OUTPUT:output, document:sid, attem
       assert.deepEqual(writes, []);
     } else {
       assert.match(await panel.innerText(), /1 geslaagd, 1 afwijking\(en\), 1 niet vastgesteld/);
+      const link = await panel.getByText('Klaar', {exact:true}).getAttribute('href');
+      assert.equal(link, '/inzicht/weergavecontrole/' + process.env.CHECK_ID);
+      const detail = await page.evaluate(async url => (await fetch(url)).json(), link);
+      assert.equal(detail.id, process.env.CHECK_ID);
+      assert.equal(detail.context.attempt_id, attempt);
+      assert.equal(detail.snapshot_id, sid);
       await Promise.all([page.waitForURL('**/*view_check=**'), button('Controleer weergave').click()]);
       const params = new URL(page.url()).searchParams;
       assert.equal(params.get('document'), sid);

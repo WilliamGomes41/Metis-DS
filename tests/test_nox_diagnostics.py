@@ -73,12 +73,16 @@ def test_document(case, tmp_path):
     unrelated = store.register(author, sid, uuid4().hex, job['context'])
     assert store.cancel(unrelated['id'], author)
     assert read(client, query)['checks'] == result
+    fill_history(store, reviewer, sid, job)
+    assert read(client, query)['checks'] == result
+
+
+def fill_history(store, reviewer, sid, job):
     # More than a page of unrelated history cannot displace the requested result.
     for index in range(21):
         other = dict(job['context'], revision=str(index))
         row = store.register(reviewer, sid, uuid4().hex, other)
         assert store.cancel(row['id'], reviewer)
-    assert read(client, query)['checks'] == result
 
 
 def test_unavailable(case, tmp_path, monkeypatch):
@@ -132,10 +136,10 @@ def browser(case, tmp_path):
             # Configure after startup so tests control the real worker's claim point.
             service = configure(app, app.state.operations_kernel, None, tmp_path/'evidence',
                                 origin=origin, module=module, browser=executable)
-            def run(scenario):
+            def run(scenario, check_id=''):
                 subprocess.run(['node', 'tests/browser_nox_diagnostics.cjs', scenario],
                                env=dict(os.environ, METIS_BROWSER_BASE=origin, METIS_BROWSER_EXECUTABLE=executable,
-                                        METIS_BROWSER_OUTPUT=str(tmp_path), **query), check=True, timeout=115)
+                                        METIS_BROWSER_OUTPUT=str(tmp_path), CHECK_ID=check_id, **query), check=True, timeout=115)
             yield service, run
         finally:
             server.should_exit = True
@@ -159,9 +163,10 @@ def test_regression(case, browser):
         {'id': 'rendered_text', 'verdict': 'not_established', 'expected': 1, 'observed': 0},
     ]
     assert service.store.finish(job['id'], job['attempt'], token, {'checks': checks, 'reason': 'completed'})
-    run('manual')
-    rows = service.store.history(query['document'])
-    assert [row['state'] for row in rows] == ['queued', 'completed']
+    fill_history(service.store, job['owner_account_id'], query['document'], job)
+    assert job['id'] not in {row['id'] for row in service.store.history(query['document'])}
+    run('manual', job['id'])
+    assert [row['state'] for row in read(client, query)['checks']] == ['queued', 'completed']
 
 
 def test_help_only_on_request(case, browser):
