@@ -129,7 +129,8 @@ async function balloon(page, owl) {
           const b = el.getBoundingClientRect();
           return r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top;
         });
-      return !covered && r.left >= 0 && r.right <= v.width + 1 && r.top >= 0 && r.bottom <= v.height + 1;
+      return !covered && r.left >= v.offsetLeft && r.right <= v.offsetLeft + v.width + 1 &&
+        r.top >= v.offsetTop && r.bottom <= v.offsetTop + v.height + 1;
     });
     assert.ok(await verify());
     await page.screenshot({path:output + '/follow-' + width + '.png'});
@@ -150,6 +151,13 @@ async function balloon(page, owl) {
       await page.screenshot({path:output + '/zoom.png'});
       assert.ok(await verify());
       assert.ok(await page.evaluate(() => getSelection().toString().includes('Nox,')));
+      // A wider system font used by Linux runners can wrap the second action
+      // onto a third row and put the balloon over the active question.
+      await page.addStyleTag({content:':root { --font-body: "DejaVu Sans", sans-serif; }'});
+      await source.evaluate(n => n.scrollIntoView({block:'center'}));
+      await settle(page);
+      await page.screenshot({path:output + '/zoom-wide.png'});
+      assert.ok(await verify(), 'wide font at 125% zoom');
       await cdp.send('Emulation.setPageScaleFactor', {pageScaleFactor:1});
       await settle(page);
     }
