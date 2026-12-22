@@ -9,6 +9,7 @@ from src.vorming import annotation_document_context_v1 as context
 from src.vorming import human_annotation_v1 as annotations
 from src.vorming import annotation_document_search_v1 as search
 from src.vorming import annotation_editor_read_v1 as editor_read
+from src.vorming import nox_commands
 from src.vorming.human_annotation_contract_v1 import card_tasks
 
 QUESTION_ROW = """<div id="annotation-question-row">
@@ -32,7 +33,6 @@ def guideline_panel(state):
 
 
 def install_source_routes(app, console, require, *, source_document_html, confirmed_contents):
-    from src.vorming import nox_commands
     nox_commands.install(app, console, require)
 
     def respond(request, document, read, **options):
