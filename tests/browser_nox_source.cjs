@@ -121,6 +121,12 @@ async function exercise(name,page,owl,panel) {
       }
     }
     assert.equal(requests.length,6);
+    await panel.locator('[data-care-close]').click();
+    await block(5).locator('mark[data-annotation]').waitFor({state:'attached'});
+    await block(5).focus();
+    await open();
+    await ask('Markeer de eerste zin',/Geen betrouwbare treffer/);
+    assert.equal(await highlight(),null);
   }
   if(name==='multiple') {
     await point(3);
@@ -213,8 +219,13 @@ async function exercise(name,page,owl,panel) {
     },{times:1});
     await send(second);
     await pending;
-    await page.locator('[data-care-companion]').evaluate(root=>root.dispatchEvent(new Event('nox:card-change')));
+    const card=snapshot.entries[0].annotation_id;
+    const checked=page.waitForResponse(r=>r.url().includes('/annotations/check?') && r.url().includes(card));
+    await page.locator('#saved-'+card).press('Enter');
+    assert.ok((await checked).ok());
     release();
+    await input.waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('annotation'),card);
     assert.equal(await status.innerText(),'');
     assert.equal(await highlight(),null);
     await panel.locator('[data-care-close]').click();
@@ -229,15 +240,43 @@ async function exercise(name,page,owl,panel) {
     await page.waitForFunction(()=>window.cardsLoaded);
     await point(0,'recommendation');
     await ask(second,possible);
+    // Keep the session alive, remove the authorization between permit and use.
+    let command;
     await page.route('**/raad/sessies',async route=>{
+      command=route.request().postDataJSON();
       const response=await route.fetch();
       assert.equal(response.status(),200);
-      await page.context().clearCookies();
+      assert.deepEqual(await (await fetch(base+'/browser-access/revoke',{method:'POST'})).json(),['publisher']);
       await route.fulfill({response});
     },{times:1});
-    await ask('Gebruik deze selectie',/niet beschikbaar/);
-    assert.equal(await highlight(),null);
-    assert.ok(await page.locator('#annotation-selection-menu').isHidden());
+    const denied=page.waitForResponse('**/raad/opdrachten');
+    try {
+      await ask('Gebruik deze selectie',/niet beschikbaar/);
+      assert.equal((await denied).status(),403);
+      assert.equal(await highlight(),null);
+      assert.ok(await page.locator('#annotation-selection-menu').isHidden());
+      assert.equal(await page.evaluate(async command=>(await fetch('/raad/sessies',{
+        method:'POST',headers:{'Content-Type':'application/json','X-Nox':'annotations'},body:JSON.stringify(command)
+      })).status,command),200);
+    } finally {await fetch(base+'/browser-access/restore',{method:'POST'});}
+    assert.deepEqual(await read('/browser-source'),snapshot);
+    assert.ok(requests.every(path=>['/raad/sessies','/raad/opdrachten'].includes(path)),requests.join());
+    // A real manual selection owns its ordinary draft. Delay the earlier read until the save finishes.
+    const writes=page.waitForResponse(r=>r.url().endsWith('/annotations/api') && r.request().method()==='POST');
+    await delay(async()=>{
+      await block(0).dblclick();
+      assert.ok((await writes).ok());
+    });
+    const after=await read('/browser-source');
+    assert.equal(after.entries.length,2);
+    assert.deepEqual(after.entries.find(item=>item.annotation_id===card),snapshot.entries[0]);
+    const manual=after.entries.find(item=>item.annotation_id!==card);
+    assert.equal(manual.revision,1);
+    assert.deepEqual(manual.ranges,[]);
+    assert.equal(manual.pending_range.quote,await page.evaluate(()=>getSelection().toString()));
+    assert.deepEqual(after.calls,[]);
+    assert.equal(requests.filter(path=>path==='/annotations/api').length,1);
+    return;
   }
   assert.ok(requests.every(path=>['/raad/sessies','/raad/opdrachten'].includes(path)),requests.join());
   assert.deepEqual(await read('/browser-source'),snapshot);

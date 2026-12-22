@@ -3216,6 +3216,11 @@ import {installSharing} from '/annotations/sharing.mjs';
       const chars=Array.from(scope.text);
       const span=(a,b)=>({block_id:id,start:a,end:b,quote:chars.slice(a,b).join('')});
       const location=value=>node.title+' · tekens '+(value.start+1)+'–'+value.end;
+      const existing=[...node.querySelectorAll('mark[data-annotation],mark[data-current]')];
+      const available=value=>{
+        const range=value && spanRange(value);
+        return range && range.toString()===value.quote && !existing.some(mark=>range.intersectsNode(mark)) ? range : null;
+      };
       const parts=[];
       let offset=start;
       for(const {segment} of new Intl.Segmenter('nl',{granularity:'sentence'}).segment(chars.slice(start,end).join(''))) {
@@ -3230,9 +3235,9 @@ import {installSharing} from '/annotations/sharing.mjs';
       const prior=valid(candidate) ? candidate.value : null;
       let value;
       if(text==='gebruik deze selectie') {
-        const range=prior && spanRange(prior);
+        const range=available(prior);
         forget();
-        if(!range || range.toString()!==prior.quote) return miss;
+        if(!range) return miss;
         // captureSelection schedules a draft. Only the ordinary, explicit menu choice may bind this range.
         handoff=prior;
         menuClosed=false;
@@ -3261,7 +3266,7 @@ import {installSharing} from '/annotations/sharing.mjs';
         value=parts[text==='markeer de eerste zin'?0:1];
       } else {
         const query=text.match(quoteRequest)?.[1];
-        const matches=query ? parts.filter(part=>part.quote.toLowerCase().includes(query)) : [];
+        const matches=query ? parts.filter(part=>part.quote.toLowerCase().includes(query) && available(part)) : [];
         if(matches.length>1) {
           forget();
           choices=matches.map(value=>({value,identity:original.identity}));
@@ -3271,8 +3276,8 @@ import {installSharing} from '/annotations/sharing.mjs';
         value=matches[0];
       }
       forget();
-      const range=value && spanRange(value);
-      if(!range || range.toString()!==value.quote) return miss;
+      const range=available(value);
+      if(!range) return miss;
       candidate={value,identity:original.identity};
       CSS.highlights.set('nox-candidate',new Highlight(range));
       node.scrollIntoView({block:'nearest'});
