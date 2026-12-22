@@ -131,10 +131,8 @@ def current_receipt(console, *, actor_id, snapshot_id, annotation_id, command_id
     with capture_source(console, actor_id, snapshot_id, indexed=False) as (con, row, _, __):
         if row['class'] != 'richtlijn':
             return None
-        receipt = con.execute(
-            'SELECT result FROM workflow.annotation_commands WHERE snapshot_id=%s AND actor_id=%s AND command_id=%s',
-            (snapshot_id, actor_id, command_id)).fetchone()
-        result = receipt and receipt['result']
+        history = console.workflow_document_store.annotation_sharing
+        result = history.actor_receipt(con, snapshot_id, actor_id, command_id)
         if (result and result.get('annotation_id') == annotation_id and result['generation'] == row['generation']
                 and _entry(con, snapshot_id, annotation_id)['revision'] == result['revision']):
             return result
