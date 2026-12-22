@@ -19,6 +19,7 @@ async function single(page, owl, panel) {
     assert.equal(new URL(url).pathname, '/brand/nox.png');
     assert.deepEqual(await (await page.request.get(url)).body(), fs.readFileSync('assets/brand/nox.png'));
     await owl.click();
+    await panel.waitFor();
     assert.ok(await panel.isVisible());
     await page.reload();
     assert.ok(await panel.isVisible());
@@ -28,6 +29,7 @@ async function single(page, owl, panel) {
     assert.ok(await owl.isVisible());
   }
   await owl.click();
+  await panel.waitFor();
   await page.evaluate(() => new Promise(resolve => {
     const frame = document.createElement('iframe');
     frame.sandbox = 'allow-same-origin allow-scripts';
@@ -136,7 +138,7 @@ async function cards(page, owl) {
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.METIS_BROWSER_EXECUTABLE});
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({hasTouch:process.argv[2] === 'gesture'});
     page.setDefaultTimeout(7500);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -153,7 +155,7 @@ async function cards(page, owl) {
     await Promise.all([page.waitForURL(base + '/'), page.locator('button[type=submit]').click()]);
     const panel = page.locator('#care-panel');
     await page.screenshot({path:output + '/home.png'});
-    await ({single, help, offline, cards})[process.argv[2]](page, owl, panel);
+    await ({single, help, offline, cards, ...require('./browser_nox_follow.cjs')})[process.argv[2]](page, owl, panel);
     assert.equal(await page.evaluate(() => window.micStarts), 0);
     assert.equal(await page.getByRole('button',{name:/^Open Nox:/,includeHidden:true}).count(), 1);
     assert.deepEqual(errors, []);

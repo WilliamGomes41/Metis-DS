@@ -413,6 +413,7 @@
     const documentId = params.get('document') || '';
     const error = pageError();
     const parts = [
+      movementControls(),
       problemSection(),
       section('Op deze pagina', el('p', {text: HELP[room] || HELP.page})),
       documentId ? viewCheckSection(documentId, params.get('attempt') || '') : null,
@@ -425,8 +426,11 @@
 
   const setOpen = (open, focus = true) => {
     panel.hidden = !open;
+    balloon.hidden = open || mode === 'home';
+    if (open) reserveSpace(null);
     toggle.setAttribute('aria-expanded', String(open));
     root.dataset.open = open ? '1' : '';
+    if (!open) place();
     // Only a person opening the panel earns the reveal; a restored panel on page load does not.
     root.dataset.reveal = open && focus ? '1' : '';
     storage((s) => (open ? s.setItem(OPEN_KEY, '1') : s.removeItem(OPEN_KEY)));
@@ -444,10 +448,245 @@
     root.replaceChildren();
     return;
   }
-  toggle.addEventListener('click', () => setOpen(panel.hidden));
+  // Only the companion moves. Selection, annotation and storage stay with the editor.
+  let mode = 'home';
+  let pinned = null;
+  let drag = null;
+  let selecting = false;
+  let settleTimer;
+  let clickTimer;
+  const action = (label, run) => {
+    const button = el('button', {type: 'button', class: 'quiet', text: label});
+    button.addEventListener('click', run);
+    return button;
+  };
+  const status = el('strong', {role: 'status'});
+  const pin = action('Zet vast', () => changeMode(mode === 'fixed' ? 'follow' : 'fixed'));
+  const back = action('Terug naar onder', () => changeMode('home'));
+  const dismiss = action('×', () => {
+    balloon.hidden = true;
+    toggle.focus({preventScroll: true});
+  });
+  dismiss.setAttribute('aria-label', 'Sluit tekstballon');
+  const balloon = el('div', {class: 'care-balloon', hidden: ''},
+    el('div', {class: 'care-balloon-head'}, status, action('Hulp', () => setOpen(true)), dismiss), pin, back);
+  root.insertBefore(balloon, toggle);
+  toggle.draggable = false;
+  toggle.querySelector('img').draggable = false;
+
+  function movementControls() {
+    const controls = el('div', {class: 'care-actions'});
+    const add = (label, next) => controls.append(action(label, () => {
+      setOpen(false);
+      changeMode(next);
+    }));
+    if (mode !== 'follow') add('Volg mij', 'follow');
+    if (mode === 'follow') add('Zet vast', 'fixed');
+    if (mode !== 'home') add('Terug naar onder', 'home');
+    return controls;
+  }
+
+  const visible = node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
+  const blocked = () => [...document.querySelectorAll(
+    'dialog[open], [role="dialog"], [role="menu"], [aria-haspopup][aria-expanded="true"], ' +
+    '.console-menu-toggle[aria-expanded="true"], #annotation-selection-menu'
+  )].some(node => !root.contains(node) && visible(node));
+
+  function targetRect() {
+    const selection = getSelection();
+    if (selection.rangeCount && !selection.isCollapsed && !root.contains(selection.anchorNode)) {
+      const rect = selection.getRangeAt(0).getBoundingClientRect();
+      if (rect.height) return rect;
+    }
+    const field = document.activeElement;
+    if (field?.closest('main') && field !== document.querySelector('main')) return field.getBoundingClientRect();
+    return null;
+  }
+
+  // A fixed companion is outside the scrolling flow. When both margins
+  // are full, move the scrollbar to the shell above it and keep the reader's
+  // position when switching between the two scrolling elements.
+  const shell = root.closest('.shell');
+  function reserveSpace(limit) {
+    if (!shell) return;
+    if (limit !== null) {
+      const wasReserved = shell.classList.contains('care-reserved');
+      const offset = window.scrollY;
+      shell.style.setProperty('--care-limit', limit + 'px');
+      shell.classList.add('care-reserved');
+      if (!wasReserved) shell.scrollTop = offset;
+    } else if (shell.classList.contains('care-reserved')) {
+      const offset = shell.scrollTop;
+      shell.classList.remove('care-reserved');
+      shell.style.removeProperty('--care-limit');
+      window.scrollTo({top: offset, behavior: 'instant'});
+    }
+  }
+
+  // Test the footprint of the whole group, including the two adjacent lines.
+  function place(point = null) {
+    if (mode === 'home' || !panel.hidden) return;
+    const viewport = window.visualViewport;
+    const left = (viewport?.offsetLeft || 0) + 8;
+    const top = (viewport?.offsetTop || 0) + 8;
+    const width = viewport?.width || document.documentElement.clientWidth;
+    const height = viewport?.height || innerHeight;
+    root.style.setProperty('--care-view', width + 'px');
+    const box = root.getBoundingClientRect();
+    const right = Math.max(left, left + width - box.width - 16);
+    const bottom = Math.max(top, top + height - box.height - 16);
+    const target = targetRect();
+    const obstacles = [];
+    const headings = [];
+    if (target) obstacles.push({...target.toJSON(), top: target.top - 44, bottom: target.bottom + 44});
+    for (const node of document.querySelectorAll(
+      'button, a[href], h1, h2, h3, label, input, select, textarea, [contenteditable=true], [role=button], ' +
+      '[data-session-warning], [role=alert], [data-source-block], #tree-passage, #tree-units legend'
+    )) {
+      if (root.contains(node) || !visible(node)) continue;
+      let rect = node.getBoundingClientRect();
+      if (node.matches('h1,h2,h3,label')) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        headings.push(range.getBoundingClientRect());
+        continue;
+      }
+      if (rect.bottom > top && rect.top < top + height) obstacles.push(rect);
+    }
+    const safe = (x, y) => !obstacles.some(r => x < r.right + 4 && x + box.width > r.left - 4 &&
+      y < r.bottom + 4 && y + box.height > r.top - 4);
+    const anchor = point || pinned;
+    const x = anchor ? Math.min(right, Math.max(left, anchor.x)) : right;
+    const y = anchor ? anchor.y : target ? (target.top + target.bottom - box.height) / 2 : bottom;
+    const start = Math.min(bottom, Math.max(top, y));
+    const findSpace = () => {
+      for (let delta = 0; delta <= height; delta += 8) {
+        for (const candidate of [start + delta, start - delta]) {
+          if (candidate < top || candidate > bottom) continue;
+          for (const side of [x, right, left]) {
+            if (safe(side, candidate)) return {x: side, y: candidate};
+          }
+        }
+      }
+    };
+    const required = obstacles.length;
+    obstacles.push(...headings);
+    let position = findSpace();
+    if (!position) {
+      obstacles.length = required;
+      position = findSpace();
+    }
+    reserveSpace(position ? null : bottom - 8);
+    root.style.left = (position?.x ?? right) + 'px';
+    root.style.top = (position?.y ?? bottom) + 'px';
+  }
+
+  function changeMode(next) {
+    clearTimeout(settleTimer);
+    const rect = root.getBoundingClientRect();
+    pinned = next === 'fixed' ? {x: rect.left, y: rect.top} : null;
+    mode = next;
+    root.dataset.position = mode;
+    balloon.hidden = mode === 'home' || !panel.hidden;
+    status.textContent = mode === 'fixed' ? 'Nox staat vast' : 'Nox volgt je';
+    pin.textContent = mode === 'fixed' ? 'Volg mij' : 'Zet vast';
+    if (mode === 'home') {
+      reserveSpace(null);
+      root.style.removeProperty('left');
+      root.style.removeProperty('top');
+      root.style.removeProperty('--care-view');
+      root.dispatchEvent(new CustomEvent('nox:reset'));
+    } else place();
+    if (!panel.hidden) body.querySelector('.care-actions').replaceWith(movementControls());
+  }
+
+  function schedule() {
+    if (mode !== 'follow') return;
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => {
+      if (!clickTimer && !drag && !selecting && !blocked() && !balloon.contains(document.activeElement)) place();
+    }, 350);
+  }
+  document.addEventListener('selectionchange', schedule);
+  document.addEventListener('focusin', schedule);
+  document.addEventListener('input', schedule);
+  document.addEventListener('scroll', schedule, true);
+  document.addEventListener('pointerdown', event => {
+    selecting = !root.contains(event.target);
+  }, true);
+  for (const type of ['pointerup', 'pointercancel']) {
+    document.addEventListener(type, () => {
+      if (selecting) schedule();
+      selecting = false;
+    }, true);
+  }
+  const resize = () => place();
+  window.addEventListener('resize', resize);
+  window.visualViewport?.addEventListener('resize', resize);
+  window.visualViewport?.addEventListener('scroll', resize);
+  const warning = document.querySelector('[data-session-warning]');
+  if (warning) new MutationObserver(resize).observe(warning, {attributes: true, attributeFilter: ['hidden']});
+
+  // Keep the editor's range and focus on pointer gestures. Keyboard activation
+  // is unambiguous and never has to wait for the double-click interval.
+  toggle.addEventListener('mousedown', event => event.preventDefault());
+  toggle.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0 || mode === 'home' || !panel.hidden) return;
+    const rect = root.getBoundingClientRect();
+    drag = {id: event.pointerId, x: event.clientX, y: event.clientY, rect, moved: false};
+    toggle.setPointerCapture(event.pointerId);
+  });
+  toggle.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    drag.moved = true;
+    clearTimeout(clickTimer);
+    clickTimer = null;
+    place({x: drag.rect.left + dx, y: drag.rect.top + dy});
+  });
+  let dragged = false;
+  toggle.addEventListener('pointerup', event => {
+    if (drag?.id !== event.pointerId) return;
+    dragged = drag.moved;
+    drag = null;
+    if (dragged) changeMode('fixed');
+  });
+  toggle.addEventListener('pointercancel', () => { drag = null; place(); });
+  toggle.addEventListener('keydown', event => {
+    const step = {ArrowUp: [0,-16], ArrowDown: [0,16], ArrowLeft: [-16,0], ArrowRight: [16,0]}[event.key];
+    if (!step || mode === 'home' || !panel.hidden) return;
+    event.preventDefault();
+    const rect = root.getBoundingClientRect();
+    place({x: rect.left + step[0], y: rect.top + step[1]});
+    changeMode('fixed');
+  });
+  toggle.addEventListener('click', event => {
+    if (dragged && event.detail) { dragged = false; return; }
+    if (!event.detail) {
+      clearTimeout(clickTimer);
+      clickTimer = null;
+      setOpen(panel.hidden);
+    } else if (clickTimer) {
+      clearTimeout(clickTimer);
+      clickTimer = null;
+      changeMode(mode === 'home' ? 'follow' : 'home');
+    } else {
+      clickTimer = setTimeout(() => {
+        clickTimer = null;
+        setOpen(panel.hidden);
+      }, 550);
+    }
+  });
+
   root.querySelector('[data-care-close]').addEventListener('click', () => setOpen(false));
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !panel.hidden) setOpen(false);
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (!panel.hidden) setOpen(false);
+    else if (!balloon.hidden && !blocked()) {
+      balloon.hidden = true;
+      if (balloon.contains(document.activeElement)) toggle.focus({preventScroll: true});
+    }
   });
   if (storage((s) => s.getItem(OPEN_KEY)) === '1') setOpen(true, false);
 })();
