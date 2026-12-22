@@ -17,6 +17,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from src.console_error import ConsoleError
+from src.integrity_kernel import stable_hash
 
 SCRIPT = Path(__file__).resolve().parents[1] / "assets" / "brand" / "care-companion.js"
 NOX = SCRIPT.parent / "nox.png"
@@ -97,26 +98,32 @@ def install(app, state, require) -> None:
 
     @app.get("/raad/weergavecontrole")
     def companion_view_check(request: Request, document: str = "", attempt: str = "") -> JSONResponse:
-        from src.settings.view_check import ViewCheckAccessDenied, authorize, context
+        from src.settings.view_check import ViewCheckAccessDenied, context
         account = require(request)
         if not document or len(document) > 200 or len(attempt) > 200:
             return JSONResponse({"available": False, "reason": "no_document"}, headers=HEADERS)
         service = getattr(app.state, "view_checks", None)
         if service is None:
             return JSONResponse({"available": False, "reason": "not_configured"}, headers=HEADERS)
+        body: dict = {"available": True, "document": document, "attempt": attempt, "form": None}
+        pinned = None
         try:
-            authorize(state, account["account_id"], document)
+            # The worker's context builder checks the current named reviewer first.
+            pinned = context(state, account["account_id"], document, attempt)
         except ViewCheckAccessDenied:
             return JSONResponse({"available": False, "reason": "not_named_reviewer"}, headers=HEADERS)
         except ConsoleError:
             return JSONResponse({"available": False, "reason": "not_available"}, headers=HEADERS)
-        body: dict = {"available": True, "document": document, "attempt": attempt, "form": None}
-        try:
-            pinned = context(state, account["account_id"], document, attempt)
-        except (ValueError, ConsoleError):
+        except ValueError as error:
             body["reason"] = "not_supported"
+            if str(error) != "scenario_not_supported":
+                body["checks"] = []
+                return JSONResponse(body, headers=HEADERS)
         else:
+            pinned["origin"] = service.config.origin
             body["form"] = {"document": document, "attempt": attempt,
-                            "expected_revision": pinned["revision"], "request_key": uuid4().hex}
-        body["checks"] = [_check_summary(row) for row in service.store.history(document)[:5]]
+                            "expected_revision": pinned["revision"], "expected_context": stable_hash(pinned),
+                            "request_key": uuid4().hex}
+        history = service.store.companion_history(account["account_id"], document, attempt, pinned)
+        body["checks"] = [_check_summary(row) for row in history]
         return JSONResponse(body, headers=HEADERS)

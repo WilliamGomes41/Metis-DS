@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -55,9 +56,15 @@ class Store:
                                  "checks": [{"verdict": "pass"}, {"verdict": "fail"}, {"verdict": "not_established"}]}},
                      {"id": "b" * 32, "state": "unexpected", "created_at": "", "result": None}]
 
-    def history(self, document):
+    def companion_history(self, owner, document, attempt, pinned):
+        assert owner == ACCOUNT["account_id"]
+        assert (attempt == "att-1" and pinned["revision"] == "rev-7") or (not attempt and pinned is None)
         assert document == "doc-1"
         return self.rows
+
+
+def configured():
+    return SimpleNamespace(store=Store(), config=SimpleNamespace(origin="https://testserver"))
 
 
 def client(service=None, signed_in=True):
@@ -94,14 +101,14 @@ def test_route_uses_the_existing_reviewer_authorization(monkeypatch):
     def deny(_state, _actor, _document):
         raise view_check.ViewCheckAccessDenied("reviewer_not_named_on_snapshot")
     monkeypatch.setattr(view_check, "authorize", deny)
-    body = client(type("Service", (), {"store": Store()})()).get("/raad/weergavecontrole?document=doc-1").json()
+    body = client(configured()).get("/raad/weergavecontrole?document=doc-1").json()
     assert body == {"available": False, "reason": "not_named_reviewer"}
 
 
 def test_route_offers_the_existing_form_and_bounded_history(monkeypatch):
     monkeypatch.setattr(view_check, "authorize", lambda *_args: (ACCOUNT, {}))
     monkeypatch.setattr(view_check, "context", lambda _s, actor, document, attempt: {"revision": "rev-7"})
-    body = client(type("Service", (), {"store": Store()})()).get(
+    body = client(configured()).get(
         "/raad/weergavecontrole?document=doc-1&attempt=att-1").json()
     form = body["form"]
     assert body["available"] is True
@@ -119,7 +126,7 @@ def test_route_keeps_history_but_no_form_when_the_scenario_is_unsupported(monkey
     def unsupported(*_args):
         raise ValueError("scenario_not_supported")
     monkeypatch.setattr(view_check, "context", unsupported)
-    body = client(type("Service", (), {"store": Store()})()).get("/raad/weergavecontrole?document=doc-1").json()
+    body = client(configured()).get("/raad/weergavecontrole?document=doc-1").json()
     assert body["form"] is None and body["reason"] == "not_supported" and len(body["checks"]) == 2
 
 

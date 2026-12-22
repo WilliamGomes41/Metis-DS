@@ -133,8 +133,8 @@
     return section('Er ging iets mis', items, facts);
   };
 
-  const fetchJson = async (url) => {
-    const response = await fetch(url, {credentials: 'same-origin', headers: {Accept: 'application/json'}});
+  const fetchJson = async (url, signal) => {
+    const response = await fetch(url, {signal, credentials: 'same-origin', headers: {Accept: 'application/json'}});
     if (!response.ok) throw new Error(String(response.status));
     return response.json();
   };
@@ -175,40 +175,69 @@
     return section('Meldingen', status, list, el('a', {class: 'care-link', href: '/inzicht', text: 'Naar Inzicht'}));
   };
 
+  // Status is always a read. Only submitting the existing form starts Playwright.
+  const documentStatus = (documentId, attempt) => fetchJson(
+    '/raad/weergavecontrole?' + new URLSearchParams({document: documentId, attempt}),
+    AbortSignal.timeout(15000));
+
+  const checkResult = (check) => {
+    if (check.state === 'completed') {
+      return `${check.passed} geslaagd, ${check.differences} afwijking(en), ${check.not_established} niet vastgesteld`;
+    }
+    if (check.reason === 'browser_timeout') return 'De controle duurde te lang.';
+    if (check.reason === 'context_changed') return 'De gegevens zijn gewijzigd.';
+    return '';
+  };
+
   const viewCheckSection = (documentId, attempt) => {
-    const holder = section('Weergavecontrole', el('p', {class: 'care-muted', role: 'status', text: 'Status wordt opgehaald…'}));
-    holder.setAttribute('aria-busy', 'true');
-    fetchJson('/raad/weergavecontrole?' + new URLSearchParams({document: documentId, attempt}))
-      .then((data) => {
-        const children = [el('h3', {text: 'Weergavecontrole'})];
+    const holder = section('Weergavecontrole');
+    const status = el('p', {class: 'care-muted', role: 'status'});
+    const content = el('div');
+    const refresh = el('button', {type: 'button', class: 'btn-secondary', text: 'Vernieuw status'});
+    const actions = el('div', {class: 'care-actions'}, refresh);
+    holder.append(status, actions, content);
+    const update = async () => {
+      refresh.disabled = true;
+      holder.setAttribute('aria-busy', 'true');
+      actions.querySelector('form')?.remove();
+      content.replaceChildren();
+      status.textContent = 'Status wordt opgehaald…';
+      try {
+        const data = await documentStatus(documentId, attempt);
         if (!data.available || !data.form) {
-          const reason = REASONS[data.reason] ?? REASONS.not_available;
-          if (reason) children.push(el('p', {class: 'care-muted', role: 'status', text: reason}));
+          status.textContent = REASONS[data.reason] || REASONS.not_available;
+          return;
         }
-        if (data.form) {
+        const checks = data.checks || [];
+        status.textContent = 'Alleen de weergave wordt gecontroleerd. Dit is geen inhoudelijke beoordeling.';
+        if (!checks.some(row => row.state === 'queued' || row.state === 'running')) {
           const form = el('form', {method: 'post', action: '/inzicht/document/weergavecontrole'});
           for (const [name, value] of Object.entries(data.form)) form.append(el('input', {type: 'hidden', name, value}));
           form.append(el('button', {type: 'submit', class: 'btn-primary', text: 'Controleer weergave'}));
-          children.push(el('p', {text: 'Laat de browser nagaan of dit scherm overeenkomt met de vastgelegde gegevens. Dit is geen inhoudelijke beoordeling.'}), form);
+          actions.prepend(form);
         }
-        if (data.checks && data.checks.length) {
+        if (checks.length) {
           const list = el('ul', {class: 'care-list'});
-          for (const check of data.checks) {
-            const summary = check.state === 'completed'
-              ? `${check.passed} geslaagd, ${check.differences} afwijking(en), ${check.not_established} niet vastgesteld`
-              : (check.reason || '');
+          for (const check of checks) {
+            const query = new URLSearchParams({document: documentId, attempt, view_check: check.id});
+            const details = [checkResult(check), check.created_at.slice(0, 16).replace('T', ' ')].filter(Boolean);
             list.append(el('li', {},
-              el('a', {href: '/tree?' + new URLSearchParams({document: documentId, attempt}) + '#weergavecontrole',
-                text: CHECK_STATES[check.state] || check.state}),
-              el('span', {class: 'care-muted', text: ' — ' + [summary, check.created_at.slice(0, 16).replace('T', ' ')].filter(Boolean).join(' · ')})));
+              el('a', {href: '/tree?' + query + '#weergavecontrole', text: CHECK_STATES[check.state] || CHECK_STATES.failed}),
+              el('span', {class: 'care-muted', text: ' — ' + details.join(' · ')})));
           }
-          children.push(list);
+          content.append(list);
         }
-        holder.replaceChildren(...children);
-      })
-      .catch(() => holder.replaceChildren(el('h3', {text: 'Weergavecontrole'}),
-        el('p', {class: 'care-muted', role: 'status', text: 'De status is nu niet op te halen. Probeer het later opnieuw of open Inzicht.'})))
-      .finally(() => holder.setAttribute('aria-busy', 'false'));
+      } catch {
+        actions.querySelector('form')?.remove();
+        content.replaceChildren();
+        status.textContent = 'De status is nu niet op te halen. Probeer het later opnieuw of open Inzicht.';
+      } finally {
+        holder.setAttribute('aria-busy', 'false');
+        refresh.disabled = false;
+      }
+    };
+    refresh.addEventListener('click', update);
+    update();
     return holder;
   };
 

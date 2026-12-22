@@ -359,6 +359,10 @@ def install(app, state, require, render_page, nav):
             if pinned['revision'] != str(form.get('expected_revision', '')):
                 raise ValueError('context_changed')
             pinned['origin'] = expected
+            # The existing Inzicht form pins the revision. Nox also pins the
+            # selected attempt and context from the last authorized status read.
+            if 'expected_context' in form and form['expected_context'] != stable_hash(pinned):
+                raise ValueError('context_changed')
             row = await asyncio.to_thread(service().store.register, account['account_id'], document, key, pinned)
         except ViewCheckAccessDenied:
             raise
