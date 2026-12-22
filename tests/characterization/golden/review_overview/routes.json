@@ -490,6 +490,18 @@
       ]
     ],
     [
+      "/raad/opdrachten",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/raad/sessies",
+      [
+        "POST"
+      ]
+    ],
+    [
       "/raad/weergavecontrole",
       [
         "GET"

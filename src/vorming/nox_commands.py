@@ -1,0 +1,98 @@
+"""Short-lived, read-only permits for the guideline editor. No source text crosses this boundary."""
+import asyncio
+import hmac
+import json
+import time
+from typing import Annotated, Literal
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from src.console_error import ConsoleError
+from src.console_presentation_v1 import COOKIE
+from src.request_diagnostics_v1 import deployed_commit
+from src.vorming import annotation_editor_read_v1 as editor
+
+Identifier = Annotated[str, Field(min_length=1, max_length=256)]
+Nonce = Annotated[str, Field(pattern=r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$')]
+HEADERS = {'Cache-Control': 'private, no-store'}
+
+
+class Command(BaseModel):
+    model_config = ConfigDict(strict=True, extra='forbid')
+    route: Literal['/annotations']
+    action: Literal['findings', 'next']
+    request_id: Nonce
+    tab_id: Nonce
+    context_id: Nonce
+    selection_id: Nonce | None
+    snapshot_id: Identifier
+    annotation_id: Identifier
+    revision: int = Field(ge=0)
+    working_revision_id: Identifier
+    generation: int = Field(ge=0)
+    objects_revision: Identifier
+    extraction_hash: Identifier
+    normalization: Identifier
+
+
+class Submission(BaseModel):
+    model_config = ConfigDict(strict=True, extra='forbid')
+    command: Command
+    expires: int
+    ticket: str = Field(pattern=r'^[0-9a-f]{64}$')
+
+
+def ticket(session, account, command, expires):
+    # A browser cannot substitute another tab, action or version between the
+    # two requests. The permit grants no data access. Reauthorize at use.
+    payload = ['nox-read-v1', deployed_commit(), account, expires, command.model_dump()]
+    return hmac.digest(session.encode(), json.dumps(payload).encode(), 'sha256').hex()
+
+
+def authorize(console, actor_id, command):
+    actual = editor.basis(console, actor_id=actor_id, snapshot_id=command.snapshot_id,
+                          annotation_id=command.annotation_id, expected_objects_revision=command.objects_revision,
+                          guideline_only=True)
+    return all(getattr(command, key) == value for key, value in actual.items())
+
+
+def install(app, console, require):
+    @app.post('/raad/sessies')
+    @app.post('/raad/opdrachten')
+    async def read_command(request: Request):
+        def reply(status, **body):
+            return JSONResponse(body, status_code=status, headers=HEADERS)
+
+        session = request.cookies.get(COOKIE)
+        if (not session or getattr(request.state, 'view_check_account', None) is not None
+                or request.headers.get('x-nox') != 'annotations'
+                or request.headers.get('content-type') != 'application/json'):
+            return reply(403)
+        raw = bytearray()
+        async for part in request.stream():
+            if len(raw) + len(part) > 4096:
+                return reply(413)
+            raw.extend(part)
+        try:
+            actor = await asyncio.to_thread(require, request)
+            account = actor['account_id']
+            now = int(time.time())
+            if request.scope['route'].path == '/raad/sessies':
+                command = Command.model_validate_json(raw)
+                expires = now + 60
+                return reply(200, expires=expires, ticket=ticket(session, account, command, expires))
+            submission = Submission.model_validate_json(raw)
+            command = submission.command
+            if (not now < submission.expires <= now + 60 or not hmac.compare_digest(
+                    submission.ticket, ticket(session, account, command, submission.expires))):
+                return reply(403)
+            if not await asyncio.to_thread(authorize, console, account, command):
+                return reply(409)
+            return reply(200, request_id=command.request_id, tab_id=command.tab_id,
+                         context_id=command.context_id, action=command.action)
+        except ValidationError:
+            return reply(422)
+        except ConsoleError:
+            return reply(403)

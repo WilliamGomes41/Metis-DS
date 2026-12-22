@@ -1759,7 +1759,6 @@ import {installSharing} from '/annotations/sharing.mjs';
         if(boundary && entry.evidence_not_applicable) line(dd,'Vastgelegd als niet van toepassing.','Keuze weghalen: niet van toepassing',()=>{setNoEvidence(false).catch(()=>{});});
       });
     }
-    const own=finding=>finding.code==='annotation_core_required' && !entry.object_type || finding.code==='annotation_context_proposal_open';
     el('simple-status').textContent=deriving ? 'Metis leest de uitspraak…'+(queued ? ' Je selectie wordt daarna toegevoegd.' : '') : !selected && lostSelection ||
       (core.length && selected ? 'Kies bij je selectie welke rol de tekst heeft.' : !core.length ? '' :
        done ? 'Dit is geen inhoudelijke goedkeuring of publicatie.' : checking ? 'Controleren…' : '');
@@ -1770,10 +1769,15 @@ import {installSharing} from '/annotations/sharing.mjs';
       button.id='annotation-simple-recheck';button.textContent='Opnieuw controleren';button.addEventListener('click',()=>{runCheck();});li.append(button);notes.append(li);
     }
     // Before the statement is committed, the open points are about committing it, which saving does.
-    for(const finding of core.length ? findings.filter(f=>!own(f)) : []) {
-      const li=document.createElement('li');li.textContent=finding.message;notes.append(li);
+    for(const message of core.length ? visibleFindings(findings) : []) {
+      const li=document.createElement('li');li.textContent=message;notes.append(li);
     }
   }
+  function visibleFindings(findings) {
+    const own=finding=>finding.code==='annotation_core_required' && !entry.object_type || finding.code==='annotation_context_proposal_open';
+    return findings.filter(f=>!own(f)).map(f=>f.message);
+  }
+
   function render() {renderSourceHighlights();renderCard();}
 
   // ---- The source: marks for what is linked and proposed, and the selection being made.
@@ -3035,6 +3039,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       }
     }
     rangeOrder.clear();
+    document.querySelector('[data-care-companion]')?.dispatchEvent(new Event('nox:card-change'));
     entry = saved ? clone(saved) : {annotation_id:crypto.randomUUID(),revision:0,status:'draft',object_type:null,ranges:[],evidence_not_applicable:false};
     if(question) {
       question.querySelector('option[data-original]')?.remove();
@@ -3140,6 +3145,97 @@ import {installSharing} from '/annotations/sharing.mjs';
     selection.removeAllRanges();
     selection.addRange(range);
     lastSource={block_id:position.block_id,start,end};
+  }
+  // Only the editor knows which ranges, findings and saved rows belong together.
+  // Keep the text and positions in this tab, including while the input has focus.
+  if(state.selection_types && !historicalOnly && window.top===window) {
+    const root=document.querySelector('[data-care-companion]');
+    const list=el('saved-list');
+    let marked=null, pointed=null, selectionVersion=0;
+    list.addEventListener('focusin',event=>{
+      const row=event.target.closest('li[data-annotation-id]');
+      if(row && row!==marked) {unmark();pointed=row;selectionVersion++;}
+    });
+    const unmark=()=>{
+      marked?.removeAttribute('data-nox-current');
+      marked=pointed=null;
+    };
+    const sourceChanged=event=>{
+      if(!event.target.closest?.('[data-source-block]')) return;
+      selectionVersion++;
+      unmark();
+    };
+    for(const type of ['pointerdown','keyup']) document.addEventListener(type,sourceChanged);
+    order.addEventListener('change',()=>{selectionVersion++;unmark();});
+    root?.addEventListener('nox:reset',unmark);
+    root?.addEventListener('nox:card-change',unmark);
+
+    function visibleRows() {
+      return Array.from(list.children).filter(row=>{
+        const id=row.dataset.annotationId, item=state.cardSummaries.get(id);
+        const link=row.querySelector('a[data-open-card]');
+        return savedRows.get(id)===row && belongsInSavedList(item) && row.getClientRects().length &&
+          link?.checkVisibility({visibilityProperty:true}) && !link.closest('[inert],[aria-disabled=true],[aria-hidden=true]');
+      });
+    }
+    function observe() {
+      const current=queued || checkSelection || documentSelection || replacementSelection || selected;
+      const ranges=current ? [current] : entry.ranges;
+      const spans=ranges.map(({block_id,start,end})=>[block_id,start,end]);
+      const rows=visibleRows();
+      const command={route:location.pathname,...suggestionBasis(),annotation_id:entry.annotation_id,revision:entry.revision};
+      const identity=JSON.stringify([command,location.href,dirty,selectionVersion,spans,entry.object_type,
+        order.value,rows.map(row=>row.dataset.annotationId),(marked || pointed)?.dataset.annotationId,Boolean(current)]);
+      return {identity,command,spans,rows,raw:!!current};
+    }
+    function prepare(action, original) {
+      const now=observe();
+      if(now.identity!==original.identity || state.selectionGeneration!==state.generation ||
+         dirty!==committed || saving || leaving || finalizing) return {kind:'stale'};
+      if(action==='findings') {
+        if(!checkIsCurrent()) return {kind:'unchecked'};
+        return {kind:'findings',messages:visibleFindings(check.findings),fragments:now.spans.length};
+      }
+      if(action!=='next' || now.raw) return {kind:'clarify'};
+      const cursor=marked || pointed;
+      const index=now.rows.findIndex(row=>cursor ? row===cursor : row.dataset.annotationId===entry.annotation_id);
+      if(index<0) return {kind:'clarify'};
+      const target=now.rows[index+1];
+      if(!target) return {kind:'end'};
+      return {kind:'next',target,position:index+2};
+    }
+    function mark(row) {
+      unmark();
+      marked=row;
+      row.dataset.noxCurrent='true';
+      row.scrollIntoView({block:'nearest'});
+    }
+    function explain(result) {
+      if(result.kind==='next') {
+        const row=result.target;
+        const item=state.cardSummaries.get(row.dataset.annotationId);
+        const quote=item.ranges?.find(range=>range.role==='core')?.quote || item.pending_range?.quote || '';
+        const excerpt=Array.from(quote).slice(0,80).join('');
+        return {text:'Gemarkeerd · '+result.position+' · '+excerpt+(excerpt===quote ? '' : '…')+' · versie '+item.revision};
+      }
+      if(result.kind==='findings') {
+        const n=result.fragments;
+        return {text:(n===1 ? '1 fragment' : n+' fragmenten')+' op deze kaart. '+
+          (result.messages.length ? 'Open punten' : 'Geen open punten in de getoonde kaartcontrole.'),
+          messages:result.messages};
+      }
+      return {text:{
+        end:'Dit is het laatste kennisobject in de lijst.',
+        unchecked:'Geen actuele kaartcontrole beschikbaar. Controleer de kaart eerst.',
+        clarify:'Bedoel je een bestaand kennisobject of een passage in de bron? Kies eerst een kaart in de lijst.',
+        stale:'De kaart of selectie is gewijzigd. Geef je opdracht opnieuw.'
+      }[result.kind]};
+    }
+    function showMark() {
+      if(marked && visibleRows().includes(marked)) marked.querySelector('a[data-open-card]').focus();
+    }
+    root?.addEventListener('nox:editor',event=>event.detail({observe,prepare,explain,mark,showMark}));
+    root?.dispatchEvent(new Event('nox:available'));
   }
   restorePlace().catch(()=>{status('De eerdere bronpositie kon niet worden geopend. Kies een passage uit de inhoudsopgave.');});
   requestAnimationFrame(()=>requestAnimationFrame(()=>{

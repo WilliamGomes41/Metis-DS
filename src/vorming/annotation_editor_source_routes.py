@@ -32,6 +32,9 @@ def guideline_panel(state):
 
 
 def install_source_routes(app, console, require, *, source_document_html, confirmed_contents):
+    from src.vorming import nox_commands
+    nox_commands.install(app, console, require)
+
     def respond(request, document, read, **options):
         try:
             actor = require(request)

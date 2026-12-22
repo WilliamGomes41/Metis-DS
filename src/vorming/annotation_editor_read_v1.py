@@ -111,8 +111,10 @@ def captured_basis(console, con, row, expected=None):
             'objects_revision':token}
 
 
-def basis(console, *,actor_id,snapshot_id,annotation_id=None,expected_objects_revision=None):
+def basis(console, *,actor_id,snapshot_id,annotation_id=None,expected_objects_revision=None, guideline_only=False):
     with capture_source(console,actor_id,snapshot_id,indexed=False) as (con,row,_,__):
+        if guideline_only and row["class"] != "richtlijn":
+            raise ConsoleError("annotation_selection_invalid")
         result = captured_basis(console,con,row,expected_objects_revision)
         if annotation_id:
             head = con.execute('SELECT revision FROM workflow.annotation_heads WHERE snapshot_id=%s AND annotation_id=%s',
