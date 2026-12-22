@@ -56,6 +56,7 @@ async function help(page, owl, panel) {
     for (const name of ['Op deze pagina','Meldingen','Weergavecontrole','Controle na deploy']) {
       assert.ok(await panel.getByRole('heading', {name, exact:true}).isVisible());
     }
+    assert.match(await panel.locator('.care-report').inputValue(), /Pagina: \/\?document=example&attempt=two/);
     assert.equal(await panel.locator('form[action="/inzicht/document/weergavecontrole"]').count(), Number(allowed));
     assert.deepEqual(requests.sort(), [['GET','/raad/meldingen'],['GET','/raad/weergavecontrole?document=example&attempt=two']]);
     page.off('request', record);
@@ -119,6 +120,7 @@ async function cards(page, owl) {
     await page.screenshot({path:output + '/' + profile + '.png'});
     await owl.click();
     await page.locator('.care-panel [aria-busy=false]').waitFor();
+    assert.deepEqual(await snapshot(), before);
     await page.screenshot({path:output + '/' + profile + '-open.png'});
     await page.keyboard.press('Escape');
     await page.evaluate(() => new Promise(requestAnimationFrame));
