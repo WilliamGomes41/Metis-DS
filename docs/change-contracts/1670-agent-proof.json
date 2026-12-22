@@ -1,0 +1,22 @@
+{
+  "linear": "MET-362",
+  "github": 1670,
+  "tests": {
+    "AC1": "tests/test_nox_source_selection.py::test_request",
+    "AC2": "tests/test_nox_source_selection.py::test_bounded",
+    "AC3": "tests/test_nox_source_selection.py::test_multiple",
+    "AC4": "tests/test_nox_source_selection.py::test_refine",
+    "AC5": "tests/test_nox_source_selection.py::test_handoff",
+    "AC6": "tests/test_nox_source_selection.py::test_isolation"
+  },
+  "after_deploy": {},
+  "project": "2565328f-96f2-44bb-ab53-ea19b25e8aaa",
+  "criteria": {
+    "AC1": "1606f949489fe1046a4df73cf4408644b1bd5555e20b962c59ef2d3245567334",
+    "AC2": "62a17e68a94c06450e34d061c9232311e02b940b72d99f83e3e8e266e244ad8f",
+    "AC3": "3975996fb17af67dfe11e588197cb7e10483a400261f2f4f6b0c8ec931d3fc33",
+    "AC4": "599c0c41e3d6948698c905878e773994485318d79a60013bb1ee6504d335a62e",
+    "AC5": "15f79f606ab7d2aaa6d3763c333324eef468f7003f6968f442d8f574433c0390",
+    "AC6": "f11f3eabdee6affd50f9cef8e6f4a93e89941dac0e003691c0864bd6c72d6b5b"
+  }
+}

@@ -92,6 +92,7 @@ EDITOR_STYLE = '''<style>
 }
 @media(max-width:1080px){.annotation-contents{grid-column:1/-1}}
 #annotation-editor-inputs{min-width:0;margin:0;padding:0;border:0}::highlight(annotation-origin){background-color:var(--water-soft);color:var(--text)}
+::highlight(nox-candidate){background-color:var(--water-soft);color:var(--text);text-decoration:underline double var(--paars)}
 .annotation-document{position:relative;min-width:0;background:var(--wit);border:1px solid var(--line);border-radius:12px;max-height:var(--annotation-pane-height,calc(100dvh - 8rem));overflow:auto;overflow-anchor:none}
 @media(min-width:801px){.annotation-document{overscroll-behavior-y:contain}}
 .annotation-document-tools{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem;padding:.75rem 1.5rem;background:var(--wit);border-bottom:1px solid var(--line)}

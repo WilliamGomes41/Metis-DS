@@ -167,6 +167,7 @@ import {installSharing} from '/annotations/sharing.mjs';
   // A selection made while Metis reads waits in 'queued'. The menu stands at the selection; 'menuClosed' says the
   // worker closed it for this selection.
   // #1060 slice 4: a proposal is answered with + or −, never by ignoring it; 'asked' says saving met an open one.
+  let handoff=null;
   let queued=null, asked=false, menuClosed=false;
   // Besluit William 2026-11-14: switching the kind back restores Metis' proposal for that kind, for this statement.
   const kindMemory={};
@@ -392,6 +393,9 @@ import {installSharing} from '/annotations/sharing.mjs';
   // become the statement; with one, 'Uitspraak' adds the next piece of it.
   function add(kind,task) {
     (async()=>{
+      if(handoff && kind==='core' && !finalizing && !deriving) {
+        selected=handoff;handoff=null;
+      }
       if(finalizing || deriving || !selected) return;
       if(task && questionTasks()?.[task]?.role!==kind) return;
       await useAs(hasCore() ? kind : 'core',task);
@@ -1451,6 +1455,7 @@ import {installSharing} from '/annotations/sharing.mjs';
   // own '−'. With one, the selection is shown nowhere else, so putting the menu away cancels it (Codex P2): no
   // hidden pending selection keeps the card from being finished.
   function dismissMenu() {
+    if(handoff) {handoff=null;menuClosed=true;renderMenu();return;}
     showApplicationChoices(false);
     if(sharing?.picking) {replacementSelection=null;renderMenu();return;}
     if(selectingDocument) {documentSelection=null;renderMenu();return;}
@@ -1461,7 +1466,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     change();renderMenu();runCheck();
   }
   function renderMenu() {
-    const target=sharing?.picking ? replacementSelection : selectingDocument ? documentSelection : selected;
+    const target=sharing?.picking ? replacementSelection : selectingDocument ? documentSelection : handoff || selected;
     useReplacement.hidden=!sharing?.picking;
     const show=!!target && (selectingDocument || !needsQuestion()) && !menuClosed && !entry.disposition && !finalizing && !deriving;
     const block=show ? sourceElements.get(target.block_id) : null,host=block?.closest('.annotation-document'),range=block ? spanRange(target) : null;
@@ -1856,6 +1861,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     }
   }
   function captureSelection(value, closing=false) {
+    handoff=null;
     lastSource=value;
     // A selection made while Metis reads the statement waits; it must not make that answer stale.
     if(deriving && !closing) {queued=value;renderCard();return;}
@@ -3160,12 +3166,132 @@ import {installSharing} from '/annotations/sharing.mjs';
       marked?.removeAttribute('data-nox-current');
       marked=pointed=null;
     };
-    const sourceChanged=event=>{
-      if(!event.target.closest?.('[data-source-block]')) return;
+    // One explicitly pointed block. Neither the paragraph nor the typed quote leaves this tab.
+    let pointedBlock, candidate, choices=[];
+    const forget=()=>{
+      candidate=null;
+      choices=[];
+      CSS.highlights?.delete('nox-candidate');
+    };
+    function invalidate() {
       selectionVersion++;
+      forget();
+      root?.dispatchEvent(new Event('nox:source-change'));
+    }
+    question?.addEventListener('change',()=>{handoff=null;invalidate();renderMenu();});
+    root?.addEventListener('nox:card-change',()=>{pointedBlock=null;handoff=null;invalidate();});
+    function restoreManual() {
+      if(!selected || handoff || selectingDocument || sharing?.picking) return;
+      const range=spanRange(selected);
+      if(!range || range.toString()!==selected.quote) return;
+      const selection=window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return true;
+    }
+    function sourceScope() {
+      const node=pointedBlock;
+      if(!node?.isConnected || !node.checkVisibility() || !questionTasks() || question.disabled ||
+         question.value!==entry.object_type || entry.disposition || hasCore() || sharing?.picking ||
+         selectingDocument || checkSelection || deriving || queued || handoff || !CSS.highlights) return null;
+      const id=node.dataset.sourceBlock, text=sourceText.get(id);
+      if(sourceElements.get(id)!==node || text!==node.textContent) return null;
+      const start=selected?.start ?? 0, end=selected?.end ?? Array.from(text).length;
+      if((selected && selected.block_id!==id) || end<=start || end-start>4000) return null;
+      return {node,id,text,start,end};
+    }
+    const sourceCommands=new Set(['markeer een mogelijke uitspraak','zoek een mogelijke uitspraak',
+      'markeer de eerste zin','markeer de tweede zin','alleen de tweede zin','neem de vorige zin mee',
+      'gebruik deze selectie','laat vervallen','selecteer alle kennisobjecten']);
+    const quoteRequest=/^markeer de zin met [“"](.+)[”"]$/u;
+    function sourceAction(text) {
+      if(text==='gebruik deze selectie') return 'take';
+      if(sourceCommands.has(text) || quoteRequest.test(text) || /^kies [1-9]\d*$/.test(text)) return 'preview';
+    }
+    function preview(text, original) {
+      const scope=sourceScope();
+      const miss={restore:true,text:'Geen betrouwbare treffer. Wijs de passage zelf aan of kies een nieuw bereik.'};
+      if(!scope) {forget();return miss;}
+      const {node,id, start, end}=scope;
+      const chars=Array.from(scope.text);
+      const span=(a,b)=>({block_id:id,start:a,end:b,quote:chars.slice(a,b).join('')});
+      const location=value=>node.title+' · tekens '+(value.start+1)+'–'+value.end;
+      const existing=[...node.querySelectorAll('mark[data-annotation],mark[data-current]')];
+      const available=value=>{
+        const range=value && spanRange(value);
+        return range && range.toString()===value.quote && !existing.some(mark=>range.intersectsNode(mark)) ? range : null;
+      };
+      const parts=[];
+      let offset=start;
+      for(const {segment} of new Intl.Segmenter('nl',{granularity:'sentence'}).segment(chars.slice(start,end).join(''))) {
+        for(const piece of segment.split(/(?<=;)/u)) {
+          const left=offset+Array.from(piece).length-Array.from(piece.trimStart()).length;
+          const right=offset+Array.from(piece.trimEnd()).length;
+          if(right>left) parts.push(span(left,right));
+          offset+=Array.from(piece).length;
+        }
+      }
+      const valid=value=>value?.identity===original.identity;
+      const prior=valid(candidate) ? candidate.value : null;
+      let value;
+      if(text==='gebruik deze selectie') {
+        const range=available(prior);
+        forget();
+        if(!range) return miss;
+        // captureSelection schedules a draft. Only the ordinary, explicit menu choice may bind this range.
+        handoff=prior;
+        menuClosed=false;
+        showApplicationChoices(false);
+        node.focus({preventScroll:true});
+        const selection=window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        renderMenu();
+        menu.scrollIntoView({block:'nearest'});
+        return {taken:true};
+      }
+      if(text==='neem de vorige zin mee') {
+        const index=parts.findIndex(part=>part.start===prior?.start);
+        if(index<1) {
+          forget();
+          return {restore:true,text:'De vorige zin ligt buiten de selectie. Kies een nieuw bereik.'};
+        }
+        value=span(parts[index-1].start,prior.end);
+      } else if(text==='alleen de tweede zin') {
+        if(prior) value=parts.filter(part=>contains(prior,part))[1];
+      } else if(text.startsWith('kies ')) {
+        const item=choices[Number(text.slice(5))-1];
+        if(valid(item)) value=item.value;
+      } else if(text==='markeer de eerste zin' || text==='markeer de tweede zin') {
+        value=parts[text==='markeer de eerste zin'?0:1];
+      } else {
+        const query=text.match(quoteRequest)?.[1];
+        const matches=query ? parts.filter(part=>part.quote.toLowerCase().includes(query) && available(part)) : [];
+        if(matches.length>1) {
+          forget();
+          choices=matches.map(value=>({value,identity:original.identity}));
+          return {text:'Kies één passage. Controleer ook de omliggende tekst.',
+            options:matches.map((part,index)=>['Kies '+(index+1),location(part)+' · '+part.quote.slice(0,90)])};
+        }
+        value=matches[0];
+      }
+      forget();
+      const range=available(value);
+      if(!range) return miss;
+      candidate={value,identity:original.identity};
+      CSS.highlights.set('nox-candidate',new Highlight(range));
+      node.scrollIntoView({block:'nearest'});
+      return {text:'Mogelijke uitspraak · '+typeName(entry.object_type)+' · '+location(value),
+        quote:value.quote,context:chars.slice(start,end).join('')};
+    }
+    const sourceChanged=event=>{
+      const block=event.target.closest?.('[data-source-block]');
+      if(!block) return;
+      pointedBlock=block;
+      invalidate();
       unmark();
     };
-    for(const type of ['pointerdown','keyup']) document.addEventListener(type,sourceChanged);
+    for(const type of ['pointerdown','keyup','focusin']) document.addEventListener(type,sourceChanged);
     order.addEventListener('change',()=>{selectionVersion++;unmark();});
     root?.addEventListener('nox:reset',unmark);
     root?.addEventListener('nox:card-change',unmark);
@@ -3186,12 +3312,14 @@ import {installSharing} from '/annotations/sharing.mjs';
       const command={route:location.pathname,...suggestionBasis(),annotation_id:entry.annotation_id,revision:entry.revision};
       const identity=JSON.stringify([command,location.href,dirty,selectionVersion,spans,entry.object_type,
         order.value,rows.map(row=>row.dataset.annotationId),(marked || pointed)?.dataset.annotationId,Boolean(current)]);
-      return {identity,command,spans,rows,raw:!!current};
+      return {identity,command,spans,rows,raw:!!current,block:pointedBlock};
     }
     function prepare(action, original) {
       const now=observe();
       if(now.identity!==original.identity || state.selectionGeneration!==state.generation ||
          dirty!==committed || saving || leaving || finalizing) return {kind:'stale'};
+      if(action==='preview' || action==='take') return original.block===pointedBlock && sourceScope() ?
+        {kind:action} : {kind:'scope'};
       if(action==='view') return {kind:action};
       if(action==='recommendation') return {kind:action,type:entry.revision ? typeName(entry.object_type) : 'Nog geen type'};
       if(action==='reason') return {kind:action,messages:checkIsCurrent() ? visibleFindings(check.findings) : []};
@@ -3234,14 +3362,15 @@ import {installSharing} from '/annotations/sharing.mjs';
       return {text:{
         end:'Dit is het laatste kennisobject in de lijst.',
         unchecked:'Geen actuele kaartcontrole beschikbaar. Controleer de kaart eerst.',
-        clarify:'Bedoel je een bestaand kennisobject of een passage in de bron? Kies eerst een kaart in de lijst.',
+        scope:'Kies een centrale vraag op een lege kaart en klik in één alinea of wijs een kortere passage aan.',
+        clarify:'Bedoel je een bestaand kennisobject of een mogelijke uitspraak in de bron? Kies een kaart of wijs één alinea aan.',
         stale:'De kaart of selectie is gewijzigd. Geef je opdracht opnieuw.'
       }[result.kind]};
     }
     function showMark() {
       if(marked && visibleRows().includes(marked)) marked.querySelector('a[data-open-card]').focus();
     }
-    root?.addEventListener('nox:editor',event=>event.detail({observe,prepare,explain,mark,showMark}));
+    root?.addEventListener('nox:editor',event=>event.detail({observe,prepare,explain,mark,showMark,sourceAction,preview,forget,restoreManual}));
     root?.dispatchEvent(new Event('nox:available'));
   }
   restorePlace().catch(()=>{status('De eerdere bronpositie kon niet worden geopend. Kies een passage uit de inhoudsopgave.');});

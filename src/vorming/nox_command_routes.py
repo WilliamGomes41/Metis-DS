@@ -23,7 +23,7 @@ HEADERS = {'Cache-Control': 'private, no-store'}
 class Command(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid')
     route: Literal['/annotations']
-    action: Literal['findings', 'next', 'reason', 'recommendation', 'tree', 'view']
+    action: Literal['findings', 'next', 'reason', 'recommendation', 'tree', 'view', 'preview', 'take']
     request_id: Nonce
     tab_id: Nonce
     context_id: Nonce
