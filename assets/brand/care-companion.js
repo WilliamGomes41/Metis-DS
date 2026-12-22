@@ -441,6 +441,110 @@
       actions, status, list, technical);
   };
 
+  // Resolve only complete, explicit requests. Never parse document or finding text.
+  const commands = new Map([
+    ['wat ontbreekt', 'findings'], ['wat staat er nog open', 'findings'],
+    ['waarom kan ik niet opslaan', 'findings'], ['toon de bevindingen', 'findings'],
+    ['selecteer het volgende kennisobject', 'next']
+  ]);
+  let tab;
+  let cancelCommand;
+  function commandSection(editor) {
+    const input = el('input', {id: 'nox-command', type: 'text', maxlength: 120, autocomplete: 'off',
+      placeholder: 'Wat ontbreekt?', 'aria-describedby': 'nox-examples'});
+    const submit = el('button', {type: 'submit', class: 'btn-primary', text: 'Vraag'});
+    const output = el('div', {role: 'status', 'aria-live': 'polite'});
+    const form = el('form', {class: 'care-actions'}, input, submit);
+    let context, active;
+    const clear = () => {
+      active?.abort();
+      active = context = null;
+      submit.disabled = false;
+      output.replaceChildren();
+    };
+    cancelCommand = () => { clear(); input.value = ''; };
+    const capture = () => {
+      if (!input.value && !active) context = editor.observe();
+    };
+    input.addEventListener('pointerdown', capture);
+    input.addEventListener('focus', capture);
+    input.addEventListener('input', () => {
+      if (!input.value || active) clear();
+      context ??= editor.observe();
+    });
+    async function post(path, payload, signal) {
+      const response = await fetch('/raad/' + path, {method: 'POST', signal, cache: 'no-store',
+        headers: {'Content-Type': 'application/json', 'X-Nox': 'annotations'}, body: JSON.stringify(payload)});
+      if (!response.ok) throw new Error(String(response.status));
+      return response.json();
+    }
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (active || !input.value.trim()) return;
+      const text = input.value.toLowerCase().trim().replace(/[.?!]$/, '').replace(/\s+/g, ' ');
+      const action = commands.get(text);
+      const original = context;
+      cancelCommand();
+      if (!action || !original) {
+        output.textContent = text.includes('kennisobject') || text.includes('dit') ?
+          editor.explain({kind: 'clarify'}).text :
+          'Deze opdracht herken ik niet. Vraag naar open punten of het volgende kennisobject.';
+        return;
+      }
+      const preview = editor.prepare(action, original);
+      if (preview.kind !== action) {
+        output.textContent = editor.explain(preview).text;
+        return;
+      }
+      const command = {...original.command, action, tab_id: tab ??= crypto.randomUUID(), request_id: crypto.randomUUID(),
+        context_id: crypto.randomUUID(), selection_id: original.spans.length ? crypto.randomUUID() : null};
+      active = new AbortController();
+      const {signal} = active;
+      submit.disabled = true;
+      output.textContent = 'Kaartversie controleren…';
+      const controller = active;
+      const timeout = setTimeout(() => controller.abort('timeout'), 15000);
+      try {
+        const session = await post('sessies', command, signal);
+        const permit = await post('opdrachten', {command, ...session}, signal);
+        if (signal.aborted || !form.isConnected) return;
+        if (['request_id','context_id','tab_id','action'].some(key => permit[key] !== command[key])) throw Error();
+        const result = editor.prepare(action, original);
+        const answer = editor.explain(result);
+        if (result.kind === 'next') editor.mark(result.target);
+        output.replaceChildren(el('p', {text: answer.text}));
+        if (result.kind === 'next') {
+          const show = el('button', {type: 'button', class: 'btn-secondary', text: 'Bekijk markering'});
+          show.addEventListener('click', () => { setOpen(false); editor.showMark(); });
+          output.append(show);
+        }
+        if (answer.messages?.length) output.append(el('ul', {class: 'care-list'},
+          ...answer.messages.map(text => el('li', {text}))));
+      } catch (error) {
+        if (!signal.aborted || signal.reason === 'timeout') output.textContent = error.message === '409' ?
+          editor.explain({kind: 'stale'}).text : 'De kaart is niet beschikbaar. Open de werkplek opnieuw.';
+      } finally {
+        clearTimeout(timeout);
+        if (active?.signal === signal) {
+          active = null;
+          submit.disabled = false;
+        }
+      }
+    });
+    return section('Vraag over de kaart', el('label', {for: input.id, class: 'sr-only', text: 'Opdracht voor Nox'}),
+      form, el('p', {id: 'nox-examples', class: 'care-muted', text: 'Of typ “Selecteer het volgende kennisobject”.'}), output);
+  }
+  function attachCommands() {
+    if (embedded || panel.hidden || body.querySelector('#nox-command')) return;
+    root.dispatchEvent(new CustomEvent('nox:editor', {detail: editor => {
+      body.firstElementChild.after(commandSection(editor));
+    }}));
+  }
+  root.addEventListener('nox:available', attachCommands);
+  for (const type of ['nox:reset', 'nox:card-change']) root.addEventListener(type, () => cancelCommand?.());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelCommand?.(); });
+  window.addEventListener('pagehide', () => cancelCommand?.());
+
   const render = () => {
     const params = new URLSearchParams(location.search);
     const documentId = params.get('document') || '';
@@ -455,9 +559,11 @@
       disclosure('Melding opstellen', reportSection(error))
     ];
     body.replaceChildren(...parts.filter(Boolean));
+    attachCommands();
   };
 
   const setOpen = (open, focus = true) => {
+    cancelCommand?.();
     panel.hidden = !open;
     balloon.hidden = open || mode === 'home';
     if (open) reserveSpace(null);

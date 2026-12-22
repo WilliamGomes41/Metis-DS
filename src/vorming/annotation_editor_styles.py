@@ -1,6 +1,8 @@
 """Inline styles shared by the human annotation editor and selection overview."""
 
 EDITOR_STYLE = '''<style>
+#nox-command { flex: 1 1 9rem; min-width: 0; font-size: 1rem; }
+#annotation-saved-list li[data-nox-current] { outline: 2px solid var(--paars); outline-offset: -2px; background: var(--surface-soft); }
 .annotation-workspace-intro{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.25rem 1.5rem;align-items:center}
 .annotation-workspace-intro h1{font-size:1.5rem;margin:0;grid-column:1;grid-row:1}
 .annotation-workspace-intro h2{color:var(--text);font-size:1.125rem;margin:0;grid-column:1;grid-row:2;overflow-wrap:anywhere}

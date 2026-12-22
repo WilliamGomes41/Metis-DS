@@ -1,0 +1,22 @@
+{
+  "linear": "MET-355",
+  "github": 1666,
+  "tests": {
+    "AC1": "tests/test_nox_commands.py::test_context",
+    "AC2": "tests/test_nox_commands.py::test_stale",
+    "AC3": "tests/test_nox_commands.py::test_deny",
+    "AC4": "tests/test_nox_commands.py::test_no_model",
+    "AC5": "tests/test_nox_commands.py::test_help_only_on_request",
+    "AC6": "tests/test_nox_commands.py::test_navigate_existing"
+  },
+  "after_deploy": {},
+  "project": "2565328f-96f2-44bb-ab53-ea19b25e8aaa",
+  "criteria": {
+    "AC1": "a857ab69c3e2dbac4ec05fa738da04d6562ed67906e666480e68766935a89582",
+    "AC2": "7b1f0deb67f64305f9975ec619b48770f7267b61a7e25828b464a7581930ac57",
+    "AC3": "73eb0a09d56f4ff6975ac2b02b9095ac5afcc0bff12be7de4a457c1be7d9ee21",
+    "AC4": "ed1bedd6a05b4e59abe3a35c387be9e4d0bdf257e11806fb842968a019c6a8c8",
+    "AC5": "4f358bb1284a5c2fb82e7c37c451976a6e2707965089eaeaf2c13cb6826eb683",
+    "AC6": "a5daccd71205273a3b81f4914561fe94ecb696a23ed4692032af982e096809bf"
+  }
+}
