@@ -1,11 +1,16 @@
 """Nox against the real console, scoped browser worker and PostgreSQL.
-# release-control-evidence: scope/belofte toegang opslag stale beschikbaarheid kwaliteit slop releasebewijs
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale
+# release-control-evidence: toegang
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import os
 import socket
 import subprocess
-from threading import Thread
+from threading import Barrier, Thread
 import time
 from uuid import uuid4
 
@@ -59,7 +64,20 @@ def test_document(case, tmp_path):
     assert all(form[k] == v for k, v in query.items())
     assert start(client, form, 'https://other.invalid').status_code == 403
     assert not store.history(sid)
-    assert start(client, form).status_code == 303
+    second = TestClient(app)
+    login(second, 'reviewer')
+    other_form = read(second, query)['form']
+    assert form['request_key'] != other_form['request_key']
+    ready = Barrier(2)
+
+    def submit(session, fields):
+        ready.wait(timeout=10)
+        return start(session, fields)
+
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(submit, (client, second), (form, other_form)))
+    assert [r.status_code for r in responses] == [303, 303]
+    assert responses[0].headers['location'] == responses[1].headers['location']
     assert start(client, form).status_code == 303
     job, token = store.claim()
     assert job['owner_account_id'] == reviewer and job['context']['attempt_id'] == query['attempt']
