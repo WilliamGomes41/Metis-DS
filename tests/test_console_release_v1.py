@@ -169,7 +169,8 @@ def test_container_builder_preserves_legacy_rebuild_and_requires_new_metadata(tm
     (source / recipe).parent.mkdir(parents=True)
     (source / "Dockerfile.docling").rename(source / recipe)
     for name in ("scripts/build_azure_release_image.sh", "scripts/stamp_console_release.py",
-                 "src/console_release_v1.py", "src/console_release_stamp_v1.py", "config/console_release.json"):
+                 "src/console_release_v1.py", "src/console_release_stamp_v1.py",
+                 "src/nox_knowledge_v1.py", "config/console_release.json"):
         target = source / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo / name, target)
