@@ -13,8 +13,10 @@ from src.vorming.decision_tree_construction_v1 import proposal_inputs
 from src.vorming.human_annotation_decision_tree_v1 import empty_entries
 from tests.browser_nox_commands_fixture import app, author, console, named
 from tests.test_decision_graph_chain import policy, source_pdf
+from tests.test_view_check_postgres import configure
 
 root = Path(os.environ['METIS_BROWSER_OUTPUT'])
+configure(app, console, None, root / 'evidence', origin=os.environ['METIS_BROWSER_BASE'])
 (root / 'config').mkdir()
 shutil.copy(release.ROOT / release.RELEASE_FILE, root / release.RELEASE_FILE)
 commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()

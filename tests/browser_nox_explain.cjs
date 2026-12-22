@@ -11,8 +11,6 @@ async function exercise(name,page,owl,panel) {
   page.setDefaultTimeout(18000);
   await page.setViewportSize({width:1440,height:940});
   const url = base+'/annotations?document='+sid+'&annotation=';
-  if(name==='route') await page.route('**/raad/weergavecontrole?*',route=>
-    route.fulfill({json:{available:true,form:{document:sid,attempt:''}}}));
   await page.goto(isTree ? base+'/annotations?document='+tree.document : url+ids.Controleer);
   const notes = page.locator('#annotation-simple-notes li');
   if(!isTree) await notes.first().waitFor({state:'attached'});
@@ -106,10 +104,27 @@ async function exercise(name,page,owl,panel) {
     await ask('Wat staat er nog open?',/Open punten/);
     assert.deepEqual(await status.locator('li').allTextContents(),await notes.allTextContents());
     assert.equal(await view.evaluate(el=>el.contains(document.activeElement)),false);
-    await ask('Controleer de weergave van dit document',/Weergavecontrole van dit document/);
+    const viewQuestion = () => ask('Controleer de weergave van dit document',/Weergavecontrole van dit document/);
+    await viewQuestion();
+    assert.match(await view.innerText(),/Alleen een toegewezen reviewer/);
+    assert.equal(await view.locator('form').count(),0);
+    assert.deepEqual(requests,['/raad/sessies','/raad/opdrachten','/raad/sessies','/raad/opdrachten']);
+    await page.context().clearCookies();
+    await page.goto(base+'/login');
+    await page.locator('[name=username]').fill('named');
+    await page.locator('[name=password]').fill((await read('/browser-manifest')).password);
+    await Promise.all([page.waitForURL(base+'/'),page.locator('button[type=submit]').click()]);
+    assert.equal(requests.pop(),'/login');
+    await page.goto(url+ids.Controleer);
+    await notes.first().waitFor({state:'attached'});
+    assert.equal(requests.pop(),'/annotations/check');
+    if(!await panel.isVisible()) await owl.click();
+    await panel.locator('[aria-busy=false]').waitFor();
+    await viewQuestion();
     assert.ok(await view.locator('button[type=submit]').evaluate(el=>el===document.activeElement));
     assert.equal(await view.locator('input[name=document]').inputValue(),sid);
-    assert.deepEqual(requests,['/raad/sessies','/raad/opdrachten','/raad/sessies','/raad/opdrachten']);
+    assert.equal(await view.locator('form').getAttribute('action'),'/inzicht/document/weergavecontrole');
+    assert.deepEqual(requests.slice(4),['/raad/sessies','/raad/opdrachten']);
   }
   if(name==='privacy') {
     await reset('comment');
