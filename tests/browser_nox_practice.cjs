@@ -23,8 +23,12 @@ async function exercise(name,page,owl,panel) {
       assert.ok(await panel.evaluate(n=>n.scrollWidth<=n.clientWidth));
     }
   };
+  await page.addInitScript(()=>document.addEventListener('metis:annotation-cards-loaded',()=>{
+    window.practiceCardsReady=true;
+  }));
   const go = async (profile='richtlijn') => {
     await page.goto(base+'/annotations?document='+docs[profile]);
+    if(profile==='richtlijn') await page.waitForFunction(()=>window.practiceCardsReady);
     await page.locator(profile==='richtlijn'?'#annotation-question:enabled':'#tree-units legend').first().waitFor();
   };
   const send = async text => {
@@ -95,6 +99,14 @@ async function exercise(name,page,owl,panel) {
       assert.deepEqual(await read('/browser-domain-state'),saved);
     }
     return;
+  }
+  if(name==='help_only_on_request') {
+    // Reproduce a list that arrives after the question becomes interactive.
+    await page.route('**/annotations/saved-cards?*',async route=>{
+      const response=await route.fetch();
+      await page.locator('#annotation-question:enabled').waitFor();
+      await route.fulfill({response});
+    },{times:1});
   }
   await go();
   const saved=await read('/browser-domain-state');
