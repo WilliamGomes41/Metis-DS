@@ -48,6 +48,23 @@ const {METIS_BROWSER_BASE:base, METIS_BROWSER_OUTPUT:output, document:sid, attem
       assert.equal(detail.id, process.env.CHECK_ID);
       assert.equal(detail.context.attempt_id, attempt);
       assert.equal(detail.snapshot_id, sid);
+
+      // Simulate a scenario which can no longer be started. Use the actual
+      // authorized history and ensure the old outcome stays identifiable.
+      const history = await page.evaluate(async query => (await fetch(
+        '/raad/weergavecontrole?' + new URLSearchParams(query))).json(), {document:sid, attempt});
+      await page.route('**/raad/weergavecontrole?*', route => route.fulfill({
+        json:{...history, form:null, reason:'not_supported'}
+      }), {times:1});
+      await button('Vernieuw status').click();
+      await panel.getByText(/ondersteunt dit document/).waitFor();
+      await page.screenshot({path:output + '/historical.png'});
+      assert.equal(await button('Controleer weergave').count(), 0);
+      assert.equal(await panel.getByText('Klaar', {exact:true}).count(), 1);
+      assert.match(await panel.innerText(), /eerdere controles/);
+      assert.equal(await panel.getByText('Klaar', {exact:true}).getAttribute('href'), link);
+      assert.ok(await panel.getByText('Overzicht van documentcontroles').isVisible());
+      await button('Vernieuw status').click();
       await Promise.all([page.waitForURL('**/*view_check=**'), button('Controleer weergave').click()]);
       const params = new URL(page.url()).searchParams;
       assert.equal(params.get('document'), sid);

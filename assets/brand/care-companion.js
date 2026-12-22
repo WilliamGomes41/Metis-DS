@@ -204,13 +204,15 @@
       status.textContent = 'Status wordt opgehaald…';
       try {
         const data = await documentStatus(documentId, attempt);
-        if (!data.available || !data.form) {
-          status.textContent = REASONS[data.reason] || REASONS.not_available;
-          return;
-        }
+        status.textContent = REASONS[data.reason] || REASONS.not_available;
+        if (!data.available) return;
         const checks = data.checks || [];
-        status.textContent = 'Alleen de weergave wordt gecontroleerd. Dit is geen inhoudelijke beoordeling.';
-        if (!checks.some(row => row.state === 'queued' || row.state === 'running')) {
+        if (data.form) {
+          status.textContent = 'Alleen de weergave wordt gecontroleerd. Dit is geen inhoudelijke beoordeling.';
+        } else if (checks.length) {
+          status.textContent += ' Hieronder staan eerdere controles. Dit is geen inhoudelijke beoordeling.';
+        }
+        if (data.form && !checks.some(row => row.state === 'queued' || row.state === 'running')) {
           const form = el('form', {method: 'post', action: '/inzicht/document/weergavecontrole'});
           for (const [name, value] of Object.entries(data.form)) form.append(el('input', {type: 'hidden', name, value}));
           form.append(el('button', {type: 'submit', class: 'btn-primary', text: 'Controleer weergave'}));
