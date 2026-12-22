@@ -49,10 +49,24 @@ async function exercise(name,page,owl,panel) {
     assert.ok(text.includes('selectieoverzicht') && text.includes('Richtlijnkaart'));
     assert.match(text,/noodzakelijke betekenisvelden/);
     assert.deepEqual(await status.locator('li').allTextContents(),await notes.allTextContents());
-    assert.equal(await status.locator('a').getAttribute('href'),'#annotation-simple-heading');
+    assert.ok(await page.locator('#annotation-simple-heading').isHidden());
     assert.equal(await page.locator('[data-care-companion]').getAttribute('data-commit'),tree.commit);
-    await shot(1440);
-    await shot(390);
+    const controls = page.locator('#annotation-controls');
+    for(const width of [1440,390]) {
+      if(width===390) {
+        await owl.click();
+        await panel.locator('[aria-busy=false]').waitFor();
+        await ask(why,version);
+      }
+      await shot(width);
+      const link = status.getByRole('link',{name:'Bekijk de kaartvelden'});
+      if(width===1440) await link.click();
+      else await link.press('Enter');
+      await panel.waitFor({state:'hidden'});
+      assert.ok(await controls.evaluate(node=>node===document.activeElement && node.checkVisibility() &&
+        node.getBoundingClientRect().top<innerHeight && node.getBoundingClientRect().bottom>0));
+      await page.screenshot({path:output+'/fields-'+width+'.png'});
+    }
   }
   if(isTree) {
     assert.equal(await status.innerText(),'');

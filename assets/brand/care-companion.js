@@ -546,8 +546,15 @@
             output.append(...source.lines.map(text => el('p', {text})), el('p', {class:'care-muted', text:'Metis '+version}));
           }
           if (result.kind === 'reason' && !missing) {
-            const field = el('a', {href:'#annotation-simple-heading', text:'Bekijk de kaartvelden'});
-            field.addEventListener('click', () => setOpen(false));
+            const field = el('a', {href:'#annotation-controls', text:'Bekijk de kaartvelden'});
+            field.addEventListener('click', event => {
+              event.preventDefault();
+              const controls = document.getElementById('annotation-controls');
+              if (!controls?.checkVisibility()) return;
+              setOpen(false, false);
+              controls.focus({preventScroll:true});
+              controls.scrollIntoView({block:'start', behavior:'instant'});
+            });
             output.append(field);
           }
         }
