@@ -4,8 +4,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {withBrowserEvidence}=require('./browser_evidence.cjs');
 
-async function checkRaadImage(page) {
-  const button = page.getByRole('button', {name:'Open Raad: hulp, meldingen en weergavecontrole', exact:true});
+async function checkNoxImage(page) {
+  const button = page.getByRole('button', {name:'Open Nox: hulp, meldingen en weergavecontrole', exact:true});
   const image = button.locator('img');
   const picker = page.locator('[data-theme-picker]');
   const original = await picker.inputValue();
@@ -18,7 +18,7 @@ async function checkRaadImage(page) {
       await node.decode();
       return [new URL(node.currentSrc).pathname, node.naturalWidth, node.naturalHeight, getComputedStyle(node).objectFit];
     });
-    assert.deepEqual(rendered, ['/brand/nox.png', 1024, 1536, 'contain'], 'Raad image in ' + theme);
+    assert.deepEqual(rendered, ['/brand/nox.png', 1024, 1536, 'contain'], 'Nox image in ' + theme);
   }
   await picker.selectOption(original, {force:true});
 }
@@ -178,7 +178,7 @@ async function checkSessionWarning(page, base, directory) {
     assert.ok(button.x > time.x + time.width);
     if (width > 560)
       assert.ok(Math.abs((button.y + button.height / 2) - (time.y + time.height / 2)) < 1);
-    assert.deepEqual(await owl.boundingBox(), owlBefore, 'Raad stays in the same corner');
+    assert.deepEqual(await owl.boundingBox(), owlBefore, 'Nox stays in the same corner');
     const colors = await clock.evaluate(node => {
       const style = getComputedStyle(node);
       return [style.color, style.borderTopColor, style.backgroundColor];
@@ -395,7 +395,7 @@ async function checkMyWorkRecovery(page, base, directory, setStage) {
         for (const width of [390, 1440]) {
           await page.setViewportSize({width,height:900});
           await page.goto(base+'/');
-          await checkRaadImage(page);
+          await checkNoxImage(page);
           const card = page.getByRole('link', {name:/Documenten/}).filter({has:page.locator('[data-my-work-count]')});
           await card.waitFor();
           assert.match(await card.innerText(), /[0-9]/);

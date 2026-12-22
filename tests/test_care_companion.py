@@ -1,4 +1,4 @@
-"""Raad: shell only after sign-in, read-only route, existing view-check gates.
+"""Nox: shell only after sign-in, read-only route, existing view-check gates.
 
 # release-control-evidence: scope/belofte
 # release-control-evidence: toegang
@@ -37,7 +37,7 @@ def test_markup_escapes_room_and_versions_script_by_content():
     assert '<script>x' not in html and '&quot;&gt;&lt;script&gt;' in html
     assert re.search(r'src="/brand/care-companion\.js\?v=[0-9a-f]{16}" defer', html)
     assert re.search(r'<img class="care-nox" src="/brand/nox\.png\?v=[0-9a-f]{16}"', html)
-    assert 'aria-label="Open Raad: hulp, meldingen en weergavecontrole"' in html
+    assert 'aria-label="Open Nox: hulp, meldingen en weergavecontrole"' in html
 
 
 def test_script_is_valid_and_never_injects_server_text_as_html():
@@ -172,7 +172,7 @@ def test_deploy_check_opens_the_navigation_rooms_in_a_frame_that_cannot_submit()
     assert paths == rooms[1:] + ["/inzicht"]
     # Same-origin reads only: no forms, popups, downloads or top-level navigation.
     assert re.findall(r"sandbox: '([^']*)'", source) == ["allow-same-origin allow-scripts"]
-    # Raad inside a probed page only counts errors; it never opens or fetches.
-    assert "if (embedded) return;" in source
-    assert source.index("if (embedded) return;") < source.index("setOpen(true, false)")
+    # Nox inside a probed page only counts errors; it never opens or fetches.
+    assert "if (embedded) {" in source
+    assert source.index("if (embedded) {") < source.index("setOpen(true, false)")
     # Copy verdicts are exercised through the actual button in browser_deploy_check.cjs.

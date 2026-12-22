@@ -1,0 +1,18 @@
+{
+  "linear": "MET-352",
+  "github": 1660,
+  "tests": {
+    "AC1": "tests/test_nox_shell.py::test_single_owl",
+    "AC2": "tests/test_nox_shell.py::test_preserve_help",
+    "AC3": "tests/test_nox_shell.py::test_offline",
+    "AC4": "tests/test_nox_shell.py::test_help_only_on_request"
+  },
+  "after_deploy": {},
+  "project": "2565328f-96f2-44bb-ab53-ea19b25e8aaa",
+  "criteria": {
+    "AC1": "282099719ea1a21c5368f64b28b69c08bd6950df4076c8dbe2c0471059786607",
+    "AC2": "dff853e418d1bae0504ef45cbb42c3e5c724a8aae2a118428b99ac6b25e893f7",
+    "AC3": "b21f34fd69a1d8667c23c633f67aa699feef08eca1b41cf62bb05f89a8d509a5",
+    "AC4": "8297d45cbd6490cfc8a00624f7b479321062addf171589a337048a19847c4d5a"
+  }
+}

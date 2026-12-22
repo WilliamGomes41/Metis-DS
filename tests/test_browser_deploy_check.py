@@ -25,6 +25,10 @@ pytestmark = pytest.mark.skipif(not os.environ.get('METIS_BROWSER_EXECUTABLE'),
 
 @pytest.fixture
 def console_browser_env(tmp_path):
+    yield from browser_server(tmp_path, 'tests.browser_deploy_check_fixture:app')
+
+
+def browser_server(tmp_path, application):
     root = Path(__file__).resolve().parents[1]
     with socket.socket() as port:
         port.bind(('127.0.0.1', 0))
@@ -32,7 +36,7 @@ def console_browser_env(tmp_path):
     base = f'http://127.0.0.1:{address}'
     env = dict(os.environ, PYTHONPATH=str(root), METIS_BROWSER_BASE=base, METIS_BROWSER_OUTPUT=str(tmp_path))
     with (tmp_path / 'server.log').open('w') as log:
-        server = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'tests.browser_deploy_check_fixture:app',
+        server = subprocess.Popen([sys.executable, '-m', 'uvicorn', application,
                                    '--host', '127.0.0.1', '--port', str(address)], cwd=root, env=env,
                                   stdout=log, stderr=log)
         try:
