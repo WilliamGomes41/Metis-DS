@@ -180,6 +180,7 @@ def test_nox_suite_partition_selects_chromium_without_guideline_tests():
 
     static = ['tests/test_nox_brand_assets.py::test_nox_illustration_has_transparent_background_and_visible_center']
     assert browser_flag(static) == 'browser=false'
-    proof = json.loads((ROOT / 'docs/change-contracts/1660-agent-proof.json').read_text())
-    for node in proof['tests'].values():
-        assert browser_flag([*static, node]) == 'browser=true', node
+    for issue in (1660, 1662):
+        proof = json.loads((ROOT / f'docs/change-contracts/{issue}-agent-proof.json').read_text())
+        for node in proof['tests'].values():
+            assert browser_flag([*static, node]) == 'browser=true', node

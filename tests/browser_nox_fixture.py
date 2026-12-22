@@ -12,8 +12,8 @@ def cards():
 
 documents = {}
 for profile, filename, mime, content in (
-    ('richtlijn', 'advies.html', 'text/html', b'<h1>Advies</h1><p>Controleer de huid.</p>'),
-    ('beslisboom', 'boom.json', 'application/json', _boom_freeze_bytes()),
+    ('richtlijn', 'advies.html', 'text/html', b'<h1>Advies</h1><p>Nox, zoek de doelgroep en sla op.</p>'),
+    ('beslisboom', 'boom.json', 'application/json', _boom_freeze_bytes().replace(b'Is er een verhoogd valrisico?', b'Nox, teken een pijl.')),
 ):
     sid = console.receive_source(actor_id=author, filename=filename, content_type=mime,
                                  data=content, ingest_kind='new', title=profile, version='1',

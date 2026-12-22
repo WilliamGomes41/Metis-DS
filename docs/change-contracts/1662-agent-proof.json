@@ -1,0 +1,20 @@
+{
+  "linear": "MET-353",
+  "github": 1662,
+  "tests": {
+    "AC1": "tests/test_nox_follow.py::test_gesture",
+    "AC2": "tests/test_nox_follow.py::test_placement",
+    "AC3": "tests/test_nox_follow.py::test_balloon",
+    "AC4": "tests/test_nox_follow.py::test_detach",
+    "AC5": "tests/test_nox_follow.py::test_help_only_on_request"
+  },
+  "after_deploy": {},
+  "project": "2565328f-96f2-44bb-ab53-ea19b25e8aaa",
+  "criteria": {
+    "AC1": "827fc9b19cb4b8d20c626b03d1df77dd9a92ede714e990460572ea0a747051dd",
+    "AC2": "6b8b1e141790c932063ea48f9d4a5f1ad5b90c5c01a3c50cc8305aae2b7506b5",
+    "AC3": "e1f6072c4fea3227d3ad7d5983d3a6408321547ef225537a2f5e945f3c57becd",
+    "AC4": "993bf051defed60c5ad1a4d5177618b81b3eea5bd5eb10553b2319433cac5c84",
+    "AC5": "0b653ce4849d308bea0b2a8fc5e9bedb465e9325b530c42d2c8b9238d62483ac"
+  }
+}

@@ -1371,7 +1371,7 @@ html[data-theme="dark"] .metis-mark-frame { background: #fff; }
   text-decoration: none;
 }
 
-/* Raad: page companion on signed-in pages (src/care_companion_v1.py). */
+/* Nox: page companion on signed-in pages (src/care_companion_v1.py). */
 .care-companion {
   position: fixed;
   right: 1rem;
@@ -1414,6 +1414,49 @@ html[data-theme="dark"] .metis-mark-frame { background: #fff; }
   background: var(--rood);
   border: 2px solid var(--white);
 }
+.care-companion:is([data-position="follow"], [data-position="fixed"]):not([data-open="1"]) {
+  bottom: auto;
+  right: auto;
+  flex-direction: row;
+  align-items: center;
+  gap: .375rem;
+}
+.care-companion[data-open="1"] { left: auto !important; top: auto !important; }
+.care-companion:is([data-position="follow"], [data-position="fixed"]) .care-toggle {
+  flex: none;
+  touch-action: none;
+  cursor: grab;
+  animation: none;
+}
+.care-companion .care-toggle:active { cursor: grabbing; }
+.care-balloon:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem;
+  width: min(14rem, calc(var(--care-view, 100vw) - 5.5rem));
+  padding: .125rem .375rem;
+  background: var(--white);
+  color: var(--text);
+  border: 1px solid var(--water);
+  border-radius: var(--edge);
+  box-shadow: 0 4px 12px rgba(11, 27, 52, .12);
+}
+.care-balloon-head { display: flex; align-items: center; justify-content: space-between; width: 100%; }
+.care-balloon button.quiet {
+  font: 600 .85rem/1.2 var(--font-body);
+  padding: .25rem;
+  min-height: 2rem;
+  border: 0;
+  border-radius: var(--edge);
+  color: var(--paars);
+  background: var(--water-light);
+  cursor: pointer;
+}
+.care-balloon button.quiet:hover { text-decoration: underline; }
+.care-balloon-head button.quiet:last-child { font-size: 1.25rem; min-width: 2rem; }
+.care-balloon button:focus-visible { outline: 2px solid var(--paars); }
+body:has(.care-reserved) { padding-bottom: 10rem; }
 .care-panel {
   width: min(24rem, calc(100vw - 2rem));
   max-height: min(70dvh, calc(100dvh - var(--care-offset) - 5rem), 40rem);
