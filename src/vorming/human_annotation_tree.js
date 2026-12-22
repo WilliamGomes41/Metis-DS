@@ -1,6 +1,6 @@
 (() => {
   const element = id => document.getElementById('tree-' + id);
-  const {command, graph, export: fromExport, blocks, evidence} = JSON.parse(element('input').textContent);
+  const {command, working, graph, export: fromExport, blocks, evidence} = JSON.parse(element('input').textContent);
   const byBlock = new Map(blocks.map(b => [b.block_id, b]));
   const roles = {start:'Start', question:'Vraag', action:'Actie', outcome:'Uitkomst', context:'Context'};
   const choices = {single:'Enkelvoudig', multiple:'Meervoudig'};
@@ -9,7 +9,11 @@
   const option = (select, value, label) => select.add(new Option(label, value));
   const selectedText = span => Array.from(byBlock.get(span.block_id).text).slice(span.start, span.end).join('');
   const unitText = unit => unit.spans.map(selectedText).join(' ');
+  const root = document.querySelector('[data-care-companion]');
+  let dirty = false;
   function changed() {
+    dirty = true;
+    root?.dispatchEvent(new Event('nox:card-change'));
     if (element('build')) element('build').hidden = true;
     element('status').textContent = 'Wijzigingen nog niet opgeslagen.';
   }
@@ -145,4 +149,25 @@
     finally {button.disabled=false;}
   };
   render();
+  if (root && window.top===window) {
+    const observe = () => ({identity:location.href, spans:[], command:{
+      route:location.pathname, working_revision_id:working, snapshot_id:command.snapshot_id,
+      revision:command.expected_revision, generation:command.expected_generation,
+      objects_revision:command.expected_objects_revision, annotation_id:command.annotation_id,
+      extraction_hash:command.extraction_hash, normalization:command.normalization
+    }});
+    const prepare = (action, original) => ({
+      kind:action==='tree' && !dirty && original.identity===location.href ? 'tree' : 'unavailable'
+    });
+    function explain(result) {
+      if(result.kind!=='tree') return {text:'Vraag naar opgeslagen verbindingen op een ongewijzigde beslisboomkaart.'};
+      const count = graph.connections.length;
+      const help = element('from') && !element('from').matches(':disabled') ?
+        'Je wijst zelf de pijl aan bij ‘Verbinding aanwijzen’.' : 'Bekijk de verbindingen op de kaart.';
+      return {text:(count ? 'Aantal verbindingen · '+count : 'Geen verbindingen vastgelegd.')+' '+help,
+        messages:graph.unresolved.map(item=>doubts[item.code]).filter(Boolean)};
+    }
+    root.addEventListener('nox:editor',event=>event.detail({tree:true,observe,prepare,explain}));
+    root.dispatchEvent(new Event('nox:available'));
+  }
 })();

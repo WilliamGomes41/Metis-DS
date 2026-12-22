@@ -1,4 +1,4 @@
-"""Short-lived, read-only permits for the guideline editor. No source text crosses this boundary."""
+"""Short-lived, read-only permits for the annotation editors. No source text crosses this boundary."""
 import asyncio
 import hmac
 import json
@@ -9,6 +9,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from src import console_release_v1 as release, nox_knowledge_v1 as knowledge
 from src.console_error import ConsoleError
 from src.console_presentation_v1 import COOKIE
 from src.request_diagnostics_v1 import deployed_commit
@@ -22,7 +23,7 @@ HEADERS = {'Cache-Control': 'private, no-store'}
 class Command(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid')
     route: Literal['/annotations']
-    action: Literal['findings', 'next']
+    action: Literal['findings', 'next', 'reason', 'recommendation', 'tree', 'view']
     request_id: Nonce
     tab_id: Nonce
     context_id: Nonce
@@ -54,7 +55,7 @@ def ticket(session, account, command, expires):
 def authorize(console, actor_id, command):
     actual = editor.basis(console, actor_id=actor_id, snapshot_id=command.snapshot_id,
                           annotation_id=command.annotation_id, expected_objects_revision=command.objects_revision,
-                          guideline_only=True)
+                          required_class='beslisboom' if command.action == 'tree' else 'richtlijn')
     return all(getattr(command, key) == value for key, value in actual.items())
 
 
@@ -90,8 +91,12 @@ def install(app, console, require):
                 return reply(403)
             if not await asyncio.to_thread(authorize, console, account, command):
                 return reply(409)
+            extra = {}
+            if command.action in knowledge.PUBLIC:
+                extra['source'] = await asyncio.to_thread(knowledge.explanation, release.ROOT, release.console_release(),
+                                                          deployed_commit(), command.action)
             return reply(200, request_id=command.request_id, tab_id=command.tab_id,
-                         context_id=command.context_id, action=command.action)
+                         context_id=command.context_id, action=command.action, **extra)
         except ValidationError:
             return reply(422)
         except ConsoleError:
