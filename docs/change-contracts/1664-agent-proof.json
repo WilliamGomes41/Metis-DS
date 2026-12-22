@@ -1,0 +1,20 @@
+{
+  "linear": "MET-354",
+  "github": 1664,
+  "tests": {
+    "AC1": "tests/test_nox_diagnostics.py::test_document",
+    "AC2": "tests/test_nox_diagnostics.py::test_unavailable",
+    "AC3": "tests/test_nox_diagnostics.py::test_frames",
+    "AC4": "tests/test_nox_diagnostics.py::test_regression",
+    "AC5": "tests/test_nox_diagnostics.py::test_help_only_on_request"
+  },
+  "after_deploy": {},
+  "project": "2565328f-96f2-44bb-ab53-ea19b25e8aaa",
+  "criteria": {
+    "AC1": "111588a6c81fe346c2ac95309b9523291a15e723d93416fbbaa7daebf2104921",
+    "AC2": "f02968f87e308c8c3d4a06ff84cc562c89ca29e97939d2af85b594b443c53e2b",
+    "AC3": "22c623da2ebfa881cdb78ab58ea1b359efc61a9f194b597d08eca0523531cd3a",
+    "AC4": "e368e9062ea4714c4427d1653fb40a1c2dc753894dc9b31a4b5d2edc3967e6f3",
+    "AC5": "70d8d33bfc58849b0bcb241b346150699d75c4fa71fe75ebd4295e5f7a0a24b4"
+  }
+}

@@ -7,6 +7,7 @@ import secrets
 from uuid import uuid4
 
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 
 def digest(value):
@@ -111,6 +112,15 @@ class ViewCheckStore:
             cur.execute('SELECT * FROM workflow.view_checks WHERE snapshot_id=%s ORDER BY created_at DESC LIMIT 20',
                         (snapshot,))
             return [self.public(row) for row in cur.fetchall()]
+
+    def companion_history(self, owner, snapshot, attempt, pinned):
+        # Scope before limiting. Unsupported scenarios have only historical rows.
+        with self.connect() as con, con.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT id, state, created_at, result FROM workflow.view_checks "
+                        "WHERE owner_account_id=%s AND snapshot_id=%s AND context->>'attempt_id'=%s "
+                        "AND (%s OR context=%s) ORDER BY created_at DESC LIMIT 5",
+                        (owner, snapshot, attempt, pinned is None, Jsonb(pinned)))
+            return cur.fetchall()
 
     def cancel(self, identifier, owner):
         with self.connect() as con:
