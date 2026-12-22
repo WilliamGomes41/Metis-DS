@@ -179,6 +179,14 @@ async function exercise(name,page,owl,panel) {
     const title=panel.getByText('Oefening • niets wordt opgeslagen',{exact:true});
     assert.ok(await title.evaluate(n=>n.getBoundingClientRect().top>=n.closest('[role=dialog]').getBoundingClientRect().top));
     assert.equal(await page.evaluate(()=>window.micStarts),0);
+    // Shift+Tab past the close button must leave practice before a real control can act.
+    await practice.getByLabel('Type oefenkaart').focus();
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await panel.locator('[data-care-close]').evaluate(n=>n===document.activeElement));
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await page.evaluate(()=>!document.activeElement.closest('[data-care-companion]')));
+    assert.equal(await practice.count(),0);
+    assert.equal(await panel.locator('#care-title').innerText(),'Nox');
     assert.deepEqual(requests,[]);
   } else if(name==='practice_selection') {
     await send('Volgend kennisobject');

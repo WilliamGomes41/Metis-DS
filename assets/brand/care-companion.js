@@ -839,18 +839,20 @@
     panel.scrollTop = 0;
     const pause = practiceLesson(host,()=>stopPractice());
     const outside = event => {
-      if (!root.contains(event.target)) stopPractice?.();
+      if (!root.contains(event.target)) stopPractice?.(false);
     };
     document.addEventListener('pointerdown',outside,true);
+    document.addEventListener('focusin',outside,true);
     document.addEventListener('visibilitychange',pause);
-    stopPractice = () => {
+    stopPractice = (restoreFocus=true) => {
       pause();
       document.removeEventListener('pointerdown',outside,true);
+      document.removeEventListener('focusin',outside,true);
       document.removeEventListener('visibilitychange',pause);
       host.remove();
       body.hidden = false;
       title.textContent = original;
-      trigger.focus({preventScroll:true});
+      if (restoreFocus) trigger.focus({preventScroll:true});
       panel.scrollTop = top;
       stopPractice = null;
       if (valid(anchorNode,anchorOffset) && valid(focusNode,focusOffset) && !root.contains(anchorNode))
