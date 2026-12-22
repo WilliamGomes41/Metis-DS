@@ -7,6 +7,7 @@ const mode = page => group(page).getAttribute('data-position');
 const settle = page => page.waitForTimeout(650);
 
 async function gesture(page, owl, panel) {
+  await page.clock.install();
   await page.goto(base + '/ingest');
   await page.locator('[name=title]').focus();
   await panel.evaluate(node => {
@@ -14,10 +15,15 @@ async function gesture(page, owl, panel) {
     new MutationObserver(changes => window.openings += changes.length).observe(node, {attributeFilter:['hidden']});
   });
   const original = await owl.elementHandle();
-  await owl.click();
-  await page.waitForTimeout(420);
-  await owl.click();
-  await settle(page);
+  // Keep the gap exact even when the runner is scheduling other browsers.
+  const box = await owl.boundingBox();
+  const click = () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 2000));
+  await click();
+  await page.clock.runFor(420);
+  await click();
+  await page.clock.runFor(650);
+  await page.clock.resume();
   assert.equal(await mode(page), 'follow');
   assert.equal(await page.evaluate(() => window.openings), 0);
   assert.ok(await page.locator('[name=title]:focus').count());
