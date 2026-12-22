@@ -12,6 +12,13 @@ def receipts(con, sid, prefix):
         """, (sid, prefix)).fetchall()
 
 
+def actor_receipt(con, sid, actor_id, command_id):
+    row = con.execute(
+        'SELECT result FROM workflow.annotation_commands WHERE snapshot_id=%s AND actor_id=%s AND command_id=%s',
+        (sid, actor_id, command_id)).fetchone()
+    return row and row['result']
+
+
 def heads(con, sid, ids):
     rows = con.execute("""
         SELECT v.annotation_id,v.revision,v.payload,v.payload_hash

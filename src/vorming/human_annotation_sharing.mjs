@@ -261,6 +261,12 @@ export function installSharing({el, action, passageLink, roleLabel, cardTasks, s
       host.hidden=!visible;
       toggle.disabled=disabled || writing;
     },
+    choose() {
+      if(host.hidden || toggle.disabled) return false;
+      open();
+      toggle.focus();
+      return true;
+    },
     close,
     unlink:anchor=>open(anchor),
     get picking() {return !!picking;},

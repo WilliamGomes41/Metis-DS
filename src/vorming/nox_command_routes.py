@@ -7,23 +7,48 @@ from typing import Annotated, Literal
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from src import console_release_v1 as release, nox_knowledge_v1 as knowledge
 from src.console_error import ConsoleError
 from src.console_presentation_v1 import COOKIE
 from src.request_diagnostics_v1 import deployed_commit
 from src.vorming import annotation_editor_read_v1 as editor
+from src.vorming.human_annotation_contract_v1 import DOCUMENT_ROLES, card_tasks
 
 Identifier = Annotated[str, Field(min_length=1, max_length=256)]
 Nonce = Annotated[str, Field(pattern=r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$')]
 HEADERS = {'Cache-Control': 'private, no-store'}
 
 
+class Target(BaseModel):
+    model_config = ConfigDict(strict=True, extra='forbid')
+    operation: Literal['question', 'bind', 'accept', 'reject', 'search', 'document', 'sharing']
+    question: Literal['definition', 'recommendation', 'factual_finding'] | None
+    field: Identifier
+
+    @model_validator(mode='after')
+    def applicable(self):
+        if self.operation == 'document':
+            valid = self.field in DOCUMENT_ROLES
+        elif not self.question:
+            valid = False
+        elif self.operation == 'sharing':
+            valid = self.field == 'sharing'
+        elif self.operation == 'question':
+            valid = self.field == self.question
+        else:
+            valid = self.field in card_tasks(self.question) or (self.operation == 'bind' and self.field == 'core')
+        if not valid:
+            raise ValueError('Unavailable field')
+        return self
+
+
 class Command(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid')
     route: Literal['/annotations']
-    action: Literal['findings', 'next', 'reason', 'recommendation', 'tree', 'view', 'preview', 'take']
+    action: Literal['findings', 'next', 'reason', 'recommendation', 'tree', 'view', 'preview', 'take', 'card']
+    target: Target | None = None
     request_id: Nonce
     tab_id: Nonce
     context_id: Nonce
@@ -37,8 +62,15 @@ class Command(BaseModel):
     extraction_hash: Identifier
     normalization: Identifier
 
+    @model_validator(mode='after')
+    def scoped(self):
+        if (self.action == 'card') != (self.target is not None):
+            raise ValueError('Unexpected target')
+        return self
+
 
 class Submission(BaseModel):
+    receipt: bool = False
     model_config = ConfigDict(strict=True, extra='forbid')
     command: Command
     expires: int
@@ -53,8 +85,11 @@ def ticket(session, account, command, expires):
 
 
 def authorize(console, actor_id, command):
+    target = command.target
+    expected_question = target.question if target and target.operation not in ('question', 'document') else None
     actual = editor.basis(console, actor_id=actor_id, snapshot_id=command.snapshot_id,
                           annotation_id=command.annotation_id, expected_objects_revision=command.objects_revision,
+                          expected_question=expected_question,
                           required_class='beslisboom' if command.action == 'tree' else 'richtlijn')
     return all(getattr(command, key) == value for key, value in actual.items())
 
@@ -89,6 +124,13 @@ def install(app, console, require):
             if (not now < submission.expires <= now + 60 or not hmac.compare_digest(
                     submission.ticket, ticket(session, account, command, submission.expires))):
                 return reply(403)
+            if submission.receipt:
+                if command.action != 'card':
+                    return reply(422)
+                result = await asyncio.to_thread(editor.current_receipt, console, actor_id=account,
+                                                 snapshot_id=command.snapshot_id, annotation_id=command.annotation_id,
+                                                 command_id=command.request_id)
+                return reply(200, result=result) if result else reply(409)
             if not await asyncio.to_thread(authorize, console, account, command):
                 return reply(409)
             extra = {}

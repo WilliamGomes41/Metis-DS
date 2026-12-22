@@ -111,7 +111,8 @@ def captured_basis(console, con, row, expected=None):
             'objects_revision':token}
 
 
-def basis(console, *,actor_id,snapshot_id,annotation_id=None,expected_objects_revision=None, required_class=None):
+def basis(console, *,actor_id,snapshot_id,annotation_id=None,expected_objects_revision=None, required_class=None,
+          expected_question=None):
     with capture_source(console,actor_id,snapshot_id,indexed=False) as (con,row,_,__):
         if required_class and row["class"] != required_class:
             raise ConsoleError("annotation_selection_invalid")
@@ -120,7 +121,22 @@ def basis(console, *,actor_id,snapshot_id,annotation_id=None,expected_objects_re
             head = con.execute('SELECT revision FROM workflow.annotation_heads WHERE snapshot_id=%s AND annotation_id=%s',
                                (snapshot_id,annotation_id)).fetchone()
             result['revision'] = head['revision'] if head else 0
+            if head and expected_question and _entry(con, snapshot_id, annotation_id)['object_type'] != expected_question:
+                raise ConsoleError('annotation_suggestion_stale')
         return result
+
+
+def current_receipt(console, *, actor_id, snapshot_id, annotation_id, command_id):
+    """Only acknowledge this actor's exact command while its card is still current."""
+    with capture_source(console, actor_id, snapshot_id, indexed=False) as (con, row, _, __):
+        if row['class'] != 'richtlijn':
+            return None
+        history = console.workflow_document_store.annotation_sharing
+        result = history.actor_receipt(con, snapshot_id, actor_id, command_id)
+        if (result and result.get('annotation_id') == annotation_id and result['generation'] == row['generation']
+                and _entry(con, snapshot_id, annotation_id)['revision'] == result['revision']):
+            return result
+        return None
 
 
 def _check_source(row, extraction_hash, normalization):

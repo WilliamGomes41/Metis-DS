@@ -71,6 +71,7 @@ MODELS = (
          Reference("Getypte vragen op de richtlijnkaart", "docs/change-contracts/1666-nox.md"),
          Reference("Nox en de actuele kaartcontrole", "docs/change-contracts/1668-nox.md"),
          Reference("Een mogelijke uitspraak aanwijzen", "docs/change-contracts/1670-nox.md"),
+         Reference("Een aangewezen passage koppelen", "docs/change-contracts/1672-nox.md"),
          Reference("Begeleide annotatiewerkplek", "docs/architecture/annotation-workplace-guided.md"),
          Reference("Bronvensters en voortgang van uitspraken", "docs/change-contracts/1239-annoteren-en-werkproces.md"),
          Reference("Bevestigde sectie-indeling", "docs/change-contracts/1152-confirmed-document-structure.md"),

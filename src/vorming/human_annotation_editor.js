@@ -584,12 +584,14 @@ import {installSharing} from '/annotations/sharing.mjs';
     div.append(text,signs);dd.append(div);
     return [sign('+',acceptLabel+': '+proposal.quote,true),sign('−',declineLabel+': '+proposal.quote,false)];
   }
+  const proposalFor=new WeakMap();
   function applicationLine(dd,label,proposal) {
     const task=questionTasks()?.[proposal.task];
     const origin=task ? passageLink(proposal,'Voorstel van Metis · '+task.label) : 'Voorstel van Metis';
     if(task) label=task.label;
     const [yes,no]=proposalLine(dd,proposal,origin,'Overnemen bij '+label,'Afwijzen, hoort niet bij '+label,
       accept=>answerApplication([proposal],accept));
+    proposalFor.set(yes,proposal);
     yes.dataset.application='accept';no.dataset.application='decline';
   }
   async function proposeApplication() {
@@ -2783,6 +2785,28 @@ import {installSharing} from '/annotations/sharing.mjs';
       if(!saveIssue) showSaveIssue({kind:'uncertain',message:'Je werk staat nog hier. Probeer opnieuw.'});
     }
   }
+  // Only the confirmed edit carries this request ID. Later manual edits get their own IDs.
+  let confirmedEdit=null;
+  async function sendDraft(body,headers,edit) {
+    try {
+      const response=await fetch('/annotations/api',{method:'POST',headers,body:JSON.stringify(body),
+        ...(edit ? {signal:AbortSignal.timeout(20000)} : {})});
+      const data=await response.json();
+      if(edit && (response.status>=500 || response.ok && (data?.annotation_id!==body.annotation_id ||
+          !Number.isInteger(data.revision) || !Number.isInteger(data.generation)))) throw Error();
+      return {response,data};
+    } catch {
+      if(!edit) throw Error('Geen verbinding met de server. Je werk staat nog hier; probeer opnieuw.');
+      status('Opslag controleren…');
+      const data=await edit.receipt().catch(()=>null);
+      if(data?.annotation_id===body.annotation_id && data.input_precondition?.entry_revision===body.expected_revision &&
+         data.input_precondition.generation===body.expected_generation) return {response:{ok:true},data};
+      const message='Uitkomst onbekend. Vergelijk je werk met de opgeslagen kaart. De opdracht wordt niet herhaald.';
+      retryRequest=null;
+      showSaveIssue({kind:'conflict',message});
+      throw Error(message);
+    }
+  }
   function requestForCurrent() {
     const reference = a => ({block_id:a.block_id,start:a.start,end:a.end,quote:a.quote,role:a.role,evidence_function:a.evidence_function,
       ...(a.shared ? {shared:clone(a.shared)} : {}),
@@ -2824,12 +2848,12 @@ import {installSharing} from '/annotations/sharing.mjs';
           const headers = {'Content-Type':'application/json'};
           const includeTiming = !timingSent && firstSelectionMs !== null;
           if (includeTiming) headers['X-Metis-Annotation-Timing'] = [opening, readyMs, firstSelectionMs].join(',');
-          const response = await fetch('/annotations/api',{method:'POST',headers,body:JSON.stringify(body)})
-            .catch(() => {throw new Error('Geen verbinding met de server. Je werk staat nog hier; probeer opnieuw.');});
-          const data = await response.json();
+          const edit=confirmedEdit?.version===version ? confirmedEdit : null;
+          if(edit) body.command_id=edit.requestId;
+          const {response,data}=await sendDraft(body,headers,edit);
           if (!response.ok) {
             const conflict=['annotation_write_conflict','annotation_objects_stale','annotation_representation_stale','annotation_client_contract_stale','annotation_suggestion_stale'].includes(data.error);
-            const kind=conflict ? 'conflict' : data.error==='annotation_core_duplicate' ? 'duplicate' :
+            const kind=conflict || (edit && response.status===403) ? 'conflict' : data.error==='annotation_core_duplicate' ? 'duplicate' :
               response.status===422 ? 'validation' : 'uncertain';
             // Only a command with an unknown outcome must be replayed before later edits.
             if(kind!=='uncertain') retryRequest=null;
@@ -3304,20 +3328,156 @@ import {installSharing} from '/annotations/sharing.mjs';
           link?.checkVisibility({visibilityProperty:true}) && !link.closest('[inert],[aria-disabled=true],[aria-hidden=true]');
       });
     }
+    // Resolve only named card operations. Proposal identity and display order stay in this tab.
+    function plan(text,original) {
+      if(!original || !question) return;
+      const type=entry.object_type;
+      const span=handoff || selected;
+      const core=entry.ranges.filter(a=>a.role==='core');
+      const unavailable={message:'Dit veld is hier niet beschikbaar. Controleer de vraag en de selectie.'};
+      const make=(operation,field,label,value,kind=type)=>({
+        target:{operation,field,question:kind},label,value,quote:value?.quote || '',original
+      });
+      const kind=new Map([['aanbeveling','recommendation'],['begripsomschrijving','definition'],
+        ['begrip','definition'],['bevinding','factual_finding'],['kennisbevinding','factual_finding']]).get(text.replace(/^kies /,''));
+      if(kind) {
+        if(kind===type || !state.card_tasks[kind]) return unavailable;
+        return make('question',kind,'Vraag · '+typeName(kind)+(type?' · eerdere betekenisvelden kunnen vervallen':''),
+          {quote:core.map(a=>a.quote).join(' … ') || span?.quote},kind);
+      }
+      if(['passage delen','passage hergebruiken','gebruik deze voorwaarde ook bij de andere kaarten'].includes(text))
+        return questionTasks() && hasCore() && !span ? make('sharing','sharing','Passage delen of hergebruiken') : unavailable;
+      const docs=new Map([['doelgroep','population'],['doelpopulatie','population'],['setting','scope'],
+        ['algemene uitsluitingen','exception']]);
+      const search=text.match(/^zoek (?:de )?(.+?)(?: (van de richtlijn|op de kaart))?$/);
+      if(search && docs.has(search[1])) {
+        if(!search[2]) return {message:'Voor deze uitspraak of voor de hele richtlijn?'};
+        if(search[2]==='van de richtlijn') {
+          const field=documentFields.get(docs.get(search[1]));
+          return field && !field.search.disabled && !field.search.hidden ? make('document',field.role,'Richtlijn · '+field.label,field) : unavailable;
+        }
+      }
+      if(search?.[2]==='van de richtlijn') return unavailable;
+      const answer=text.match(/^(neem|wijs) (?:het )?(?:voorstel )?(.+?) (over|af)$/);
+      const label=search?.[1] || answer?.[2] || text.replace(/^(ik bedoel |koppel (?:dit|de selectie) als )/,'');
+      const field=Object.keys(vocabulary).find(key=>[key.toLowerCase(),vocabulary[key].label.toLowerCase()].includes(label)) ||
+        (['doelgroep','voor wie deze uitspraak geldt'].includes(label) ? 'K01' : null);
+      const task=questionTasks()?.[field];
+      if(answer) {
+        const index=['de eerste','de tweede','de derde'].indexOf(label);
+        const choices=index>=0 ? original.proposals.slice(index,index+1) : original.proposals.filter(p=>p.task===field);
+        if(choices.length!==1) return {message:'Wijs één voorstel aan met de veldnaam of de positie op de kaart.'};
+        const proposal=choices[0],code=proposal.task;
+        if(!questionTasks()?.[code] || !appProposals.includes(proposal)) return unavailable;
+        const accept=answer[1]==='neem';
+        if(accept!==(answer[3]==='over')) return unavailable;
+        return make(accept?'accept':'reject',code,(accept?'Overnemen':'Afwijzen')+' · '+code+' · '+vocabulary[code].label,proposal);
+      }
+      if(field && !task) return unavailable;
+      if(search && task) return hasCore() && needsTask(field) && !fieldSearches.get(field)?.controller ?
+        make('search',field,'Kaart · '+field+' · '+task.label) : unavailable;
+      if(text==='neem de vorige zin mee' && !candidate && (span || core.length===1)) {
+        const current=span || core[0], {block_id,start,end}=current;
+        const chars=Array.from(sourceText.get(block_id) || '');
+        const prefix=chars.slice(0,start).join('');
+        const previous=Array.from(new Intl.Segmenter('nl',{granularity:'sentence'}).segment(prefix)).at(-1)?.segment;
+        if(!previous?.trim() || !questionTasks() || !/[.!?][”’"]?$/u.test(previous.trimEnd())) return unavailable;
+        const left=start-Array.from(previous.trimStart()).length;
+        const right=span ? end : left+Array.from(previous.trim()).length;
+        const value={block_id,start:left,end:right,quote:chars.slice(left,right).join('')};
+        if(entry.ranges.some(a=>a.role==='core' && a.block_id===block_id && left<a.end && right>a.start)) return unavailable;
+        const result=make('bind','core','Uitspraak · vorige zin meenemen',value);
+        result.mark={...value,end,quote:chars.slice(left,end).join('')};
+        result.quote=result.mark.quote;
+        if(!span) result.before=current;
+        return result;
+      }
+      if(label==='uitspraak' || task) {
+        if(!span || !questionTasks() || (task && (!hasCore() || handoff))) return unavailable;
+        return task ? make('bind',field,field+' · '+task.label+
+          (field==='K07' && entry.recommendation_strength_label?' · vervangt het sterktelabel':''),span) :
+          make('bind','core',hasCore()?'Uitspraak · fragment toevoegen':'Uitspraak',span);
+      }
+    }
+    function currentPlan(plan) {
+      const {original,value,target}=plan;
+      if(prepare('card',original).kind!=='card') return false;
+      if(target.operation==='document') return documentFields.get(target.field)===value && !value.search.disabled && !value.search.hidden;
+      if(target.operation==='search') return needsTask(target.field) && !fieldSearches.get(target.field)?.controller;
+      if(['accept','reject'].includes(target.operation)) {
+        const rows=observe().proposals;
+        return rows.length===original.proposals.length && rows.every((p,i)=>p===original.proposals[i]) &&
+          appProposals.includes(value);
+      }
+      return target.operation!=='bind' || literal(value)===value.quote;
+    }
+    function showPlan(plan) {
+      if(!currentPlan(plan)) return false;
+      if(plan.mark) {
+        const range=spanRange(plan.mark);
+        if(!range || range.toString()!==plan.mark.quote || !CSS.highlights) return false;
+        CSS.highlights.set('nox-candidate',new Highlight(range));
+      }
+      return true;
+    }
+    async function applyPlan(plan,requestId,receipt) {
+      if(!currentPlan(plan)) return explain({kind:'stale'}).text;
+      const {target:{operation,field},value}=plan;
+      if(operation==='sharing') return sharing?.choose() ? {manual:true} : 'Open de gewone deelkeuze op de kaart.';
+      if(operation==='document') {
+        documentPanel.open=true;
+        await searchDocumentField(value);
+        return plan.label+' · '+(value.note.textContent || 'Bekijk het voorstel bij de richtlijn.');
+      }
+      if(operation==='search') {
+        await searchField(field);
+        const proposals=appProposals.filter(p=>p.task===field);
+        return plan.label+' · '+(proposals.length ? proposals.map(p=>p.quote).join(' / ') :
+          fieldSearches.get(field)?.status==='failed' ? 'Zoeken mislukt.' : 'Geen zeker voorstel.');
+      }
+      const version=dirty;
+      confirmedEdit={requestId,receipt,version:version+1};
+      try {
+        if(operation==='question') {
+          question.value=field;
+          question.dispatchEvent(new Event('change'));
+          if(entry.object_type!==field) return el('status').textContent;
+          if(dirty===version) return 'Vraag gekozen. Nog niets opgeslagen.';
+        } else if(operation==='bind') {
+          if(plan.before) {
+            rememberOrder();
+            rangeOrder.set(linkId({...value,role:'core'}),rangeOrder.get(linkId(plan.before))-0.5);
+          }
+          selected=value;handoff=null;
+          if(field==='core') await useAs('core');
+          else await useAs(questionTasks()[field].role,field);
+        } else {
+          answerApplication([value],operation==='accept');
+          if(operation==='reject') return 'Voorstel afgewezen. De annotatie blijft gelijk.';
+        }
+        if(dirty===version) return 'Niet toegepast. '+el('status').textContent;
+        await saveDraft();
+        return saveIssue?.message || el('status').textContent;
+      } finally {confirmedEdit=null;}
+    }
     function observe() {
-      const current=queued || checkSelection || documentSelection || replacementSelection || selected;
+      const current=queued || checkSelection || documentSelection || replacementSelection || handoff || selected;
       const ranges=current ? [current] : entry.ranges;
       const spans=ranges.map(({block_id,start,end})=>[block_id,start,end]);
       const rows=visibleRows();
       const command={route:location.pathname,...suggestionBasis(),annotation_id:entry.annotation_id,revision:entry.revision};
       const identity=JSON.stringify([command,location.href,dirty,selectionVersion,spans,entry.object_type,
         order.value,rows.map(row=>row.dataset.annotationId),(marked || pointed)?.dataset.annotationId,Boolean(current)]);
-      return {identity,command,spans,rows,raw:!!current,block:pointedBlock};
+      const proposals=Array.from(el('simple-rows').querySelectorAll('[data-application="accept"]'),button=>proposalFor.get(button)).filter(Boolean);
+      return {identity,command,spans,rows,raw:!!current,block:pointedBlock,proposals};
     }
     function prepare(action, original) {
       const now=observe();
       if(now.identity!==original.identity || state.selectionGeneration!==state.generation ||
          dirty!==committed || saving || leaving || finalizing) return {kind:'stale'};
+      if(action==='card') return question && !question.disabled && !sharing?.open && !selectingDocument &&
+        !queued && !checkSelection && !entry.disposition && !entry.historical_finding && !deriving &&
+        !running && !saveIssue && !confirmedEdit ? {kind:action} : {kind:'stale'};
       if(action==='preview' || action==='take') return original.block===pointedBlock && sourceScope() ?
         {kind:action} : {kind:'scope'};
       if(action==='view') return {kind:action};
@@ -3370,7 +3530,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     function showMark() {
       if(marked && visibleRows().includes(marked)) marked.querySelector('a[data-open-card]').focus();
     }
-    root?.addEventListener('nox:editor',event=>event.detail({observe,prepare,explain,mark,showMark,sourceAction,preview,forget,restoreManual}));
+    root?.addEventListener('nox:editor',event=>event.detail({observe,prepare,explain,mark,showMark,sourceAction,preview,forget,restoreManual,plan,showPlan,applyPlan}));
     root?.dispatchEvent(new Event('nox:available'));
   }
   restorePlace().catch(()=>{status('De eerdere bronpositie kon niet worden geopend. Kies een passage uit de inhoudsopgave.');});
