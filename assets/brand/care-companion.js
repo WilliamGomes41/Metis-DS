@@ -658,9 +658,212 @@
         el('p', {text:'Pas de markering aan met “Neem de vorige zin mee” of “Alleen de tweede zin”.'}),
         el('p', {text:'Of vraag “Waarom kan ik niet opslaan?”, “Waarom is dit een aanbeveling?” of “Selecteer het volgende kennisobject”.'}))]));
   }
+  // This adapter receives only a local mount point and a way out. No editor or document.
+  function practiceLesson(host, leave) {
+    const examples = [
+      {kind:'Aanbeveling', question:'Wat wordt aanbevolen of afgeraden?',
+        lines:['Controleer de huid.', 'Noteer de uitkomst.', 'Doe dit bij roodheid.'],
+        field:'Voorwaarde', finding:'Voor wie geldt dit advies?'},
+      {kind:'Begripsomschrijving', question:'Wat wordt onder een begrip verstaan?',
+        lines:['Oedeem is een ophoping van vocht.', 'Lokaal oedeem is zwelling op één plek.', 'Hier gaat het om oedeem aan het been.'],
+        field:'Afbakening', finding:'Is de volledige omschrijving aangewezen?'},
+      {kind:'Kennisbevinding', question:'Wat is bekend over een verschijnsel, verband of effect?',
+        lines:['De pijn nam af.', 'De slaapduur bleef gelijk.', 'De bewijskracht is laag.'],
+        field:'Bewijskracht', finding:'Welke bron ondersteunt de bevinding?'}
+    ];
+    const kind = el('select', {'aria-label':'Type oefenkaart'}, ...examples.map(item=>el('option',{text:item.kind})));
+    const question = el('h3');
+    const source = el('p', {class:'practice-source',tabindex:'0','aria-label':'Oefenbron'});
+    const card = el('div', {class:'practice-card'});
+    const message = el('p', {role:'status'});
+    const choices = el('div', {class:'practice-actions'});
+    const progress = el('span', {class:'care-muted'});
+    const input = el('input', {type:'text', 'aria-label':'Oefenopdracht', maxlength:120,
+      autocomplete:'off', placeholder:'Typ een oefenopdracht'});
+    const form = el('form', {class:'practice-actions'}, input, el('button',{class:'btn-secondary',type:'submit',text:'Vraag'}));
+    let timer, step, example, object, selected, selectedAt, statement, linked, proposal, matches;
+    const play = action('Afspelen', () => {
+      if (timer) { pause(); return; }
+      if (!step || step===4) reset();
+      timer = setInterval(advance, 3500);
+      play.textContent = 'Pauze';
+      advance();
+    });
+    function pause() {
+      clearInterval(timer);
+      timer = null;
+      play.textContent = 'Afspelen';
+    }
+    function reset() {
+      pause();
+      example = examples[kind.selectedIndex];
+      step = 0;
+      object = -1;
+      selectedAt = null;
+      selected = statement = linked = proposal = '';
+      matches = false;
+      input.value = '';
+      question.textContent = example.question;
+      paint('Speel het voorbeeld af of wijs zelf tekst aan.');
+    }
+    function advance() {
+      if (step===4) return;
+      step++;
+      if (step===1) selected = example.lines[0];
+      if (step===2) { statement = selected; selected = ''; }
+      if (step===3) proposal = example.lines[2];
+      if (step===4) { linked = proposal; proposal = ''; pause(); }
+      paint(['','Ik markeer de eerste zin.', 'De zin krijgt het label Uitspraak.',
+        'Op verzoek zoekt de veldzoeker een voorstel. Controleer het voordat je het overneemt.',
+        'Het voorbeeld neemt het voorstel over. Bekijk het open punt.'][step]);
+    }
+    function paint(note) {
+      progress.textContent = step ? 'Stap '+step+' van 4' : 'Zelf oefenen';
+      const text = example.lines.join(' ');
+      const index = selectedAt ?? text.indexOf(selected);
+      if (selected && index>=0) source.replaceChildren(text.slice(0,index),el('mark',{text:selected}),text.slice(index+selected.length));
+      else source.textContent = text;
+      card.replaceChildren(el('strong',{text:object<0?'Oefenkaart':'Bestaand kennisobject '+(object+1)+' van 2'}),
+        el('p',{text:'Uitspraak · '+(statement || 'Nog open')}),
+        el('p',{text:example.field+' · '+(linked || 'Nog open')}));
+      if (proposal) card.append(el('p',{text:'Voorstel · '+proposal}));
+      if (statement) card.append(el('p',{text:'Open punt · '+example.finding}));
+      message.textContent = note;
+      choices.replaceChildren();
+      const offer = (label,cmd=label) => choices.append(action(label,()=>run(cmd)));
+      if (matches) {
+        for (const i of [0,1]) offer('Kies '+(i+1)+' · '+example.lines[i],'Kies '+(i+1));
+      } else if (selected) {
+        if (selected===example.lines[1]) offer('Neem de vorige zin mee');
+        if (selected===example.lines.slice(0,2).join(' ')) offer('Alleen de tweede zin');
+        offer('Overnemen als uitspraak');
+      } else if (proposal) offer('Voorstel overnemen');
+      else if (statement && !linked) offer('Zoek '+example.field.toLowerCase());
+      if (selected || matches || proposal) offer('Annuleren');
+    }
+    function run(raw) {
+      pause();
+      step = 0;
+      const cmd = raw.toLowerCase().trim().replace(/[.?!]$/,'').replace(/\s+/g,' ');
+      const [first,second,extra] = example.lines;
+      if (cmd==='volgend kennisobject' || cmd==='selecteer het volgende kennisobject') {
+        if (object===1) return paint('Dit is het laatste bestaande oefenobject.');
+        statement = example.lines[++object];
+        selected = linked = proposal = '';
+        matches = false;
+        return paint('Je bekijkt een bestaand oefenobject. Er is geen nieuwe uitspraak gezocht.');
+      }
+      if (['zoek een mogelijke uitspraak in deze alinea','zoek een mogelijke uitspraak','markeer een mogelijke uitspraak'].includes(cmd)) {
+        matches = true;
+        selected = proposal = '';
+        return paint('Twee mogelijke uitspraken. Kies welke zin je wilt markeren.');
+      }
+      if (cmd==='annuleren' || cmd==='annuleer' || cmd==='laat vervallen') {
+        matches = false;
+        selected = proposal = '';
+        return paint('Geannuleerd. De oefenkaart blijft gelijk.');
+      }
+      if (matches && ['kies 1','kies 2'].includes(cmd)) {
+        matches = false;
+        selected = cmd==='kies 1' ? first : second;
+      } else if (cmd==='neem de vorige zin mee' && selected===second) selected = first+' '+second;
+      else if (cmd==='alleen de tweede zin' && selected===first+' '+second) selected = second;
+      else if (selected && ['uitspraak','overnemen als uitspraak'].includes(cmd)) {
+        object = -1;
+        statement = selected;
+        selected = linked = proposal = '';
+        return paint('Uitspraak overgenomen op je oefenkaart.');
+      } else if (statement && !linked && !matches && !selected && cmd==='zoek '+example.field.toLowerCase()) {
+        proposal = extra;
+        return paint('Controleer het voorstel. Jij beslist of het erbij hoort.');
+      } else if (proposal && cmd==='voorstel overnemen') {
+        linked = proposal;
+        proposal = '';
+        return paint('Voorstel overgenomen. Controleer het open punt.');
+      } else return paint('Dat kan hier niet. Kies een oefenopdracht of wijs tekst aan.');
+      selectedAt = null;
+      paint('Controleer de markering en neem de tekst zelf over.');
+    }
+    function pick() {
+      const selection = getSelection();
+      if (!selection.rangeCount || selection.isCollapsed ||
+          !source.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+      const quote = selection.toString().trim();
+      if (!quote) return;
+      pause();
+      step = 0;
+      const range = selection.getRangeAt(0);
+      const prefix = range.cloneRange();
+      prefix.selectNodeContents(source);
+      prefix.setEnd(range.startContainer,range.startOffset);
+      selectedAt = prefix.toString().length + range.toString().indexOf(quote);
+      selected = quote;
+      matches = false;
+      proposal = '';
+      paint('Je hebt zelf tekst aangewezen. Controleer de markering.');
+    }
+    source.addEventListener('pointerup',pick);
+    source.addEventListener('keyup',pick);
+    input.addEventListener('input',pause);
+    form.addEventListener('submit',event=>{
+      event.preventDefault();
+      run(input.value);
+      input.value = '';
+    });
+    kind.addEventListener('change',reset);
+    host.append(kind,question,el('div',{class:'practice-actions'},play,
+      action('Stap vooruit',()=>{pause(); if (!step) reset(); advance();}),action('Opnieuw',reset),progress),
+      source,card,message,choices,
+      el('div',{class:'practice-actions'},action('Volgend kennisobject',()=>run('Volgend kennisobject')),
+        action('Zoek een mogelijke uitspraak in deze alinea',()=>run('Zoek een mogelijke uitspraak in deze alinea'))),
+      form,action('Stop met oefenen',leave));
+    reset();
+    kind.focus({preventScroll:true});
+    return pause;
+  }
+
+  let stopPractice;
+  function startPractice(event) {
+    if (stopPractice) return;
+    const trigger = event.currentTarget;
+    const title = panel.querySelector('#care-title');
+    const original = title.textContent;
+    const top = panel.scrollTop;
+    const {anchorNode,anchorOffset,focusNode,focusOffset} = getSelection();
+    const valid = (node,offset) => node?.isConnected && offset<=(node.length ?? node.childNodes.length);
+    const host = el('section',{id:'nox-practice',class:'care-panel-body care-section'});
+    cancelCommand?.();
+    body.hidden = true;
+    title.textContent = 'Oefening • niets wordt opgeslagen';
+    panel.append(host);
+    panel.scrollTop = 0;
+    const pause = practiceLesson(host,()=>stopPractice());
+    const outside = event => {
+      if (!root.contains(event.target)) stopPractice?.(false);
+    };
+    document.addEventListener('pointerdown',outside,true);
+    document.addEventListener('focusin',outside,true);
+    document.addEventListener('visibilitychange',pause);
+    stopPractice = (restoreFocus=true) => {
+      pause();
+      document.removeEventListener('pointerdown',outside,true);
+      document.removeEventListener('focusin',outside,true);
+      document.removeEventListener('visibilitychange',pause);
+      host.remove();
+      body.hidden = false;
+      title.textContent = original;
+      if (restoreFocus) trigger.focus({preventScroll:true});
+      panel.scrollTop = top;
+      stopPractice = null;
+      if (valid(anchorNode,anchorOffset) && valid(focusNode,focusOffset) && !root.contains(anchorNode))
+        getSelection().setBaseAndExtent(anchorNode,anchorOffset,focusNode,focusOffset);
+    };
+  }
+
   function attachCommands() {
     if (embedded || panel.hidden || body.querySelector('#nox-command')) return;
     root.dispatchEvent(new CustomEvent('nox:editor', {detail: editor => {
+      body.firstElementChild.append(action('Live oefenen',startPractice));
       body.firstElementChild.after(commandSection(editor));
     }}));
   }
@@ -668,7 +871,7 @@
   root.addEventListener('nox:source-change', () => clearSource?.());
   for (const type of ['nox:reset', 'nox:card-change']) root.addEventListener(type, () => cancelCommand?.());
   document.addEventListener('visibilitychange', () => { if (document.hidden) cancelCommand?.(); });
-  window.addEventListener('pagehide', () => cancelCommand?.());
+  window.addEventListener('pagehide', () => { stopPractice?.(); cancelCommand?.(); });
 
   const render = () => {
     const params = new URLSearchParams(location.search);
@@ -689,6 +892,7 @@
 
   const setOpen = (open, focus = true) => {
     cancelCommand?.();
+    stopPractice?.();
     panel.hidden = !open;
     balloon.hidden = open || mode === 'home';
     if (open) reserveSpace(null);
@@ -861,7 +1065,11 @@
       root.style.removeProperty('--care-view');
       root.dispatchEvent(new CustomEvent('nox:reset'));
     } else place();
-    if (!panel.hidden) body.querySelector('.care-actions').replaceWith(movementControls());
+    if (!panel.hidden) {
+      const controls = movementControls();
+      if (body.querySelector('#nox-command')) controls.append(action('Live oefenen',startPractice));
+      body.firstElementChild.replaceWith(controls);
+    }
   }
 
   function schedule() {
