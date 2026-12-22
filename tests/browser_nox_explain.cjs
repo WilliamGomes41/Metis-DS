@@ -11,9 +11,26 @@ async function exercise(name,page,owl,panel) {
   page.setDefaultTimeout(18000);
   await page.setViewportSize({width:1440,height:940});
   const url = base+'/annotations?document='+sid+'&annotation=';
-  await page.goto(isTree ? base+'/annotations?document='+tree.document : url+ids.Controleer);
   const notes = page.locator('#annotation-simple-notes li');
-  if(!isTree) await notes.first().waitFor({state:'attached'});
+  async function openCard(id) {
+    // The editor can briefly show the retry button in the same list as the findings.
+    const checked = page.waitForResponse(response=>{
+      const target = new URL(response.url());
+      return target.pathname==='/annotations/check' && target.searchParams.get('document')===sid &&
+        target.searchParams.get('annotation')===id;
+    });
+    await page.goto(url+id);
+    const response = await checked;
+    assert.ok(response.ok());
+    if(id===ids.Controleer) {
+      const {findings} = await response.json();
+      const required = findings.find(item=>item.code==='annotation_fields_required');
+      assert.ok(required);
+      await notes.filter({hasText:required.message}).first().waitFor({state:'attached'});
+    }
+  }
+  if(isTree) await page.goto(base+'/annotations?document='+tree.document);
+  else await openCard(ids.Controleer);
   await owl.click();
   await panel.locator('[aria-busy=false]').waitFor();
   const input = panel.locator('#nox-command');
@@ -109,9 +126,7 @@ async function exercise(name,page,owl,panel) {
     assert.match(unknown,/Geregistreerd type · Aanbeveling/);
     assert.doesNotMatch(unknown,/Verouderd|iedere context|Protocol|Controleer de huid dagelijks/);
     await reset('current');
-    const checked = page.waitForResponse('**/annotations/check?*');
-    await page.goto(url+ids.Geef);
-    await checked;
+    await openCard(ids.Geef);
     assert.match(await ask(type,version),/Geregistreerd type · Kennisbevinding/);
   }
   if(name==='route') {
@@ -132,8 +147,7 @@ async function exercise(name,page,owl,panel) {
     await page.locator('[name=password]').fill((await read('/browser-manifest')).password);
     await Promise.all([page.waitForURL(base+'/'),page.locator('button[type=submit]').click()]);
     assert.equal(requests.pop(),'/login');
-    await page.goto(url+ids.Controleer);
-    await notes.first().waitFor({state:'attached'});
+    await openCard(ids.Controleer);
     assert.equal(requests.pop(),'/annotations/check');
     if(!await panel.isVisible()) await owl.click();
     await panel.locator('[aria-busy=false]').waitFor();
