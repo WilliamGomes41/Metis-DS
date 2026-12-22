@@ -164,3 +164,22 @@ def test_browser_job_executes_explainer_and_discrepancy_cases():
     args = shlex.split(command)
     for module in ('test_browser_metis_explained', 'test_ko_review_discrepancy_browser'):
         assert args.count(f'tests/{module}.py') == 1
+
+
+def test_nox_suite_partition_selects_chromium_without_guideline_tests():
+    """The full suite must run Nox even when the browser job already passed."""
+    steps = workflow('ci.yml')['jobs']['suite']['steps']
+    selection = next(step['run'] for step in steps if step.get('id') == 'selection')
+    query = next(line for line in selection.splitlines() if line.startswith('jq -r '))
+    expression = shlex.split(query.rstrip(' \\'))[2]
+
+    def browser_flag(nodes):
+        return subprocess.check_output(
+            ['jq', '-r', expression], input=json.dumps({'selected': nodes}), text=True
+        ).strip()
+
+    static = ['tests/test_nox_brand_assets.py::test_nox_illustration_has_transparent_background_and_visible_center']
+    assert browser_flag(static) == 'browser=false'
+    proof = json.loads((ROOT / 'docs/change-contracts/1660-agent-proof.json').read_text())
+    for node in proof['tests'].values():
+        assert browser_flag([*static, node]) == 'browser=true', node
