@@ -1,0 +1,246 @@
+const assert = require('node:assert/strict');
+const {METIS_BROWSER_BASE:base, METIS_BROWSER_OUTPUT:output} = process.env;
+const read = async path => (await fetch(base+path)).json();
+
+async function exercise(name,page,owl,panel) {
+  const snapshot = await read('/browser-source');
+  const {document:sid,blocks,tree} = snapshot;
+  const url = base+'/annotations?document='+sid;
+  page.setDefaultTimeout(18000);
+  await page.setViewportSize({width:1440,height:940});
+  await page.addInitScript(()=>document.addEventListener('metis:annotation-cards-loaded',()=>{ window.cardsLoaded=true; }));
+  await page.goto(url);
+  await page.waitForFunction(()=>window.cardsLoaded);
+  const question = page.locator('#annotation-question');
+  const block = index => page.locator('[data-source-block]').filter({hasText:blocks[index]});
+  await question.selectOption('recommendation');
+  await block(0).click();
+  const open = async()=>{
+    if(!await panel.isVisible()) await owl.click();
+    await panel.locator('[aria-busy=false]').waitFor();
+  };
+  await open();
+  const input = panel.locator('#nox-command');
+  const status = panel.locator('.care-section:has(#nox-command) [role=status]');
+  const shot = async width=>{
+    await page.setViewportSize({width,height:width===390?844:940});
+    await page.screenshot({path:output+'/'+name+'-'+width+'.png'});
+    assert.ok(await panel.evaluate(n=>n.scrollWidth<=n.clientWidth));
+  };
+  const before = await read('/browser-domain-state');
+  const requests = [];
+  const record = request=>{
+    const path = new URL(request.url()).pathname;
+    if(request.method()!=='GET'||/search|suggest|formation|application-proposal/.test(path)) {
+      requests.push(path);
+      if(path.startsWith('/raad/')) assert.ok(!request.postData().includes('zeep'));
+    }
+  };
+  page.on('request',record);
+  const send = async text=>{
+    await input.fill(text);
+    await input.press('Enter');
+  };
+  const wait = async pattern=>{
+    try {await status.filter({hasText:pattern}).waitFor({timeout:9000});}
+    catch(error) {console.error(await status.innerText(),requests);throw error;}
+    return status.innerText();
+  };
+  const ask = async (text,pattern)=>{await send(text);return wait(pattern);};
+  const highlight = () => page.evaluate(()=>{
+    const ranges=CSS.highlights.get('nox-candidate');
+    if(!ranges) return null;
+    const [range]=ranges;
+    const node=range.startContainer.parentElement.closest('[data-source-block]');
+    const prefix=document.createRange();
+    prefix.selectNodeContents(node);
+    prefix.setEnd(range.startContainer,range.startOffset);
+    const start=Array.from(prefix.toString()).length;
+    return [ranges.size,node.id,start,start+Array.from(range.toString()).length,range.toString()];
+  });
+  const marked = async (index,quote)=>{
+    const start=Array.from(blocks[index].slice(0,blocks[index].indexOf(quote))).length;
+    const end=start+Array.from(quote).length;
+    assert.deepEqual(await highlight(),[1,await block(index).getAttribute('id'),start,end,quote]);
+    assert.equal(await status.locator('strong').innerText(),quote);
+    assert.ok((await status.innerText()).includes('tekens '+(start+1)+'–'+end));
+    assert.ok((await status.innerText()).includes(await block(index).getAttribute('title')));
+  };
+  const point = async (index,type)=>{
+    if(await panel.isVisible()) await panel.locator('[data-care-close]').click();
+    if(type) await question.selectOption(type);
+    await block(index).click();
+    await open();
+  };
+  const second = 'Markeer de tweede zin';
+  const possible = /Mogelijke uitspraak/;
+  if(name==='request') {
+    await ask('Selecteer een kennisobject',/bestaand kennisobject of een mogelijke uitspraak/);
+    assert.deepEqual(requests,[]);
+    await panel.locator('[data-care-close]').click();
+    const manual=(await read('/browser-cards')).richtlijn;
+    await page.goto(base+'/annotations?document='+manual);
+    await question.selectOption('factual_finding');
+    const checked=page.waitForResponse('**/annotations/check?*');
+    await page.locator('[data-source-block]').last().dblclick();
+    await checked;
+    await page.locator('#annotation-saved-summary').filter({hasText:'1 annotatie opgeslagen'}).waitFor();
+    assert.ok(requests.length && requests.every(path=>path==='/annotations/api'),requests.join());
+    const saved=await read('/browser-domain-state');
+    const selection=()=>page.evaluate(()=>getSelection().toString());
+    const quote=await selection();
+    assert.ok(quote);
+    requests.length=0;
+    await open();
+    await ask('Selecteer een kennisobject',/mogelijke uitspraak/);
+    assert.equal(await selection(),quote);
+    assert.deepEqual(requests,[]);
+    await ask('Markeer de zin met “verband”',/Geen betrouwbare treffer/);
+    assert.equal(await selection(),quote);
+    await ask('Markeer de eerste zin',/Mogelijke uitspraak/);
+    assert.equal(await status.locator('strong').innerText(),quote);
+    await ask('Laat vervallen',/Voorvertoning vervallen/);
+    assert.equal(await selection(),quote);
+    assert.deepEqual(requests,['/raad/sessies','/raad/opdrachten','/raad/sessies','/raad/opdrachten']);
+    assert.deepEqual(await read('/browser-domain-state'),saved);
+    assert.deepEqual(await read('/browser-source'),snapshot);
+    return;
+  }
+  if(name==='bounded') {
+    // Preselected literal ranges include a negation, a definition and uncertainty.
+    for(const [index,type,quote] of [[0,'recommendation','Gebruik geen zeep bij jeuk.'],
+      [1,'definition','Oedeem is een ophoping van vocht.'],[2,'factual_finding','De pijn neemt mogelijk af.']]) {
+      if(index) await point(index,type);
+      await ask(second,possible);
+      await marked(index,quote);
+      assert.equal(await question.inputValue(),type);
+      if(!index) {
+        await shot(1440);
+        await shot(390);
+        await page.setViewportSize({width:1440,height:940});
+      }
+    }
+    assert.equal(requests.length,6);
+  }
+  if(name==='multiple') {
+    await point(3);
+    await ask('Markeer de zin met “controleer”',/Kies één passage/);
+    assert.equal(await highlight(),null);
+    const options=status.getByRole('button');
+    assert.equal(await options.count(),2);
+    for(const fragment of ['Controleer de huid;','controleer de wond.','tekens 1–19','tekens 21–39'])
+      assert.ok((await status.innerText()).includes(fragment),await status.innerText());
+    await shot(1440);
+    await options.nth(1).click();
+    await wait(possible);
+    await marked(3,'controleer de wond.');
+    await ask('Markeer de zin met “verband”',/Geen betrouwbare treffer/);
+    assert.equal(await highlight(),null);
+    const count=requests.length;
+    await ask('Selecteer alle kennisobjecten',/één alinea/);
+    assert.equal(requests.length,count);
+    await point(4);
+    await ask('Markeer de zin met “zeep”',possible);
+    await ask('Neem de vorige zin mee',/tekens 1–/);
+    await marked(4,'Alleen bij jeuk. Gebruik geen zeep.');
+  }
+  if(name==='refine') {
+    await point(4);
+    const text=await ask(second,possible);
+    assert.ok(text.includes('Alleen bij jeuk.') && text.includes('Behalve bij allergie.'));
+    await ask('Neem de vorige zin mee',/tekens 1–/);
+    await marked(4,'Alleen bij jeuk. Gebruik geen zeep.');
+    await ask('Alleen de tweede zin',possible);
+    await marked(4,'Gebruik geen zeep.');
+    await ask('Laat vervallen',/Voorvertoning vervallen/);
+    assert.equal(await highlight(),null);
+    await ask('Markeer de eerste zin',possible);
+    await ask('Neem de vorige zin mee',/nieuw bereik/);
+    await shot(390);
+    await ask('Laat vervallen',/Voorvertoning vervallen/);
+    assert.equal(await highlight(),null);
+  }
+  if(name==='handoff') {
+    await ask(second,possible);
+    await status.getByRole('button',{name:'Gebruik deze selectie'}).click();
+    await panel.waitFor({state:'hidden'});
+    const menu=page.locator('#annotation-selection-menu');
+    await menu.waitFor();
+    assert.equal(await highlight(),null);
+    assert.equal(await page.evaluate(()=>getSelection().toString()),'Gebruik geen zeep bij jeuk.');
+    assert.ok(await menu.locator('[data-add=core]').isVisible());
+    await shot(1440);
+    assert.deepEqual(requests,['/raad/sessies','/raad/opdrachten','/raad/sessies','/raad/opdrachten']);
+    assert.deepEqual(await read('/browser-source'),snapshot);
+    assert.deepEqual(await read('/browser-domain-state'),before);
+    await page.reload();
+    await page.waitForFunction(()=>window.cardsLoaded);
+    await question.waitFor();
+    assert.ok(await menu.isHidden());
+  }
+  if(name==='isolation') {
+    const delay = async mutate=>{
+      let release, ready;
+      const gate=new Promise(resolve=>{release=resolve;});
+      const sent=new Promise(resolve=>{ready=resolve;});
+      await page.route('**/raad/opdrachten',async route=>{
+        const reply=await route.fetch();
+        assert.equal(reply.status(),200);
+        ready();
+        await gate;
+        await route.fulfill({response:reply});
+      },{times:1});
+      await send(second);
+      await sent;
+      await mutate();
+      release();
+      await wait(/gewijzigd|lege kaart/);
+      assert.equal(await highlight(),null);
+    };
+    await delay(()=>question.selectOption('definition'));
+    await delay(()=>block(2).click());
+    await delay(()=>block(2).evaluate(node=>node.textContent='Bron gewijzigd.'));
+    // A card switch cancels the request even when its server response was already approved.
+    await point(0);
+    let release, ready;
+    const gate=new Promise(resolve=>{release=resolve;});
+    const pending=new Promise(resolve=>{ready=resolve;});
+    await page.route('**/raad/opdrachten',async route=>{
+      const response=await route.fetch();
+      ready();
+      await gate;
+      await route.fulfill({response});
+    },{times:1});
+    await send(second);
+    await pending;
+    await page.locator('[data-care-companion]').evaluate(root=>root.dispatchEvent(new Event('nox:card-change')));
+    release();
+    assert.equal(await status.innerText(),'');
+    assert.equal(await highlight(),null);
+    await panel.locator('[data-care-close]').click();
+    await page.goto(base+'/annotations?document='+tree);
+    await page.locator('#tree-units').waitFor();
+    await open();
+    const count=requests.length;
+    await ask(second,/herken ik niet/);
+    assert.equal(requests.length,count);
+    await panel.locator('[data-care-close]').click();
+    await page.goto(url);
+    await page.waitForFunction(()=>window.cardsLoaded);
+    await point(0,'recommendation');
+    await ask(second,possible);
+    await page.route('**/raad/sessies',async route=>{
+      const response=await route.fetch();
+      assert.equal(response.status(),200);
+      await page.context().clearCookies();
+      await route.fulfill({response});
+    },{times:1});
+    await ask('Gebruik deze selectie',/niet beschikbaar/);
+    assert.equal(await highlight(),null);
+    assert.ok(await page.locator('#annotation-selection-menu').isHidden());
+  }
+  assert.ok(requests.every(path=>['/raad/sessies','/raad/opdrachten'].includes(path)),requests.join());
+  assert.deepEqual(await read('/browser-source'),snapshot);
+  assert.deepEqual(await read('/browser-domain-state'),before);
+}
+module.exports=Object.fromEntries(['request','bounded','multiple','refine','handoff','isolation'].map(name=>[name,exercise.bind(null,name)]));

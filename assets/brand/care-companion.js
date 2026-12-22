@@ -454,7 +454,7 @@
     ['selecteer het volgende kennisobject', 'next']
   ]);
   let tab;
-  let cancelCommand;
+  let cancelCommand, clearSource;
   function commandSection(editor) {
     const input = el('input', {id: 'nox-command', type: 'text', maxlength: 120, autocomplete: 'off',
       placeholder: 'Wat ontbreekt?', 'aria-describedby': 'nox-examples'});
@@ -468,7 +468,34 @@
       submit.disabled = false;
       output.replaceChildren();
     };
-    cancelCommand = () => { clear(); input.value = ''; };
+    cancelCommand = () => { clear(); input.value = ''; editor.forget?.(); };
+    clearSource = () => {
+      if (!active && !input.value) clear();
+    };
+    function restoreManual() {
+      if (editor.restoreManual?.()) input.blur();
+    }
+    function sourceAnswer(result) {
+      if (result.restore) restoreManual();
+      if (result.taken) { setOpen(false, false); return; }
+      output.replaceChildren(el('p', {text:result.text}));
+      const button = text => {
+        const control = el('button', {type:'button', class:'btn-secondary', text});
+        control.addEventListener('click', () => {
+          input.value = text;
+          context = editor.observe();
+          form.requestSubmit();
+        });
+        return control;
+      };
+      for (const [label, excerpt] of result.options || []) output.append(el('p', {text:excerpt}),button(label));
+      if (result.quote) {
+        output.append(el('p', {},el('strong', {text:result.quote})));
+        if (result.context !== result.quote) output.append(el('p', {text:'Controleer voorwaarden en uitzonderingen in de passage.'}),
+          el('p', {class:'care-muted', text:result.context}));
+        output.append(el('div', {class:'care-actions'},button('Gebruik deze selectie'),button('Laat vervallen')));
+      }
+    }
     const capture = () => {
       if (!input.value && !active) context = editor.observe();
     };
@@ -488,15 +515,26 @@
       event.preventDefault();
       if (active || !input.value.trim()) return;
       const text = input.value.toLowerCase().trim().replace(/[.?!]$/, '').replace(/\s+/g, ' ');
-      const requested = commands.get(text);
+      const requested = commands.get(text) || editor.sourceAction?.(text);
       const action = editor.tree && requested === 'findings' ? 'tree' : requested;
       const original = context;
-      cancelCommand();
+      clear();
+      input.value = '';
+      const source = action === 'preview' || action === 'take';
+      if (!source) editor.forget?.();
+      if (source && (text === 'laat vervallen' || text === 'selecteer alle kennisobjecten')) {
+        editor.forget();
+        restoreManual();
+        output.textContent = text === 'laat vervallen' ? 'Voorvertoning vervallen. De kaart is ongewijzigd.' :
+          'Wijs één alinea aan. Kies bijvoorbeeld “Markeer de tweede zin”.';
+        return;
+      }
       if (action === 'clarify') {
         output.textContent = 'Welke controle bedoel je? De weergave van het document of de open punten op de kaart?';
         return;
       }
       if (!action || !original) {
+        restoreManual();
         output.textContent = text.includes('kennisobject') || text.includes('dit') ?
           editor.explain({kind: 'clarify'}).text :
           'Deze opdracht herken ik niet. Vraag naar open punten of het volgende kennisobject.';
@@ -504,11 +542,12 @@
       }
       const preview = editor.prepare(action, original);
       if (preview.kind !== action) {
+        editor.forget?.();
         output.textContent = editor.explain(preview).text;
         return;
       }
       const command = {...original.command, action, tab_id: tab ??= crypto.randomUUID(), request_id: crypto.randomUUID(),
-        context_id: crypto.randomUUID(), selection_id: original.spans.length ? crypto.randomUUID() : null};
+        context_id: crypto.randomUUID(), selection_id: source || original.spans.length ? crypto.randomUUID() : null};
       active = new AbortController();
       const {signal} = active;
       submit.disabled = true;
@@ -521,6 +560,11 @@
         if (signal.aborted || !form.isConnected) return;
         if (['request_id','context_id','tab_id','action'].some(key => permit[key] !== command[key])) throw Error();
         const result = editor.prepare(action, original);
+        if (source && result.kind === action) {
+          sourceAnswer(editor.preview(text, original));
+          return;
+        }
+        if (source) editor.forget();
         const answer = editor.explain(result);
         if (result.kind === 'next') editor.mark(result.target);
         output.replaceChildren(el('p', {text: answer.text}));
@@ -559,6 +603,7 @@
           }
         }
       } catch (error) {
+        if (source && active === controller) editor.forget();
         if (!signal.aborted || signal.reason === 'timeout') output.textContent = error.message === '409' ?
           editor.explain({kind: 'stale'}).text : 'De kaart is niet beschikbaar. Open de werkplek opnieuw.';
       } finally {
@@ -571,7 +616,11 @@
     });
     return section('Vraag over de kaart', el('label', {for: input.id, class: 'sr-only', text: 'Opdracht voor Nox'}),
       form, el('p', {id: 'nox-examples', class: 'care-muted', text: editor.tree ?
-        'Vraag “Waarom ontbreekt de pijl?”' : 'Of typ “Waarom kan ik niet opslaan?”, “Waarom is dit een aanbeveling?” of “Selecteer het volgende kennisobject”.'}), output);
+        'Vraag “Waarom ontbreekt de pijl?”' : 'Klik in één alinea en typ “Markeer de tweede zin”.'}), output,
+      ...(editor.tree ? [] : [el('details', {}, el('summary', {text:'Meer opdrachten'}),
+        el('p', {text:'Zoek op letterlijke woorden met ‘Markeer de zin met “jeuk”’. Kies bij meerdere treffers één passage.'}),
+        el('p', {text:'Pas de markering aan met “Neem de vorige zin mee” of “Alleen de tweede zin”.'}),
+        el('p', {text:'Of vraag “Waarom kan ik niet opslaan?”, “Waarom is dit een aanbeveling?” of “Selecteer het volgende kennisobject”.'}))]));
   }
   function attachCommands() {
     if (embedded || panel.hidden || body.querySelector('#nox-command')) return;
@@ -580,6 +629,7 @@
     }}));
   }
   root.addEventListener('nox:available', attachCommands);
+  root.addEventListener('nox:source-change', () => clearSource?.());
   for (const type of ['nox:reset', 'nox:card-change']) root.addEventListener(type, () => cancelCommand?.());
   document.addEventListener('visibilitychange', () => { if (document.hidden) cancelCommand?.(); });
   window.addEventListener('pagehide', () => cancelCommand?.());
