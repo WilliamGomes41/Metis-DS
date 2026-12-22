@@ -210,6 +210,7 @@ async function exercise(name,page,owl,panel) {
     assert.deepEqual(await state(),before);
     await ask('Markeer de tweede zin',/Mogelijke uitspraak/);
     await button('Gebruik deze selectie').click();
+    await panel.waitFor({state:'hidden'});
     await page.locator('#annotation-selection-menu').waitFor();
     assert.equal(await page.evaluate(()=>getSelection().toString()),'Vraag naar pijn.');
     assert.deepEqual(await state(),before);
