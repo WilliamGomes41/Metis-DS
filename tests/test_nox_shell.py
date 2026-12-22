@@ -6,8 +6,10 @@ import pytest
 
 from tests.test_browser_deploy_check import browser_server
 
-pytestmark = pytest.mark.skipif(not os.environ.get('METIS_BROWSER_EXECUTABLE'),
-                                reason='Requires the Chromium browser job')
+# The suite partition uses Playwright's own Chromium. The separate browser
+# job also supplies an explicit executable.
+pytestmark = pytest.mark.skipif(not os.environ.get('METIS_PLAYWRIGHT_MODULE'),
+                                reason='Requires Playwright with Chromium')
 
 
 @pytest.fixture(scope='module')

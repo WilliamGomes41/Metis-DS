@@ -364,7 +364,7 @@ jobs:
       - name: Require PostgreSQL command-line test tooling before the suite
         run: psql --version
       # The suite comparison rejects new skips even when the separate browser job passes.
-      - name: Locate the selection tests in the current partition
+      - name: Locate tests requiring Chromium in the current partition
         id: selection
         env:
           SHARD_INDEX: ${{ matrix.shard }}
@@ -373,9 +373,9 @@ jobs:
           python -m pytest --collect-only -qq -p scripts.ci_test_shards \
             --metis-shard-index "$SHARD_INDEX" --metis-shard-count 10 \
             --metis-shard-manifest "$plan"
-          jq -r '"browser=" + (any(.selected[]; startswith("tests/test_guideline_selection_overview.py::")) | tostring)' \
+          jq -r '"browser=" + (any(.selected[]; startswith("tests/test_guideline_selection_overview.py::") or startswith("tests/test_nox_shell.py::")) | tostring)' \
             "$plan" >> "$GITHUB_OUTPUT"
-      - name: Install Chromium only for the selection partition
+      - name: Install Chromium only for partitions with browser tests
         if: steps.selection.outputs.browser == 'true'
         uses: ./.github/actions/install-test-browser
       - name: Measure unchanged database fixture alternatives
