@@ -1456,7 +1456,7 @@ html[data-theme="dark"] .metis-mark-frame { background: #fff; }
 .care-balloon button.quiet:hover { text-decoration: underline; }
 .care-balloon-head button.quiet:last-child { font-size: 1.25rem; min-width: 2rem; }
 .care-balloon button:focus-visible { outline: 2px solid var(--paars); }
-body:has(.care-reserved) { padding-bottom: 10rem; }
+.shell.care-reserved { height: var(--care-limit); overflow: auto; }
 .care-panel {
   width: min(24rem, calc(100vw - 2rem));
   max-height: min(70dvh, calc(100dvh - var(--care-offset) - 5rem), 40rem);

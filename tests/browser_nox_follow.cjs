@@ -166,6 +166,37 @@ async function balloon(page, owl) {
     await owl.dblclick();
     await page.goto(base + '/ingest');
   }
+
+  // A passage taller than the viewport leaves neither margin nor a gap.
+  await page.goto(base + '/annotations?document=' + (await read('/browser-cards')).richtlijn);
+  await page.addStyleTag({content:':root { --font-body: "DejaVu Sans", sans-serif; }'});
+  const passage = page.locator('[data-source-block]').last();
+  await passage.evaluate(n => {
+    n.style.display = 'block';
+    n.textContent = (n.textContent + ' ').repeat(140);
+    n.scrollIntoView({block:'center'});
+    getSelection().selectAllChildren(n);
+  });
+  const originalY = await page.evaluate(() => scrollY);
+  assert.ok(originalY > 0);
+  await owl.dblclick();
+  await settle(page);
+  await page.screenshot({path:output + '/dense.png'});
+  const free = () => group(page).evaluate(n => {
+    const box = n.getBoundingClientRect();
+    const area = n.closest('.shell').getBoundingClientRect();
+    return area.bottom <= box.top && box.bottom <= innerHeight &&
+      document.elementsFromPoint(box.left + 20, box.top + 20).every(el => !el.closest('[data-source-block]'));
+  });
+  assert.ok(await free(), 'long source must have its own visible scroll area');
+  const shell = page.locator('.shell');
+  assert.equal(await shell.evaluate(n => n.scrollTop), originalY);
+  await shell.evaluate(n => n.scrollBy(0, 100));
+  await settle(page);
+  assert.ok(await free());
+  await owl.dblclick();
+  assert.equal(await page.evaluate(() => scrollY), originalY + 100);
+  assert.ok(await page.evaluate(() => getSelection().toString().includes('Nox,')));
 }
 
 async function exercise(page, owl, reset) {

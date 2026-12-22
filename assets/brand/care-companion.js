@@ -427,7 +427,7 @@
   const setOpen = (open, focus = true) => {
     panel.hidden = !open;
     balloon.hidden = open || mode === 'home';
-    if (open) root.classList.remove('care-reserved');
+    if (open) reserveSpace(null);
     toggle.setAttribute('aria-expanded', String(open));
     root.dataset.open = open ? '1' : '';
     if (!open) place();
@@ -503,6 +503,26 @@
     return null;
   }
 
+  // A fixed companion is outside the scrolling flow. When both margins
+  // are full, move the scrollbar to the shell above it and keep the reader's
+  // position when switching between the two scrolling elements.
+  const shell = root.closest('.shell');
+  function reserveSpace(limit) {
+    if (!shell) return;
+    if (limit !== null) {
+      const wasReserved = shell.classList.contains('care-reserved');
+      const offset = window.scrollY;
+      shell.style.setProperty('--care-limit', limit + 'px');
+      shell.classList.add('care-reserved');
+      if (!wasReserved) shell.scrollTop = offset;
+    } else if (shell.classList.contains('care-reserved')) {
+      const offset = shell.scrollTop;
+      shell.classList.remove('care-reserved');
+      shell.style.removeProperty('--care-limit');
+      window.scrollTo({top: offset, behavior: 'instant'});
+    }
+  }
+
   // Test the footprint of the whole group, including the two adjacent lines.
   function place(point = null) {
     if (mode === 'home' || !panel.hidden) return;
@@ -556,7 +576,7 @@
       obstacles.length = required;
       position = findSpace();
     }
-    root.classList.toggle('care-reserved', !position);
+    reserveSpace(position ? null : bottom - 8);
     root.style.left = (position?.x ?? right) + 'px';
     root.style.top = (position?.y ?? bottom) + 'px';
   }
@@ -571,7 +591,7 @@
     status.textContent = mode === 'fixed' ? 'Nox staat vast' : 'Nox volgt je';
     pin.textContent = mode === 'fixed' ? 'Volg mij' : 'Zet vast';
     if (mode === 'home') {
-      root.classList.remove('care-reserved');
+      reserveSpace(null);
       root.style.removeProperty('left');
       root.style.removeProperty('top');
       root.style.removeProperty('--care-view');
