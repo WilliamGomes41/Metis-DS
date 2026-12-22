@@ -1,4 +1,4 @@
-// Raad's deploy check in a real browser: all main pages pass on a healthy
+// Nox's deploy check in a real browser: all main pages pass on a healthy
 // console, injected faults are named per page, and no authority row changes.
 const {chromium}=require(process.env.METIS_PLAYWRIGHT_MODULE);
 const fs=require('node:fs');
@@ -37,12 +37,12 @@ const {withBrowserEvidence}=require('./browser_evidence.cjs');
       const gate=new Promise(resolve=>{releaseNotices=resolve;});
       await page.route('**/raad/meldingen',async route=>{noticeRequests++;await gate;await route.continue();});
       const noticesStarted=page.waitForRequest(request=>request.url().endsWith('/raad/meldingen'));
-      await page.getByRole('button',{name:/Open Raad/}).click();
+      await page.getByRole('button',{name:/Open Nox/}).click();
       await noticesStarted;
-      await page.getByRole('button',{name:'Sluit Raad'}).click();
-      await page.getByRole('button',{name:/Open Raad/}).click();
+      await page.getByRole('button',{name:'Sluit Nox'}).click();
+      await page.getByRole('button',{name:/Open Nox/}).click();
       await page.evaluate(()=>new Promise(requestAnimationFrame));
-      if(noticeRequests!==1)throw Error('reopening Raad duplicated its in-flight notices request');
+      if(noticeRequests!==1)throw Error('reopening Nox duplicated its in-flight notices request');
       const noticesFinished=page.waitForResponse(response=>response.url().endsWith('/raad/meldingen'));
       releaseNotices();
       await noticesFinished;
@@ -50,11 +50,11 @@ const {withBrowserEvidence}=require('./browser_evidence.cjs');
       if(await page.evaluate(()=>sessionStorage.getItem('metis-care-notices'))!==null)
         throw Error('protected notices persisted in session storage');
       // Missing processing access must not display a candidate count/unknown count.
-      await page.getByRole('button',{name:'Sluit Raad'}).click();
+      await page.getByRole('button',{name:'Sluit Nox'}).click();
       await page.route('**/raad/meldingen',route=>route.fulfill({json:{complete:true,next_offset:null,documents:[{
         snapshot_id:'publisher-fixture',title:'Publisher-only notice',processing_access:false,
         processing_blocked:true,blocked:null,reasons:[],telemetry:{errors:0}}]}}));
-      await page.getByRole('button',{name:/Open Raad/}).click();
+      await page.getByRole('button',{name:/Open Nox/}).click();
       const publisherNotice=page.getByRole('link',{name:'Publisher-only notice'}).locator('..');
       await publisherNotice.waitFor();
       const publisherText=await publisherNotice.textContent();
@@ -128,11 +128,11 @@ const {withBrowserEvidence}=require('./browser_evidence.cjs');
         await page.locator('.care-panel').evaluate(node=>{node.scrollTop=0;});
         await page.screenshot({path:directory+'/raad-mobile.png'});
         const bounds=await page.locator('.care-panel').boundingBox();
-        if(bounds.x<0 || bounds.x+bounds.width>390 || bounds.y<0)throw Error('Raad outside mobile viewport');
+        if(bounds.x<0 || bounds.x+bounds.width>390 || bounds.y<0)throw Error('Nox outside mobile viewport');
         await page.keyboard.press('Escape');
-        if(!await page.getByRole('button',{name:/Open Raad/}).evaluate(node=>node===document.activeElement))throw Error('focus not returned');
+        if(!await page.getByRole('button',{name:/Open Nox/}).evaluate(node=>node===document.activeElement))throw Error('focus not returned');
         await page.keyboard.press('Enter');
-        if(!await page.getByRole('button',{name:'Sluit Raad'}).evaluate(node=>node===document.activeElement))throw Error('focus not placed');
+        if(!await page.getByRole('button',{name:'Sluit Nox'}).evaluate(node=>node===document.activeElement))throw Error('focus not placed');
         await page.keyboard.press('Tab');
         if(!await page.locator('.care-panel').evaluate(node=>node.contains(document.activeElement)))throw Error('panel keyboard navigation failed');
         await page.screenshot({path:directory+'/raad-keyboard.png'});
@@ -147,14 +147,14 @@ const {withBrowserEvidence}=require('./browser_evidence.cjs');
         await post('/browser-faults',{'/publish':'role'});
         const role=(await run(page)).find(r=>r.path==='/publish');
         if(role.result!=='problem'||!await page.evaluate(()=>JSON.parse(sessionStorage.getItem('metis-care-deploy-check')).rows.some(row=>row.path==='/publish'&&row.code==='publisher_role_required')))throw Error('own role refusal hidden: '+JSON.stringify(role));
-        // Closing and reopening Raad during a run keeps one run and shows its result.
+        // Closing and reopening Nox during a run keeps one run and shows its result.
         await post('/browser-faults',{});
         await page.getByRole('button',{name:"Controleer alle pagina's",exact:true}).click();
         // The probe frame is off screen and invisible while it loads a page.
         const frameStyle=await page.locator('iframe.care-probe').evaluate(f=>{const c=getComputedStyle(f);return {visibility:c.visibility,left:parseInt(c.left)};});
         if(frameStyle.visibility!=='hidden'||frameStyle.left>-1000)throw Error('probe frame visible: '+JSON.stringify(frameStyle));
-        await page.getByRole('button',{name:'Sluit Raad'}).click();
-        await page.getByRole('button',{name:/Open Raad/}).click();
+        await page.getByRole('button',{name:'Sluit Nox'}).click();
+        await page.getByRole('button',{name:/Open Nox/}).click();
         if(!await page.getByRole('button',{name:"Controleer alle pagina's",exact:true}).isDisabled())throw Error('second run possible while running');
         await page.getByRole('button',{name:'Kopieer uitslag'}).waitFor({timeout:120000});
         if(await page.locator('[data-deploy-page]').count()!==healthy.length)throw Error('reopened panel missed the result');
@@ -175,7 +175,7 @@ const {withBrowserEvidence}=require('./browser_evidence.cjs');
         await page.locator('[name=username]').fill(manifest.reviewer);
         await page.locator('[name=password]').fill(manifest.password);
         await Promise.all([page.waitForURL(base+'/'),page.locator('button[type=submit]').click()]);
-        if(await page.locator('[data-care-body]').isHidden())await page.getByRole('button',{name:/Open Raad/}).click();
+        if(await page.locator('[data-care-body]').isHidden())await page.getByRole('button',{name:/Open Nox/}).click();
         await page.getByRole('heading',{name:'Controle na deploy'}).waitFor();
         if(await page.locator('[data-deploy-page]').count())throw Error('previous account result shown');
       }

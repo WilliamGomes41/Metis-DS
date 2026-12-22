@@ -1,4 +1,4 @@
-"""Nox artwork for Metis and the existing Raad button."""
+"""Nox artwork for Metis and the existing Nox button."""
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -32,7 +32,7 @@ def test_nox_icon_fits_raad_and_keeps_its_gaze_hooks():
     assert 'class="care-nox"' in markup
     assert 'src="/brand/nox.png?v=' in markup
     assert 'width="1024" height="1536"' in markup
-    assert 'aria-label="Open Raad: hulp, meldingen en weergavecontrole"' in markup
+    assert 'aria-label="Open Nox: hulp, meldingen en weergavecontrole"' in markup
     assert "<svg" not in markup
     assert not (BRAND / "nox-raad.svg").exists()
     css = (BRAND / "console.css").read_text(encoding="utf-8")

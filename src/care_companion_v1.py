@@ -1,4 +1,4 @@
-"""Raad: a read-only page companion for signed-in console pages.
+"""Nox: a read-only page companion for signed-in console pages.
 
 It explains the current page and visible errors, lists existing diagnostics
 (``/inzicht/api/documents``) and starts the existing view check. It owns no
@@ -61,13 +61,13 @@ def markup(current: str = "") -> str:
     return f'''<div class="care-companion" data-care-companion data-room="{room}" data-commit="{commit}" data-version="{version}">
   <div class="care-panel" id="care-panel" role="dialog" aria-modal="false" aria-labelledby="care-title" hidden>
     <div class="care-panel-head">
-      <h2 id="care-title">Raad</h2>
-      <button class="care-close quiet" type="button" data-care-close aria-label="Sluit Raad">×</button>
+      <h2 id="care-title">Nox</h2>
+      <button class="care-close quiet" type="button" data-care-close aria-label="Sluit Nox">×</button>
     </div>
     <div class="care-panel-body" data-care-body></div>
   </div>
   <button class="care-toggle" type="button" data-care-toggle aria-expanded="false" aria-controls="care-panel"
-          aria-label="Open Raad: hulp, meldingen en weergavecontrole">{_nox_markup()}<span class="care-dot" data-care-dot hidden></span></button>
+          title="Nox" aria-label="Open Nox: hulp, meldingen en weergavecontrole">{_nox_markup()}<span class="care-dot" data-care-dot hidden></span></button>
 </div>
 <script src="/brand/page-readiness.js?v={sha256((SCRIPT.parent / "page-readiness.js").read_bytes()).hexdigest()[:16]}" defer></script>
 <script src="{_script_url()}" defer></script>'''

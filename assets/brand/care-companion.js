@@ -1,4 +1,4 @@
-// Raad: read-only page companion. It only reads existing routes, starts the
+// Nox: read-only page companion. It only reads existing routes, starts the
 // existing view check through its own form and composes reports in the browser.
 // All server data is rendered with textContent; nothing is stored server side.
 (() => {
@@ -16,7 +16,7 @@
   const browserErrors = [];
   const OPEN_KEY = 'metis-care-open';
   const DEPLOY_KEY = 'metis-care-deploy-check';
-  // Inside the deploy check's hidden frame Raad only counts errors for the parent.
+  // Inside the deploy check's hidden frame Nox only counts errors for the parent.
   const embedded = window.self !== window.top;
 
   const HELP = {
@@ -280,7 +280,7 @@
           const status = nav && nav.responseStatus ? nav.responseStatus : 0;
           const banner = doc.querySelector('[data-error-code]');
           const shell = doc.querySelector('[data-care-companion]');
-          // Raad inside the frame counts from its own start; the listener only after load.
+          // Nox inside the frame counts from its own start; the listener only after load.
           const errors = Math.max(Number(shell && shell.dataset.errors || 0), lateErrors);
           readiness.navigation = {route:page.path, state:'loaded', status, reference:banner?.getAttribute('data-request-id') || null};
           const code = banner ? banner.getAttribute('data-error-code') || '' : '';
@@ -438,12 +438,16 @@
     }
   };
 
+  refreshMood();
+  if (embedded) {
+    // Keep the error counter for the parent, without a second interactive shell.
+    root.replaceChildren();
+    return;
+  }
   toggle.addEventListener('click', () => setOpen(panel.hidden));
   root.querySelector('[data-care-close]').addEventListener('click', () => setOpen(false));
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !panel.hidden) setOpen(false);
   });
-  refreshMood();
-  if (embedded) return;
   if (storage((s) => s.getItem(OPEN_KEY)) === '1') setOpen(true, false);
 })();
