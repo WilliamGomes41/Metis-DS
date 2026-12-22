@@ -191,6 +191,7 @@
 
   const viewCheckSection = (documentId, attempt) => {
     const holder = section('Weergavecontrole');
+    holder.dataset.noxView = '';
     const status = el('p', {class: 'care-muted', role: 'status'});
     const content = el('div');
     const refresh = el('button', {type: 'button', class: 'btn-secondary', text: 'Vernieuw status'});
@@ -444,7 +445,12 @@
   // Resolve only complete, explicit requests. Never parse document or finding text.
   const commands = new Map([
     ['wat ontbreekt', 'findings'], ['wat staat er nog open', 'findings'],
-    ['waarom kan ik niet opslaan', 'findings'], ['toon de bevindingen', 'findings'],
+    ['waarom kan ik niet opslaan', 'reason'], ['waarom is deze kaart geblokkeerd', 'reason'],
+    ['waarom is dit een aanbeveling', 'recommendation'],
+    ['controleer de weergave van dit document', 'view'], ['open de weergavecontrole', 'view'],
+    ['controleer dit document', 'clarify'], ['controleer de kaart', 'clarify'],
+    ['waarom ontbreekt de pijl', 'tree'], ['teken de pijl', 'tree'], ['teken een pijl', 'tree'],
+    ['toon de verbindingen', 'tree'], ['toon de bevindingen', 'findings'],
     ['selecteer het volgende kennisobject', 'next']
   ]);
   let tab;
@@ -482,9 +488,14 @@
       event.preventDefault();
       if (active || !input.value.trim()) return;
       const text = input.value.toLowerCase().trim().replace(/[.?!]$/, '').replace(/\s+/g, ' ');
-      const action = commands.get(text);
+      const requested = commands.get(text);
+      const action = editor.tree && requested === 'findings' ? 'tree' : requested;
       const original = context;
       cancelCommand();
+      if (action === 'clarify') {
+        output.textContent = 'Welke controle bedoel je? De weergave van het document of de open punten op de kaart?';
+        return;
+      }
       if (!action || !original) {
         output.textContent = text.includes('kennisobject') || text.includes('dit') ?
           editor.explain({kind: 'clarify'}).text :
@@ -513,6 +524,12 @@
         const answer = editor.explain(result);
         if (result.kind === 'next') editor.mark(result.target);
         output.replaceChildren(el('p', {text: answer.text}));
+        if (result.kind === 'view') {
+          const holder = body.querySelector('[data-nox-view]');
+          const target = holder?.querySelector('button[type=submit]') || holder?.querySelector('button');
+          target?.focus({preventScroll:true});
+          holder?.scrollIntoView({block:'nearest'});
+        }
         if (result.kind === 'next') {
           const show = el('button', {type: 'button', class: 'btn-secondary', text: 'Bekijk markering'});
           show.addEventListener('click', () => { setOpen(false); editor.showMark(); });
@@ -520,6 +537,27 @@
         }
         if (answer.messages?.length) output.append(el('ul', {class: 'care-list'},
           ...answer.messages.map(text => el('li', {text}))));
+        if (result.kind === 'reason' || result.kind === 'recommendation') {
+          const source = permit.source;
+          const missing = result.kind === 'reason' && !answer.messages.length;
+          if (!source || source.commit !== commit || source.version !== version || missing) {
+            output.append(el('p', {text:'Reden onbekend. Er is geen passende bevinding of geverifieerde bron voor deze versie.'}));
+          } else {
+            output.append(...source.lines.map(text => el('p', {text})), el('p', {class:'care-muted', text:'Metis '+version}));
+          }
+          if (result.kind === 'reason' && !missing) {
+            const field = el('a', {href:'#annotation-controls', text:'Bekijk de kaartvelden'});
+            field.addEventListener('click', event => {
+              event.preventDefault();
+              const controls = document.getElementById('annotation-controls');
+              if (!controls?.checkVisibility()) return;
+              setOpen(false, false);
+              controls.focus({preventScroll:true});
+              controls.scrollIntoView({block:'start', behavior:'instant'});
+            });
+            output.append(field);
+          }
+        }
       } catch (error) {
         if (!signal.aborted || signal.reason === 'timeout') output.textContent = error.message === '409' ?
           editor.explain({kind: 'stale'}).text : 'De kaart is niet beschikbaar. Open de werkplek opnieuw.';
@@ -532,7 +570,8 @@
       }
     });
     return section('Vraag over de kaart', el('label', {for: input.id, class: 'sr-only', text: 'Opdracht voor Nox'}),
-      form, el('p', {id: 'nox-examples', class: 'care-muted', text: 'Of typ “Selecteer het volgende kennisobject”.'}), output);
+      form, el('p', {id: 'nox-examples', class: 'care-muted', text: editor.tree ?
+        'Vraag “Waarom ontbreekt de pijl?”' : 'Of typ “Waarom kan ik niet opslaan?”, “Waarom is dit een aanbeveling?” of “Selecteer het volgende kennisobject”.'}), output);
   }
   function attachCommands() {
     if (embedded || panel.hidden || body.querySelector('#nox-command')) return;

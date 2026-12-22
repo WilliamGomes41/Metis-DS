@@ -373,7 +373,7 @@ jobs:
           python -m pytest --collect-only -qq -p scripts.ci_test_shards \
             --metis-shard-index "$SHARD_INDEX" --metis-shard-count 10 \
             --metis-shard-manifest "$plan"
-          jq -r '"browser=" + (any(.selected[]; startswith("tests/test_guideline_selection_overview.py::") or startswith("tests/test_nox_shell.py::") or startswith("tests/test_nox_follow.py::") or startswith("tests/test_nox_diagnostics.py::") or startswith("tests/test_nox_commands.py::")) | tostring)' \
+          jq -r '"browser=" + (any(.selected[]; startswith("tests/test_guideline_selection_overview.py::") or startswith("tests/test_nox_shell.py::") or startswith("tests/test_nox_follow.py::") or startswith("tests/test_nox_diagnostics.py::") or startswith("tests/test_nox_commands.py::") or startswith("tests/test_nox_explain.py::")) | tostring)' \
             "$plan" >> "$GITHUB_OUTPUT"
       - name: Install Chromium only for partitions with browser tests
         if: steps.selection.outputs.browser == 'true'
@@ -464,7 +464,7 @@ jobs:
           export METIS_BROWSER_EXECUTABLE="$(node -e 'process.stdout.write(require(process.env.METIS_PLAYWRIGHT_MODULE).chromium.executablePath())')"
           pytest -v --junitxml=output/browser.xml --basetemp="$RUNNER_TEMP/metis-browser-proof" \
             tests/test_browser_evidence.py tests/test_browser_knowledge_context.py tests/test_browser_deploy_check.py \
-            tests/test_nox_shell.py tests/test_nox_follow.py tests/test_nox_diagnostics.py tests/test_nox_commands.py tests/test_guideline_selection_overview.py \
+            tests/test_nox_shell.py tests/test_nox_follow.py tests/test_nox_diagnostics.py tests/test_nox_commands.py tests/test_nox_explain.py tests/test_guideline_selection_overview.py \
             tests/test_browser_source_selection.py tests/test_browser_view_check.py \
             tests/test_browser_metis_explained.py tests/test_ko_review_discrepancy_browser.py \
             tests/test_ko3_readiness_browser.py tests/test_ko4_transitions_browser.py \

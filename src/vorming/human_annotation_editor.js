@@ -3192,6 +3192,9 @@ import {installSharing} from '/annotations/sharing.mjs';
       const now=observe();
       if(now.identity!==original.identity || state.selectionGeneration!==state.generation ||
          dirty!==committed || saving || leaving || finalizing) return {kind:'stale'};
+      if(action==='view') return {kind:action};
+      if(action==='recommendation') return {kind:action,type:entry.revision ? typeName(entry.object_type) : 'Nog geen type'};
+      if(action==='reason') return {kind:action,messages:checkIsCurrent() ? visibleFindings(check.findings) : []};
       if(action==='findings') {
         if(!checkIsCurrent()) return {kind:'unchecked'};
         return {kind:'findings',messages:visibleFindings(check.findings),fragments:now.spans.length};
@@ -3218,6 +3221,10 @@ import {installSharing} from '/annotations/sharing.mjs';
         const excerpt=Array.from(quote).slice(0,80).join('');
         return {text:'Gemarkeerd · '+result.position+' · '+excerpt+(excerpt===quote ? '' : '…')+' · versie '+item.revision};
       }
+      if(result.kind==='view') return {text:'Weergavecontrole van dit document'};
+      if(result.kind==='reason') return {text:'Actuele kaartcontrole',messages:result.messages};
+      if(result.kind==='recommendation') return {text:'Geregistreerd type · '+result.type+
+        '. Of de gekozen tekst een aanbeveling kan zijn, beoordeel je zelf.'};
       if(result.kind==='findings') {
         const n=result.fragments;
         return {text:(n===1 ? '1 fragment' : n+' fragmenten')+' op deze kaart. '+

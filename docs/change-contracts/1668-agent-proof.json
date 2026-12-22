@@ -1,0 +1,22 @@
+{
+  "linear": "MET-356",
+  "github": 1668,
+  "tests": {
+    "AC1": "tests/test_nox_explain.py::test_version",
+    "AC2": "tests/test_nox_explain.py::test_unknown",
+    "AC3": "tests/test_nox_explain.py::test_privacy",
+    "AC4": "tests/test_nox_explain.py::test_route",
+    "AC5": "tests/test_nox_explain.py::test_help_only_on_request",
+    "AC6": "tests/test_nox_explain.py::test_domain_evidence"
+  },
+  "after_deploy": {},
+  "project": "2565328f-96f2-44bb-ab53-ea19b25e8aaa",
+  "criteria": {
+    "AC1": "28768db76a674fda65af28148f2a9091703cc343a00abe76ba9f5876c2f2dc48",
+    "AC2": "f91feee5516b67cd54a99f2de970ec71988b20e5936a72bf14e61fb9b51d8bf2",
+    "AC3": "1cca437b99623b7dae3ab209de212d83b990d0d8e4b005153415c037fbfc39b4",
+    "AC4": "c0e4c3bd667f7e2e13a6858718e70144430819a459092f4ef051f2c40da5983d",
+    "AC5": "c88d4e4004eb11f6473633ff9e1c005cc7e6f50796a7677bb89ec5941c2aa502",
+    "AC6": "b0489659278c1b608cb836337d2e9d1409d697137fe0056f3d193e8249707030"
+  }
+}

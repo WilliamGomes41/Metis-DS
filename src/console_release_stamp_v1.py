@@ -8,8 +8,10 @@ import subprocess
 
 if __package__:
     from .console_release_v1 import BUILD_FILE, release_definition
+    from .nox_knowledge_v1 import stamp_index
 else:  # Running python src/azure_deploy_package.py directly.
     from console_release_v1 import BUILD_FILE, release_definition
+    from nox_knowledge_v1 import stamp_index
 
 
 def stamp_release(source: Path, target: Path, commit: str) -> dict:
@@ -29,4 +31,5 @@ def stamp_release(source: Path, target: Path, commit: str) -> dict:
     else:
         build = {"version": f'{definition["generation"]}.{definition["release"]}.{count}', "commit": commit}
     (target / BUILD_FILE).write_text(json.dumps(build, sort_keys=True) + "\n", encoding="utf-8")
+    stamp_index(source, target, build)
     return build

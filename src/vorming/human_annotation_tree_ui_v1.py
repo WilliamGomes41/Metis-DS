@@ -24,7 +24,7 @@ def tree_card(console, actor_id, envelope, script_url):
                'expected_revision': saved['revision'] if saved else 0, 'expected_generation': state['generation'],
                'extraction_hash': state['extraction_hash'], 'normalization': state['normalization'],
                'expected_objects_revision': state['objects_revision']}
-    data = json.dumps({'command': command, 'graph': graph, 'export': export, 'blocks': blocks,
+    data = json.dumps({'command': command, 'working': envelope['working_revision_id'], 'graph': graph, 'export': export, 'blocks': blocks,
                        'evidence': inventory['items']}, ensure_ascii=True).replace('<', r'\u003c')
     query = escape(urlencode({'document': sid}))
     content = f'<h1>Beslisboom annoteren</h1><h2>{escape(envelope["title"])}</h2><p><a href="/annotations/original?{query}">Originele bron downloaden</a></p>'

@@ -111,9 +111,9 @@ def captured_basis(console, con, row, expected=None):
             'objects_revision':token}
 
 
-def basis(console, *,actor_id,snapshot_id,annotation_id=None,expected_objects_revision=None, guideline_only=False):
+def basis(console, *,actor_id,snapshot_id,annotation_id=None,expected_objects_revision=None, required_class=None):
     with capture_source(console,actor_id,snapshot_id,indexed=False) as (con,row,_,__):
-        if guideline_only and row["class"] != "richtlijn":
+        if required_class and row["class"] != required_class:
             raise ConsoleError("annotation_selection_invalid")
         result = captured_basis(console,con,row,expected_objects_revision)
         if annotation_id:
