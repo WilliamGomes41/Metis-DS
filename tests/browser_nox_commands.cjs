@@ -154,6 +154,15 @@ async function exercise(name, page, owl, panel) {
     await wait(/Bedoel je/);
     assert.equal(requests.length,2);
     await page.unroute('**/raad/opdrachten');
+    // Isolate the same-document reset from the pagehide and close handlers.
+    await ask(command);
+    await wait(/Gemarkeerd/);
+    assert.equal(await current.count(),1);
+    await input.fill('Wat ontbreekt?');
+    await page.locator('[data-care-companion]').evaluate(root=>root.dispatchEvent(new Event('nox:card-change')));
+    assert.equal(await current.count(),0);
+    assert.equal(await input.inputValue(),'');
+    assert.equal(await status.innerText(),'');
     // Keep an authorized read in flight until the next real card has loaded.
     let resume, ready;
     const hold=new Promise(resolve=>{resume=resolve;});
@@ -168,11 +177,11 @@ async function exercise(name, page, owl, panel) {
     await ask(command);
     await received;
     const nextCard=page.waitForResponse(r=>r.url().includes('/annotations/check?') && r.url().includes(ids.Maak));
-    await panel.locator('[data-care-close]').click();
-    await rows.locator('a#saved-'+ids.Maak).click();
+    assert.ok(await panel.isVisible());
+    await rows.locator('a#saved-'+ids.Maak).press('Enter');
     assert.ok((await nextCard).ok());
     resume();
-    await open();
+    await input.waitFor();
     assert.equal(new URL(page.url()).searchParams.get('annotation'), ids.Maak);
     assert.equal(await status.innerText(),'');
     assert.equal(await current.count(),0);
