@@ -1,0 +1,18 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "b7bb3807c68f68ca9e72b89070167b1c8c78214b77b18f938f22efc3f11e00b2",
+    "AC2": "509f6022936ceefea1bc591d2f909e9ad42cd87af5d15aded899a11d054eb10a",
+    "AC3": "4661cbfc0883b9fc2282a53733055d673eba419f00a885d504dfe05c21bb6d9a",
+    "AC4": "d852f44e13166b671de5879dad6c85f1e276ccc9a1cbd534de842a723479ecf8"
+  },
+  "github": 1682,
+  "linear": "MET-380",
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "tests": {
+    "AC1": "tests/test_factory_ac_plan.py::test_valid_plan_before_implementation",
+    "AC2": "tests/test_factory_ac_plan.py::test_reject_ambiguous_plan",
+    "AC3": "tests/test_factory_ac_plan.py::test_reject_stale_plan",
+    "AC4": "tests/test_factory_ac_plan.py::test_keep_observation_open"
+  }
+}
