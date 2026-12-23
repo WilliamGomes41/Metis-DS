@@ -138,17 +138,27 @@ async function exercise(page, width) {
   assert.equal(await page.evaluate(() => getSelection().toString()), term);
   await menu.waitFor();
   assert.deepEqual(calls, []);
-  const checked = page.waitForResponse(response => new URL(response.url()).pathname === '/annotations/check');
+  // The initial save and the derived fields can trigger separate checks.
+  // Match the check that produced the visible note to the persisted draft.
+  const checks = [];
+  const collectCheck = response => {
+    if (new URL(response.url()).pathname === '/annotations/check') checks.push(response);
+  };
+  page.on('response', collectCheck);
   await tasks.choose(page, 'core');
-  const incomplete = await (await checked).json();
-  assert(incomplete.findings.some(f => f.code === 'annotation_definition_incomplete'));
   const note = page.locator('#annotation-simple-notes').filter({hasText:'Voeg het begrip en de volledige omschrijving toe als Uitspraak.'});
   await note.waitFor();
+  page.off('response', collectCheck);
   assert(await page.locator('#annotation-ready').isDisabled());
   assert(await fill.isHidden());
   const [draft] = await read();
   assert.equal(draft.status, 'draft');
   assert.equal(draft.object_type, 'definition');
+  const results = await Promise.all(checks.map(response => response.json()));
+  const incomplete = results.findLast(result => result.annotation_id === draft.annotation_id &&
+    result.revision === draft.revision && result.basis.snapshot_id === sid);
+  assert(incomplete, 'Missing check for the current definition draft');
+  assert(incomplete.findings.some(f => f.code === 'annotation_definition_incomplete'));
 
   const termId = await source.getAttribute('data-source-block');
   const meaningId = await block(meaning).getAttribute('data-source-block');
