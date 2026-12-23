@@ -490,6 +490,7 @@
         clearTimeout(s.timer);
         clearTimeout(s.restart);
         clearInterval(s.watch);
+        s.commands.length = 0;
         s.life.abort();
         s.stream?.getTracks().forEach(track => track.stop());
         s.recognition?.abort();
@@ -501,20 +502,39 @@
     const options = {langs:['nl-NL'], processLocally:true};
     paint('');
 
-    function deliver(s, text, original) {
+    async function deliver(s, text) {
       if (session !== s || document.hidden || !box.isConnected) return;
       const match = /^nox[,.!?]?\s+(.+)$/iu.exec(text.trim());
       if (!match) return;
       text = match[1];
       if (/^pauzeer[.!?]?$/i.test(text.trim())) return stop();
-      if (!original || busy()) return;
-      const current = observe();
-      if (current.identity !== original.identity || current.block !== original.block)
-        return stop('De selectie is gewijzigd. Geef de opdracht opnieuw.');
-      paint('Verwerkt');
-      Promise.resolve(accept(text, original)).finally(() => {
+      if (!s.original) return;
+      // Final results can arrive together or while a previous request is in
+      // flight. Keep each result bound to its own speech context until use.
+      if (s.commands.length >= 8) return stop('Te veel opdrachten tegelijk. Begin opnieuw.');
+      s.commands.push({text, original:s.original});
+      if (s.processing) return;
+      s.processing = true;
+      try {
+        while (session === s && s.commands.length) {
+          if (document.hidden || !box.isConnected || busy()) return stop();
+          const command = s.commands.shift();
+          const {original} = command;
+          const current = observe();
+          if (current.identity !== original.identity || current.block !== original.block)
+            return stop('De selectie is gewijzigd. Geef de opdracht opnieuw.');
+          paint('Verwerkt');
+          const marked = await accept(command.text, original);
+          // Only our own validated navigation may advance the cursor without
+          // a new speechstart. Never retarget results already in the queue.
+          if (marked && s.original === original) s.original = marked;
+        }
+      } catch {
+        if (session === s) stop('Opdracht niet verwerkt. Probeer opnieuw.');
+      } finally {
+        s.processing = false;
         if (session === s) paint('Luistert lokaal');
-      });
+      }
     }
     function listen(s) {
       if (session !== s) return;
@@ -524,10 +544,13 @@
       if (rec.processLocally !== true) return stop('Lokale herkenning ontbreekt.');
       rec.continuous = true;
       rec.interimResults = false;
-      let first = 0, original;
+      let first = 0;
+      // Chromium can emit a single speechstart for the whole recognition
+      // cycle. A final result (including background speech) does not end it.
+      s.original = null;
       const valid = () => session === s && s.recognition === rec;
       rec.onspeechstart = () => {
-        if (valid()) original = observe();
+        if (valid()) s.original = observe();
       };
       rec.onresult = event => {
         if (!valid()) return;
@@ -535,8 +558,7 @@
           const result = event.results[i];
           if (!result.isFinal) break;
           first = i+1;
-          deliver(s,result[0].transcript,original);
-          original = null;
+          deliver(s,result[0].transcript);
         }
       };
       rec.onerror = e => {
@@ -560,7 +582,7 @@
       if (!navigator.onLine) return stop('Je bent offline. Probeer opnieuw zodra je verbinding hebt.');
       if (!supported) return stop('Lokale Nederlandse herkenning is niet beschikbaar. Je kunt typen.');
       if (busy()) return stop('Rond eerst de huidige opdracht af.');
-      const s = session = {life:new AbortController()};
+      const s = session = {life:new AbortController(), commands:[]};
       const events = {signal:s.life.signal};
       const end = () => stop();
       for (const name of ['pagehide','offline','blur','popstate','hashchange']) window.addEventListener(name,end,events);
@@ -827,6 +849,7 @@
           const show = el('button', {type: 'button', class: 'btn-secondary', text: 'Bekijk markering'});
           show.addEventListener('click', () => { setOpen(false); editor.showMark(); });
           output.append(show);
+          if (spoken) return editor.observe();
         }
         if (answer.messages?.length) output.append(el('ul', {class: 'care-list'},
           ...answer.messages.map(text => el('li', {text}))));

@@ -30,8 +30,12 @@ async function exercise(name,page,owl,panel) {
       stop(){this.onend()}
       abort(){this.onend()}
     };
+    // Chromium can send many result events after just one speechstart.
     window.speak=(transcript,final=true)=>{
-      rec.onspeechstart();
+      if(!rec.speaking){
+        rec.speaking=true;
+        rec.onspeechstart();
+      }
       const result=Object.assign([{transcript}],{isFinal:final});
       rec.onresult({resultIndex:rec.index||0,results:[...Array(rec.index||0),result]});
       if(final)rec.index=(rec.index||0)+1;
@@ -200,7 +204,8 @@ async function exercise(name,page,owl,panel) {
   if(name==='spokenRange'||name==='spokenObject'){
     const compare=async(spoken)=>{
       const result=[];
-      const steps=object ? [['Selecteer het volgende kennisobject',/Gemarkeerd/]] :
+      const steps=object ? [['Selecteer het volgende kennisobject',/Gemarkeerd/],
+        ['Waarom kan ik niet opslaan?',/Actuele kaartcontrole/]] :
         [['Markeer de tweede zin',/tekens 31–57/],['Neem de vorige zin mee',/tekens 1–57/],
          ['Selecteer een kennisobject',/Bedoel je/],['Dat is geen uitzondering',spoken?/Geen veilige opdracht/:/herken ik niet/]];
       for(const [text,pattern] of steps){
@@ -237,10 +242,27 @@ async function exercise(name,page,owl,panel) {
   }
   if(name==='handsfree'){
     await panel.screenshot({path:output+'/handsfree.png'});
+    await say('Gewone achtergrondspraak.');
+    assert.deepEqual(requests,[]);
     await say('Nox, markeer de tweede zin.');
     await status.getByText('Gebruik geen zeep bij jeuk.',{exact:true}).waitFor();
     await say('Nox neem de vorige zin mee');
     await status.locator('strong').filter({hasText:blocks[0]}).waitFor();
+    assert.equal(await page.evaluate(()=>starts),1);
+    assert.deepEqual(requests,[...pair,...pair]);
+    // Deliver two new finals in the same event, then replay that event.
+    await page.evaluate(()=>{
+      const index=rec.index;
+      const finals=['Nox, markeer de tweede zin','Nox, neem de vorige zin mee']
+        .map(transcript=>Object.assign([{transcript}],{isFinal:true}));
+      const event={resultIndex:index,results:[...Array(index),...finals]};
+      rec.onresult(event);
+      rec.onresult(event);
+      rec.index+=finals.length;
+    });
+    await page.waitForFunction(()=>document.querySelector('.nox-mic-indicator').textContent==='Luistert lokaal');
+    await status.locator('strong').filter({hasText:blocks[0]}).waitFor();
+    assert.deepEqual(requests,[...pair,...pair,...pair,...pair]);
     await page.evaluate(()=>rec.onend());
     await page.waitForFunction(()=>starts===2);
     await page.waitForTimeout(3000);
@@ -249,7 +271,7 @@ async function exercise(name,page,owl,panel) {
     await status.getByText(/Bedoel je/).waitFor();
     await say('Nox, waarom kan ik niet opslaan?');
     await status.getByText(/Actuele kaartcontrole/).waitFor();
-    assert.deepEqual(requests,[...pair,...pair,...pair]);
+    assert.deepEqual(requests,[...pair,...pair,...pair,...pair,...pair]);
     await say('Nox, pauzeer');
   }
   if(name==='wake'){
@@ -297,6 +319,7 @@ async function exercise(name,page,owl,panel) {
     await start();
     await say('Nox markeer de tweede zin');
     await page.waitForFunction(()=>!!window.releaseReply);
+    await say('Nox, waarom kan ik niet opslaan?');
     await say('Nox, pauzeer');
     await stopped();
     await page.evaluate(()=>releaseReply());
@@ -320,6 +343,12 @@ async function exercise(name,page,owl,panel) {
     await page.evaluate(()=>rec.onresult({resultIndex:0,results:[
       Object.assign([{transcript:'Nox, markeer de tweede zin'}],{isFinal:true})
     ]}));
+    await stopped();
+    assert.deepEqual(requests,[]);
+    await start();
+    await say('Achtergrondspraak zonder opdracht.');
+    await page.locator('[data-source-block]').filter({hasText:blocks[0]}).click();
+    await say('Nox, markeer de tweede zin');
     await stopped();
     assert.deepEqual(requests,[]);
     const input=panel.locator('#nox-command');
