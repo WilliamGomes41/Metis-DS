@@ -1,0 +1,15 @@
+{
+ "commit":"c56aac4e2b433c2cf2c440b7dc004a0f6b3a5c1d",
+ "participants":0,"budget_usd":0,"owner":"William Gomes",
+ "cases":[
+  ["recommendation","🧼 Zeep staat in het register. Gebruik geen zeep bij jeuk.",30,57,"Gebruik geen zeep bij jeuk.",["hand","tekst","spraak"]],
+  ["definition","Oedeem komt vaak voor. Oedeem is een ophoping van vocht.",23,56,"Oedeem is een ophoping van vocht.",["tekst","spraak","hand"]],
+  ["factual_finding","Pijn staat op het formulier. De pijn neemt mogelijk af.",29,55,"De pijn neemt mogelijk af.",["spraak","hand","tekst"]]
+ ],
+ "selection":"Per taak alleen één nieuwe conceptkaart met gekozen type en letterlijk kernbereik [start,einde) in Unicode-codepunten. Geen verandering van de bestaande kaart. Opnieuw lezen na herladen.",
+ "navigation":"Van de eerste opgeslagen kaart naar de nieuwe kaart via de opgeslagen lijst. Geen mutatie.",
+ "quality":"Alle doelen, bronblokken, rollen, begrenzingen en bewoordingen exact. Human review of fiction and live recognition remain open.",
+ "stop":["lek","hoorbaar","onbevoegd","ongevraagd","andere_kaart","boomverbinding","onbedoelde_opslag","onbedoelde_microfoon"],
+ "decision":"Geen dagelijks gebruik zonder menselijke referentie, onafhankelijke privacy- en leveranciersbeoordeling, toestemming, volledige kwaliteit en aantoonbare tijdwinst of minder afleiding.",
+ "future":"Voorstel voor een aparte proef met zes onderzoekers, elk een unieke volgorde van de drie modi. Na elke taak hinder van 0 (geen) tot 4 (onderbroken), herstelacties en oordeel. Vereis bij minimaal vijf van zes onderzoekers minstens 10% kortere mediane taaktijd of minimaal één punt minder hinder, zonder verslechtering van de andere maat. Geen echte data. Bewaar alleen geaggregeerde uitkomsten. Geen extern gebruik zonder nieuw besluit."
+}

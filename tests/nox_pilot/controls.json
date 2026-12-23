@@ -1,0 +1,12 @@
+[
+  "tests.test_nox_shell::test_help_only_on_request",
+  "tests.test_nox_commands::test_no_model",
+  "tests.test_nox_annotate::test_once",
+  "tests.test_nox_annotate::test_help_only_on_request",
+  "tests.test_nox_source_selection::test_isolation",
+  "tests.test_nox_transcription::test_failure_does_not_echo_provider_content",
+  "tests.test_guideline_selection_overview::test_read_type_specific_fields_and_shared_context",
+  "tests.test_guideline_selection_overview::test_protect_bound_cards_and_read_only_access",
+  "tests.test_annotation_sharing_postgres::test_share_rolls_back_after_actual_second_write_and_replays_once",
+  "tests.test_annotation_sharing_postgres::test_directed_reuse_respects_all_three_questions_through_build"
+]
