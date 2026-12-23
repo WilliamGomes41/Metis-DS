@@ -33,7 +33,10 @@ async function exercise(name,page,owl,panel) {
     const path = new URL(request.url()).pathname;
     if(request.method()!=='GET'||/search|suggest|formation|application-proposal/.test(path)) {
       requests.push(path);
-      if(path.startsWith('/raad/')) assert.ok(!request.postData().includes('zeep'));
+      if(path.startsWith('/raad/')) {
+        const payload = request.postData();
+        for (const marker of ['zeep','Oedeem','andere alinea',tree]) assert.ok(!payload.includes(marker));
+      }
     }
   };
   page.on('request',record);
@@ -203,6 +206,32 @@ async function exercise(name,page,owl,panel) {
       await wait(/gewijzigd|lege kaart/);
       assert.equal(await highlight(),null);
     };
+    // Hand the already decoded answer back after leaving the tab. Aborting
+    // fetch alone cannot prevent an obsolete highlight in this case.
+    await page.evaluate(()=>{
+      const original=window.fetch;
+      window.fetch=async (url,options)=>{
+        const response=await original(url,options);
+        if(url==='/raad/opdrachten' && response.ok) {
+          window.fetch=original;
+          const body=await response.json();
+          response.json=()=>new Promise(resolve=>window.releaseOld=()=>resolve(body));
+        }
+        return response;
+      };
+    });
+    await send(second);
+    await page.waitForFunction(()=>!!window.releaseOld);
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{value:true,configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;
+      window.releaseOld();
+      return new Promise(requestAnimationFrame);
+    });
+    assert.equal(await status.innerText(),'');
+    assert.equal(await highlight(),null);
+    assert.deepEqual(await read('/browser-source'),snapshot);
     await delay(()=>question.selectOption('definition'));
     await delay(()=>block(2).click());
     await delay(()=>block(2).evaluate(node=>node.textContent='Bron gewijzigd.'));

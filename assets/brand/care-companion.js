@@ -6,6 +6,7 @@
   const root = document.querySelector('[data-care-companion]');
   if (!root || root.dataset.ready) return;
   root.dataset.ready = '1';
+  const disabled = new Set((root.dataset.disabled || '').split(' '));
   const toggle = root.querySelector('[data-care-toggle]');
   const panel = root.querySelector('.care-panel');
   const body = root.querySelector('[data-care-body]');
@@ -646,8 +647,10 @@
     const output = el('div', {class:'nox-answer', role:'status', 'aria-live':'polite'});
     const form = el('form', {class:'nox-compose'}, input, submit);
     let context, active, pending;
-    const clear = () => {
+    const revoke = payload => post('opdrachten', {...payload,cancel:true}, AbortSignal.timeout(5000)).catch(()=>{});
+    const clear = (keep = null) => {
       active?.abort();
+      if (pending && pending !== keep) revoke(pending.payload);
       if (pending) editor.forget();
       pending = active = context = null;
       submit.disabled = !input.value.trim();
@@ -656,7 +659,7 @@
     };
     let voiceRequest;
     const normalize = value => value.toLowerCase().trim().replace(/[.?!]$/, '').replace(/\s+/g, ' ');
-    const speech = speechControls({
+    const speech = disabled.has('speech') ? {stop() {}} : speechControls({
       observe:editor.observe,
       busy:() => !!(active || pending || input.value),
       cancel:() => {
@@ -673,7 +676,7 @@
         return run(text,snapshot);
       }
     });
-    panel.querySelector('#care-title').after(speech.indicator);
+    if (speech.indicator) panel.querySelector('#care-title').after(speech.indicator);
     input.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -758,7 +761,7 @@
       const original = spoken || confirmation?.plan.original || context;
       const cancel = pending && ['annuleer','annuleren','laat vervallen'].includes(text);
       input.value = '';
-      clear();
+      clear(confirmation);
       if (cancel || plan?.message) {
         output.textContent = cancel ? 'Geannuleerd. De kaart is ongewijzigd.' : plan.message;
         return;
@@ -807,7 +810,7 @@
         if (action === 'card' && result.kind === action) {
           if (!confirmation && !['search','document','sharing'].includes(plan.target.operation)) {
             if (!editor.showPlan(plan)) { output.textContent = editor.explain({kind:'stale'}).text; return; }
-            const choice = pending = {plan,payload};
+            const choice = pending = {plan,payload:{command,...permit.next}};
             const control = (label,style) => {
               const button = el('button', {type:'button',class:style,text:label});
               button.addEventListener('click', () => {
@@ -825,7 +828,7 @@
           clearTimeout(timeout);
           output.textContent = confirmation ? 'Kaart bijwerken…' : 'Zoeken…';
           const message = await editor.applyPlan(plan,command.request_id,async () =>
-            (await post('opdrachten',{...payload,receipt:true},AbortSignal.timeout(10000))).result);
+            (await post('opdrachten',{command,...permit.next,receipt:true},AbortSignal.timeout(10000))).result);
           if (!signal.aborted && message.manual) setOpen(false,false);
           else if (!signal.aborted) output.textContent = message;
           return;
@@ -888,7 +891,7 @@
         }
       }
     }
-    return el('section', {class:'care-section nox-workspace'}, output, form, speech.box, speech.status);
+    return el('section', {class:'care-section nox-workspace'}, output, form, ...(speech.box ? [speech.box, speech.status] : []));
   }
   // This adapter receives only a local mount point and a way out. No editor or document.
   function practiceLesson(host, leave) {
@@ -1092,7 +1095,7 @@
   }
 
   function attachCommands() {
-    if (embedded || panel.hidden || body.querySelector('#nox-command')) return;
+    if (disabled.has('commands') || embedded || panel.hidden || body.querySelector('#nox-command')) return;
     root.dispatchEvent(new CustomEvent('nox:editor', {detail: editor => {
       const help = el('div', {class:'nox-help', hidden:''}, ...body.querySelectorAll(':scope > :not(.care-movement)'));
       const close = panel.querySelector('[data-care-close]');
@@ -1188,6 +1191,7 @@
       setOpen(false);
       changeMode(next);
     }));
+    if (disabled.has('follow')) return controls;
     if (mode !== 'follow') add('Volg mij', 'follow');
     if (mode === 'follow') add('Zet vast', 'fixed');
     if (mode !== 'home') add('Terug naar onder', 'home');
@@ -1373,7 +1377,7 @@
   });
   toggle.addEventListener('click', event => {
     if (dragged && event.detail) { dragged = false; return; }
-    if (!event.detail) {
+    if (disabled.has('follow') || !event.detail) {
       clearTimeout(clickTimer);
       clickTimer = null;
       setOpen(panel.hidden);

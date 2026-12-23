@@ -7,6 +7,7 @@ authorization; a report is composed in the browser and never stored here.
 """
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from hashlib import sha256
 from html import escape
@@ -56,10 +57,12 @@ def markup(current: str = "") -> str:
     """Companion shell for authenticated navigation; content is built client side."""
     from src.request_diagnostics_v1 import deployed_commit
     from src.console_release_v1 import console_release
+    disabled = ' '.join(name for name in ('speech', 'commands', 'follow')
+                        if os.getenv('METIS_NOX_' + name.upper()) == '0')
     room = escape(current or "page", quote=True)
     commit = escape(deployed_commit() or "", quote=True)
     version = escape(console_release()["version"] or "", quote=True)
-    return f'''<div class="care-companion" data-care-companion data-room="{room}" data-commit="{commit}" data-version="{version}">
+    return f'''<div class="care-companion" data-care-companion data-disabled="{disabled}" data-room="{room}" data-commit="{commit}" data-version="{version}">
   <div class="care-panel" id="care-panel" role="dialog" aria-modal="false" aria-labelledby="care-title" hidden>
     <div class="care-panel-head">
       <h2 id="care-title">Nox</h2>
