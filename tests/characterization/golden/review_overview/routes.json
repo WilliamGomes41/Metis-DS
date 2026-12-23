@@ -502,6 +502,12 @@
       ]
     ],
     [
+      "/raad/transcriptie",
+      [
+        "POST"
+      ]
+    ],
+    [
       "/raad/weergavecontrole",
       [
         "GET"

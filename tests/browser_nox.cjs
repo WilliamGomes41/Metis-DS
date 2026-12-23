@@ -155,7 +155,7 @@ async function cards(page, owl) {
     await Promise.all([page.waitForURL(base + '/'), page.locator('button[type=submit]').click()]);
     const panel = page.locator('#care-panel');
     await page.screenshot({path:output + '/home.png'});
-    await ({single, help, offline, cards, ...require('./browser_nox_follow.cjs'), ...require('./browser_nox_commands.cjs'), ...require('./browser_nox_explain.cjs'), ...require('./browser_nox_source.cjs'), ...require('./browser_nox_annotate.cjs'), ...require('./browser_nox_practice.cjs')})[process.argv[2]](page, owl, panel);
+    await ({single, help, offline, cards, ...require('./browser_nox_follow.cjs'), ...require('./browser_nox_commands.cjs'), ...require('./browser_nox_explain.cjs'), ...require('./browser_nox_source.cjs'), ...require('./browser_nox_handsfree.cjs'), ...require('./browser_nox_annotate.cjs'), ...require('./browser_nox_practice.cjs')})[process.argv[2]](page, owl, panel);
     assert.equal(await page.evaluate(() => window.micStarts), 0);
     assert.equal(await page.getByRole('button',{name:/^Open Nox:/,includeHidden:true}).count(), 1);
     assert.deepEqual(errors, []);

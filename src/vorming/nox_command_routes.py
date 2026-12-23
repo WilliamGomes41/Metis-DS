@@ -4,6 +4,7 @@ import hmac
 import json
 import time
 from typing import Annotated, Literal
+from urllib.parse import unquote
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -13,7 +14,7 @@ from src import console_release_v1 as release, nox_knowledge_v1 as knowledge
 from src.console_error import ConsoleError
 from src.console_presentation_v1 import COOKIE
 from src.request_diagnostics_v1 import deployed_commit
-from src.vorming import annotation_editor_read_v1 as editor
+from src.vorming import annotation_editor_read_v1 as editor, nox_transcription
 from src.vorming.human_annotation_contract_v1 import DOCUMENT_ROLES, card_tasks
 
 Identifier = Annotated[str, Field(min_length=1, max_length=256)]
@@ -44,15 +45,9 @@ class Target(BaseModel):
         return self
 
 
-class Command(BaseModel):
+class CardContext(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid')
     route: Literal['/annotations']
-    action: Literal['findings', 'next', 'reason', 'recommendation', 'tree', 'view', 'preview', 'take', 'card']
-    target: Target | None = None
-    request_id: Nonce
-    tab_id: Nonce
-    context_id: Nonce
-    selection_id: Nonce | None
     snapshot_id: Identifier
     annotation_id: Identifier
     revision: int = Field(ge=0)
@@ -61,6 +56,15 @@ class Command(BaseModel):
     objects_revision: Identifier
     extraction_hash: Identifier
     normalization: Identifier
+
+
+class Command(CardContext):
+    action: Literal['findings', 'next', 'reason', 'recommendation', 'tree', 'view', 'preview', 'take', 'card']
+    target: Target | None = None
+    request_id: Nonce
+    tab_id: Nonce
+    context_id: Nonce
+    selection_id: Nonce | None
 
     @model_validator(mode='after')
     def scoped(self):
@@ -85,16 +89,57 @@ def ticket(session, account, command, expires):
 
 
 def authorize(console, actor_id, command):
-    target = command.target
+    target = command.target if isinstance(command, Command) else None
     expected_question = target.question if target and target.operation not in ('question', 'document') else None
     actual = editor.basis(console, actor_id=actor_id, snapshot_id=command.snapshot_id,
                           annotation_id=command.annotation_id, expected_objects_revision=command.objects_revision,
                           expected_question=expected_question,
-                          required_class='beslisboom' if command.action == 'tree' else 'richtlijn')
+                          required_class='beslisboom' if isinstance(command, Command) and command.action == 'tree' else 'richtlijn')
     return all(getattr(command, key) == value for key, value in actual.items())
 
 
 def install(app, console, require):
+    @app.post('/raad/transcriptie')
+    async def transcript(request: Request):
+        def reply(status, **body):
+            return JSONResponse(body, status_code=status, headers=HEADERS)
+
+        if (not nox_transcription.enabled() or not request.cookies.get(COOKIE)
+                or getattr(request.state, 'view_check_account', None) is not None
+                or request.headers.get('x-nox') != 'annotations'):
+            return reply(403)
+        mime = request.headers.get('content-type')
+        if mime not in ('audio/webm', 'audio/mp4'):
+            return reply(415)
+        context = request.headers.get('x-nox-context', '')
+        if len(context) > 4096:
+            return reply(413)
+        try:
+            actor = await asyncio.to_thread(require, request)
+            command = CardContext.model_validate_json(unquote(context))
+            account = actor['account_id']
+            if not await asyncio.to_thread(authorize, console, account, command):
+                return reply(409)
+            audio = bytearray()
+            async for part in request.stream():
+                if len(audio) + len(part) > 512_000:
+                    return reply(413)
+                audio.extend(part)
+            if not (audio.startswith(b'\x1aE\xdf\xa3') if mime == 'audio/webm' else audio[4:8] == b'ftyp'):
+                return reply(422)
+            text = await asyncio.to_thread(nox_transcription.transcribe, bytes(audio), mime)
+            if (await asyncio.to_thread(require, request))['account_id'] != account:
+                return reply(403)
+            if not await asyncio.to_thread(authorize, console, account, command):
+                return reply(409)
+            return reply(200, text=text)
+        except ValidationError:
+            return reply(422)
+        except ConsoleError:
+            return reply(403)
+        except (ValueError, OSError):
+            return reply(502)
+
     @app.post('/raad/sessies')
     @app.post('/raad/opdrachten')
     async def read_command(request: Request):

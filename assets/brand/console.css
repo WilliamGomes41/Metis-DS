@@ -2628,3 +2628,11 @@ html[data-theme="dark"] mark.broncontext-marked { color: #1f2933; }
   [data-session-warning]:not([hidden]) { animation-name: metis-reveal-down; animation-duration: 200ms; }
   .publication-room .banner.ok { animation-name: metis-reveal-banner; animation-duration: 240ms; }
 }
+
+.care-panel .nox-speech { margin-block: .6rem; }
+.care-panel .nox-speech summary { cursor: pointer; font-weight: 600; }
+.care-panel .nox-speech button[hidden] { display: none; }
+.care-panel .nox-speech [aria-live] { margin-top: .5rem; }
+.care-panel .nox-speech[data-listening="true"] summary { text-decoration: underline; }
+.care-panel .nox-speech button:disabled { color: var(--text); border-color: var(--line); cursor: not-allowed; }
+.care-panel .nox-mic-indicator { font-size: .9rem; font-weight: 600; padding-inline: .5rem; }
