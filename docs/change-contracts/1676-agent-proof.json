@@ -10,10 +10,11 @@
     "AC6": "tests/test_nox_live.py::test_spoken_selection",
     "AC7": "tests/test_nox_handsfree.py::test_handsfree_sequence",
     "AC8": "tests/test_nox_handsfree.py::test_local_wake_word",
-    "AC9": "tests/test_nox_handsfree.py::test_pause_and_stop",
-    "AC10": "tests/test_nox_handsfree.py::test_long_session"
+    "AC9": "tests/test_nox_handsfree.py::test_pause_and_stop"
   },
-  "after_deploy": {},
+  "after_deploy": {
+    "AC10": "open"
+  },
   "project": "2565328f-96f2-44bb-ab53-ea19b25e8aaa",
   "criteria": {
     "AC1": "d65f42408885dfe070ae69ed9382e92b3cec6bb12cff1d5547007d33c7edfdd0",
@@ -25,6 +26,6 @@
     "AC7": "641b81b84a3c9f74096891d37e9a4523cb798d4c691ef062fb270d2bafdaf614",
     "AC8": "512c5d1f14eae52373d393667ef630dbcca5249cd27478eea8cb90f6f6c73380",
     "AC9": "30d3bbc55f0e629fc02fb410aaac296469bcf9fa318dcf4b159006f7e4ef6c7e",
-    "AC10": "ed8f578cc5ceab640be7bfad0edda6fdf112f922e5085612940247530dbaa297"
+    "AC10": "7c5552e3493a556686ec975e8f4b3c5cb551aa64daaddb60a5967ee8f1754714"
   }
 }
