@@ -243,6 +243,8 @@ async function exercise(name,page,owl,panel) {
     await status.locator('strong').filter({hasText:blocks[0]}).waitFor();
     await page.evaluate(()=>rec.onend());
     await page.waitForFunction(()=>starts===2);
+    await page.waitForTimeout(3000);
+    assert.equal(await page.evaluate(()=>tracks.length),1);
     await say('Nox, selecteer het volgende kennisobject.');
     await status.getByText(/Bedoel je/).waitFor();
     await say('Nox, waarom kan ik niet opslaan?');
@@ -261,6 +263,14 @@ async function exercise(name,page,owl,panel) {
     await say('Nox, pauzeer');
     await say('Nox, markeer de tweede zin');
     assert.deepEqual(requests,[]);
+    const count=await page.evaluate(()=>tracks.length);
+    await page.evaluate(()=>SpeechRecognition.available=async()=>'unavailable');
+    await hands.click();
+    await panel.getByText(/niet beschikbaar/).waitFor();
+    await stopped();
+    assert.equal(await page.evaluate(()=>tracks.length),count);
+    assert.ok(await panel.locator('#nox-command').isEditable());
+    assert.deepEqual(requests,[]);
   }
   if(name==='pause'){
     await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
@@ -269,12 +279,38 @@ async function exercise(name,page,owl,panel) {
     await page.evaluate(()=>document.querySelector('[data-care-companion]').dispatchEvent(new Event('nox:reset')));
     await stopped();
     await start();
-    await page.route('**/raad/opdrachten',async route=>{
-      await say('Nox, pauzeer');
-      await route.abort().catch(()=>{});
-    });
-    await say('Nox markeer de tweede zin');
+    await page.evaluate(()=>window.dispatchEvent(new Event('popstate')));
     await stopped();
+    // Delay a successful reply after reading its body, so aborting the network
+    // alone cannot keep an obsolete command from affecting the editor.
+    await page.evaluate(()=>{
+      const fetchNow=window.fetch;
+      window.fetch=async (url,options)=>{
+        const response=await fetchNow(url,options);
+        if(url==='/raad/opdrachten' && response.ok){
+          const payload=await response.json();
+          response.json=()=>new Promise(resolve=>window.releaseReply=()=>resolve(payload));
+        }
+        return response;
+      };
+    });
+    await start();
+    await say('Nox markeer de tweede zin');
+    await page.waitForFunction(()=>!!window.releaseReply);
+    await say('Nox, pauzeer');
+    await stopped();
+    await page.evaluate(()=>releaseReply());
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+    assert.deepEqual(requests,pair);
+    assert.equal(await page.evaluate(()=>CSS.highlights.has('nox-candidate')),false);
+    await start();
+    await stop.click();
+    await stopped();
+    await page.route('**/session/status',route=>route.fulfill({json:{remaining_seconds:0}}));
+    await start();
+    await panel.getByText('Controleer je sessie.').waitFor({timeout:25000});
+    await stopped();
+    await say('Nox markeer de tweede zin');
     assert.deepEqual(requests,pair);
     assert.equal(await page.evaluate(()=>CSS.highlights.has('nox-candidate')),false);
   }
