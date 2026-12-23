@@ -1,10 +1,18 @@
 # Karakterisering ingest en reviewruimte
 
-## Huidige controle (MET-300)
+## Huidige controle (MET-359)
 
 De referentie meet 35 scenario’s op PostgreSQL met de productcode van
-`04df80fedf999eb29398628c41b2a4d2c23610e7`. De dertien modules onder `MODULES`
+`7886ce07ea26d413bbc5a0f99d05fa639ec9f540`. De dertien modules onder `MODULES`
 in `check_evidence.py` bepalen zowel de meetopdracht als de verwachte bestanden.
+
+De hermeting met Python 3.12 voor MET-359 gaf dezelfde uitgevoerde en
+ontbrekende regels en vertakkingen als de vorige referentie op `7fbe93aa`.
+Alleen de AST-hash van `src/console/origin_policy.py` veranderde door toevoeging
+van `/raad/transcriptie` aan de herkomstcontrole. De 35 scenario’s bewijzen de
+werking van die nieuwe route niet. De gerichte test
+[`test_disabled_and_denied`](../test_nox_transcription.py) controleert onder
+meer de weigering van een POST zonder herkomst.
 
 - `test_review_room.py` oefent de reviewruimte, index, eerste kaart en broncontext.
 - `test_review_overview.py` oefent de index, inventaris, werkbord en proportionele
