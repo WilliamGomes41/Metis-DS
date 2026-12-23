@@ -53,6 +53,7 @@ async function exercise(name,page,owl,panel) {
   await prepared();
   await owl.click();
   const voice=panel.locator('.nox-speech');
+  await voice.waitFor();
   const status=panel.locator('.care-section:has(#nox-command) [role=status]');
   const requests=[],actions=[];
   const before=await read('/browser-domain-state');
@@ -61,15 +62,42 @@ async function exercise(name,page,owl,panel) {
     if(req.method()!=='GET'||/search|suggest/.test(path))requests.push(path);
     if(path==='/raad/opdrachten')actions.push(req.postDataJSON().command.action);
   });
-  await voice.locator('summary').click();
-  const hands=voice.getByRole('button',{name:'Handsfree'});
+  const hands=voice.getByRole('button',{name:'Praat'});
   assert.equal(await page.evaluate(()=>tracks.length),0);
+  const stop=voice.getByRole('button',{name:'Stop',exact:true});
+  assert.deepEqual(await voice.locator('button').allTextContents(),['Praat','Stop']);
+  assert.ok(await stop.isDisabled());
+  assert.doesNotMatch(await panel.innerText(),/Volg mij|Live oefenen|10 seconden|Houd ingedrukt|Meer opdrachten/);
+  assert.ok(await panel.getByPlaceholder('Vraag iets aan Nox…').isVisible());
+  if(name==='handsfree'){
+    const input=panel.locator('#nox-command');
+    const send=panel.getByRole('button',{name:'Verstuur tekst'});
+    assert.ok(await send.isDisabled());
+    await panel.screenshot({path:output+'/idle.png'});
+    for(const width of [320,390,1440]){
+      await page.setViewportSize({width,height:width===1440?940:667});
+      assert.ok(await panel.evaluate(n=>n.scrollWidth<=n.clientWidth && n.scrollHeight<=n.clientHeight));
+      const field=await input.boundingBox(), mic=await hands.boundingBox(), end=await stop.boundingBox();
+      assert.ok(field.height>=120 && field.y+field.height<=mic.y && mic.y===end.y);
+      assert.ok(mic.x+mic.width<end.x && end.y+end.height<=page.viewportSize().height);
+      if(width===390)await panel.screenshot({path:output+'/mobile-idle.png'});
+    }
+    await input.fill('Waarom kan ik');
+    await input.press('Shift+Enter');
+    await input.pressSequentially('niet opslaan?');
+    assert.equal(await input.inputValue(),'Waarom kan ik\nniet opslaan?');
+    assert.ok(await send.isEnabled());
+    await input.fill('');
+    assert.deepEqual(requests,[]);
+  }
   const start=async()=>{
     await hands.click();
-    await voice.getByText(/Luistert lokaal/).waitFor();
+    await panel.getByText(/Luistert lokaal/).waitFor();
   };
   const stopped=async()=>{
-    await voice.getByText(/Microfoon uit/).waitFor();
+    await panel.locator('.nox-mic-indicator').waitFor({state:'hidden'});
+    assert.ok(await stop.isDisabled());
+    assert.ok(await hands.isEnabled());
     assert.ok(await page.evaluate(()=>tracks.every(t=>t.readyState==='ended')));
   };
   const say=text=>page.evaluate(t=>speak(t),text);
@@ -80,7 +108,7 @@ async function exercise(name,page,owl,panel) {
     await input.fill(text);
     await input.press('Enter');
   };
-  if(name==='silent'){
+  if(name==='silentVoice'){
     const audio=[];
     page.on('response',response=>{
       if(response.headers()['content-type']?.startsWith('audio/')) audio.push(response.url());
@@ -89,8 +117,8 @@ async function exercise(name,page,owl,panel) {
     await status.getByText(/Actuele kaartcontrole/).waitFor();
     await say('Nox, pauzeer');
     await stopped();
-    await voice.getByRole('button',{name:'10 seconden'}).click();
-    await voice.getByText(/Luistert lokaal/).waitFor();
+    await start();
+    await stop.click();
     await stopped();
     assert.equal(await page.locator('audio,video').count(),0);
     assert.deepEqual(audio,[]);
@@ -113,7 +141,7 @@ async function exercise(name,page,owl,panel) {
     assert.equal(await page.evaluate(()=>starts),1);
     await page.evaluate(()=>window.deny=true);
     await hands.click();
-    await voice.getByText(/Geen microfoontoegang/).waitFor();
+    await panel.getByText(/Geen microfoontoegang/).waitFor();
     await stopped();
     await page.evaluate(()=>window.deny=false);
     for(const event of ['offline','nox:reset']){
@@ -132,7 +160,6 @@ async function exercise(name,page,owl,panel) {
     assert.equal(await page.evaluate(()=>sessionStorage.getItem('nox-track-stop')),'ended');
     assert.equal(await page.evaluate(()=>starts),0);
     if(!await panel.isVisible())await owl.click();
-    if(!await hands.isVisible())await voice.locator('summary').click();
     await start();
     await page.evaluate(()=>{
       sessionStorage.removeItem('nox-track-stop');
@@ -207,7 +234,6 @@ async function exercise(name,page,owl,panel) {
     await panel.locator('#nox-command').waitFor();
     assert.deepEqual(await compare(false),spoken);
     assert.equal(await page.evaluate(()=>starts),0);
-    await voice.locator('summary').click();
   }
   if(name==='handsfree'){
     await panel.screenshot({path:output+'/handsfree.png'});
@@ -260,23 +286,22 @@ async function exercise(name,page,owl,panel) {
     ]}));
     await stopped();
     assert.deepEqual(requests,[]);
-    const hold=voice.getByRole('button',{name:'Houd ingedrukt'});
-    await hold.focus();
-    await page.keyboard.down('Space');
-    await voice.getByText(/Neemt opdracht op/).waitFor();
-    await say('Waarom kan ik niet opslaan?');
-    await page.keyboard.up('Space');
+    const input=panel.locator('#nox-command');
+    await start();
+    await input.fill('Waarom kan ik niet opslaan?');
     await stopped();
-    assert.equal(await panel.locator('#nox-command').inputValue(),'Waarom kan ik niet opslaan?');
+    await panel.screenshot({path:output+'/draft.png'});
+    assert.equal(await input.inputValue(),'Waarom kan ik niet opslaan?');
     assert.deepEqual(requests,[]);
-    await panel.getByRole('button',{name:'Vraag',exact:true}).click();
+    await panel.getByRole('button',{name:'Verstuur tekst'}).click();
     await status.getByText(/Actuele kaartcontrole/).waitFor();
     assert.deepEqual(requests,pair);
-    await voice.locator('summary').click();
+    await panel.screenshot({path:output+'/answer.png'});
     await page.evaluate(()=>SpeechRecognition.available=async()=>'unavailable');
-    await voice.locator('summary').click();
-    await voice.getByText(/niet beschikbaar/).waitFor();
-    assert.ok(await hands.isDisabled());
+    await hands.click();
+    await panel.getByText(/niet beschikbaar/).waitFor();
+    await stopped();
+    assert.ok(await input.isEditable());
   }
   if(name==='cycles'){
     for(let i=1;i<=5;i++){
@@ -285,7 +310,7 @@ async function exercise(name,page,owl,panel) {
     }
     await say('Nox, waarom kan ik niet opslaan?');
     await status.getByText(/Actuele kaartcontrole/).waitFor();
-    await voice.getByRole('button',{name:'Stop luisteren'}).click();
+    await stop.click();
     assert.deepEqual(requests,pair);
     assert.equal(await page.evaluate(()=>tracks.length),1);
     await page.setViewportSize({width:390,height:844});
@@ -296,4 +321,4 @@ async function exercise(name,page,owl,panel) {
   assert.deepEqual(await read('/browser-domain-state'),before);
 }
 module.exports=Object.fromEntries(['handsfree','wake','pause','cycles','dictation',
-  'silent','stopTracks','helpOnly','intent','nextTurn','spokenRange','spokenObject'].map(n=>[n,exercise.bind(null,n)]));
+  'silentVoice','stopTracks','helpOnly','intent','nextTurn','spokenRange','spokenObject'].map(n=>[n,exercise.bind(null,n)]));

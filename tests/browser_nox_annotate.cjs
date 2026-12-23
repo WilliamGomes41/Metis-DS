@@ -15,7 +15,7 @@ async function exercise(name,page,owl,panel) {
   const question=page.locator('#annotation-question');
   const open=async()=>{
     if(!await panel.isVisible()) await owl.click();
-    await panel.locator('[aria-busy=false]').waitFor();
+    await panel.locator('[aria-busy=false]').waitFor({state:'attached'});
   };
   const send=async text=>{
     await open();

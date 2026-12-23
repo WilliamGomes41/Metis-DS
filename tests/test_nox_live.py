@@ -35,7 +35,7 @@ def test_silent(workplace, monkeypatch):
 
     monkeypatch.setattr(nox_transcription, 'build_opener', lambda *_: Stub())
     assert nox_transcription.transcribe(b'fixture', 'audio/webm') == 'Controleer de kaart'
-    check(workplace, 'silent')
+    check(workplace, 'silentVoice')
 
 
 def test_stop(workplace):

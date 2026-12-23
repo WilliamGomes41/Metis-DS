@@ -36,5 +36,5 @@ def test_long_session(workplace):
     check(workplace, 'cycles')
 
 
-def test_changed_selection_and_held_draft(workplace):
+def test_changed_selection_and_typed_draft(workplace):
     check(workplace, 'dictation')
