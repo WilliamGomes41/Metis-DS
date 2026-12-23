@@ -1,0 +1,31 @@
+{
+  "linear": "MET-361",
+  "github": 1680,
+  "tests": {
+    "AC6": "tests/test_nox_pilot.py::test_matrix",
+    "AC7": "tests/test_nox_pilot.py::test_decision",
+    "AC8": "tests/test_nox_pilot.py::test_stop",
+    "AC9": "tests/test_nox_pilot.py::test_help_only_on_request",
+    "AC10": "tests/test_nox_pilot.py::test_selection_comparison"
+  },
+  "after_deploy": {
+    "AC1": "open",
+    "AC2": "open",
+    "AC3": "open",
+    "AC4": "open",
+    "AC5": "open"
+  },
+  "project": "2565328f-96f2-44bb-ab53-ea19b25e8aaa",
+  "criteria": {
+    "AC1": "70ccca73659d146948c38161efa8c2dfa27da692dfd04d9bd3a6b48e7e90a8fd",
+    "AC2": "aeb95b3e1843500fcb7d14c28ad2a8238c1f8de484ef0237a7955f7435e42425",
+    "AC3": "5e8f9478f4c6f37511be5ab703fc32e2a530083d6a22e7af3d7e851990773a63",
+    "AC4": "783d53447db008c3d27a132eacef8998bd5f3b5942cfef05ca6aafc96b7d3761",
+    "AC5": "3bff0dac0c8298fec387a608e6a917f0aa071447dc7a740302f079cd2ac692b1",
+    "AC6": "f0aaea58c3d6750673cdbd9800be64bc5229b5caa05f4f9d8324a8182cdba52b",
+    "AC7": "d2a2d7957b1ede1399bd0a1c96b193df7c55190715f7ae7139da636d816aa142",
+    "AC8": "296b5a492d3954b5a0f3c6c2b10d3b9b61db449cf431f46c8f85b96fa299c419",
+    "AC9": "be79893add384a6e04852e58c6979b4ad6caa71d406b7f53e7ba52abe672d17d",
+    "AC10": "5aeb25a02ff9d715e36ee5739a2c697178351e668578e8f12c68af7f2010f73f"
+  }
+}
