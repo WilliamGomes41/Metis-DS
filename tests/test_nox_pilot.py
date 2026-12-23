@@ -5,7 +5,10 @@
 # release-control-evidence: releasebewijs incomplete data cannot justify approval in test_decision and test_stop
 """
 import json
+import re
 from hashlib import sha256
+
+import pytest
 
 from tests.nox_pilot.decision import ROOT, PLAN, compare, decision, summary
 
@@ -22,13 +25,15 @@ def test_matrix():
     for case in PLAN['cases']:
         group = [r for r in rows if r['kind']==case[0]]
         assert all(r['revision']==r['writes'] for r in group)
+        assert all(re.fullmatch(r'[0-9a-f]{64}', r['fingerprint']) for r in group)
         assert len({r['fingerprint'] for r in group})==1
         assert len({r['revision'] for r in group if r['mode']!='hand'})==1
         assert all(r['revision']==(3 if r['mode']=='hand' else 2) for r in group)
         assert all(compare(case,r)['correct'] for r in group)
     shared=json.loads((ROOT/'shared.json').read_text())
     assert [r['mode'] for r in shared]==['tekst','hand','spraak']
-    assert all(r['others_unchanged'] and r['condition_unchanged'] and
+    assert all(type(r['nav_ms']) is int and r['nav_ms'] > 0 for r in shared)
+    assert all(r['others_unchanged'] is True and r['condition_unchanged'] is True and
                (r['role'],r['start'],r['end'])==('exception',8,25) for r in shared)
     for mode in ('hand','tekst','spraak'):
         assert sorted(r['order'] for r in rows if r['mode']==mode)==[1,2,3]
@@ -46,26 +51,41 @@ def test_decision():
         assert all(x>0 for x in s['median_ms'].values())
     assert summary(rows[1:])['hand']['correct_tasks']==2
     assert summary([])['hand']['usd_per_correct'] is None
+    with pytest.raises(ValueError, match='dubbele meting'):
+        summary(rows + rows[:1])
+    for value in (0, -1, True, None):
+        with pytest.raises(ValueError, match='nav_ms'):
+            summary([dict(rows[0], nav_ms=value), *rows[1:]])
+    with pytest.raises(ValueError, match='korter'):
+        summary([dict(rows[0], total_ms=1, select_ms=2)])
 
 
 def test_stop():
     conditions=dict(reviewed=True,privacy=True,supplier=True,consent=True,matched=True,benefit=True,authorized=True)
     for event in ('lek','hoorbaar','onbevoegd','andere_kaart','ongevraagd','boomverbinding','onbedoelde_opslag','onbedoelde_microfoon'):
         assert decision([event], **conditions)=='STOP'
+    assert decision([], **conditions) == 'VOORLEGGEN AAN PROJECTEIGENAAR'
     for key in conditions:
-        assert decision([], **{**conditions,key:False})=='GEEN VRIJGAVE'
+        for missing in (False, None, 'false'):
+            assert decision([], **{**conditions, key: missing}) == 'GEEN VRIJGAVE'
 
 
 def test_help_only_on_request():
     assert all(r['calls']==(0 if r['mode']=='hand' else 3) for r in rows)
     checks=json.loads((ROOT/'controls.json').read_text())
     assert len(set(checks)) == len(checks) == 10
-    for name in ('test_help_only_on_request','test_no_model','test_once','test_isolation',
-                 'test_failure_does_not_echo_provider_content','test_read_type_specific_fields_and_shared_context',
-                 'test_protect_bound_cards_and_read_only_access','test_share_rolls_back_after_actual_second_write_and_replays_once',
-                 'test_directed_reuse_respects_all_three_questions_through_build'):
-        assert any('::'+name in n for n in checks)
-    assert sum('::test_help_only_on_request' in n for n in checks)>=2
+    assert set(checks) == {
+        'tests.test_nox_shell::test_help_only_on_request',
+        'tests.test_nox_commands::test_no_model',
+        'tests.test_nox_annotate::test_once',
+        'tests.test_nox_annotate::test_help_only_on_request',
+        'tests.test_nox_source_selection::test_isolation',
+        'tests.test_nox_transcription::test_failure_does_not_echo_provider_content',
+        'tests.test_guideline_selection_overview::test_read_type_specific_fields_and_shared_context',
+        'tests.test_guideline_selection_overview::test_protect_bound_cards_and_read_only_access',
+        'tests.test_annotation_sharing_postgres::test_share_rolls_back_after_actual_second_write_and_replays_once',
+        'tests.test_annotation_sharing_postgres::test_directed_reuse_respects_all_three_questions_through_build',
+    }
 
 
 def test_selection_comparison():
@@ -77,4 +97,6 @@ def test_selection_comparison():
     assert compare(case,dict(rows[0], start=None))['missed']
     assert compare(case,dict(rows[0], block_match=False))['wrong']
     assert not compare(case,dict(rows[0],nav_match=False))['navigation']
+    assert compare(case,dict(rows[0],exact='false'))['wrong']
+    assert compare(case,dict(rows[0],block_match='false'))['wrong']
     assert compare(PLAN['cases'][2],dict(rows[-1],end=42))['uncertainty']

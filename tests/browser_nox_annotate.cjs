@@ -330,7 +330,10 @@ async function exercise(name,page,owl,panel) {
     await ask('Uitzondering',/Toepassen/);
     const other=await page.context().browser().newPage({storageState:await page.context().storageState()});
     await other.goto(page.url());
-    await other.locator('#annotation-question').waitFor();
+    // The question is already visible while /annotations/card-basis is pending.
+    // Wait for the editor to install the selection handlers on this saved card.
+    await other.locator('#annotation-editor-inputs:enabled').waitFor({state:'attached'});
+    assert.equal(await other.locator('#annotation-question').inputValue(),'recommendation');
     const saved=other.waitForResponse(r=>r.url().endsWith('/annotations/api') && r.request().method()==='POST');
     await selectText(other,other.locator('[data-source-block]').filter({hasText:texts[3]}),texts[3]);
     assert.ok((await saved).ok());
