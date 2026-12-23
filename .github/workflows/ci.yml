@@ -411,7 +411,8 @@ jobs:
     needs: [change-contract, architecture-boundaries]
     # Keep the OS compatible with the pinned Playwright in install-test-browser.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Leave room for setup and evidence upload around the full Chromium run.
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16

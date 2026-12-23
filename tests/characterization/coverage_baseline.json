@@ -1,5 +1,5 @@
 {
-  "base": "7fbe93aa4a3636fde5f45f5c2586523037f8de95",
+  "base": "7886ce07ea26d413bbc5a0f99d05fa639ec9f540",
   "modules": {
     "src/operations_console_v1.py": {
       "ast_sha256": "5060b9c1d74e286e1ac1b6ddd8fb77b3793cd0b37001e65b429e8adc1a6ead00",
@@ -23,7 +23,7 @@
       "missing_branches": ""
     },
     "src/console/origin_policy.py": {
-      "ast_sha256": "73e88ff7156f11bd40ca920227422301c9f4c6039027b7d9acbb349003814ac9",
+      "ast_sha256": "aad8f4fd48e50b1a5a5ca341696bbd3a791584691f15dc47236f28bde663e052",
       "executed_lines": "2 3 6 7 8 23 27 40 46",
       "missing_lines": "9 10 19 20 24 31 32 33 34 35 36 37 42 43 48",
       "executed_branches": "7:8",
