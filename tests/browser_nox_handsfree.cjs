@@ -3,13 +3,18 @@ const {METIS_BROWSER_BASE:base, METIS_BROWSER_OUTPUT:output} = process.env;
 const read = async path => (await fetch(base+path)).json();
 
 async function exercise(name,page,owl,panel) {
-  const {document:sid,blocks}=await read('/browser-source');
+  const object=name==='spokenObject';
+  const {document:sid,blocks,ids}=await read(object?'/browser-commands':'/browser-source');
   await page.addInitScript(()=>{
     document.addEventListener('metis:annotation-cards-loaded',()=>window.loaded=true);
     window.tracks=[];
     window.starts=0;
     navigator.mediaDevices.getUserMedia=async ()=>{
-      const track=Object.assign(new EventTarget(),{readyState:'live',stop(){this.readyState='ended'}});
+      if(window.deny)throw new DOMException('Denied','NotAllowedError');
+      const track=Object.assign(new EventTarget(),{readyState:'live',stop(){
+        this.readyState='ended';
+        sessionStorage.setItem('nox-track-stop',this.readyState);
+      }});
       tracks.push(track);
       return {getTracks:()=>[track],getAudioTracks:()=>[track],get active(){return track.readyState==='live'}};
     };
@@ -34,17 +39,27 @@ async function exercise(name,page,owl,panel) {
     speechSynthesis.speak=HTMLMediaElement.prototype.play=()=>{throw Error('Unexpected playback')};
   });
   page.setDefaultTimeout(15500);
-  await page.goto(base+'/annotations?document='+sid);
-  await page.waitForFunction(()=>window.loaded);
-  await page.locator('#annotation-question').selectOption('recommendation');
-  await page.locator('[data-source-block]').filter({hasText:blocks[0]}).click();
+  async function prepared(){
+    if(object){
+      await page.locator('#annotation-saved-list li[data-annotation-id]').nth(3).waitFor({state:'attached'});
+      await page.locator('#annotation-simple-notes li').first().waitFor({state:'attached'});
+    }else{
+      await page.waitForFunction(()=>window.loaded);
+      await page.locator('#annotation-question').selectOption('recommendation');
+      await page.locator('[data-source-block]').filter({hasText:blocks[0]}).click();
+    }
+  }
+  await page.goto(base+'/annotations?document='+sid+(object?'&annotation='+ids.Controleer:''));
+  await prepared();
   await owl.click();
   const voice=panel.locator('.nox-speech');
   const status=panel.locator('.care-section:has(#nox-command) [role=status]');
-  const requests=[];
+  const requests=[],actions=[];
   const before=await read('/browser-domain-state');
   page.on('request',req=>{
-    if(req.method()!=='GET')requests.push(new URL(req.url()).pathname);
+    const path=new URL(req.url()).pathname;
+    if(req.method()!=='GET'||/search|suggest/.test(path))requests.push(path);
+    if(path==='/raad/opdrachten')actions.push(req.postDataJSON().command.action);
   });
   await voice.locator('summary').click();
   const hands=voice.getByRole('button',{name:'Handsfree'});
@@ -60,6 +75,140 @@ async function exercise(name,page,owl,panel) {
   const say=text=>page.evaluate(t=>speak(t),text);
   const pair=['/raad/sessies','/raad/opdrachten'];
   await start();
+  const type=async text=>{
+    const input=panel.locator('#nox-command');
+    await input.fill(text);
+    await input.press('Enter');
+  };
+  if(name==='silent'){
+    const audio=[];
+    page.on('response',response=>{
+      if(response.headers()['content-type']?.startsWith('audio/')) audio.push(response.url());
+    });
+    await say('Nox, waarom kan ik niet opslaan?');
+    await status.getByText(/Actuele kaartcontrole/).waitFor();
+    await say('Nox, pauzeer');
+    await stopped();
+    await voice.getByRole('button',{name:'10 seconden'}).click();
+    await voice.getByText(/Luistert lokaal/).waitFor();
+    await stopped();
+    assert.equal(await page.locator('audio,video').count(),0);
+    assert.deepEqual(audio,[]);
+    assert.deepEqual(requests,pair);
+  }
+  if(name==='stopTracks'){
+    const other=await page.context().newPage();
+    await other.goto(base+'/browser-manifest');
+    await page.bringToFront();
+    assert.equal(await other.evaluate(()=>navigator.locks.request('metis-nox-microphone',
+      {ifAvailable:true},lock=>Boolean(lock))),false);
+    await other.close();
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{value:true,configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await stopped();
+    assert.equal(await page.evaluate(()=>starts),1);
+    await page.evaluate(()=>window.deny=true);
+    await hands.click();
+    await voice.getByText(/Geen microfoontoegang/).waitFor();
+    await stopped();
+    await page.evaluate(()=>window.deny=false);
+    for(const event of ['offline','nox:reset']){
+      await start();
+      await page.evaluate(e=>(e==='offline'?window:document.querySelector('[data-care-companion]'))
+        .dispatchEvent(new Event(e)),event);
+      await stopped();
+    }
+    await start();
+    await say('Nox, pauzeer');
+    await stopped();
+    await start();
+    await page.evaluate(()=>sessionStorage.removeItem('nox-track-stop'));
+    await page.reload();
+    await page.waitForFunction(()=>window.loaded);
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem('nox-track-stop')),'ended');
+    assert.equal(await page.evaluate(()=>starts),0);
+    if(!await panel.isVisible())await owl.click();
+    if(!await hands.isVisible())await voice.locator('summary').click();
+    await start();
+    await page.evaluate(()=>{
+      sessionStorage.removeItem('nox-track-stop');
+      document.querySelector('form[action="/logout"]').requestSubmit();
+    });
+    await page.waitForURL(/\/login/);
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem('nox-track-stop')),'ended');
+    assert.equal(await page.evaluate(()=>starts),0);
+    return;
+  }
+  if(name==='helpOnly'||name==='nextTurn'||name==='intent'){
+    const question='Waarom kan ik niet opslaan?';
+    await say('Gebruik geen zeep bij jeuk.');
+    await page.evaluate(()=>speak('Nox, waarom kan ik niet opslaan',false));
+    if(name==='nextTurn'){
+      await say('Dat is geen uitzondering.');
+      await page.waitForTimeout(3000);
+    }
+    assert.deepEqual(requests,[]);
+    await say('Nox, '+question);
+    await status.getByText(/Actuele kaartcontrole/).waitFor();
+    const answer=await status.innerText();
+    await page.evaluate(()=>{
+      rec.onspeechstart();
+      rec.onresult({resultIndex:0,results:[Object.assign([{transcript:'Nox, waarom kan ik niet opslaan?'}],{isFinal:true})]});
+    });
+    await say('Nox, ja');
+    await say('Nox, toepassen');
+    assert.deepEqual(requests,pair);
+    await say('Nox, pauzeer');
+    if(name==='intent'){
+      await type(question);
+      await status.getByText(/Actuele kaartcontrole/).waitFor();
+      assert.equal(await status.innerText(),answer);
+      assert.deepEqual(requests,[...pair,...pair]);
+    }
+  }
+  if(name==='spokenRange'||name==='spokenObject'){
+    const compare=async(spoken)=>{
+      const result=[];
+      const steps=object ? [['Selecteer het volgende kennisobject',/Gemarkeerd/]] :
+        [['Markeer de tweede zin',/tekens 31–57/],['Neem de vorige zin mee',/tekens 1–57/],
+         ['Selecteer een kennisobject',/Bedoel je/],['Dat is geen uitzondering',spoken?/Geen veilige opdracht/:/herken ik niet/]];
+      for(const [text,pattern] of steps){
+        const index=requests.length;
+        if(spoken)await say('Nox, '+text);
+        else await type(text);
+        await status.filter({hasText:pattern}).waitFor();
+        const snapshot=await page.evaluate(()=>{
+          const range=CSS.highlights.get('nox-candidate')?.values().next().value;
+          return {
+            target:document.querySelector('#annotation-saved-list [data-nox-current]')?.dataset.annotationId,
+            range:range && [range.startContainer.parentElement.closest('[data-source-block]').id,
+              range.startOffset,range.endOffset,range.toString()],
+            buttons:Array.from(document.querySelectorAll('.care-section:has(#nox-command) [role=status] button'),b=>b.textContent)
+          };
+        });
+        if(object)assert.equal(snapshot.target,ids.Geef);
+        if(pattern.source.startsWith('tekens'))assert.equal(snapshot.range[3],text.startsWith('Markeer')?'Gebruik geen zeep bij jeuk.':blocks[0]);
+        const paths=requests.slice(index);
+        assert.deepEqual(paths,object||pattern.source.startsWith('tekens')?pair:[]);
+        result.push({...snapshot,paths,action:paths.length?actions.at(-1):null});
+      }
+      return result;
+    };
+    const spoken=await compare(true);
+    await say('Nox, pauzeer');
+    await stopped();
+    await page.reload();
+    await prepared();
+    if(!await panel.isVisible())await owl.click();
+    await panel.locator('#nox-command').waitFor();
+    assert.deepEqual(await compare(false),spoken);
+    assert.equal(await page.evaluate(()=>starts),0);
+    await voice.locator('summary').click();
+  }
   if(name==='handsfree'){
     await panel.screenshot({path:output+'/handsfree.png'});
     await say('Nox, markeer de tweede zin.');
@@ -146,4 +295,5 @@ async function exercise(name,page,owl,panel) {
   await stopped();
   assert.deepEqual(await read('/browser-domain-state'),before);
 }
-module.exports=Object.fromEntries(['handsfree','wake','pause','cycles','dictation'].map(n=>[n,exercise.bind(null,n)]));
+module.exports=Object.fromEntries(['handsfree','wake','pause','cycles','dictation',
+  'silent','stopTracks','helpOnly','intent','nextTurn','spokenRange','spokenObject'].map(n=>[n,exercise.bind(null,n)]));
