@@ -2601,6 +2601,107 @@ html[data-theme="dark"] mark.broncontext-marked { color: #1f2933; }
 .publication-bundle-selection { border: 0; padding: 0; margin: 0; min-width: 0; }
 .publication-bundle-selection ul { list-style: none; padding: 0; }
 
+/* Compact Nox editor. The owl in the header closes the panel. */
+.care-panel:has(.nox-workspace) {
+  color: #232135;
+  background: white;
+  border: 1px solid #dfe1ea;
+  border-radius: 20px;
+  box-shadow: 0 6px 24px #2421420b;
+  max-height: calc(100dvh - var(--care-offset) - 1rem);
+  font: 16px system-ui, sans-serif;
+  overscroll-behavior: contain;
+}
+.care-panel:has(.nox-workspace):not([hidden]) ~ .care-toggle { display: none; }
+.care-panel:has(.nox-workspace) .care-panel-head {
+  justify-content: flex-start;
+  gap: 10px;
+  background: white;
+  border: 0;
+  padding: 12px 18px 10px;
+}
+.care-panel:has(.nox-workspace) #care-title { font-size: 20px; letter-spacing: -.6px; }
+.care-panel:has(.nox-workspace) .care-close {
+  order: -1;
+  background: transparent;
+  border: none;
+  padding: 0;
+  min-width: 38px;
+  width: 38px;
+  height: 46px;
+}
+.care-panel:has(.nox-workspace) [data-care-body] { padding: 0 18px 18px; }
+.nox-mic-indicator {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  gap: 7px;
+  color: #087059;
+  font: 550 14px system-ui, sans-serif;
+}
+.nox-mic-indicator::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: #119774; }
+.nox-mic-indicator:empty, .nox-answer:empty, .nox-notice:empty { display: none; }
+.care-section.nox-workspace { margin: 0; }
+.nox-answer, .nox-notice { overflow-wrap: anywhere; line-height: 1.5; }
+.nox-answer { margin-bottom: 14px; max-height: min(28dvh, 12rem); overflow: auto; }
+.nox-notice { margin-top: 12px; }
+.nox-compose {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid #835ac0;
+  border-radius: 14px;
+  box-shadow: 0 0 0 3px #f4effc;
+}
+.nox-compose:focus-within { border-color: #5f2ea2; box-shadow: 0 0 0 3px #eadffc; }
+.nox-compose #nox-command {
+  display: block;
+  width: 100%;
+  height: clamp(64px, 30dvh, 130px);
+  min-height: 0;
+  padding: 14px 14px 4px;
+  margin: 0;
+  resize: none;
+  outline: none;
+  border: none;
+  border-radius: 14px;
+  background: white;
+  color: inherit;
+  font: 18px/1.45 system-ui, sans-serif;
+}
+#nox-command::placeholder { color: #676379; opacity: 1; }
+.nox-workspace :is(.nox-compose, .nox-speech) button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  font: 600 16px system-ui, sans-serif;
+  color: white;
+  background: #6234a3;
+  cursor: pointer;
+}
+.nox-workspace :is(.nox-compose, .nox-speech) button:enabled:hover { filter: brightness(.92); }
+.nox-workspace svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.nox-workspace .nox-compose button { width: 44px; height: 44px; border-radius: 50%; margin: 0 9px 9px auto; }
+.nox-workspace .nox-compose button:disabled { background: #f1edf8; color: #785c9c; cursor: default; }
+.nox-speech { display: flex; gap: 12px; margin-top: 16px; }
+.nox-speech button { flex: 1; min-height: 52px; }
+.nox-speech button:last-child svg { fill: currentColor; }
+.nox-workspace .nox-speech button:last-child { background: #ba2c40; }
+.nox-workspace .nox-speech button:disabled { cursor: default; color: #12654f; background: #e6f6f0; }
+.nox-workspace .nox-speech button:last-child:disabled { background: #f2f3f6; color: #777987; }
+
 /* Reveal motion for occasional and rare state changes
    (docs/change-contracts/console-reveal-motion.md). One-shot, under 250ms, transform and opacity
    only. Review cards, the annotation editor and navigation deliberately stay still. */

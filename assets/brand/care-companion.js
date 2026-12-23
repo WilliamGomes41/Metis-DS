@@ -454,22 +454,233 @@
     ['selecteer het volgende kennisobject', 'next']
   ]);
   let tab;
+  // Only final local results can reach the read-only command path. A held
+  // recording is a separate, explicitly disclosed transcription request.
+  function icon(path) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');
+    const shape = document.createElementNS(svg.namespaceURI,'path');
+    shape.setAttribute('d',path);
+    svg.append(shape);
+    return svg;
+  }
+
+  function speechControls({observe, busy, accept, cancel}) {
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const local = Recognition?.available && 'processLocally' in Recognition.prototype;
+    const hands = el('button', {type:'button', title:'Begin elke opdracht met “Nox”. De microfoon blijft lokaal aan tot je stopt.'},
+      icon('M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2m-7 9v3'), 'Praat');
+    const pause = el('button', {type:'button'}, icon('M6 6h12v12H6z'), 'Stop');
+    const indicator = el('span',{class:'nox-mic-indicator','aria-live':'polite'});
+    const status = el('div', {class:'nox-notice','aria-live':'polite'});
+    const box = el('div', {class:'nox-speech'}, hands, pause);
+    const supported = window.isSecureContext && navigator.locks && navigator.mediaDevices?.getUserMedia && local;
+    let session;
+    function paint(message) {
+      indicator.textContent = session ? message : '';
+      status.textContent = session ? '' : message;
+      hands.disabled = !!session;
+      pause.disabled = !session;
+    }
+    function stop(reason = '') {
+      const s = session;
+      session = null;
+      if (s) {
+        clearTimeout(s.timer);
+        clearTimeout(s.restart);
+        clearInterval(s.watch);
+        s.commands.length = 0;
+        s.life.abort();
+        s.stream?.getTracks().forEach(track => track.stop());
+        s.recognition?.abort();
+        s.unlock?.();
+        cancel();
+      }
+      paint(reason);
+    }
+    const options = {langs:['nl-NL'], processLocally:true};
+    paint('');
+
+    async function deliver(s, text) {
+      if (session !== s || document.hidden || !box.isConnected) return;
+      const match = /^nox[,.!?]?\s+(.+)$/iu.exec(text.trim());
+      if (!match) return;
+      text = match[1];
+      if (/^pauzeer[.!?]?$/i.test(text.trim())) return stop();
+      if (!s.original) return;
+      // Final results can arrive together or while a previous request is in
+      // flight. Keep each result bound to its own speech context until use.
+      if (s.commands.length >= 8) return stop('Te veel opdrachten tegelijk. Begin opnieuw.');
+      s.commands.push({text, original:s.original});
+      if (s.processing) return;
+      s.processing = true;
+      try {
+        while (session === s && s.commands.length) {
+          if (document.hidden || !box.isConnected || busy()) return stop();
+          const command = s.commands.shift();
+          const {original} = command;
+          const current = observe();
+          if (current.identity !== original.identity || current.block !== original.block)
+            return stop('De selectie is gewijzigd. Geef de opdracht opnieuw.');
+          paint('Verwerkt');
+          const marked = await accept(command.text, original);
+          // Only our own validated navigation may advance the cursor without
+          // a new speechstart. Never retarget results already in the queue.
+          if (marked && s.original === original) s.original = marked;
+        }
+      } catch {
+        if (session === s) stop('Opdracht niet verwerkt. Probeer opnieuw.');
+      } finally {
+        s.processing = false;
+        if (session === s) paint('Luistert lokaal');
+      }
+    }
+    function listen(s) {
+      if (session !== s) return;
+      const rec = s.recognition = new Recognition();
+      rec.lang = 'nl-NL';
+      rec.processLocally = true;
+      if (rec.processLocally !== true) return stop('Lokale herkenning ontbreekt.');
+      rec.continuous = true;
+      rec.interimResults = false;
+      let first = 0;
+      // Chromium can emit a single speechstart for the whole recognition
+      // cycle. A final result (including background speech) does not end it.
+      s.original = null;
+      const valid = () => session === s && s.recognition === rec;
+      rec.onspeechstart = () => {
+        if (valid()) s.original = observe();
+      };
+      rec.onresult = event => {
+        if (!valid()) return;
+        for (let i=Math.max(first,event.resultIndex); i<event.results.length && valid(); i++) {
+          const result = event.results[i];
+          if (!result.isFinal) break;
+          first = i+1;
+          deliver(s,result[0].transcript);
+        }
+      };
+      rec.onerror = e => {
+        if (valid() && e.error !== 'no-speech') stop('Spraakherkenning gestopt. Probeer opnieuw.');
+      };
+      rec.onend = () => {
+        if (!valid()) return;
+        s.recognition = null;
+        // Some engines end a recognition cycle on silence. Only continue
+        // inside this still active, visible session with a live input track.
+        s.restart = setTimeout(() => {
+          if (session !== s) return;
+          if (document.hidden || !s.stream.active) return stop();
+          try { listen(s); } catch { stop('Herkenning niet beschikbaar.'); }
+        }, 200);
+      };
+      rec.start(s.stream.getAudioTracks()[0]);
+    }
+    async function start() {
+      if (session || document.hidden || !box.isConnected) return;
+      if (!navigator.onLine) return stop('Je bent offline. Probeer opnieuw zodra je verbinding hebt.');
+      if (!supported) return stop('Lokale Nederlandse herkenning is niet beschikbaar. Je kunt typen.');
+      if (busy()) return stop('Rond eerst de huidige opdracht af.');
+      const s = session = {life:new AbortController(), commands:[]};
+      const events = {signal:s.life.signal};
+      const end = () => stop();
+      for (const name of ['pagehide','offline','blur','popstate','hashchange']) window.addEventListener(name,end,events);
+      document.addEventListener('freeze',end,events);
+      document.addEventListener('submit',e => { if (e.target.matches('form[action="/logout"]')) stop(); },events);
+      document.addEventListener('keydown',e => { if (e.key === 'Escape') stop(); },events);
+      paint('Voorbereiden…');
+      try {
+        let state = await Recognition.available(options);
+        if (session !== s) return;
+        if (state === 'downloadable' && Recognition.install) {
+          paint('Nederlands installeren…');
+          await Recognition.install(options);
+          state = await Recognition.available(options);
+        }
+        if (session !== s) return;
+        if (state !== 'available') return stop('Lokale Nederlandse herkenning is niet beschikbaar. Je kunt typen.');
+      } catch {
+        if (session === s) stop('Lokale herkenning lukt niet. Je kunt typen.');
+        return;
+      }
+      paint('Microfoon toestaan…');
+      s.timer = setTimeout(end,15000);
+      navigator.locks.request('metis-nox-microphone',{ifAvailable:true},async lock => {
+        if (session !== s) return;
+        if (!lock) return stop('Nox luistert al in een ander tabblad.');
+        const done = new Promise(resolve => s.unlock = resolve);
+        const stream = await navigator.mediaDevices.getUserMedia({audio:true,video:false});
+        if (session !== s || document.hidden || !box.isConnected) {
+          stream.getTracks().forEach(t => t.stop());
+          if (session === s) stop();
+          return;
+        }
+        s.stream = stream;
+        stream.getTracks().forEach(t => t.addEventListener('ended',end,events));
+        clearTimeout(s.timer);
+        listen(s);
+        if (session !== s) return;
+        paint('Luistert lokaal');
+        s.watch = setInterval(async () => {
+          try {
+            const response = await fetch('/session/status',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
+            if (response.status === 404) return;
+            if (!response.ok || !(Number((await response.json()).remaining_seconds)>0)) throw Error();
+          } catch { if (session === s) stop('Controleer je sessie.'); }
+        },15000);
+        return done;
+      }).catch(() => { if (session === s) stop('Geen microfoontoegang. Je kunt typen.'); });
+    }
+    hands.onclick = start;
+    pause.onclick = () => stop();
+    return {box,indicator,status,stop};
+  }
+
   let cancelCommand, clearSource;
-  function commandSection(editor) {
-    const input = el('input', {id: 'nox-command', type: 'text', maxlength: 120, autocomplete: 'off',
-      placeholder: 'Wat ontbreekt?', 'aria-describedby': 'nox-examples'});
-    const submit = el('button', {type: 'submit', class: 'btn-primary', text: 'Vraag'});
-    const output = el('div', {role: 'status', 'aria-live': 'polite'});
-    const form = el('form', {class: 'care-actions'}, input, submit);
+  function commandSection(editor, help) {
+    const input = el('textarea', {id:'nox-command', maxlength:120, autocomplete:'off',
+      placeholder:'Vraag iets aan Nox…', 'aria-label':'Vraag aan Nox'});
+    const submit = el('button', {type:'submit', 'aria-label':'Verstuur tekst', disabled:''},
+      icon('M12 20V4m-7 7 7-7 7 7'));
+    const output = el('div', {class:'nox-answer', role:'status', 'aria-live':'polite'});
+    const form = el('form', {class:'nox-compose'}, input, submit);
     let context, active, pending;
     const clear = () => {
       active?.abort();
       if (pending) editor.forget();
       pending = active = context = null;
-      submit.disabled = false;
+      submit.disabled = !input.value.trim();
+      help.hidden = true;
       output.replaceChildren();
     };
-    cancelCommand = () => { clear(); input.value = ''; editor.forget?.(); };
+    let voiceRequest;
+    const normalize = value => value.toLowerCase().trim().replace(/[.?!]$/, '').replace(/\s+/g, ' ');
+    const speech = speechControls({
+      observe:editor.observe,
+      busy:() => !!(active || pending || input.value),
+      cancel:() => {
+        if (voiceRequest && active === voiceRequest) clear();
+      },
+      accept:(value, snapshot) => {
+        const text = normalize(value);
+        const kind = commands.get(text) || editor.sourceAction?.(text);
+        if (!text || text.length > 120 || (!['next','findings','reason','recommendation','tree','preview'].includes(kind)
+            && text !== 'selecteer een kennisobject') || ['laat vervallen','selecteer alle kennisobjecten'].includes(text)) {
+          output.textContent = 'Geen veilige opdracht herkend. Probeer opnieuw of typ je vraag.';
+          return;
+        }
+        return run(text,snapshot);
+      }
+    });
+    panel.querySelector('#care-title').after(speech.indicator);
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        if (!submit.disabled) form.requestSubmit();
+      }
+    });
+    cancelCommand = () => { speech.stop(); input.value = ''; clear(); editor.forget?.(); };
     clearSource = () => {
       if (!active && !input.value) clear();
     };
@@ -497,33 +708,57 @@
         output.append(el('div', {class:'care-actions'},button('Gebruik deze selectie'),button('Laat vervallen')));
       }
     }
+    // Focusing a textarea replaces the browser selection. Preserve its endpoints
+    // before typing so leaving a practice lesson can restore the source.
+    function sourceSelection() {
+      const {anchorNode,anchorOffset,focusNode,focusOffset} = getSelection();
+      if (anchorNode && !root.contains(anchorNode))
+        return {anchorNode,anchorOffset,focusNode,focusOffset};
+    }
+    let practiceSelection = sourceSelection();
     const capture = () => {
-      if (!input.value && !active) context = editor.observe();
+      if (input.value || active) return;
+      practiceSelection = sourceSelection() || practiceSelection;
+      context = editor.observe();
     };
     input.addEventListener('pointerdown', capture);
     input.addEventListener('focus', capture);
     input.addEventListener('input', () => {
+      speech.stop();
       if (!input.value || active) clear();
+      submit.disabled = !input.value.trim();
       context ??= editor.observe();
     });
     async function post(path, payload, signal) {
       const response = await fetch('/raad/' + path, {method: 'POST', signal, cache: 'no-store',
         headers: {'Content-Type': 'application/json', 'X-Nox': 'annotations'}, body: JSON.stringify(payload)});
+      if (response.status === 401 || response.status === 403) speech.stop('Controleer je sessie.');
       if (!response.ok) throw new Error(String(response.status));
       return response.json();
     }
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (active || !input.value.trim()) return;
-      const text = input.value.toLowerCase().trim().replace(/[.?!]$/, '').replace(/\s+/g, ' ');
-      const confirmation = pending && ['ja','toepassen'].includes(text) ? pending : null;
-      const plan = confirmation?.plan || editor.plan?.(text,context);
+      const text = normalize(input.value);
+      if (text === 'live oefenen') return startPractice(practiceSelection);
+      if (text === 'hulp') {
+        input.value = '';
+        clear();
+        help.hidden = false;
+        help.scrollIntoView({block:'start'});
+        return;
+      }
+      run(text);
+    });
+    async function run(text, spoken) {
+      const confirmation = !spoken && pending && ['ja','toepassen'].includes(text) ? pending : null;
+      const plan = !spoken && (confirmation?.plan || editor.plan?.(text,context));
       const requested = commands.get(text) || (plan ? 'card' : editor.sourceAction?.(text));
       const action = editor.tree && requested === 'findings' ? 'tree' : requested;
-      const original = confirmation?.plan.original || context;
+      const original = spoken || confirmation?.plan.original || context;
       const cancel = pending && ['annuleer','annuleren','laat vervallen'].includes(text);
-      clear();
       input.value = '';
+      clear();
       if (cancel || plan?.message) {
         output.textContent = cancel ? 'Geannuleerd. De kaart is ongewijzigd.' : plan.message;
         return;
@@ -561,6 +796,7 @@
       submit.disabled = true;
       output.textContent = 'Kaartversie controleren…';
       const controller = active;
+      if (spoken) voiceRequest = controller;
       const timeout = setTimeout(() => controller.abort('timeout'), 15000);
       try {
         const payload = confirmation?.payload || {command, ...await post('sessies', command, signal)};
@@ -603,7 +839,8 @@
         if (result.kind === 'next') editor.mark(result.target);
         output.replaceChildren(el('p', {text: answer.text}));
         if (result.kind === 'view') {
-          const holder = body.querySelector('[data-nox-view]');
+          help.hidden = false;
+          const holder = help.querySelector('[data-nox-view]');
           const target = holder?.querySelector('button[type=submit]') || holder?.querySelector('button');
           target?.focus({preventScroll:true});
           holder?.scrollIntoView({block:'nearest'});
@@ -612,6 +849,7 @@
           const show = el('button', {type: 'button', class: 'btn-secondary', text: 'Bekijk markering'});
           show.addEventListener('click', () => { setOpen(false); editor.showMark(); });
           output.append(show);
+          if (spoken) return editor.observe();
         }
         if (answer.messages?.length) output.append(el('ul', {class: 'care-list'},
           ...answer.messages.map(text => el('li', {text}))));
@@ -637,26 +875,20 @@
           }
         }
       } catch (error) {
+        if (spoken && error instanceof TypeError && !signal.aborted) speech.stop('De verbinding is verbroken.');
         if (source && active === controller) editor.forget();
         if (!signal.aborted || signal.reason === 'timeout') output.textContent = error.message === '409' ?
           editor.explain({kind: 'stale'}).text : 'De kaart is niet beschikbaar. Open de werkplek opnieuw.';
       } finally {
         clearTimeout(timeout);
+        if (voiceRequest === controller) voiceRequest = null;
         if (active?.signal === signal) {
           active = null;
-          submit.disabled = false;
+          submit.disabled = !input.value.trim();
         }
       }
-    });
-    return section('Vraag over de kaart', el('label', {for: input.id, class: 'sr-only', text: 'Opdracht voor Nox'}),
-      form, el('p', {id: 'nox-examples', class: 'care-muted', text: editor.tree ?
-        'Vraag “Waarom ontbreekt de pijl?”' : 'Klik in één alinea en typ “Markeer de tweede zin”.'}), output,
-      ...(editor.tree ? [] : [el('details', {}, el('summary', {text:'Meer opdrachten'}),
-        el('p', {text:'Wijs tekst aan en typ “Uitspraak” of “Voorwaarde”. Controleer de passage en kies Toepassen of Annuleren.'}),
-        el('p', {text:'Vraag “Zoek doelgroep op de kaart” of “Zoek doelgroep van de richtlijn”. Beoordeel een kaartvoorstel met “Neem de eerste over” of “Wijs de eerste af”.'}),
-        el('p', {text:'Zoek op letterlijke woorden met ‘Markeer de zin met “jeuk”’. Kies bij meerdere treffers één passage.'}),
-        el('p', {text:'Pas de markering aan met “Neem de vorige zin mee” of “Alleen de tweede zin”.'}),
-        el('p', {text:'Of vraag “Waarom kan ik niet opslaan?”, “Waarom is dit een aanbeveling?” of “Selecteer het volgende kennisobject”.'}))]));
+    }
+    return el('section', {class:'care-section nox-workspace'}, output, form, speech.box, speech.status);
   }
   // This adapter receives only a local mount point and a way out. No editor or document.
   function practiceLesson(host, leave) {
@@ -823,13 +1055,12 @@
   }
 
   let stopPractice;
-  function startPractice(event) {
+  function startPractice(selection) {
     if (stopPractice) return;
-    const trigger = event.currentTarget;
     const title = panel.querySelector('#care-title');
     const original = title.textContent;
     const top = panel.scrollTop;
-    const {anchorNode,anchorOffset,focusNode,focusOffset} = getSelection();
+    const {anchorNode,anchorOffset,focusNode,focusOffset} = selection || getSelection();
     const valid = (node,offset) => node?.isConnected && offset<=(node.length ?? node.childNodes.length);
     const host = el('section',{id:'nox-practice',class:'care-panel-body care-section'});
     cancelCommand?.();
@@ -852,7 +1083,7 @@
       host.remove();
       body.hidden = false;
       title.textContent = original;
-      if (restoreFocus) trigger.focus({preventScroll:true});
+      if (restoreFocus) panel.querySelector('[data-care-close]').focus({preventScroll:true});
       panel.scrollTop = top;
       stopPractice = null;
       if (valid(anchorNode,anchorOffset) && valid(focusNode,focusOffset) && !root.contains(anchorNode))
@@ -863,8 +1094,11 @@
   function attachCommands() {
     if (embedded || panel.hidden || body.querySelector('#nox-command')) return;
     root.dispatchEvent(new CustomEvent('nox:editor', {detail: editor => {
-      body.firstElementChild.append(action('Live oefenen',startPractice));
-      body.firstElementChild.after(commandSection(editor));
+      const help = el('div', {class:'nox-help', hidden:''}, ...body.querySelectorAll(':scope > :not(.care-movement)'));
+      const close = panel.querySelector('[data-care-close]');
+      close.replaceChildren(toggle.querySelector('img').cloneNode());
+      close.title = 'Sluit Nox';
+      body.replaceChildren(commandSection(editor,help),help);
     }}));
   }
   root.addEventListener('nox:available', attachCommands);
@@ -874,6 +1108,9 @@
   window.addEventListener('pagehide', () => { stopPractice?.(); cancelCommand?.(); });
 
   const render = () => {
+    panel.removeAttribute('tabindex');
+    panel.querySelector('.nox-mic-indicator')?.remove();
+    panel.querySelector('[data-care-close]').textContent = '×';
     const params = new URLSearchParams(location.search);
     const documentId = params.get('document') || '';
     const error = pageError();
@@ -904,7 +1141,10 @@
     storage((s) => (open ? s.setItem(OPEN_KEY, '1') : s.removeItem(OPEN_KEY)));
     if (open) {
       render();
-      if (focus) root.querySelector('[data-care-close]').focus();
+      if (focus && body.querySelector('#nox-command')) {
+        panel.tabIndex = -1;
+        panel.focus({preventScroll:true});
+      } else if (focus) root.querySelector('[data-care-close]').focus();
     } else if (focus) {
       toggle.focus();
     }
@@ -943,7 +1183,7 @@
   toggle.querySelector('img').draggable = false;
 
   function movementControls() {
-    const controls = el('div', {class: 'care-actions'});
+    const controls = el('div', {class: 'care-actions care-movement'});
     const add = (label, next) => controls.append(action(label, () => {
       setOpen(false);
       changeMode(next);
@@ -1065,10 +1305,8 @@
       root.style.removeProperty('--care-view');
       root.dispatchEvent(new CustomEvent('nox:reset'));
     } else place();
-    if (!panel.hidden) {
-      const controls = movementControls();
-      if (body.querySelector('#nox-command')) controls.append(action('Live oefenen',startPractice));
-      body.firstElementChild.replaceWith(controls);
+    if (!panel.hidden && !body.querySelector('#nox-command')) {
+      body.firstElementChild.replaceWith(movementControls());
     }
   }
 

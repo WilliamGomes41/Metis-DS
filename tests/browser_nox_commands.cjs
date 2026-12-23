@@ -16,7 +16,7 @@ async function exercise(name, page, owl, panel) {
   const shot = width => page.screenshot({path:output + '/' + name + '-' + width + '.png'});
   const open = async () => {
     await owl.click();
-    await panel.locator('[aria-busy=false]').waitFor();
+    await panel.locator('[aria-busy=false]').waitFor({state:'attached'});
   };
   await page.setViewportSize({width:1440,height:940});
   await open();

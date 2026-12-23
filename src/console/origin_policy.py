@@ -32,7 +32,7 @@ def console_allows(
         return True
     if path == "/mcp":
         return True
-    if not expected and (path.startswith("/publish/") or path in {"/raad/sessies", "/raad/opdrachten"}):
+    if not expected and (path.startswith("/publish/") or path in {"/raad/sessies", "/raad/opdrachten", "/raad/transcriptie"}):
         expected = local_origin.lower()
     return not expected or _origin(headers).strip().lower().rstrip("/") == expected
 

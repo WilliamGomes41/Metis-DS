@@ -32,7 +32,7 @@ async function exercise(name,page,owl,panel) {
   if(isTree) await page.goto(base+'/annotations?document='+tree.document);
   else await openCard(ids.Controleer);
   await owl.click();
-  await panel.locator('[aria-busy=false]').waitFor();
+  await panel.locator('[aria-busy=false]').waitFor({state:'attached'});
   const input = panel.locator('#nox-command');
   const status = panel.locator('.care-section:has(#nox-command) [role=status]');
   await input.waitFor();
@@ -72,7 +72,7 @@ async function exercise(name,page,owl,panel) {
     for(const width of [1440,390]) {
       if(width===390) {
         await owl.click();
-        await panel.locator('[aria-busy=false]').waitFor();
+        await panel.locator('[aria-busy=false]').waitFor({state:'attached'});
         await ask(why,version);
       }
       await shot(width);
@@ -150,7 +150,7 @@ async function exercise(name,page,owl,panel) {
     await openCard(ids.Controleer);
     assert.equal(requests.pop(),'/annotations/check');
     if(!await panel.isVisible()) await owl.click();
-    await panel.locator('[aria-busy=false]').waitFor();
+    await panel.locator('[aria-busy=false]').waitFor({state:'attached'});
     await viewQuestion();
     assert.ok(await view.locator('button[type=submit]').evaluate(el=>el===document.activeElement));
     assert.equal(await view.locator('input[name=document]').inputValue(),sid);

@@ -121,7 +121,7 @@ async function cards(page, owl) {
     page.on('request', record);
     await page.screenshot({path:output + '/' + profile + '.png'});
     await owl.click();
-    await page.locator('.care-panel [aria-busy=false]').waitFor();
+    await page.locator('.care-panel [aria-busy=false]').waitFor({state:'attached'});
     assert.deepEqual(await snapshot(), before);
     await page.screenshot({path:output + '/' + profile + '-open.png'});
     await page.keyboard.press('Escape');
@@ -138,7 +138,8 @@ async function cards(page, owl) {
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.METIS_BROWSER_EXECUTABLE});
   try {
-    const page = await browser.newPage({hasTouch:process.argv[2] === 'gesture'});
+    const context = await browser.newContext({hasTouch:process.argv[2] === 'gesture'});
+    const page = await context.newPage();
     page.setDefaultTimeout(7500);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -155,9 +156,10 @@ async function cards(page, owl) {
     await Promise.all([page.waitForURL(base + '/'), page.locator('button[type=submit]').click()]);
     const panel = page.locator('#care-panel');
     await page.screenshot({path:output + '/home.png'});
-    await ({single, help, offline, cards, ...require('./browser_nox_follow.cjs'), ...require('./browser_nox_commands.cjs'), ...require('./browser_nox_explain.cjs'), ...require('./browser_nox_source.cjs'), ...require('./browser_nox_annotate.cjs'), ...require('./browser_nox_practice.cjs')})[process.argv[2]](page, owl, panel);
+    await ({single, help, offline, cards, ...require('./browser_nox_follow.cjs'), ...require('./browser_nox_commands.cjs'), ...require('./browser_nox_explain.cjs'), ...require('./browser_nox_source.cjs'), ...require('./browser_nox_handsfree.cjs'), ...require('./browser_nox_annotate.cjs'), ...require('./browser_nox_practice.cjs')})[process.argv[2]](page, owl, panel);
     assert.equal(await page.evaluate(() => window.micStarts), 0);
-    assert.equal(await page.getByRole('button',{name:/^Open Nox:/,includeHidden:true}).count(), 1);
+    assert.equal(await page.getByRole('button',{name:/^Open Nox:/,includeHidden:true}).count(),
+      process.argv[2] === 'stopTracks' ? 0 : 1);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

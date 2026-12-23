@@ -17,7 +17,7 @@ async function exercise(name,page,owl,panel) {
   await block(0).click();
   const open = async()=>{
     if(!await panel.isVisible()) await owl.click();
-    await panel.locator('[aria-busy=false]').waitFor();
+    await panel.locator('[aria-busy=false]').waitFor({state:'attached'});
   };
   await open();
   const input = panel.locator('#nox-command');
