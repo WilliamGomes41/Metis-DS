@@ -1,6 +1,20 @@
 # Karakterisering ingest en reviewruimte
 
-## Huidige controle (MET-359)
+## Standaardweergave van Nox (MET-360)
+
+De 35 karakteriseringsproeven slaagden op PostgreSQL na herstel van de
+standaardweergave. Bij de 19 getroffen HTML-referenties veranderde alleen
+de versie van `/brand/care-companion.js` van `829eec2c4726a53b` in
+`29c1e0beee8643ad`. Beide waarden zijn de eerste zestien hexadecimale
+tekens van de SHA-256 van het bijbehorende script. Een vergelijking na
+terugvervanging van die versie gaf voor alle 19 bestanden identieke bytes.
+
+Zonder uitgeschakelde functies ontbreekt het attribuut `data-disabled`.
+De proef `tests/test_nox_safety.py::test_rollback` controleert de drie
+afzonderlijke uitschakelopties in Chromium. De dekkingsreferentie voor
+de dertien gemeten modules is ongewijzigd.
+
+## Dekkingsmeting (MET-359)
 
 De referentie meet 35 scenario’s op PostgreSQL met de productcode van
 `7886ce07ea26d413bbc5a0f99d05fa639ec9f540`. De dertien modules onder `MODULES`

@@ -183,8 +183,16 @@ async function exercise(name,page,owl,panel) {
       assert.equal(await page.evaluate(()=>[...CSS.highlights.get('nox-candidate')][0].toString()),texts[5]);
     };
     await extend();
+    const revoked=page.waitForResponse(r=>r.url().endsWith('/raad/opdrachten') && r.request().postDataJSON().cancel);
     await button('Annuleren').click();
     await wait(/Geannuleerd/);
+    const response=await revoked;
+    assert.ok(response.ok());
+    assert.equal(await page.evaluate(async payload=>{
+      delete payload.cancel;
+      return (await fetch('/raad/opdrachten',{method:'POST',
+        headers:{'Content-Type':'application/json','X-Nox':'annotations'},body:JSON.stringify(payload)})).status;
+    },response.request().postDataJSON()),403);
     assert.deepEqual(await state(),before);
     assert.ok(!await page.evaluate(()=>CSS.highlights.has('nox-candidate')));
     await extend();

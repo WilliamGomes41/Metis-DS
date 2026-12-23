@@ -122,6 +122,13 @@ async function cards(page, owl) {
     await page.screenshot({path:output + '/' + profile + '.png'});
     await owl.click();
     await page.locator('.care-panel [aria-busy=false]').waitFor({state:'attached'});
+    const off = key => process.env['METIS_NOX_'+key] === '0';
+    if (off('COMMANDS')) assert.equal(await page.locator('#nox-command').count(),0);
+    if (off('SPEECH')) {
+      assert.equal(await page.locator('.nox-speech').count(),0);
+      assert.equal(await page.locator('#nox-command').count(),1);
+    }
+    if (off('FOLLOW')) assert.equal(await page.locator('.care-movement button').count(),0);
     assert.deepEqual(await snapshot(), before);
     await page.screenshot({path:output + '/' + profile + '-open.png'});
     await page.keyboard.press('Escape');
