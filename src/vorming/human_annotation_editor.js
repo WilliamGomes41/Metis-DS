@@ -3424,6 +3424,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       const kind=new Map([['aanbeveling','recommendation'],['begripsomschrijving','definition'],
         ['begrip','definition'],['bevinding','factual_finding'],['kennisbevinding','factual_finding']]).get(text.replace(/^kies /,''));
       if(kind) {
+        if(firstStep) return {message:'Bevestig eerst de algemene documentinformatie.'};
         if(kind===type || !state.card_tasks[kind]) return unavailable;
         return make('question',kind,'Vraag · '+typeName(kind)+(type?' · eerdere betekenisvelden kunnen vervallen':''),
           {quote:core.map(a=>a.quote).join(' … ') || span?.quote},kind);
