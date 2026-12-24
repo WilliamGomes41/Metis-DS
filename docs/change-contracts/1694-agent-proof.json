@@ -1,0 +1,14 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "2bd4036b3720d3c7296cf389518fb2123717f249327243877cc6dcb9ccc2ed5d",
+    "AC2": "44c2e30cfe589023ffbcfc2ee05b8874aead54474a351b7b3477e27b468d7c46"
+  },
+  "github": 1694,
+  "linear": "MET-386",
+  "project": "1360534c-3c62-4b33-a7b0-9ad8e90ec691",
+  "tests": {
+    "AC1": "tests/test_ko_source_baseline.py::test_reviewed_context_survives",
+    "AC2": "tests/test_ko_source_baseline.py::test_source_gap_vs_projection_loss"
+  }
+}
