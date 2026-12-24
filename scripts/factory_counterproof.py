@@ -18,6 +18,7 @@ ASSERTION = "selected target B was read back as A"
 DEVIATION = "first-instead-of-selected"
 ROOT = Path(__file__).resolve().parents[1]
 MAP = proof.MAP.format(1684)
+NOX = "tests/nox_pilot/plan.json"
 PROBES = {"AC1": "test_detect_wrong_target", "AC2": "test_reject_vacuous_test"}
 
 
@@ -31,6 +32,19 @@ def binding(ac):
                 criterion=plan["criteria"][ac], deviation=DEVIATION, assertion=ASSERTION)
 
 
+def selection_fixture():
+    # The Nox pilot extends #1673's annotation fixture with these two selections.
+    # Retain only their kind and range. As in #1665, both lookups return HTTP 200.
+    cases = json.loads((ROOT / NOX).read_bytes())["cases"][:2]
+    targets = []
+    for key, (kind, text, start, end, quote, _) in zip(("A", "B"), cases, strict=True):
+        proof.require(text[start:end] == quote and start < end, "Invalid Nox selection")
+        targets.append(dict(id=key, kind=kind, span=[start, end], status=200))
+    proof.require([t["kind"] for t in targets] == ["recommendation", "definition"],
+                  "Expected Nox recommendation and definition")
+    return json.dumps(targets)
+
+
 def run_case(node, source, selection, *, timeout=15):
     """Run one exact node. Only the outcome leaves the temporary directory."""
     with tempfile.TemporaryDirectory() as directory:
@@ -38,8 +52,7 @@ def run_case(node, source, selection, *, timeout=15):
         path = root / PILOT
         path.parent.mkdir()
         path.write_bytes(source)
-        targets = [{"id": "A", "status": 200}, {"id": "B", "status": 200}]
-        (root / "targets.json").write_text(json.dumps(targets))
+        (root / "targets.json").write_text(selection_fixture())
         report = root / "case.xml"
         try:
             run = subprocess.run(
@@ -85,7 +98,7 @@ def verify(ac, result):
 
 
 def main():
-    paths = (PILOT, MAP, "scripts/factory_counterproof.py", "scripts/agent_proof.py")
+    paths = (PILOT, MAP, NOX, "scripts/factory_counterproof.py", "scripts/agent_proof.py")
     revision = proof.git("rev-parse", "HEAD")
     proof.require(not proof.git("status", "--porcelain", "--", *paths), "Uncommitted pilot input")
     strong, weak = exercise("AC1"), exercise("AC2")

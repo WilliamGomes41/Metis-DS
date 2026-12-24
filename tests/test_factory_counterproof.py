@@ -14,7 +14,8 @@ def readback():
         return None
     targets = json.loads(Path("targets.json").read_text())
     assert selection in ("selected", "first")
-    row = targets[0] if selection == "first" else next(t for t in targets if t["id"] == "B")
+    chosen = next(t for t in targets if t["kind"] == "definition")
+    row = targets[0] if selection == "first" else next(t for t in targets if t["span"] == chosen["span"])
     return row["status"], row["id"]
 
 
