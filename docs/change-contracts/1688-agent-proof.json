@@ -1,0 +1,18 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "126b6a7712a4a4607b18032741370857a4bb790371e821f12268121beccd3db5",
+    "AC2": "084d9457cb90eefa37f2d815ece90a1f65d071ec93b9278adee30c44d9825e33",
+    "AC3": "60c65fbf165a7310139a8e3fe898418b7562fbc620b643aa11f2771766a24a98",
+    "AC4": "99217ba432a17f42f62669376d7c28d29bf6aa5da500bd3ed3dbc49549a62f21"
+  },
+  "github": 1688,
+  "linear": "MET-383",
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "tests": {
+    "AC1": "tests/test_factory_browser_evidence.py::test_wait_for_bound_card",
+    "AC2": "tests/test_factory_browser_evidence.py::test_verify_visible_focus",
+    "AC3": "tests/test_factory_browser_evidence.py::test_distinguish_history_from_start",
+    "AC4": "tests/test_factory_browser_evidence.py::test_require_real_browser_result"
+  }
+}

@@ -12,6 +12,7 @@ async function exercise(name,page,owl,panel) {
   await page.setViewportSize({width:1440,height:940});
   const url = base+'/annotations?document='+sid+'&annotation=';
   const notes = page.locator('#annotation-simple-notes li');
+  let checkedCard;
   async function openCard(id) {
     // The editor can briefly show the retry button in the same list as the findings.
     const checked = page.waitForResponse(response=>{
@@ -22,12 +23,50 @@ async function exercise(name,page,owl,panel) {
     await page.goto(url+id);
     const response = await checked;
     assert.ok(response.ok());
+    const result = await response.json();
     if(id===ids.Controleer) {
-      const {findings} = await response.json();
+      const {findings} = result;
       const required = findings.find(item=>item.code==='annotation_fields_required');
       assert.ok(required);
       await notes.filter({hasText:required.message}).first().waitFor({state:'attached'});
     }
+    assert.equal(result.annotation_id,id);
+    assert.ok(Number.isInteger(result.revision));
+    checkedCard = result;
+  }
+  const waitForCard = (id,revision,timeout=8000) => page.waitForFunction(({sid,id,revision})=>{
+    const data = JSON.parse(document.querySelector('#annotation-data').textContent);
+    const active = document.querySelector('#annotation-saved-list a[aria-current=true]');
+    return data.snapshot_id===sid && data.entries.some(e=>e.annotation_id===id && e.revision===revision)
+      && active?.closest('li').dataset.annotationId===id && active.checkVisibility()
+      && document.querySelector('#annotation-controls').checkVisibility();
+  }, {sid,id,revision}, {timeout});
+  if(name==='bound_card') {
+    const rows = page.locator('#annotation-saved-list li[data-annotation-id]');
+    await openCard(ids.Geef);
+    const previous = checkedCard;
+    await waitForCard(ids.Geef,previous.revision);
+    const count = await rows.count();
+    assert.equal(count,Object.keys(ids).length);
+    await assert.rejects(waitForCard(ids.Controleer,previous.revision,300),{name:'TimeoutError'});
+    await assert.rejects(waitForCard(ids.Geef,previous.revision+1,300),{name:'TimeoutError'});
+
+    let release;
+    const gate = new Promise(resolve=>{release=resolve;});
+    await page.route('**/annotations/saved-cards?*',async route=>{
+      const response = await route.fetch();
+      await gate;
+      await route.fulfill({response});
+    },{times:1});
+    const pending = page.waitForRequest('**/annotations/saved-cards?*');
+    try {
+      await Promise.all([pending,openCard(ids.Controleer)]);
+      await page.locator('#annotation-question:enabled').waitFor();
+      await assert.rejects(waitForCard(ids.Controleer,checkedCard.revision,300),{name:'TimeoutError'});
+    } finally { release(); }
+    await waitForCard(checkedCard.annotation_id,checkedCard.revision);
+    assert.equal(await rows.count(),count);
+    return;
   }
   if(isTree) await page.goto(base+'/annotations?document='+tree.document);
   else await openCard(ids.Controleer);
@@ -46,7 +85,7 @@ async function exercise(name,page,owl,panel) {
   // The card check and the saved list load independently. Both are part of
   // the editor's identity, including after switching reviewer or card.
   const ask = async (text,expected) => {
-    if(!isTree) await page.locator('#annotation-saved-list li[data-annotation-id]').nth(3).waitFor({state:'attached'});
+    if(!isTree) await waitForCard(checkedCard.annotation_id,checkedCard.revision);
     await input.fill(text);
     await input.press('Enter');
     try {await status.filter({hasText:expected}).waitFor({timeout:8000});}
@@ -61,7 +100,7 @@ async function exercise(name,page,owl,panel) {
     await page.screenshot({path:output+'/'+name+'-'+width+'.png'});
     assert.ok(await panel.evaluate(n=>n.scrollWidth<=n.clientWidth));
   };
-  if(name==='version') {
+  if(name==='version' || name==='focus') {
     const text = await ask(why,version);
     assert.ok(text.includes('selectieoverzicht') && text.includes('Richtlijnkaart'));
     assert.match(text,/noodzakelijke betekenisvelden/);
@@ -77,8 +116,19 @@ async function exercise(name,page,owl,panel) {
       }
       await shot(width);
       const link = status.getByRole('link',{name:'Bekijk de kaartvelden'});
+      if(name==='focus') {
+        const hidden = page.locator('#annotation-simple-heading');
+        const title = await controls.locator('h2').first().textContent();
+        await hidden.evaluate((node,text)=>{node.textContent=text;},title);
+        assert.equal(await hidden.textContent(),title);
+        assert.ok(await hidden.isHidden());
+      }
       if(width===1440) await link.click();
-      else await link.press('Enter');
+      else {
+        await link.focus();
+        assert.ok(await link.evaluate(node=>node===document.activeElement && node.checkVisibility()));
+        await page.keyboard.press('Enter');
+      }
       await panel.waitFor({state:'hidden'});
       assert.ok(await controls.evaluate(node=>node===document.activeElement && node.checkVisibility() &&
         node.getBoundingClientRect().top<innerHeight && node.getBoundingClientRect().bottom>0));
@@ -190,4 +240,4 @@ async function exercise(name,page,owl,panel) {
   assert.equal((await read('/browser-commands')).modelCalls,0);
   assert.deepEqual(await read('/browser-domain-state'),before);
 }
-module.exports = Object.fromEntries(['version','unknown','privacy','route','tree','domain'].map(name=>[name,exercise.bind(null,name)]));
+module.exports = Object.fromEntries(['bound_card','focus','version','unknown','privacy','route','tree','domain'].map(name=>[name,exercise.bind(null,name)]));
