@@ -27,6 +27,7 @@ const assert = require('node:assert/strict');
     const browserScroll = () => page.evaluate(() => window.scrollY);
 
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
     await emptyCard.waitFor();
     assert.equal(await page.locator('#annotation-offer, #annotation-take-offer').count(), 0, 'Metis does not propose a statement');
     assert.ok(manifest.blocks.length > 72, 'source must need several windows');
