@@ -27,8 +27,8 @@ from tests.test_human_annotation_postgres import source
 
 @pytest.fixture(scope='module')
 def observations(tmp_path_factory):
-    if not os.environ.get('METIS_BROWSER_EXECUTABLE'):
-        pytest.skip('Set METIS_BROWSER_EXECUTABLE to run the Chromium acceptance workflow')
+    if not (os.environ.get('METIS_BROWSER_EXECUTABLE') or os.environ.get('METIS_PLAYWRIGHT_MODULE')):
+        pytest.skip('Requires Chromium or the Playwright browser job')
     root = Path(__file__).resolve().parents[1]
     output = tmp_path_factory.mktemp('guideline')
     with socket.socket() as port:
