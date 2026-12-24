@@ -27,6 +27,14 @@ CONTEXT_PANEL = (
 )
 
 
+def editor_attributes(history_only, context_panel, view, generation):
+    if history_only:
+        return ' data-annotation-history-only'
+    if context_panel and view == 'annoteren' and generation == 0:
+        return ' data-document-step'
+    return ''
+
+
 def guideline_panel(state):
     state['card_tasks'] = {kind: card_tasks(kind) for kind in ('recommendation', 'definition', 'factual_finding')}
     return CONTEXT_PANEL

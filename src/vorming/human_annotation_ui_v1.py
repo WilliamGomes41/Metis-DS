@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from src.console_error import ConsoleError
 from src.vorming.annotation_task_bindings import MESSAGES as TASK_MESSAGES
 from src.vorming.annotation_build_results_ui_v1 import build_results
-from src.vorming.annotation_editor_source_routes import QUESTION_ROW, guideline_panel, install_source_routes
+from src.vorming.annotation_editor_source_routes import QUESTION_ROW, editor_attributes, guideline_panel, install_source_routes
 from src.vorming.annotation_editor_styles import EDITOR_STYLE
 from src.vorming.human_annotation_scripts import install_annotation_scripts
 from src.vorming import annotation_document_check_v1 as document_check, annotation_section_coverage_v1 as section_coverage
@@ -862,9 +862,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         if view == 'controle':
             history_state = {**state, 'entries': [active_history] if active_history else []}
         history = historical_annotations_html(history_state, back, esc)
-        history_attrs = ' data-annotation-history-only' if history_only else ''
-        if context_panel and view == 'annoteren' and state['generation'] == 0:
-            history_attrs += ' data-document-step'
+        control_attrs = editor_attributes(history_only, context_panel, view, state['generation'])
         for key in ('inspection', 'materialization_context', 'contents_positions'):
             state.pop(key, None)
         # Visible text travels in the HTML. A card can also cite blocks outside the current window.
@@ -892,7 +890,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 <nav class="annotation-mobile-nav" aria-label="Wisselen tussen bron en annotatie"><a id="annotation-to-controls" href="#annotation-controls">Naar huidige annotatie</a><a id="annotation-to-source" href="#'''+esc(state['blocks'][0]['block_id'] if state['blocks'] else '')+'''">Terug naar bron</a></nav>
 <p id="annotation-coverage-status" role="status"></p>
 '''+contents_setup+'''<div class="annotation-workplace" data-annotation-mode="'''+view+'''">'''+contents+'''<div id="annotation-document-check-sidebar" hidden></div><div class="annotation-document" tabindex="-1" aria-label="Document in leesvolgorde"><div class="annotation-document-tools"><strong>Documenttekst</strong><span id="annotation-keyboard-hint" class="sr-only">Selecteer rechtstreeks in de bron. Met toetsenbord: focus een passage en gebruik Shift met de pijltoetsen naar links of rechts. Home en End gaan naar begin en einde van de passage.</span>'''+('<label for="annotation-page-nav">Ga naar pagina</label><select id="annotation-page-nav">'+page_options+'</select>' if pages else '')+source_tools+'''</div>'''+before+'''<div id="annotation-source-windows">'''+blocks+'''</div>'''+after+'''<p id="annotation-window-status" role="status"></p></div>
-<aside id="annotation-controls" tabindex="-1" aria-label="Huidige annotatie"'''+history_attrs+'''><h2>Kennisobject voorbereiden</h2>'''+card_notice+'''
+<aside id="annotation-controls" tabindex="-1" aria-label="Huidige annotatie"'''+control_attrs+'''><h2>Kennisobject voorbereiden</h2>'''+card_notice+'''
 <p id="annotation-initializing" role="status">De annotatiewerkplek wordt klaargezet.</p>'''+(QUESTION_ROW if context_panel else '')+'''
 <fieldset id="annotation-editor-inputs" aria-label="Annotatie bewerken" disabled>
 <p id="annotation-status" role="status" aria-live="polite"></p>'''+context_panel+'''
