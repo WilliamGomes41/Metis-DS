@@ -111,7 +111,11 @@ For example, the Azure blob import in `g2_source_store` probes availability.
 
 ## Imports inside functions
 
-Run `python scripts/check_local_imports.py --base origin/main` before pushing.
+Run `python -I scripts/verify_local_imports.py` during development, even before
+staging new files under `src/`. It reads the checker and inventory from
+`origin/main` by default. Use `--base <commit>` to pin both to a trusted commit.
+The local pre-push checks run this command first with the verified base.
+A missing base or checker blocks verification.
 Add `--list` to see the file, qualified scope and imported names. The
 `architecture-boundaries` PR job compares the merge result with the event's
 base commit. The same checker reads both trees. After its first rollout CI
