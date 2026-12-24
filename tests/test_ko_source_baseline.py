@@ -158,6 +158,7 @@ def test_reviewed_context_survives(trace):
     record = trace['record']
     md = record['metadata']
     assert md['object_version'] == trace['published']['object_version'] == reviewed['object_version']
+    assert md['document_id'] == source['document_id']
     assert md['source_version'] == source['version']
     assert md['source_bound_context'] == entries(trace['published'])
     assert md['source_locator'] == blocks[core['block_id']]['locations'][0]['locator']
@@ -166,6 +167,7 @@ def test_reviewed_context_survives(trace):
     # explanation label merges K08 and K09, while K10 retains a distinct label.
     for api in (trace['direct'], trace['hit']):
         assert api['knowledge_object_id'] == md['object_id'] == reviewed['object_id']
+        assert api['document_id'] == md['document_id']
         assert api['object_version'] == md['object_version']
         assert api['release']['release_id'] == md['release_id'] == trace['release']['release_id']
         assert api['source']['version'] == source['version']
@@ -187,7 +189,8 @@ def test_reviewed_context_survives(trace):
 def first_gap(trace, text, *, source='view'):
     view = trace[source]
     block, = [b for b in view['blocks'] if b['text'] == text]
-    if view['source_identity']['sha256'] != trace['published']['source']['source_checksum']:
+    identity = view['source_identity']
+    if identity['snapshot_id'] != trace['view']['snapshot_id']:
         return 'unreleased'
     links = [row for row in trace['saved']['ranges']
              if row['block_id'] == block['block_id'] and row['quote'] == text]
@@ -197,18 +200,29 @@ def first_gap(trace, text, *, source='view'):
 
     def matches(row):
         return (row['relationship_id'] == link['relationship_id'] and row['text'] == text
-                and row['tasks'] == link['tasks'] and row['span'] == span(link))
+                and row['tasks'] == link['tasks'] and row['span'] == span(link)
+                and row['annotation_role'] == link['role']
+                and row['evidence_function'] == link['evidence_function']
+                and [ref['source_locator'] for ref in row['source_refs']] ==
+                [location['locator'] for location in block['locations']])
 
     for stage in ('built', 'reviewed', 'published'):
-        if not any(map(matches, entries(trace[stage]))):
+        obj = trace[stage]
+        if (obj['document_id'] != identity['document_id']
+                or obj['source']['source_checksum'] != identity['sha256']
+                or obj['source']['version'] != identity['version']
+                or not any(map(matches, entries(obj)))):
             return stage
     record = trace['record']
-    if not any(map(matches, record['metadata']['source_bound_context'])):
+    md = record['metadata']
+    if (md['document_id'] != identity['document_id'] or md['source_version'] != identity['version']
+            or not any(map(matches, md['source_bound_context']))):
         return 'projection metadata'
     line = f"{LABELS[link['tasks'][0]]}: {text}"
     if line not in record['retrieval_text'].splitlines():
         return 'projection'
-    if any(line not in trace[key]['content'].splitlines() for key in ('hit', 'direct')):
+    if any(api['document_id'] != identity['document_id'] or api['source']['version'] != identity['version']
+           or line not in api['content'].splitlines() for api in (trace['hit'], trace['direct'])):
         return 'API'
     return None
 
@@ -235,3 +249,16 @@ def test_source_gap_vs_projection_loss(trace):
     lost = deepcopy(trace)
     lost['hit']['content'] = lost['hit']['content'].replace(STUDY, '')
     assert first_gap(lost, STUDY) == 'API'
+
+    wrong = deepcopy(trace)
+    wrong['record']['metadata']['document_id'] = 'another-document'
+    assert first_gap(wrong, WHY) == 'projection metadata'
+    wrong['published']['source']['source_checksum'] = '0' * 64
+    assert first_gap(wrong, WHY) == 'published'
+    wrong = deepcopy(trace)
+    reason, = [row for row in entries(wrong['reviewed']) if row['text'] == WHY]
+    reason['annotation_role'] = 'condition'
+    assert first_gap(wrong, WHY) == 'reviewed'
+    reason['annotation_role'] = 'evidence'
+    reason['source_refs'][0]['source_locator'] = {}
+    assert first_gap(wrong, WHY) == 'reviewed'
