@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -217,7 +218,58 @@ def target(lines, branch, head):
             "Push must match the checked branch and commit")
 
 
-def verify_local(tests, base):
+def overlap_phase(path):
+    root = ET.parse(path).getroot()
+    if root.tag != "testsuites" or len(root) != 1:
+        return None
+    suite = root.find("testsuite")
+    if suite is None or any(suite.get(k) != "0" for k in ("errors", "failures", "skipped")):
+        return None
+    cases = suite.findall("testcase")
+    subtests = suite.findall("./testcase/properties/property[@name='metis_subtest']")
+    if suite.get("tests") != str(len(cases) + len(subtests)):
+        return None
+    seconds = float(suite.attrib["time"])
+    if not cases or not math.isfinite(seconds) or seconds < 0:
+        return None
+    nodes = set()
+    contexts = set()
+    for case in cases:
+        if any(case.find(tag) is not None for tag in ("error", "failure", "skipped")):
+            return None
+        prop, = case.findall("./properties/property[@name='metis_overlap']")
+        node, count, head, base, environment = json.loads(prop.attrib["value"])
+        if not isinstance(node, str) or not node or node in nodes or count != len(cases):
+            return None
+        if not all(isinstance(value, str) and value for value in (head, base, environment)):
+            return None
+        nodes.add(node)
+        contexts.add((head, base, environment))
+    context, = contexts
+    return context, nodes, seconds
+
+
+def compare_overlap(directory, head, base, tests):
+    try:
+        move = overlap_phase(Path(directory) / "move.xml")
+        mapped = overlap_phase(Path(directory) / "acceptance.xml")
+    except (OSError, ET.ParseError, KeyError, TypeError, ValueError):
+        return {"status": "incomplete"}
+    if not move or not mapped or mapped[1] != set(tests.values()):
+        return {"status": "incomplete"}
+    if move[0] != mapped[0] or mapped[0][:2] != (head, base):
+        return {"status": "incomparable"}
+    shared = move[1] & mapped[1]
+    return {
+        "status": "complete", "executions": len(move[1]) + len(mapped[1]),
+        "unique": len(move[1] | mapped[1]), "repetitions": len(shared),
+        "shared": sorted(shared),
+        "move": {"seconds": move[2], "only": sorted(move[1] - shared)},
+        "mapped": {"seconds": mapped[2], "only": sorted(mapped[1] - shared)},
+    }
+
+
+def verify_local(tests, base, measure_head=None):
     # Without positional arguments pytest would collect the full CI suite.
     require(tests, "No local acceptance tests selected")
     commands = [
@@ -227,19 +279,31 @@ def verify_local(tests, base):
         ["-m", "compileall", "-q", "src", "tests"],
         ["scripts/check_architecture_boundaries.py"],
         ["-m", "pytest", "-q", "tests/test_architecture_invariants.py"],
-        ["scripts/check_move_tests.py", "--base", base],
     ]
     for command in commands:
         subprocess.run([sys.executable, *command], check=True)
-    verify_mapped(tests)
+    move = [sys.executable, "scripts/check_move_tests.py", "--base", base]
+    if not measure_head:
+        subprocess.run(move, check=True)
+        verify_mapped(tests)
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        result = {"status": "incomplete"}
+        try:
+            subprocess.run([*move, "--overlap", str(Path(tmp) / "move.xml")], check=True)
+            verify_mapped(tests, overlap=tmp)
+            result = compare_overlap(tmp, measure_head, base, tests)
+        finally:
+            print("Local push overlap", json.dumps(result, sort_keys=True))
 
 
-def verify_mapped(tests):
+def verify_mapped(tests, *, overlap=None):
     require(tests, "No local acceptance tests selected")
     with tempfile.TemporaryDirectory() as tmp:
-        report = Path(tmp) / "acceptance.xml"
+        report = Path(overlap or tmp) / "acceptance.xml"
+        plugin = ["-p", "scripts.pytest_overlap"] if overlap else []
         subprocess.run([sys.executable, "-m", "pytest", "-q", f"--junitxml={report}",
-                        *tests.values()], check=True)
+                        *plugin, *tests.values()], check=True)
         local_results(report, tests)
 
 
@@ -306,7 +370,7 @@ def push(remote, url, lines):
     tests = validate_map(plan, expected)
     require(not any(os.environ.get(key) for key in ("LINEAR_API_KEY", "GITHUB_TOKEN", "GH_TOKEN")),
             "Run tests in a credential-free checkout")
-    verify_local(tests, base)
+    verify_local(tests, base, head if os.environ.get("METIS_MEASURE_OVERLAP") == "1" else None)
     snapshot(head, base)
     require(read_json(assignment_path().read_bytes()) == record, "Assignment changed")
     print(f"PASS {expected['linear']} {head} base {base}", tests, "open after deploy", list(plan["after_deploy"]))

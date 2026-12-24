@@ -1,0 +1,18 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "3b1f3caa8f6bc80ae6fdc15f1b31e61312c6077dbf739bc06cc67d5dc9e904b8",
+    "AC2": "e8ab6c3c1b4eabb60c7e14941fbd6cacf18998309707105124eec0fffd46b044",
+    "AC3": "be3e275ae578ed4e1bf71a2ad007d5e8e332421d6fd048d01246a084dd11f6ee",
+    "AC4": "2012cf076d538808b49368842d82e89263df4e94640624b2e406d8978fa7bc40"
+  },
+  "github": 1690,
+  "linear": "MET-384",
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "tests": {
+    "AC1": "tests/test_factory_test_overlap.py::test_count_exact_invocations",
+    "AC2": "tests/test_factory_test_overlap.py::test_separate_parameters",
+    "AC3": "tests/test_factory_test_overlap.py::test_reject_incomparable_results",
+    "AC4": "tests/test_factory_test_overlap.py::test_preserve_push_gate"
+  }
+}

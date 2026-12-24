@@ -29,6 +29,8 @@ Voer de opdrachten voor de planning uit vanuit een vertrouwde installatie van de
 
 Voor alle wijzigingsklassen volgt de hook [de lokale verificatieafspraken](../../AGENTS.md#verify). Na de basiscontroles en de verplaatsingscontrole voert pytest uitsluitend de exacte test-ID’s uit de gevalideerde toetslijst uit. Een lege selectie blokkeert de push. Voer aanvullende gerichte proeven voor risico’s en foutgevallen apart uit. GitHub Actions draait de volledige suite parallel en controleert het bewijs op de actuele PR. Leg een concrete aanleiding voor een volledige lokale diagnose vooraf vast.
 
+Met `METIS_MEASURE_OVERLAP=1` bij een toegestane push vergelijkt de hook de tijdelijke JUnit-rapporten van de verplaatsingscontrole (`move`) en de toetslijst (`mapped`). De regel `Local push overlap` toont de volledige pytest-ID’s die beide fasen uitvoeren (`shared`), de overige ID’s per fase (`only`) en de gemeten pytest-duur per fase in seconden. `prepare` en CI blijven buiten de telling. Bij ontbrekende of onvolledige resultaten (`incomplete`) of een verschil in commit, basis of testomgeving (`incomparable`) vervalt de telling. De meting verandert geen selectie of beslissing en bewijst geen tijdwinst.
+
 De lokale hook beschermt deze route. Een andere clone, een API-aanroep of het overslaan van de hook valt daarbuiten. Laat de agent in een beheerde omgeving alleen via de regisseur schrijven. Onder het gedeelde account blijft die scheiding een operationele afspraak.
 
 ## Beoordelen en besluiten
