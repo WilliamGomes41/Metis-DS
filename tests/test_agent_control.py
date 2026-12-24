@@ -146,6 +146,7 @@ def test_local_push_runs_only_mapped_cases_after_required_checks(monkeypatch):
     assert not calls
     proof.verify_local(tests, BASE)
     assert calls[:-1] == [
+        ["-I", "scripts/verify_local_imports.py", "--base", BASE],
         ["scripts/repository_preflight.py"],
         ["scripts/release_control_preflight.py", "--base", BASE],
         ["-m", "compileall", "-q", "src", "tests"],

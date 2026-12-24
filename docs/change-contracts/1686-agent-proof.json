@@ -1,0 +1,18 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "52b6af5cf8bd653d1fcba17aa6ba5665112bcfb5bf72411c840766b525f75a1a",
+    "AC2": "ed70f2636f3b895050e065434233b9e4b7b7b9c5b41773de94451592918e3c76",
+    "AC3": "92e5b83669890114731fa8759d9e76af1013380f88ab727637cff6244480ea7b",
+    "AC4": "5cc2aaf24ecad017a8376f93b5b173b08cbaab13cc90e14abac7ea9eeae14bda"
+  },
+  "github": 1686,
+  "linear": "MET-382",
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "tests": {
+    "AC1": "tests/test_factory_early_imports.py::test_detect_uncommitted_import",
+    "AC2": "tests/test_factory_early_imports.py::test_detect_new_file",
+    "AC3": "tests/test_factory_early_imports.py::test_accept_module_import",
+    "AC4": "tests/test_factory_early_imports.py::test_verify_local_entrypoint"
+  }
+}
