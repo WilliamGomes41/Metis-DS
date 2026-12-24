@@ -18,6 +18,7 @@ async function openNewDocument(page, base, title, source, renameHeading) {
   if(renameHeading) await page.getByLabel('Kop '+renameHeading.number,{exact:true}).fill(renameHeading.title);
   await page.getByRole('button', {name: 'Bevestig en ga annoteren', exact: true}).click();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
   return page.evaluate(() => ({
     document: new URL(location.href).searchParams.get('document'),
     scripts: performance.getEntriesByType('resource')

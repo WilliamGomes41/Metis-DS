@@ -240,7 +240,7 @@ def _check(console, con, row, request):
             or any(current[k] != basis[k] for k in meaning.BASIS if k != 'generation')):
         raise ConsoleError('annotation_suggestion_stale')
     field = context.current_field(con, row, request['role'], store=console.workflow_document_store)
-    if field['revision'] != request['revision']:
+    if field.get('confirmed') or field['revision'] != request['revision']:
         raise ConsoleError('annotation_suggestion_stale')
     if field['ranges']:
         raise ConsoleError('annotation_suggestion_invalid')

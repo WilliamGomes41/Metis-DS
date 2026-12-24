@@ -239,7 +239,7 @@ async function exercise(name, page, owl, panel) {
     await panel.locator('[data-care-close]').click();
     const context=page.locator('#annotation-document-context');
     await context.locator('summary').click();
-    await page.locator('#annotation-document-select').click();
+    await page.locator('[data-document-pick=population]').click();
     const source=page.locator('[data-source-block]').filter({hasText:command});
     await source.dblclick();
     const menu=page.locator('#annotation-selection-menu');

@@ -171,6 +171,7 @@ const {selectText} = require('./browser_annotation_tasks.cjs');
     await page.goto(base + '/annotations?document=' + manifest.without_headings);
     await page.getByText('Deze bron bevat geen koppen.', {exact: false}).waitFor();
     await page.getByRole('button', {name: 'Bevestig en ga annoteren'}).click();
+    await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
     await toc.getByRole('link', {name: 'Hele document', exact: true}).waitFor();
     await done.click();
     await panelHeading.waitFor();

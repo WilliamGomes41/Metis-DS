@@ -863,6 +863,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             history_state = {**state, 'entries': [active_history] if active_history else []}
         history = historical_annotations_html(history_state, back, esc)
         history_attrs = ' data-annotation-history-only' if history_only else ''
+        if context_panel and view == 'annoteren' and state['generation'] == 0:
+            history_attrs += ' data-document-step'
         for key in ('inspection', 'materialization_context', 'contents_positions'):
             state.pop(key, None)
         # Visible text travels in the HTML. A card can also cite blocks outside the current window.

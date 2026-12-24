@@ -38,6 +38,7 @@ const assert = require('node:assert/strict');
   await page.getByRole('button', {name:'Bron openen voor annotatie'}).click();
   await page.getByRole('button', {name:'Bevestig en ga annoteren'}).click();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
   await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
   await page.getByRole('heading',{name:'Geselecteerde kennisobjecten',exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Ga door met bouwen',exact:true}).count(),0);

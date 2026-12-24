@@ -152,6 +152,8 @@ import {installSharing} from '/annotations/sharing.mjs';
   let checkSelection=null;
   const documentLabels={population:'Doelpopulatie',scope:'Setting',exception:'Algemene uitsluitingen'};
   const documentFields=new Map();
+  let firstStep=controls.hasAttribute('data-document-step');
+  let confirming=false;
   let selectingDocument=false,documentSelection=null;
   const sameSpan=(a,b)=>a.block_id===b.block_id && a.start===b.start && a.end===b.end;
   const sameRole=(a,b)=>a.role===b.role && sameSpan(a,b);
@@ -834,19 +836,59 @@ import {installSharing} from '/annotations/sharing.mjs';
       throw new Error();
     return data.fields;
   }
+  function updateDocumentStep() {
+    if(!firstStep || !el('document-next')) return;
+    const fields=[...documentFields.values()];
+    const missing=fields.filter(f=>!f.ranges.length && !f.absent);
+    const busy=fields.some(f=>f.pending);
+    const next=el('document-next');
+    next.disabled=confirming || busy || missing.length>0;
+    next.className=next.disabled ? 'btn-secondary' : 'btn-primary';
+    el('document-feedback').textContent=confirming ? 'Bevestigen…' : busy ? 'Wacht op de opslag van je wijzigingen.' :
+      missing.length ? 'Nog te beoordelen: '+missing.map(f=>f.label).join(', ')+'.' :
+      'Na bevestiging kun je deze gegevens niet meer wijzigen.';
+  }
+  async function confirmDocument() {
+    if(confirming || !firstStep || el('document-next').disabled) return;
+    const revisions={};
+    for(const field of documentFields.values()) {
+      revisions[field.role]=field.revision;
+      field.request?.abort();field.request=null;
+    }
+    selectDocumentText(false);
+    confirming=true;el('document-fields').inert=true;updateDocumentStep();
+    try {
+      const response=await fetch(documentPath+'/confirm',{method:'POST',headers:{'Content-Type':'application/json'},
+        signal:AbortSignal.timeout(30000),body:JSON.stringify({snapshot_id:state.snapshot_id,basis:suggestionBasis(),revisions})});
+      if(!response.ok || !(await response.json()).confirmed) throw new Error();
+      location.reload();
+    } catch {
+      confirming=false;el('document-fields').inert=false;updateDocumentStep();
+      el('document-feedback').textContent='Bevestiging niet ontvangen. Probeer opnieuw of laad de actuele versie.';
+      action(el('document-feedback'),'Opnieuw laden',()=>location.reload());
+    }
+  }
   async function loadDocumentFields() {
     const panel=el('document-fields');
+    if(firstStep) documentPanel.open=true;
     panel.textContent='Gedeelde informatie laden…';
     try {
       const fields=await readDocumentFields();
+      const locked=Object.values(fields).every(f=>f.confirmed);
+      firstStep=firstStep && !locked;
+      controls.toggleAttribute('data-document-step',firstStep);
+      documentPanel.open=firstStep;
+      const title=document.createElement('h2');
+      title.textContent='Selecteer algemene documentinformatie';title.hidden=!firstStep;
       const instructions=document.createElement('p'),actions=document.createElement('div');
       instructions.id='annotation-document-instructions';actions.className='annotation-application-actions';
-      panel.replaceChildren(instructions,actions);
+      panel.replaceChildren(title,instructions,actions);
+      instructions.setAttribute('role','status');
+      actions.hidden=locked;
       const searchAll=action(actions,'Alles zoeken',()=>{
         for(const field of documentFields.values()) if(!field.searched) searchDocumentField(field);
-      });
+      },'btn-primary');
       searchAll.id='annotation-document-search';
-      action(actions,'Tekst aanwijzen',()=>selectDocumentText(!selectingDocument)).id='annotation-document-select';
       selectDocumentText(false);
       documentPanel.addEventListener('toggle',()=>{
         if(!documentPanel.open && selectingDocument) selectDocumentText(false);
@@ -861,7 +903,19 @@ import {installSharing} from '/annotations/sharing.mjs';
         heading.append(name);row.append(heading,note,lines);panel.append(row);
         field.search=action(heading,'Zoeken',()=>searchDocumentField(field));
         field.search.dataset.documentSearch=role;
+        field.pick=action(heading,'Zelf aanwijzen',()=>selectDocumentText(selectingDocument===role ? false : role));
+        field.pick.dataset.documentPick=role;
+        field.absence=action(row,'Niet vermeld in de bron',()=>saveDocumentField(field,[],!field.absent));
+        field.absence.dataset.documentAbsent=role;
         paintDocumentField(field);
+      }
+      if(firstStep) {
+        const footer=document.createElement('div'),feedback=document.createElement('p');
+        footer.id='annotation-document-footer';feedback.id='annotation-document-feedback';
+        feedback.setAttribute('role','status');footer.append(feedback);
+        const next=action(footer,'Ga verder met annoteren',confirmDocument);
+        next.id='annotation-document-next';next.setAttribute('aria-describedby',feedback.id);
+        panel.parentElement.append(footer);updateDocumentStep();
       }
       if(hasCore() && [...documentFields.values()].some(field=>field.ranges.length)) renderRows();
     } catch {
@@ -871,18 +925,29 @@ import {installSharing} from '/annotations/sharing.mjs';
   }
   function paintDocumentField(field) {
     const {role,label,lines,note,ranges,pending,proposals,search}=field;
+    const reviewed=!!(ranges.length || field.absent);
+    field.pick.hidden=!!field.confirmed;
+    field.pick.disabled=!!pending;
+    field.pick.setAttribute('aria-label',label+' zelf aanwijzen');
+    field.absence.hidden=!!(field.confirmed || ranges.length);
+    field.absence.disabled=!!pending;
+    field.absence.textContent=field.absent ? 'Oordeel wijzigen' : 'Niet vermeld in de bron';
+    field.pick.closest('[data-document-field]').toggleAttribute('data-reviewed',reviewed);
+    updateDocumentStep();
     search.disabled=!!pending;
-    search.hidden=!!(field.request || ranges.length || proposals.length);
+    search.hidden=!!(field.absent || field.request || ranges.length || proposals.length);
     search.textContent=field.searched ? 'Opnieuw zoeken' : 'Zoeken';
     search.setAttribute('aria-label',label+' '+search.textContent.toLowerCase());
-    el('document-search').hidden=![...documentFields.values()].some(f=>!f.searched && !f.pending && !f.ranges.length);
+    el('document-search').hidden=![...documentFields.values()].some(f=>!f.searched && !f.absent && !f.pending && !f.ranges.length);
     note.hidden=!note.textContent;
     lines.replaceChildren();
+    if(field.absent) lines.append('Niet vermeld in de bron');
     for(const span of ranges) {
       const line=document.createElement('div'),text=document.createElement('p');
       line.className='annotation-line';line.dataset.documentSaved=role;
       text.append(passageLink(span,'Opgeslagen voor de richtlijn'),document.createElement('br'),span.quote);
       line.append(text);lines.append(line);
+      if(field.confirmed) continue;
       const remove=action(line,'−',()=>saveDocumentField(field,ranges.filter(value=>value!==span)),'annotation-sign');
       remove.setAttribute('aria-label','Uit de gedeelde informatie verwijderen: '+span.quote);
       remove.disabled=!!pending;
@@ -903,7 +968,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     }
     if(pending && !field.writing) {
       const draft=document.createElement('p');
-      draft.textContent=pending.ranges.map(span=>span.quote).join(' · ') || 'Veld leegmaken';
+      draft.textContent=pending.absent ? 'Niet vermeld in de bron' : pending.ranges.map(span=>span.quote).join(' · ') || 'Veld leegmaken';
       lines.append(draft);
       if(field.rejected) {
         action(lines,'Actuele versie laden',()=>recoverDocumentField(field));
@@ -917,7 +982,8 @@ import {installSharing} from '/annotations/sharing.mjs';
     try {
       const latest=(await readDocumentFields())[field.role];
       const additions=field.pending.ranges.filter(a=>!field.ranges.some(span=>sameSpan(a,span)));
-      Object.assign(field,latest);
+      if(latest.confirmed) {location.reload();return;}
+      Object.assign(field,{absent:false},latest);
       field.proposals=additions.filter(a=>!field.ranges.some(span=>sameSpan(a,span)));
       field.rejected=false;field.pending=null;
       field.note.textContent='Actuele versie geladen. Controleer je wijziging en kies opnieuw.';
@@ -926,7 +992,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     finally {field.writing=false;paintDocumentField(field);renderMenu();}
   }
   async function searchDocumentField(field) {
-    if(field.request || field.pending || field.ranges.length || field.proposals.length) return;
+    if(confirming || field.absent || field.confirmed || field.request || field.pending || field.ranges.length || field.proposals.length) return;
     const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),55000);
     field.request=controller;field.searched=true;field.note.textContent='Zoeken…';paintDocumentField(field);
     const {role,revision}=field;
@@ -946,11 +1012,12 @@ import {installSharing} from '/annotations/sharing.mjs';
       if(field.request===controller) {field.request=null;paintDocumentField(field);}
     }
   }
-  async function saveDocumentField(field,ranges) {
-    if(field.writing) return;
+  async function saveDocumentField(field,ranges,absent=false) {
+    if(field.writing || confirming || field.confirmed) return;
+    if(selectingDocument===field.role) selectDocumentText(false);
     field.request?.abort();field.request=null;
     field.pending ??= {snapshot_id:state.snapshot_id,basis:suggestionBasis(),command_id:crypto.randomUUID(),
-      role:field.role,revision:field.revision,ranges:ranges.map(({block_id,start,end,quote})=>({block_id,start,end,quote}))};
+      role:field.role,revision:field.revision,absent,ranges:ranges.map(({block_id,start,end,quote})=>({block_id,start,end,quote}))};
     field.writing=true;field.note.textContent='Opslaan…';paintDocumentField(field);
     try {
       const response=await fetch(documentPath,{method:'POST',headers:{'Content-Type':'application/json'},
@@ -965,9 +1032,11 @@ import {installSharing} from '/annotations/sharing.mjs';
         }
         throw new Error();
       }
+      field.absent=field.pending.absent;
+      if(field.absent) field.proposals=[];
       field.revision=data.revision;field.ranges=data.ranges;field.pending=null;
       field.proposals=field.proposals.filter(span=>!field.ranges.some(row=>sameSpan(row,span)));
-      field.note.textContent='Opgeslagen. Bestaande kaarten blijven gelijk.';
+      field.note.textContent='';
       if(hasCore()) renderRows();
     } catch {field.note.textContent='Opslaan mislukt. Je wijziging staat nog hier.';}
     finally {field.writing=false;paintDocumentField(field);renderMenu();}
@@ -1331,12 +1400,13 @@ import {installSharing} from '/annotations/sharing.mjs';
   function selectDocumentText(active) {
     if(active) sharing?.close();
     selectingDocument=active;documentSelection=null;
-    const button=el('document-select');
-    button.setAttribute('aria-pressed',String(active));
-    button.textContent=active ? 'Aanwijzen annuleren' : 'Tekst aanwijzen';
-    el('document-instructions').textContent=active ?
-      'Selecteer een passage in de bron. Kies in het menu waarvoor je de tekst wilt opslaan.' :
-      'Leg vast wat voor de hele richtlijn geldt. Kies per uitspraak wat je overneemt.';
+    for(const field of documentFields.values()) {
+      const chosen=active===field.role;
+      field.pick.setAttribute('aria-pressed',String(chosen));
+      field.pick.textContent=chosen ? 'Annuleren' : 'Zelf aanwijzen';
+      field.pick.setAttribute('aria-label',field.label+' '+field.pick.textContent.toLowerCase());
+    }
+    el('document-instructions').textContent=active ? 'Selecteer in de bron een passage voor '+documentLabels[active]+'.' : '';
     renderMenu();
     if(active) {
       showApplicationChoices(false);
@@ -1511,7 +1581,10 @@ import {installSharing} from '/annotations/sharing.mjs';
     }
     if(tasks?.K12) fieldButtons.get('K12').hidden=!core || selectingDocument || choosingApplication || choosingEvidence;
     documentChoices.hidden=!selectingDocument;
-    for(const button of documentChoices.children) button.disabled=!!documentFields.get(button.dataset.documentAdd)?.pending;
+    for(const button of documentChoices.children) {
+      button.hidden=button.dataset.documentAdd!==selectingDocument;
+      button.disabled=!!documentFields.get(button.dataset.documentAdd)?.pending;
+    }
     menuButtons.core.hidden=choosingApplication || choosingEvidence || selectingDocument;
     for(const field of ['defined_term','definiens_span'])
       menuButtons[field].hidden=!canBindDefinition(field,target);
@@ -1882,7 +1955,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       Math.hypot(point.clientX-pressedMark.x,point.clientY-pressedMark.y)<4;
   }
   function rememberSelection(event) {
-    if(historicalOnly || sharing?.writing) return;
+    if(historicalOnly || sharing?.writing || (firstStep && !selectingDocument)) return;
     // Sidebar clicks must never replace an explicitly chosen block with the
     // browser's older, still-visible selection.
     if (event.type==='mouseup' || event.type==='touchend') {
