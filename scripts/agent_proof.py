@@ -48,9 +48,13 @@ def git(*args):
 
 def criteria(description):
     rows = []
-    for line in description.splitlines():
+    for number, line in enumerate(description.splitlines(), 1):
         task = TASK.match(line)
         if task:
+            label = re.match(r"AC[0-9]+\b", task[3])
+            if label:
+                expected = f"AC{len(rows) + 1}"
+                require(label[0] == expected, f"line {number}: {label[0]} expected {expected}")
             rows.append(task[3])
         elif rows and line.startswith(("  ", "\t")) and line.strip():
             rows[-1] += " " + line.strip()
@@ -69,12 +73,28 @@ def assignment(linear, registration):
             and not linear["archivedAt"] and linear["state"]["type"] == "started"
             and linear["assignee"] and linear["assignee"]["id"], "Missing active, assigned MET project")
     description = linear["description"]
-    bindings = unique(re.findall(r"^(AC[1-9]\d*) = (.+)$", description, re.M))
-    require(set(bindings) == set(criteria(description)), "Missing Linear test mapping")
-    return {"linear": linear["identifier"], "github": registration["number"],
-            "tests": {k: v for k, v in bindings.items() if v != "after-deploy"},
-            "after_deploy": {k: "open" for k, v in bindings.items() if v == "after-deploy"},
-            "project": linear["project"]["id"], "criteria": criteria(linear["description"])}
+    hashes = criteria(description)
+    bindings = {}
+    locations = {}
+    rows = []
+    for number, line in enumerate(description.splitlines(), 1):
+        if TASK.match(line):
+            rows.append(number)
+        match = re.fullmatch(r"(AC[0-9]+) = (.*)", line)
+        if match:
+            key, node = match.groups()
+            require(key in hashes, f"line {number}: {key} unknown criterion")
+            require(key not in bindings, f"line {number}: {key} duplicate mapping")
+            bindings[key] = node
+            locations[key] = number
+    for key, number in zip(hashes, rows):
+        require(key in bindings, f"line {number}: {key} missing test mapping")
+    plan = {"linear": linear["identifier"], "github": registration["number"],
+            "tests": {k: bindings[k] for k in hashes if bindings[k] != "after-deploy"},
+            "after_deploy": {k: "open" for k in hashes if bindings[k] == "after-deploy"},
+            "project": linear["project"]["id"], "criteria": hashes}
+    validate_map(plan, plan, locations=locations)
+    return plan
 
 
 def live_issue(api, identifier):
@@ -125,19 +145,25 @@ def register_verified(api, expected):
     return sorted(expected["tests"])
 
 
-def validate_map(plan, expected):
+def validate_map(plan, expected, *, locations=None):
     require(set(plan) == {"linear", "github", "project", "criteria", "tests", "after_deploy"}
             and plan == expected, "Assignment or criteria changed")
     tests, later = plan["tests"], plan["after_deploy"]
-    require(isinstance(tests, dict) and tests and isinstance(later, dict)
+    require(isinstance(tests, dict) and isinstance(later, dict)
             and tests.keys().isdisjoint(later)
             and tests.keys() | later.keys() == expected["criteria"].keys(), "Incomplete criterion map")
     require(all(note == "open" for note in later.values()),
             "Missing post-deploy observation")
-    require(all(isinstance(node, str) and re.fullmatch(
-        r"tests/(?:\w+/)*test_\w+\.py::(?:\w+::)*test_\w+(?:\[.+\])?", node)
-        for node in tests.values()), "Expected concrete pytest node IDs")
-    require(len(set(tests.values())) == len(tests), "Duplicate test evidence")
+    require(tests, "No local acceptance test mapped")
+    seen = {}
+    for key, node in tests.items():
+        where = f"line {locations[key]}: {key}" if locations else key
+        require(isinstance(node, str) and re.fullmatch(
+            r"tests/(?:\w+/)*test_\w+\.py::(?:\w+::)*test_\w+(?:\[.+\])?", node),
+            f"{where} expected concrete pytest node ID or after-deploy")
+        if node in seen:
+            raise ValueError(f"{where} duplicate test for {seen[node]}")
+        seen[node] = key
     return tests
 
 
@@ -322,7 +348,7 @@ def main():
     args = parser.parse_args()
     if args.mode == "map":
         api = sync.Api(os.environ["GITHUB_TOKEN"], os.environ["LINEAR_API_KEY"])
-        print(json.dumps(live(api, args.assigned_issue), sort_keys=True, indent=2))
+        print(json.dumps(live(api, args.assigned_issue), indent=2))
     elif args.mode == "prepare":
         api = sync.Api(os.environ["GITHUB_TOKEN"], os.environ["LINEAR_API_KEY"])
         for key in ("GITHUB_TOKEN", "LINEAR_API_KEY", "GH_TOKEN"):
