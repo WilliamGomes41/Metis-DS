@@ -26,6 +26,32 @@ const {METIS_BROWSER_BASE:base, METIS_BROWSER_OUTPUT:output, document:sid, attem
     await page.locator('[data-care-toggle]').click();
     const panel = page.locator('#care-panel');
     const button = name => panel.getByRole('button', {name, exact:true});
+    if (process.argv[2] === 'history') {
+      const view = panel.locator('[data-nox-view]');
+      await view.getByText(/eerdere controles/).waitFor();
+      const start = view.getByRole('button', {name:'Controleer weergave',includeHidden:true});
+      const detail = '/inzicht/weergavecontrole/' + process.env.CHECK_ID;
+      const link = view.getByRole('link',{name:'Klaar'});
+      await link.waitFor();
+      assert.equal(await link.getAttribute('href'),detail);
+      assert.equal(await start.count(),0);
+      assert.equal(await view.locator('form').count(),0);
+      assert.match(await view.innerText(),/1 geslaagd/);
+      const record = await page.evaluate(async url => (await fetch(url)).json(), detail);
+      assert.equal(record.id,process.env.CHECK_ID);
+      await view.screenshot({path:output+'/history.png'});
+      assert.ok((await fetch(base+'/browser-revoke-review',{method:'POST'})).ok);
+      await button('Vernieuw status').click();
+      await view.getByText(/Alleen een toegewezen reviewer/).waitFor();
+      assert.equal(await view.locator('a, li, form').count(),0);
+      assert.equal(await start.count(),0);
+      assert.doesNotMatch(await view.innerText(),/geslaagd|Klaar|eerdere controles/);
+      assert.equal(await page.evaluate(async url => (await fetch(url)).status, detail),403);
+      await view.screenshot({path:output+'/revoked.png'});
+      assert.deepEqual(writes,[]);
+      assert.deepEqual(errors,[]);
+      return;
+    }
     await button('Controleer weergave').waitFor();
     assert.ok(await panel.getByText('Op deze pagina', {exact:true}).isVisible());
     assert.match(await panel.innerText(), /geen inhoudelijke beoordeling/);

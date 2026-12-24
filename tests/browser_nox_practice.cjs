@@ -134,6 +134,16 @@ async function exercise(name,page,owl,panel) {
   }
   await open();
   if(name==='walkthrough') await shot('panel');
+  if(name==='evidence') {
+    await panel.screenshot({path:output+'/before.png'});
+    await enter();
+    await choose();
+    await button('Overnemen als uitspraak').click();
+    assert.match(await card.innerText(),/Uitspraak · Noteer de uitkomst/);
+    await panel.screenshot({path:output+'/after.png'});
+    assert.deepEqual(await read('/browser-domain-state'),saved);
+    return;
+  }
   const requests=[];
   page.on('request',req=>requests.push([req.method(),new URL(req.url()).pathname]));
   page.on('websocket',()=>requests.push('socket'));
@@ -244,4 +254,4 @@ async function exercise(name,page,owl,panel) {
   } else throw Error(name);
   assert.deepEqual(await read('/browser-domain-state'),saved);
 }
-module.exports=Object.fromEntries(["walkthrough","isolation","return","help_only_on_request","practice_selection"].map(name=>['practice_'+name,(...args)=>exercise(name,...args)]));
+module.exports=Object.fromEntries(["evidence","walkthrough","isolation","return","help_only_on_request","practice_selection"].map(name=>['practice_'+name,(...args)=>exercise(name,...args)]));
