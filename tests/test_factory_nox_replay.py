@@ -1,5 +1,6 @@
 """Offline Nox replay. Git, pytest, prepare and the hook are real. Hosting is simulated."""
 import base64
+from collections import Counter
 import csv
 import json
 import os
@@ -204,9 +205,7 @@ def test_reject_false_success(replay):
     assert all(state != "success" for _, state, _ in replay.published)
 
 
-def test_report_comparable_outcomes():
-    with (ROOT / "tests/nox_pilot/review_runs.csv").open() as source:
-        rows = list(csv.DictReader(source))
+def historical_failures(rows):
     assert len(rows) == len({row["head"] for row in rows}) == 19
     assert {int(row["pr"]) for row in rows} == set(range(1661, 1676, 2))
     assert len({row["run"] for row in rows}) == 19
@@ -216,8 +215,23 @@ def test_report_comparable_outcomes():
         jobs = row["other_failed_jobs"].split("|") if row["other_failed_jobs"] else []
         if row["test"] == "failure":
             jobs.append("test")
+        if len(set(jobs)) != len(jobs):
+            raise ValueError("Duplicate job within CI run")
         failures.extend((row["run"], int(row["pr"]), job) for job in jobs)
+    return failures
+
+
+def test_report_comparable_outcomes():
+    with (ROOT / "tests/nox_pilot/review_runs.csv").open() as source:
+        rows = list(csv.DictReader(source))
+    failures = historical_failures(rows)
     assert len(failures) == 26
-    assert len({run for run, _, _ in failures}) == 6
-    assert {pr for _, pr, _ in failures} == {1661, 1663, 1667, 1669, 1675}
+    runs = {run: pr for run, pr, _ in failures}
+    assert len(runs) == 6
+    assert Counter(runs.values()) == {1661: 1, 1663: 1, 1667: 2, 1669: 1, 1675: 1}
     assert sum(row["test"] == "success" for row in rows) == 13
+
+    row = next(row for row in rows if row["pr"] == "1663" and row["test"] == "failure")
+    row["other_failed_jobs"] = row["other_failed_jobs"].replace("browser", "test (3.12)")
+    with pytest.raises(ValueError, match="Duplicate job"):
+        historical_failures(rows)
