@@ -886,7 +886,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       instructions.setAttribute('role','status');
       actions.hidden=locked;
       const searchAll=action(actions,'Alles zoeken',()=>{
-        for(const field of documentFields.values()) if(!field.searched) searchDocumentField(field);
+        for(const field of documentFields.values()) searchDocumentField(field);
       },'btn-primary');
       searchAll.id='annotation-document-search';
       selectDocumentText(false);
@@ -905,8 +905,15 @@ import {installSharing} from '/annotations/sharing.mjs';
         field.search.dataset.documentSearch=role;
         field.pick=action(heading,'Zelf aanwijzen',()=>selectDocumentText(selectingDocument===role ? false : role));
         field.pick.dataset.documentPick=role;
-        field.absence=action(row,'Niet vermeld in de bron',()=>saveDocumentField(field,[],!field.absent));
+        const choice=document.createElement('label');
+        choice.className='annotation-absence';
+        field.absence=document.createElement('input');
+        field.absence.type='checkbox';
         field.absence.dataset.documentAbsent=role;
+        field.absence.setAttribute('aria-label',label+': Niet vermeld in de bron');
+        field.absence.addEventListener('change',()=>saveDocumentField(field,[],field.absence.checked));
+        choice.append(field.absence,'Niet vermeld in de bron');
+        heading.after(choice);
         paintDocumentField(field);
       }
       if(firstStep) {
@@ -929,19 +936,22 @@ import {installSharing} from '/annotations/sharing.mjs';
     field.pick.hidden=!!field.confirmed;
     field.pick.disabled=!!pending;
     field.pick.setAttribute('aria-label',label+' zelf aanwijzen');
-    field.absence.hidden=!!(field.confirmed || ranges.length);
-    field.absence.disabled=!!pending;
-    field.absence.textContent=field.absent ? 'Oordeel wijzigen' : 'Niet vermeld in de bron';
+    field.absence.parentElement.hidden=!!ranges.length;
+    field.absence.disabled=!!(pending || field.confirmed);
+    field.absence.checked=!!(pending?.absent ?? field.absent);
     field.pick.closest('[data-document-field]').toggleAttribute('data-reviewed',reviewed);
     updateDocumentStep();
-    search.disabled=!!pending;
-    search.hidden=!!(field.absent || field.request || ranges.length || proposals.length);
-    search.textContent=field.searched ? 'Opnieuw zoeken' : 'Zoeken';
+    search.disabled=!!(pending || field.request || field.absent);
+    search.hidden=!!(field.confirmed || ranges.length || proposals.length);
+    search.textContent=field.request ? 'Zoeken…' : field.searched ? 'Opnieuw zoeken' : 'Zoeken';
     search.setAttribute('aria-label',label+' '+search.textContent.toLowerCase());
-    el('document-search').hidden=![...documentFields.values()].some(f=>!f.searched && !f.absent && !f.pending && !f.ranges.length);
+    const all=el('document-search'),fields=[...documentFields.values()];
+    const searching=fields.some(f=>f.request);
+    all.hidden=fields.every(f=>f.confirmed || f.ranges.length || f.absent);
+    all.disabled=searching || !fields.some(f=>!f.pending && !f.absent && !f.ranges.length && !f.proposals.length);
+    all.textContent=searching ? 'Zoeken…' : 'Alles zoeken';
     note.hidden=!note.textContent;
     lines.replaceChildren();
-    if(field.absent) lines.append('Niet vermeld in de bron');
     for(const span of ranges) {
       const line=document.createElement('div'),text=document.createElement('p');
       line.className='annotation-line';line.dataset.documentSaved=role;
@@ -994,7 +1004,7 @@ import {installSharing} from '/annotations/sharing.mjs';
   async function searchDocumentField(field) {
     if(confirming || field.absent || field.confirmed || field.request || field.pending || field.ranges.length || field.proposals.length) return;
     const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),55000);
-    field.request=controller;field.searched=true;field.note.textContent='Zoeken…';paintDocumentField(field);
+    field.request=controller;field.searched=true;field.note.textContent='';paintDocumentField(field);
     const {role,revision}=field;
     try {
       const response=await fetch(documentPath+'/search',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -1018,7 +1028,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     field.request?.abort();field.request=null;
     field.pending ??= {snapshot_id:state.snapshot_id,basis:suggestionBasis(),command_id:crypto.randomUUID(),
       role:field.role,revision:field.revision,absent,ranges:ranges.map(({block_id,start,end,quote})=>({block_id,start,end,quote}))};
-    field.writing=true;field.note.textContent='Opslaan…';paintDocumentField(field);
+    field.writing=true;field.note.textContent='';paintDocumentField(field);
     try {
       const response=await fetch(documentPath,{method:'POST',headers:{'Content-Type':'application/json'},
         signal:AbortSignal.timeout(30000),body:JSON.stringify(field.pending)});

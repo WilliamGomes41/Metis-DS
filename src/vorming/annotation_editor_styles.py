@@ -140,11 +140,15 @@ body:has([data-document-step]) .care-companion:not([data-open="1"]):not([data-po
 #annotation-document-fields [data-document-field]{border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem}
 #annotation-document-fields [data-document-field]>.annotation-line:first-child{display:flex;justify-content:flex-start;flex-wrap:wrap;gap:.5rem}
 #annotation-document-fields strong{flex:1 0 100%;font-size:1rem;color:var(--text)}
-#annotation-document-fields [data-reviewed] strong::after{content:" ✓";color:var(--muted)}
+#annotation-document-fields [data-reviewed]:has([data-document-saved]) strong::after{content:" ✓";color:var(--muted)}
 #annotation-document-context button,[data-document-add]{min-height:44px;min-width:44px;max-width:100%;white-space:normal}
 #annotation-document-context .btn-secondary{color:var(--text);border-color:var(--line);background:var(--wit);font-size:.875rem;padding:.5rem .75rem}
 #annotation-document-context .btn-secondary:is(:hover,[aria-pressed=true]):enabled{background:var(--water-soft)}
-#annotation-document-context [data-document-absent]{border-color:transparent;color:var(--muted);padding-inline:.25rem;text-decoration:underline;text-underline-offset:.2em}
+#annotation-document-context .annotation-absence:not([hidden]){display:flex;align-items:center;gap:.625rem;min-height:44px;margin:0;color:var(--text);font-size:.875rem;font-weight:400;cursor:pointer}
+#annotation-document-context .annotation-absence:has(:disabled){cursor:default}
+#annotation-document-context [data-document-absent]{appearance:auto;accent-color:var(--paars);width:1.125rem;height:1.125rem;flex:none;margin:0;cursor:inherit}
+#annotation-document-context [data-document-absent]:focus-visible{outline:2px solid var(--paars);outline-offset:3px}
+#annotation-document-context [data-document-search]{min-width:6rem}
 #annotation-document-context .annotation-line p{min-width:0;overflow-wrap:anywhere}
 #annotation-document-context a{display:inline-flex;align-items:center;min-height:44px}
 #annotation-document-search,#annotation-document-next{width:100%}
