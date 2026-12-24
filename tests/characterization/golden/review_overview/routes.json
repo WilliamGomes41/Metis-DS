@@ -145,6 +145,12 @@
       ]
     ],
     [
+      "/annotations/document-context/confirm",
+      [
+        "POST"
+      ]
+    ],
+    [
       "/annotations/document-context/search",
       [
         "POST"
