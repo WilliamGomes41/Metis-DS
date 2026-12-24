@@ -1,0 +1,18 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "1152a0f605dd480d52dfcb1000ec018ca8711fcd5e05d60c3fce80d85e4d1b73",
+    "AC2": "3a15e5985aacc307bb1fcf808ece0d551f221faedb49d1f5558ee3733e2dae29",
+    "AC3": "db6255adfe9f01fe7b64ffe7f3384b8cb53600025df288ef83b15619ede75039",
+    "AC4": "d3d10345d6764b2b455421ddb862ed0ee434bb091a234b9b1d31287fc7b26b61"
+  },
+  "github": 1684,
+  "linear": "MET-381",
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "tests": {
+    "AC1": "tests/test_factory_counterproof.py::test_detect_wrong_target",
+    "AC2": "tests/test_factory_counterproof.py::test_reject_vacuous_test",
+    "AC3": "tests/test_factory_counterproof.py::test_reject_unrelated_failure",
+    "AC4": "tests/test_factory_counterproof.py::test_bind_counterproof"
+  }
+}
