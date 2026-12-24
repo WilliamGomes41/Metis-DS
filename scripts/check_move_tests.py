@@ -5,6 +5,7 @@ import ast
 from collections import defaultdict
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -164,11 +165,12 @@ def select(changes, tests, changed_tests=()):
     return dict(selected)
 
 
-def run_tests(paths):
+def run_tests(paths, overlap=None):
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "results.xml"
+        plugin = ["-p", "scripts.pytest_overlap"] if overlap else []
         result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs",
-                                 "-p", "scripts.pytest_move_proof", f"--junitxml={report}", *paths])
+                                 "-p", "scripts.pytest_move_proof", f"--junitxml={report}", *plugin, *paths])
         if result.returncode:
             return result.returncode
         try:
@@ -205,6 +207,12 @@ def run_tests(paths):
         if not cases or any(suite.get(key) != str(value) for key, value in counts.items()):
             print("Incomplete proof: missing or inconsistent test counts.")
             return 1
+        if overlap:
+            try:
+                with report.open("rb") as source, overlap.open("xb") as target:
+                    shutil.copyfileobj(source, target)
+            except OSError:
+                print("Incomplete overlap measurement.")
         print(f"Move proof: {len(cases) - xfailed} passed, {xfailed} strict xfailed, {subtests} subtests passed.")
     return 0
 
@@ -212,6 +220,7 @@ def run_tests(paths):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
+    parser.add_argument("--overlap", type=Path, help="copy temporary JUnit for local comparison")
     parser.add_argument("--list", action="store_true", help="preview only, no test proof")
     args = parser.parse_args()
 
@@ -244,7 +253,7 @@ def main():
         if selected or any(affected(changes)):
             parser.error("No consumers found for changed bindings. Add focused regression tests.")
         return 0
-    result = run_tests(paths)
+    result = run_tests(paths, args.overlap)
     if git("rev-parse", "HEAD") != head or git("status", "--porcelain", "--", "src", "tests"):
         parser.error("HEAD, src or tests changed during verification. Run again.")
     return result
