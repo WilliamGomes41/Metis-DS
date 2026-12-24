@@ -48,6 +48,7 @@ const fs=require('node:fs');
       .getByRole('link',{name:'1 Bevestigde bronselectie',exact:true}).waitFor();
   }
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
   assert.equal(await page.locator('#annotation-source-input,.annotation-selection-help').count(),0,'The duplicate selection field must be removed');
   assert.equal(await page.getByText('Huidige passage',{exact:true}).count(),0);
   assert.equal(await page.locator('#annotation-ready').isVisible(),false,'Nothing is selected, so there is nothing to save');

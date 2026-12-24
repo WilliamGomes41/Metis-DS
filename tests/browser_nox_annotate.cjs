@@ -204,6 +204,12 @@ async function exercise(name,page,owl,panel) {
   }
   if(name==='preview_only') {
     await start('empty');
+    await ask('Kies aanbeveling',/Bevestig eerst de algemene documentinformatie/);
+    assert.equal(await question.inputValue(),'');
+    assert.deepEqual((await state()).entries,[]);
+    await panel.locator('[data-care-close]').click();
+    await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
+    await loaded();
     await ask('Kies aanbeveling',/Toepassen/);
     await button('Toepassen').click();
     await wait(/Vraag gekozen/);

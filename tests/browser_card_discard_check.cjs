@@ -30,6 +30,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.getByRole('button',{name:'Bron openen voor annotatie',exact:true}).click();
     await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
+    await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
     const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
     const trash=page.getByRole('button',{name:'Kaart verwijderen',exact:true});
     const confirm=page.getByRole('group',{name:/^Kaart verwijderen\?/});

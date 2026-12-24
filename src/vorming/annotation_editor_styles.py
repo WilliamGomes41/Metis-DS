@@ -122,4 +122,40 @@ EDITOR_STYLE = '''<style>
 #annotation-simple-rows dt:is([data-row=population],[data-row=scope],[data-row=condition]){margin-top:.5rem}
 .annotation-selection-menu button{min-height:2.25rem;padding:0 .75rem;border:1px solid var(--paars);border-radius:8px;background:var(--wit);color:var(--paars);font:inherit;font-weight:600;cursor:pointer;max-width:100%;white-space:normal;touch-action:manipulation;pointer-events:auto}.annotation-selection-menu button:hover{background:color-mix(in srgb,var(--paars) 10%,var(--wit))}.annotation-selection-menu button:active{opacity:.8}.annotation-selection-menu button:focus-visible{outline:2px solid var(--paars);outline-offset:2px}@media(pointer:coarse){.annotation-selection-menu button{min-height:2.75rem}}#annotation-simple-notes{padding-left:1.1rem;margin:.5rem 0}#annotation-simple-notes:empty,#annotation-simple-status:empty,#annotation-suggestion-note:empty{display:none}#annotation-simple-type{margin-top:1.25rem}#annotation-local-work{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}#annotation-controls button{touch-action:manipulation}#annotation-controls button:focus-visible,#annotation-controls summary:focus-visible{outline:2px solid var(--paars);outline-offset:3px}#annotation-controls button:active{opacity:.8}
 @media(max-width:800px){.annotation-task-actions{padding-bottom:max(1rem,env(safe-area-inset-bottom))}#annotation-controls select{font-size:1rem}.annotation-document{max-height:60dvh}}
+body:has([data-document-step]) .care-companion:not([data-open="1"]):not([data-position="fixed"]){bottom:auto;top:.5rem}
+#annotation-document-fields .annotation-line:has(>p){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.5rem}
+#annotation-document-fields .annotation-signs{display:flex;flex-direction:column;gap:.375rem}
+#annotation-document-fields .annotation-line>p{margin:.25rem 0}
+#annotation-document-context #annotation-document-next:disabled{background:var(--surface-soft);color:var(--muted);cursor:not-allowed}
+#annotation-controls[data-document-step]{overflow:hidden;padding:0}
+#annotation-controls[data-document-step] #annotation-document-context{margin:0;padding:0;border:0}
+#annotation-controls[data-document-step] #annotation-document-fields>h2{margin-top:0}
+#annotation-controls[data-document-step] #annotation-document-footer button{margin:0}
+[data-document-step]>:not(#annotation-editor-inputs,#annotation-initializing),
+[data-document-step] #annotation-editor-inputs>:not(#annotation-document-context),
+[data-document-step] #annotation-document-context>summary,
+#annotation-document-instructions:empty{display:none}
+[data-document-step] .annotation-step-body{display:flex;flex-direction:column;max-height:calc(var(--annotation-pane-height,90dvh) - 2px)}
+[data-document-step] #annotation-document-fields{overflow:auto;padding:1.25rem;scrollbar-gutter:stable}
+#annotation-document-fields [data-document-field]{border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem}
+#annotation-document-fields [data-document-field]>.annotation-line:first-child{display:flex;justify-content:flex-start;flex-wrap:wrap;gap:.5rem}
+#annotation-document-fields strong{flex:1 0 100%;font-size:1rem;color:var(--text)}
+#annotation-document-fields [data-reviewed]:has([data-document-saved]) strong::after{content:" ✓";color:var(--muted)}
+#annotation-document-context button,[data-document-add]{min-height:44px;min-width:44px;max-width:100%;white-space:normal}
+#annotation-document-context .btn-secondary{color:var(--text);border-color:var(--line);background:var(--wit);font-size:.875rem;padding:.5rem .75rem}
+#annotation-document-context .btn-secondary:is(:hover,[aria-pressed=true]):enabled{background:var(--water-soft)}
+#annotation-document-context .annotation-absence:not([hidden]){display:flex;align-items:center;gap:.625rem;min-height:44px;margin:0;color:var(--text);font-size:.875rem;font-weight:400;cursor:pointer}
+#annotation-document-context .annotation-absence:has(:disabled){cursor:default}
+#annotation-document-context [data-document-absent]{appearance:auto;accent-color:var(--paars);width:1.125rem;height:1.125rem;flex:none;margin:0;cursor:inherit}
+#annotation-document-context [data-document-absent]:focus-visible{outline:2px solid var(--paars);outline-offset:3px}
+#annotation-document-context [data-document-search]{min-width:6rem}
+#annotation-document-context .annotation-line p{min-width:0;overflow-wrap:anywhere}
+#annotation-document-context a{display:inline-flex;align-items:center;min-height:44px}
+#annotation-document-search,#annotation-document-next{width:100%}
+#annotation-document-footer{flex:none;padding:.875rem 1.25rem;border-top:1px solid var(--line);background:var(--wit)}
+#annotation-controls #annotation-document-feedback{font-size:.875rem;color:var(--muted);margin:0 0 .625rem}
+@media(max-width:800px){
+  [data-document-step] .annotation-step-body{max-height:90dvh}
+  [data-document-step] #annotation-document-fields{padding:1rem;scrollbar-gutter:auto}
+}
 </style>'''

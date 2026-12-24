@@ -33,6 +33,7 @@ async function upload(page, title, heading, passages) {
   await page.getByRole('button', {name: 'Bron openen voor annotatie', exact: true}).click();
   await page.getByRole('button', {name: 'Bevestig en ga annoteren', exact: true}).click();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
   return sid;
 }
 

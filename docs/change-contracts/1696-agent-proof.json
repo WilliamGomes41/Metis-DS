@@ -1,0 +1,40 @@
+{
+  "linear": "MET-401",
+  "github": 1696,
+  "tests": {
+    "AC1": "tests/test_guideline_step.py::test_guideline_step[AC27]",
+    "AC2": "tests/test_guideline_step.py::test_guideline_step[AC28]",
+    "AC3": "tests/test_guideline_step.py::test_guideline_step[AC29]",
+    "AC4": "tests/test_guideline_step.py::test_guideline_step[AC30]",
+    "AC5": "tests/test_guideline_step.py::test_guideline_step[AC31]",
+    "AC6": "tests/test_guideline_step.py::test_guideline_step[AC32]",
+    "AC7": "tests/test_guideline_step.py::test_guideline_step[AC33]",
+    "AC8": "tests/test_guideline_step.py::test_guideline_step[AC34]",
+    "AC9": "tests/test_guideline_step.py::test_guideline_step[AC35]",
+    "AC10": "tests/test_guideline_step.py::test_guideline_step[AC36]",
+    "AC11": "tests/test_guideline_step.py::test_guideline_step[AC37]",
+    "AC12": "tests/test_guideline_step.py::test_guideline_step[AC38]",
+    "AC13": "tests/test_guideline_step.py::test_guideline_step[AC39]",
+    "AC14": "tests/test_guideline_step.py::test_guideline_step[AC60]",
+    "AC15": "tests/test_guideline_step.py::test_guideline_step[AC62]"
+  },
+  "after_deploy": {},
+  "project": "75a987b7-462b-407a-a61f-a698a8387afb",
+  "criteria": {
+    "AC1": "87b39b26981e579cedb13daaa0c78dbb01bfe2bd4b5365420c1bf1245793a823",
+    "AC2": "d8f1b3e7ba5eac8231551e6a517a8b3e4d370b68459d5f5edc01a44b6d0fbe60",
+    "AC3": "b561a575f5630142e4981642ec5017ea5869e9876fd138e59cabe7cd42da1bf5",
+    "AC4": "5a1c7874061f2d4371d0ca05da679d2ba2118100f8582a631e8c2c3486cde6ba",
+    "AC5": "2b18fc171ebaaf5d451bba9ba74daaec98a78f0ae02dc2c8dc4c22d6f6f97a96",
+    "AC6": "4e29ce0b5c432553653308fb0baad5822e372f0cabcdac0db9680698ba68cefd",
+    "AC7": "644b0af7f79cf93937a7b3ad7eb7533928a1189445323ee7f762149566665954",
+    "AC8": "fb637b45afbc0bb2d4d04c70df69de51a896175ccf281a3aa5214f83c32d192b",
+    "AC9": "9d1078fb41c628943def3f65f7d3bd39a6a5192eca1a6fb82486f42593527758",
+    "AC10": "776340924132c791892d3718e59b2d5a2c7170ed29664a654eb48db0ce6f3294",
+    "AC11": "e63b124e7ee8af3a4249ffa4c46e8252bc1954f5314cf07c6c1aa2cafd2dd49d",
+    "AC12": "aa969500a6f5ccdc0bf0e04d4c4c52943a97359d845d38e3949c27394dcde07d",
+    "AC13": "72f81c8a8568987b264ff218c65053f051fbf687ec2c5e674a7691cb2cc806df",
+    "AC14": "3a6cdc8548ce23f63cd72a4e1ecaf4739005ebba9b8b03f365033dddb7437813",
+    "AC15": "a3093f616df9142009d1fcf0615cdcc38986aba6a2a9db25e7cd060bc03b9f73"
+  }
+}

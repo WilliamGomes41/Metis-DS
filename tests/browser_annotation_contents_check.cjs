@@ -87,6 +87,7 @@ const preference = 'metis-annotation-contents:annoteren';
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     assert.equal(await state(), 'expanded');
     await page.screenshot({path: output + '/contents-expanded.png'});
+    await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
     await page.locator('#annotation-question').selectOption('recommendation');
 
     const block = page.locator('.annotation-paragraph [data-source-block]').first();
@@ -149,6 +150,7 @@ const preference = 'metis-annotation-contents:annoteren';
     assert.equal(await toc.getByRole('link', {name:'Samenvatting', exact:true}).count(), 1);
     assert.equal(await toc.locator('.annotation-contents-title').nth(1).textContent(), 'Inleiding');
 
+    await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
     // A real coverage refresh replaces the TOC while its toggle owns focus.
     await page.getByRole('button', {name:'Ik ben klaar met dit document'}).click();
     await page.locator('#annotation-document-check-title').waitFor();

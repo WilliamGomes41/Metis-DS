@@ -18,13 +18,16 @@ async function openNewDocument(page, base, title, source, renameHeading) {
   if(renameHeading) await page.getByLabel('Kop '+renameHeading.number,{exact:true}).fill(renameHeading.title);
   await page.getByRole('button', {name: 'Bevestig en ga annoteren', exact: true}).click();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
-  return page.evaluate(() => ({
+  // Measure the initial navigation before confirming the guideline reloads the editor.
+  const initial = await page.evaluate(() => ({
     document: new URL(location.href).searchParams.get('document'),
     scripts: performance.getEntriesByType('resource')
       .filter(entry => new URL(entry.name).pathname.startsWith('/annotations/assets/'))
       .map(entry => ({url: entry.name, transfer: entry.transferSize, bytes: entry.decodedBodySize}))
       .sort((a, b) => a.url.localeCompare(b.url)),
   }));
+  await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
+  return initial;
 }
 
 async function checkColdModules(browser, page, base, first) {

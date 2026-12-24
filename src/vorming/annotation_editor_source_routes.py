@@ -23,8 +23,16 @@ QUESTION_ROW = """<div id="annotation-question-row">
 <p id="annotation-question-help" aria-live="polite"></p></div>"""
 CONTEXT_PANEL = (
     '<details id="annotation-document-context"><summary>Gedeelde richtlijninformatie</summary>'
-    '<div id="annotation-document-fields"></div></details>'
+    '<div class="annotation-step-body"><div id="annotation-document-fields"></div></div></details>'
 )
+
+
+def editor_attributes(history_only, context_panel, view, generation):
+    if history_only:
+        return ' data-annotation-history-only'
+    if context_panel and view == 'annoteren' and generation == 0:
+        return ' data-document-step'
+    return ''
 
 
 def guideline_panel(state):
@@ -55,9 +63,11 @@ def install_source_routes(app, console, require, *, source_document_html, confir
 
     @app.post('/annotations/share')
     @app.post('/annotations/document-context')
+    @app.post('/annotations/document-context/confirm')
     @app.post('/annotations/document-context/search')
     async def document_action(request: Request):
-        operation = {'/annotations/share': annotations.share, '/annotations/document-context': context.save,
+        operation = {'/annotations/document-context/confirm': context.confirm,
+                     '/annotations/share': annotations.share, '/annotations/document-context': context.save,
                      '/annotations/document-context/search': search.suggest}[request.scope['route'].path]
         headers = {'Cache-Control': 'private, no-store'}
         try:

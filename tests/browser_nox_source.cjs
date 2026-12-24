@@ -270,18 +270,23 @@ async function exercise(name,page,owl,panel) {
     await point(0,'recommendation');
     await ask(second,possible);
     // Keep the session alive, remove the authorization between permit and use.
+    // Hold the real command after the browser has consumed its session response.
+    // Revoke access before the command reaches the server, without replaying the session.
     let command;
-    await page.route('**/raad/sessies',async route=>{
-      command=route.request().postDataJSON();
-      const response=await route.fetch();
-      assert.equal(response.status(),200);
+    await page.route('**/raad/opdrachten',async route=>{
+      command=route.request().postDataJSON().command;
       assert.deepEqual(await (await fetch(base+'/browser-access/revoke',{method:'POST'})).json(),['publisher']);
-      await route.fulfill({response});
+      await route.continue();
     },{times:1});
-    const denied=page.waitForResponse('**/raad/opdrachten');
     try {
-      await ask('Gebruik deze selectie',/niet beschikbaar/);
-      assert.equal((await denied).status(),403);
+      const [session,denied]=await Promise.all([
+        page.waitForResponse('**/raad/sessies'),
+        page.waitForResponse('**/raad/opdrachten'),
+        send('Gebruik deze selectie'),
+      ]);
+      assert.equal(session.status(),200);
+      assert.equal(denied.status(),403);
+      await wait(/niet beschikbaar/);
       assert.equal(await highlight(),null);
       assert.ok(await page.locator('#annotation-selection-menu').isHidden());
       assert.equal(await page.evaluate(async command=>(await fetch('/raad/sessies',{

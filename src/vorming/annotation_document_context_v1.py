@@ -1,4 +1,6 @@
 """Guideline-wide source selections. A field version proposes, never applies, context."""
+from uuid import uuid4
+
 from src.integrity_kernel import stable_hash
 from src.vorming import annotation_editor_read_v1 as editor
 from src.vorming import annotation_source_window_v1 as source
@@ -24,7 +26,9 @@ def _digest(record):
 
 def _check_record(record):
     if (record['request_hash'] != _digest(record) or record['role'] not in DOCUMENT_ROLES
-            or set(record['basis']) != set(BASIS) or type(record['basis']['generation']) is not int
+            or set(record['basis']) - {'review'} != set(BASIS)
+            or ('review' in record['basis'] and record['basis']['review'] not in ('absent', 'confirmed'))
+            or (record['basis'].get('review') == 'absent' and record['ranges']) or type(record['basis']['generation']) is not int
             or not isinstance(record['basis']['objects_revision'], str)):
         fail('annotation_integrity_failed')
 
@@ -39,7 +43,12 @@ def current_field(con, row, role, *, store):
     _check_record(record)
     if any(record['basis'][key] != row[key] for key in _SOURCE):
         fail('annotation_representation_stale')
-    return {'revision': record['revision'], 'ranges': record['ranges']}
+    field = {'revision': record['revision'], 'ranges': record['ranges']}
+    if record['basis'].get('review') == 'confirmed':
+        field['confirmed'] = True
+    if 'review' in record['basis'] and not record['ranges']:
+        field['absent'] = True
+    return field
 
 
 def _witnesses(role, ranges, blocks):
@@ -92,7 +101,13 @@ def _check_request(request):
 
 
 def save(console, *, actor_id, request):
+    if not isinstance(request, dict):
+        fail('annotation_command_invalid')
+    request = request.copy()
+    absent = request.pop('absent', False)
     _check_request(request)
+    if type(absent) is not bool or (absent and request['ranges']):
+        fail('annotation_command_invalid')
     sid, role, basis = request['snapshot_id'], request['role'], request['basis']
     store = console.workflow_document_store
     captured = editor.source_for_anchors(
@@ -103,6 +118,8 @@ def save(console, *, actor_id, request):
     blocks = {b['block_id']: b for b in captured['blocks']}
     ranges = _witnesses(role, request['ranges'], blocks)
     record = {**request, 'actor_id': actor_id, 'revision': request['revision'] + 1, 'ranges': ranges}
+    if absent:
+        record['basis'] = {**basis, 'review': 'absent'}
     record['request_hash'] = _digest(record)
     result = {'revision': record['revision'], 'ranges': _project(role, ranges, blocks)}
     with console._store_write_lock(), workflow_transaction(store) as con:
@@ -121,10 +138,46 @@ def save(console, *, actor_id, request):
         if (basis['generation'] > current['generation']
                 or basis['objects_revision'] != current['objects_revision']):
             fail('annotation_suggestion_stale')
-        if current_field(con, row, role, store=store)['revision'] != request['revision']:
+        draft = current_field(con, row, role, store=store)
+        if draft.get('confirmed') or draft['revision'] != request['revision']:
             fail('annotation_write_conflict')
         store.document_context.append(con, record)
     return result
+
+
+def confirm(console, *, actor_id, request):
+    """Seal the three reviewed drafts together, retaining every referenced version."""
+    if not isinstance(request, dict) or set(request) != {'snapshot_id', 'basis', 'revisions'}:
+        fail('annotation_command_invalid')
+    sid, basis, revisions = request['snapshot_id'], request['basis'], request['revisions']
+    if (not isinstance(sid, str) or not 1 <= len(sid) <= 512 or '\x00' in sid
+            or not isinstance(revisions, dict) or set(revisions) != set(DOCUMENT_ROLES)
+            or any(type(n) is not int or n < 1 for n in revisions.values())
+            or not isinstance(basis, dict) or set(basis) != set(BASIS)
+            or type(basis['generation']) is not int):
+        fail('annotation_command_invalid')
+    store = console.workflow_document_store
+    with console._store_write_lock(), workflow_transaction(store) as con:
+        lock_current_source(console, con, actor_id, sid, document_context=True)
+        row = editor.locked_source(console, con, actor_id, sid)
+        fields = {role: current_field(con, row, role, store=store) for role in DOCUMENT_ROLES}
+        if any(f.get('confirmed') for f in fields.values()):
+            if all(f.get('confirmed') and f['revision'] == revisions[role] + 1
+                   and store.document_context.latest(con, sid, role)['basis'] == {**basis, 'review': 'confirmed'}
+                   for role, f in fields.items()):
+                return {'confirmed': True}
+            fail('annotation_write_conflict')
+        if basis != editor.captured_basis(console, con, row, basis.get('objects_revision')):
+            fail('annotation_suggestion_stale')
+        for role, draft in fields.items():
+            if draft['revision'] != revisions[role] or not (draft['ranges'] or draft.get('absent')):
+                fail('annotation_write_conflict')
+        for role, draft in fields.items():
+            record = dict(snapshot_id=sid, role=role, revision=draft['revision'] + 1,
+                          actor_id=actor_id, basis={**basis, 'review': 'confirmed'},
+                          ranges=draft['ranges'], command_id=str(uuid4()))
+            store.document_context.append(con, {**record, 'request_hash': _digest(record)})
+    return {'confirmed': True}
 
 
 def _check_link(link, record):
@@ -161,6 +214,17 @@ def validate_history(records, versions, fragments):
                 or _witnesses(role, _project(role, ranges, blocks), blocks) != ranges):
             fail('annotation_integrity_failed')
         index[role, revision] = record
+    sealed = [r for r in records if r['basis'].get('review') == 'confirmed']
+    if sealed:
+        if len(sealed) != len(DOCUMENT_ROLES) or {r['role'] for r in sealed} != set(DOCUMENT_ROLES):
+            fail('annotation_integrity_failed')
+        for record in sealed:
+            role, rev = record['role'], record['revision']
+            draft = index.get((role, rev - 1))
+            if (not draft or (role, rev + 1) in index or draft['ranges'] != record['ranges']
+                    or not (draft['ranges'] or draft['basis'].get('review') == 'absent')
+                    or record['basis'] != sealed[0]['basis'] or record['actor_id'] != sealed[0]['actor_id']):
+                fail('annotation_integrity_failed')
     for card in versions:
         for link in card['payload'].get('document_links', []):
             _check_link(link, index.get((link['role'], link['revision'])))

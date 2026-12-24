@@ -98,13 +98,11 @@ async function exercise(page, width) {
   };
 
   // A real, confirmed setting belongs to the document, never to the definition by default.
-  const summary = page.locator('#annotation-document-context summary');
-  await summary.click();
-  await page.locator('#annotation-document-select').click();
+  await page.locator('[data-document-pick=scope]').click();
   await tasks.selectText(page, block(setting), setting);
   await menu.locator('[data-document-add=scope]').click();
   await page.locator('[data-document-field=scope] [data-document-saved]').filter({hasText:setting}).waitFor();
-  await summary.click();
+  await tasks.reviewGuideline(page);
   assert(await choice.locator('option[value=definition]').isEnabled());
   await choice.selectOption({label:question});
   await assertDefinition();

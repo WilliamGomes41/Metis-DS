@@ -43,6 +43,7 @@ const assert=require('node:assert/strict');
   releaseModule();await page.waitForLoadState('load');
   await page.unroute('**/annotations/assets/*/binding.mjs');
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
+  await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
   await page.locator('#annotation-question').selectOption('recommendation');
   assert.equal(await page.locator('#annotation-steps').isVisible(),false);
   const row=key=>page.locator('#annotation-simple-rows dd[data-row='+key+']');

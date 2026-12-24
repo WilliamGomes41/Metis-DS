@@ -13,37 +13,10 @@ const source = {
 };
 const core = 'Controleer de huid dagelijks.';
 
-async function openGuideline(page) {
-  const account = await (await fetch(base + '/browser-manifest')).json();
-  await page.goto(base + '/login');
-  await page.locator('[name=username]').fill(account.username);
-  await page.locator('[name=password]').fill(account.password);
-  await page.locator('button[type=submit]').click();
-  await page.waitForURL(url => url.pathname !== '/login');
-  await page.goto(base + '/ingest');
-  const html = '<html><body><h1>Huidzorg</h1><h2>Doelgroep</h2><p>' + source.population +
-    '</p><h2>Setting</h2><p>' + source.scope + '</p><h2>Afbakening</h2><p>' +
-    source.exception + '</p><h2>Aanbevelingen</h2><p>' + core + '</p></body></html>';
-  await page.locator('[name=file]').setInputFiles({
-    name: 'richtlijn.html', mimeType: 'text/html', buffer: Buffer.from(html),
-  });
-  const metadata = {title: 'Huidzorg', version: '1', date: '2026-12-03', family: 'test'};
-  for (const [field, value] of Object.entries(metadata)) await page.locator('[name=' + field + ']').fill(value);
-  await page.locator('[name=class_]').selectOption('richtlijn');
-  await page.locator('[name=review_option][value=uploader_sole]').check();
-  await page.locator('#ingest-submit').click();
-  await page.waitForURL(url => url.pathname === '/annotations');
-  const document = new URL(page.url()).searchParams.get('document');
-  await page.getByRole('button', {name: 'Bron openen voor annotatie', exact: true}).click();
-  await page.getByRole('button', {name: 'Bevestig en ga annoteren', exact: true}).click();
-  await page.locator('#annotation-editor-inputs:enabled').waitFor();
-  return document;
-}
-
 async function exercise({newContext}) {
   const context = await newContext({viewport: {width: 1440, height: 1900}}, true);
   const page = await context.newPage(), errors = [], calls = [];
-  page.on('pageerror', error => errors.push(error.message));
+  page.on('pageerror', error => {console.error(error);errors.push(error.message);});
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (request.method() === 'POST' && ['/annotations/suggest', '/annotations/application-proposal'].includes(path))
@@ -63,7 +36,7 @@ async function exercise({newContext}) {
     }
     await route.continue();
   });
-  const sid = await openGuideline(page);
+  const sid = await tasks.openGuideline(page, source, core);
   const read = path => page.evaluate(async url => {
     const response = await fetch(url);
     if (!response.ok) throw Error('Read failed ' + response.status);
@@ -75,8 +48,14 @@ async function exercise({newContext}) {
   const saved = role => field(role).locator('[data-document-saved]').filter({hasText: source[role]});
   const shot = name => page.screenshot({path: output + '/document-' + name + '.png', fullPage: true});
 
-  await summary.click();
   await page.locator('#annotation-document-search:enabled').waitFor();
+  const next=page.locator('#annotation-document-next');
+  assert(await next.isDisabled());
+  assert(await page.locator('#annotation-question').isHidden());
+  await page.locator('#annotation-controls').screenshot({path:output+'/step-desktop.png'});
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#annotation-controls').screenshot({path:output+'/step-mobile.png'});
+  await page.setViewportSize({width:1440,height:1000});
   assert.deepEqual(calls, [], 'Opening a guideline and its context must not start any model task');
   try {
     await page.locator('#annotation-document-search').click();
@@ -98,19 +77,53 @@ async function exercise({newContext}) {
   await field('population').getByText(source.population, {exact: true}).waitFor();
   await field('population').locator('[data-document-accept]').click();
   await saved('population').waitFor();
-  await page.locator('#annotation-document-select').click();
+  await field('scope').locator('[data-document-pick]').click();
   await tasks.selectText(page, block(source.scope), source.scope);
   await page.locator('#annotation-selection-menu [data-document-add=scope]').click();
   await saved('scope').waitFor();
-  const confirmed = (await read('document-context')).fields;
+  const drafts = (await read('document-context')).fields;
   for (const [role, text] of Object.entries(source)) {
-    assert.equal(confirmed[role].revision, 1);
-    const anchor = confirmed[role].ranges[0];
+    assert.equal(drafts[role].revision, 1);
+    const anchor = drafts[role].ranges[0];
     assert.deepEqual([anchor.block_id, anchor.start, anchor.end, anchor.quote],
       [await block(text).getAttribute('data-source-block'), 0, text.length, text]);
   }
   assert.deepEqual((await read('api')).entries, [], 'A document selection must not create even a draft card');
   assert.equal(calls.length, 4, 'Document edits must not run broad suggestion requests');
+  await saved('population').getByRole('button').click();
+  const search = field('population').locator('[data-document-search]:enabled');
+  await search.waitFor();
+  let finish;
+  const hold = new Promise(resolve => { finish = resolve; });
+  const path = '**/annotations/document-context/search';
+  await page.route(path, async route => {
+    const response = await route.fetch();
+    await hold;
+    await route.fulfill({response});
+  }, {times: 1});
+  const manual = source.population;
+  const started = page.waitForRequest(path);
+  try {
+    await search.click();
+    assert.equal((await started).postDataJSON().role, 'population');
+    await field('population').locator('[data-document-pick]').click();
+    await tasks.selectText(page, block(source.population), manual);
+    await page.locator('#annotation-selection-menu [data-document-add=population]').click();
+    await field('population').locator('[data-document-saved]').filter({hasText: manual}).waitFor();
+  } finally {
+    finish();
+  }
+  await page.unrouteAll({behavior: 'wait'});
+  const fields = (await read('document-context')).fields;
+  assert.deepEqual(fields.population.ranges.map(r => r.quote), [manual]);
+  assert.equal(await field('population').locator('[data-document-accept]').count(), 0);
+  await page.setViewportSize({width:1440,height:1900});
+  await page.locator('#annotation-document-fields').evaluate(node=>node.scrollTop=0);
+  await page.locator('#annotation-controls').screenshot({path:output+'/step-reviewed.png'});
+  await next.click();
+  await page.locator('#annotation-question').waitFor();
+  const confirmed=(await read('document-context')).fields;
+  assert(Object.values(confirmed).every(f=>f.confirmed));
   await page.reload();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
   await page.locator('#annotation-question').selectOption('recommendation');
@@ -141,7 +154,7 @@ async function exercise({newContext}) {
   for (const role of ['population', 'exception']) {
     const linked = row(role).locator('.annotation-line:not(.annotation-proposal)');
     await linked.getByText(source[role], {exact: true}).waitFor();
-    await linked.getByRole('link', {name: /Richtlijn .* versie 1/}).waitFor();
+    await linked.getByRole('link', {name: new RegExp('Richtlijn .* versie '+confirmed[role].revision)}).waitFor();
   }
   await row('scope').getByRole('button', {name: /Afwijzing ongedaan maken/}).waitFor();
   assert.equal(await row('scope').getByText(source.scope, {exact: true}).count(), 0);
@@ -150,41 +163,14 @@ async function exercise({newContext}) {
   assert.deepEqual(stored.ranges.map(r => r.role).sort(), ['core', 'exception', 'population']);
   assert.deepEqual((await read('document-context')).fields, confirmed, 'A local decision never mutates document context');
 
-  // A new manual document passage wins over a pending search. The card still
-  // refers to its previously accepted version, even if a different one exists.
-  await row('population').getByRole('link', {name: /Richtlijn .* versie 1/}).click();
+  // The accepted version remains readable after confirmation.
+  await row('population').getByRole('link', {name: /Richtlijn .* versie 4/}).click();
   await page.waitForFunction(quote => [...(CSS.highlights.get('annotation-origin') || [])]
     .some(range => range.toString() === quote), source.population);
   assert(await block(source.population).evaluate(node => node === document.activeElement));
   assert.equal(await page.evaluate(() => getSelection().toString()), '', 'Viewing the source must not start a new draft');
   await summary.click();
-  await saved('population').getByRole('button').click();
-  const search = field('population').locator('[data-document-search]:enabled');
-  await search.waitFor();
-  let finish;
-  const hold = new Promise(resolve => { finish = resolve; });
-  const path = '**/annotations/document-context/search';
-  await page.route(path, async route => {
-    const response = await route.fetch();
-    await hold;
-    await route.fulfill({response});
-  }, {times: 1});
-  const manual = 'patiënten m.u.v. kinderen';
-  const started = page.waitForRequest(path);
-  try {
-    await search.click();
-    assert.equal((await started).postDataJSON().role, 'population');
-    await page.locator('#annotation-document-select').click();
-    await tasks.selectText(page, block(source.population), manual);
-    await page.locator('#annotation-selection-menu [data-document-add=population]').click();
-    await field('population').locator('[data-document-saved]').filter({hasText: manual}).waitFor();
-  } finally {
-    finish();
-  }
-  await page.unrouteAll({behavior: 'wait'});
-  const fields = (await read('document-context')).fields;
-  assert.deepEqual(fields.population.ranges.map(r => r.quote), [manual]);
-  assert.equal(await field('population').locator('[data-document-accept]').count(), 0);
+  assert.equal(await saved('population').getByRole('button').count(),0);
   assert.deepEqual((await read('api')).entries, [stored], 'Editing a document field never rewrites another version');
   assert.deepEqual(errors, []);
 }
