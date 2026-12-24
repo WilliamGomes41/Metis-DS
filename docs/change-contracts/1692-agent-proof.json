@@ -1,0 +1,18 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "0b972799ea1f0c7259bbe211792c983f10879644cb1c73dd1661f29139d3ce85",
+    "AC2": "0fb732312163806912ca76f9872903c130de596401b0febddd0decf658a6617f",
+    "AC3": "f4b84528a258ef1709b2d37aef6dfb6c826dd9742f39a59ab83d54495a2d91d3",
+    "AC4": "4002368b58432640faa5b7c33ddb308cf330a478b30582ceaa49eacce7e1d332"
+  },
+  "github": 1692,
+  "linear": "MET-385",
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "tests": {
+    "AC1": "tests/test_factory_nox_replay.py::test_trace_valid_case",
+    "AC2": "tests/test_factory_nox_replay.py::test_block_mismatched_evidence",
+    "AC3": "tests/test_factory_nox_replay.py::test_reject_false_success",
+    "AC4": "tests/test_factory_nox_replay.py::test_report_comparable_outcomes"
+  }
+}
