@@ -3,9 +3,11 @@
 from src.integrity_kernel import stable_hash
 from src.vorming import annotation_editor_read_v1 as editor
 from src.vorming import annotation_source_window_v1 as source
+from src.vorming.annotation_document_context_v1 import current_field
 from src.vorming.annotation_write_guard_v1 import lock_current_source
 from src.vorming.human_annotation_contract_v1 import (
     CONTEXT_BINDING_FIELDS,
+    DOCUMENT_ROLES,
     ROLE_MAP,
     card_reference,
     fail,
@@ -192,6 +194,33 @@ def _edit(request, card, anchor, blocks):
     return selection
 
 
+def _apply_context(selection, role, field, blocks, annotation_id):
+    """Keep local overrides and confirmed context mutually exclusive under the card lock."""
+    if not field.get('confirmed') or not field['ranges']:
+        return
+    links = selection.get('document_links', [])
+    prior = [link for link in links if link['role'] == role]
+    if any(not link['accepted'] or link['revision'] != field['revision'] for link in prior):
+        return
+    ranges = selection['ranges']
+    local = [r for r in ranges if r['role'] == role
+             and not any(_position(r) == _position(link) for link in prior)]
+    if local:
+        for link in prior:
+            old = next(r for r in ranges if r['role'] == role and _position(r) == _position(link))
+            ranges.remove(old)
+            _bind_field(selection, role, _position(old), local[0])
+            _protect_fields(selection, old)
+            links.remove(link)
+    elif not prior:
+        for span in field['ranges']:
+            anchor = dict(_position(span), role=role, quote=editor.literal_quote(span, blocks))
+            anchor['relationship_id'] = relationship_id(annotation_id, anchor)
+            ranges.append(anchor)
+            selection.setdefault('document_links', []).append(dict(
+                _position(span), role=role, revision=field['revision'], accepted=True))
+
+
 def apply(console, *, actor_id, request, write):
     ids = _validate(request)
     sid, basis = request['snapshot_id'], request['basis']
@@ -231,12 +260,19 @@ def apply(console, *, actor_id, request, write):
         if not index:
             fail('annotation_representation_stale')
         block_ids = set().union(*(selection_block_ids(c['payload']) for c in cards.values()))
+        field = {}
+        if anchor['role'] in DOCUMENT_ROLES and request['action'] != 'replace':
+            field = current_field(con, row, anchor['role'], store=store)
+            if field.get('confirmed'):
+                block_ids.update(span['block_id'] for span in field['ranges'])
         blocks = {b['block_id']: b for b in source.read_blocks(con, *index, block_ids=block_ids)}
         generation, frontier = basis['generation'], basis['objects_revision']
         entries = []
         for target, command in zip(request['targets'], commands):
             card = cards[target['annotation_id']]
             selection = _edit(request, card, anchor, blocks)
+            if request['action'] == 'unlink' or target['annotation_id'] != request['source']['annotation_id']:
+                _apply_context(selection, anchor['role'], field, blocks, card['annotation_id'])
             result = write(console, actor_id=actor_id, snapshot_id=sid, command_id=command,
                            annotation_id=card['annotation_id'], expected_revision=card['revision'],
                            expected_generation=generation, expected_objects_revision=frontier,

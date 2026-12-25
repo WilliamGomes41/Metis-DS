@@ -72,7 +72,7 @@ async function exercise(name,page,owl,panel) {
     const checked=page.waitForResponse(r=>r.url().includes('/annotations/check?'));
     if(code==='K12') await page.locator('[data-task=K12]').click();
     else {
-      if(code!=='K11') await page.locator('#annotation-selection-menu').getByRole('button',{name:'Toepassing',exact:true}).click();
+      if(code!=='K11') await page.locator('#annotation-selection-menu').getByRole('button',{name:/^Toepass(?:ing|elijkheid)$/}).click();
       await page.locator(code==='K11'?'[data-add=condition]':'[data-task='+code+']').click();
     }
     assert.ok((await checked).ok());
@@ -123,7 +123,8 @@ async function exercise(name,page,owl,panel) {
     const untouched=await state();
     await send('Passage delen');
     await page.locator('#annotation-sharing-options').waitFor();
-    await page.locator('[aria-controls=annotation-sharing-options]').click();
+    await page.locator('#annotation-sharing-options').getByRole('button',{name:'Annuleren'}).click();
+    await page.locator('#annotation-sharing-options').waitFor({state:'hidden'});
     assert.deepEqual(await state(),untouched);
     await select(4);
     const before=await state(),current=await card();
@@ -204,8 +205,14 @@ async function exercise(name,page,owl,panel) {
   }
   if(name==='preview_only') {
     await start('empty');
+    const searches=[];
+    page.on('request',r=>{
+      if(new URL(r.url()).pathname==='/annotations/document-context/search') searches.push(r.postDataJSON().role);
+    });
+    await ask('Zoek doelgroep van de richtlijn',/Richtlijn · Doelpopulatie/);
+    assert.deepEqual(searches,['population']);
     await ask('Kies aanbeveling',/Bevestig eerst de algemene documentinformatie/);
-    assert.equal(await question.inputValue(),'');
+    assert.equal(await question.evaluate(group=>group.querySelector('input:checked')?.value || ''),'');
     assert.deepEqual((await state()).entries,[]);
     await panel.locator('[data-care-close]').click();
     await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
@@ -213,7 +220,7 @@ async function exercise(name,page,owl,panel) {
     await ask('Kies aanbeveling',/Toepassen/);
     await button('Toepassen').click();
     await wait(/Vraag gekozen/);
-    assert.equal(await question.inputValue(),'recommendation');
+    assert.equal(await question.evaluate(group=>group.querySelector('input:checked')?.value || ''),'recommendation');
     await panel.locator('[data-care-close]').click();
     await select(5);
     const before=await state();
@@ -339,7 +346,7 @@ async function exercise(name,page,owl,panel) {
     // The question is already visible while /annotations/card-basis is pending.
     // Wait for the editor to install the selection handlers on this saved card.
     await other.locator('#annotation-editor-inputs:enabled').waitFor({state:'attached'});
-    assert.equal(await other.locator('#annotation-question').inputValue(),'recommendation');
+    assert.equal(await other.locator('#annotation-question').evaluate(group=>group.querySelector('input:checked')?.value || ''),'recommendation');
     const saved=other.waitForResponse(r=>r.url().endsWith('/annotations/api') && r.request().method()==='POST');
     await selectText(other,other.locator('[data-source-block]').filter({hasText:texts[3]}),texts[3]);
     assert.ok((await saved).ok());

@@ -181,6 +181,7 @@ const {selectText} = require('./browser_annotation_tasks.cjs');
       const box = heading.getBoundingClientRect();
       return heading.id === 'annotation-document-check-title' && box.top >= 0 && box.bottom <= innerHeight;
     });
+    await page.locator('#annotation-editor-inputs:enabled').waitFor({state:'attached'});
     const passage = page.locator('.annotation-paragraph [data-source-block]').first();
     await selectText(page, passage, (await passage.textContent()).slice(0, 20));
     await page.locator('.annotation-document #annotation-controls[data-card-open]').waitFor();

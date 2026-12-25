@@ -28,7 +28,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.getByRole('button',{name:'Bevestig en ga annoteren',exact:true}).click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
-    await page.locator('#annotation-question').selectOption('recommendation');
+    await page.locator('#annotation-question').locator('input[value=recommendation]').click();
     const read=()=>page.evaluate(async sid=>(await fetch('/annotations/api?document='+sid)).json(),sid);
 
     await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:statement}),statement,'core');
@@ -88,14 +88,14 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await page.locator('#annotation-ready:enabled').waitFor();
     await save.click();
     await page.getByText('Opgeslagen.',{exact:true}).waitFor();
-    await page.getByRole('heading',{name:'Kies eerst een centrale vraag',exact:true}).waitFor();
+    await page.locator('#annotation-question:enabled:not(:has(:checked)) legend').waitFor();
     const converted=(await read()).entries.find(entry=>entry.annotation_id===card.annotation_id);
     assert.equal(converted.revision,old.revision+2,'the draft conversion, then ready after the check');
     assert.equal(converted.status,'ready');
     assert.equal(converted.historical_finding,undefined,'the old format is gone');
     assert.deepEqual(converted.ranges.map(range=>range.quote),[statement],'the selection is kept');
-    assert.equal(await page.locator('#annotation-question').inputValue(),'');
-    await page.locator('#annotation-question').selectOption('definition');
+    assert.equal(await page.locator('#annotation-question').evaluate(group=>group.querySelector('input:checked')?.value || ''),'');
+    await page.locator('#annotation-question').locator('input[value=definition]').click();
     // Codex review #1261 (P1): a withdrawn card in the old format is converted, but stays withdrawn.
     const other='Het zorgplan is een overzicht van afspraken.';
     await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:other}),other,'core');

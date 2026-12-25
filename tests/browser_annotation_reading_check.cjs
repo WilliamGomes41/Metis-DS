@@ -22,7 +22,7 @@ const assert = require('node:assert/strict');
     const blocks = pane.locator('[data-source-block]');
     const next = pane.getByRole('button', {name: 'Verder lezen'});
     // An empty card asks for a question; reading must never fill it with an old selection.
-    const emptyCard = page.locator('#annotation-simple-heading', {hasText: 'Kies eerst een centrale vraag'});
+    const emptyCard = page.locator('#annotation-question:enabled:not(:has(:checked)) legend');
     const toc = pane.locator('details.annotation-toc');
     const browserScroll = () => page.evaluate(() => window.scrollY);
 

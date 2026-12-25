@@ -50,10 +50,10 @@ const {selectText} = require('./browser_annotation_tasks.cjs');
     await quote.waitFor();
     // A temporary switch to another kind keeps the label for this statement.
     const kind = page.locator('#annotation-question');
-    assert.equal(await kind.inputValue(),'recommendation');
-    await kind.selectOption('definition');
+    assert.equal(await kind.evaluate(group=>group.querySelector('input:checked')?.value || ''),'recommendation');
+    await kind.locator('input[value=definition]').click();
     await row.waitFor({state:'detached'});
-    await kind.selectOption('recommendation');
+    await kind.locator('input[value=recommendation]').click();
     await quote.waitFor();
     await page.waitForFunction(stored,fixture);
     await row.getByRole('button',{name:'Sterktelabel weghalen'}).click();

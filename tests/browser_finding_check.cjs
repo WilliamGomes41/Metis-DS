@@ -5,7 +5,7 @@ const {withBrowserEvidence} = require('./browser_evidence.cjs');
 const tasks = require('./browser_annotation_tasks.cjs');
 
 const base = process.env.METIS_BROWSER_BASE, output = process.env.METIS_BROWSER_OUTPUT;
-const question = 'Wat is bekend over een verschijnsel, verband of effect? (Kennisbevinding)';
+const question = 'Kennisbevinding Wat is bekend over een verschijnsel, verband of effect?';
 const pain = 'Bij volwassenen vermindert verpleging aan huis de pijn mogelijk meer dan gewone zorg.';
 const sleep = 'Bij volwassenen verbetert de slaap mogelijk door verpleging aan huis.';
 const gradePain = 'GRADE zeer laag', gradeSleep = 'GRADE hoog', strength = 'Sterk aanbevolen';
@@ -71,7 +71,7 @@ async function check(page,width) {
     await ready.click();
     await list(text).getByText('Opgeslagen',{exact:true}).waitFor();
     await page.waitForURL(url=>!url.searchParams.has('annotation'));
-    assert.equal(await choice.inputValue(),'');
+    assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''),'');
   };
   const core=async text=>{
     await tasks.addAs(page,block(text),text,'core');
@@ -85,7 +85,7 @@ async function check(page,width) {
     if(text===gradePain) {
       await menu.scrollIntoViewIfNeeded();
       await shot('selection');
-      await menu.getByRole('button',{name:'Toepassing',exact:true}).click();
+      await menu.getByRole('button',{name:'Toepasselijkheid',exact:true}).click();
       assert.equal(await menu.locator('[data-task=K06]:visible').innerText(),'Klinische criteria');
       await page.keyboard.press('Escape');
     }
@@ -124,9 +124,9 @@ async function check(page,width) {
   // Each HTML table cell contains a paragraph, supported by the existing extractor.
   const source=await page.locator('[data-source-block]').allTextContents();
   assert.deepEqual(source.slice(source.indexOf(sleep),source.indexOf(strength)+1),[sleep,gradeSleep,pain,gradePain,strength]);
-  assert(await choice.locator('option[value=factual_finding]').isEnabled());
-  await choice.selectOption({label:question});
-  assert.equal(await choice.inputValue(),'factual_finding');
+  assert(await choice.locator('input[value=factual_finding]').isEnabled());
+  await choice.getByRole('radio',{name:question,exact:true}).check();
+  assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''),'factual_finding');
   assert(await row('strength_label').isHidden());
   assert.deepEqual(await read(),[]);
   await shot('question');
@@ -145,7 +145,7 @@ async function check(page,width) {
   const [incompatible]=await Promise.all([
     page.waitForResponse(async response=>new URL(response.url()).pathname==='/annotations/check' &&
       response.ok() && (await response.json()).findings.some(item=>item.code==='annotation_task_incompatible')),
-    choice.selectOption('recommendation'),
+    choice.locator('input[value=recommendation]').click(),
   ]);
   await row('previous').getByText(gradePain,{exact:true}).waitFor();
   await row('core').getByText(pain,{exact:true}).waitFor();
@@ -153,25 +153,25 @@ async function check(page,width) {
   const reason=findings.find(item=>item.code==='annotation_task_incompatible');
   await page.locator('#annotation-simple-notes').getByText(reason.message,{exact:true}).waitFor();
   assert(await page.locator('#annotation-ready').isDisabled());
-  await choice.selectOption('factual_finding');
+  await choice.locator('input[value=factual_finding]').click();
   await row('certainty').getByText(gradePain,{exact:true}).waitFor();
   await ready.waitFor();
   await evidence(study,'K10');
   await evidence(judgement,'K13');
   await save(pain);
 
-  await choice.selectOption('factual_finding');
+  await choice.locator('input[value=factual_finding]').click();
   await core(sleep);
   await ready.waitFor();
   await evidence(gradeSleep,'K12');
   await save(sleep);
 
-  await choice.selectOption('factual_finding');
+  await choice.locator('input[value=factual_finding]').click();
   await core(instrument);
   await core(score);
   await save(instrument);
   for(const [kind,text] of [['recommendation',advice],['definition',definition]]) {
-    await choice.selectOption(kind);
+    await choice.locator(`input[value=${kind}]`).click();
     await core(text);
     await save(text);
   }
@@ -186,14 +186,14 @@ async function check(page,width) {
   assert.equal(card(definition).object_type,'definition');
   await list(pain).getByRole('link').click();
   await row('certainty').getByText(gradePain,{exact:true}).waitFor();
-  assert.equal(await choice.inputValue(),'factual_finding');
+  assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''),'factual_finding');
   for(const text of [study,judgement]) await row('evidence').getByText(text,{exact:true}).waitFor();
   await page.getByRole('link',{name:'Sluit kaart',exact:true}).click();
   await page.waitForURL(url=>!url.searchParams.has('annotation'));
   await block(score).locator('mark[data-annotation]').click();
   await page.waitForURL(url=>url.searchParams.get('annotation')===card(score).annotation_id);
   for(const text of [instrument,score]) await row('core').getByText(text,{exact:true}).waitFor();
-  assert.equal(await choice.inputValue(),'factual_finding');
+  assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''),'factual_finding');
   assert(await row('strength_label').isHidden());
   assert.deepEqual(await read(),cards);
   await shot('score');

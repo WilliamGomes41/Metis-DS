@@ -32,21 +32,24 @@ const tasks=require('./browser_annotation_tasks.cjs');
  const buttons=()=>page.locator('#annotation-controls button:visible').count();
  // Empty card: one instruction, no steps, no form, no competing actions.
  assert.equal(await page.locator('#annotation-steps').isVisible(),false);
- assert.equal(await page.locator('#annotation-simple-heading').innerText(),'Kies eerst een centrale vraag');
+ assert.equal(await page.locator('#annotation-question:enabled:not(:has(:checked)) legend').innerText(),'Wat wil je vastleggen?');
  // #1060 slice 5: the step form is gone, not hidden.
  assert.equal(await page.locator('#annotation-steps, #annotation-fields, #annotation-type, #annotation-suggest, #annotation-entry, #annotation-more, #annotation-task-1, #annotation-task-2, #annotation-task-3').count(),0);
  // Metis proposes no statement: the empty card is ready for the worker's own selection at once.
  assert.equal(await page.locator('#annotation-offer, #annotation-take-offer, #annotation-skip-offer').count(),0);
  // Only one action exists before anything is selected: there is nothing to save yet.
  assert.deepEqual(await page.locator('#annotation-controls button:visible').allInnerTexts(),['Ik ben klaar met dit document']);
- await choice.selectOption('factual_finding');
- assert.equal(await page.locator('#annotation-simple-heading').innerText(),'Selecteer de uitspraak in de bron');
+ await choice.locator('input[value=factual_finding]').click();
+ assert.equal(await page.locator('#annotation-simple-heading').innerText(),'Selecteer de kennisbevinding in de bron');
  const minus=(key,text)=>row(key).locator('.annotation-line').filter({hasText:text}).locator('button.annotation-sign').filter({hasText:'−'});
  // 1. Selecting is the statement: the text appears, nothing to confirm or fill in.
- await tasks.selectText(page,block(item),item.slice(0,40));
- await row('core').getByText(item.slice(0,40),{exact:true}).waitFor();
- // A new selection simply replaces it while nothing else has been done.
- await tasks.selectText(page,block(item),item);
+ await tasks.selectText(page,block(item),'Bij diabetes mellitus');
+ await block(item).evaluate(node=>{
+   node.dispatchEvent(new MouseEvent('mousedown',{shiftKey:true,bubbles:true}));
+   getSelection().extend(node.firstChild,node.firstChild.length);
+   node.dispatchEvent(new MouseEvent('mouseup',{shiftKey:true,bubbles:true}));
+ });
+ assert.equal(await page.evaluate(()=>getSelection().toString()),item);
  await row('core').getByText(item,{exact:true}).waitFor();
  assert.equal(await row('core').locator('.annotation-line').count(),1);
  assert.equal(await page.locator('#annotation-simple-heading').isVisible(),false);
@@ -62,7 +65,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  await page.screenshot({path:output+'/card-selection-menu.png',fullPage:true});
  // On a phone the menu stays inside the document, below the selection, and the page does not scroll sideways.
  await page.setViewportSize({width:390,height:844});
- await tasks.selectText(page,block(item),item.slice(0,40));await tasks.selectText(page,block(item),item);
+ await tasks.selectText(page,block(item),item);
  await menu.waitFor();
  const phone=await page.evaluate(()=>{const m=document.getElementById('annotation-selection-menu').getBoundingClientRect(),d=document.querySelector('.annotation-document').getBoundingClientRect();
   return {fits:m.left>=d.left && m.right<=d.right,page:document.documentElement.scrollWidth<=innerWidth};});
@@ -114,9 +117,9 @@ const tasks=require('./browser_annotation_tasks.cjs');
  const population='diabetes mellitus';
  await tasks.selectText(page,block(item),population);
  await block(item).focus();await page.keyboard.press('Tab');await page.keyboard.press('ArrowRight');
- assert.equal(await page.evaluate(()=>document.activeElement.textContent),'Toepassing');
+ assert.equal(await page.evaluate(()=>document.activeElement.textContent),'Toepasselijkheid');
  await page.keyboard.press('Enter');
- const application=menu.getByRole('group',{name:'Toepassing'});
+ const application=menu.getByRole('group',{name:'Toepasselijkheid'});
  await application.waitFor();
  assert.deepEqual(await application.locator('button:visible').allInnerTexts(),
   ['Voor wie','Setting','Situatie','Voorwaarde','Uitzondering','Klinische criteria']);
@@ -169,7 +172,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  const apply=async role=>{
   const task={population:'K01',scope:'K02',condition:'K04',exception:'K05'}[role];
   await tasks.selectText(page,block(support),support);
-  await menu.getByRole('button',{name:'Toepassing',exact:true}).click();
+  await menu.getByRole('button',{name:'Toepasselijkheid',exact:true}).click();
   await application.locator('[data-task='+task+']').click();
   await row(role).getByText(support,{exact:true}).waitFor();
  };
@@ -239,7 +242,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  const first=new URL(page.url()).searchParams.get('annotation');
  await page.locator('#annotation-ready').click();
  // Saved as ready, and the card is empty for the next statement: no second click, no other route.
- await page.getByRole('heading',{name:'Kies eerst een centrale vraag'}).waitFor();
+ await page.locator('#annotation-question:enabled:not(:has(:checked)) legend').waitFor();
  assert.equal(await page.locator('#annotation-entry').isVisible(),false);
  let entry=(await read()).entries.find(e=>e.annotation_id===first);
  assert.equal(entry.status,'ready');assert.equal(entry.object_type,'factual_finding');assert.equal(entry.evidence_not_applicable,false);
@@ -259,13 +262,13 @@ const tasks=require('./browser_annotation_tasks.cjs');
  await page.locator('#annotation-ready:enabled').waitFor();
  assert.equal(await row('context').locator('.annotation-proposal').count(),0);
  await page.locator('#annotation-ready').click();
- await page.getByRole('heading',{name:'Kies eerst een centrale vraag'}).waitFor();
+ await page.locator('#annotation-question:enabled:not(:has(:checked)) legend').waitFor();
  entry=(await read()).entries.find(e=>e.annotation_id===first);
  assert.equal(entry.status,'ready');assert.deepEqual(entry.ranges.map(a=>a.role),['core']);
  assert.deepEqual(entry.declined_context.map(r=>r.quote),[intro]);
  // A statement on its own is a complete object. The rule also proposes the list introduction here
  // (the known limit of slice 4): saving points at the proposal instead of passing it by.
- await choice.selectOption('factual_finding');
+ await choice.locator('input[value=factual_finding]').click();
  await tasks.selectText(page,block(alone),alone);
  await row('core').getByText(alone,{exact:true}).waitFor();
  await row('context').locator('.annotation-proposal').getByText(intro,{exact:true}).waitFor();
@@ -288,16 +291,16 @@ const tasks=require('./browser_annotation_tasks.cjs');
  await page.locator('#annotation-ready:enabled').waitFor();
  assert.equal(await row('context').locator('.annotation-proposal').count(),0);
  await page.locator('#annotation-ready').click();
- await page.getByRole('heading',{name:'Kies eerst een centrale vraag'}).waitFor();
+ await page.locator('#annotation-question:enabled:not(:has(:checked)) legend').waitFor();
  entry=(await read()).entries.find(e=>e.ranges.some(a=>a.quote===alone));
  assert.equal(entry.status,'ready');assert.deepEqual(entry.ranges.map(a=>[a.role,a.quote]),[['core',alone],['context',support]]);
  assert.deepEqual(entry.declined_context.map(r=>r.quote),[intro]);
  // A failed proposal leaves the selected question and manual evidence controls available.
- await choice.selectOption('factual_finding');
+ await choice.locator('input[value=factual_finding]').click();
  await page.route('**/annotations/suggest',route=>route.fulfill({status:503,json:{message:'Niet beschikbaar.'}}),{times:1});
  await tasks.addAs(page,block(failing),failing.slice(0,13),'core');
  await page.locator('#annotation-suggestion-note').getByText(/Je keuze blijft staan/).waitFor();
- assert.equal(await choice.inputValue(),'factual_finding');
+ assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''),'factual_finding');
  assert.equal(await page.locator('#annotation-simple-type-select').count(),0);
  // Keyboard: Tab to the menu, arrows to Onderbouwing, Enter. Focus returns to the passage, not the page top.
  await tasks.selectText(page,block(support),support);
@@ -338,18 +341,19 @@ const tasks=require('./browser_annotation_tasks.cjs');
  assert.equal(await page.locator('#annotation-simple-recheck').count(),0);
  // A statement in two pieces: 'Uitspraak' in the menu adds the next piece.
  await tasks.selectText(page,block(failing),failing.slice(14));
- assert.deepEqual(await page.locator('#annotation-selection-menu button:visible').allInnerTexts(),['Uitspraak','Toepassing','Aanvullende context','Bewijskracht','Onderbouwing']);
+ assert.deepEqual(await page.locator('#annotation-selection-menu button:visible').allInnerTexts(),['Uitspraak uitbreiden','Toepasselijkheid','Aanvullende context','Bewijskracht','Onderbouwing']);
  await tasks.choose(page,'core');
  await row('core').getByText(failing.slice(14),{exact:true}).waitFor();
  await page.locator('#annotation-ready:enabled').waitFor();
- assert.equal(await choice.inputValue(),'factual_finding');  // the chosen type is kept
+ assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''),'factual_finding');  // the chosen type is kept
  entry=await current();
  assert.equal(entry.status,'draft');assert.equal(entry.object_type,'factual_finding');
  assert.deepEqual(entry.ranges.map(a=>[a.role,a.quote,a.evidence_function]),
   [['core',failing.slice(0,13),null],['evidence',support,'supported_by'],['core',failing.slice(14),null]]);
  // '−' removes without asking for a reason; the object can still be saved without evidence.
  await minus('evidence',support).click();
- await row('evidence').getByText(/Staat er wetenschappelijke onderbouwing/).waitFor();
+ await row('evidence').waitFor({state:'detached'});
+ await page.locator('#annotation-application-fill').waitFor();
  await page.locator('#annotation-ready:enabled').waitFor();
  entry=await current();
  assert.deepEqual(entry.ranges.map(a=>a.role),['core','core']);assert.equal('required_links' in entry,false);
@@ -359,21 +363,22 @@ const tasks=require('./browser_annotation_tasks.cjs');
  for(let i=0;i<60 && (await current())?.pending_range?.quote!==support;i++) await page.waitForTimeout(250);
  assert.equal((await current()).pending_range.quote,support);
  await page.reload();await page.locator('#annotation-editor-inputs:enabled').waitFor();
- assert.deepEqual(await page.locator('#annotation-selection-menu button:visible').allInnerTexts(),['Uitspraak','Toepassing','Aanvullende context','Bewijskracht','Onderbouwing']);
+ assert.deepEqual(await page.locator('#annotation-selection-menu button:visible').allInnerTexts(),['Uitspraak uitbreiden','Toepasselijkheid','Aanvullende context','Bewijskracht','Onderbouwing']);
  await tasks.choose(page,'evidence');
  await menu.locator('[data-task=K10]').click();
  await row('evidence').getByText(support,{exact:true}).waitFor();
  for(let i=0;i<60 && (await current())?.pending_range;i++) await page.waitForTimeout(250);
  assert.equal((await current()).pending_range,null);
  await minus('evidence',support).click();
- await row('evidence').getByText(/Staat er wetenschappelijke onderbouwing/).waitFor();
+ await row('evidence').waitFor({state:'detached'});
+ await page.locator('#annotation-application-fill').waitFor();
  // Removing the last piece of the statement removes the object: no empty draft stays behind.
  const second=new URL(page.url()).searchParams.get('annotation');
  await minus('core',failing.slice(14)).click();
  await page.locator('#annotation-ready:enabled').waitFor();
  assert.equal(await row('core').locator('.annotation-line').count(),1);
  await minus('core',failing.slice(0,13)).click();
- await page.getByRole('heading',{name:'Kies eerst een centrale vraag'}).waitFor();
+ await page.locator('#annotation-question:enabled:not(:has(:checked)) legend').waitFor();
  assert.equal((await read()).entries.find(e=>e.annotation_id===second).status,'withdrawn');
  // Nothing but the work and the two ways forward: no extra menu in the card.
  assert.equal(await page.locator('#annotation-more').isVisible(),false);
@@ -401,8 +406,8 @@ const tasks=require('./browser_annotation_tasks.cjs');
  assert.equal(await page.locator('#annotation-controls').isVisible(),false);
  await tasks.selectText(page,block(support),support);
  await page.locator('#annotation-controls[data-card-open]').waitFor();
- await page.locator('#annotation-question:focus').waitFor();
- await choice.selectOption('factual_finding');
+ await page.locator('#annotation-question input:focus').waitFor();
+ await choice.locator('input[value=factual_finding]').click();
  await row('core').getByText(support,{exact:true}).waitFor();
  assert.equal(await page.locator('#annotation-simple').getByText(/geen uitspraak/i).count(),0);
  assert.equal(await page.locator('#annotation-steps').isVisible(),false);

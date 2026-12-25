@@ -536,3 +536,51 @@ def test_directed_reuse_respects_all_three_questions_through_build(production_co
         assert {e['text']: e['tasks'] for e in entries} == bindings
         assert all(r['shared'] for r in metadata['human_annotation']['ranges'] if r['role'] != 'core')
         assert (metadata['human_annotation'].get('question') == 'factual_finding') == (statement in (pain, itch))
+
+
+def test_shared_exception_overrides_only_one_confirmed_role_until_unlinked(production_console, tmp_path):
+    from src.vorming import annotation_document_context_v1 as context
+    from tests.test_annotation_document_context_postgres import field
+
+    console, scope, view = prepare_document(production_console, tmp_path, (POPULATION, CHECK, RECORD, THIRD, EXCEPTION, WHY))
+    actor = scope['actor_id']
+    for draft in (field(view, 'population', POPULATION), dict(field(view, 'scope'), absent=True), field(view, 'exception', WHY)):
+        context.save(console, actor_id=actor, request=draft)
+    snapshot = context.read(console, **scope)
+    context.confirm(console, actor_id=actor, request={
+        'snapshot_id': scope['snapshot_id'], 'basis': snapshot['basis'], 'revisions': dict.fromkeys(context.DOCUMENT_ROLES, 1)})
+    fields = context.read(console, **scope)['fields']
+    for text in (CHECK, RECORD, THIRD):
+        command = card(view, text, None, fields if text != CHECK else {'population': fields['population']})
+        if text == CHECK:
+            command['selection']['ranges'].append(dict(anchor(view, EXCEPTION, role='exception'), tasks=['K05']))
+        annotation.save(console, actor_id=actor, **command)
+        view = annotation.overview(console, **scope)
+
+    before = view['entries']
+    annotation.share(console, actor_id=actor, request=action(console, scope, role='exception'))
+    a, b, c = annotation.overview(console, **scope)['entries']
+    assert [r['quote'] for r in b['ranges'] if r['role'] == 'exception'] == [EXCEPTION]
+    assert [link['role'] for link in b['document_links']] == ['population']
+    assert c == before[2]
+    unlink = action(console, scope, source=1, role='exception', targets=(1,), operation='unlink')
+    annotation.share(console, actor_id=actor, request=unlink)
+    console = restart_production(console)
+    original, restored, untouched = annotation.overview(console, **scope)['entries']
+    assert original == a and untouched == c
+    assert role(restored, 'exception')['quote'] == WHY
+    assert restored['document_links'] == before[1]['document_links']
+    assert context.read(console, **scope)['fields'] == fields
+
+    sid = scope['snapshot_id']
+    execute_build(console, actor, sid)
+    built = {obj['content']['clean_text']: obj['metadata'] for obj in restart_production(console).snapshot_objects(sid)
+             if obj.get('metadata', {}).get('human_annotation')}
+    assert set(built) == {CHECK, RECORD, THIRD}
+    for statement, entry in [(CHECK, original), (RECORD, restored), (THIRD, untouched)]:
+        proof = built[statement]['human_annotation']
+        assert (proof['annotation_id'], proof['revision']) == (entry['annotation_id'], entry['revision'])
+        bound = built[statement]['source_bound_context']['entries']
+        assert len(bound) == 2 and all(item['source_mapping'] for item in bound)
+        assert {item['annotation_role']: item['text'] for item in bound} == {
+            'population': POPULATION, 'exception': EXCEPTION if statement == CHECK else WHY}

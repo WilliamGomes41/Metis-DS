@@ -8,7 +8,7 @@ const base = process.env.METIS_BROWSER_BASE, output = process.env.METIS_BROWSER_
 const first = 'Controleer de huid dagelijks.', next = 'Bespreek de bevindingen.';
 const against = 'Gebruik geen zeep.', strength = 'Sterk – tegen';
 const population = 'Dit geldt voor patiënten in de thuiszorg.', condition = 'Alleen bij jeuk.';
-const question = 'Wat wordt aanbevolen of afgeraden? (Aanbeveling)';
+const question = 'Aanbeveling Wat wordt aanbevolen of afgeraden?';
 
 const evidence = [
   ['K08', 'Rationale', 'Vroege herkenning voorkomt schade.', 'explains'],
@@ -101,22 +101,21 @@ async function check(page, width) {
     await ready.click();
     await list(text).getByText('Opgeslagen', {exact:true}).waitFor();
     await page.waitForURL(url => !url.searchParams.has('annotation'));
-    assert.equal(await choice.inputValue(), '', 'The next statement needs its own question');
+    assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''), '', 'The next statement needs its own question');
   };
 
-  assert.equal(await choice.inputValue(), '');
-  assert.deepEqual(await choice.locator('option').evaluateAll(options =>
-    options.map(option => [option.value, option.text, option.disabled])), [
-    ['', 'Kies een vraag', false],
+  assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''), '');
+  assert.deepEqual(await choice.locator('input').evaluateAll(options =>
+    options.map(option => [option.value, option.labels[0].innerText.replace(/\s+/g," "), option.disabled])), [
     ['recommendation', question, false],
-    ['definition', 'Wat wordt onder een begrip verstaan? (Begripsomschrijving)', false],
-    ['factual_finding', 'Wat is bekend over een verschijnsel, verband of effect? (Kennisbevinding)', false],
+    ['definition', 'Begripsomschrijving Wat wordt onder een begrip verstaan?', false],
+    ['factual_finding', 'Kennisbevinding Wat is bekend over een verschijnsel, verband of effect?', false],
   ]);
   await tasks.selectText(page, block(first), first);
-  assert(await choice.evaluate(node => document.activeElement === node));
+  assert(await choice.evaluate(node => node.querySelector("input") === document.activeElement));
   assert(await menu.isHidden());
-  await choice.selectOption({label:question});
-  assert.equal(await choice.inputValue(), 'recommendation');
+  await choice.getByRole('radio',{name:question,exact:true}).check();
+  assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''), 'recommendation');
   assert.deepEqual(requests, []);
   assert.deepEqual(await read(), []);
   await shot('question');
@@ -201,17 +200,17 @@ async function check(page, width) {
 
   if (width === 1440) {
     await delayEarlierAnswer(page);
-    await choice.selectOption('definition');
+    await choice.locator('input[value=definition]').click();
     await tasks.addAs(page, block(against), against, 'core');
     await page.waitForFunction(() => window.earlierType === 'definition');
-    await choice.selectOption('recommendation');
+    await choice.locator('input[value=recommendation]').click();
     await page.evaluate(() => window.releaseAnswer());
   } else {
-    await choice.selectOption('recommendation');
+    await choice.locator('input[value=recommendation]').click();
     await tasks.addAs(page, block(against), against, 'core');
   }
   await ready.waitFor();
-  assert.equal(await choice.inputValue(), 'recommendation');
+  assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''), 'recommendation');
   await tasks.addAs(page, block(strength), strength, 'strength_label');
   await row('strength_label').getByText(strength, {exact:true}).waitFor();
   await save(against);
@@ -228,7 +227,7 @@ async function check(page, width) {
   const reopen = async () => {
     await page.waitForURL(url => url.searchParams.get('annotation') === saved.annotation_id);
     await row('core').getByText(next, {exact:true}).waitFor();
-    assert.equal(await choice.inputValue(), 'recommendation');
+    assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''), 'recommendation');
     for (const text of [first, next]) await block(text).locator('mark[data-current][data-role=core]').waitFor();
     assert.deepEqual((await read()).find(item => item.annotation_id === saved.annotation_id), saved);
   };
@@ -246,7 +245,7 @@ async function check(page, width) {
       const savedChange = page.waitForResponse(response =>
         response.request().method() === 'POST' && new URL(response.url()).pathname === '/annotations/api' &&
         response.request().postDataJSON().selection.object_type === 'recommendation');
-      await choice.selectOption('recommendation');
+      await choice.locator('input[value=recommendation]').click();
       assert((await savedChange).ok());
       const current = (await read()).find(item => item.annotation_id === saved.annotation_id);
       assert.equal(current.object_type, 'recommendation');
@@ -255,7 +254,7 @@ async function check(page, width) {
     };
     const span = ({block_id, start, end}) => ({block_id, start, end});
     assert.deepEqual(saved.field_evidence.target_group_span.span, span(linked));
-    await choice.selectOption('definition');
+    await choice.locator('input[value=definition]').click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     await page.locator('#annotation-simple-notes').getByText(/Een eerdere koppeling past niet bij deze vraag/).waitFor();
     assert(await page.locator('#annotation-ready').isDisabled());
@@ -269,10 +268,10 @@ async function check(page, width) {
     assert(!removed.ranges.some(r => r.role === 'population'));
     assert.equal(removed.field_evidence.target_group_span.span, null);
     await ready.waitFor();
-    await choice.selectOption('factual_finding');
+    await choice.locator('input[value=factual_finding]').click();
     await ready.waitFor();
     await tasks.selectText(page, block(population), 'patiënten');
-    await menu.getByRole('button', {name:'Toepassing', exact:true}).click();
+    await menu.getByRole('button', {name:'Toepasselijkheid', exact:true}).click();
     await menu.locator('[data-task=K01]').click();
     await ready.waitFor();
     const changed = await asRecommendation();
@@ -283,7 +282,7 @@ async function check(page, width) {
   }
   // Keep the original source for comparison. Link evidence by hand on a new card.
   const other = await upload(page, 'Argumenten ' + width, 'Onderbouwing ' + width, [first, ...evidence.map(([, , text]) => text)]);
-  await choice.selectOption('recommendation');
+  await choice.locator('input[value=recommendation]').click();
   await tasks.addAs(page, block(first), first, 'core');
   await ready.waitFor();
   for (const [code, label, text, relation] of evidence) {

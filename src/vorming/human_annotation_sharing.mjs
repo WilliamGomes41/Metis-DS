@@ -17,15 +17,17 @@ export function installSharing({el, action, passageLink, roleLabel, cardTasks, s
                                 basis, read, flush, lock, refresh, focusSource, renderMenu, renderCard}) {
   const host=element('div',el('simple'));
   host.id='annotation-sharing';
-  const actions=element('div',host);
-  actions.className='annotation-application-actions';
-  const toggle=action(actions,'Passage delen of hergebruiken',()=>panel.hidden ? open() : close());
+  let disabled=true, cache=null, lastAnchor=null;
+  const triggers=new Map();
+  function restoreFocus() {
+    const button=[...triggers].find(([a])=>lastAnchor && sameRole(a,lastAnchor))?.[1];
+    (button || el('controls')).focus();
+  }
   const note=element('p',host);
   note.setAttribute('role','status');
   const panel=element('div',host);
   panel.hidden=true;
   panel.id='annotation-sharing-options';
-  toggle.setAttribute('aria-controls',panel.id);
   let request=null, picking=null, writing=false;
 
   function close(message='') {
@@ -37,7 +39,6 @@ export function installSharing({el, action, passageLink, roleLabel, cardTasks, s
       panel.hidden=true;
       renderCard();
     }
-    toggle.setAttribute('aria-expanded','false');
     note.textContent=message;
     note.hidden=!message;
   }
@@ -64,11 +65,35 @@ export function installSharing({el, action, passageLink, roleLabel, cardTasks, s
     return all;
   }
 
-  async function open(unlink) {
+  // Use the same versioned, permission-checked projection for availability and preview.
+  function available() {
+    if(!triggers.size || disabled || writing || current().status!=='ready') return;
+    const pin=basis(), ref=reference(current());
+    if(!cache || !matches(cache.pin,pin)) {
+      cache?.controller.abort();
+      const controller=new AbortController();
+      const snapshot=cache={pin,controller};
+      cards(pin,AbortSignal.any([controller.signal,AbortSignal.timeout(30000)])).then(all=>{
+        if(cache!==snapshot || !matches(basis(),pin)) return;
+        snapshot.all=all;
+        available();
+      }).catch(()=>{if(cache===snapshot) cache=null;});
+    }
+    const all=cache.all;
+    const active=all?.find(card=>matches(card,ref));
+    if(active?.status!=='ready') return;
+    for(const [span,button] of triggers) {
+      const anchor=active.shareable.find(a=>sameRole(a,span));
+      if(!anchor || anchor.role==='evidence' && !anchor.tasks?.length) continue;
+      button.hidden=!all.some(card=>card!==active && eligible(card,anchor));
+    }
+  }
+
+  async function open(unlink,selectedAnchor,replace=false) {
+    lastAnchor=unlink || selectedAnchor;
     close();
     panel.hidden=false;
     el('ready').disabled=true;
-    toggle.setAttribute('aria-expanded','true');
     const controller=new AbortController();
     request=controller;
     note.hidden=false;
@@ -85,6 +110,13 @@ export function installSharing({el, action, passageLink, roleLabel, cardTasks, s
         const anchor=active.shareable.find(a=>sameVersion(a.shared,unlink.shared));
         if(!anchor) throw Error(changed);
         show(active,anchor,'unlink');
+        return;
+      }
+      if(selectedAnchor) {
+        const anchor=active.shareable.find(a=>sameRole(a,selectedAnchor));
+        if(!anchor || active.status!=='ready' || replace && !anchor.shared) throw Error(changed);
+        if(replace) startReplacement(active,anchor);
+        else show(active,anchor,'link');
         return;
       }
       const prompt=element('p',panel,'Kies een bevestigde passage.');
@@ -112,11 +144,20 @@ export function installSharing({el, action, passageLink, roleLabel, cardTasks, s
         }
       }
       if(!count) prompt.textContent='Er zijn nog geen passende passages. Sla eerst een kaart met de gewenste passage op.';
+      action(panel,'Annuleren',cancel);
       reveal(prompt);
 
       function role(source,anchor) {
         const tasks=cardTasks[source.object_type];
         return anchor.tasks?.map(code=>tasks[code].label).join(' · ') || roleLabel(anchor.role);
+      }
+
+      function startReplacement(source,anchor) {
+        picking={confirm:span=>show(source,anchor,'replace',span)};
+        panel.replaceChildren();
+        element('p',panel,'Selecteer in de bron de nieuwe passage voor alle gekoppelde kaarten.');
+        action(panel,'Annuleren',cancel);
+        focusSource();
       }
 
       function show(source,anchor,kind,replacement) {
@@ -139,13 +180,6 @@ export function installSharing({el, action, passageLink, roleLabel, cardTasks, s
           if(!anchor.shared) selected.add(source);
           if(source!==active) selected.add(active);
           else {
-            if(anchor.shared) action(panel,'Nieuwe versie aanwijzen',()=>{
-              picking={confirm:span=>show(source,anchor,'replace',span)};
-              panel.replaceChildren();
-              element('p',panel,'Selecteer in de bron de nieuwe passage voor alle gekoppelde kaarten.');
-              action(panel,'Annuleren',cancel);
-              focusSource();
-            });
             for(const card of all.filter(card=>card!==active && eligible(card,anchor))) {
               if(!choices++) element('p',panel,'Kies de kaarten die deze passage ook krijgen.');
               const label=element('label',element('p',panel));
@@ -192,7 +226,7 @@ export function installSharing({el, action, passageLink, roleLabel, cardTasks, s
 
   function cancel() {
     close();
-    toggle.focus();
+    restoreFocus();
   }
   function reveal(node) {
     node.tabIndex=-1;
@@ -252,19 +286,29 @@ export function installSharing({el, action, passageLink, roleLabel, cardTasks, s
     } finally {
       writing=false;
       lock(false);
-      if(panel.hidden) toggle.focus();
+      if(panel.hidden) restoreFocus();
     }
   }
 
   return {
-    sync(visible,disabled) {
+    beginRows() {triggers.clear();},
+    attach(parent,anchor) {
+      if(current().status!=='ready' || anchor.role==='core') return;
+      const button=action(parent,'Ook toepassen op andere kennisobjecten',()=>open(null,anchor));
+      button.hidden=true;
+      button.setAttribute('aria-controls',panel.id);
+      triggers.set(anchor,button);
+      if(anchor.shared) action(parent,'Nieuwe versie aanwijzen',()=>open(null,anchor,true)).dataset.replaceShared='';
+    },
+    sync(visible,blocked) {
       host.hidden=!visible;
-      toggle.disabled=disabled || writing;
+      disabled=!visible || blocked || !panel.hidden;
+      for(const button of el('simple').querySelectorAll('[data-replace-shared]')) button.disabled=disabled || writing;
+      available();
     },
     choose() {
-      if(host.hidden || toggle.disabled) return false;
+      if(disabled || writing) return false;
       open();
-      toggle.focus();
       return true;
     },
     close,

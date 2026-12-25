@@ -44,7 +44,7 @@ async function exercise({newContext}) {
   }, '/annotations/' + path + '?document=' + encodeURIComponent(sid));
   const field = role => page.locator('[data-document-field=' + role + ']');
   const block = quote => page.locator('[data-source-block]').filter({hasText: quote});
-  const summary = page.locator('#annotation-document-context summary');
+  const summary = page.locator("#annotation-document-context summary").filter({hasText:"Bekijk documentinformatie"});
   const saved = role => field(role).locator('[data-document-saved]').filter({hasText: source[role]});
   const shot = name => page.screenshot({path: output + '/document-' + name + '.png', fullPage: true});
 
@@ -126,7 +126,7 @@ async function exercise({newContext}) {
   assert(Object.values(confirmed).every(f=>f.confirmed));
   await page.reload();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
-  await page.locator('#annotation-question').selectOption('recommendation');
+  await page.locator('#annotation-question').locator('input[value=recommendation]').click();
   await summary.click();
   for (const role of Object.keys(source)) await saved(role).waitFor();
   await page.setViewportSize({width: 390, height: 844});
@@ -137,39 +137,33 @@ async function exercise({newContext}) {
 
   await tasks.addAs(page, block(core), core, 'core');
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
-  const row = role => page.locator('#annotation-simple-rows dd[data-row=' + role + ']');
-  for (const [role, text] of Object.entries(source)) {
-    await row(role).getByText(text, {exact: true}).waitFor();
-  }
+  await page.locator('#annotation-application-fill').waitFor();
+  assert.doesNotMatch(await page.locator('#annotation-simple').innerText(),/documentinformatie overgenomen/);
+  assert.equal(await page.locator('[data-document-link]').count(),0);
   await shot('card');
-  assert.deepEqual((await read('api')).entries[0].ranges.map(r => r.role), ['core']);
-  await row('scope').locator('[data-document-link=decline]').click();
-  await row('population').locator('[data-document-link=accept]').click();
-  await row('exception').locator('[data-document-link=accept]').click();
   await page.locator('#annotation-ready:enabled').click();
   const card = page.locator('#annotation-saved-list li').filter({hasText: core});
   await card.getByText('Opgeslagen', {exact: true}).waitFor();
   await page.reload();
   await card.getByRole('link').click();
-  for (const role of ['population', 'exception']) {
-    const linked = row(role).locator('.annotation-line:not(.annotation-proposal)');
-    await linked.getByText(source[role], {exact: true}).waitFor();
-    await linked.getByRole('link', {name: new RegExp('Richtlijn .* versie '+confirmed[role].revision)}).waitFor();
+  await page.locator('#annotation-application-fill').waitFor();
+  assert.doesNotMatch(await page.locator('#annotation-simple').innerText(),/documentinformatie overgenomen/);
+  await summary.click();
+  for(const [role,text] of Object.entries(source)) {
+    await saved(role).filter({hasText:text}).waitFor();
+    await saved(role).getByRole('link',{name:new RegExp('Richtlijn .* versie '+confirmed[role].revision)}).waitFor();
   }
-  await row('scope').getByRole('button', {name: /Afwijzing ongedaan maken/}).waitFor();
-  assert.equal(await row('scope').getByText(source.scope, {exact: true}).count(), 0);
   const [stored] = (await read('api')).entries;
   assert.equal(stored.status, 'ready');
-  assert.deepEqual(stored.ranges.map(r => r.role).sort(), ['core', 'exception', 'population']);
+  assert.deepEqual(stored.ranges.map(r => r.role).sort(), ['core', 'exception', 'population', 'scope']);
   assert.deepEqual((await read('document-context')).fields, confirmed, 'A local decision never mutates document context');
 
   // The accepted version remains readable after confirmation.
-  await row('population').getByRole('link', {name: /Richtlijn .* versie 4/}).click();
+  await saved('population').getByRole('link', {name: /Richtlijn .* versie 4/}).click();
   await page.waitForFunction(quote => [...(CSS.highlights.get('annotation-origin') || [])]
     .some(range => range.toString() === quote), source.population);
   assert(await block(source.population).evaluate(node => node === document.activeElement));
   assert.equal(await page.evaluate(() => getSelection().toString()), '', 'Viewing the source must not start a new draft');
-  await summary.click();
   assert.equal(await saved('population').getByRole('button').count(),0);
   assert.deepEqual((await read('api')).entries, [stored], 'Editing a document field never rewrites another version');
   assert.deepEqual(errors, []);

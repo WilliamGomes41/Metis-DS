@@ -83,8 +83,8 @@ const fs=require('node:fs');
   await block.focus();await page.keyboard.press('Home');await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Shift+ArrowRight');
   assert.equal(await page.evaluate(()=>getSelection().toString()),emoji,'One key must select the complete emoji grapheme');
-  await page.locator('#annotation-question:focus').waitFor();
-  await page.locator('#annotation-question').selectOption('factual_finding');
+  await page.locator('#annotation-question input:focus').waitFor();
+  await page.locator('#annotation-question').locator('input[value=factual_finding]').click();
   // #1067: the card shows the selection as the statement; saving commits it.
   assert.match(await page.locator('#annotation-simple-rows dd[data-row=core]').innerText(),new RegExp(emoji));
   // As in CI: the answer to the save arrives after the server stored it, so the card re-renders while the next

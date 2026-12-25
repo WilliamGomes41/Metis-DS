@@ -51,12 +51,28 @@ EDITOR_STYLE = '''<style>
 .annotation-task-actions:not(:has(:not([hidden]))){display:none}
 #annotation-controls>h2:first-child{font-size:1.125rem;color:var(--text);margin-bottom:.75rem}
 #annotation-controls #annotation-simple-heading{margin:1rem 0 .5rem;font-size:1rem}
-#annotation-question-row label{display:block;font-weight:600;margin-bottom:.375rem}
-#annotation-question{box-sizing:border-box;width:100%;min-width:0;height:auto;min-height:2.75rem;white-space:normal;line-height:1.4}
-#annotation-question:has(option:checked:not([value=""])){min-height:4.5rem}
-#annotation-question:has(option:is([value="definition"],[value="factual_finding"]):checked){min-height:5.25rem}
-#annotation-question:focus-visible{outline:2px solid var(--paars);outline-offset:3px}
+#annotation-question{min-width:0;margin:0;padding:0;border:0}
+#annotation-question legend{padding:0;font-size:1rem;font-weight:600;margin-bottom:.5rem}
+#annotation-question label{box-sizing:border-box;display:flex;gap:.75rem;align-items:flex-start;min-height:44px;padding:.625rem .75rem;margin:0 0 .375rem;border:1px solid var(--border,#cadce5);border-radius:8px;cursor:pointer;font-size:.9375rem;font-weight:400;line-height:1.35;color:var(--muted)}
+#annotation-question strong{display:block;color:var(--text);font-size:1rem}
+#annotation-question input{flex:none;width:1.125rem;height:1.125rem;margin:.125rem 0 0;accent-color:var(--paars)}
+#annotation-question label:has(:checked){border-color:var(--paars);background:var(--surface-soft)}
+#annotation-question label:has(:focus-visible){outline:2px solid var(--paars);outline-offset:2px}
 #annotation-question-help{margin:.5rem 0 0;font-size:.9375rem;line-height:1.5}
+#annotation-question label:has(input:focus-visible) input{outline:none}
+#annotation-simple-rows .annotation-search{margin:1rem 0 0}
+.annotation-search button{min-height:44px;max-width:100%;text-align:left;white-space:normal}
+[data-guided-card] .annotation-line select{display:block;max-width:100%;width:100%;min-height:44px;margin-top:.35rem}
+[data-guided-card] .annotation-sign{min-width:44px;min-height:44px}
+[data-guided-card] #annotation-simple-rows:empty{display:none}
+@media(max-width:800px){
+body:has([data-guided-card]) .care-companion:not([data-open="1"]):not([data-position="fixed"],[data-position="follow"]){bottom:auto;top:.5rem;right:.125rem}
+body:has([data-guided-card]) .care-companion:not([data-open="1"]):not([data-position="fixed"],[data-position="follow"]) .care-toggle{width:44px;height:44px}
+.annotation-workplace:has([data-guided-card]) .annotation-contents-head{margin-inline-end:1rem}
+#annotation-controls:has([data-guided-card]){padding-right:max(1.25rem,calc(48px - (100vw - 100%) / 2))}
+[data-guided-card] .annotation-task-actions{flex-wrap:wrap}
+[data-guided-card] :is(button,a,summary){scroll-margin-block:5rem 7rem}
+}
 #annotation-question-help:empty{display:none}
 #annotation-status:empty{display:none}
 #annotation-document-check-host:not(:empty){margin-block:1rem}

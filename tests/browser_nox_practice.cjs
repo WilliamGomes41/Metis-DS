@@ -59,7 +59,7 @@ async function exercise(name,page,owl,panel) {
       if(tree) {
         await page.locator('#tree-units input:enabled').first().click();
         await page.getByText('Wijzigingen nog niet opgeslagen.').waitFor();
-      } else await page.locator('#annotation-question').selectOption('factual_finding');
+      } else await page.locator('#annotation-question').locator('input[value=factual_finding]').click();
       const checked=!tree && page.waitForResponse(r=>r.url().includes('/annotations/check?'));
       await page.locator(tree?'#tree-units legend':'[data-source-block]').last().dblclick();
       if(checked) {
@@ -112,7 +112,7 @@ async function exercise(name,page,owl,panel) {
   await go();
   const saved=await read('/browser-domain-state');
   if(name==='help_only_on_request') {
-    await page.locator('#annotation-question').selectOption('definition');
+    await page.locator('#annotation-question').locator('input[value=definition]').click();
     const before=await unchanged();
     await open();
     assert.equal(await button('Live oefenen').count(),0);

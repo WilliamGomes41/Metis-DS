@@ -72,7 +72,7 @@ async function check(page, width) {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.screenshot({path:output + '/fields-' + width + '-' + name + '.png', fullPage:width === 390});
   };
-  await page.locator('#annotation-question').selectOption('recommendation');
+  await page.locator('#annotation-question').locator('input[value=recommendation]').click();
   await tasks.addAs(page, block(core), core, 'core');
   await ready.waitFor();
   assert.deepEqual(calls, []);
@@ -115,11 +115,11 @@ async function check(page, width) {
   await row('application').getByText(/opnieuw zoeken/).waitFor({state:'hidden'});
   assert.deepEqual(calls.slice(10).map(c => c.task), ['K05']);
   await tasks.selectText(page, block(manual), manual);
-  await choose('Toepassing');
-  const group = menu.getByRole('group', {name:'Toepassing'});
+  await choose('Toepasselijkheid');
+  const group = menu.getByRole('group', {name:'Toepasselijkheid'});
   assert.deepEqual(await group.locator('button:visible').allInnerTexts(),
-    ['Voor wie','Setting','Situatie','Voorwaarde','Uitzondering','Klinische criteria']);
-  await choose('Situatie');
+    ['Specifieke doelgroep','Setting','Specifieke situatie','Voorwaarde','Uitzondering','Klinische criteria']);
+  await choose('Specifieke situatie');
   await page.waitForFunction(async id => (await (await fetch('/annotations/api?document=' + id)).json())
     .entries[0].ranges.some(a => a.tasks?.includes('K03')), sid);
   await page.evaluate(() => { window.releases.K03(); window.releases.K02(); });
@@ -140,7 +140,8 @@ async function check(page, width) {
   assert(!JSON.stringify(counts).includes('jeuk'));
 
   const linkedRow = row(last === 'K08' ? 'evidence' : 'condition');
-  await linkedRow.getByRole('button', {name:/Ook gebruiken/}).click();
+  assert.equal(await linkedRow.locator('.annotation-line:not(.annotation-proposal) button').filter({hasText:'+'}).count(),0);
+  await tasks.selectText(page, block(shared), shared);
   assert.equal(await page.evaluate(() => getSelection().toString()), shared);
   await choose('Onderbouwing');
   assert.deepEqual(await menu.getByRole('group', {name:'Onderbouwing'}).locator('button:visible').allInnerTexts(),
@@ -149,11 +150,11 @@ async function check(page, width) {
   await page.keyboard.press('Escape');
   assert(await menu.getByRole('button', {name:'Onderbouwing'}).evaluate(node => node === document.activeElement));
   assert.equal(await page.evaluate(() => getSelection().toString()), shared);
-  await choose(first === 'K08' ? 'Onderbouwing' : 'Toepassing');
+  await choose(first === 'K08' ? 'Onderbouwing' : 'Toepasselijkheid');
   await choose(labels[first]);
   await ready.waitFor();
   await tasks.selectText(page, block(exception), exception);
-  await choose('Toepassing');
+  await choose('Toepasselijkheid');
   await choose('Uitzondering');
   await ready.waitFor();
   await tasks.selectText(page, block(argument), argument);
@@ -188,7 +189,7 @@ async function check(page, width) {
   await block(finding).waitFor();
   const providerCalls = async () => (await fetch(base + '/browser-test/suggestion-calls')).json();
   const initialCalls = await providerCalls(), start = calls.length;
-  await page.locator('#annotation-question').selectOption('factual_finding');
+  await page.locator('#annotation-question').locator('input[value=factual_finding]').click();
   await tasks.addAs(page, block(finding), finding, 'core');
   await ready.waitFor();
   assert.equal(calls.length, start);

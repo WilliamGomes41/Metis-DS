@@ -13,13 +13,15 @@ from src.vorming import nox_command_routes
 from src.vorming.human_annotation_contract_v1 import card_tasks
 
 QUESTION_ROW = """<div id="annotation-question-row">
-<label for="annotation-question">Centrale vraag</label>
-<select id="annotation-question" aria-describedby="annotation-question-help" disabled>
-<option value="">Kies een vraag</option>
-<option value="recommendation">Wat wordt aanbevolen of afgeraden? (Aanbeveling)</option>
-<option value="definition">Wat wordt onder een begrip verstaan? (Begripsomschrijving)</option>
-<option value="factual_finding">Wat is bekend over een verschijnsel, verband of effect? (Kennisbevinding)</option>
-</select>
+<fieldset id="annotation-question" aria-describedby="annotation-question-help" disabled>
+<legend>Wat wil je vastleggen?</legend>
+<label><input name="annotation-type" type="radio" value="recommendation">
+<span><strong>Aanbeveling</strong>Wat wordt aanbevolen of afgeraden?</span></label>
+<label><input name="annotation-type" type="radio" value="definition">
+<span><strong>Begripsomschrijving</strong>Wat wordt onder een begrip verstaan?</span></label>
+<label><input name="annotation-type" type="radio" value="factual_finding">
+<span><strong>Kennisbevinding</strong>Wat is bekend over een verschijnsel, verband of effect?</span></label>
+</fieldset>
 <p id="annotation-question-help" aria-live="polite"></p></div>"""
 CONTEXT_PANEL = (
     '<details id="annotation-document-context"><summary>Gedeelde richtlijninformatie</summary>'

@@ -117,7 +117,7 @@ const fs=require('node:fs');
     await oldRow.locator('.remove-card').waitFor();
     await row(4).locator('[data-open-card]').click();
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
-    await page.locator('#annotation-question').selectOption('factual_finding');
+    await page.locator('#annotation-question').locator('input[value=factual_finding]').click();
     const extra='Losse tekst.';
     await tasks.addAs(page,page.locator('[data-source-block]').filter({hasText:extra}),extra,'core');
     await order.selectOption('source');
