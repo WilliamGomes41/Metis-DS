@@ -171,6 +171,7 @@ const preference = 'metis-annotation-contents:annoteren';
     await page.getByRole('link', {name:'Terug naar annoteren'}).click();
     await toggle.waitFor();
     assert.equal(await state(), 'collapsed');
+    await page.locator('#annotation-editor-inputs:enabled').waitFor({state:'attached'});
     await toggle.focus();
     releaseCoverage();
     await toc.locator('li[data-contents-top][data-chapter-status=checked]').waitFor();

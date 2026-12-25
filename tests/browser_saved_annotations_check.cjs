@@ -94,6 +94,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     await savedRow(first).getByRole('link').click();
     await page.locator('#annotation-simple-rows dd[data-row=core]').getByText(first,{exact:true}).waitFor();
 
+    await page.locator('#annotation-editor-inputs:enabled').waitFor({state:'attached'});
     // A failed update keeps the last committed version and prevents navigation through the list.
     await page.route('**/annotations/api',route=>route.request().method()==='POST' ? route.abort('failed') : route.continue());
     await tasks.addAs(page,block(second),second,'context');
