@@ -1396,8 +1396,10 @@
   root.querySelector('[data-care-close]').addEventListener('click', () => setOpen(false));
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
-    if (!panel.hidden) setOpen(false);
-    else if (!balloon.hidden && !blocked()) {
+    if (!panel.hidden) {
+      event.preventDefault();
+      setOpen(false);
+    } else if (!balloon.hidden && !blocked()) {
       balloon.hidden = true;
       if (balloon.contains(document.activeElement)) toggle.focus({preventScroll: true});
     }

@@ -3403,19 +3403,21 @@ import {installSharing} from '/annotations/sharing.mjs';
       return;
     }
     if(inDocumentCheck()) {
-      if(parameters.has('block')) await followSource(parameters.get('block'));
+      // A round transition carries the reading position for the return trip.
+      if(target!=='annotation-document-check-title' && parameters.has('block')) await followSource(parameters.get('block'));
       return;
     }
     if(parameters.get('overview')==='true' || (parameters.get('view')!=='source' &&
         (!parameters.has('block') || parameters.has('annotation')))) return;
-    const position=sourcePosition();
-    if(!position?.block_id) return;
-    // Loading the initial source must not take focus back from a reader who has already navigated.
-    if(document.activeElement!==document.body) return;
-    await revealSource(position.block_id);
-    if(document.activeElement!==document.body) return;
-    const node=document.getElementById(position.block_id);
-    if(!node?.matches('[data-source-block]')) return;
+    const block=sourcePosition()?.block_id;
+    if(!block) return;
+    // The browser may already have focused the URL fragment while the editor loaded.
+    // Restore its offsets without overriding a new focus or a manual selection.
+    const canRestore=()=>getSelection().isCollapsed && (document.activeElement===document.body ||
+      (target===block && document.activeElement===sourceElements.get(block)));
+    if(!canRestore()) return;
+    const node=await revealSource(block);
+    if(!canRestore() || !node?.matches('[data-source-block]')) return;
     node.focus({preventScroll:true});
     const from=parameters.get('start'), to=parameters.get('end');
     if(from==null || to==null || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return;
@@ -3433,7 +3435,7 @@ import {installSharing} from '/annotations/sharing.mjs';
     const selection=window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-    lastSource={block_id:position.block_id,start,end};
+    lastSource={block_id:block,start,end};
   }
   // Only the editor knows which ranges, findings and saved rows belong together.
   // Keep the text and positions in this tab, including while the input has focus.
