@@ -205,6 +205,12 @@ async function exercise(name,page,owl,panel) {
   }
   if(name==='preview_only') {
     await start('empty');
+    const searches=[];
+    page.on('request',r=>{
+      if(new URL(r.url()).pathname==='/annotations/document-context/search') searches.push(r.postDataJSON().role);
+    });
+    await ask('Zoek doelgroep van de richtlijn',/Richtlijn · Doelpopulatie/);
+    assert.deepEqual(searches,['population']);
     await ask('Kies aanbeveling',/Bevestig eerst de algemene documentinformatie/);
     assert.equal(await question.evaluate(group=>group.querySelector('input:checked')?.value || ''),'');
     assert.deepEqual((await state()).entries,[]);

@@ -2166,11 +2166,10 @@ import {installSharing} from '/annotations/sharing.mjs';
     }
     // A key that does not change the selection (Escape, Tab back) does not reopen a menu the worker closed.
     if(event.type==='keyup' && selected && ['block_id','start','end'].every(key=>selected[key]===value[key])) return;
-    // Shift+arrows adjust one ongoing selection. A separate range must
-    // never replace the first statement, even without a click on Uitspraak.
-    if(guidedCard() && !hasCore() && selected && !sameSpan(selected,value) &&
-       !(event.type==='keyup' && event.shiftKey && value.block_id===selected.block_id &&
-         (value.start===selected.start || value.end===selected.end))) {
+    // Shift-click and Shift+arrows move one end of the provisional selection.
+    const adjusting=event.shiftKey && selected && value.block_id===selected.block_id &&
+      (value.start===selected.start || value.end===selected.end);
+    if(guidedCard() && !hasCore() && selected && !sameSpan(selected,value) && !adjusting) {
       bindAs('core',undefined,true);
       if(!hasCore()) return;
       // Preserve the new selection and offer its roles before reading the
@@ -3665,8 +3664,10 @@ import {installSharing} from '/annotations/sharing.mjs';
     }
     function currentPlan(plan) {
       const {original,value,target}=plan;
-      if(firstStep || prepare('card',original).kind!=='card') return false;
-      if(target.operation==='document') return documentFields.get(target.field)===value && !value.search.disabled && !value.search.hidden;
+      if(prepare('card',original).kind!=='card') return false;
+      if(target.operation==='document') return !confirming && documentFields.get(target.field)===value &&
+        !value.search.disabled && !value.search.hidden;
+      if(firstStep || question.disabled) return false;
       if(target.operation==='search') return needsTask(target.field) && !fieldSearches.get(target.field)?.controller;
       if(['accept','reject'].includes(target.operation)) {
         const rows=observe().proposals;
@@ -3738,7 +3739,10 @@ import {installSharing} from '/annotations/sharing.mjs';
       const now=observe();
       if(now.identity!==original.identity || state.selectionGeneration!==state.generation ||
          dirty!==committed || saving || leaving || finalizing) return {kind:'stale'};
-      if(action==='card') return contextLoaded && question && !question.disabled && !sharing?.open && !selectingDocument &&
+      // Nox transports document searches as card commands. Only plan/currentPlan
+      // know the operation, so the common check must allow the document step.
+      if(action==='card') return contextLoaded && !confirming && (firstStep || (question && !question.disabled)) &&
+        !sharing?.open && !selectingDocument &&
         !queued && !checkSelection && !entry.disposition && !entry.historical_finding && !deriving &&
         !running && !saveIssue && !confirmedEdit ? {kind:action} : {kind:'stale'};
       if(action==='preview' || action==='take') return original.block===pointedBlock && sourceScope() ?

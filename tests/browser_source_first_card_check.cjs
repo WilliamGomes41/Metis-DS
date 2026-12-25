@@ -43,7 +43,13 @@ const tasks=require('./browser_annotation_tasks.cjs');
  assert.equal(await page.locator('#annotation-simple-heading').innerText(),'Selecteer de kennisbevinding in de bron');
  const minus=(key,text)=>row(key).locator('.annotation-line').filter({hasText:text}).locator('button.annotation-sign').filter({hasText:'−'});
  // 1. Selecting is the statement: the text appears, nothing to confirm or fill in.
- await tasks.selectText(page,block(item),item);
+ await tasks.selectText(page,block(item),'Bij diabetes mellitus');
+ await block(item).evaluate(node=>{
+   node.dispatchEvent(new MouseEvent('mousedown',{shiftKey:true,bubbles:true}));
+   getSelection().extend(node.firstChild,node.firstChild.length);
+   node.dispatchEvent(new MouseEvent('mouseup',{shiftKey:true,bubbles:true}));
+ });
+ assert.equal(await page.evaluate(()=>getSelection().toString()),item);
  await row('core').getByText(item,{exact:true}).waitFor();
  assert.equal(await row('core').locator('.annotation-line').count(),1);
  assert.equal(await page.locator('#annotation-simple-heading').isVisible(),false);
