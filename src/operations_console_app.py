@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from src.console import origin_policy
+from src.vorming.annotation_finish_store import provenance
 from src.documents.document_status_v1 import DOCUMENT_STATUS_LABELS
 from src.publication.publication_routes_ui_v1 import install_active_publications_route, install_document_release_route
 from src.review.review_structure_ui_v1 import install_review_structure_routes
@@ -131,7 +132,7 @@ def create_console_app(
     from src.vorming.prose_transition_api_v1 import install as install_prose_transition
     install_prose_transition(app, state, _require)
     from src.vorming.human_annotation_ui_v1 import install as install_annotations
-    install_annotations(app, state, _require, _page, _nav, _esc, dispatcher=source_dispatcher)
+    install_annotations(app, state, _require, _page, _nav, _esc, dispatcher=source_dispatcher, provenance=provenance)
     from src.documents.test_document_deletion_ui_v1 import install as install_test_document_deletion
     install_test_document_deletion(app, state, _require, _page, _nav, _esc)
 

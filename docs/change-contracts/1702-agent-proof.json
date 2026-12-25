@@ -1,0 +1,40 @@
+{
+  "linear": "MET-408",
+  "github": 1702,
+  "tests": {
+    "AC1": "tests/test_annotation_finish.py::test_annotation_finish[AF01]",
+    "AC2": "tests/test_annotation_finish.py::test_annotation_finish[AF02]",
+    "AC3": "tests/test_annotation_finish.py::test_annotation_finish[AF03]",
+    "AC4": "tests/test_annotation_finish.py::test_annotation_finish[AF04]",
+    "AC5": "tests/test_annotation_finish.py::test_annotation_finish[AF05]",
+    "AC6": "tests/test_annotation_finish.py::test_annotation_finish[AF06]",
+    "AC7": "tests/test_annotation_finish.py::test_annotation_finish[AF07]",
+    "AC8": "tests/test_annotation_finish.py::test_annotation_finish[AF08]",
+    "AC9": "tests/test_annotation_finish.py::test_annotation_finish[AF09]",
+    "AC10": "tests/test_annotation_finish.py::test_annotation_finish[AF10]",
+    "AC11": "tests/test_annotation_finish.py::test_annotation_finish[AF11]",
+    "AC12": "tests/test_annotation_finish.py::test_annotation_finish[AF12]",
+    "AC13": "tests/test_annotation_finish.py::test_annotation_finish[AF13]",
+    "AC14": "tests/test_annotation_finish.py::test_annotation_finish[AF14]",
+    "AC15": "tests/test_annotation_finish.py::test_annotation_finish[AF15]"
+  },
+  "after_deploy": {},
+  "project": "75a987b7-462b-407a-a61f-a698a8387afb",
+  "criteria": {
+    "AC1": "2865d8c0f9ae6ab784f99348603800b7e8a94690001631369855f5e1521374f1",
+    "AC2": "7f310642e0f11acee9b1fd05b8a7b6eb12cc88acb205469572e22f86c1d0d523",
+    "AC3": "df2aaa70158f4d3f97e62177cd64e3825d38227a18d7ceed7491c6b1e28e74dc",
+    "AC4": "69f6e4fcd672c22d7d6fd8d587490d7d937049dfa7976b3e0d65de62de637473",
+    "AC5": "22cebcb8ed888b14ea63bfff614029a9e4940ef8931161be46590eadba0ac6b6",
+    "AC6": "c4521ed29cef21e47b2f4d38a15414ec2f9abdc49e0bdda43a171ddb620e5bbe",
+    "AC7": "0f23302cf0567d6cb6557c5ebdcba292d449d384d3fa8144c127cc8c3f130fe9",
+    "AC8": "1519ccc0b4ff0fcbc004d14c89175b964d830784377c6d5ec2e15246d55ac5fe",
+    "AC9": "1e9ecf9764a411e07d7234bdeaf3d208a0ea48a0f29740e0c3a11c50c56ba66a",
+    "AC10": "c5ab93a87cbf79cded343dacf60f7d6eed8fae9771e2a9614f0af09cc1f922c8",
+    "AC11": "7dcb881ed2c499ed34f59893300e60073333360992741f99c1060d00fbf3e20f",
+    "AC12": "e9cb4b40127a05f7361c063f032672eead18497f4a7ac025b3bf8814a8b59c0d",
+    "AC13": "b1add3024608958988b7abb190b38e7c0c6b27222b1e0040a8f83921ac1fa948",
+    "AC14": "b153fe6a2c9f24418e028db8c5241fed35b59a9734377b99b1dae7d5a58aa0a4",
+    "AC15": "afff091aef7c6e4d3bd438587e8c555e0ddd9d0a299c36f3bddad2cf7c049a86"
+  }
+}

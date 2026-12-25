@@ -137,6 +137,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     const headings=await groups.allTextContents();
     assert.ok(headings.length);
     await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
+    await require('./browser_finish_route.cjs').checkSourcePanel(page);
     const details=page.locator('#annotation-saved-list details');
     await details.nth(1).waitFor();
     assert.equal(await order.inputValue(),'type');
