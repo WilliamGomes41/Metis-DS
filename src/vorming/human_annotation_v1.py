@@ -21,7 +21,7 @@ from src.vorming.human_annotation_contract_v1 import (
     _validate_historical_links, _validate_relationship_id, fail, historical_finding, relationship_id,
 )
 from src.vorming.human_annotation_preview_v1 import (
-    _field_span, _validate, validate_historical_display, validate_stored_selection,
+    _field_span, _validate, inspect_annotation, validate_historical_display, validate_stored_selection,
 )
 from src.vorming.annotation_storage_guards_v1 import require_input_storage, require_revision_storage
 from src.vorming.annotation_write_guard_v1 import lock_current_source as _locked
@@ -475,7 +475,6 @@ def check_current(console, *, actor_id, snapshot_id, annotation_id, expected_obj
 def inspect_saved_card(entry, fragments, proposal_blocks, document_class, basis, *, blocks=None):
     """Use the same readiness findings for the editor and its saved list."""
     annotation_id = entry['annotation_id']
-    from src.vorming.human_annotation_preview_v1 import inspect_annotation
     historical = historical_finding(entry['payload'])
     if historical:
         if stable_hash(entry['payload']) != entry['payload_hash']:

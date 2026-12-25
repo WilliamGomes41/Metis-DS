@@ -12,6 +12,9 @@ from src.vorming import annotation_section_coverage_v1 as coverage
 from src.vorming import human_annotation_records_v1 as records
 from src.vorming.human_annotation_contract_v1 import card_tasks, historical_finding, selection_block_ids, shareable
 from src.vorming.human_annotation_preview_v1 import witnessed_selection
+from src.vorming.human_annotation_context_proposal_v1 import MAX_BETWEEN
+from src.vorming import human_annotation_v1 as annotations
+from src.vorming.source_block_reads_v1 import semantic_source_blocks
 from src.vorming.source_selection_authorization_v1 import authorize_account
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
 from src.workflows.workflow_transaction_v1 import (
@@ -402,9 +405,6 @@ def _overview(console, con, row, nav, header, annotation_id, block, position, ex
 
 def _selection_findings(console, con, row, nav, header, cards_by_id, positions, basis):
     """Read evidence once per page and merge overlapping windows before checking each card."""
-    from src.vorming.human_annotation_context_proposal_v1 import MAX_BETWEEN
-    from src.vorming.human_annotation_v1 import inspect_saved_card
-    from src.vorming.source_block_reads_v1 import semantic_source_blocks
 
     if not cards_by_id:
         return {}
@@ -432,7 +432,7 @@ def _selection_findings(console, con, row, nav, header, cards_by_id, positions, 
             findings[key] = True
             continue
         previous = [context[i] for i in range(*windows.get(key, (0, 0)))]
-        result = inspect_saved_card(card, fragments, previous, row['class'], basis, blocks=blocks)
+        result = annotations.inspect_saved_card(card, fragments, previous, row['class'], basis, blocks=blocks)
         findings[key] = bool(result['codes'])
     return findings
 
@@ -560,7 +560,6 @@ def source_for_anchors(console, *,actor_id,snapshot_id,extraction_hash,normaliza
 
 def _source_for_anchors(console, con, row, nav, header, block_ids, core_block, *,
                         missing_block_error='annotation_representation_stale'):
-    from src.vorming.human_annotation_context_proposal_v1 import MAX_BETWEEN
     ids = set(block_ids)
     blocks = source.read_blocks(con, nav, header, block_ids=ids, missing_block_error=missing_block_error) if ids else []
     previous = []
