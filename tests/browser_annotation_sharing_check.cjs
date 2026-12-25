@@ -73,7 +73,7 @@ async function check(page,width) {
       await ready.waitFor();
     }
     await ready.click();
-    await list(core).getByText('Opgeslagen',{exact:true}).waitFor();
+    await list(core).getByText('Gereed',{exact:true}).waitFor();
     await page.waitForURL(url=>!url.searchParams.has('annotation'));
   }
   await create(A,[[condition,'condition','K04'],[reason,'evidence','K08']]);
