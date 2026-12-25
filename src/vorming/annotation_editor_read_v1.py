@@ -11,9 +11,8 @@ from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import annotation_section_coverage_v1 as coverage
 from src.vorming import human_annotation_records_v1 as records
 from src.vorming.human_annotation_contract_v1 import card_tasks, historical_finding, selection_block_ids, shareable
-from src.vorming.human_annotation_preview_v1 import witnessed_selection
+from src.vorming.human_annotation_preview_v1 import inspect_saved_card, witnessed_selection
 from src.vorming.human_annotation_context_proposal_v1 import MAX_BETWEEN
-from src.vorming import human_annotation_v1 as annotations
 from src.vorming.source_block_reads_v1 import semantic_source_blocks
 from src.vorming.source_selection_authorization_v1 import authorize_account
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
@@ -432,7 +431,7 @@ def _selection_findings(console, con, row, nav, header, cards_by_id, positions, 
             findings[key] = True
             continue
         previous = [context[i] for i in range(*windows.get(key, (0, 0)))]
-        result = annotations.inspect_saved_card(card, fragments, previous, row['class'], basis, blocks=blocks)
+        result = inspect_saved_card(card, fragments, previous, row['class'], basis, blocks=blocks)
         findings[key] = bool(result['codes'])
     return findings
 

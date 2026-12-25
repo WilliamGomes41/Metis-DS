@@ -12,8 +12,10 @@ import regex
 from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
 from src.object_taxonomy_v1 import CLOSED_OBJECT_TYPES
+from src.vorming import annotation_definition_v1 as definition
+from src.vorming.human_annotation_context_proposal_v1 import proposals
 from src.vorming.admission_gate_v1 import literal_field_codes
-from src.vorming.annotation_task_bindings import check_application, checked_tasks, validate_finding
+from src.vorming.annotation_task_bindings import check_application, checked_tasks, missing_leading_condition, validate_finding
 from src.vorming.human_annotation_contract_v1 import (
     CORE_FIELDS, EVIDENCE_FUNCTIONS, ROLES as ANNOTATION_ROLES, STATUSES,
     _relationship_history, _validate_historical_links, card_reference, document_decisions, fail, historical_finding,
@@ -328,6 +330,52 @@ def usable_annotation_semantics(payload, *, fragments):
     if not semantics or validate_recommendation_semantics(semantics, confirmed=False):
         return None
     return semantics
+
+
+def _incomplete_definition(payload, document_class, blocks):
+    # The source anchors have already been validated. Context must never
+    # supply a missing term or stand in for the defining statement.
+    if document_class != 'richtlijn' or payload.get('object_type') != 'definition' or payload.get('disposition') is not None:
+        return False
+    by_id = {block['block_id']: block['text'] for block in blocks}
+    selected = [{**a, 'text': by_id[a['block_id']][a['start']:a['end']]}
+                for a in payload['ranges'] if a['role'] == 'core']
+    return bool(selected) and not definition.is_complete(selected, payload.get('field_evidence'))
+
+
+def open_proposals(blocks, payload):
+    ranges = list(payload['ranges'])
+    # Selecting is the statement: a selection not yet committed already gets its proposal.
+    pending = payload.get('pending_range')
+    if pending and pending['role'] == 'core' and not any(a['role'] == 'core' for a in ranges):
+        ranges.append(pending)
+    return proposals(blocks, ranges, payload.get('declined_context') or [])
+
+
+def inspect_saved_card(entry, fragments, proposal_blocks, document_class, basis, *, blocks=None):
+    """Use the same readiness findings for the editor and its saved list."""
+    annotation_id = entry['annotation_id']
+    historical = historical_finding(entry['payload'])
+    if historical:
+        if stable_hash(entry['payload']) != entry['payload_hash']:
+            fail('annotation_integrity_failed')
+        validate_historical_display(entry['payload'], fragments=fragments, annotation_id=annotation_id)
+        codes, signals, proposals = [historical], [], []
+    else:
+        signals = []
+        if blocks is None:
+            blocks = semantic_source_blocks(fragments)
+        codes = inspect_annotation(entry, fragments=fragments, blocks=blocks, require_ready=False, signals=signals)
+        if entry['payload']['status'] == 'draft' and _incomplete_definition(entry['payload'], document_class, blocks):
+            codes.append('annotation_definition_incomplete')
+        if entry['payload']['status'] == 'draft' and missing_leading_condition(entry['payload'], document_class, proposal_blocks):
+            codes.append('annotation_condition_required')
+        proposals = open_proposals(proposal_blocks, entry['payload']) if entry['payload'].get('disposition') is None else []
+        if proposals:
+            codes.append('annotation_context_proposal_open')
+    return {'annotation_id': annotation_id, 'revision': entry['revision'],
+            'basis': basis,
+            'codes': codes, 'signals': signals, 'proposals': proposals}
 
 
 def inspect_annotation(entry, *, fragments, require_ready=True, blocks=None, signals=None):

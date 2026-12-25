@@ -11,7 +11,6 @@ from uuid import UUID
 
 from src.console_error import ConsoleError
 from src.integrity_kernel import stable_hash
-from src.vorming import annotation_definition_v1 as definition
 from src.vorming import annotation_sharing_v1 as sharing
 from src.vorming.annotation_document_context_v1 import validate_links
 from src.vorming.annotation_task_bindings import missing_leading_condition, require_guideline_input
@@ -21,7 +20,8 @@ from src.vorming.human_annotation_contract_v1 import (
     _validate_historical_links, _validate_relationship_id, fail, historical_finding, relationship_id,
 )
 from src.vorming.human_annotation_preview_v1 import (
-    _field_span, _validate, inspect_annotation, validate_historical_display, validate_stored_selection,
+    _field_span, _incomplete_definition, _validate, inspect_saved_card, open_proposals,
+    validate_historical_display, validate_stored_selection,
 )
 from src.vorming.annotation_storage_guards_v1 import require_input_storage, require_revision_storage
 from src.vorming.annotation_write_guard_v1 import lock_current_source as _locked
@@ -133,17 +133,6 @@ def prepare(console, *, actor_id, snapshot_id, expected_revision):
     pin_source(console, actor_id=actor_id, snapshot_id=snapshot_id, expected_revision=expected_revision,
                envelope=envelope, record=record)
     return overview(console, actor_id=actor_id, snapshot_id=snapshot_id)
-
-
-def _incomplete_definition(payload, document_class, blocks):
-    # The source anchors have already been validated. Context must never
-    # supply a missing term or stand in for the defining statement.
-    if document_class != 'richtlijn' or payload.get('object_type') != 'definition' or payload.get('disposition') is not None:
-        return False
-    by_id = {block['block_id']: block['text'] for block in blocks}
-    selected = [{**a, 'text': by_id[a['block_id']][a['start']:a['end']]}
-                for a in payload['ranges'] if a['role'] == 'core']
-    return bool(selected) and not definition.is_complete(selected, payload.get('field_evidence'))
 
 
 _SHARING = object()
@@ -417,16 +406,6 @@ def project_overview(console, envelope, row, fragments, capture, history, pendin
             'objects_revision':console.workflow_document_store.revision_for_rows(history), 'object_bindings': objects}
 
 
-def open_proposals(blocks, payload):
-    from src.vorming.human_annotation_context_proposal_v1 import proposals
-    ranges = list(payload['ranges'])
-    # Selecting is the statement: a selection not yet committed already gets its proposal.
-    pending = payload.get('pending_range')
-    if pending and pending['role'] == 'core' and not any(a['role'] == 'core' for a in ranges):
-        ranges.append(pending)
-    return proposals(blocks, ranges, payload.get('declined_context') or [])
-
-
 def _capture_heads(console, snapshot_id, *, include_coverage=False):
     # One statement captures heads and generation together, including two-tab writes.
     with console.workflow_document_store._connect() as con:
@@ -470,29 +449,3 @@ def check_current(console, *, actor_id, snapshot_id, annotation_id, expected_obj
         basis.update(generation=capture['generation'], objects_revision=console.workflow_document_store.revision_for_rows(history))
         proposal_blocks = semantic_source_blocks(fragments)
     return inspect_saved_card(entry, fragments, proposal_blocks, document_class, basis)
-
-
-def inspect_saved_card(entry, fragments, proposal_blocks, document_class, basis, *, blocks=None):
-    """Use the same readiness findings for the editor and its saved list."""
-    annotation_id = entry['annotation_id']
-    historical = historical_finding(entry['payload'])
-    if historical:
-        if stable_hash(entry['payload']) != entry['payload_hash']:
-            fail('annotation_integrity_failed')
-        validate_historical_display(entry['payload'], fragments=fragments, annotation_id=annotation_id)
-        codes, signals, proposals = [historical], [], []
-    else:
-        signals = []
-        if blocks is None:
-            blocks = semantic_source_blocks(fragments)
-        codes = inspect_annotation(entry, fragments=fragments, blocks=blocks, require_ready=False, signals=signals)
-        if entry['payload']['status'] == 'draft' and _incomplete_definition(entry['payload'], document_class, blocks):
-            codes.append('annotation_definition_incomplete')
-        if entry['payload']['status'] == 'draft' and missing_leading_condition(entry['payload'], document_class, proposal_blocks):
-            codes.append('annotation_condition_required')
-        proposals = open_proposals(proposal_blocks, entry['payload']) if entry['payload'].get('disposition') is None else []
-        if proposals:
-            codes.append('annotation_context_proposal_open')
-    return {'annotation_id': annotation_id, 'revision': entry['revision'],
-            'basis': basis,
-            'codes': codes, 'signals': signals, 'proposals': proposals}
