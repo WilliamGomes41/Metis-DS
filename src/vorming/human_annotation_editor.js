@@ -1554,6 +1554,8 @@ import {installSharing} from '/annotations/sharing.mjs';
     // Keep the browser's selection while a choice is clicked.
     menu.addEventListener('mousedown',event=>event.preventDefault());
     document.addEventListener('keydown',event=>{
+      // Escape inside Nox closes that panel without dismissing the source selection.
+      if(event.target.closest?.('#care-panel')) return;
       if(event.defaultPrevented || event.key!=='Escape' || menu.hidden || !guidedCard() || !selected || menu.contains(event.target)) return;
       event.preventDefault();
       const block=menu.previousElementSibling;
