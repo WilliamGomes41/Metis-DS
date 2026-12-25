@@ -41,7 +41,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
     const old=await page.evaluate(async body=>(await fetch('/browser-test/old-format',{method:'POST',
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json(),{snapshot_id:sid,annotation_id:card.annotation_id});
     assert.equal(old.revision,card.revision+1);
-    await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
+    await page.getByRole('button',{name:'Annoteren afronden en controleren',exact:true}).click();
     const archived=page.locator('.annotation-check-saved');
     await archived.waitFor();
     const earlier=archived.getByRole('link',{name:'Eerdere annotatieversie',exact:true});

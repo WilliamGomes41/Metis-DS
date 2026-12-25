@@ -38,7 +38,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  // Metis proposes no statement: the empty card is ready for the worker's own selection at once.
  assert.equal(await page.locator('#annotation-offer, #annotation-take-offer, #annotation-skip-offer').count(),0);
  // Only one action exists before anything is selected: there is nothing to save yet.
- assert.deepEqual(await page.locator('#annotation-controls button:visible').allInnerTexts(),['Ik ben klaar met dit document']);
+ assert.deepEqual(await page.locator('#annotation-controls button:visible').allInnerTexts(),['Annoteren afronden en controleren']);
  await choice.locator('input[value=factual_finding]').click();
  assert.equal(await page.locator('#annotation-simple-heading').innerText(),'Selecteer de kennisbevinding in de bron');
  const minus=(key,text)=>row(key).locator('.annotation-line').filter({hasText:text}).locator('button.annotation-sign').filter({hasText:'−'});
@@ -233,7 +233,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  assert.equal(await row('evidence').getByRole('button',{name:/Staat niet in de bron|niet van toepassing/}).count(),0);
  await page.locator('#annotation-ready:enabled').waitFor();
  assert.equal(await page.locator('.annotation-task-actions .btn-primary:visible').count(),1);
- assert.equal(await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).count(),1);
+ assert.equal(await page.getByRole('button',{name:'Annoteren afronden en controleren',exact:true}).count(),1);
  await page.screenshot({path:output+'/card-complete.png',fullPage:true});
  // "−" (and a proposal's "+") share one column beside each text.
  const column=await page.evaluate(()=>[...document.querySelectorAll('#annotation-simple-rows .annotation-sign')].map(b=>Math.round(b.getBoundingClientRect().right)));
@@ -390,7 +390,7 @@ const tasks=require('./browser_annotation_tasks.cjs');
  await page.screenshot({path:output+'/card-mobile.png',fullPage:true});
  await page.setViewportSize({width:1440,height:1000});
  // Ending source selection saves and opens the document check, where the next phase starts.
- await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
+ await page.getByRole('button',{name:'Annoteren afronden en controleren',exact:true}).click();
  await page.getByRole('heading',{name:'Geselecteerde kennisobjecten',exact:true}).waitFor();
  assert.equal(await page.locator('form[action="/annotations/source-role"]').count(),0);
  await page.locator('[data-source-block]').filter({hasText:/^Smetten$/}).waitFor();

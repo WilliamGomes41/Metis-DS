@@ -557,12 +557,13 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                                 finalized='' if after_edit else annotation_build_phase(state),
                                 second_review=document_requires_second_review(envelope, state['entries']))
 
-    def round_form(state, document):
+    def round_form(state, document, guideline):
+        action = 'Annoteren afronden en controleren' if guideline else 'Ik ben klaar met dit document'
         fields = {'document': document, 'phase': 'checking', 'expected_generation': str(state['generation']),
                   'expected_round': str((state.get('document_round') or {}).get('revision', 0))}
         hidden = ''.join(f'<input type="hidden" name="{key}" value="{esc(value)}">' for key, value in fields.items())
         return ('<form method="post" action="/annotations/round" data-annotation-round>'
-                + hidden + '<button type="submit" class="btn-primary">Ik ben klaar met dit document</button></form>')
+                + hidden + f'<button type="submit" class="btn-primary">{action}</button></form>')
 
     def recovery_reasons(codes):
         fallback = 'Controleer de opgeslagen annotatie en het bronbewijs.'
@@ -582,7 +583,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         if (state.get('document_round') or {}).get('phase') != 'checking':
             if state.get('document_round') is None and state.get('current_build'):
                 return '<p>Deze eerdere bouw heeft geen Documentcontrole.</p>'
-            return round_form(state, document)
+            return round_form(state, document, guideline)
         if 'inspection' not in state:
             params = {'document': document, 'overview': 'true'}
             if annotation:
@@ -907,8 +908,21 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 <label id="annotation-order-label" hidden>Volgorde
 <select id="annotation-order"><option value="source">Bronvolgorde</option><option value="type">Per KO-type</option></select></label>
 <h2 id="annotation-saved-heading">Opgeslagen annotaties</h2>
+<div id="annotation-filters" role="group" aria-label="Status" hidden>
+<button type="button" data-status="all">Alle</button>
+<button type="button" data-status="draft">Concept</button>
+<button type="button" data-status="ready">Gereed</button>
+<label><input type="checkbox" id="annotation-open-only"> Met openstaande punten</label></div>
+<div id="annotation-views" role="group" aria-label="Weergave" hidden>
+<strong>Weergave</strong>
+<button type="button" data-view="source">Bronvolgorde</button>
+<button type="button" data-view="type">Per type</button>
+<button type="button" data-view="recent">Laatst gewijzigd</button></div>
 <p id="annotation-saved-summary" role="status" aria-live="polite">De opgeslagen annotaties worden geladen.</p>
 <ol id="annotation-saved-list"></ol>
+<div id="annotation-pages" role="group" aria-label="Lijstpagina" hidden>
+<button type="button" data-delta="-1">Vorige</button><span></span>
+<button type="button" data-delta="1">Volgende</button></div>
 <button type="button" id="annotation-saved-previous" hidden>Eerdere annotaties</button>
 <button type="button" id="annotation-saved-more" hidden>Meer opgeslagen annotaties</button>
 <p id="annotation-saved-feedback" role="status"></p>

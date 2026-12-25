@@ -59,7 +59,7 @@ const fs=require('node:fs');
   assert.notEqual(destinations[0],destinations[1],'Repeated heading text must navigate to separate source blocks');
   {
     assert.equal(await contents.locator('[data-section-status]').count(),0);
-    await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
+    await page.getByRole('button',{name:'Annoteren afronden en controleren',exact:true}).click();
     await contents.getByRole('button',{name:'Dekking hele richtlijn controleren',exact:true}).click();
     const firstSection=contents.locator('li').filter({has:page.getByRole('link',{name:/Herhaalde kop$/})}).first();
     await firstSection.getByRole('link',{name:/Herhaalde kop$/}).click();
