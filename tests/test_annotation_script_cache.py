@@ -25,12 +25,29 @@ def test_version_change_and_rollback_keep_exact_sharing_module(tmp_path, monkeyp
     _check_module_pair(tmp_path, monkeypatch, "sharing.mjs")
 
 
-def _check_module_pair(tmp_path, monkeypatch, dependency):
+def _copy_release(tmp_path):
     root = Path(scripts.__file__).parent
     for name in ("editor.js", "binding.mjs", "sharing.mjs", "contents_confirm.js", "tree.js", "build_status.js",
                  "source_status.js"):
         copy(root / ("human_annotation_" + name), tmp_path)
     copy(root / "annotation_finish.js", tmp_path)
+
+
+def test_finish_release_changes_only_its_own_asset(tmp_path):
+    _copy_release(tmp_path)
+    old_urls, old_bodies = scripts.annotation_scripts(tmp_path)
+    finish = tmp_path / "annotation_finish.js"
+    original = finish.read_bytes()
+    finish.write_bytes(original + b"\n// next release\n")
+    new_urls, new_bodies = scripts.annotation_scripts(tmp_path)
+    assert {name for name in old_urls if old_urls[name] != new_urls[name]} == {"finish.js"}
+    assert (sha256(original).hexdigest(), "finish.js") not in new_bodies
+    finish.write_bytes(original)
+    assert scripts.annotation_scripts(tmp_path) == (old_urls, old_bodies)
+
+
+def _check_module_pair(tmp_path, monkeypatch, dependency):
+    _copy_release(tmp_path)
     monkeypatch.setattr(scripts, "__file__", str(tmp_path / "scripts.py"))
 
     def require(request: Request):
@@ -62,5 +79,5 @@ def _check_module_pair(tmp_path, monkeypatch, dependency):
             mismatch = client.get(stale_url, headers=auth)
             assert mismatch.status_code == 404
             assert mismatch.headers["cache-control"] == "no-store"
-    for name in ("contents-confirm.js", "tree.js", "build.js"):
+    for name in ("contents-confirm.js", "tree.js", "build.js", "finish.js"):
         assert old_urls[name] == new_urls[name]
