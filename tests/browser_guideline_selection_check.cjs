@@ -53,6 +53,7 @@ const fs=require('node:fs');
     assert.deepEqual((await collect()).result,expected);
     await page.locator('[data-view=type]').click();
     await page.getByRole('link',{name:'Open selectieoverzicht'}).click();
+    await require('./browser_finish_route.cjs').checkSourcePanel(page);
     await row(0).locator('summary').waitFor();
     await grouped();
     assert.equal(await order.inputValue(),'type');

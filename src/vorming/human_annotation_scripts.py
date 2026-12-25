@@ -13,6 +13,7 @@ def annotation_scripts(directory: Path):
         ("binding.mjs", "human_annotation_binding.mjs"),
         ("sharing.mjs", "human_annotation_sharing.mjs"),
         ("editor.js", "human_annotation_editor.js"),
+        ("finish.js", "annotation_finish.js"),
         ("contents-confirm.js", "human_annotation_contents_confirm.js"),
         ("tree.js", "human_annotation_tree.js"),
         ("build.js", "human_annotation_build_status.js"),

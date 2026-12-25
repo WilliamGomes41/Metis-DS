@@ -11,6 +11,7 @@ from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from src.console_error import ConsoleError
+from src.vorming import annotation_finish_ui as annotation_finish
 from src.vorming.annotation_task_bindings import MESSAGES as TASK_MESSAGES
 from src.vorming.annotation_build_results_ui_v1 import build_results
 from src.vorming.annotation_editor_source_routes import QUESTION_ROW, SAVED_ANNOTATIONS, editor_attributes, guideline_panel, install_source_routes
@@ -415,7 +416,7 @@ def card_return_url(document, raw):
     if location.scheme or location.netloc or query.get('document') != [document]:
         return None
     if location.path == '/annotations' and 'annotation' not in query:
-        fields = ('document', 'overview', 'view', 'block', 'start', 'end', 'list_offset')
+        fields = ('document', 'overview', 'finish', 'view', 'block', 'start', 'end', 'list_offset')
         fragment = location.fragment
     elif location.path == '/review' and len(query.get('object', ())) == 1:
         fields = ('document', 'object', 'task', 'q', 'page', 'theme', 'queue_page')
@@ -588,6 +589,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             params = {'document': document, 'overview': 'true'}
             if annotation:
                 params['annotation'] = annotation
+            elif guideline:
+                params['finish'] = 'true'
             url = '/annotations?' + urlencode(params) + '#annotation-document-check-title'
             label = 'Open selectieoverzicht' if guideline else 'Open Documentcontrole'
             return f'<a class="btn-secondary" data-open-document-check href="{esc(url)}">{label}</a>'
@@ -637,37 +640,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 body += f'<li>{esc(" ".join(messages))} <a data-open-card id="{esc(destination)}" href="{esc(url)}">Open annotatie</a></li>'
             body += '</ul></details>'
         body += '<div data-document-check-build>' + recovery_notice
-        active = state['current_build']
-        grant_required = False
-        if active and active['state'] == 'running':
-            body += '<p role="status">Metis bouwt de opgeslagen annotaties.</p>'
-        elif state['already_built']:
-            body += '<p>Metis heeft de opgeslagen annotaties gebouwd.</p>'
-        elif active and active['state'] != 'succeeded':
-            body += '<p role="status">De bouw is gestopt. Je opgeslagen annotaties zijn bewaard.</p>'
-            if actor:
-                processing = console.processing_status(document, actor_id=actor['account_id'])
-                grant_required = processing.get('reason_code') == 'processing_attempt_limit_reached'
-                if grant_required:
-                    envelope = console._envelope(document)
-                    grant_required_for_actor = 'publisher' in actor['roles'] and (
-                        actor['account_id'] == envelope.get('uploader_account_id')
-                        or actor['account_id'] in envelope.get('named_reviewers', ()))
-                    body += '<p>De bouwlimiet is bereikt. Een bevoegde publisher kan eenmalig herstel toestaan.</p>'
-                    if grant_required_for_actor:
-                        body += ('<form method="post" action="/annotations/build/authorize-recovery">'
-                                 f'<input type="hidden" name="document" value="{esc(document)}">'
-                                 f'<input type="hidden" name="attempt" value="{esc(active["attempt_id"])}">'
-                                 '<label>Reden voor eenmalig herstel <input name="reason" required maxlength="1000"></label>'
-                                 '<p><button class="btn-primary" type="submit">Sta eenmalig herstel toe</button></p></form>')
-        if state['can_finalize'] and not grant_required:
-            fields = {'document': document, 'command_id': str(uuid4()), 'overview_hash': state['overview_hash'],
-                      'expected_generation': str(state['generation']), 'expected_revision': state['objects_revision']}
-            hidden = ''.join(f'<input type="hidden" name="{key}" value="{esc(value)}">' for key, value in fields.items())
-            action = 'Ga door met bouwen' if guideline else 'Afronden en bouwen'
-            pending = ' disabled' if guideline else ''
-            body += ('<form method="post" action="/annotations/finalize" data-confirmed-document-build>'
-                     + hidden + f'<button class="btn-primary" type="submit"{pending}>{action}</button></form>')
+        body += annotation_finish.build_controls(console, state, document, actor, guideline)[0]
         return body + '</div></section>'
 
     @app.get('/annotations/source-status', response_class=JSONResponse)
@@ -700,6 +673,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                 open_editor=not inspect_document, annotation_id=request.query_params.get('annotation'),
                 block=request.query_params.get('block'))
         except ConsoleError as exc:
+            if request.query_params.get('finish') == 'true' and exc.code in {'researcher_role_required', 'reviewer_not_named_on_snapshot'}:
+                return HTMLResponse('Geen toegang tot deze selectie.', status_code=403, headers={'Cache-Control': 'no-store'})
             if exc.code not in {'annotation_not_found', 'annotation_source_block_missing', 'annotation_source_position_invalid'}:
                 raise
             url = '/annotations?' + urlencode({'document': document})
@@ -757,8 +732,14 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             body = tree_card(console, actor['account_id'], console._envelope(document), script_urls['tree.js'])
             return HTMLResponse(page(nav(actor, 'selection')+'<section class="room">'+body+'</section>',
                                      title='Beslisboom annoteren'), headers={'Cache-Control':'no-store'})
+        finish = inspect_document and envelope['class'] == 'richtlijn' and request.query_params.get('finish') == 'true'
         if inspect_document:
-            state = editor_state(actor, document, include_coverage=True, inspect_document=True)
+            try:
+                state = editor_state(actor, document, include_coverage=True, inspect_document=True)
+            except ConsoleError as error:
+                if finish and error.code in {'annotation_overview_stale', 'annotation_representation_stale', 'annotation_integrity_failed'}:
+                    return annotation_finish.retry(script_urls['finish.js'])
+                raise
         else:
             state = landing['editor']
             for entry in state['entries']:
@@ -810,6 +791,12 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
                                      title='Inhoudsopgave bevestigen', stylesheets=('annotation-contents.css',)),
                                 headers={'Cache-Control': 'no-store'})
         published = document in console.published_snapshot_ids([document])
+        if finish and not published and 'inspection' in state:
+            position = annotation_finish.return_position(state['blocks'], request.query_params)
+            controls, ready = annotation_finish.build_controls(console, state, state['snapshot_id'], actor, True, finish=True)
+            authors = console.workflow_document_store.annotation_provenance(state['snapshot_id'])
+            return annotation_finish.render(state, position, authors, controls, ready, FINDINGS, FIELD_LABELS,
+                                            script_urls['finish.js'], request.query_params.get('stale') == 'true')
         context_panel = guideline_panel(state) if envelope['class'] == 'richtlijn' and not (published or history_only) else ''
         contents = (confirmed_contents(state, document, published=published) if confirmed is not None else
                     source_contents_html(proposed_contents, positions=state.get('contents_positions')))
@@ -1009,6 +996,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             return HTMLResponse(page(nav(actor, 'selection') + '<section class="room"><h1>Dekking niet opgeslagen</h1>'
                                      f'<p><a href="{escape(location, quote=True)}">Open de actuele inhoudsopgave</a></p></section>'),
                                 status_code=409, headers={'Cache-Control': 'no-store'})
+        if form.get('finish') == 'true':
+            location += '&finish=true'
         if isinstance(section, str):
             location += '#' + quote(section, safe='')
         return RedirectResponse(location, status_code=303)
@@ -1056,6 +1045,9 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             return_url = '/annotations?' + urlencode(params) + '#annotation-document-check-title'
             guideline = console._envelope(document)['class'] == 'richtlijn'
             message = ERRORS.get(error.code, 'Afsluiten is niet gelukt. Je opgeslagen annotaties blijven bewaard.')
+            if guideline and error.code in {'annotation_overview_stale', 'annotation_document_incomplete'}:
+                if form.get('finish') == 'true':
+                    return RedirectResponse(annotation_finish.url(document, overview='true', finish='true', stale='true'), status_code=303)
             if guideline and error.code == 'annotation_overview_stale':
                 message = 'De selectie of het document is gewijzigd. Bekijk de actuele selectie voordat je bouwt.'
             body = '<h1>Document nog niet afgesloten</h1><p role="alert">'+esc(message)+'</p>'

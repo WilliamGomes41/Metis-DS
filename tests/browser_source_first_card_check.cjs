@@ -390,7 +390,9 @@ const tasks=require('./browser_annotation_tasks.cjs');
  await page.screenshot({path:output+'/card-mobile.png',fullPage:true});
  await page.setViewportSize({width:1440,height:1000});
  // Ending source selection saves and opens the document check, where the next phase starts.
+ const previousCard=new URL(page.url()).searchParams.get('annotation');
  await page.getByRole('button',{name:'Annoteren afronden en controleren',exact:true}).click();
+ await require('./browser_finish_route.cjs').checkSourcePanel(page,previousCard);
  await page.getByRole('heading',{name:'Geselecteerde kennisobjecten',exact:true}).waitFor();
  assert.equal(await page.locator('form[action="/annotations/source-role"]').count(),0);
  await page.locator('[data-source-block]').filter({hasText:/^Smetten$/}).waitFor();

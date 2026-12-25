@@ -112,6 +112,7 @@ const assert = require('node:assert/strict');
   await page.locator('#annotation-controls [data-build-recovery]').waitFor();
   assert.equal(await page.locator('#annotation-discard-card').isVisible(),false);
   await page.getByRole('link',{name:'Open selectieoverzicht',exact:true}).click();
+  await require('./browser_finish_route.cjs').checkSourcePanel(page);
   const mobileAttempt = await startBuild();
   assert.ok(mobileAttempt && mobileAttempt !== stoppedAttempt);
   await page.locator('[data-build-state=succeeded]').waitFor();

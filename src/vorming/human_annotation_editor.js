@@ -314,6 +314,13 @@ import {installSharing} from '/annotations/sharing.mjs';
   }
   function documentCheckUrl() {
     const url=new URL(location.href);
+    if(state.selection_types && !inDocumentCheck()) {
+      const finish=readerUrl();
+      finish.searchParams.set('overview','true');
+      finish.searchParams.set('finish','true');
+      finish.hash='';
+      return finish;
+    }
     url.searchParams.set('overview','true');
     place(url,sourcePosition());
     url.hash='annotation-document-check-title';
@@ -2917,10 +2924,14 @@ import {installSharing} from '/annotations/sharing.mjs';
     }
     renderSavedAnnotations();
   }
-  async function openDocumentCheck() {
+  async function openDocumentCheck(finish=false) {
     try {
       await flush();
       await refreshDocumentCheck();
+      if(finish && state.selection_types && !inDocumentCheck()) {
+        location.assign(documentCheckUrl());
+        return;
+      }
       if(!el('document-check-title')) return;
       contentsMode.annotationView = 'controle';
       delete contentsMode.annotationContents;
@@ -2938,7 +2949,7 @@ import {installSharing} from '/annotations/sharing.mjs';
   documentCheckHost.addEventListener('click',event=>{
     if(!event.target.closest('[data-open-document-check]') || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    openDocumentCheck();
+    openDocumentCheck(true);
   });
   function sourceLink(target) {
     const link=target.closest?.('.annotation-contents a,#annotation-search-results a,.annotation-document-check a');
@@ -3387,6 +3398,10 @@ import {installSharing} from '/annotations/sharing.mjs';
       const response=await fetch(form.action,{method:'POST',body:data,headers:{Accept:'application/json'}});
       const result=await response.json();
       if(!response.ok) throw new Error(result.message || 'De fase is niet opgeslagen.');
+      if(state.selection_types && !inDocumentCheck()) {
+        location.assign(documentCheckUrl());
+        return;
+      }
       const target=new URL(result.location,location.origin);
       const active=new URLSearchParams(location.search).get('annotation');
       if(active) target.searchParams.set('annotation',active);

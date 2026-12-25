@@ -216,9 +216,12 @@ async function overview(page,m) {
   const finish=page.getByRole('button',{name:'Annoteren afronden en controleren'});
   assert.ok(await finish.evaluate(n=>!n.closest('#annotation-saved,.annotation-current-card')));
   await finish.click();
-  await rows.nth(42).locator('summary').waitFor();
-  observed.checkCount=await rows.count();
-  assert.deepEqual((await ids()).sort(),[...all].sort());
+  await page.getByRole('heading',{name:'Annotatie afronden',exact:true}).waitFor();
+  observed.checkCount=Number(await page.locator('.total b').innerText());
+  const links=await page.locator('a[href*="annotation="]').evaluateAll(nodes=>
+    nodes.map(node=>new URL(node.href).searchParams.get('annotation')));
+  assert.deepEqual([...new Set(links)].sort(),[...all].sort());
+  assert.equal(await page.locator('.statement').count(),41);
   assert.deepEqual((await read()).entries,before.entries);
   await page.screenshot({path:out+'/controle.png'});
   await page.route('**/annotations/saved-cards?*',async route=>{

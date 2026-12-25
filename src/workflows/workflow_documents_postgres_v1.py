@@ -115,6 +115,18 @@ class PostgresWorkflowDocumentStore:
     document_context = annotation_document_context_postgres_v1
     annotation_sharing = annotation_sharing_postgres_v1
 
+    def annotation_provenance(self, document):
+        # Only use the exact revisions from the authorized overview, even during concurrent edits.
+        with self._connect() as con:
+            rows = con.execute("""
+                SELECT v.annotation_id, v.revision, a.display_name, v.recorded_at AT TIME ZONE 'Europe/Amsterdam' AS stamp
+                FROM workflow.annotation_heads h
+                JOIN workflow.annotation_versions v USING (snapshot_id, annotation_id, revision)
+                JOIN workflow.accounts a ON a.account_id = v.author_id
+                WHERE h.snapshot_id = %s
+            """, (document,))
+            return {(r['annotation_id'], r['revision']): (r['display_name'], r['stamp']) for r in rows}
+
     @staticmethod
     def _release_history_locked(con: Any, snapshot_id: str, *, include_objects: bool = False) -> Mapping[str, Any] | None:
         """Read immutable publication history from canonical PostgreSQL authority.
