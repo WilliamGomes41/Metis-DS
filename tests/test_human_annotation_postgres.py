@@ -207,7 +207,7 @@ def test_http_source_and_autosave_contract(tmp_path, production_console, product
     assert stale.status_code==409 and stale.json()['error']=='annotation_write_conflict'
     summary = client.get('/annotations?document='+sid+'&overview=true')
     assert summary.status_code==200
-    assert 'Opgeslagen annotaties' in summary.text and 'Ik ben klaar met dit document' in summary.text
+    assert 'Opgeslagen annotaties' in summary.text and 'Annoteren afronden en controleren' in summary.text
     assert 'action="/annotations/finalize"' not in summary.text
     assert client.get('/annotations/api',params={'document':sid}).json()['entries'][0]['ranges'][0]['quote']==request['selection']['ranges'][0]['quote']
     original = client.get('/annotations/original',params={'document':sid})

@@ -54,6 +54,7 @@ import {installSharing} from '/annotations/sharing.mjs';
   const documentCheckHost = el('document-check-host');
   const controls = el('controls');
   const historicalOnly = controls.hasAttribute('data-annotation-history-only');
+  const workplace = controls.closest('.annotation-workplace');
   const inDocumentCheck = () => workplace.dataset.annotationMode === 'controle';
   function focusDocumentCheck() {
     const heading=el('document-check-title');
@@ -934,6 +935,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       if(locked) documentPanel.querySelector('summary').textContent='Bekijk documentinformatie';
       firstStep=firstStep && !locked;
       controls.toggleAttribute('data-document-step',firstStep);
+      if(locked && state.selection_types) renderSavedAnnotations();
       documentPanel.open=firstStep;
       const title=document.createElement('h2');
       title.textContent='Selecteer algemene documentinformatie';title.hidden=!firstStep;
@@ -1245,7 +1247,8 @@ import {installSharing} from '/annotations/sharing.mjs';
   }
   const order=el('order'), orderKey='metis-annotation-order:'+state.snapshot_id;
   if(state.selection_types) {
-    el('order-label').hidden=false;
+    el('order-label').hidden=!inDocumentCheck();
+    if(!inDocumentCheck()) el('saved-heading').textContent='Kennisobjecten in dit document';
     try { if(sessionStorage.getItem(orderKey)==='type') order.value='type'; } catch {}
     order.addEventListener('change',()=>{
       try { sessionStorage.setItem(orderKey,order.value); } catch {}
@@ -1257,10 +1260,105 @@ import {installSharing} from '/annotations/sharing.mjs';
     return type ? state.selection_types[type] || type : 'Nog geen type';
   }
 
-  function selectionGroups(entries) {
-    entries.sort((a,b)=>a.source_order[0]-b.source_order[0] ||
+  const orderLabel=el('order-label');
+  const overviewKey=orderKey+':'+state.working_revision_id;
+  const overview={status:'all',view:order.value,open:false,page:0};
+  const pageSize=40;
+  function rememberOverview() {
+    try { sessionStorage.setItem(overviewKey,JSON.stringify(overview)); } catch {}
+  }
+  if(state.selection_types && !inDocumentCheck()) {
+    try {
+      const saved=JSON.parse(sessionStorage.getItem(overviewKey));
+      if(['all','draft','ready'].includes(saved?.status) && ['source','type','recent'].includes(saved.view)
+         && Number.isSafeInteger(saved.page) && saved.page>=0) Object.assign(overview,saved);
+    } catch {}
+    function changeOverview(event) {
+      const button=event.target.closest('button');
+      if(!button && event.target!==el('open-only')) return;
+      const {status,view,delta}=button?.dataset || {};
+      if(status) overview.status=status;
+      if(view) {
+        overview.view=view;
+        order.value=view==='type' ? 'type' : 'source';
+        try { sessionStorage.setItem(orderKey,order.value); } catch {}
+      }
+      overview.open=el('open-only').checked;
+      overview.page=delta ? overview.page+Number(delta) : 0;
+      renderSavedAnnotations();
+      order.dispatchEvent(new Event('overviewchange'));
+    }
+    for(const id of ['filters','views','pages']) {
+      el(id).addEventListener('mousedown',event=>event.preventDefault());
+      el(id).addEventListener('click',changeOverview);
+    }
+  }
+
+  function mountOverview() {
+    if(!controls.classList.contains('with-overview')) {
+      const card=document.createElement('section');
+      card.className='annotation-current-card';
+      card.setAttribute('aria-label','Huidige kaart');
+      while(controls.firstChild && controls.firstChild!==el('saved')) card.append(controls.firstChild);
+      controls.prepend(card);
+      controls.classList.add('with-overview');
+      orderLabel.remove();
+    }
+  }
+
+  function overviewGroups(entries) {
+    const total=entries.length;
+    const multi=total>1;
+    const types=new Set(entries.map(item=>item.object_type));
+    const reliable=state.selectionGeneration===state.generation && entries.every(item=>typeof item.has_findings==='boolean');
+    const findings=reliable && entries.some(item=>item.has_findings);
+    if(!multi) Object.assign(overview,{status:'all',open:false});
+    if(reliable && !findings) overview.open=false;
+    if(!multi || (overview.view==='type' && types.size<2)) overview.view='source';
+    el('saved-heading').textContent='Kennisobjecten in dit document ('+total+')';
+    const labels={all:'Alle',draft:'Concept',ready:'Gereed'};
+    const mixed=new Set(entries.map(item=>item.status)).size>1;
+    el('filters').hidden=!multi || (!mixed && !findings && overview.status==='all');
+    for(const button of el('filters').querySelectorAll('button')) {
+      const status=button.dataset.status;
+      const count=status==='all' ? total : entries.filter(item=>item.status===status).length;
+      button.textContent=labels[status]+' ('+count+')';
+      button.hidden=!mixed && overview.status==='all';
+      button.setAttribute('aria-pressed',String(overview.status===status));
+    }
+    el('open-only').parentElement.hidden=!findings;
+    el('open-only').checked=overview.open;
+    el('views').hidden=!multi;
+    for(const button of el('views').querySelectorAll('button')) {
+      button.hidden=button.dataset.view==='type' && types.size<2;
+      button.setAttribute('aria-pressed',String(overview.view===button.dataset.view));
+    }
+    const filtered=entries.filter(item=>(overview.status==='all' || overview.status===item.status)
+      && (!overview.open || !reliable || item.has_findings));
+    const pages=Math.ceil(filtered.length/pageSize);
+    overview.page=Math.max(0,Math.min(overview.page,pages-1));
+    rememberOverview();
+    const pager=el('pages');
+    pager.hidden=pages<=1;
+    pager.firstElementChild.disabled=overview.page===0;
+    pager.lastElementChild.disabled=overview.page>=pages-1;
+    pager.querySelector('span').textContent=(overview.page+1)+' van '+pages;
+    const summary=el('saved-summary');
+    summary.classList.toggle('sr-only',filtered.length>0);
+    summary.textContent=!total ? 'Nog geen kennisobjecten opgeslagen' :
+      filtered.length ? (total===1 ? '1 annotatie opgeslagen.' : filtered.length+' van '+total+' kennisobjecten') : 'Geen kennisobjecten met deze filters';
+    let skip=overview.page*pageSize;
+    return selectionGroups(filtered,overview.view).map(([type,items])=>{
+      const part=items.slice(Math.max(0,skip),Math.max(0,skip+pageSize));
+      skip-=items.length;
+      return [type,part,items.length];
+    }).filter(([,items])=>items.length);
+  }
+
+  function selectionGroups(entries,view=order.value) {
+    entries.sort((a,b)=>(view==='recent' && b.modified_us-a.modified_us) || a.source_order[0]-b.source_order[0] ||
       a.source_order[1]-b.source_order[1] || a.position-b.position);
-    if(order.value==='source') return [[null,entries]];
+    if(view!=='type') return [[null,entries]];
     const groups=new Map(['recommendation','definition','factual_finding'].map(type=>[type,[]]));
     for(const item of entries) {
       const type=item.object_type || '';
@@ -1372,12 +1470,17 @@ import {installSharing} from '/annotations/sharing.mjs';
     const entries=[...rows.values()].filter(belongsInSavedList);
     const list=el('saved-list'),ids=new Set(entries.map(item=>item.annotation_id));
     for(const [id,row] of savedRows) if(!ids.has(id)) {row.remove();savedRows.delete(id);}
-    const groups=state.selection_types ? selectionGroups(entries) : [[null,entries]];
+    const showOverview=state.selection_types && !inDocumentCheck() && !historicalOnly && !firstStep;
+    if(showOverview) {
+      mountOverview();
+      if(state.cardsTotal==null) return;
+    }
+    const groups=showOverview ? overviewGroups(entries) : state.selection_types ? selectionGroups(entries) : [[null,entries]];
     const children=[];
-    for(const [type,items] of groups) {
+    for(const [type,items,count=items.length] of groups) {
       if(type!==null) {
         const header=document.createElement('li'), heading=document.createElement('h3');
-        heading.textContent=typeName(type)+' ('+items.length+')';
+        heading.textContent=typeName(type)+' ('+count+')';
         header.append(heading);
         children.push(header);
       }
@@ -1428,7 +1531,14 @@ import {installSharing} from '/annotations/sharing.mjs';
         } else {
           const chars=Array.from(text),excerpt=chars.slice(0,100).join('')+(chars.length>100 ? '…' : '');
           link.textContent=excerpt;
-          link.setAttribute('aria-label','Opgeslagen annotatie openen: '+excerpt);
+          if(showOverview) {
+            const builtStatus=item.status==='ready' && (binding || buildPhase?.state==='running');
+            if(!changed && !builtStatus) {
+              label=({draft:'Concept',ready:'Gereed',uncertain:'Onzeker'})[item.status] || item.status;
+            }
+            detail=changed ? detail : typeName(item.object_type)+' · Bronblok '+(item.source_order[0]+1);
+            link.setAttribute('aria-label',[excerpt,detail,label].join(' · '));
+          } else link.setAttribute('aria-label','Opgeslagen annotatie openen: '+excerpt);
         }
         const focus=item.ranges?.find(range=>range.role==='core') || item.pending_range || item;
         link.href=cardUrl(id,savedCardOrigin(id),focus);
@@ -1446,6 +1556,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       const build=documentCheckHost.querySelector('[data-confirmed-document-build] button');
       if(build && !changingRound) build.disabled=!entries.length || state.selectionGeneration!==state.generation;
     }
+    if(showOverview) return;
     const total=state.source_window || state.selection_types ? state.cardsTotal : entries.length;
     el('saved-summary').textContent=total==null ? 'De opgeslagen annotaties worden geladen.' :
       state.selection_types && inDocumentCheck() ? total+(total===1 ? ' kaart geselecteerd.' : ' kaarten geselecteerd.') :
@@ -2260,7 +2371,6 @@ import {installSharing} from '/annotations/sharing.mjs';
       return box.height>0 && box.bottom>top && box.top<bottom;
     });
   }
-  const workplace = sourcePane.closest('.annotation-workplace');
   const checkSidebar = el('document-check-sidebar');
   const checkHeading = el('document-check-heading');
   let chosenSection = parameters.get('block') || anchorId(location.hash);
@@ -2285,6 +2395,13 @@ import {installSharing} from '/annotations/sharing.mjs';
       return;
     }
     if(state.selection_types && !savedDisclosure) {
+      for(const id of ['filters','views','pages']) el(id).hidden=true;
+      el('saved-summary').classList.remove('sr-only');
+      orderLabel.hidden=false;
+      el('saved').prepend(orderLabel);
+      const card=controls.querySelector('.annotation-current-card');
+      if(card) card.replaceWith(...card.childNodes);
+      controls.classList.remove('with-overview');
       savedDisclosure=document.createElement('div');
       savedDisclosure.className='annotation-check-saved';
       el('saved-heading').textContent='Geselecteerde kennisobjecten';
@@ -3593,7 +3710,7 @@ import {installSharing} from '/annotations/sharing.mjs';
       unmark();
     };
     for(const type of ['pointerdown','keyup','focusin']) document.addEventListener(type,sourceChanged);
-    order.addEventListener('change',()=>{selectionVersion++;unmark();});
+    for(const event of ['change','overviewchange']) order.addEventListener(event,()=>{selectionVersion++;unmark();});
     root?.addEventListener('nox:reset',unmark);
     root?.addEventListener('nox:card-change',unmark);
 

@@ -143,7 +143,7 @@ async function exercise({newContext}) {
   await shot('card');
   await page.locator('#annotation-ready:enabled').click();
   const card = page.locator('#annotation-saved-list li').filter({hasText: core});
-  await card.getByText('Opgeslagen', {exact: true}).waitFor();
+  await card.getByText('Gereed', {exact: true}).waitFor();
   await page.reload();
   await card.getByRole('link').click();
   await page.locator('#annotation-application-fill').waitFor();

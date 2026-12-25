@@ -14,7 +14,7 @@ from src.console_error import ConsoleError
 from src.vorming import annotation_finish_ui as annotation_finish
 from src.vorming.annotation_task_bindings import MESSAGES as TASK_MESSAGES
 from src.vorming.annotation_build_results_ui_v1 import build_results
-from src.vorming.annotation_editor_source_routes import QUESTION_ROW, editor_attributes, guideline_panel, install_source_routes
+from src.vorming.annotation_editor_source_routes import QUESTION_ROW, SAVED_ANNOTATIONS, editor_attributes, guideline_panel, install_source_routes
 from src.vorming.annotation_editor_styles import EDITOR_STYLE
 from src.vorming.human_annotation_scripts import install_annotation_scripts
 from src.vorming import annotation_document_check_v1 as document_check, annotation_section_coverage_v1 as section_coverage
@@ -489,7 +489,7 @@ def source_preparation_form(document, revision, label, esc):
             f'<input type="hidden" name="expected_revision" value="{esc(revision)}">'
             f'<button class="btn-primary" type="submit">{esc(label)}</button></form>')
 
-def install(app, console, require, page, nav, esc, *, dispatcher, provenance):
+def install(app, console, require, page, nav, esc, *, dispatcher):
     from src.review.knowledge_route_v1 import annotation_build_phase, annotation_route
     from src.vorming import annotation_editor_read_v1 as editor_read
 
@@ -558,12 +558,13 @@ def install(app, console, require, page, nav, esc, *, dispatcher, provenance):
                                 finalized='' if after_edit else annotation_build_phase(state),
                                 second_review=document_requires_second_review(envelope, state['entries']))
 
-    def round_form(state, document):
+    def round_form(state, document, guideline):
+        action = 'Annoteren afronden en controleren' if guideline else 'Ik ben klaar met dit document'
         fields = {'document': document, 'phase': 'checking', 'expected_generation': str(state['generation']),
                   'expected_round': str((state.get('document_round') or {}).get('revision', 0))}
         hidden = ''.join(f'<input type="hidden" name="{key}" value="{esc(value)}">' for key, value in fields.items())
         return ('<form method="post" action="/annotations/round" data-annotation-round>'
-                + hidden + '<button type="submit" class="btn-primary">Ik ben klaar met dit document</button></form>')
+                + hidden + f'<button type="submit" class="btn-primary">{action}</button></form>')
 
     def recovery_reasons(codes):
         fallback = 'Controleer de opgeslagen annotatie en het bronbewijs.'
@@ -583,7 +584,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher, provenance):
         if (state.get('document_round') or {}).get('phase') != 'checking':
             if state.get('document_round') is None and state.get('current_build'):
                 return '<p>Deze eerdere bouw heeft geen Documentcontrole.</p>'
-            return round_form(state, document)
+            return round_form(state, document, guideline)
         if 'inspection' not in state:
             params = {'document': document, 'overview': 'true'}
             if annotation:
@@ -639,7 +640,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher, provenance):
                 body += f'<li>{esc(" ".join(messages))} <a data-open-card id="{esc(destination)}" href="{esc(url)}">Open annotatie</a></li>'
             body += '</ul></details>'
         body += '<div data-document-check-build>' + recovery_notice
-        body += annotation_finish.build_controls(console, state, document, actor, guideline, esc)[0]
+        body += annotation_finish.build_controls(console, state, document, actor, guideline)[0]
         return body + '</div></section>'
 
     @app.get('/annotations/source-status', response_class=JSONResponse)
@@ -790,6 +791,12 @@ def install(app, console, require, page, nav, esc, *, dispatcher, provenance):
                                      title='Inhoudsopgave bevestigen', stylesheets=('annotation-contents.css',)),
                                 headers={'Cache-Control': 'no-store'})
         published = document in console.published_snapshot_ids([document])
+        if finish and not published and 'inspection' in state:
+            position = annotation_finish.return_position(state['blocks'], request.query_params)
+            controls, ready = annotation_finish.build_controls(console, state, state['snapshot_id'], actor, True, finish=True)
+            authors = console.workflow_document_store.annotation_provenance(state['snapshot_id'])
+            return annotation_finish.render(state, position, authors, controls, ready, FINDINGS, FIELD_LABELS,
+                                            script_urls['finish.js'], request.query_params.get('stale') == 'true')
         context_panel = guideline_panel(state) if envelope['class'] == 'richtlijn' and not (published or history_only) else ''
         contents = (confirmed_contents(state, document, published=published) if confirmed is not None else
                     source_contents_html(proposed_contents, positions=state.get('contents_positions')))
@@ -810,11 +817,6 @@ def install(app, console, require, page, nav, esc, *, dispatcher, provenance):
         if block and any(row['block_id'] == block for row in state['blocks']):
             source_position = {'block_id': block}
             source_position.update({key: query[key] for key in ('start', 'end') if key in query})
-        if finish and not published and 'inspection' in state:
-            position = {'block': block, **{k: query[k] for k in ('start', 'end') if k in query}} if source_position else {}
-            controls, ready = annotation_finish.build_controls(console, state, document, actor, True, esc, finish=True)
-            return annotation_finish.render(state, position, provenance(console, document),
-                controls, ready, FINDINGS, FIELD_LABELS, script_urls['finish.js'], query.get('stale') == 'true')
         card_notice = section_notice = ''
         if not published and (attempt_id := query.get('recovery')):
             from src.vorming.human_annotation_recovery_v1 import pending
@@ -889,16 +891,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher, provenance):
 <button class="btn-secondary" type="button" id="annotation-retry" hidden>Opslaan opnieuw proberen</button>
 <div class="annotation-task-actions"><button class="btn-primary" type="button" id="annotation-ready" hidden disabled>Opslaan</button><a class="btn-secondary annotation-icon-action" id="annotation-close-card" hidden aria-label="Sluit kaart" title="Sluit kaart"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></a><button type="button" class="btn-secondary annotation-icon-action annotation-discard" id="annotation-discard-card" hidden aria-label="Kaart verwijderen" title="Kaart verwijderen"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></button><div id="annotation-discard-confirm" class="annotation-discard-confirm" role="group" aria-labelledby="annotation-discard-question" hidden><p id="annotation-discard-question">Kaart verwijderen? De uitspraak en de gekoppelde tekst verdwijnen uit je annotaties.</p><button type="button" class="btn-secondary annotation-discard" id="annotation-discard-yes">Verwijderen</button><button type="button" class="btn-secondary" id="annotation-discard-no">Annuleren</button></div></div>
 </fieldset>
-<section id="annotation-saved" aria-labelledby="annotation-saved-heading">
-<label id="annotation-order-label" hidden>Volgorde
-<select id="annotation-order"><option value="source">Bronvolgorde</option><option value="type">Per KO-type</option></select></label>
-<h2 id="annotation-saved-heading">Opgeslagen annotaties</h2>
-<p id="annotation-saved-summary" role="status" aria-live="polite">De opgeslagen annotaties worden geladen.</p>
-<ol id="annotation-saved-list"></ol>
-<button type="button" id="annotation-saved-previous" hidden>Eerdere annotaties</button>
-<button type="button" id="annotation-saved-more" hidden>Meer opgeslagen annotaties</button>
-<p id="annotation-saved-feedback" role="status"></p>
-</section>
+'''+SAVED_ANNOTATIONS+'''
 '''+history+'''
 <div id="annotation-document-check-host">'''+panel+'''</div>
 <p id="annotation-document-check-feedback" role="alert"></p>

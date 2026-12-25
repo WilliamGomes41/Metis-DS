@@ -174,4 +174,23 @@ body:has([data-document-step]) .care-companion:not([data-open="1"]):not([data-po
   [data-document-step] .annotation-step-body{max-height:90dvh}
   [data-document-step] #annotation-document-fields{padding:1rem;scrollbar-gutter:auto}
 }
+#annotation-controls.with-overview{padding:0;border:0;background:transparent;box-shadow:none;border-radius:0}
+.with-overview .annotation-current-card,.with-overview #annotation-saved{padding:clamp(.875rem,2vw,1.25rem);background:var(--wit);border:1px solid var(--line);border-radius:12px;margin:0 0 1rem}
+.with-overview #annotation-saved [role=group]:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:.25rem;margin-top:.75rem}
+.with-overview #annotation-saved strong{flex-basis:100%;font-size:.875rem}
+.with-overview #annotation-saved button,.with-overview #annotation-saved label:not([hidden]){font:inherit;font-size:.875rem;color:var(--text);cursor:pointer;min-height:44px;padding:.375rem .5rem;background:transparent;border:1px solid transparent;border-radius:.5rem;margin:0}
+.with-overview #annotation-saved label:not([hidden]){display:flex;align-items:center;gap:.375rem}
+.with-overview #annotation-open-only{width:1rem;height:1rem}
+.with-overview #annotation-saved button:enabled:hover{background:var(--surface-soft)}
+.with-overview #annotation-saved button[aria-pressed=true]{border-color:var(--paars);color:var(--paars);background:var(--surface-soft);font-weight:600}
+.with-overview #annotation-saved button:disabled{opacity:.55;cursor:default}
+.with-overview #annotation-pages{justify-content:space-between;font-size:.875rem}
+.with-overview #annotation-saved-list li{position:relative;padding:.5rem .125rem}
+.with-overview #annotation-saved-list a::after{content:'';position:absolute;inset:0}
+.with-overview .annotation-saved-status{float:right;margin-left:.5rem;font-weight:500}
+.with-overview #annotation-document-check-host button{max-width:100%;white-space:normal;height:auto;min-height:44px}
+@media(max-width:800px){
+  body:has(.with-overview) .care-companion:not([data-open="1"]):not([data-position="fixed"]){bottom:auto;top:.5rem}
+  .with-overview #annotation-saved #annotation-filters button{padding-inline:.25rem;font-size:.8125rem}
+}
 </style>'''

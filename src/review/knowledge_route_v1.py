@@ -77,7 +77,7 @@ def annotation_route(*, checking: bool, second_review: bool, finalized: str = ''
             return route_html('check', 'Bekijk de geselecteerde uitspraken en ga door met bouwen.',
                               second_review=second_review, guideline=True)
         next_step = ('Open het selectieoverzicht om verder te gaan.' if round_open else
-                     'Kies ‘Ik ben klaar met dit document’ om de geselecteerde uitspraken te bekijken.')
+                     'Kies ‘Annoteren afronden en controleren’ om de geselecteerde uitspraken te bekijken.')
         return route_html('annotate', next_step, second_review=second_review, guideline=True)
     if checking:
         return route_html('check', 'Gebruik ‘Afronden en bouwen’ zodra de documentcontrole gereed is.',

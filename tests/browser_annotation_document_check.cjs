@@ -20,7 +20,7 @@ const {selectText} = require('./browser_annotation_tasks.cjs');
     const workspace = base + '/annotations?document=' + manifest.snapshot_id;
     await page.goto(workspace + '&overview=true');
     await page.getByRole('button', {name: 'Bevestig en ga annoteren'}).click();
-    const done = page.getByRole('button', {name: 'Ik ben klaar met dit document'});
+    const done = page.getByRole('button', {name: 'Annoteren afronden en controleren'});
     const final = page.getByRole('button', {name: 'Ga door met bouwen'});
     const toc = page.getByRole('navigation', {name: 'Inhoudsopgave'});
     const panelHeading = page.getByRole('heading', {name: 'Geselecteerde kennisobjecten', exact: true});

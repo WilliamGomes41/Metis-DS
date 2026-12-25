@@ -79,7 +79,7 @@ async function exercise(page, width) {
   };
   const save = async text => {
     await ready.click();
-    await list(text).getByText('Opgeslagen', {exact:true}).waitFor();
+    await list(text).getByText('Gereed', {exact:true}).waitFor();
     await page.waitForURL(url => !url.searchParams.has('annotation'));
     assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''), '');
   };

@@ -108,12 +108,17 @@ async function exercise(name, page, owl, panel) {
     assert.equal(await current.getAttribute('data-annotation-id'),ids.Maak);
     await page.locator('[data-annotation-id=private]').evaluate(n=>n.remove());
     await row('Geef').evaluate(link=>link.removeAttribute('aria-disabled'));
-    const sort = value => page.locator('#annotation-order').evaluate((n,v)=>{
-      n.value=v;
-      n.dispatchEvent(new Event('change'));
-    },value);
+    const sort = value => page.locator('[data-view='+value+']').click();
     await sort('type');
     await mark('Bespreek');
+    const filter = value => page.locator('#annotation-filters [data-status='+value+']').click();
+    await filter('draft');
+    await mark('Maak');
+    await filter('ready');
+    await ask(command);
+    await wait(/Bedoel je een bestaand kennisobject/);
+    assert.equal(await current.count(),0);
+    await filter('all');
     await sort('source');
     await mark('Geef');
     assert.deepEqual(await fragments.allTextContents(), quotes);

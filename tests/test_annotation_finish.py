@@ -131,3 +131,12 @@ def test_annotation_finish(criterion, request, production_console, production_ap
         assert 'command_id' not in Forms(built).fields and 'gebouwd' in built.text
         regression.test_preserve_history_review_and_other_profiles(partial(production_console, isolated=True), production_app,
                                                                    tmp_path/'review', monkeypatch)
+
+
+def test_finish_links_only_restore_a_valid_source_range():
+    blocks = [dict(block_id='known', text='ABCDE')]
+    assert finish.return_position(blocks, dict(block='other')) == {}
+    for start, end in [('0', '6'), ('2', '1'), ('1', '1'), ('" & <', '3')]:
+        assert finish.return_position(blocks, dict(block='known', start=start, end=end)) == {'block': 'known'}
+    assert finish.return_position(blocks, dict(block='known', start='0', end='5')) == {
+        'block': 'known', 'start': 0, 'end': 5}

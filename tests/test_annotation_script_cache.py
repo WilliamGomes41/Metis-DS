@@ -30,6 +30,7 @@ def _check_module_pair(tmp_path, monkeypatch, dependency):
     for name in ("editor.js", "binding.mjs", "sharing.mjs", "contents_confirm.js", "tree.js", "build_status.js",
                  "source_status.js"):
         copy(root / ("human_annotation_" + name), tmp_path)
+    copy(root / "annotation_finish.js", tmp_path)
     monkeypatch.setattr(scripts, "__file__", str(tmp_path / "scripts.py"))
 
     def require(request: Request):

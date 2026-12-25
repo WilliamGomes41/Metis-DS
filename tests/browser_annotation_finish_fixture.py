@@ -40,7 +40,7 @@ def reference(count: int = 16, drafts: int = 0, moved: bool = False, removed: bo
                  inspection=dict(findings=findings), entries=entries[::-1], blocks=blocks, generation=1,
                  already_built=False, can_finalize=not drafts, objects_revision='test', overview_hash='test', current_build=None)
     authors = {('0', 1): ('William', date(2026, 12, 12)), ('1', 1): ('Jan', date(2026, 12, 13))}
-    controls, ready = finish.build_controls(None, state, 'sample', None, True, str, finish=True)
+    controls, ready = finish.build_controls(None, state, 'sample', None, True, finish=True)
     return finish.render(state, {}, authors, controls, ready,
                          {'annotation_not_ready': 'Nog niet gereed.',
                           'annotation_fields_required': 'Vul de ontbrekende velden aan.'},

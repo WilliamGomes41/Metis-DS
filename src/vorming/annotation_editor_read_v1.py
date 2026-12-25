@@ -12,6 +12,8 @@ from src.vorming import annotation_section_coverage_v1 as coverage
 from src.vorming import human_annotation_records_v1 as records
 from src.vorming.human_annotation_contract_v1 import card_tasks, historical_finding, selection_block_ids, shareable
 from src.vorming.human_annotation_preview_v1 import witnessed_selection
+from src.vorming.human_annotation_context_proposal_v1 import MAX_BETWEEN
+from src.vorming.source_block_reads_v1 import semantic_source_blocks
 from src.vorming.source_selection_authorization_v1 import authorize_account
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
 from src.workflows.workflow_transaction_v1 import (
@@ -400,14 +402,49 @@ def _overview(console, con, row, nav, header, annotation_id, block, position, ex
     return state
 
 
+def _selection_findings(console, con, row, nav, header, cards_by_id, positions, basis, inspect_card):
+    """Read evidence once per page and merge overlapping windows before checking each card."""
+
+    if not cards_by_id:
+        return {}
+    fragments = source.exact_fragments(console.workflow_document_store, con, row, nav, header, positions)
+    blocks = semantic_source_blocks(fragments)
+    windows = {}
+    for key, card in cards_by_id.items():
+        core = next((a for a in card['payload']['ranges'] if a['role'] == 'core'), None)
+        if core:
+            pos = positions[core['block_id']]
+            windows[key] = (max(0, pos - MAX_BETWEEN - 1), pos + 1)
+    intervals = []
+    for start, end in sorted(set(windows.values())):
+        if intervals and start <= intervals[-1][1]:
+            intervals[-1] = (intervals[-1][0], max(end, intervals[-1][1]))
+        else:
+            intervals.append((start, end))
+    context = {}
+    for start, end in intervals:
+        rows = source.read_blocks(con, nav, header, start=start, end=end)
+        context.update(enumerate(rows, start))
+    findings = {}
+    for key, card in cards_by_id.items():
+        if historical_finding(card['payload']):
+            findings[key] = True
+            continue
+        previous = [context[i] for i in range(*windows.get(key, (0, 0)))]
+        result = inspect_card(card, fragments, previous, row['class'], basis, blocks=blocks)
+        findings[key] = bool(result['codes'])
+    return findings
+
+
 def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, selection=False,
-          expected_objects_revision=None):
+          expected_objects_revision=None, inspect_card=None):
     if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=100:
         raise ConsoleError('annotation_source_position_invalid')
     with capture_source(console,actor_id,snapshot_id) as (con,row,nav,header):
         rows=con.execute("""
             WITH saved AS MATERIALIZED (
               SELECT h.annotation_id,h.position,h.revision,v.status,
+                  (extract(epoch from v.recorded_at)*1000000)::bigint AS modified_us,
                   COALESCE((SELECT jsonb_agg(a ORDER BY ord) FROM jsonb_array_elements(v.payload->'ranges')
                             WITH ORDINALITY AS ranges(a,ord) WHERE a->>'role'='core'),
                            CASE WHEN jsonb_typeof(v.payload->'pending_range')='object' THEN
@@ -444,6 +481,10 @@ def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, 
         blocks={b['block_id']:b for b in source.read_blocks(con,nav,header,block_ids=ids)}
         if selection:
             positions = source.ordinals(con, nav, header, ids)
+            # Only the editor requests findings. Other readers need the selection alone.
+            if inspect_card is not None:
+                findings = _selection_findings(console, con, row, nav, header, cards_by_id, positions,
+                                               extra['basis'], inspect_card)
         for e in entries:
             if selection:
                 first = min(e['cores'], key=lambda a: (positions[a['block_id']], a['start']))
@@ -455,6 +496,8 @@ def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, 
                         literal_quote(anchor, blocks)
                 e['selection'] = witnessed_selection(payload, blocks)
                 e['historical'] = historical_finding(payload)
+                if inspect_card is not None:
+                    e['has_findings'] = findings[e['annotation_id']]
                 e['places'] = {key: positions[key] + 1 for key in selection_block_ids(payload)}
             for anchor in e.get('shareable', []):
                 anchor['quote'] = literal_quote(anchor, blocks)
@@ -462,6 +505,7 @@ def cards(console, *, actor_id, snapshot_id, offset=0, limit=40, sharing=False, 
             cores=e.pop('cores')
             if selection:
                 continue
+            e.pop('modified_us')
             text=' '.join(literal_quote(a,blocks) for a in cores)
             e.update(block_id=cores[0]['block_id'],excerpt=text[:100]+('…' if len(text)>100 else ''))
         return {**extra, 'entries':entries,'object_bindings':_bindings(con,row,[e['annotation_id'] for e in entries]),
@@ -519,7 +563,6 @@ def source_for_anchors(console, *,actor_id,snapshot_id,extraction_hash,normaliza
 
 def _source_for_anchors(console, con, row, nav, header, block_ids, core_block, *,
                         missing_block_error='annotation_representation_stale'):
-    from src.vorming.human_annotation_context_proposal_v1 import MAX_BETWEEN
     ids = set(block_ids)
     blocks = source.read_blocks(con, nav, header, block_ids=ids, missing_block_error=missing_block_error) if ids else []
     previous = []

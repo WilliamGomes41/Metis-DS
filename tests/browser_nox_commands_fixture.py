@@ -3,6 +3,7 @@ from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming import human_annotation_v1 as annotation
 from src.vorming import human_annotation_suggestion_v1 as meaning
 from tests.browser_deploy_check_fixture import app, author, console
+from tests.test_annotation_document_context_build import card
 from tests.test_human_annotation_postgres import anchor, command
 
 named = console.create_account(username='named', password='fixture-only', roles=('reviewer',))['account_id']
@@ -22,6 +23,8 @@ for phrase in ('Maak', 'Geef', 'Controleer', 'Bespreek'):
     if phrase == 'Controleer':
         ranges.append(anchor(view, 'Alleen'))
     request = command(view, ranges=ranges)
+    if phrase == 'Bespreek':
+        request = card(view, phrase, None, {})
     if phrase == 'Geef':
         request['selection']['object_type'] = 'factual_finding'
     result = annotation.save(console, actor_id=author, **request)

@@ -22,10 +22,22 @@ const fs=require('node:fs');
     const order=page.locator('#annotation-order');
     const ids=()=>rows.evaluateAll(nodes=>nodes.map(n=>n.dataset.annotationId));
     const expected=m.statements.map((_,i)=>m.ids[i]);
+    async function collect() {
+      const result=await ids(), headings=page.locator('#annotation-saved-list h3');
+      const heads=await headings.allTextContents();
+      const next=page.locator('[data-delta="1"]');
+      if(await next.isVisible()) {
+        await next.click();
+        result.push(...await ids());
+        heads.push(...await headings.allTextContents());
+        await page.locator('[data-delta="-1"]').click();
+      }
+      return {result,heads:[...new Set(heads)]};
+    }
     async function grouped() {
-      const heads=await page.locator('#annotation-saved-list h3').allTextContents();
+      const {heads,result}=await collect();
       assert.deepEqual(heads,['Aanbeveling (38)','Begripsomschrijving (1)','Kennisbevinding (2)','Nog geen type (1)','Toelichting (1)']);
-      assert.deepEqual(await ids(),[...expected.filter((_,i)=>![2,3,39,40,41].includes(i)),
+      assert.deepEqual(result,[...expected.filter((_,i)=>![2,3,39,40,41].includes(i)),
         ...[2,3,41,39,40].map(i=>m.ids[i])]);
     }
     await page.goto(base+'/login');
@@ -33,13 +45,13 @@ const fs=require('node:fs');
     await page.fill('[name=password]','fixture-only');
     await Promise.all([page.waitForURL(u=>u.pathname!='/login'),page.click('button[type=submit]')]);
     await page.goto(open+'&view=source');
-    await rows.nth(42).waitFor();
-    assert.deepEqual(await ids(),expected);
-    await order.press('End');
+    await rows.nth(39).waitFor();
+    assert.deepEqual((await collect()).result,expected);
+    await page.locator('[data-view=type]').press('Enter');
     await grouped();
-    await order.selectOption('source');
-    assert.deepEqual(await ids(),expected);
-    await order.selectOption('type');
+    await page.locator('[data-view=source]').click();
+    assert.deepEqual((await collect()).result,expected);
+    await page.locator('[data-view=type]').click();
     await page.getByRole('link',{name:'Open selectieoverzicht'}).click();
     await require('./browser_finish_route.cjs').checkSourcePanel(page);
     await row(0).locator('summary').waitFor();
@@ -144,13 +156,13 @@ const fs=require('node:fs');
     assert.deepEqual(errors,[]);
     const updated=await row(4).locator('summary').innerText();
     await page.getByRole('link',{name:'Terug naar annoteren'}).click();
-    await rows.nth(41).waitFor();
-    assert.equal(await order.inputValue(),'type');
-    const savedHeadings=await page.locator('#annotation-saved-list h3').allTextContents();
-    assert.equal(await rows.count(),42);
+    await rows.nth(39).waitFor();
+    assert.equal(await page.locator('[data-view=type]').getAttribute('aria-pressed'),'true');
+    const {heads:savedHeadings,result}=await collect();
+    assert.equal(result.length,42);
     await page.screenshot({path:out+'/saved.png'});
     fs.writeFileSync(out+'/selection.json',JSON.stringify({expanded,openAfterClose,reads,descriptions,
-      headings,savedHeadings,statements,updated,sourceOrder,expected,unchanged:after.generation,count:expected.length,remaining:await rows.count(),
+      headings,savedHeadings,statements,updated,sourceOrder,expected,unchanged:after.generation,count:expected.length,remaining:result.length,
       generation:before.generation,after:withdrawn.generation,errors}));
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -40,6 +40,19 @@ def url(document, **params):
     return '/annotations?' + urlencode(dict(document=document, **params))
 
 
+def return_position(blocks, query):
+    """Only restore a known block and an in-bounds selection in that block."""
+    block = next((b for b in blocks if b['block_id'] == query.get('block')), None)
+    if not block:
+        return {}
+    position = {'block': block['block_id']}
+    start, end = query.get('start', ''), query.get('end', '')
+    if all(len(value) <= 10 and value.isdecimal() for value in (start, end)):
+        if 0 <= int(start) < int(end) <= len(block['text']):
+            position.update(start=int(start), end=int(end))
+    return position
+
+
 def source(document, anchor):
     return url(document, view='source', block=anchor['block_id'], start=anchor['start'], end=anchor['end']) + (
         '#' + quote(anchor['block_id'], safe=''))
@@ -207,7 +220,7 @@ def render(state, position, authors, controls, ready, messages, fields, script, 
     return response(body, script, document + ':' + state['working_revision_id'])
 
 
-def build_controls(console, state, document, actor, guideline, esc, *, finish=False):
+def build_controls(console, state, document, actor, guideline, *, finish=False):
     body = ''
     active = state['current_build']
     grant_required = False
@@ -228,8 +241,8 @@ def build_controls(console, state, document, actor, guideline, esc, *, finish=Fa
                 body += '<p>De bouwlimiet is bereikt. Een bevoegde publisher kan eenmalig herstel toestaan.</p>'
                 if grant_required_for_actor:
                     body += ('<form method="post" action="/annotations/build/authorize-recovery">'
-                             f'<input type="hidden" name="document" value="{esc(document)}">'
-                             f'<input type="hidden" name="attempt" value="{esc(active["attempt_id"])}">'
+                             f'<input type="hidden" name="document" value="{escape(document)}">'
+                             f'<input type="hidden" name="attempt" value="{escape(str(active["attempt_id"]))}">'
                              '<label>Reden voor eenmalig herstel <input name="reason" required maxlength="1000"></label>'
                              '<p><button class="btn-primary" type="submit">Sta eenmalig herstel toe</button></p></form>')
     ready = state['can_finalize'] and not grant_required
@@ -238,7 +251,7 @@ def build_controls(console, state, document, actor, guideline, esc, *, finish=Fa
                   'expected_generation': str(state['generation']), 'expected_revision': state['objects_revision']}
         if finish:
             fields['finish'] = 'true'
-        hidden = ''.join(f'<input type="hidden" name="{key}" value="{esc(value)}">' for key, value in fields.items())
+        hidden = ''.join(f'<input type="hidden" name="{key}" value="{escape(str(value))}">' for key, value in fields.items())
         action = 'Ga door met bouwen' if guideline else 'Afronden en bouwen'
         if finish:
             action = 'Annotatie afronden'
