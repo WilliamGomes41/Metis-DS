@@ -64,7 +64,7 @@ def test_same_workspace_check_build_review_and_publication(
     assert client.post('/login', data={'username': 'builder', 'password': 'human-build-secret'},
                        follow_redirects=False).status_code == 303
     old_link = client.get('/annotations', params={'document': sid, 'overview': 'true'})
-    assert 'Ik ben klaar met dit document' in old_link.text
+    assert 'Annoteren afronden en controleren' in old_link.text
     assert 'data-confirmed-document-build' not in old_link.text
     with console.workflow_document_store._connect() as con:
         assert check.read(con, sid) is None

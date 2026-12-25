@@ -144,7 +144,7 @@ async function checkColdModules(browser, page, base, first) {
     await page.getByRole('button', {name:'Verder lezen', exact:true}).click();
     await page.locator('[data-source-block]').filter({hasText:'Lees passage 2 met zorg.'}).waitFor();
     await page.screenshot({path: process.env.METIS_BROWSER_OUTPUT + '/cache-mobile.png'});
-    await page.getByRole('button',{name:'Ik ben klaar met dit document',exact:true}).click();
+    await page.getByRole('button',{name:'Annoteren afronden en controleren',exact:true}).click();
     await page.getByRole('heading',{name:'Geselecteerde kennisobjecten',exact:true}).waitFor();
     let releaseCoverage, releaseCards;
     const pending=[];

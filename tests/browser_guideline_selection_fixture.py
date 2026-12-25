@@ -1,5 +1,7 @@
 """Synthetic MET-349 cases in the production console, including pre-MET-314 input."""
 
+import os
+
 from src.vorming import human_annotation_v1 as annotation
 from tests.browser_postgres_support import browser_application
 from tests.test_annotation_document_context_build import card, span
@@ -84,8 +86,17 @@ for index in [0, 1, *range(42, 1, -1), 43]:
         receipt = annotation.save(console, actor_id=actor, **request)
     view["generation"] = receipt["generation"]
 
-annotation.share(console, actor_id=actor, request=action(console, scope))
-open_document_check(console, actor, scope["snapshot_id"])
+if os.environ.get("METIS_TEST_OVERVIEW"):
+    from src.vorming import confirmed_document_structure_v1 as structure
+    structure.confirm(console, **scope, extraction_hash=view["extraction_hash"], entries=structure.proposed(view["blocks"]))
+    # Edit the very last card after all other cards have been saved.
+    request = card(view, statements[42], None, {})
+    request.update(annotation_id=ids[42], expected_revision=1)
+    request["selection"]["status"] = "draft"
+    annotation.save(console, actor_id=actor, **request)
+else:
+    annotation.share(console, actor_id=actor, request=action(console, scope))
+    open_document_check(console, actor, scope["snapshot_id"])
 
 
 @app.get("/browser-manifest")

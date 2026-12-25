@@ -152,7 +152,7 @@ const preference = 'metis-annotation-contents:annoteren';
 
     await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
     // A real coverage refresh replaces the TOC while its toggle owns focus.
-    await page.getByRole('button', {name:'Ik ben klaar met dit document'}).click();
+    await page.getByRole('button', {name:'Annoteren afronden en controleren'}).click();
     await page.locator('#annotation-document-check-title').waitFor();
     assert.equal(await toggle.isVisible(), false);
     await toc.getByRole('button', {name:'Dekking hele richtlijn controleren'}).click();

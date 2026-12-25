@@ -21,7 +21,7 @@ from src.vorming.human_annotation_contract_v1 import (
     _validate_historical_links, _validate_relationship_id, fail, historical_finding, relationship_id,
 )
 from src.vorming.human_annotation_preview_v1 import (
-    _field_span, _validate, validate_historical_display, validate_stored_selection,
+    _field_span, _validate, inspect_annotation, validate_historical_display, validate_stored_selection,
 )
 from src.vorming.annotation_storage_guards_v1 import require_input_storage, require_revision_storage
 from src.vorming.annotation_write_guard_v1 import lock_current_source as _locked
@@ -469,7 +469,12 @@ def check_current(console, *, actor_id, snapshot_id, annotation_id, expected_obj
         basis = {key:row[key] for key in ('snapshot_id', 'working_revision_id', 'extraction_hash', 'normalization')}
         basis.update(generation=capture['generation'], objects_revision=console.workflow_document_store.revision_for_rows(history))
         proposal_blocks = semantic_source_blocks(fragments)
-    from src.vorming.human_annotation_preview_v1 import inspect_annotation
+    return inspect_saved_card(entry, fragments, proposal_blocks, document_class, basis)
+
+
+def inspect_saved_card(entry, fragments, proposal_blocks, document_class, basis, *, blocks=None):
+    """Use the same readiness findings for the editor and its saved list."""
+    annotation_id = entry['annotation_id']
     historical = historical_finding(entry['payload'])
     if historical:
         if stable_hash(entry['payload']) != entry['payload_hash']:
@@ -478,7 +483,8 @@ def check_current(console, *, actor_id, snapshot_id, annotation_id, expected_obj
         codes, signals, proposals = [historical], [], []
     else:
         signals = []
-        blocks = semantic_source_blocks(fragments)
+        if blocks is None:
+            blocks = semantic_source_blocks(fragments)
         codes = inspect_annotation(entry, fragments=fragments, blocks=blocks, require_ready=False, signals=signals)
         if entry['payload']['status'] == 'draft' and _incomplete_definition(entry['payload'], document_class, blocks):
             codes.append('annotation_definition_incomplete')
