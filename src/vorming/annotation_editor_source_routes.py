@@ -12,6 +12,30 @@ from src.vorming import annotation_editor_read_v1 as editor_read
 from src.vorming import nox_command_routes
 from src.vorming.human_annotation_contract_v1 import card_tasks
 
+SAVED_ANNOTATIONS = """<section id="annotation-saved" aria-labelledby="annotation-saved-heading">
+<label id="annotation-order-label" hidden>Volgorde
+<select id="annotation-order"><option value="source">Bronvolgorde</option><option value="type">Per KO-type</option></select></label>
+<h2 id="annotation-saved-heading">Opgeslagen annotaties</h2>
+<div id="annotation-filters" role="group" aria-label="Status" hidden>
+<button type="button" data-status="all">Alle</button>
+<button type="button" data-status="draft">Concept</button>
+<button type="button" data-status="ready">Gereed</button>
+<label><input type="checkbox" id="annotation-open-only"> Met openstaande punten</label></div>
+<div id="annotation-views" role="group" aria-label="Weergave" hidden>
+<strong>Weergave</strong>
+<button type="button" data-view="source">Bronvolgorde</button>
+<button type="button" data-view="type">Per type</button>
+<button type="button" data-view="recent">Laatst gewijzigd</button></div>
+<p id="annotation-saved-summary" role="status" aria-live="polite">De opgeslagen annotaties worden geladen.</p>
+<ol id="annotation-saved-list"></ol>
+<div id="annotation-pages" role="group" aria-label="Lijstpagina" hidden>
+<button type="button" data-delta="-1">Vorige</button><span></span>
+<button type="button" data-delta="1">Volgende</button></div>
+<button type="button" id="annotation-saved-previous" hidden>Eerdere annotaties</button>
+<button type="button" id="annotation-saved-more" hidden>Meer opgeslagen annotaties</button>
+<p id="annotation-saved-feedback" role="status"></p>
+</section>"""
+
 QUESTION_ROW = """<div id="annotation-question-row">
 <fieldset id="annotation-question" aria-describedby="annotation-question-help" disabled>
 <legend>Wat wil je vastleggen?</legend>

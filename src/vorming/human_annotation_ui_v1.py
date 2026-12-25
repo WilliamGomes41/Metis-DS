@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from src.console_error import ConsoleError
 from src.vorming.annotation_task_bindings import MESSAGES as TASK_MESSAGES
 from src.vorming.annotation_build_results_ui_v1 import build_results
-from src.vorming.annotation_editor_source_routes import QUESTION_ROW, editor_attributes, guideline_panel, install_source_routes
+from src.vorming.annotation_editor_source_routes import QUESTION_ROW, SAVED_ANNOTATIONS, editor_attributes, guideline_panel, install_source_routes
 from src.vorming.annotation_editor_styles import EDITOR_STYLE
 from src.vorming.human_annotation_scripts import install_annotation_scripts
 from src.vorming import annotation_document_check_v1 as document_check, annotation_section_coverage_v1 as section_coverage
@@ -904,29 +904,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
 <button class="btn-secondary" type="button" id="annotation-retry" hidden>Opslaan opnieuw proberen</button>
 <div class="annotation-task-actions"><button class="btn-primary" type="button" id="annotation-ready" hidden disabled>Opslaan</button><a class="btn-secondary annotation-icon-action" id="annotation-close-card" hidden aria-label="Sluit kaart" title="Sluit kaart"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></a><button type="button" class="btn-secondary annotation-icon-action annotation-discard" id="annotation-discard-card" hidden aria-label="Kaart verwijderen" title="Kaart verwijderen"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></button><div id="annotation-discard-confirm" class="annotation-discard-confirm" role="group" aria-labelledby="annotation-discard-question" hidden><p id="annotation-discard-question">Kaart verwijderen? De uitspraak en de gekoppelde tekst verdwijnen uit je annotaties.</p><button type="button" class="btn-secondary annotation-discard" id="annotation-discard-yes">Verwijderen</button><button type="button" class="btn-secondary" id="annotation-discard-no">Annuleren</button></div></div>
 </fieldset>
-<section id="annotation-saved" aria-labelledby="annotation-saved-heading">
-<label id="annotation-order-label" hidden>Volgorde
-<select id="annotation-order"><option value="source">Bronvolgorde</option><option value="type">Per KO-type</option></select></label>
-<h2 id="annotation-saved-heading">Opgeslagen annotaties</h2>
-<div id="annotation-filters" role="group" aria-label="Status" hidden>
-<button type="button" data-status="all">Alle</button>
-<button type="button" data-status="draft">Concept</button>
-<button type="button" data-status="ready">Gereed</button>
-<label><input type="checkbox" id="annotation-open-only"> Met openstaande punten</label></div>
-<div id="annotation-views" role="group" aria-label="Weergave" hidden>
-<strong>Weergave</strong>
-<button type="button" data-view="source">Bronvolgorde</button>
-<button type="button" data-view="type">Per type</button>
-<button type="button" data-view="recent">Laatst gewijzigd</button></div>
-<p id="annotation-saved-summary" role="status" aria-live="polite">De opgeslagen annotaties worden geladen.</p>
-<ol id="annotation-saved-list"></ol>
-<div id="annotation-pages" role="group" aria-label="Lijstpagina" hidden>
-<button type="button" data-delta="-1">Vorige</button><span></span>
-<button type="button" data-delta="1">Volgende</button></div>
-<button type="button" id="annotation-saved-previous" hidden>Eerdere annotaties</button>
-<button type="button" id="annotation-saved-more" hidden>Meer opgeslagen annotaties</button>
-<p id="annotation-saved-feedback" role="status"></p>
-</section>
+'''+SAVED_ANNOTATIONS+'''
 '''+history+'''
 <div id="annotation-document-check-host">'''+panel+'''</div>
 <p id="annotation-document-check-feedback" role="alert"></p>
