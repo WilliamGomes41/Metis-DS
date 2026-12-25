@@ -44,6 +44,12 @@ async function check(page,width) {
   const sid=await openGuideline(page,width);
   const read=()=>page.evaluate(async sid=>(await (await fetch('/annotations/api?document='+sid)).json()).entries,sid);
   const block=text=>page.locator('[data-source-block]').filter({hasText:text});
+  const contextFields=()=>page.evaluate(async sid=>(await (await fetch('/annotations/document-context?document='+sid)).json()).fields,sid);
+  const fields=await contextFields();
+  const shareAction=page.getByRole('button',{name:'Ook toepassen op andere kennisobjecten',exact:true});
+  const noGeneralAction=async()=>!await page.locator('#annotation-controls button').filter({hasText:/Passage delen of hergebruiken|Passage koppelen/}).count();
+  const results={};
+  results.AC50b=await noGeneralAction();
   const ready=page.locator('#annotation-ready:enabled');
   const list=text=>page.locator('#annotation-saved-list li').filter({hasText:text});
   const row=role=>page.locator('#annotation-simple-rows dd[data-row='+role+']');
@@ -52,14 +58,16 @@ async function check(page,width) {
     await page.screenshot({path:output+'/sharing-'+width+'-'+name+'.png',fullPage:width===390});
   };
   async function create(core,links) {
-    await page.locator('#annotation-question').selectOption('recommendation');
+    await page.locator('#annotation-question').locator('input[value=recommendation]').click();
     await tasks.addAs(page,block(core),core,'core');
     await ready.waitFor();
+    results.AC50b &&=await noGeneralAction();
+    results.AC50c=results.AC50c!==false && !await shareAction.count();
     for(const [text,role,task] of links) {
       const menu=page.locator('#annotation-selection-menu');
       await tasks.selectText(page,block(text),text);
       const field=menu.locator('[data-task='+task+']');
-      await menu.getByRole('button',{name:role==='evidence' ? 'Onderbouwing' : 'Toepassing',exact:true}).click();
+      await menu.getByRole('button',{name:role==='evidence' ? 'Onderbouwing' : 'Toepasselijkheid',exact:true}).click();
       await field.click();
       await row(role).getByText(text,{exact:true}).waitFor();
       await ready.waitFor();
@@ -69,6 +77,12 @@ async function check(page,width) {
     await page.waitForURL(url=>!url.searchParams.has('annotation'));
   }
   await create(A,[[condition,'condition','K04'],[reason,'evidence','K08']]);
+  await list(A).getByRole('link').click();
+  await row('condition').getByText(condition,{exact:true}).waitFor();
+  await ready.waitFor();
+  results.AC50e=!(await shareAction.count());
+  await page.getByRole('link',{name:'Sluit kaart',exact:true}).click();
+  await page.waitForURL(url=>!url.searchParams.has('annotation'));
   await create(B,[[exception,'exception','K05']]);
   await create(C,[]);
   await page.reload();
@@ -83,22 +97,34 @@ async function check(page,width) {
   assert.equal(original.length,3);
   const host=page.locator('#annotation-sharing');
   const button=name=>host.getByRole('button',{name,exact:true});
-  const toggle=button('Passage delen of hergebruiken');
+  assert.equal(await page.getByRole('button',{name:/Passage delen of hergebruiken|Passage koppelen/}).count(),0);
   const preview=host.locator('[data-impact]');
   const checkImpact=async (...expected)=>assert.deepEqual(await preview.locator('li').allTextContents(),expected);
   const select=async text=>{
-    await toggle.click();
-    await host.getByRole('button',{name:new RegExp(text)}).click();
+    const line=page.locator('#annotation-simple-rows .annotation-line').filter({hasText:text});
+    const apply=line.getByRole('button',{name:'Ook toepassen op andere kennisobjecten',exact:true});
+    await apply.waitFor();
+    if(width===390) await apply.press('Enter');
+    else await apply.click();
   };
   const saved=async()=>host.getByText('Wijziging opgeslagen.',{exact:true}).waitFor();
+  results.AC50b &&=await noGeneralAction();
   await select(condition);
   assert(await button('Koppelen').isDisabled());
+  results.AC50d=await host.getByRole('checkbox').count()===2 && (await host.innerText()).includes(condition);
+  results.AC50e &&=await host.getByRole('checkbox',{name:A}).count()===0;
+  results.AC50c &&=await row('core').getByRole('button',{name:'Ook toepassen op andere kennisobjecten'}).count()===0;
   await host.getByRole('checkbox',{name:B}).check();
   await host.getByRole('checkbox',{name:C}).check();
   await checkImpact(A,B,C);
   await host.getByRole('checkbox',{name:C}).uncheck();
   await checkImpact(A,B);
+  await button('Annuleren').click();
+  assert.deepEqual(await read(),original);
   assert.deepEqual(commands,[]);
+  await select(condition);
+  await host.getByRole('checkbox',{name:B}).check();
+  await checkImpact(A,B);
   if(width===1440) {
     // Drop a genuine success after commit. The retry must replay the same command.
     await page.route('**/annotations/share',async route=>{
@@ -117,14 +143,17 @@ async function check(page,width) {
   assert.deepEqual(card(first,C),card(original,C));
   await list(B).getByRole('link').click();
   await row('condition').getByText(/Gedeeld/).waitFor();
-  await page.locator('#annotation-question').selectOption('definition');
-  assert.equal(await page.locator('#annotation-question').inputValue(),'recommendation');
+  await page.locator('#annotation-question').locator('input[value=definition]').click();
+  assert.equal(await page.locator('#annotation-question').evaluate(group=>group.querySelector('input:checked')?.value || ''),'recommendation');
   await page.locator('#annotation-status').filter({hasText:'Ontkoppel eerst'}).waitFor();
+  await list(A).getByRole('link').click();
   await select(reason);
+  await host.getByRole('checkbox',{name:B}).check();
   await checkImpact(A,B);
   await button('Koppelen').click();
   await saved();
   await page.reload();
+  await list(B).getByRole('link').click();
   await row('evidence').getByText(/Gedeeld/).waitFor();
   await row('exception').getByText(exception,{exact:true}).waitFor();
   const second=await read();
@@ -133,8 +162,8 @@ async function check(page,width) {
   assert.deepEqual(linked(second,B,'evidence').tasks,['K08']);
   assert.deepEqual(linked(second,B,'condition').tasks,['K04']);
   assert.deepEqual(linked(second,B,'exception').tasks,['K05']);
-  await select(condition);
-  await button('Nieuwe versie aanwijzen').click();
+  await row('condition').getByRole('button',{name:'Nieuwe versie aanwijzen'}).click();
+  await host.getByText('Selecteer in de bron de nieuwe passage voor alle gekoppelde kaarten.').waitFor();
   await tasks.selectText(page,block(replacement),replacement);
   await page.getByRole('button',{name:'Als nieuwe versie gebruiken'}).click();
   await checkImpact(A,B);
@@ -192,6 +221,10 @@ async function check(page,width) {
   assert.deepEqual(linked(last,B,'exception'),linked(original,B,'exception'));
   assert.deepEqual(linked(last,B,'evidence'),linked(second,B,'evidence'));
   assert.deepEqual(errors,[]);
+  results.AC50g=JSON.stringify(await contextFields())===JSON.stringify(fields) &&
+    linked(last,A,'condition').quote===replacement && !linked(last,B,'condition') &&
+    linked(first,A,'condition').block_id===linked(first,B,'condition').block_id;
+  require('node:fs').writeFileSync(output+'/sharing-'+width+'.json',JSON.stringify(results));
 }
 withBrowserEvidence(chromium, {base, output, label:'sharing',
   launchOptions:{executablePath:process.env.METIS_BROWSER_EXECUTABLE, headless:true}}, async ({newContext}) => {

@@ -44,7 +44,7 @@ const assert=require('node:assert/strict');
   await page.unroute('**/annotations/assets/*/binding.mjs');
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
   await require('./browser_annotation_tasks.cjs').reviewGuideline(page);
-  await page.locator('#annotation-question').selectOption('recommendation');
+  await page.locator('#annotation-question').locator('input[value=recommendation]').click();
   assert.equal(await page.locator('#annotation-steps').isVisible(),false);
   const row=key=>page.locator('#annotation-simple-rows dd[data-row='+key+']');
   await tasks.selectText(page,page.locator('[data-source-block]').filter({hasText:'Beoordeel de huid.'}),'Beoordeel de huid.');

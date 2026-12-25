@@ -49,7 +49,7 @@ async function exercise(name,page,owl,panel) {
       await page.locator('#annotation-simple-notes li').first().waitFor({state:'attached'});
     }else{
       await page.waitForFunction(()=>window.loaded);
-      await page.locator('#annotation-question').selectOption('recommendation');
+      await page.locator('#annotation-question').locator('input[value=recommendation]').click();
       await page.locator('[data-source-block]').filter({hasText:blocks[0]}).click();
     }
   }

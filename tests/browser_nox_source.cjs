@@ -13,7 +13,7 @@ async function exercise(name,page,owl,panel) {
   await page.waitForFunction(()=>window.cardsLoaded);
   const question = page.locator('#annotation-question');
   const block = index => page.locator('[data-source-block]').filter({hasText:blocks[index]});
-  await question.selectOption('recommendation');
+  await question.locator('input[value=recommendation]').click();
   await block(0).click();
   const open = async()=>{
     if(!await panel.isVisible()) await owl.click();
@@ -71,7 +71,7 @@ async function exercise(name,page,owl,panel) {
   };
   const point = async (index,type)=>{
     if(await panel.isVisible()) await panel.locator('[data-care-close]').click();
-    if(type) await question.selectOption(type);
+    if(type) await question.locator(`input[value=${type}]`).click();
     await block(index).click();
     await open();
   };
@@ -83,7 +83,7 @@ async function exercise(name,page,owl,panel) {
     await panel.locator('[data-care-close]').click();
     const manual=(await read('/browser-cards')).richtlijn;
     await page.goto(base+'/annotations?document='+manual);
-    await question.selectOption('factual_finding');
+    await question.locator('input[value=factual_finding]').click();
     const checked=page.waitForResponse('**/annotations/check?*');
     await page.locator('[data-source-block]').last().dblclick();
     await checked;
@@ -116,7 +116,7 @@ async function exercise(name,page,owl,panel) {
       if(index) await point(index,type);
       await ask(second,possible);
       await marked(index,quote);
-      assert.equal(await question.inputValue(),type);
+      assert.equal(await question.evaluate(group=>group.querySelector('input:checked')?.value || ''),type);
       if(!index) {
         await shot(1440);
         await shot(390);
@@ -232,7 +232,7 @@ async function exercise(name,page,owl,panel) {
     assert.equal(await status.innerText(),'');
     assert.equal(await highlight(),null);
     assert.deepEqual(await read('/browser-source'),snapshot);
-    await delay(()=>question.selectOption('definition'));
+    await delay(()=>question.locator('input[value=definition]').click());
     await delay(()=>block(2).click());
     await delay(()=>block(2).evaluate(node=>node.textContent='Bron gewijzigd.'));
     // A card switch cancels the request even when its server response was already approved.

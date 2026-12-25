@@ -98,7 +98,7 @@ async function cards(page, owl) {
       await page.locator('#tree-units input:enabled').first().click();
       await page.getByText('Wijzigingen nog niet opgeslagen.').waitFor();
     } else {
-      await page.locator('#annotation-question').selectOption('factual_finding');
+      await page.locator('#annotation-question').locator('input[value=factual_finding]').click();
     }
     const source = page.locator(tree ? '#tree-units legend' : '[data-source-block]').last();
     const checked = !tree && page.waitForResponse(r => r.url().includes('/annotations/check?'));

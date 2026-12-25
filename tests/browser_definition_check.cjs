@@ -6,7 +6,7 @@ const {withBrowserEvidence} = require('./browser_evidence.cjs');
 const tasks = require('./browser_annotation_tasks.cjs');
 
 const base = process.env.METIS_BROWSER_BASE, output = process.env.METIS_BROWSER_OUTPUT;
-const question = 'Wat wordt onder een begrip verstaan? (Begripsomschrijving)';
+const question = 'Begripsomschrijving Wat wordt onder een begrip verstaan?';
 const setting = 'Deze richtlijn geldt in verpleeghuizen en in de thuiszorg.';
 const term = 'Huidletsel', meaning = 'Een beschadiging van de huid.';
 const boundary = 'Onder huidletsel vallen uitsluitend open wonden.';
@@ -81,30 +81,35 @@ async function exercise(page, width) {
     await ready.click();
     await list(text).getByText('Opgeslagen', {exact:true}).waitFor();
     await page.waitForURL(url => !url.searchParams.has('annotation'));
-    assert.equal(await choice.inputValue(), '');
+    assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''), '');
   };
   const controls = page.locator('#annotation-simple-rows');
   const assertDefinition = async () => {
-    assert.equal(await choice.inputValue(), 'definition');
+    assert.equal(await choice.evaluate(group=>group.querySelector('input:checked')?.value || ''), 'definition');
     assert(await row('strength_label').isHidden());
     assert(await row('evidence').isHidden());
     assert(await row('scope').isHidden());
     assert(await row('population').isHidden());
-    assert(await page.locator('#annotation-document-context').isHidden());
+    await page.locator('#annotation-document-context summary').filter({hasText:'Bekijk documentinformatie'}).waitFor();
     assert.equal(await controls.locator('.annotation-proposal').count(), 0);
     assert.doesNotMatch(await controls.innerText(), /Sterktelabel|Bewijskracht|Onderbouwing|thuiszorg/);
-    await controls.getByText('Afbakening', {exact:true}).first().waitFor();
-    await controls.getByText('Aanvullende context', {exact:true}).first().waitFor();
+    if(!await row('core').count()) {
+      assert.equal(await controls.locator('dt').count(),0);
+      assert.equal(await page.locator('#annotation-simple-heading').innerText(),'Selecteer de begripsomschrijving in de bron');
+    } else {
+      assert.equal(await controls.locator('#annotation-extra-role').count(),0);
+      if(!await row('condition').count()) assert.equal(await controls.locator('dt[data-row=condition]').count(),0);
+    }
   };
 
-  // A real, confirmed setting belongs to the document, never to the definition by default.
+  // A confirmed setting stays pinned without a second manual choice.
   await page.locator('[data-document-pick=scope]').click();
   await tasks.selectText(page, block(setting), setting);
   await menu.locator('[data-document-add=scope]').click();
   await page.locator('[data-document-field=scope] [data-document-saved]').filter({hasText:setting}).waitFor();
   await tasks.reviewGuideline(page);
-  assert(await choice.locator('option[value=definition]').isEnabled());
-  await choice.selectOption({label:question});
+  assert(await choice.locator('input[value=definition]').isEnabled());
+  await choice.getByRole('radio',{name:question,exact:true}).check();
   await assertDefinition();
   assert.deepEqual(calls, []);
   assert.deepEqual(await read(), []);
@@ -193,7 +198,15 @@ async function exercise(page, width) {
   await assertDefinition();
   assert(await fill.isHidden());
   const [combined] = await read();
-  assert.deepEqual(combined.ranges.map(r => [r.role, r.quote]),
+  const local=card=>card.ranges.filter(r=>r.role!=='scope');
+  const assertScope=card=>{
+    const scopes=card.ranges.filter(r=>r.role==='scope');
+    assert.deepEqual(scopes.map(r=>r.quote),[setting]);
+    const {block_id,start,end}=scopes[0];
+    assert.deepEqual(card.document_links,[{block_id,start,end,role:'scope',accepted:true,revision:2}]);
+  };
+  assertScope(combined);
+  assert.deepEqual(local(combined).map(r => [r.role, r.quote]),
     [['core', term], ['core', meaning], ['condition', boundary], ['context', context]]);
   await shot('selection');
   await row('core').locator('.annotation-line').filter({hasText:meaning}).locator('button.annotation-sign').click();
@@ -212,25 +225,26 @@ async function exercise(page, width) {
   assert(firstCalls.every(([,kind]) => kind === 'definition'));
   if (width === 1440) {
     // A previous question may answer after a change. The answer must be harmless even if fully decoded.
-    await choice.selectOption('recommendation');
+    await choice.locator('input[value=recommendation]').click();
     await tasks.addAs(page, block(complete), complete, 'core');
     await ready.waitFor();
     await holdApplicationAnswer(page);
     await fill.click();
     await page.waitForFunction(() => window.earlierProposals);
     assert.deepEqual(await page.evaluate(() => window.earlierProposals.map(p => [p.task, p.quote])), [['K04', otherCondition]]);
-    await choice.selectOption('definition');
+    await choice.locator('input[value=definition]').click();
     await page.evaluate(() => window.releaseProposal());
   } else {
-    await choice.selectOption('definition');
+    await choice.locator('input[value=definition]').click();
     await tasks.addAs(page, block(complete), complete, 'core');
   }
   await ready.waitFor();
   await assertDefinition();
   assert.equal(await controls.locator('[data-application=accept]').count(), 0);
+  // De bevestigde setting sluit de twee taken voor dit toepassingsveld uit.
   assert.deepEqual(calls.filter(([path, kind]) => path !== '/annotations/suggest' || kind !== 'definition'),
     width === 1440 ? [['/annotations/suggest','recommendation'],
-      ...Array.from({length:10}, () => ['/annotations/application-proposal','recommendation'])] : []);
+      ...Array.from({length:8}, () => ['/annotations/application-proposal','recommendation'])] : []);
   await save(complete);
   await page.reload();
   await page.locator('#annotation-editor-inputs:enabled').waitFor();
@@ -239,7 +253,8 @@ async function exercise(page, width) {
   const second = cards.find(c => c.annotation_id !== saved.annotation_id);
   assert.equal(second.status, 'ready');
   assert.equal(second.object_type, 'definition');
-  assert.deepEqual(second.ranges.map(r => [r.role,r.quote]), [['core',complete]]);
+  assertScope(second);
+  assert.deepEqual(local(second).map(r => [r.role,r.quote]), [['core',complete]]);
   const id = second.ranges[0].block_id;
   assert.deepEqual(second.field_evidence.defined_term.span, {block_id:id, start:0, end:'Het zorgplan'.length});
   assert.deepEqual(second.field_evidence.definiens_span.span, {block_id:id, start:complete.indexOf('een'), end:complete.length});
@@ -269,13 +284,14 @@ async function exercise(page, width) {
   const updated = final.find(c => c.annotation_id === saved.annotation_id);
   assert.equal(updated.status, 'ready');
   // The manually reattached boundary follows the links that remained in place.
-  const [first, secondPart, condition, extra] = saved.ranges;
-  assert.deepEqual(updated.ranges, [first, secondPart, extra, condition]);
+  const [first, secondPart, condition, extra] = local(saved);
+  assertScope(updated);
+  assert.deepEqual(local(updated), [first, secondPart, extra, condition]);
 
   // An unfamiliar phrasing needs two manual bindings inside the same statement.
   calls.length = 0;
   const passage = block(manual), blockId = await passage.getAttribute('data-source-block');
-  await choice.selectOption('definition');
+  await choice.locator('input[value=definition]').click();
   await tasks.addAs(page, passage, manual, 'core');
   await note.waitFor();
   assert(await page.locator('#annotation-ready').isDisabled());
@@ -297,7 +313,8 @@ async function exercise(page, width) {
   const third = restored.find(c => c.ranges.some(r => r.block_id === blockId));
   assert.equal(third.status, 'ready');
   assert.equal(third.object_type, 'definition');
-  assert.deepEqual(third.ranges.map(r => [r.role, r.block_id, r.start, r.end, r.quote]),
+  assertScope(third);
+  assert.deepEqual(local(third).map(r => [r.role, r.block_id, r.start, r.end, r.quote]),
     [['core', blockId, 0, manual.length, manual]]);
   assert.deepEqual(third.field_evidence.defined_term.span, {block_id:blockId, start:0, end:'Pijn'.length});
   assert.deepEqual(third.field_evidence.definiens_span.span, {block_id:blockId, start:manual.indexOf('een'), end:manual.length});

@@ -23,7 +23,7 @@ module.exports.selectText=selectText;
 async function choose(page,kind) {
  const menu=page.locator('#annotation-selection-menu');
  if(['population','scope','condition'].includes(kind) && !await menu.locator('#annotation-application-choices').isVisible())
-  await menu.getByRole('button',{name:'Toepassing',exact:true}).click();
+  await menu.getByRole('button',{name:/^Toepass(?:ing|elijkheid)$/}).click();
  await menu.locator('button[data-add='+kind+']').click();
 }
 async function addAs(page,source,text,kind) {await selectText(page,source,text);await choose(page,kind);}
