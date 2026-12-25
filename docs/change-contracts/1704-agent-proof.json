@@ -1,0 +1,38 @@
+{
+  "linear": "MET-409",
+  "github": 1704,
+  "tests": {
+    "AC1": "tests/test_impact_preflight.py::test_changed_contract_follows_callers_and_aliases[def install(app, store)]",
+    "AC2": "tests/test_impact_preflight.py::test_changed_contract_follows_callers_and_aliases[def install(app, *, mode=False)]",
+    "AC3": "tests/test_impact_preflight.py::test_changed_contract_follows_callers_and_aliases[async def install(app)]",
+    "AC4": "tests/test_impact_preflight.py::test_changed_contract_follows_callers_and_aliases[def install(app=None)]",
+    "AC5": "tests/test_impact_preflight.py::test_method_and_constructor",
+    "AC6": "tests/test_impact_preflight.py::test_changed_route_body_and_renamed_route",
+    "AC7": "tests/test_impact_preflight.py::test_cjs_and_fixture_chain",
+    "AC8": "tests/test_impact_preflight.py::test_cache_requires_its_own_suite[human_annotation_scripts.py]",
+    "AC9": "tests/test_impact_preflight.py::test_cache_requires_its_own_suite[human_annotation_editor.js]",
+    "AC10": "tests/test_impact_preflight.py::test_characterization_matches_base_modules",
+    "AC11": "tests/test_impact_preflight.py::test_characterization_requires_ci_python",
+    "AC12": "tests/test_impact_preflight.py::test_cli_blocks_missing_proof_even_with_another_changed_test",
+    "AC13": "tests/test_impact_preflight.py::test_changed_fixture_cannot_hide_behind_unrelated_test",
+    "AC14": "tests/test_impact_preflight.py::test_asset_reference_in_browser_runner"
+  },
+  "after_deploy": {},
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "criteria": {
+    "AC1": "fa86546e2edac18c1519784ce3d2500acecb002e6ffcceec316f01ddd256de47",
+    "AC2": "15888a363152cea31ffa73a8b4f51134ab855af0201f7a35003cf6b4db2766c3",
+    "AC3": "0fca67e6a9f9c6d1a32815b39dff658241973594aebc7130bc19f94ba9a6b56a",
+    "AC4": "9b3871a4aec61f516ab167f09073a4854db94c8ee642204ab1a8028e9096bfba",
+    "AC5": "71bdc2f2968dc63df0c07d34e415c5565024768ce3d1bba419aca37b2a4f838b",
+    "AC6": "6176c25809afc9b720934e58a83a220114d7902316b5debb4a81902eda5ac70a",
+    "AC7": "3d86d16f34df27ad967634646ad54d047b44bc98f82234569940ea8b45f73628",
+    "AC8": "93eb7a2f0ba236eb8cd4b838fe908771aa48cb905e08607fcc9a02e82f33124a",
+    "AC9": "1f829fe811dcd53d8bb7194f3f7d67dccd253be6315bab85c4c4a4a5b1339165",
+    "AC10": "ecb10900b4c569e340309fd7d58abf29f7ba3572921fed72e525afdf30815832",
+    "AC11": "eb59c0e1057f83a2c255991b23a43147eb021a4c565ad0b4f010562544cb954e",
+    "AC12": "3396e434378ee44db07906825adbe9e780c14b3e19e08a7ceab21f0df00580d8",
+    "AC13": "fb1f2a3c44dc8748d1b0c3dd471cf72e3bde338ed99d57f01d3530543a6942c7",
+    "AC14": "c475d3c6c0fd6cdf816d84774009c68ad85e0709e6479708ceeace370195adda"
+  }
+}
