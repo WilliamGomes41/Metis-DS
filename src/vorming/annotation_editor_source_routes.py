@@ -139,4 +139,5 @@ def install_source_routes(app, console, require, *, source_document_html, confir
     def saved_cards(request: Request, document: str, offset: int = Query(0, ge=0),
                     sharing: bool = False, selection: bool = False, objects_revision: str | None = None):
         return respond(request, document, editor_read.cards, offset=offset,
-                       sharing=sharing, selection=selection, expected_objects_revision=objects_revision)
+                       sharing=sharing, selection=selection, expected_objects_revision=objects_revision,
+                       inspect_card=annotations.inspect_saved_card if selection else None)
