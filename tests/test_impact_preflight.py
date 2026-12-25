@@ -99,7 +99,7 @@ def test_cli_blocks_missing_proof_even_with_another_changed_test(monkeypatch, tm
     git("add", ".")
     git("commit", "-qm", "base")
     app.write_text("def install(app, store): pass\n@app.get('/view')\ndef show(): pass")
-    Path("tests/test_other.py").write_text("def test_other(): pass")
+    Path("tests/test_other.py").write_text("def test_other(): assert '/admin/view'.startswith('/admin/')")
     git("add", ".")
     git("commit", "-qm", "change")
     monkeypatch.setattr(sys, "argv", ["check_move_tests.py", "--base", "HEAD^"])
@@ -150,3 +150,36 @@ def test_unrelated_instance_is_not_method_evidence(body):
     changes = {"src/ui.py": (old, old.replace("self", "self, mode=None"))}
     tests = {"tests/test_app.py": "from src.ui import App\n" + body}
     assert impact(changes, tests) == (set(), {"src.ui.App.run"})
+
+
+@pytest.mark.parametrize("url, matches", [
+    ("/edit", True), ("/edit?q=1", True), ("/edit#form", True),
+    ("https://localhost:8000/edit?next=/admin/edit", True),
+    ("/admin/edit", False), ("https://example.org/admin/edit", False),
+    ("/editor", False), ("/edit/extra", False), ("/edit/", False),
+    ("/search?next=/edit", False), ("/other#/edit", False),
+    ("https://example.org?redirect=/edit", False),
+])
+def test_route_evidence_matches_whole_path(url, matches):
+    handler = "@app.get('/edit')\ndef page(): return 1"
+    changes = {"src/ui.py": (handler, handler.replace("1", "2"))}
+    test = "tests/test_open.py"
+    for tests, browser in [
+        ({test: f"client.get({url!r})"}, {}),
+        ({test: "script = 'open.cjs'"}, {"tests/open.cjs": f"page.goto({url!r})"}),
+    ]:
+        expected = ({test}, set()) if matches else (set(), {"route /edit"})
+        assert impact(changes, tests, browser=browser) == expected
+        assert impact(changes, tests, [test], browser=browser)[1] == expected[1]
+
+
+def test_parameterized_route_respects_path_boundaries():
+    changes = {"src/ui.py": ("", "@app.get('/docs/{id}')\ndef page(): pass")}
+    tests = {"tests/test_direct.py": "client.get(f'/docs/{doc_id}?view=1')",
+             "tests/test_browser.py": "script = 'docs.cjs'",
+             "tests/test_admin.py": "client.get('/admin/docs/1')",
+             "tests/test_suffix.py": "client.get(f'/admin/{group}/docs/1')",
+             "tests/test_nested.py": "client.get('/docs/1/edit')"}
+    browser = {"tests/docs.cjs": "page.goto(`${base}/docs/${id}`)"}
+    assert impact(changes, tests, browser=browser) == (
+        {"tests/test_direct.py", "tests/test_browser.py"}, set())

@@ -75,6 +75,31 @@ def changed_routes(old, new):
     return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
 
 
+def python_literals(tree):
+    """Keep f-strings together so their trailing fragments cannot become paths."""
+    fragments = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            fragments.update(node.values)
+            yield "".join(part.value if isinstance(part, ast.Constant) else "${expr}"
+                          for part in node.values)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node not in fragments:
+            yield node.value
+
+
+def route_paths(literals):
+    """Extract whole URL paths, excluding query strings and fragments."""
+    for literal in literals:
+        match = re.fullmatch(r"(?:https?://[^/?#\s]+|\$\{\w+\})?(/[^?#\s]*)(?:[?#].*)?", literal)
+        if match:
+            yield match[1]
+
+
+def route_pattern(route):
+    return re.compile("/".join(r"[^/]+" if re.fullmatch(r"\{[^{}]+\}", part) else re.escape(part)
+                               for part in route.split("/")))
+
+
 def browser_links(changes, changed, tests, browser, required):
     """Map URL and asset literals to Python tests, including shared Node helpers."""
     reasons = defaultdict(set)
@@ -101,28 +126,27 @@ def browser_links(changes, changed, tests, browser, required):
         return {}
     for path in targets:
         reasons[path].add(path)
+    patterns = {route: route_pattern(route) for route in routes}
     for path, text in (*tests.items(), *browser.items()):
         if isinstance(text, bytes):
             text = text.decode()
         if not routes and not any(ext in text for ext in (".js", ".cjs", ".mjs", ".css")):
             continue
         if path in tests:
-            text = "\n".join(repr(n.value) for n in ast.walk(ast.parse(text, path))
-                             if isinstance(n, ast.Constant) and isinstance(n.value, str))
+            literals = list(python_literals(ast.parse(text, path)))
+            text = "\n".join(literals)
+        elif routes:
+            literals = (m[2] for m in re.finditer(r"""(['"`])([^'"`\r\n]*)\1""", text))
         for name in re.findall(r"[\w.-]+\.(?:cjs|mjs|js|css)\b", text):
             for script in scripts.get(name, ()):
                 watchers[script].add(path)
             if name in assets:
                 reasons[path].update(assets[name])
-        for route in routes:
-            if route == "/":
-                match = re.search(r"""['"]/['"]""", text)
-            else:
-                pattern = "/".join(r"""[^/?#'"\s]+""" if part.startswith("{") else re.escape(part)
-                                   for part in route.split("/"))
-                match = re.search(pattern + r"""(?=['"`?#\s]|$)""", text)
-            if match:
-                reasons[path].add(f"route {route}")
+        if routes:
+            paths = set(route_paths(literals))
+            for route, pattern in patterns.items():
+                if any(pattern.fullmatch(candidate) for candidate in paths):
+                    reasons[path].add(f"route {route}")
     queue = list(reasons)
     while queue:
         path = queue.pop()
