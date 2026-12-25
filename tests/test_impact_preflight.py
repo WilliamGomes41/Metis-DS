@@ -123,3 +123,30 @@ def test_asset_reference_in_browser_runner():
     browser = {"tests/check.cjs": "page.goto('/assets/layout.css')"}
     assert impact({}, tests, ["assets/layout.css"], browser) == ({"tests/test_ui.py"}, set())
     assert impact({}, tests, ["tests/check.cjs"]) == ({"tests/test_ui.py"}, set())
+
+
+@pytest.mark.parametrize("changed", [(), ("tests/test_app.py",)])
+def test_method_only_change_follows_instance(changed):
+    old = "class App:\n def run(self): pass"
+    changes = {"src/ui.py": (old, old.replace("self", "self, mode=None"))}
+    tests = {"tests/test_app.py": "from src.ui import App; app = App(); app.run()",
+             "tests/test_alias.py": "import src.ui as ui\ndef test_run():\n app: ui.App = ui.App()\n app.run()",
+             "tests/test_wrapper.py": "from src.entry import start\nstart()"}
+    production = {"src/entry.py": "from .ui import App as UI\ndef start():\n app = UI()\n app.run()"}
+    for path, code in tests.items():
+        assert impact(changes, {path: code}, changed, production=production) == ({path}, set())
+
+
+@pytest.mark.parametrize("body", [
+    "def first(): app = App()\ndef second(app): app.run()",
+    "app = App(); app = other(); app.run()",
+    "app = App(); app.stop()",
+    "if flag: app = App()\nelse: app.run()",
+    "app = App(); del app; app.run()",
+    "app = App(); run = lambda app: app.run()",
+])
+def test_unrelated_instance_is_not_method_evidence(body):
+    old = "class App:\n def run(self): pass"
+    changes = {"src/ui.py": (old, old.replace("self", "self, mode=None"))}
+    tests = {"tests/test_app.py": "from src.ui import App\n" + body}
+    assert impact(changes, tests) == (set(), {"src.ui.App.run"})

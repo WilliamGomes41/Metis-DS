@@ -170,14 +170,66 @@ def affected(changes, contracts=None):
     return symbols, formerly_local & now_bound
 
 
-def resolver(tree, path):
+class InstanceBindings(ast.NodeVisitor):
+    """Associate each receiver use with its constructor in the same scope."""
+
+    def __init__(self):
+        self.current = {}
+        self.receivers = {}
+
+    def visit_scope(self, node):
+        outer, self.current = self.current, {}
+        self.generic_visit(node)
+        self.current = outer
+
+    visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = visit_Lambda = visit_scope
+    visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = visit_scope
+
+    def visit_If(self, node):
+        self.visit(node.test)
+        before = self.current.copy()
+        for statement in node.body:
+            self.visit(statement)
+        yes, self.current = self.current, before
+        for statement in node.orelse:
+            self.visit(statement)
+        # Keep only bindings known on both paths.
+        self.current = {k: v for k, v in yes.items() if self.current.get(k) is v}
+
+    def visit_Name(self, node):
+        if isinstance(node.ctx, ast.Load):
+            if node.id in self.current:
+                self.receivers[node] = self.current[node.id]
+        else:
+            self.current.pop(node.id, None)
+
+    def visit_Assign(self, node):
+        self.visit(node.value)
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            self.visit(target)
+            if isinstance(target, ast.Name) and isinstance(node.value, ast.Call):
+                self.current[target.id] = node.value.func
+
+    def visit_AnnAssign(self, node):
+        if node.value is not None:
+            self.visit_Assign(node)
+
+
+def resolver(tree, path, methods=()):
     aliases = defaultdict(set)
     for node in ast.walk(tree):
         for name, target in imports(node, path):
             aliases[name].add(target)
 
+    instances = InstanceBindings()
+    if methods and any(isinstance(n, ast.Attribute) and n.attr in methods for n in ast.walk(tree)):
+        instances.visit(tree)
+
     def names(node):
-        if isinstance(node, ast.Name):
+        if node in instances.receivers:
+            yield from names(instances.receivers[node])
+        elif isinstance(node, ast.Name):
             yield from aliases.get(node.id, ())
         elif isinstance(node, ast.Call):
             yield from names(node.func)
@@ -193,6 +245,7 @@ def callers(production, contracts):
     impacted = defaultdict(set)
     if not contracts:
         return impacted
+    methods = {ref.rsplit(".", 1)[-1] for ref in contracts}
     direct = defaultdict(set)
     for contract in contracts:
         direct[contract.removesuffix(".__init__")].add(contract)
@@ -200,7 +253,7 @@ def callers(production, contracts):
         impacted[ref].update(reasons)
     for path, text in production.items():
         tree = ast.parse(text, path)
-        aliases, names = resolver(tree, path)
+        aliases, names = resolver(tree, path, methods)
         for name, target in bindings(tree, path):
             if target is None:
                 aliases[name].add(f"{module(path)}.{name}")
@@ -214,9 +267,9 @@ def callers(production, contracts):
     return impacted
 
 
-def references(path, text, patches):
+def references(path, text, patches, methods=()):
     tree = ast.parse(text, path)
-    aliases, names = resolver(tree, path)
+    aliases, names = resolver(tree, path, methods)
     for targets in aliases.values():
         yield from targets
     for node in ast.walk(tree):
@@ -261,6 +314,7 @@ def route_declarations(source):
 def select(changes, tests, changed_tests=(), *, browser=None, production=None, required=None):
     contracts = set()
     symbols, eager = affected(changes, contracts)
+    methods = {ref.rsplit(".", 1)[-1] for ref in contracts}
     indirect = callers(production or {}, contracts)
     if required is not None:
         required.update(contracts)
@@ -275,7 +329,7 @@ def select(changes, tests, changed_tests=(), *, browser=None, production=None, r
         if path in changed_tests:
             selected[path].add("changed")
         patches = set()
-        for ref in references(path, text, patches):
+        for ref in references(path, text, patches, methods):
             if ref.startswith("tests."):
                 consumers[ref].add(path)
                 consumers[ref.rpartition(".")[0]].add(path)
