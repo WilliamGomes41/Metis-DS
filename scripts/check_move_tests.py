@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Select and run repository tests affected by moved Python bindings before push."""
+"""Select and run repository tests affected by Python contracts, browser routes and assets before push."""
 import argparse
 import ast
 from collections import defaultdict
+import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -41,7 +43,98 @@ def module(path):
     return path.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
 
 
-def affected(changes):
+def signatures(tree):
+    """Compare call contracts, including methods, without comparing function bodies."""
+    result = {}
+    for entry in tree.body:
+        methods = isinstance(entry, ast.ClassDef)
+        for node in entry.body if methods else [entry]:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                key = f"{entry.name}.{node.name}" if methods else node.name
+                result[key] = (type(node), ast.dump(node.args), ast.dump(node.returns) if node.returns else None)
+    return result
+
+
+def changed_routes(old, new):
+    """Literal browser routes. Compare handler bodies too, not only decorators."""
+    def routes(source):
+        result = defaultdict(list)
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for dec in node.decorator_list:
+                if not (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute)
+                        and dec.func.attr in {"get", "post", "put", "patch", "delete", "api_route", "route"}):
+                    continue
+                route = dec.args[0] if dec.args else next((k.value for k in dec.keywords if k.arg == "path"), None)
+                if isinstance(route, ast.Constant) and isinstance(route.value, str) and route.value.startswith("/"):
+                    result[route.value].append(ast.dump(node))
+        return result
+
+    before, after = routes(old), routes(new)
+    return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+
+
+def browser_links(changes, changed, tests, browser, required):
+    """Map URL and asset literals to Python tests, including shared Node helpers."""
+    reasons = defaultdict(set)
+    scripts = defaultdict(set)
+    targets = {p for p in changed if p.startswith("tests/") and p.endswith((".cjs", ".js", ".mjs"))}
+    for p in browser.keys() | targets:
+        scripts[Path(p).name].add(p)
+    watchers = defaultdict(set)
+    assets = defaultdict(set)
+    for p in changed:
+        if p.startswith(("src/", "assets/")) and p.endswith((".js", ".css", ".mjs", ".cjs")):
+            assets[Path(p).name].add(p)
+    routes = {route for pair in changes.values() for route in changed_routes(*pair)}
+    if required is not None:
+        required.update(f"route {route}" for route in routes if "{" not in route)
+        required.update(targets & browser.keys())
+        required.update(p for p in changed if p in tests and p.endswith("_fixture.py"))
+    # Asset registry tests exercise versioning even when only a file's contents change.
+    registry = "src/vorming/human_annotation_scripts.py"
+    if registry in changed or any(p.startswith("src/vorming/") and p.endswith((".js", ".mjs"))
+                                  for p in changed):
+        reasons["tests/test_annotation_script_cache.py"].add("annotation script cache")
+    if not (targets or routes or assets or reasons):
+        return {}
+    for path in targets:
+        reasons[path].add(path)
+    for path, text in (*tests.items(), *browser.items()):
+        if isinstance(text, bytes):
+            text = text.decode()
+        if not routes and not any(ext in text for ext in (".js", ".cjs", ".mjs", ".css")):
+            continue
+        if path in tests:
+            text = "\n".join(repr(n.value) for n in ast.walk(ast.parse(text, path))
+                             if isinstance(n, ast.Constant) and isinstance(n.value, str))
+        for name in re.findall(r"[\w.-]+\.(?:cjs|mjs|js|css)\b", text):
+            for script in scripts.get(name, ()):
+                watchers[script].add(path)
+            if name in assets:
+                reasons[path].update(assets[name])
+        for route in routes:
+            if route == "/":
+                match = re.search(r"""['"]/['"]""", text)
+            else:
+                pattern = "/".join(r"""[^/?#'"\s]+""" if part.startswith("{") else re.escape(part)
+                                   for part in route.split("/"))
+                match = re.search(pattern + r"""(?=['"`?#\s]|$)""", text)
+            if match:
+                reasons[path].add(f"route {route}")
+    queue = list(reasons)
+    while queue:
+        path = queue.pop()
+        for parent in watchers[path]:
+            extra = reasons[path] - reasons[parent]
+            if extra:
+                reasons[parent].update(extra)
+                queue.append(parent)
+    return {p: r for p, r in reasons.items() if p.endswith(".py")}
+
+
+def affected(changes, contracts=None):
     """Old public names and dependencies whose lookup moved across import scopes."""
     symbols = set()
     formerly_local = set()
@@ -53,6 +146,14 @@ def affected(changes):
 
     for path, (old, new) in changes.items():
         before, after = ast.parse(old, path), ast.parse(new, path)
+        prior, current_signatures = signatures(before), signatures(after)
+        for key in prior:
+            if contracts is not None and key in current_signatures and current_signatures[key] != prior[key]:
+                contracts.add(f"{module(path)}.{key}")
+            if current_signatures.get(key) != prior[key]:
+                symbols.add(f"{module(path)}.{key}")
+                if key.endswith(".__init__"):
+                    symbols.add(f"{module(path)}.{key[:-9]}")
         # Include nested handlers referenced by legacy source-based tests.
         symbols.update("def " + name for name in definitions(before) - definitions(after))
         previous, current = dict(bindings(before, path)), dict(bindings(after, path))
@@ -69,21 +170,55 @@ def affected(changes):
     return symbols, formerly_local & now_bound
 
 
-def references(path, text, patches):
-    tree = ast.parse(text, path)
+def resolver(tree, path):
     aliases = defaultdict(set)
     for node in ast.walk(tree):
         for name, target in imports(node, path):
             aliases[name].add(target)
-            yield target
 
     def names(node):
         if isinstance(node, ast.Name):
             yield from aliases.get(node.id, ())
+        elif isinstance(node, ast.Call):
+            yield from names(node.func)
         elif isinstance(node, ast.Attribute):
             for prefix in names(node.value):
                 yield f"{prefix}.{node.attr}"
 
+    return aliases, names
+
+
+def callers(production, contracts):
+    """Propagate a changed contract through statically resolvable Python calls."""
+    impacted = defaultdict(set)
+    if not contracts:
+        return impacted
+    direct = defaultdict(set)
+    for contract in contracts:
+        direct[contract.removesuffix(".__init__")].add(contract)
+    for ref, reasons in direct.items():
+        impacted[ref].update(reasons)
+    for path, text in production.items():
+        tree = ast.parse(text, path)
+        aliases, names = resolver(tree, path)
+        for name, target in bindings(tree, path):
+            if target is None:
+                aliases[name].add(f"{module(path)}.{name}")
+        for fn in tree.body:
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                for call in ast.walk(fn):
+                    if isinstance(call, ast.Call):
+                        for ref in names(call.func):
+                            if ref in direct:
+                                impacted[f"{module(path)}.{fn.name}"].update(direct[ref])
+    return impacted
+
+
+def references(path, text, patches):
+    tree = ast.parse(text, path)
+    aliases, names = resolver(tree, path)
+    for targets in aliases.values():
+        yield from targets
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             if isinstance(node.ctx, ast.Store):
@@ -123,9 +258,15 @@ def route_declarations(source):
     return routes
 
 
-def select(changes, tests, changed_tests=()):
-    symbols, eager = affected(changes)
+def select(changes, tests, changed_tests=(), *, browser=None, production=None, required=None):
+    contracts = set()
+    symbols, eager = affected(changes, contracts)
+    indirect = callers(production or {}, contracts)
+    if required is not None:
+        required.update(contracts)
     selected = defaultdict(set)
+    if browser is not None:
+        selected.update(browser_links(changes, changed_tests, tests, browser, required))
     # This contract scans all production files without importing the handlers.
     if any(route_declarations(old) != route_declarations(new) for old, new in changes.values()):
         selected["tests/test_domain_workplaces_contract.py"].add("POST route declaration")
@@ -142,13 +283,19 @@ def select(changes, tests, changed_tests=()):
             while ref:
                 if ref in symbols:
                     selected[path].add(ref)
+                if ref in indirect:
+                    selected[path].update(indirect[ref])
                 ref = ref.rpartition(".")[0]
         for target in patches & eager:
             selected[path].add(target)
     # Follow shared support files and separately launched browser fixtures.
     queue = list(selected)
+    visited = set()
     while queue:
         path = queue.pop()
+        if path in visited:
+            continue
+        visited.add(path)
         # Do not expand from a test module into every suite reusing
         # unrelated helpers defined there.
         if Path(path).name.startswith("test_"):
@@ -163,6 +310,18 @@ def select(changes, tests, changed_tests=()):
             if user != path:
                 selected[user].add(path)
     return dict(selected)
+
+
+def missing_evidence(selected, paths, tests, required):
+    """Only count signals reachable from a runnable test, including fixture chains."""
+    seen = set()
+    queue = list(paths)
+    while queue:
+        path = queue.pop()
+        if path not in seen:
+            seen.add(path)
+            queue.extend(selected.get(path, ()))
+    return (set(paths) - tests.keys()) | (required - seen)
 
 
 def run_tests(paths, overlap=None):
@@ -217,6 +376,41 @@ def run_tests(paths, overlap=None):
     return 0
 
 
+BASELINE = "tests/characterization/coverage_baseline.json"
+EVIDENCE = "tests/characterization/check_evidence.py"
+
+
+def characterization(changed, baseline):
+    modules = set(json.loads(baseline)["modules"]) if baseline else set()
+    return sorted(set(changed) & (modules | {BASELINE, EVIDENCE}))
+
+
+def check_characterization():
+    """Run the same branch coverage comparison as CI with its Python AST version."""
+    python = os.environ.get("METIS_CHARACTERIZATION_PYTHON") or (
+        sys.executable if sys.version_info[:2] == (3, 12) else "python3.12")
+    cases = sorted(Path("tests/characterization").glob("test_*.py"))
+    if not cases:
+        print("Missing characterization tests.", file=sys.stderr)
+        return 1
+    with tempfile.TemporaryDirectory() as tmp:
+        report = str(Path(tmp) / "coverage.json")
+        env = dict(os.environ, COVERAGE_FILE=str(Path(tmp) / ".coverage"))
+        try:
+            subprocess.run([python, "-c", "import sys; sys.exit(sys.version_info[:2] != (3, 12))"], check=True)
+            sources = subprocess.check_output([python, EVIDENCE, "sources"], text=True).strip()
+            subprocess.run([python, "-m", "coverage", "run", "--branch", "--source=" + sources,
+                            "-m", "pytest", "-q", "-p", "scripts.pytest_move_proof",
+                            *cases], env=env, check=True)
+            subprocess.run([python, "-m", "coverage", "json", "-o", report], env=env, check=True)
+            subprocess.run([python, EVIDENCE, "coverage", report], check=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            print(f"Characterization proof failed: {error}. Use METIS_CHARACTERIZATION_PYTHON "
+                  "with the CI Python 3.12 dependencies.", file=sys.stderr)
+            return 1
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
@@ -232,30 +426,42 @@ def main():
     print(f"Checking {head} against {base}", flush=True)
     if git("rev-parse", "--show-prefix"):
         parser.error("Run from the repository root.")
-    if git("status", "--porcelain", "--", "src", "tests"):
-        parser.error("Commit src and tests first so the tested tree matches the push.")
-    changed = git("diff", "--no-renames", "--name-only", base, "HEAD", "--", "src", "tests").splitlines()
+    scope = ("src", "tests", "assets")
+    if git("status", "--porcelain", "--", *scope):
+        parser.error("Commit src, tests and assets first so the tested tree matches the push.")
+    changed = git("diff", "--no-renames", "--name-only", base, "HEAD", "--", *scope).splitlines()
     old_paths = set(git("ls-tree", "-r", "--name-only", base, "src").splitlines())
     changes = {p: (subprocess.check_output(["git", "show", f"{base}:{p}"]) if p in old_paths else "",
                    Path(p).read_bytes() if Path(p).exists() else "")
                for p in changed if p.startswith("src/") and p.endswith(".py")}
     tests = {p: Path(p).read_bytes() for p in git("ls-files", "tests/*.py").splitlines()}
-    selected = select(changes, tests, changed)
+    browser = {p: Path(p).read_bytes() for p in git("ls-files", "tests/*.cjs", "tests/*.js", "tests/*.mjs").splitlines()}
+    required = set()
+    production = {p: Path(p).read_bytes() for p in git("ls-files", "src/*.py").splitlines()} if changes else {}
+    selected = select(changes, tests, changed, browser=browser, production=production, required=required)
+    baseline = git("show", f"{base}:{BASELINE}") if git("ls-tree", "--name-only", base, BASELINE) else None
+    coverage = characterization(changed, baseline)
+    if coverage:
+        print("Characterization (Python 3.12) <-", ", ".join(coverage), flush=True)
     paths = []
     for path, reasons in sorted(selected.items()):
         print(path, "<-", ", ".join(sorted(reasons)), flush=True)
         if Path(path).name.startswith("test_"):
             paths.append(path)
     print(f"{len(paths)} test files selected", flush=True)
+    missing = missing_evidence(selected, paths, tests, required)
+    if missing:
+        parser.error("Missing regression evidence: " + ", ".join(sorted(missing)))
     if args.list:
         return 0
+    if coverage and check_characterization():
+        return 1
     if not paths:
         if selected or any(affected(changes)):
             parser.error("No consumers found for changed bindings. Add focused regression tests.")
-        return 0
-    result = run_tests(paths, args.overlap)
-    if git("rev-parse", "HEAD") != head or git("status", "--porcelain", "--", "src", "tests"):
-        parser.error("HEAD, src or tests changed during verification. Run again.")
+    result = run_tests(paths, args.overlap) if paths else 0
+    if git("rev-parse", "HEAD") != head or git("status", "--porcelain", "--", *scope):
+        parser.error("HEAD, src, assets or tests changed during verification. Run again.")
     return result
 
 

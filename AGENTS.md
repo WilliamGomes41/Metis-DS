@@ -44,11 +44,13 @@ Before every agent push and before opening a PR, follow the [agent proof procedu
 2. Run `python -m scripts.agent_proof prepare MET-… /path/to/worktree` from the trusted installation. It runs the mapped tests without tracker credentials, checks off proven criteria in Linear and reads them back. Only explicit `after-deploy` observations stay open. Report those separately.
 3. Push the same commit within 15 minutes without tracker credentials. The hook requires the recorded confirmation and reruns the local checks. Stop on any missing evidence, registration failure or changed assignment. Repeat preparation after changes. Keep the additional checks below.
 
-### Before pushing a Python move or import change
+### Before pushing changes to Python, browser routes, fixtures or assets
 
 After committing, fetch the PR base and run `python scripts/check_move_tests.py --base origin/main` from the repository root before **every push** in that PR. Use the actual remote base for other targets. Push only the checked commit after a successful run. Fix failures and missing or skipped evidence first. Record the command, SHA and results in the handoff.
 
-Use `--list` only to preview the selection. Configure PostgreSQL as above and set `METIS_BROWSER_EXECUTABLE` and `METIS_PLAYWRIGHT_MODULE` for Chromium tests. The scan follows Python names, aliases, patch targets and fixture references. Also run the affected routes and tests using dynamic imports, generated names or JavaScript directly. Selection supplements the required checks and CI.
+Use `--list` only to preview the selection. Configure PostgreSQL as above and set `METIS_BROWSER_EXECUTABLE` and `METIS_PLAYWRIGHT_MODULE` for Chromium tests. The scan follows changed Python signatures, direct callers, aliases, patches, fixture references, literal routes and browser scripts. For modules in the characterization baseline, set `METIS_CHARACTERIZATION_PYTHON` to a Python 3.12 interpreter with the CI dependencies. The check compares branch coverage and source fingerprints without updating the baseline.
+
+Review the selection against the diff. Run additional tests for dynamic imports, generated URLs, indirect callers and runtime asset loading. A matched reference alone cannot establish behavioral coverage. Selection supplements the required checks and CI.
 
 ## Done means evidence
 
