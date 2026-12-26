@@ -426,13 +426,106 @@ def route_nodes(path, source, reasons):
     return [f"{path}::{name}" for name in names]
 
 
-def local_selection(paths, tests, selected, browser):
+class BrowserCase(ast.NodeTransformer):
+    """Specialize literal fixture/script guards without executing test code."""
+
+    def __init__(self, fixture, script):
+        self.values = {"fixture": fixture, "script": script}
+
+    def visit_If(self, node):
+        match node.test:
+            case ast.Compare(left=ast.Name(id=name), ops=[ast.Eq()], comparators=[ast.Constant(value=value)]) if name in self.values:
+                branch = node.body if self.values[name] == value else node.orelse
+                if isinstance(node, ast.IfExp):
+                    return self.visit(branch)
+                return self.generic_visit(ast.Module(body=branch, type_ignores=[])).body
+        return self.generic_visit(node)
+
+    visit_IfExp = visit_If
+
+
+def browser_case(source, fixture, script):
+    tree = ast.parse(source)
+    functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+    if len(functions) != 1 or any(isinstance(n, (ast.ClassDef, ast.AsyncFunctionDef)) for n in tree.body):
+        return None
+    fn = functions[0]
+    if any(isinstance(n, ast.Name) and n.id in {"script", "fixture"} and
+           not isinstance(n.ctx, ast.Load) for n in ast.walk(fn)):
+        return None
+    BrowserCase(fixture, script).visit(tree)
+    # A nested helper without decorators, defaults or annotations has no
+    # effects until called. Retain every helper referenced by this case.
+    used = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+    for parent in ast.walk(fn):
+        if isinstance(parent, ast.Try):
+            parent.body = [n for n in parent.body if not (
+                isinstance(n, ast.FunctionDef) and n.name not in used and
+                not n.decorator_list and not n.returns and not n.args.defaults and
+                not n.args.kwonlyargs and not n.args.vararg and not n.args.kwarg and
+                not any(a.annotation for a in n.args.args + n.args.posonlyargs))]
+    return tree
+
+
+def browser_nodes(path, old, source, reasons, browser, changed, changes):
+    """Only specialize the repository's literal fixture/Chromium matrix."""
+    if not old or any(r != "changed" and not r.startswith(("route ", "tests/")) for r in reasons):
+        return [path]
+    functions = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)]
+    if len(functions) != 1 or not functions[0].name.startswith("test_"):
+        return [path]
+    fn = functions[0]
+    marks = [d for d in fn.decorator_list if isinstance(d, ast.Call)
+             and ast.unparse(d.func) == "pytest.mark.parametrize"]
+    if len(marks) != 1 or marks[0].keywords or len(marks[0].args) != 2:
+        return [path]
+    try:
+        labels, rows = map(ast.literal_eval, marks[0].args)
+    except (ValueError, SyntaxError):
+        return [path]
+    if labels != "fixture,script" or not isinstance(rows, list) or not all(
+            isinstance(row, tuple) and len(row) == 2 and
+            all(isinstance(s, str) and re.fullmatch(r"[\w.]+", s) for s in row) for row in rows):
+        return [path]
+    if len(set(rows)) != len(rows):
+        return [path]
+    probes = {}
+    modified = set()
+    for fixture, script in rows:
+        before = browser_case(old, fixture, script)
+        after = browser_case(source, fixture, script)
+        if before is None or after is None:
+            return [path]
+        node = f"{path}::{fn.name}[{fixture}-{script}]"
+        if ast.dump(before) != ast.dump(after):
+            modified.add(node)
+        # Keep calls to subsidiary scripts in their guarded case. Literal
+        # screenshot counts are metadata, not launches of the other cases.
+        for item in ast.walk(after):
+            if isinstance(item, ast.FunctionDef) and item.name == fn.name:
+                item.decorator_list = [d for d in item.decorator_list if ast.dump(d) != ast.dump(marks[0])]
+            if (isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
+                    and item.func.attr == "get" and isinstance(item.func.value, ast.Dict)
+                    and item.args and isinstance(item.args[0], ast.Name) and item.args[0].id == "script"):
+                counts = item.func.value
+                if (all(isinstance(v, ast.Constant) and type(v.value) is int for v in counts.values)
+                        and all(isinstance(k, ast.Constant) for k in counts.keys)):
+                    counts.keys, counts.values = [], []
+        probes[node + ".py"] = ast.unparse(after) + "\n" + repr(script)
+    links = browser_links(changes, changed, probes, browser, None)
+    if not reasons - {"changed"} <= set().union(*(links.get(k, set()) for k in probes)):
+        return [path]
+    return [k[:-3] for k in probes if k in links or k[:-3] in modified] or [path]
+
+
+def local_selection(paths, tests, selected, browser, *, previous=None, changed=(), changes=None):
     scripts = {Path(p).name.encode() for p in browser}
     nodes = []
     for path in paths:
         # Keep launchers intact, including indirect browser dependencies.
         if scripts.intersection(re.findall(rb"[\w.-]+\.(?:cjs|js|mjs)\b", tests[path])):
-            nodes.append(path)
+            old = previous(path) if previous and path.startswith("tests/test_browser_") else None
+            nodes.extend(browser_nodes(path, old, tests[path], selected[path], browser, changed, changes or {}))
         else:
             nodes.extend(route_nodes(path, tests[path], selected[path]))
     return nodes
@@ -629,7 +722,13 @@ def main():
     missing = missing_evidence(selected, paths, tests, required)
     if missing:
         parser.error("Missing regression evidence: " + ", ".join(sorted(missing)))
-    nodes = include_mapped(local_selection(paths, tests, selected, browser), args.mapped or ())
+    def previous(path):
+        if path not in changed:
+            return tests[path]
+        return git("show", f"{base}:{path}") if git("ls-tree", "--name-only", base, path) else None
+
+    local = local_selection(paths, tests, selected, browser, previous=previous, changed=changed, changes=changes)
+    nodes = include_mapped(local, args.mapped or ())
     print(f"{len(nodes)} local targets", flush=True)
     if args.list:
         print(*nodes, sep="\n")

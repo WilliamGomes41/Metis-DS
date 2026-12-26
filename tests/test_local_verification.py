@@ -79,3 +79,26 @@ def test_reuse(tmp_path, monkeypatch):
     report.unlink()
     with pytest.raises(ValueError):
         proof.push(*args)
+
+
+def test_browser_matrix_keeps_shared_and_indirect_dependencies():
+    path = "tests/test_browser_matrix.py"
+    source = """
+@pytest.mark.parametrize('fixture,script', [('a','first.cjs'), ('b','second.cjs'), ('c','third.cjs')])
+def test_launch(fixture, script):
+    launch(script)
+    if script == 'second.cjs':
+        launch('extra.cjs')
+"""
+    browser = {"tests/first.cjs": "require('helper.cjs')", "tests/helper.cjs": "fetch('/open')",
+               "tests/second.cjs": "", "tests/third.cjs": "", "tests/extra.cjs": ""}
+    changes = {"src/ui.py": ("", "@app.get('/open')\ndef page(): pass")}
+    reasons = {"route /open", "tests/extra.cjs"}
+    def select(new, signals):
+        return move.browser_nodes(path, source, new, signals, browser, ["tests/extra.cjs"], changes)
+
+    first, second, third = [path + "::test_launch[" + case + "]" for case in
+                            ("a-first.cjs", "b-second.cjs", "c-third.cjs")]
+    assert select(source, reasons) == [first, second]
+    assert select(source.replace("launch(script)", "other(script)"), reasons | {"changed"}) == [first, second, third]
+    assert select(source, reasons | {"tests/missing.cjs"}) == [path]
