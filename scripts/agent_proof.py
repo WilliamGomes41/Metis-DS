@@ -269,7 +269,7 @@ def compare_overlap(directory, head, base, tests):
     }
 
 
-def verify_local(tests, base, measure_head=None):
+def verify_local(tests, base, measure_head=None, *, report=None):
     # Without positional arguments pytest would collect the full CI suite.
     require(tests, "No local acceptance tests selected")
     commands = [
@@ -280,6 +280,15 @@ def verify_local(tests, base, measure_head=None):
         ["scripts/check_architecture_boundaries.py"],
         ["-m", "pytest", "-q", "tests/test_architecture_invariants.py"],
     ]
+    if report is not None:
+        from scripts.check_move_tests import bounded, LOCAL_SECONDS, move_command
+        deadline = time.monotonic() + LOCAL_SECONDS
+        for command in commands:
+            bounded([sys.executable, *command], deadline)
+        bounded(move_command(["--base", base, "--overlap", str(report), "--mapped", *tests.values()]), deadline)
+        local_results(report, tests)
+        require(time.monotonic() <= deadline, "Local verification exceeded five minutes")
+        return
     for command in commands:
         subprocess.run([sys.executable, *command], check=True)
     move = [sys.executable, "scripts/check_move_tests.py", "--base", base]
@@ -333,6 +342,40 @@ def verify_hook():
             "Chain .githooks/pre-push with arguments, stdin and failure propagation")
 
 
+def local_context(record, report, *, hook_path=None):
+    from importlib.metadata import distributions
+    # Git supplies transient hook variables. Keep the actual test configuration.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("GIT_") and k not in {"_", "PWD", "OLDPWD", "SHLVL", "PS1", "COLUMNS", "LINES"}}
+    if hook_path is not None:
+        env["PATH"] = hook_path
+    packages = sorted((d.name or "", d.version or "") for d in distributions())
+    inputs = [record, sys.executable, sys.version, str(Path.cwd()), packages, env,
+              hashlib.sha256(report.read_bytes()).hexdigest()]
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def verify_receipt(record, report):
+    unsigned = dict(record)
+    digest = unsigned.pop("verification", None)
+    message = "Missing proof or changed local environment. Repeat prepare"
+    require(report.is_file() and digest, message)
+    if digest != local_context(unsigned, report):
+        # Git prepends its exec directory when invoking hooks. Only accept
+        # that single extra entry, preserving the original search order.
+        first, separator, rest = os.environ.get("PATH", "").partition(os.pathsep)
+        require(separator and first == git("--exec-path")
+                and digest == local_context(unsigned, report, hook_path=rest), message)
+    local_results(report, record["assignment"]["tests"])
+
+
+def prepare_local(tests, base, report):
+    require(not any(os.environ.get(key) for key in ("LINEAR_API_KEY", "GITHUB_TOKEN", "GH_TOKEN")),
+            "Run tests in a credential-free checkout")
+    report.unlink(missing_ok=True)
+    verify_local(tests, base, report=report)
+
+
 def prepare_push(api, identifier):
     path = assignment_path()
     path.unlink(missing_ok=True)
@@ -344,11 +387,19 @@ def prepare_push(api, identifier):
     snapshot(head, base)
     plan = read_json(git("show", f"{head}:" + MAP.format(expected["github"])))
     tests = validate_map(plan, expected)
-    verify_mapped(tests)
+    report = path.with_suffix(".xml")
+    measure = os.environ.get("METIS_MEASURE_OVERLAP") == "1"
+    if measure:
+        verify_mapped(tests)
+    else:
+        prepare_local(tests, base, report)
     snapshot(head, base)
     confirmed = register_verified(api, expected)
     record = {"assignment": expected, "issued": int(time.time()), "head": head,
               "base": base, "branch": branch, "confirmed": confirmed}
+    if not measure:
+        record["mode"] = "combined"
+        record["verification"] = local_context(record, report)
     path.write_text(json.dumps(record))
     print(json.dumps(expected, sort_keys=True, indent=2))
 
@@ -370,7 +421,11 @@ def push(remote, url, lines):
     tests = validate_map(plan, expected)
     require(not any(os.environ.get(key) for key in ("LINEAR_API_KEY", "GITHUB_TOKEN", "GH_TOKEN")),
             "Run tests in a credential-free checkout")
-    verify_local(tests, base, head if os.environ.get("METIS_MEASURE_OVERLAP") == "1" else None)
+    if record.get("mode") == "combined" or "verification" in record:
+        verify_receipt(record, assignment_path().with_suffix(".xml"))
+    else:
+        # Legacy controllers and explicit overlap diagnostics require fresh proof.
+        verify_local(tests, base, head if os.environ.get("METIS_MEASURE_OVERLAP") == "1" else None)
     snapshot(head, base)
     require(read_json(assignment_path().read_bytes()) == record, "Assignment changed")
     print(f"PASS {expected['linear']} {head} base {base}", tests, "open after deploy", list(plan["after_deploy"]))

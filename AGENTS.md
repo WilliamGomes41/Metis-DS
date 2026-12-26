@@ -19,7 +19,7 @@ The [target architecture](docs/architecture/doelarchitectuur.md) is a proposal f
 
 ## Verify
 
-For Classes A, B and C, run these local checks before opening a PR:
+For Classes A, B and C, the trusted prepare step runs these local checks before opening a PR. Use individual commands for diagnosis only.
 
 ```sh
 python scripts/repository_preflight.py
@@ -29,7 +29,7 @@ python scripts/check_architecture_boundaries.py
 python -m pytest -q tests/test_architecture_invariants.py
 ```
 
-Also run focused tests for the changed behavior and its failure cases. Select explicit test files or node IDs. Keep all applicable lifecycle, recovery, browser, test-map and move checks. Aim for five minutes of routine local verification. If required evidence takes longer, finish it and report why.
+Also run focused tests for the changed behavior and its failure cases. Select explicit test files or node IDs. Keep all applicable lifecycle, recovery, browser, test-map and move checks. Routine local verification has a five-minute budget across the checks in prepare. Preview move selection with --list. A broad selection requires a specific failure risk in METIS_LOCAL_RISK before execution. Record the risk in the handoff. A reason never extends the deadline. On timeout, stop, report the expensive phase and resolve its cause. Incomplete evidence blocks push.
 
 GitHub Actions runs the full suite in parallel for the PR. Only repeat the full suite locally when a specific problem requires it (for example, reproducing a failure that depends on suite order). Record the reason before starting and include it in the PR. A local run cannot replace required CI on the current revision.
 
@@ -41,14 +41,16 @@ For setup and test-database configuration, use [STACK_SETUP_BASELINE.md](docs/ST
 Before every agent push and before opening a PR, follow the [agent proof procedure](docs/change-contracts/1340-agent-control.md). Enable the executable repository hook with `git config --local core.hooksPath .githooks` in the agent clone. Preserve any existing hooks. Never bypass the hook or manufacture an assignment file.
 
 1. Review each Linear criterion against its exact test and the behavior it proves. Resolve gaps first. Use an independent session for the required counterexample.
-2. Run `python -m scripts.agent_proof prepare MET-… /path/to/worktree` from the trusted installation. It runs the mapped tests without tracker credentials, checks off proven criteria in Linear and reads them back. Only explicit `after-deploy` observations stay open. Report those separately.
-3. Push the same commit within 15 minutes without tracker credentials. The hook requires the recorded confirmation and reruns the local checks. Stop on any missing evidence, registration failure or changed assignment. Repeat preparation after changes. Keep the additional checks below.
+2. Run `python -m scripts.agent_proof prepare MET-… /path/to/worktree` from the trusted installation. It runs the baseline checks and combines move and mapped tests without tracker credentials, checks off proven criteria in Linear and reads them back. Only explicit `after-deploy` observations stay open. Report those separately.
+3. Push the same commit within 15 minutes without tracker credentials. The hook validates confirmation, checked revision, base, test environment and saved JUnit evidence. Repeat prepare if any of these change. Stop on any missing evidence, registration failure or changed assignment. Repeat preparation after changes. Keep the additional checks below.
 
 ### Before pushing changes to Python, browser routes, fixtures or assets
 
-After committing, fetch the PR base and run `python scripts/check_move_tests.py --base origin/main` from the repository root before **every push** in that PR. Use the actual remote base for other targets. Push only the checked commit after a successful run. Fix failures and missing or skipped evidence first. Record the command, SHA and results in the handoff.
+After committing, fetch the PR base. Prepare includes the move check for every push. Do not separately rerun it. Preview with `python scripts/check_move_tests.py --base origin/main --list`. Use the actual remote base for other targets. Push only the checked commit after a successful run. Fix failures and missing or skipped evidence first. Record the command, SHA and results in the handoff.
 
 Use `--list` only to preview the selection. Configure PostgreSQL as above and set `METIS_BROWSER_EXECUTABLE` and `METIS_PLAYWRIGHT_MODULE` for Chromium tests. The scan follows changed Python signatures, direct callers, aliases, patches, fixture references, literal routes and browser scripts. For modules in the characterization baseline, set `METIS_CHARACTERIZATION_PYTHON` to a Python 3.12 interpreter with the CI dependencies. The check compares branch coverage and source fingerprints without updating the baseline.
+
+For a change confined to ConsoleError handlers within existing GET or POST routes, prepare can replace URL-only matches with a changed, mapped HTTP test. Each affected method and path must return both 401 and 403 in the mapped tests. Missing responses block verification. Changed scripts, fixtures, non-route dependencies and characterization remain required. Include characterization in the estimate. Split unrelated harness changes into separate work before retrying an oversized plan. The standalone preview without a test map shows the broader selection.
 
 Review the selection against the diff. Run additional tests for dynamic imports, generated URLs, indirect callers and runtime asset loading. A matched reference alone cannot establish behavioral coverage. Selection supplements the required checks and CI.
 

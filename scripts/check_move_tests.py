@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
+import time
 import subprocess
 import sys
 import tempfile
@@ -402,10 +404,277 @@ def missing_evidence(selected, paths, tests, required):
     return (set(paths) - tests.keys()) | (required - seen)
 
 
-def run_tests(paths, overlap=None):
+def route_nodes(path, source, reasons):
+    """Narrow only file-local route hits. Shared code keeps the entire file."""
+    if not reasons or any(not r.startswith("route ") for r in reasons):
+        return [path]
+    patterns = [route_pattern(r[6:]) for r in reasons]
+    tree = ast.parse(source, path)
+    names = []
+    for node in tree.body:
+        if not any(pattern.fullmatch(url) for url in route_paths(python_literals(node))
+                   for pattern in patterns):
+            continue
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith("test_"):
+            return [path]
+        names.append(node.name)
+    # A browser script may supply a route without a literal in the Python test.
+    if not names or len(set(names)) != len(names):
+        return [path]
+    if any(isinstance(n, ast.Name) and n.id in names for n in ast.walk(tree)):
+        return [path]
+    return [f"{path}::{name}" for name in names]
+
+
+class BrowserCase(ast.NodeTransformer):
+    """Specialize literal fixture/script guards without executing test code."""
+
+    def __init__(self, fixture, script):
+        self.values = {"fixture": fixture, "script": script}
+
+    def visit_If(self, node):
+        match node.test:
+            case ast.Compare(left=ast.Name(id=name), ops=[ast.Eq()], comparators=[ast.Constant(value=value)]) if name in self.values:
+                branch = node.body if self.values[name] == value else node.orelse
+                if isinstance(node, ast.IfExp):
+                    return self.visit(branch)
+                return self.generic_visit(ast.Module(body=branch, type_ignores=[])).body
+        return self.generic_visit(node)
+
+    visit_IfExp = visit_If
+
+
+def browser_case(source, fixture, script):
+    tree = ast.parse(source)
+    functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+    if len(functions) != 1 or any(isinstance(n, (ast.ClassDef, ast.AsyncFunctionDef)) for n in tree.body):
+        return None
+    fn = functions[0]
+    if any(isinstance(n, ast.Name) and n.id in {"script", "fixture"} and
+           not isinstance(n.ctx, ast.Load) for n in ast.walk(fn)):
+        return None
+    BrowserCase(fixture, script).visit(tree)
+    # A nested helper without decorators, defaults or annotations has no
+    # effects until called. Retain every helper referenced by this case.
+    used = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+    for parent in ast.walk(fn):
+        if isinstance(parent, ast.Try):
+            parent.body = [n for n in parent.body if not (
+                isinstance(n, ast.FunctionDef) and n.name not in used and
+                not n.decorator_list and not n.returns and not n.args.defaults and
+                not n.args.kwonlyargs and not n.args.vararg and not n.args.kwarg and
+                not any(a.annotation for a in n.args.args + n.args.posonlyargs))]
+    return tree
+
+
+def browser_nodes(path, old, source, reasons, browser, changed, changes):
+    """Only specialize the repository's literal fixture/Chromium matrix."""
+    if not old or any(r != "changed" and not r.startswith(("route ", "tests/")) for r in reasons):
+        return [path]
+    functions = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)]
+    if len(functions) != 1 or not functions[0].name.startswith("test_"):
+        return [path]
+    fn = functions[0]
+    marks = [d for d in fn.decorator_list if isinstance(d, ast.Call)
+             and ast.unparse(d.func) == "pytest.mark.parametrize"]
+    if len(marks) != 1 or marks[0].keywords or len(marks[0].args) != 2:
+        return [path]
+    try:
+        labels, rows = map(ast.literal_eval, marks[0].args)
+    except (ValueError, SyntaxError):
+        return [path]
+    if labels != "fixture,script" or not isinstance(rows, list) or not all(
+            isinstance(row, tuple) and len(row) == 2 and
+            all(isinstance(s, str) and re.fullmatch(r"[\w.]+", s) for s in row) for row in rows):
+        return [path]
+    if len(set(rows)) != len(rows):
+        return [path]
+    probes = {}
+    modified = set()
+    for fixture, script in rows:
+        before = browser_case(old, fixture, script)
+        after = browser_case(source, fixture, script)
+        if before is None or after is None:
+            return [path]
+        node = f"{path}::{fn.name}[{fixture}-{script}]"
+        if ast.dump(before) != ast.dump(after):
+            modified.add(node)
+        # Keep calls to subsidiary scripts in their guarded case. Literal
+        # screenshot counts are metadata, not launches of the other cases.
+        for item in ast.walk(after):
+            if isinstance(item, ast.FunctionDef) and item.name == fn.name:
+                item.decorator_list = [d for d in item.decorator_list if ast.dump(d) != ast.dump(marks[0])]
+            if (isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
+                    and item.func.attr == "get" and isinstance(item.func.value, ast.Dict)
+                    and item.args and isinstance(item.args[0], ast.Name) and item.args[0].id == "script"):
+                counts = item.func.value
+                if (all(isinstance(v, ast.Constant) and type(v.value) is int for v in counts.values)
+                        and all(isinstance(k, ast.Constant) for k in counts.keys)):
+                    counts.keys, counts.values = [], []
+        probes[node + ".py"] = ast.unparse(after) + "\n" + repr(script)
+    links = browser_links(changes, changed, probes, browser, None)
+    if not reasons - {"changed"} <= set().union(*(links.get(k, set()) for k in probes)):
+        return [path]
+    return [k[:-3] for k in probes if k in links or k[:-3] in modified] or [path]
+
+
+def local_selection(paths, tests, selected, browser, *, previous=None, changed=(), changes=None):
+    scripts = {Path(p).name.encode() for p in browser}
+    nodes = []
+    for path in paths:
+        # Keep launchers intact, including indirect browser dependencies.
+        if scripts.intersection(re.findall(rb"[\w.-]+\.(?:cjs|js|mjs)\b", tests[path])):
+            old = previous(path) if previous and path.startswith("tests/test_browser_") else None
+            nodes.extend(browser_nodes(path, old, tests[path], selected[path], browser, changed, changes or {}))
+        else:
+            nodes.extend(route_nodes(path, tests[path], selected[path]))
+    return nodes
+
+
+def include_mapped(nodes, mapped):
+    result = list(nodes)
+    for node in mapped:
+        if not any(node == parent or node.startswith((parent + "::", parent + "[")) for parent in result):
+            result.append(node)
+    return result
+
+
+LOCAL_SECONDS = 300
+
+
+def bounded(command, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Local verification paused at five minutes. No proof.")
+    env = dict(os.environ, METIS_LOCAL_DEADLINE=str(deadline))
+    with subprocess.Popen(command, start_new_session=True, env=env) as process:
+        try:
+            code = process.wait(timeout=remaining)
+        except BaseException as exc:
+            # pytest can have a server, Chromium and Node children.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if isinstance(exc, subprocess.TimeoutExpired):
+                raise TimeoutError(f"Local verification paused after five minutes in {command[:3]}. No proof.") from exc
+            raise
+        if code:
+            raise subprocess.CalledProcessError(code, command)
+
+
+def check_budget(count, browsers, remaining, reason, *, characterization=False):
+    # Planning estimate only. A deadline still applies to an explained run.
+    estimate = count - browsers + 60 * browsers + (120 if characterization else 0)
+    print(f"Local selection: {count} cases ({browsers} browser), estimate {estimate}s, "
+          f"{remaining:.0f}s remaining", flush=True)
+    if estimate > remaining:
+        if not reason.strip():
+            raise ValueError("Broad selection paused. Inspect --list and record METIS_LOCAL_RISK before retrying.")
+        print("Additional local risk:", reason, flush=True)
+
+
+def pytest_configure(config):
+    # The deadline belongs to the scheduler, not to the evidence environment.
+    config.metis_observed = set()
+    config.metis_deadline = float(os.environ.pop("METIS_LOCAL_DEADLINE"))
+
+
+def pytest_collection_finish(session):
+    # Loaded explicitly only by the local move runner, after parametrization.
+    import pytest
+    browsers = sum(Path(item.path).name.startswith("test_browser") for item in session.items)
+    try:
+        check_budget(len(session.items), browsers,
+                     session.config.metis_deadline - time.monotonic(),
+                     os.environ.get("METIS_LOCAL_RISK", ""))
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+
+
+def error_routes(changes, mapped, selected):
+    """Only specialize existing literal endpoints changed inside ConsoleError handlers."""
+    covered = {reason for node in mapped for reason in selected.get(node.split("::")[0], ())
+               if "changed" in selected.get(node.split("::")[0], ())}
+    routes = set()
+    for before, after in changes.values():
+        affected_paths = changed_routes(before, after)
+        if not affected_paths:
+            continue
+        def normalized(source):
+            tree = ast.parse(source)
+            for item in ast.walk(tree):
+                if isinstance(item, ast.ExceptHandler) and isinstance(item.type, ast.Name) and item.type.id == "ConsoleError":
+                    item.name, item.body = None, [ast.Pass()]
+            return ast.unparse(tree)
+
+        if changed_routes(normalized(before), normalized(after)):
+            return set()
+        unchanged = {ast.dump(item) for item in ast.walk(ast.parse(before))
+                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        for item in ast.walk(ast.parse(after)):
+            if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if ast.dump(item) in unchanged:
+                continue
+            for dec in item.decorator_list:
+                if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute) and dec.args:
+                    path = dec.args[0]
+                    if isinstance(path, ast.Constant) and path.value in affected_paths:
+                        if dec.func.attr not in ("get", "post") or "{" in path.value:
+                            return set()
+                        routes.add((dec.func.attr.upper(), path.value))
+        if not affected_paths <= {path for _, path in routes}:
+            return set()
+    return routes if all(f"route {path}" in covered for _, path in routes) else set()
+
+
+def pytest_addoption(parser):
+    parser.addoption("--metis-route-proof")
+
+
+def pytest_runtest_call(item):
+    proof = item.config.getoption("--metis-route-proof")
+    if not proof:
+        return
+    routes, mapped = json.loads(proof)
+    if item.nodeid not in mapped:
+        return
+    from starlette.testclient import TestClient
+    original = TestClient.send
+
+    def observe(client, request, **kwargs):
+        response = original(client, request, **kwargs)
+        if (isinstance(client, TestClient) and not response.history
+                and response.request is request):
+            item.config.metis_observed.add((request.method, request.url.path, response.status_code))
+        return response
+
+    TestClient.send = observe
+    item.addfinalizer(lambda: setattr(TestClient, "send", original))
+
+
+def pytest_sessionfinish(session, exitstatus):
+    proof = session.config.getoption("--metis-route-proof")
+    if proof and not exitstatus:
+        routes, _ = json.loads(proof)
+        required = {(method, path, status) for method, path in routes for status in (401, 403)}
+        missing = required - session.config.metis_observed
+        if missing:
+            print("Missing mapped HTTP evidence:", sorted(missing))
+            session.exitstatus = 1
+        else:
+            print(f"Verified mapped HTTP responses: {len(required)}")
+
+
+def run_tests(paths, overlap=None, route_proof=None):
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "results.xml"
         plugin = ["-p", "scripts.pytest_overlap"] if overlap else []
+        if route_proof:
+            plugin += ["--metis-route-proof", json.dumps(route_proof)]
+        if "METIS_LOCAL_DEADLINE" in os.environ:
+            plugin += ["-p", "scripts.check_move_tests"]
         result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs",
                                  "-p", "scripts.pytest_move_proof", f"--junitxml={report}", *plugin, *paths])
         if result.returncode:
@@ -494,6 +763,7 @@ def main():
     parser.add_argument("--base", required=True)
     parser.add_argument("--overlap", type=Path, help="copy temporary JUnit for local comparison")
     parser.add_argument("--list", action="store_true", help="preview only, no test proof")
+    parser.add_argument("--mapped", nargs="+", help="include exact local acceptance nodes")
     args = parser.parse_args()
 
     def git(*parts):
@@ -530,18 +800,50 @@ def main():
     missing = missing_evidence(selected, paths, tests, required)
     if missing:
         parser.error("Missing regression evidence: " + ", ".join(sorted(missing)))
+    def previous(path):
+        if path not in changed:
+            return tests[path]
+        return git("show", f"{base}:{path}") if git("ls-tree", "--name-only", base, path) else None
+
+    routes = error_routes(changes, args.mapped or (), selected)
+    if routes:
+        print("Require mapped 401 and 403 responses for", sorted(routes), flush=True)
+        selected = {path: reasons - {f"route {url}" for _, url in routes}
+                    for path, reasons in selected.items()}
+        paths = [p for p in paths if selected[p]]
+    local = local_selection(paths, tests, selected, browser, previous=previous, changed=changed, changes={} if routes else changes)
+    nodes = include_mapped(local, args.mapped or ())
+    print(f"{len(nodes)} local targets", flush=True)
     if args.list:
+        print(*nodes, sep="\n")
         return 0
-    if coverage and check_characterization():
-        return 1
+    if "METIS_LOCAL_DEADLINE" in os.environ:
+        check_budget(len(nodes), sum(Path(n).name.startswith("test_browser") for n in nodes),
+                     float(os.environ["METIS_LOCAL_DEADLINE"]) - time.monotonic(),
+                     os.environ.get("METIS_LOCAL_RISK", ""), characterization=bool(coverage))
     if not paths:
         if selected or any(affected(changes)):
             parser.error("No consumers found for changed bindings. Add focused regression tests.")
-    result = run_tests(paths, args.overlap) if paths else 0
+    proof = (sorted(routes), args.mapped) if routes else None
+    result = run_tests(nodes, args.overlap, proof) if nodes else 0
+    if not result and coverage and check_characterization():
+        return 1
     if git("rev-parse", "HEAD") != head or git("status", "--porcelain", "--", *scope):
         parser.error("HEAD, src, assets or tests changed during verification. Run again.")
     return result
 
 
+def move_command(arguments):
+    return [sys.executable, "-c", "from scripts.check_move_tests import main; raise SystemExit(main())",
+            *arguments]
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    if "--list" in sys.argv:
+        sys.exit(main())
+    try:
+        bounded(move_command(sys.argv[1:]), time.monotonic() + LOCAL_SECONDS)
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
+    except TimeoutError as error:
+        sys.exit(str(error))
