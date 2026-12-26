@@ -35,6 +35,7 @@ _EVENTS = {
     "log_record": fields("level logger message", error=_ERROR),
     "unhandled_exception": fields("origin", error=_ERROR),
     "annotation_application_proposal_offered": fields("dropped", offered=_ROLES),
+    "annotation_document_search": fields("role status offered"),
     "annotation_field_model_request": fields("task"),
     "annotation_field_search": fields("task status offered elapsed_ms"),
     "annotation_application_proposal_answered": fields(accepted=_ROLES, declined=_ROLES,
