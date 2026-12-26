@@ -536,7 +536,8 @@ def six_criteria(reference):
 def test_interactive_issue_rejected_before_verification(local_registration, monkeypatch):
     api, path = local_registration
     monkeypatch.setattr(proof, "prepare_local", lambda *args: pytest.fail("ran tests"))
-    for reference in (ISSUE_TAG, "\n  " + ISSUE_TAG):
+    for reference in (ISSUE_TAG, "\n  " + ISSUE_TAG, f"``a`b`` {ISSUE_TAG} `foo`",
+                      rf"\`{ISSUE_TAG}`"):
         api.row["description"] = six_criteria(reference)
         for operation in (proof.live, proof.prepare_push):
             with pytest.raises(ValueError, match="AC6.*inline code"):
@@ -551,7 +552,8 @@ def test_literal_issue_reference_preserves_map():
     assert proof.register_verified(api, original) == [f"AC{i}" for i in range(1, 7)]
     assert proof.live(api, "MET-211") == original
     assert ISSUE_TAG in api.writes[0] and "`MET-339`" in api.writes[0]
-    for literal in (f"`{ISSUE_TAG}`", "[MET-339](https://linear.app/example/issue/MET-339)"):
+    for literal in (f"`{ISSUE_TAG}`", f"``a`b {ISSUE_TAG}``",
+                    "[MET-339](https://linear.app/example/issue/MET-339)"):
         assert len(proof.criteria(six_criteria(literal))) == 6
 
 

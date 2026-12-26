@@ -24,6 +24,8 @@ UPDATE = """mutation RegisterProof($id: String!, $description: String!) {
   issueUpdate(id: $id, input: {description: $description}) { success }
 }"""
 TASK = re.compile(r"^([ \t]*[-*] \[)([ xX])\]\s+(.+)$")
+# Inline code closes with a backtick run of exactly the opening length.
+INLINE_CODE = re.compile(r"(?<![\\`])(?:\\\\)*(`+)(?!`).*?(?<!`)\1(?!`)")
 MAP = "docs/change-contracts/{}-agent-proof.json"
 BLOCKED = {"needs-info", "needs-triage", "ready-for-human", "wontfix"}
 
@@ -62,7 +64,7 @@ def criteria(description):
     require(rows, "No Linear acceptance criteria")
     for i, row in enumerate(rows, 1):
         # Inspect markup only. Keep the original text, including code, in the hash.
-        prose = re.sub(r"(`+)[^`]+\1", " ", row)
+        prose = INLINE_CODE.sub(" ", row)
         require(not re.search(r"<issue\s+[^>]*/>", prose),
                 f"AC{i}: use inline code for the issue identifier and move the link to context")
     # Hash rather than publish the Linear text. A reordered or edited row needs a new map.
