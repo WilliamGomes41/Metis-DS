@@ -1,0 +1,22 @@
+{
+  "linear": "MET-395",
+  "github": 1716,
+  "tests": {
+    "AC1": "tests/test_nox_brand_assets.py::test_two_renders_read_each_asset_once",
+    "AC2": "tests/test_nox_brand_assets.py::test_asset_refresh_and_read_recovery",
+    "AC3": "tests/test_nox_brand_assets.py::test_asset_errors_keep_page_renderable",
+    "AC4": "tests/test_nox_brand_assets.py::test_reviewed_golden_asset_versions",
+    "AC5": "tests/test_nox_brand_assets.py::test_characterization_preserves_paths_and_tags",
+    "AC6": "tests/test_wave_c_deploy_packaging.py::test_zip_rejects_missing_page_readiness_before_stamping"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "1853bf086329f30198700885efe8c0bdfcb68231d72fe89a2b452cad9b5d74c0",
+    "AC2": "71fe41ea00e83d62808f5c0f700feb6313c75432572c010fac51a6b6ec5e999a",
+    "AC3": "1ece1342d28d7ef82db5f50b3d937d4ac76cf617ee695ea0c217dbb3be419fa3",
+    "AC4": "5184737d320ae384512f170dbcd4fbfa62bba0d25b7646d1b1380a3ff5327f84",
+    "AC5": "c277d164264bb0c3183466c5ffeb2e1cde69c47c37ef315f87e1c2a7fc9de8cd",
+    "AC6": "86254080cdc2de93710d18ccba39549cfbd091431584709d72e05c04899ce756"
+  }
+}
