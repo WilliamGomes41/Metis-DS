@@ -176,3 +176,44 @@ def test_request():
     path.write_text(path.read_text().replace("and False", "and True"))
     result = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=20)
     assert result.returncode and "Missing mapped HTTP evidence" in result.stdout
+
+
+def test_receipt_survives_git_pre_push_path(tmp_path, monkeypatch):
+    """Use a real Git hook and local remote, without network or tracker access."""
+    import os
+    from pathlib import Path
+    import subprocess
+
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.chdir(tmp_path)
+    for name in list(os.environ):
+        if name.startswith("GIT_") or name in {"GH_TOKEN", "GITHUB_TOKEN", "LINEAR_API_KEY"}:
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("PYTHONPATH", str(root))
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+    proof.git("init", "-q", "-b", "work")
+    proof.git("init", "-q", "--bare", "remote.git")
+    proof.git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+              "commit", "--allow-empty", "-qm", "test")
+    proof.git("config", "core.hooksPath", ".git/hooks")
+    hook = Path(".git/hooks/pre-push")
+    hook.write_text("""#!/bin/sh
+exec python -c '
+from scripts import agent_proof as proof
+from pathlib import Path
+proof.verify_receipt(proof.read_json(Path("receipt.json").read_text()), Path("proof.xml"))
+print("verified by hook")
+'
+""")
+    hook.chmod(0o755)
+    report = Path("proof.xml")
+    report.write_text('<testsuite><testcase classname="tests.test_example" name="test_delivery"/></testsuite>')
+    record = {"assignment": {"tests": {"AC1": "tests/test_example.py::test_delivery"}}}
+    record["verification"] = proof.local_context(record, report)
+    Path("receipt.json").write_text(json.dumps(record))
+    command = ["git", "push", "--dry-run", "remote.git", "HEAD:refs/heads/work"]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0 and "verified by hook" in result.stdout + result.stderr, result.stderr
+    monkeypatch.setenv("PATH", os.environ["PATH"] + os.pathsep + str(tmp_path))
+    result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+    assert result.returncode and "changed local environment" in result.stderr

@@ -342,11 +342,13 @@ def verify_hook():
             "Chain .githooks/pre-push with arguments, stdin and failure propagation")
 
 
-def local_context(record, report):
+def local_context(record, report, *, hook_path=None):
     from importlib.metadata import distributions
     # Git supplies transient hook variables. Keep the actual test configuration.
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith("GIT_") and k not in {"_", "PWD", "OLDPWD", "SHLVL", "PS1"}}
+           if not k.startswith("GIT_") and k not in {"_", "PWD", "OLDPWD", "SHLVL", "PS1", "COLUMNS", "LINES"}}
+    if hook_path is not None:
+        env["PATH"] = hook_path
     packages = sorted((d.name or "", d.version or "") for d in distributions())
     inputs = [record, sys.executable, sys.version, str(Path.cwd()), packages, env,
               hashlib.sha256(report.read_bytes()).hexdigest()]
@@ -356,8 +358,14 @@ def local_context(record, report):
 def verify_receipt(record, report):
     unsigned = dict(record)
     digest = unsigned.pop("verification", None)
-    require(report.is_file() and digest == local_context(unsigned, report),
-            "Missing proof or changed local environment. Repeat prepare")
+    message = "Missing proof or changed local environment. Repeat prepare"
+    require(report.is_file() and digest, message)
+    if digest != local_context(unsigned, report):
+        # Git prepends its exec directory when invoking hooks. Only accept
+        # that single extra entry, preserving the original search order.
+        first, separator, rest = os.environ.get("PATH", "").partition(os.pathsep)
+        require(separator and first == git("--exec-path")
+                and digest == local_context(unsigned, report, hook_path=rest), message)
     local_results(report, record["assignment"]["tests"])
 
 
