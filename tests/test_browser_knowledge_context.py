@@ -87,6 +87,10 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                                env=env, cwd=root, check=True, timeout=90)
 
             run_browser_check(script)
+            if script == 'browser_human_review_check.cjs':
+                # Recovery must reach Review with a newly built version of the same object.
+                result = json.loads((tmp_path / 'human-review-result.json').read_text())
+                assert result['current'] and result['current'] != result['previous']
             expected_screenshots = {'browser_guideline_selection_check.cjs':5,
                                     'browser_guided_annotation_check.cjs':9,
                                     'browser_quality_refresh_check.cjs':4,'browser_annotation_suggestions_check.cjs':7,
