@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from src import console_release_v1 as release, nox_knowledge_v1 as knowledge
+from src.console.error_status import annotation_error_status
 from src.console_error import ConsoleError
 from src.console_presentation_v1 import COOKIE
 from src.request_diagnostics_v1 import deployed_commit
@@ -156,8 +157,8 @@ def install(app, console, require):
             return reply(200, text=text)
         except ValidationError:
             return reply(422)
-        except ConsoleError:
-            return reply(403)
+        except ConsoleError as exc:
+            return reply(annotation_error_status(exc.code, fallback=403))
         except (ValueError, OSError):
             return reply(502)
 
@@ -224,5 +225,5 @@ def install(app, console, require):
                          context_id=command.context_id, action=command.action, **extra)
         except ValidationError:
             return reply(422)
-        except ConsoleError:
-            return reply(403)
+        except ConsoleError as exc:
+            return reply(annotation_error_status(exc.code, fallback=403))

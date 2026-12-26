@@ -46,6 +46,7 @@ from src.review.review_submit_ui_v1 import install_review_submit_route
 from src.console.console_accounts_ui_v1 import install_account_routes, install_session_routes
 from src.console.console_help_ui_v1 import install_console_info, install_task_instructions
 from src.console.console_home_ui_v1 import install_home_routes
+from src.console.error_status import console_error_status
 from src.console.insight_routes import install_insight_workspace
 from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
@@ -166,7 +167,7 @@ def create_console_app(
             account = _current(_request)
         except ConsoleError:
             return identity_unavailable_response(_page)
-        status = 401 if exc.code in {"not_authenticated", "invalid_credentials"} else 403 if "role_required" in exc.code or exc.code in {"entra_access_denied", "entra_local_auth_disabled"} else 400
+        status = console_error_status(exc.code)
         if submitted_revision is not None:
             from src.review.review_passage_read_v1 import PREFIX
             if submitted_revision.startswith(PREFIX):
