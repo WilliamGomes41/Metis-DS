@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
+import time
 import subprocess
 import sys
 import tempfile
@@ -402,10 +404,106 @@ def missing_evidence(selected, paths, tests, required):
     return (set(paths) - tests.keys()) | (required - seen)
 
 
+def route_nodes(path, source, reasons):
+    """Narrow only file-local route hits. Shared code keeps the entire file."""
+    if not reasons or any(not r.startswith("route ") for r in reasons):
+        return [path]
+    patterns = [route_pattern(r[6:]) for r in reasons]
+    tree = ast.parse(source, path)
+    names = []
+    for node in tree.body:
+        if not any(pattern.fullmatch(url) for url in route_paths(python_literals(node))
+                   for pattern in patterns):
+            continue
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith("test_"):
+            return [path]
+        names.append(node.name)
+    # A browser script may supply a route without a literal in the Python test.
+    if not names or len(set(names)) != len(names):
+        return [path]
+    if any(isinstance(n, ast.Name) and n.id in names for n in ast.walk(tree)):
+        return [path]
+    return [f"{path}::{name}" for name in names]
+
+
+def local_selection(paths, tests, selected, browser):
+    scripts = {Path(p).name.encode() for p in browser}
+    nodes = []
+    for path in paths:
+        # Keep launchers intact, including indirect browser dependencies.
+        if scripts.intersection(re.findall(rb"[\w.-]+\.(?:cjs|js|mjs)\b", tests[path])):
+            nodes.append(path)
+        else:
+            nodes.extend(route_nodes(path, tests[path], selected[path]))
+    return nodes
+
+
+def include_mapped(nodes, mapped):
+    result = list(nodes)
+    for node in mapped:
+        if not any(node == parent or node.startswith((parent + "::", parent + "[")) for parent in result):
+            result.append(node)
+    return result
+
+
+LOCAL_SECONDS = 300
+
+
+def bounded(command, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Local verification paused at five minutes. No proof.")
+    env = dict(os.environ, METIS_LOCAL_DEADLINE=str(deadline))
+    with subprocess.Popen(command, start_new_session=True, env=env) as process:
+        try:
+            code = process.wait(timeout=remaining)
+        except BaseException as exc:
+            # pytest can have a server, Chromium and Node children.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if isinstance(exc, subprocess.TimeoutExpired):
+                raise TimeoutError(f"Local verification paused after five minutes in {command[:3]}. No proof.") from exc
+            raise
+        if code:
+            raise subprocess.CalledProcessError(code, command)
+
+
+def check_budget(count, browsers, remaining, reason):
+    # Planning estimate only. A deadline still applies to an explained run.
+    estimate = count - browsers + 60 * browsers
+    print(f"Local selection: {count} cases ({browsers} browser), estimate {estimate}s, "
+          f"{remaining:.0f}s remaining", flush=True)
+    if estimate > remaining:
+        if not reason.strip():
+            raise ValueError("Broad selection paused. Inspect --list and record METIS_LOCAL_RISK before retrying.")
+        print("Additional local risk:", reason, flush=True)
+
+
+def pytest_configure(config):
+    # The deadline belongs to the scheduler, not to the evidence environment.
+    config.metis_deadline = float(os.environ.pop("METIS_LOCAL_DEADLINE"))
+
+
+def pytest_collection_finish(session):
+    # Loaded explicitly only by the local move runner, after parametrization.
+    import pytest
+    browsers = sum(Path(item.path).name.startswith("test_browser") for item in session.items)
+    try:
+        check_budget(len(session.items), browsers,
+                     session.config.metis_deadline - time.monotonic(),
+                     os.environ.get("METIS_LOCAL_RISK", ""))
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+
+
 def run_tests(paths, overlap=None):
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "results.xml"
         plugin = ["-p", "scripts.pytest_overlap"] if overlap else []
+        if "METIS_LOCAL_DEADLINE" in os.environ:
+            plugin += ["-p", "scripts.check_move_tests"]
         result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs",
                                  "-p", "scripts.pytest_move_proof", f"--junitxml={report}", *plugin, *paths])
         if result.returncode:
@@ -494,6 +592,7 @@ def main():
     parser.add_argument("--base", required=True)
     parser.add_argument("--overlap", type=Path, help="copy temporary JUnit for local comparison")
     parser.add_argument("--list", action="store_true", help="preview only, no test proof")
+    parser.add_argument("--mapped", nargs="+", help="include exact local acceptance nodes")
     args = parser.parse_args()
 
     def git(*parts):
@@ -530,18 +629,37 @@ def main():
     missing = missing_evidence(selected, paths, tests, required)
     if missing:
         parser.error("Missing regression evidence: " + ", ".join(sorted(missing)))
+    nodes = include_mapped(local_selection(paths, tests, selected, browser), args.mapped or ())
+    print(f"{len(nodes)} local targets", flush=True)
     if args.list:
+        print(*nodes, sep="\n")
         return 0
-    if coverage and check_characterization():
-        return 1
+    if "METIS_LOCAL_DEADLINE" in os.environ:
+        check_budget(len(nodes), sum(Path(n).name.startswith("test_browser") for n in nodes),
+                     float(os.environ["METIS_LOCAL_DEADLINE"]) - time.monotonic(),
+                     os.environ.get("METIS_LOCAL_RISK", ""))
     if not paths:
         if selected or any(affected(changes)):
             parser.error("No consumers found for changed bindings. Add focused regression tests.")
-    result = run_tests(paths, args.overlap) if paths else 0
+    result = run_tests(nodes, args.overlap) if nodes else 0
+    if not result and coverage and check_characterization():
+        return 1
     if git("rev-parse", "HEAD") != head or git("status", "--porcelain", "--", *scope):
         parser.error("HEAD, src, assets or tests changed during verification. Run again.")
     return result
 
 
+def move_command(arguments):
+    return [sys.executable, "-c", "from scripts.check_move_tests import main; raise SystemExit(main())",
+            *arguments]
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    if "--list" in sys.argv:
+        sys.exit(main())
+    try:
+        bounded(move_command(sys.argv[1:]), time.monotonic() + LOCAL_SECONDS)
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
+    except TimeoutError as error:
+        sys.exit(str(error))

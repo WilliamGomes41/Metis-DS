@@ -60,7 +60,7 @@ def pytest_sessionfinish(session, exitstatus):
     if exitstatus:
         return
     config = session.config
-    requested = {(config.invocation_params.dir / path).resolve() for path in config.args}
+    requested = {(config.invocation_params.dir / path.partition("::")[0]).resolve() for path in config.args}
     collected = {item.path.resolve() for item in session.items}
     if config.getoption("lf", default=False) or config.getoption("runxfail"):
         print("Incomplete proof: --lf and --runxfail are not allowed.")

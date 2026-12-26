@@ -514,6 +514,12 @@ def local_registration(tmp_path, monkeypatch):
         return BASE if args == ("rev-parse", "origin/main") else facts[args[0]]
 
     monkeypatch.setattr(proof, "git", git)
+    def prepare(tests, base, report):
+        assert base == BASE
+        proof.verify_mapped(tests)
+        report.write_text("test double")
+
+    monkeypatch.setattr(proof, "prepare_local", prepare)
     return Registration(), path
 
 

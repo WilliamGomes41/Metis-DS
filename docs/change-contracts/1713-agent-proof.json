@@ -1,0 +1,16 @@
+{
+  "linear": "MET-412",
+  "github": 1713,
+  "tests": {
+    "AC1": "tests/test_local_verification.py::test_route_scope",
+    "AC2": "tests/test_local_verification.py::test_budget",
+    "AC3": "tests/test_local_verification.py::test_reuse"
+  },
+  "after_deploy": {},
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "criteria": {
+    "AC1": "bba59d01b1b0bfd95f11c33168967310a924ce8c9d2a272a601f85296cabf534",
+    "AC2": "27b717b7a2f2e03c9cec2b4d75ec9fac28f5f5da534ba695dcc4a69bd44fb3fc",
+    "AC3": "324b37b615e4fe189a24828a17da822c55687363189f03cf9bddb9f8e5dd3d0c"
+  }
+}
