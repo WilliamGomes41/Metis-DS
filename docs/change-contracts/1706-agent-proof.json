@@ -1,0 +1,16 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "30894be445bbd6cb315ba5a710a8186af43552dca412777dfc89f7af0733b07f",
+    "AC2": "d2ee7a2a8d3ea16f7531cf7b4f806cab48620e79abeed0d752a10ee06f741545",
+    "AC3": "8e3cd3da335dd52334d16658c13279c4cadbf3085f2c7ec6ec89096ccc759fca"
+  },
+  "github": 1706,
+  "linear": "MET-393",
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "tests": {
+    "AC1": "tests/test_telemetry_export.py::test_document_search_measurements",
+    "AC2": "tests/test_telemetry_export.py::test_document_search_private_fields",
+    "AC3": "tests/test_telemetry_export.py::test_literal_events_have_export_contracts"
+  }
+}
