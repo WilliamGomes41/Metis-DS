@@ -17,12 +17,39 @@ SENSITIVE = (".github/", ".githooks/", "scripts/", "db/", "config/", "deployment
 ACTIONS = 15368
 
 
-def passed_at(checks, head):
+def latest_handoff(api, number, head, runs):
+    # Editing a PR starts a new workflow on the same SHA. An older run can
+    # finish later, so neither the API order nor completed_at establishes age.
+    page = api.github(f"{ROOT}/actions/workflows/pr-handoff.yml/runs?"
+                      f"head_sha={head}&event=pull_request&per_page=100")
+    workflows = page["workflow_runs"]
+    require(len(workflows) == page["total_count"] == len(runs), "Incomplete handoff history")
+    suites = {r["check_suite"]["id"]: r for r in runs}
+    require(len(suites) == len(runs) and set(suites) == {w["check_suite_id"] for w in workflows},
+            "Ambiguous handoff suites")
+    require(len({w["workflow_id"] for w in workflows}) == 1 and
+            len({w["run_number"] for w in workflows}) == len(runs), "Ambiguous handoff order")
+    for w in workflows:
+        require(w["head_sha"] == head and w["event"] == "pull_request"
+                and w["path"] == ".github/workflows/pr-handoff.yml"
+                and [pr["number"] for pr in w["pull_requests"]] == [number]
+                and type(w["run_number"]) is int and w["run_number"] > 0
+                and suites[w["check_suite_id"]]["head_sha"] == head, "Invalid handoff origin")
+    latest = max(workflows, key=lambda w: w["run_number"])
+    require(latest["status"] == "completed" and latest["conclusion"] == "success",
+            "Latest handoff not green")
+    return suites[latest["check_suite_id"]]
+
+
+def passed_at(checks, head, *, api=None, number=None):
     times = []
     for name in ("test", "handoff-contract"):
         runs = [r for r in checks if r["name"] == name and r["app"]["id"] == ACTIONS]
-        require(len(runs) == 1, "Missing or ambiguous GitHub Actions check")
-        run = runs[0]
+        if name == "handoff-contract" and len(runs) > 1 and api is not None:
+            run = latest_handoff(api, number, head, runs)
+        else:
+            require(len(runs) == 1, "Missing or ambiguous GitHub Actions check")
+            run = runs[0]
         require(run["head_sha"] == head and run["status"] == "completed"
                 and run["conclusion"] == "success", "CI not green on PR head")
         times.append(datetime.fromisoformat(run["completed_at"]))
@@ -81,7 +108,7 @@ def evaluate(api, pr, github, files):
     page = api.github(f"{ROOT}/commits/{head}/check-runs?filter=latest&per_page=100")
     runs = page["check_runs"]
     require(len(runs) == page["total_count"], "Incomplete check list")
-    green = passed_at(runs, head)
+    green = passed_at(runs, head, api=api, number=number)
     test = next(r for r in runs if r["name"] == "test" and r["app"]["id"] == ACTIONS)
     job = api.github(f"{ROOT}/actions/jobs/{test['id']}")
     require(job["head_sha"] == head and job["workflow_name"] == "ci" and job["name"] == "test"

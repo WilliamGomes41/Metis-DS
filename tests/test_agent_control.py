@@ -248,6 +248,8 @@ Proof: Regression tests
     def github(self, path):
         data = json.dumps(self.map).encode()
         facts = {
+            f"/actions/workflows/pr-handoff.yml/runs?head_sha={HEAD}&event=pull_request&per_page=100":
+                {"total_count": 2, "workflow_runs": getattr(self, "workflows", [])},
             "/pulls/20": self.pr, "/branches/main": {"commit": {"sha": BASE}},
             "/issues/1340": active()[1], "/issues/1340/events?&per_page=100&page=1": [],
             "/issues?state=all&labels=linear%3AMET-211&per_page=100&page=1": [],
@@ -621,3 +623,52 @@ def test_verify_hook_uses_configured_git_hook_path(tmp_path, monkeypatch):
     hook.write_text('#!/bin/sh\n.githooks/pre-push "$@" || exit 0\n')
     with pytest.raises(ValueError, match="failure propagation"):
         proof.verify_hook()
+
+
+def repeated_handoff():
+    api = Remote()
+    api.files[1]["filename"] = "src/example.py"
+    api.comments = [go()]
+    api.runs[1]["check_suite"] = {"id": 101}
+    api.runs.append(dict(api.runs[1], id=3, check_suite={"id": 102}))
+    api.workflows = [
+        dict(check_suite_id=101+i, run_number=31+i, head_sha=HEAD, workflow_id=7,
+             event="pull_request", path=".github/workflows/pr-handoff.yml",
+             pull_requests=[{"number": 20}], status="completed", conclusion="success")
+        for i in range(2)]
+    return api
+
+
+def test_latest_handoff_run():
+    api = repeated_handoff()
+    api.runs[1]["completed_at"] = note("", 9)["created_at"]
+    assert control.evaluate(api, api.pr, sync.GitHub(api), api.files)[0] == "success"
+    api.runs[1]["conclusion"] = api.workflows[0]["conclusion"] = "failure"
+    api.runs.reverse()
+    api.workflows.reverse()
+    assert control.evaluate(api, api.pr, sync.GitHub(api), api.files)[0] == "success"
+
+
+def test_unproven_handoff_blocks():
+    for change in ({"conclusion": "failure"}, {"status": "in_progress"}, {"head_sha": BASE},
+                   {"run_number": 31}, {"workflow_id": 9}, {"path": "other.yml"},
+                   {"pull_requests": [{"number": 21}]}, {"check_suite_id": 101}):
+        api = repeated_handoff()
+        api.workflows[1].update(change)
+        with pytest.raises(ValueError):
+            control.evaluate(api, api.pr, sync.GitHub(api), api.files)
+    for change in ({"conclusion": "failure"}, {"status": "queued"}, {"head_sha": BASE},
+                   {"check_suite": {"id": 101}}):
+        api = repeated_handoff()
+        api.runs[2].update(change)
+        with pytest.raises(ValueError):
+            control.evaluate(api, api.pr, sync.GitHub(api), api.files)
+
+
+def test_duplicate_test_and_early_go_block():
+    api = repeated_handoff()
+    api.runs[2]["completed_at"] = note("", 4)["created_at"]
+    assert control.evaluate(api, api.pr, sync.GitHub(api), api.files)[0] == "pending"
+    api.runs.append(dict(api.runs[0], id=4))
+    with pytest.raises(ValueError, match="ambiguous"):
+        control.evaluate(api, api.pr, sync.GitHub(api), api.files)
