@@ -1,0 +1,16 @@
+{
+  "linear": "MET-394",
+  "github": 1710,
+  "tests": {
+    "AC1": "tests/test_annotation_route_errors.py::test_session_and_permission_errors",
+    "AC2": "tests/test_annotation_route_errors.py::test_stale_card_and_invalid_input",
+    "AC3": "tests/test_annotation_route_errors.py::test_permits_and_transcription_recheck"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "449123b9a498678247ee878d2f96b535538a74bb6d925d84d33a02d168fbf5f4",
+    "AC2": "ce0442b61061ed43320ec5e429158eb91613cc52d39d22a6cf826551dda7c3cb",
+    "AC3": "9ed6e75b1bcdb68c91f664df387dccad281e058350b4c6a140e01d0885264a6e"
+  }
+}

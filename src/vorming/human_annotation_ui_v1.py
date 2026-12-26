@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
 from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from src.console.error_status import annotation_error_status
 from src.console_error import ConsoleError
 from src.vorming import annotation_finish_ui as annotation_finish
 from src.vorming.annotation_task_bindings import MESSAGES as TASK_MESSAGES
@@ -1298,7 +1299,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             }
             from src.request_diagnostics_v1 import note_handled_error
             note_handled_error(exc.code)
-            status = 403 if exc.code in {'researcher_role_required','reviewer_not_named_on_snapshot','not_authenticated'} else 409
+            status = annotation_error_status(exc.code, fallback=409)
             body = nav(actor,'selection')+'<section class="room"><h1>Bron kon niet worden voorbereid</h1><p class="banner warn" role="alert">'+esc(messages.get(exc.code,'De voorbereiding kon niet worden gestart. Open de bronpagina opnieuw en controleer het document.'))+'</p><p><a href="/annotations?'+esc(urlencode({'document':document}))+'">Terug naar de bronpagina</a></p></section>'
             return HTMLResponse(page(body,title='Bron voorbereiden'),status_code=status,headers={'Cache-Control':'no-store'})
         if attempt is not None and attempt['state'] == 'running':
@@ -1337,7 +1338,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             result = domain.check_current(console, actor_id=actor['account_id'],
                 snapshot_id=document, annotation_id=annotation, expected_objects_revision=objects_revision)
         except ConsoleError as exc:
-            status = 403 if exc.code in {'not_authenticated','researcher_role_required','reviewer_not_named_on_snapshot'} else 409
+            status = annotation_error_status(exc.code, fallback=409)
             return JSONResponse({'error':exc.code,'message':ERRORS.get(exc.code,
                 'De controle kon niet worden gelezen. Open de opgeslagen annotatie opnieuw.')},
                 status_code=status, headers={'Cache-Control':'no-store'})
@@ -1355,7 +1356,7 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             await asyncio.to_thread(require, request)
             record_answers(await request.json())
         except ConsoleError as exc:
-            status = 403 if exc.code in {'not_authenticated','researcher_role_required','reviewer_not_named_on_snapshot'} else 422
+            status = annotation_error_status(exc.code, fallback=422)
             return JSONResponse({'error':exc.code}, status_code=status, headers={'Cache-Control':'no-store'})
         except ValueError:
             return JSONResponse({'error':'annotation_suggestion_invalid'}, status_code=422, headers={'Cache-Control':'no-store'})
@@ -1375,9 +1376,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             result = await run_in_threadpool(propose, console, actor_id=actor['account_id'], request=body)
         except ConsoleError as exc:
             code = exc.code
-            status = (403 if code in {'not_authenticated','researcher_role_required','reviewer_not_named_on_snapshot'}
-                      else 409 if code == 'annotation_suggestion_stale'
-                      else 422 if code in {'annotation_suggestion_invalid','annotation_suggestion_input_limit'} else 503)
+            invalid = code in {'annotation_suggestion_invalid', 'annotation_suggestion_input_limit'}
+            status = annotation_error_status(code, fallback=422 if invalid else 503)
             return JSONResponse({'error':code, 'message':
                 'Het voorstel kon niet worden gemaakt. Je opgeslagen werk blijft bewaard. '
                 'Probeer opnieuw of vul de betekenis zelf in.'}, status_code=status,
@@ -1401,9 +1401,8 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             result = await asyncio.to_thread(domain.save, console, actor_id=actor['account_id'], **body)
         except ConsoleError as exc:
             code = exc.code
-            status = 409 if code in {'annotation_write_conflict','annotation_command_conflict','annotation_representation_stale','annotation_client_contract_stale','annotation_objects_stale','annotation_historical_read_only','annotation_suggestion_stale'} else 422
-            if code in {'not_authenticated','researcher_role_required','reviewer_not_named_on_snapshot'}:
-                status = 403
+            conflict = code in {'annotation_write_conflict', 'annotation_command_conflict', 'annotation_historical_read_only'}
+            status = annotation_error_status(code, fallback=409 if conflict else 422)
             detail = {'error':code,'message':ERRORS.get(code,'Opslaan is niet gelukt. Controleer de bronselectie en probeer opnieuw.')}
             if isinstance(exc, domain.AnnotationCoreConflict):
                 detail['conflicting_annotation_id'] = exc.conflicting_annotation_id
