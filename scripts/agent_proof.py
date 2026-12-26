@@ -60,6 +60,11 @@ def criteria(description):
         elif rows and line.startswith(("  ", "\t")) and line.strip():
             rows[-1] += " " + line.strip()
     require(rows, "No Linear acceptance criteria")
+    for i, row in enumerate(rows, 1):
+        # Inspect markup only. Keep the original text, including code, in the hash.
+        prose = re.sub(r"(`+)[^`]+\1", " ", row)
+        require(not re.search(r"<issue\s+[^>]*/>", prose),
+                f"AC{i}: use inline code for the issue identifier and move the link to context")
     # Hash rather than publish the Linear text. A reordered or edited row needs a new map.
     return {f"AC{i}": hashlib.sha256(" ".join(row.split()).encode()).hexdigest()
             for i, row in enumerate(rows, 1)}

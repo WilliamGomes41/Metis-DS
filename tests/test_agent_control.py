@@ -523,6 +523,50 @@ def local_registration(tmp_path, monkeypatch):
     return Registration(), path
 
 
+ISSUE_TAG = '<issue id="example" label="MET-339" href="https://linear.app/example/issue/MET-339" />'
+
+
+def six_criteria(reference):
+    rows = [f"- [ ] AC{i} · Check {i}" for i in range(1, 6)]
+    rows.append(f"- [ ] AC6 · Preserve packaging from {reference}.")
+    bindings = [f"AC{i} = {NODE}_{i}" for i in range(1, 7)]
+    return "\n".join([f"Context: {ISSUE_TAG}", *rows, "", *bindings])
+
+
+def test_interactive_issue_rejected_before_verification(local_registration, monkeypatch):
+    api, path = local_registration
+    monkeypatch.setattr(proof, "prepare_local", lambda *args: pytest.fail("ran tests"))
+    for reference in (ISSUE_TAG, "\n  " + ISSUE_TAG):
+        api.row["description"] = six_criteria(reference)
+        for operation in (proof.live, proof.prepare_push):
+            with pytest.raises(ValueError, match="AC6.*inline code"):
+                operation(api, "MET-211")
+    assert not api.writes and not path.exists()
+
+
+def test_literal_issue_reference_preserves_map():
+    api = Registration()
+    api.row["description"] = six_criteria("`MET-339`")
+    original = proof.live(api, "MET-211")
+    assert proof.register_verified(api, original) == [f"AC{i}" for i in range(1, 7)]
+    assert proof.live(api, "MET-211") == original
+    assert ISSUE_TAG in api.writes[0] and "`MET-339`" in api.writes[0]
+    for literal in (f"`{ISSUE_TAG}`", "[MET-339](https://linear.app/example/issue/MET-339)"):
+        assert len(proof.criteria(six_criteria(literal))) == 6
+
+
+def test_literal_reference_change_invalidates_map():
+    api = Registration()
+    description = six_criteria("`MET-339`")
+    api.row["description"] = description
+    original = proof.live(api, "MET-211")
+    for changed in (description.replace("`MET-339`", "`MET-340`"),
+                    description.replace("Preserve", "Remove")):
+        api.row["description"] = changed
+        with pytest.raises(ValueError, match="Assignment or criteria changed"):
+            proof.validate_map(original, proof.live(api, "MET-211"))
+
+
 def test_record_verified_criteria(local_registration, monkeypatch):
     api, path = local_registration
     before = api.row["description"]
