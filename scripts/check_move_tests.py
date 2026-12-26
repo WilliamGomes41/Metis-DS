@@ -563,9 +563,9 @@ def bounded(command, deadline):
             raise subprocess.CalledProcessError(code, command)
 
 
-def check_budget(count, browsers, remaining, reason):
+def check_budget(count, browsers, remaining, reason, *, characterization=False):
     # Planning estimate only. A deadline still applies to an explained run.
-    estimate = count - browsers + 60 * browsers
+    estimate = count - browsers + 60 * browsers + (120 if characterization else 0)
     print(f"Local selection: {count} cases ({browsers} browser), estimate {estimate}s, "
           f"{remaining:.0f}s remaining", flush=True)
     if estimate > remaining:
@@ -665,33 +665,6 @@ def pytest_sessionfinish(session, exitstatus):
             session.exitstatus = 1
         else:
             print(f"Verified mapped HTTP responses: {len(required)}")
-
-
-def run_focused(nodes, mapped, routes, coverage, report):
-    """Run isolated Chromium cases alongside characterization. Validate each report."""
-    from concurrent.futures import ThreadPoolExecutor
-
-    browsers = [n for n in nodes if n.startswith("tests/test_browser_") and "::" in n
-                and not any(m.startswith(n) for m in mapped)]
-    rest = [n for n in nodes if n not in browsers]
-    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=5) as pool:
-        reports = [Path(tmp) / f"{i}.xml" for i in range(len(browsers) + 1)]
-        # Prove the narrowed scope before starting any expensive subprocess.
-        if run_tests(rest, reports[0], (sorted(routes), mapped)):
-            return 1
-        jobs = []
-        if coverage:
-            jobs.append(pool.submit(check_characterization))
-        jobs.extend(pool.submit(run_tests, [node], path) for node, path in zip(browsers, reports[1:]))
-        if any(job.result() for job in jobs):
-            return 1
-        if report:
-            root = ET.Element("testsuites")
-            for path in reports:
-                root.extend(ET.parse(path).getroot())
-            with report.open("xb") as target:
-                ET.ElementTree(root).write(target, encoding="utf-8")
-    return 0
 
 
 def run_tests(paths, overlap=None, route_proof=None):
@@ -847,16 +820,14 @@ def main():
     if "METIS_LOCAL_DEADLINE" in os.environ:
         check_budget(len(nodes), sum(Path(n).name.startswith("test_browser") for n in nodes),
                      float(os.environ["METIS_LOCAL_DEADLINE"]) - time.monotonic(),
-                     os.environ.get("METIS_LOCAL_RISK", ""))
+                     os.environ.get("METIS_LOCAL_RISK", ""), characterization=bool(coverage))
     if not paths:
         if selected or any(affected(changes)):
             parser.error("No consumers found for changed bindings. Add focused regression tests.")
-    if routes:
-        result = run_focused(nodes, args.mapped, routes, coverage, args.overlap)
-    else:
-        result = run_tests(nodes, args.overlap) if nodes else 0
-        if not result and coverage and check_characterization():
-            return 1
+    proof = (sorted(routes), args.mapped) if routes else None
+    result = run_tests(nodes, args.overlap, proof) if nodes else 0
+    if not result and coverage and check_characterization():
+        return 1
     if git("rev-parse", "HEAD") != head or git("status", "--porcelain", "--", *scope):
         parser.error("HEAD, src, assets or tests changed during verification. Run again.")
     return result

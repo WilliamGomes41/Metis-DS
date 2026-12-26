@@ -32,7 +32,9 @@ def test_other():
 
 # release-control-evidence: slop
 def test_budget(tmp_path):
-    move.check_budget(10, 0, 300, "")
+    move.check_budget(10, 0, 300, "", characterization=True)
+    with pytest.raises(ValueError, match="Broad selection"):
+        move.check_budget(5, 4, 300, "", characterization=True)
     for count, browsers in [(574, 0), (35, 35), (5, 1)]:
         with pytest.raises(ValueError, match="Broad selection"):
             move.check_budget(count, browsers, 59, " ")
