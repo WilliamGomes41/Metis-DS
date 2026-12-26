@@ -145,15 +145,23 @@ def test_mapped_http_proof_observes_test_body(tmp_path, monkeypatch):
     import subprocess
     path = tmp_path / "test_request.py"
     path.write_text("""
-import httpx
-from starlette.testclient import TestClient
+from fastapi import FastAPI, Response
+from fastapi.responses import RedirectResponse
+from fastapi.testclient import TestClient
 
 def test_request():
-    with httpx.MockTransport(lambda req: httpx.Response(int(req.headers["code"]))) as transport:
-        with httpx.Client(transport=transport) as client:
-            for code in (401, 403):
-                req = httpx.Request("POST", "http://testserver/same", headers={"code": str(code)})
-                assert TestClient.send(client, req).status_code == code
+    app = FastAPI()
+    @app.get("/other")
+    def other():
+        return Response(status_code=403)
+    @app.post("/same")
+    def send(code: int):
+        if code == 403 and False:
+            return RedirectResponse("/other", status_code=303)
+        return Response(status_code=code)
+    with TestClient(app) as client:
+        for code in (401, 403):
+            assert client.post("/same", params={"code": code}).status_code == code
 """)
     monkeypatch.setenv("METIS_LOCAL_DEADLINE", str(time.monotonic() + 30))
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
@@ -163,6 +171,6 @@ def test_request():
             "--metis-route-proof", json.dumps([[["POST", "/same"]], [node]]), node]
     result = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0 and "Verified mapped HTTP responses: 2" in result.stdout, result
-    path.write_text(path.read_text().replace("(401, 403)", "(401,)"))
+    path.write_text(path.read_text().replace("and False", "and True"))
     result = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=20)
     assert result.returncode and "Missing mapped HTTP evidence" in result.stdout

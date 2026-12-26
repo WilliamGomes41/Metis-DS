@@ -645,7 +645,9 @@ def pytest_runtest_call(item):
 
     def observe(client, request, **kwargs):
         response = original(client, request, **kwargs)
-        item.config.metis_observed.add((request.method, request.url.path, response.status_code))
+        if (isinstance(client, TestClient) and not response.history
+                and response.request is request):
+            item.config.metis_observed.add((request.method, request.url.path, response.status_code))
         return response
 
     TestClient.send = observe
