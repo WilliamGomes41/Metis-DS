@@ -110,6 +110,8 @@ const assert = require('node:assert/strict');
   await work.click();
   assert.equal(new URL(page.url()).searchParams.get('annotation'),m.annotation);
   await page.locator('#annotation-controls [data-build-recovery]').waitFor();
+  // The server renders the recovery notice before the editor handles the overview link.
+  await page.locator('#annotation-editor-inputs:enabled').waitFor();
   assert.equal(await page.locator('#annotation-discard-card').isVisible(),false);
   await page.getByRole('link',{name:'Open selectieoverzicht',exact:true}).click();
   await require('./browser_finish_route.cjs').checkSourcePanel(page);
