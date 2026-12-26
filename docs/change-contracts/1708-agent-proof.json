@@ -1,0 +1,16 @@
+{
+  "linear": "MET-410",
+  "github": 1708,
+  "tests": {
+    "AC1": "tests/test_agent_control.py::test_latest_handoff_run",
+    "AC2": "tests/test_agent_control.py::test_unproven_handoff_blocks",
+    "AC3": "tests/test_agent_control.py::test_duplicate_test_and_early_go_block"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "d80500d2a45d4d3cdcca2f0c61aa192be4815862875128db0427b041275bb8bf",
+    "AC2": "4d837570c37efcaadae31e8dbdcb3c2a298ca6c70b26dd69642a4842be9b4cef",
+    "AC3": "2d38a358e9e70db3fde4b418deb277ef509ead4cddbca87ae4c8171a4db22ba2"
+  }
+}
