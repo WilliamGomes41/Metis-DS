@@ -576,6 +576,7 @@ def check_budget(count, browsers, remaining, reason):
 
 def pytest_configure(config):
     # The deadline belongs to the scheduler, not to the evidence environment.
+    config.metis_observed = set()
     config.metis_deadline = float(os.environ.pop("METIS_LOCAL_DEADLINE"))
 
 
@@ -591,10 +592,112 @@ def pytest_collection_finish(session):
         raise pytest.UsageError(str(exc)) from exc
 
 
-def run_tests(paths, overlap=None):
+def error_routes(changes, mapped, selected):
+    """Only specialize existing literal endpoints changed inside ConsoleError handlers."""
+    covered = {reason for node in mapped for reason in selected.get(node.split("::")[0], ())
+               if "changed" in selected.get(node.split("::")[0], ())}
+    routes = set()
+    for before, after in changes.values():
+        affected_paths = changed_routes(before, after)
+        if not affected_paths:
+            continue
+        def normalized(source):
+            tree = ast.parse(source)
+            for item in ast.walk(tree):
+                if isinstance(item, ast.ExceptHandler) and isinstance(item.type, ast.Name) and item.type.id == "ConsoleError":
+                    item.name, item.body = None, [ast.Pass()]
+            return ast.unparse(tree)
+
+        if changed_routes(normalized(before), normalized(after)):
+            return set()
+        unchanged = {ast.dump(item) for item in ast.walk(ast.parse(before))
+                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        for item in ast.walk(ast.parse(after)):
+            if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if ast.dump(item) in unchanged:
+                continue
+            for dec in item.decorator_list:
+                if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute) and dec.args:
+                    path = dec.args[0]
+                    if isinstance(path, ast.Constant) and path.value in affected_paths:
+                        if dec.func.attr not in ("get", "post") or "{" in path.value:
+                            return set()
+                        routes.add((dec.func.attr.upper(), path.value))
+        if not affected_paths <= {path for _, path in routes}:
+            return set()
+    return routes if all(f"route {path}" in covered for _, path in routes) else set()
+
+
+def pytest_addoption(parser):
+    parser.addoption("--metis-route-proof")
+
+
+def pytest_runtest_call(item):
+    proof = item.config.getoption("--metis-route-proof")
+    if not proof:
+        return
+    routes, mapped = json.loads(proof)
+    if item.nodeid not in mapped:
+        return
+    from starlette.testclient import TestClient
+    original = TestClient.send
+
+    def observe(client, request, **kwargs):
+        response = original(client, request, **kwargs)
+        item.config.metis_observed.add((request.method, request.url.path, response.status_code))
+        return response
+
+    TestClient.send = observe
+    item.addfinalizer(lambda: setattr(TestClient, "send", original))
+
+
+def pytest_sessionfinish(session, exitstatus):
+    proof = session.config.getoption("--metis-route-proof")
+    if proof and not exitstatus:
+        routes, _ = json.loads(proof)
+        required = {(method, path, status) for method, path in routes for status in (401, 403)}
+        missing = required - session.config.metis_observed
+        if missing:
+            print("Missing mapped HTTP evidence:", sorted(missing))
+            session.exitstatus = 1
+        else:
+            print(f"Verified mapped HTTP responses: {len(required)}")
+
+
+def run_focused(nodes, mapped, routes, coverage, report):
+    """Run isolated Chromium cases alongside characterization. Validate each report."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    browsers = [n for n in nodes if n.startswith("tests/test_browser_") and "::" in n
+                and not any(m.startswith(n) for m in mapped)]
+    rest = [n for n in nodes if n not in browsers]
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=5) as pool:
+        reports = [Path(tmp) / f"{i}.xml" for i in range(len(browsers) + 1)]
+        # Prove the narrowed scope before starting any expensive subprocess.
+        if run_tests(rest, reports[0], (sorted(routes), mapped)):
+            return 1
+        jobs = []
+        if coverage:
+            jobs.append(pool.submit(check_characterization))
+        jobs.extend(pool.submit(run_tests, [node], path) for node, path in zip(browsers, reports[1:]))
+        if any(job.result() for job in jobs):
+            return 1
+        if report:
+            root = ET.Element("testsuites")
+            for path in reports:
+                root.extend(ET.parse(path).getroot())
+            with report.open("xb") as target:
+                ET.ElementTree(root).write(target, encoding="utf-8")
+    return 0
+
+
+def run_tests(paths, overlap=None, route_proof=None):
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "results.xml"
         plugin = ["-p", "scripts.pytest_overlap"] if overlap else []
+        if route_proof:
+            plugin += ["--metis-route-proof", json.dumps(route_proof)]
         if "METIS_LOCAL_DEADLINE" in os.environ:
             plugin += ["-p", "scripts.check_move_tests"]
         result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rs",
@@ -727,7 +830,13 @@ def main():
             return tests[path]
         return git("show", f"{base}:{path}") if git("ls-tree", "--name-only", base, path) else None
 
-    local = local_selection(paths, tests, selected, browser, previous=previous, changed=changed, changes=changes)
+    routes = error_routes(changes, args.mapped or (), selected)
+    if routes:
+        print("Require mapped 401 and 403 responses for", sorted(routes), flush=True)
+        selected = {path: reasons - {f"route {url}" for _, url in routes}
+                    for path, reasons in selected.items()}
+        paths = [p for p in paths if selected[p]]
+    local = local_selection(paths, tests, selected, browser, previous=previous, changed=changed, changes={} if routes else changes)
     nodes = include_mapped(local, args.mapped or ())
     print(f"{len(nodes)} local targets", flush=True)
     if args.list:
@@ -740,9 +849,12 @@ def main():
     if not paths:
         if selected or any(affected(changes)):
             parser.error("No consumers found for changed bindings. Add focused regression tests.")
-    result = run_tests(nodes, args.overlap) if nodes else 0
-    if not result and coverage and check_characterization():
-        return 1
+    if routes:
+        result = run_focused(nodes, args.mapped, routes, coverage, args.overlap)
+    else:
+        result = run_tests(nodes, args.overlap) if nodes else 0
+        if not result and coverage and check_characterization():
+            return 1
     if git("rev-parse", "HEAD") != head or git("status", "--porcelain", "--", *scope):
         parser.error("HEAD, src, assets or tests changed during verification. Run again.")
     return result

@@ -102,3 +102,67 @@ def test_launch(fixture, script):
     assert select(source, reasons) == [first, second]
     assert select(source.replace("launch(script)", "other(script)"), reasons | {"changed"}) == [first, second, third]
     assert select(source, reasons | {"tests/missing.cjs"}) == [path]
+
+
+def test_error_route_scope_requires_changed_mapped_test():
+    path = "tests/test_endpoint.py"
+    mapped = [path + "::test_error"]
+    before = """
+@app.get('/same')
+def read(): return 200
+@app.post('/same')
+def edit():
+    try: return save()
+    except ConsoleError: return 403
+"""
+    after = before.replace("return 403", "return 401")
+    signals = {path: {"changed", "route /same"}}
+    changes = {"src/ui.py": (before, after)}
+    assert move.error_routes(changes, mapped, signals) == {("POST", "/same")}
+    assert not move.error_routes(changes, [], signals)
+    assert not move.error_routes(changes, mapped, {path: {"route /same"}})
+    for changed in (after.replace("save()", "overwrite()"), after.replace("post", "get"),
+                    after.replace("ConsoleError", "Exception")):
+        assert not move.error_routes({"src/ui.py": (before, changed)}, mapped, signals)
+
+
+def test_missing_mapped_response_blocks_proof():
+    from types import SimpleNamespace
+    route = [["POST", "/same"]]
+    config = SimpleNamespace(getoption=lambda key: json.dumps([route, []]),
+                             metis_observed={("POST", "/same", 401), ("GET", "/same", 403)})
+    session = SimpleNamespace(config=config, exitstatus=0)
+    move.pytest_sessionfinish(session, 0)
+    assert session.exitstatus == 1
+    config.metis_observed.add(("POST", "/same", 403))
+    session.exitstatus = 0
+    move.pytest_sessionfinish(session, 0)
+    assert session.exitstatus == 0
+
+
+def test_mapped_http_proof_observes_test_body(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    path = tmp_path / "test_request.py"
+    path.write_text("""
+import httpx
+from starlette.testclient import TestClient
+
+def test_request():
+    with httpx.MockTransport(lambda req: httpx.Response(int(req.headers["code"]))) as transport:
+        with httpx.Client(transport=transport) as client:
+            for code in (401, 403):
+                req = httpx.Request("POST", "http://testserver/same", headers={"code": str(code)})
+                assert TestClient.send(client, req).status_code == code
+""")
+    monkeypatch.setenv("METIS_LOCAL_DEADLINE", str(time.monotonic() + 30))
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.setenv("PYTHONPATH", os.getcwd())
+    node = "test_request.py::test_request"
+    args = [sys.executable, "-m", "pytest", "-q", "-p", "scripts.check_move_tests",
+            "--metis-route-proof", json.dumps([[["POST", "/same"]], [node]]), node]
+    result = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0 and "Verified mapped HTTP responses: 2" in result.stdout, result
+    path.write_text(path.read_text().replace("(401, 403)", "(401,)"))
+    result = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=20)
+    assert result.returncode and "Missing mapped HTTP evidence" in result.stdout
