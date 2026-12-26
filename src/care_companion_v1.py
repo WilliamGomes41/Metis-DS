@@ -26,27 +26,25 @@ HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 STATES = ("queued", "running", "completed", "failed", "cancelled")
 
 
-def _script_url() -> str:
-    # Static files keep fixed mtimes in the deploy package; version by content.
+@lru_cache(maxsize=3)
+def _asset_version(path: Path, _revision: tuple[int, ...]) -> str:
+    # ZIP entries can share timestamps. Only the content hash goes into the URL.
+    return sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def _asset_url(path: Path) -> str:
+    url = "/brand/" + path.name
     try:
-        return "/brand/care-companion.js?v=" + sha256(SCRIPT.read_bytes()).hexdigest()[:16]
+        info = path.stat()
+        revision = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return url + "?v=" + _asset_version(path, revision)
     except OSError:
-        return "/brand/care-companion.js"
-
-
-@lru_cache(maxsize=1)
-def _nox_url(path: Path, _revision: tuple[int, int, int]) -> str:
-    # File metadata invalidates the local cache. ZIP deployments have fixed
-    # timestamps, so only the content hash belongs in the browser URL.
-    return "/brand/nox.png?v=" + sha256(path.read_bytes()).hexdigest()[:16]
+        # Keep the unversioned tag and retry on the next render.
+        return url
 
 
 def _nox_markup() -> str:
-    try:
-        info = NOX.stat()
-        url = _nox_url(NOX, (info.st_ino, info.st_mtime_ns, info.st_ctime_ns))
-    except OSError:
-        url = "/brand/nox.png"
+    url = _asset_url(NOX)
     return (
         f'<img class="care-nox" src="{url}" alt="" width="1024" height="1536" '
         'aria-hidden="true">'
@@ -74,8 +72,8 @@ def markup(current: str = "") -> str:
   <button class="care-toggle" type="button" data-care-toggle aria-expanded="false" aria-controls="care-panel"
           title="Nox" aria-label="Open Nox: hulp, meldingen en weergavecontrole">{_nox_markup()}<span class="care-dot" data-care-dot hidden></span></button>
 </div>
-<script src="/brand/page-readiness.js?v={sha256((SCRIPT.parent / "page-readiness.js").read_bytes()).hexdigest()[:16]}" defer></script>
-<script src="{_script_url()}" defer></script>'''
+<script src="{_asset_url(SCRIPT.parent / "page-readiness.js")}" defer></script>
+<script src="{_asset_url(SCRIPT)}" defer></script>'''
 
 
 def _check_summary(row: dict) -> dict:

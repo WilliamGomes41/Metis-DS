@@ -11,6 +11,8 @@ from uuid import UUID
 
 import pytest
 
+from src import care_companion_v1 as companion
+
 
 def pytest_addoption(parser):
     parser.addoption("--record-characterization", action="store_true", default=False)
@@ -124,10 +126,20 @@ def temporary_behavior_mutation(request, monkeypatch, offline_clock):
     monkeypatch.setattr(focused, 'review_page_shell', mutated_focused_heading)
 
 
+def _stable_nox_html(html):
+    """Mask only the version of an actual Nox URL, retaining the tag and path."""
+    for path in (companion.SCRIPT, companion.SCRIPT.parent / "page-readiness.js", companion.NOX):
+        url = companion._asset_url(path)
+        base, _, version = url.partition("?v=")
+        if version and base in {"/brand/care-companion.js", "/brand/page-readiness.js", "/brand/nox.png"}:
+            html = html.replace(f' src="{url}"', f' src="{base}?v=ASSET_VERSION"')
+    return html
+
+
 @pytest.fixture
 def golden(request, tmp_path):
     def check(group, name, value):
-        # Only the sandbox root is normalized; IDs, state, text and order remain.
+        # Keep IDs, state, text and order visible.
         actual = json.loads(json.dumps(value, ensure_ascii=False).replace(str(tmp_path), "<TMP>"))
         def portable(item):
             if isinstance(item, dict):
@@ -136,6 +148,8 @@ def golden(request, tmp_path):
                 return [portable(v) for v in item]
             return item
         actual = portable(actual)
+        if isinstance(actual, dict) and isinstance(actual.get("html"), str):
+            actual["html"] = _stable_nox_html(actual["html"])
         path = Path(__file__).parent / "golden" / group / (name + ".json")
         if request.config.getoption("--record-characterization"):
             path.parent.mkdir(parents=True, exist_ok=True)

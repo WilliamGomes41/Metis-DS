@@ -1,4 +1,5 @@
 """Nox artwork for Metis and the existing Nox button."""
+import json
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -80,3 +81,105 @@ def test_nox_version_reuses_unchanged_image_and_refreshes_after_replacement(tmp_
         for room in ("review", "ingest"):
             assert url in care_companion_v1.markup(room)
         assert reads == version
+
+
+ASSETS = ("care-companion.js", "page-readiness.js", "nox.png")
+
+
+@pytest.fixture
+def assets(tmp_path, monkeypatch):
+    paths = [tmp_path / name for name in ASSETS]
+    for path in paths:
+        path.write_bytes(b"first")
+    monkeypatch.setattr(care_companion_v1, "SCRIPT", paths[0])
+    monkeypatch.setattr(care_companion_v1, "NOX", paths[2])
+    return paths
+
+
+def test_two_renders_read_each_asset_once(assets, monkeypatch):
+    reads = []
+    original = Path.read_bytes
+
+    def track(path):
+        if path in assets:
+            reads.append(path)
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", track)
+    for room in ("review", "ingest"):
+        html = care_companion_v1.markup(room)
+        for path in assets:
+            assert f'src="/brand/{path.name}?v={sha256(b"first").hexdigest()[:16]}"' in html
+    assert sorted(reads) == sorted(assets)
+
+
+def test_asset_refresh_and_read_recovery(assets, monkeypatch):
+    original = Path.read_bytes
+    for target in assets:
+        for content in (b"first", b"other"):
+            replacement = target.with_suffix(".tmp")
+            replacement.write_bytes(content)
+            os.utime(replacement, (1, 1))
+            replacement.replace(target)
+
+            def fail(path):
+                if path == target:
+                    raise OSError("transient read error")
+                return original(path)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(Path, "read_bytes", fail)
+                assert f'src="/brand/{target.name}"' in care_companion_v1.markup()
+            expected = sha256(content).hexdigest()[:16]
+            assert f'src="/brand/{target.name}?v={expected}"' in care_companion_v1.markup()
+
+
+def test_asset_errors_keep_page_renderable(assets):
+    for target in assets:
+        target.unlink()
+        html = care_companion_v1.markup()
+        assert 'class="care-companion"' in html
+        assert f'src="/brand/{target.name}"' in html
+        for other in assets:
+            if other != target:
+                assert f'src="/brand/{other.name}?v=' in html
+        target.write_bytes(b"first")
+
+
+def _reviewed_pages():
+    for path in (Path(__file__).parent / "characterization/golden").rglob("*.json"):
+        page = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(page, dict) and "data-care-companion" in page.get("html", ""):
+            yield page["html"]
+
+
+def test_reviewed_golden_asset_versions():
+    pages = list(_reviewed_pages())
+    assert pages
+    for html in pages:
+        for name in ASSETS:
+            assert f'src="/brand/{name}?v=ASSET_VERSION"' in html
+
+
+def test_characterization_preserves_paths_and_tags(assets):
+    from tests.characterization.conftest import _stable_nox_html
+
+    pages = list(_reviewed_pages())
+    assert pages
+    for target in assets:
+        previous = care_companion_v1.markup()
+        stable = _stable_nox_html(previous)
+        target.write_bytes(b"changed")
+        current = care_companion_v1.markup()
+        assert current != previous
+        assert _stable_nox_html(current) == stable
+        for expected in pages:
+            html = expected
+            for path in assets:
+                html = html.replace(f"/brand/{path.name}?v=ASSET_VERSION", care_companion_v1._asset_url(path))
+            assert _stable_nox_html(html) == expected
+            assert _stable_nox_html(html.replace("/brand/" + target.name, "/other/" + target.name)) != expected
+        if target.suffix == ".js":
+            tag = f'<script src="{care_companion_v1._asset_url(target)}" defer></script>'
+            assert tag in current
+            assert _stable_nox_html(current.replace(tag, "")) != _stable_nox_html(current)
