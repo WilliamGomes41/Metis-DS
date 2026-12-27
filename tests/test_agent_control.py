@@ -284,6 +284,65 @@ def test_complete_pr_and_recheck_after_changed_evidence():
     assert emitted[-1] == (HEAD, "failure")
 
 
+@pytest.fixture
+def status_run(tmp_path, monkeypatch, capsys):
+    api = Registration()
+    api.row["description"] = six_criteria("`MET-339`")
+    api.map = proof.live(api, "MET-211")
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"repository": {"full_name": sync.REPOSITORY}, "inputs": {"pr": "20"}}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    for key in ("GITHUB_RUN_ID", "GITHUB_TOKEN", "LINEAR_API_KEY"):
+        monkeypatch.setenv(key, "fixture")
+    monkeypatch.setattr(sync, "Api", lambda *_: api)
+    api.github_token = "fixture"
+    published = []
+    api._request = lambda url, headers, payload: published.append(payload)
+
+    def run(expected):
+        with pytest.raises(SystemExit) as stopped:
+            control.cli()
+        assert stopped.value.code == 1
+        assert len(published) == 1
+        status = published.pop()
+        assert (status["state"], status["description"]) == ("failure", expected)
+        captured = capsys.readouterr()
+        assert captured.out == f"{HEAD} failure {expected}\n"
+        assert captured.err == "Agent control failed\n"
+
+    return api, run
+
+
+def test_report_changed_criterion_safely(status_run):
+    api, run = status_run
+    assert proof.validate_map(api.map, proof.live(api, "MET-211")) == api.map["tests"]
+    api.map["criteria"]["AC6"] = "a" * 64
+    run("Criterium gewijzigd (AC6)")
+
+
+def test_distinguish_project_and_mapping_errors(status_run):
+    api, run = status_run
+    original = deepcopy(api.map)
+    api.map["project"] = "private-project"
+    run("Project gewijzigd")
+    api.map = original
+    api.map["tests"]["AC6"] = "tests/test_private.py::test_secret"
+    run("Testkoppeling gewijzigd (AC6)")
+
+
+def test_control_errors_redact_untrusted_values(status_run, monkeypatch):
+    api, run = status_run
+    api.map["criteria"]["AC6\nprivate-key"] = "private-hash"
+    run("Ongeldige toetslijst")
+
+    def unavailable(*args):
+        raise RuntimeError("private error")
+
+    monkeypatch.setattr(control, "live", unavailable)
+    run("Controle mislukt of bewijs ontbreekt")
+
+
 def test_controller_never_executes_pr_code_or_gets_merge_permission():
     workflow = yaml.safe_load(Path(".github/workflows/agent-control.yml").read_text())
     assert {k for k, v in workflow["permissions"].items() if v == "write"} == {"statuses"}
