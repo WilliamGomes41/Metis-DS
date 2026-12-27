@@ -12,6 +12,8 @@ William koos op 18 december 2026 voor één gedeeld GitHub-account. De inhoud va
 
 ## Voorbereiden
 
+Schrijf een issuecode in een acceptatiecriterium als inline code, bijvoorbeeld `MET-339`. Linear kan losse tekst automatisch in een interactieve verwijzing veranderen. Zet de klikbare link in de inleiding, buiten de criteria. Meldt de controle een AC-nummer, herstel dan die regel in Linear en genereer de toetslijst opnieuw.
+
 De regisseur selecteert één expliciete opdracht, controleert project, toewijzing en status In Progress en leest de overdracht. Een label start geen opdracht. Leg in de beschrijving van het werkpakket per selectievakje in volgorde een concrete pytest-proef vast. Plaats de regels in één tekstblok. Gebruik alleen voor een expliciete observatie na uitrol de waarde `after-deploy`. Die observatie blijft open.
 
 ```text

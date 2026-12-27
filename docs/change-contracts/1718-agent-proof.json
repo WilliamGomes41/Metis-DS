@@ -1,0 +1,16 @@
+{
+  "linear": "MET-413",
+  "github": 1718,
+  "tests": {
+    "AC1": "tests/test_agent_control.py::test_interactive_issue_rejected_before_verification",
+    "AC2": "tests/test_agent_control.py::test_literal_issue_reference_preserves_map",
+    "AC3": "tests/test_agent_control.py::test_literal_reference_change_invalidates_map"
+  },
+  "after_deploy": {},
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "criteria": {
+    "AC1": "4863f736666fe97a1c69e4c0faf75ed9372816d6510b2e615855f6e5244e8e0a",
+    "AC2": "2634309fe31a1305e8e0c1a548bf29bb380b50c461db564ea3b5c0234f950584",
+    "AC3": "227e43c7618369f50b19e70fc1a1311451a495ace8c77d57d3653efe087c2751"
+  }
+}
