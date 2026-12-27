@@ -7,10 +7,16 @@ Follow the existing hierarchy: [PROTOCOL.md](PROTOCOL.md) → acceptance tests �
 
 The [target architecture](docs/architecture/doelarchitectuur.md) is a proposal for evaluation after stabilization. It grants no implementation authority and leaves structural changes open for a separate decision.
 
+## Agent proof
+
+1. Check the [start conditions](docs/agents/execution-contract.md#start-condition) and the [Metis Engineer profile](.github/agents/metis-engineer.agent.md) before implementation.
+2. Build the [criterion-to-test map](docs/change-contracts/1340-agent-control.md#toetslijst) before writing code.
+3. Before every agent push and PR, follow [trusted preparation](docs/change-contracts/1340-agent-control.md#voorbereiden) and the [mandatory push hook](docs/change-contracts/1340-agent-control.md#push-hook). Never bypass the hook.
+4. Use an independent session for the required counterexample. Follow [review and William’s GO](docs/change-contracts/1340-agent-control.md#beoordelen-en-besluiten) for the exact revision.
+
 ## Where to look
 
 - `src/`: application and pipeline; `tests/` and `data/fixtures/`: checks and safe examples; `db/migrations/`: schema changes; `docs/`: contracts and runbooks.
-- Before implementation, follow the [execution contract](docs/agents/execution-contract.md) and [Metis Engineer profile](.github/agents/metis-engineer.agent.md): one explicitly assigned Linear work item in a project and eligible for execution under the current tracker rules.
 - Classify as Class A, Class B or Class C and state `Rewrite risk: none | high` under [continuous development](docs/agents/continuous-development.md). Use the lightest process that safely proves the promise.
 - For shared extraction/review/retrieval/semantic/persistence or cross-layer Class B behavior, follow the [program-design gate](docs/agents/continuous-development.md#class-b-program-design-gate). For Class B changes creating or mutating durable domain state, apply the [Stateful Class B domain-first overlay](docs/agents/continuous-development.md#stateful-class-b-domain-first-overlay) before VSA.
 - Class A issues MUST also follow `docs/agents/lifecycle-vsa.md` in full. Read the [lifecycle contract](docs/agents/lifecycle-vsa.md) before implementation; high rewrite risk requires its existing mitigation and adversarial review.
@@ -29,28 +35,16 @@ python scripts/check_architecture_boundaries.py
 python -m pytest -q tests/test_architecture_invariants.py
 ```
 
-Also run focused tests for the changed behavior and its failure cases. Select explicit test files or node IDs. Keep all applicable lifecycle, recovery, browser, test-map and move checks. Routine local verification has a five-minute budget across the checks in prepare. Preview move selection with --list. A broad selection requires a specific failure risk in METIS_LOCAL_RISK before execution. Record the risk in the handoff. A reason never extends the deadline. On timeout, stop, report the expensive phase and resolve its cause. Incomplete evidence blocks push.
+Also run focused tests for the changed behavior and its failure cases. Select explicit test files or node IDs. Keep all applicable lifecycle, recovery, browser, test-map and move checks.
 
 GitHub Actions runs the full suite in parallel for the PR. Only repeat the full suite locally when a specific problem requires it (for example, reproducing a failure that depends on suite order). Record the reason before starting and include it in the PR. A local run cannot replace required CI on the current revision.
 
 For console/PostgreSQL tests, first run `bash scripts/test_postgres.sh`; never count PostgreSQL skips as passing proof.
 For setup and test-database configuration, use [STACK_SETUP_BASELINE.md](docs/STACK_SETUP_BASELINE.md).
 
-### Mandatory local pre-push hook
-
-Before every agent push and before opening a PR, follow the [agent proof procedure](docs/change-contracts/1340-agent-control.md). Enable the executable repository hook with `git config --local core.hooksPath .githooks` in the agent clone. Preserve any existing hooks. Never bypass the hook or manufacture an assignment file.
-
-1. Review each Linear criterion against its exact test and the behavior it proves. Resolve gaps first. Use an independent session for the required counterexample.
-2. Run `python -m scripts.agent_proof prepare MET-… /path/to/worktree` from the trusted installation. It runs the baseline checks and combines move and mapped tests without tracker credentials, checks off proven criteria in Linear and reads them back. Only explicit `after-deploy` observations stay open. Report those separately.
-3. Push the same commit within 15 minutes without tracker credentials. The hook validates confirmation, checked revision, base, test environment and saved JUnit evidence. Repeat prepare if any of these change. Stop on any missing evidence, registration failure or changed assignment. Repeat preparation after changes. Keep the additional checks below.
-
 ### Before pushing changes to Python, browser routes, fixtures or assets
 
-After committing, fetch the PR base. Prepare includes the move check for every push. Do not separately rerun it. Preview with `python scripts/check_move_tests.py --base origin/main --list`. Use the actual remote base for other targets. Push only the checked commit after a successful run. Fix failures and missing or skipped evidence first. Record the command, SHA and results in the handoff.
-
-Use `--list` only to preview the selection. Configure PostgreSQL as above and set `METIS_BROWSER_EXECUTABLE` and `METIS_PLAYWRIGHT_MODULE` for Chromium tests. The scan follows changed Python signatures, direct callers, aliases, patches, fixture references, literal routes and browser scripts. For modules in the characterization baseline, set `METIS_CHARACTERIZATION_PYTHON` to a Python 3.12 interpreter with the CI dependencies. The check compares branch coverage and source fingerprints without updating the baseline.
-
-For a change confined to ConsoleError handlers within existing GET or POST routes, prepare can replace URL-only matches with a changed, mapped HTTP test. Each affected method and path must return both 401 and 403 in the mapped tests. Missing responses block verification. Changed scripts, fixtures, non-route dependencies and characterization remain required. Include characterization in the estimate. Split unrelated harness changes into separate work before retrying an oversized plan. The standalone preview without a test map shows the broader selection.
+Configure PostgreSQL as above and set `METIS_BROWSER_EXECUTABLE` and `METIS_PLAYWRIGHT_MODULE` for Chromium tests. The scan follows changed Python signatures, direct callers, aliases, patches, fixture references, literal routes and browser scripts. For modules in the characterization baseline, set `METIS_CHARACTERIZATION_PYTHON` to a Python 3.12 interpreter with the CI dependencies. The check compares branch coverage and source fingerprints without updating the baseline.
 
 Review the selection against the diff. Run additional tests for dynamic imports, generated URLs, indirect callers and runtime asset loading. A matched reference alone cannot establish behavioral coverage. Selection supplements the required checks and CI.
 
