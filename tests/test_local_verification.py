@@ -217,3 +217,98 @@ print("verified by hook")
     monkeypatch.setenv("PATH", os.environ["PATH"] + os.pathsep + str(tmp_path))
     result = subprocess.run(command, capture_output=True, text=True, timeout=15)
     assert result.returncode and "changed local environment" in result.stderr
+
+
+def test_browser_scope():
+    shared = "tests/conftest.py"
+    paths = [shared, "tests/test_ui.py"]
+    before = "def fixture(): return 1\n"
+    after = before + """
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    marker = item.get_closest_marker("browser")
+    if marker is None:
+        return
+    check(marker)
+"""
+    fixture = "@pytest.fixture\ndef shared_user(): return 1"
+    base = {shared: before, paths[1]: fixture}
+
+    def eligible(source, **changes):
+        return move.browser_scope(paths, {shared: source, paths[1]: fixture, **changes}, base.get)
+
+    assert eligible(after)
+    assert not eligible(after.replace("return 1", "return 2"))
+    assert not eligible(after.replace("return\n", "skip()\n"))
+    assert not eligible(after + "def pytest_sessionstart(): pass")
+    assert not eligible(after, **{paths[1]: fixture.replace("1", "2")})
+    assert not move.browser_scope(paths, {shared: after}, base.get)
+    base[paths[1]] = fixture.replace("return 1", """
+    if not os.environ.get('METIS_PLAYWRIGHT_MODULE'):
+        pytest.skip('Requires Chromium')
+    return 1""")
+    assert eligible(after)
+    assert not eligible(after, **{paths[1]: fixture.replace("1", "2")})
+    base[paths[1]] = base[paths[1]].replace("METIS_PLAYWRIGHT_MODULE", "OTHER")
+    assert not eligible(after)
+    for extra in ("src/ui.py", "tests/support.py", "tests/launch.cjs"):
+        assert not move.browser_scope(paths + [extra], {**base, shared: after, extra: ""}, base.get)
+
+
+def test_browser_sample():
+    ordinary, first, second, mapped, other = [
+        f"tests/test_ui.py::test_case[{i}]" for i in range(5)]
+    rows = [(ordinary, None), (first, "module"), (second, "module"),
+            (mapped, "module"), (other, "both")]
+    nodes = move.browser_sample(["tests/test_ui.py"], rows)
+    assert move.include_mapped(nodes, [ordinary, mapped]) == [ordinary, first, other, mapped]
+
+
+def test_changed_browser_behavior_is_never_sampled_out():
+    path = "tests/test_ui.py"
+    source = """
+import pytest
+pytestmark = pytest.mark.skipif(not os.environ.get('METIS_PLAYWRIGHT_MODULE'), reason='Requires browser')
+def helper(): return True
+def test_first(): pass
+def test_second(): assert helper()
+"""
+    migrated = source.replace(source.splitlines()[2], "pytestmark = pytest.mark.browser")
+    rows = [(path + "::test_first", "module"), (path + "::test_second", "module")]
+
+    def selection(current):
+        required = move.changed_browser_modules([path], {path: current}, lambda p: source)
+        return move.browser_sample([path], rows, required)
+
+    assert selection(migrated) == [rows[0][0]]
+    for changed in (migrated.replace("assert helper()", "assert False"),
+                    migrated.replace("return True", "return False")):
+        assert selection(changed) == [node for node, _ in rows]
+
+
+def test_browser_sample_incomplete():
+    path = "tests/test_ui.py"
+    case = (path + "::test_ui", "module")
+    for rows in ([], [case, case], [(case[0], None)], [("other.py::test_other", "module")]):
+        with pytest.raises(ValueError):
+            move.browser_sample([path], rows)
+
+
+def test_browser_collection_preserves_parameters(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    monkeypatch.setenv("PYTHONPATH", os.getcwd())
+    monkeypatch.chdir(tmp_path)
+    path = "test_ui.py"
+    (tmp_path / path).write_text("""
+import pytest
+
+@pytest.mark.parametrize("case", [0, pytest.param(1, marks=pytest.mark.browser),
+                                  pytest.param(2, marks=pytest.mark.browser)])
+def test_ui(case):
+    raise AssertionError("Collection must not execute tests")
+""")
+    assert move.collect_browser_sample([path]) == ["test_ui.py::test_ui[0]", "test_ui.py::test_ui[1]"]
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-m browser")
+    with pytest.raises(subprocess.CalledProcessError):
+        move.collect_browser_sample([path])
