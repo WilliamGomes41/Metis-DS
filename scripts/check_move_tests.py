@@ -531,6 +531,56 @@ def local_selection(paths, tests, selected, browser, *, previous=None, changed=(
     return nodes
 
 
+def browser_scope(changed, before, after):
+    """Only specialize an added setup hook that returns before touching ordinary tests."""
+    if any(p != "tests/conftest.py" and not re.fullmatch(r"tests/test_\w+\.py", p)
+           for p in changed):
+        return False
+    old = ast.parse(before).body
+    new = ast.parse(after).body
+    additions = [n for n in new if isinstance(n, ast.FunctionDef)
+                 and n.name in {"_browser_available", "pytest_runtest_setup"}]
+    if [ast.dump(n) for n in old] != [ast.dump(n) for n in new if n not in additions]:
+        return False
+    if [n.name for n in additions] not in (["pytest_runtest_setup"],
+                                          ["_browser_available", "pytest_runtest_setup"]):
+        return False
+    if any(n.returns or n.args.defaults or n.args.kwonlyargs for n in additions):
+        return False
+    if len(additions) == 2 and (additions[0].decorator_list or ast.unparse(additions[0].args) != "requires"):
+        return False
+    hook = additions[-1]
+    guard = ast.parse('marker = item.get_closest_marker("browser")\nif marker is None: return')
+    return (ast.unparse(hook.args) == "item"
+            and [ast.unparse(d) for d in hook.decorator_list] == ["pytest.hookimpl(tryfirst=True)"]
+            and [ast.dump(n) for n in hook.body[:2]] == [ast.dump(n) for n in guard.body])
+
+
+def browser_sample(paths, rows):
+    """Keep ordinary cases and one real case per browser requirement in collection order."""
+    nodes, seen, requirements = [], set(), set()
+    for node, requirement in rows:
+        if node in seen or requirement not in (None, "module", "both", "either", "executable"):
+            raise ValueError("Invalid browser collection")
+        seen.add(node)
+        if requirement is None or requirement not in requirements:
+            nodes.append(node)
+        if requirement is not None:
+            requirements.add(requirement)
+    if not requirements or {node.split("::")[0] for node in seen} != set(paths):
+        raise ValueError("Incomplete browser collection")
+    return nodes
+
+
+def collect_browser_sample(paths):
+    with tempfile.TemporaryDirectory() as directory:
+        report = Path(directory) / "collection.json"
+        subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-qq",
+                        "-p", "scripts.check_move_tests", "--metis-browser-plan", str(report),
+                        *paths], check=True, stdout=subprocess.DEVNULL)
+        return browser_sample(paths, json.loads(report.read_text()))
+
+
 def include_mapped(nodes, mapped):
     result = list(nodes)
     for node in mapped:
@@ -577,12 +627,32 @@ def check_budget(count, browsers, remaining, reason, *, characterization=False):
 def pytest_configure(config):
     # The deadline belongs to the scheduler, not to the evidence environment.
     config.metis_observed = set()
+    if config.getoption("--metis-browser-plan"):
+        if not config.option.collectonly:
+            raise ValueError("Browser planning requires --collect-only")
+        config.metis_collected = []
+        return
     config.metis_deadline = float(os.environ.pop("METIS_LOCAL_DEADLINE"))
+
+
+def pytest_itemcollected(item):
+    if hasattr(item.config, "metis_collected"):
+        item.config.metis_collected.append(item.nodeid)
 
 
 def pytest_collection_finish(session):
     # Loaded explicitly only by the local move runner, after parametrization.
     import pytest
+    plan = session.config.getoption("--metis-browser-plan")
+    if plan:
+        if sorted(session.config.metis_collected) != sorted(item.nodeid for item in session.items):
+            raise pytest.UsageError("Incomplete browser collection")
+        rows = []
+        for item in session.items:
+            mark = item.get_closest_marker("browser")
+            rows.append((item.nodeid, mark.kwargs.get("requires", "module") if mark else None))
+        Path(plan).write_text(json.dumps(rows))
+        return
     browsers = sum(Path(item.path).name.startswith("test_browser") for item in session.items)
     try:
         check_budget(len(session.items), browsers,
@@ -631,6 +701,7 @@ def error_routes(changes, mapped, selected):
 
 def pytest_addoption(parser):
     parser.addoption("--metis-route-proof")
+    parser.addoption("--metis-browser-plan")
 
 
 def pytest_runtest_call(item):
@@ -811,7 +882,17 @@ def main():
         selected = {path: reasons - {f"route {url}" for _, url in routes}
                     for path, reasons in selected.items()}
         paths = [p for p in paths if selected[p]]
-    local = local_selection(paths, tests, selected, browser, previous=previous, changed=changed, changes={} if routes else changes)
+    shared = "tests/conftest.py"
+    before = previous(shared) if shared in changed and shared in tests else None
+    if before is not None and browser_scope(changed, before, tests[shared]):
+        direct = [path for path in paths if path in changed]
+        if not direct:
+            parser.error("Browser setup needs focused regression tests")
+        local = collect_browser_sample(direct)
+        print(f"Browser setup: {len(direct)} changed test files, full selection in CI")
+    else:
+        local = local_selection(paths, tests, selected, browser, previous=previous,
+                                changed=changed, changes={} if routes else changes)
     nodes = include_mapped(local, args.mapped or ())
     print(f"{len(nodes)} local targets", flush=True)
     if args.list:

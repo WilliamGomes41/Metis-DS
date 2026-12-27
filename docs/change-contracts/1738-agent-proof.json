@@ -1,0 +1,16 @@
+{
+  "linear": "MET-418",
+  "github": 1738,
+  "tests": {
+    "AC1": "tests/test_local_verification.py::test_browser_scope",
+    "AC2": "tests/test_local_verification.py::test_browser_sample",
+    "AC3": "tests/test_local_verification.py::test_browser_sample_incomplete"
+  },
+  "after_deploy": {},
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "criteria": {
+    "AC1": "c0afae153071f865bc6df2085e74e6d37634efc417481786992934eac18d688c",
+    "AC2": "63b25efb0a0c282083abf26cd206775f0b3af07104c5638299251022942d8749",
+    "AC3": "68c2aed3a2fc707f8f475803b40625d22617c3dd6c6e511fd99656d661939d10"
+  }
+}
