@@ -28,7 +28,7 @@ def test_prepared_window_keeps_exact_anchors_after_restart_without_extraction(pr
     def unexpected_full_read(*args, **kwargs):
         pytest.fail('prepared editor fetched complete extraction or object history')
     monkeypatch.setattr(annotations, '_read_set', unexpected_full_read)
-    monkeypatch.setattr("src.vorming.human_annotation_records_v1.read_set", unexpected_full_read)
+    monkeypatch.setattr("src.vorming.human_annotation_records_v1.read_extracted_set", unexpected_full_read)
     monkeypatch.setattr(resumed.workflow_document_store, 'list_document_objects', unexpected_full_read)
     monkeypatch.setattr(resumed, '_extract', unexpected_full_read)
     result = reader.overview(resumed, actor_id=actor, snapshot_id=sid, annotation_id=request['annotation_id'])
@@ -124,6 +124,22 @@ def test_window_authorizes_without_optional_review_card_projection(production_co
                         'WHERE snapshot_id=%s',(sid,))
         finally:
             con.execute('ALTER TABLE workflow.documents ENABLE TRIGGER USER')
+    # Verify the actual SQL on the caller's connection, including when the cache is absent.
+    class HeaderConnection:
+        def __init__(self, connection):
+            self.connection = connection
+            self.calls = 0
+
+        def execute(self, query, params):
+            self.calls += 1
+            assert 'prepared_extraction_versions' not in query.lower()
+            return self.connection.execute(query, params)
+
+    with console.workflow_document_store._connect() as con:
+        header = HeaderConnection(con)
+        row = reader._document(header, reviewer, sid)
+        assert row['snapshot_id'] == sid and 'extraction' not in row
+        assert header.calls == 1
     restarted=restart_production(console)
     assert reader.landing(restarted,actor_id=reviewer['account_id'],snapshot_id=sid)['ready']
     assert reader.window(restarted,actor_id=actor,snapshot_id=sid)['blocks']==expected['blocks']
@@ -148,7 +164,7 @@ def test_empty_card_save_check_and_withdraw_read_no_source(production_console, t
         pytest.fail('an empty prose card reconstructed, indexed or read the pinned text')
 
     monkeypatch.setattr(annotations, '_read_set', unexpected_source)
-    monkeypatch.setattr("src.vorming.human_annotation_records_v1.read_set", unexpected_source)
+    monkeypatch.setattr("src.vorming.human_annotation_records_v1.read_extracted_set", unexpected_source)
     for method in ('navigation', 'read_blocks', 'exact_fragments', 'prepare_index'):
         monkeypatch.setattr(index, method, unexpected_source)
     for status in ('draft', 'withdrawn'):

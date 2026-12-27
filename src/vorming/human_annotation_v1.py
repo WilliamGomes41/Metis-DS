@@ -25,7 +25,7 @@ from src.vorming.human_annotation_preview_v1 import (
 )
 from src.vorming.annotation_storage_guards_v1 import require_input_storage, require_revision_storage
 from src.vorming.annotation_write_guard_v1 import lock_current_source as _locked
-from src.vorming.human_annotation_records_v1 import owns_source, read_heads as _annotation_heads, read_set as _read_set, source_identity as _identity
+from src.vorming.human_annotation_records_v1 import owns_source, read_heads as _annotation_heads, read_extracted_set as _read_set, source_identity as _identity
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.vorming.source_extraction_record_v1 import SourceIdentity, extraction_record, stored_extraction
 from src.vorming import source_processing_configuration_v1 as processing_configuration

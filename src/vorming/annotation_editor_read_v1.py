@@ -24,22 +24,7 @@ WITNESS = 'annotation-frontier-v1:'
 
 
 def _document(con, actor, snapshot_id):
-    row = con.execute("""
-        SELECT d.snapshot_id,d.class,d.title,d.source_sha256 AS sha256,d.source_version AS version,
-               d.source_id,d.document_id,d.content_kind,d.uploader_account_id,d.working_revision_id,
-               jsonb_build_object('review_policy',policy.value->'review_policy',
-                                  'review_configuration',policy.value->'review_configuration') AS envelope,
-               policy.value->'named_reviewers' AS named,
-               ARRAY(SELECT account_id FROM workflow.document_reviewers WHERE snapshot_id=d.snapshot_id
-                     ORDER BY account_id) AS assigned,
-               s.source_identity,s.extraction_hash,s.normalization,s.generation,s.current_seal_id,
-               s.working_revision_id AS annotation_revision,
-               seal.generation AS sealed_generation,d.formation_evidence_id
-        FROM workflow.documents d LEFT JOIN workflow.annotation_sets s USING(snapshot_id)
-        LEFT JOIN workflow.annotation_seals seal ON seal.seal_id=s.current_seal_id
-        CROSS JOIN LATERAL (SELECT COALESCE(d.review_read_envelope, workflow.current_document_envelope(d)) AS value) policy
-        WHERE d.snapshot_id=%s
-        """, (snapshot_id,)).fetchone()
+    row = records.read_set(con, snapshot_id, with_extraction=False)
     if row is None:
         raise ConsoleError('unknown_snapshot')
     envelope = dict(row.pop('envelope') or {})
@@ -587,7 +572,7 @@ def check_input(console, *, actor_id, snapshot_id, annotation_id):
             basis = captured_basis(console, con, row)
             if historical_finding(payload):
                 # A historical relationship may refer to a removed range.
-                return entry, records.read_set(console, snapshot_id)[1], [], basis
+                return entry, records.read_extracted_set(console, snapshot_id)[1], [], basis
             ids = selection_block_ids(payload)
             if not ids:
                 return entry, [], [], basis

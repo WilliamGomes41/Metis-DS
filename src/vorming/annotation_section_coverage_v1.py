@@ -6,7 +6,7 @@ from src.integrity_kernel import stable_hash
 from src.vorming import confirmed_document_structure_v1 as structure
 from src.vorming.annotation_write_guard_v1 import lock_current_source
 from src.vorming.human_annotation_contract_v1 import fail
-from src.vorming.human_annotation_records_v1 import read_heads, read_set
+from src.vorming.human_annotation_records_v1 import read_heads, read_extracted_set
 from src.vorming.source_selection_authorization_v1 import authorize
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.workflows.processing_archives_v1 import encoded
@@ -90,7 +90,7 @@ def write(console, *, actor_id, snapshot_id, basis, scope=None, section=None, fi
             fail('annotation_coverage_invalid')
     elif not section or not fingerprint:
         fail('annotation_coverage_invalid')
-    pinned, fragments = read_set(console, snapshot_id)
+    pinned, fragments = read_extracted_set(console, snapshot_id)
     blocks = semantic_source_blocks(fragments)
     store = console.workflow_document_store
     with console._store_write_lock(), workflow_transaction(store) as con:

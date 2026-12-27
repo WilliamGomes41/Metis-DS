@@ -37,7 +37,7 @@ def test_warm_interaction_uses_only_selected_source(production_console, tmp_path
 
     monkeypatch.setattr(annotations, "overview", full_read)
     monkeypatch.setattr(annotations, "_read_set", full_read)
-    monkeypatch.setattr("src.vorming.human_annotation_records_v1.read_set", full_read)
+    monkeypatch.setattr("src.vorming.human_annotation_records_v1.read_extracted_set", full_read)
     if operation == "guideline":
         monkeypatch.setattr(suggestions, "logged_post_json", transport)
         query = dict(request, question="recommendation")
@@ -93,7 +93,7 @@ def test_saved_card_check_matches_full_preflight_without_document_read(productio
         pytest.fail("card preflight reconstructed the entire annotation document")
 
     monkeypatch.setattr(annotations, '_read_set', full_read)
-    monkeypatch.setattr("src.vorming.human_annotation_records_v1.read_set", full_read)
+    monkeypatch.setattr("src.vorming.human_annotation_records_v1.read_extracted_set", full_read)
     checked = annotations.check_current(console, expected_objects_revision=expected_basis['objects_revision'], **args)
     assert checked == {**complete, 'basis': expected_basis}
 
