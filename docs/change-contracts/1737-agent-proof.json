@@ -1,0 +1,16 @@
+{
+  "linear": "MET-265",
+  "github": 1737,
+  "tests": {
+    "AC1": "tests/test_human_annotation_postgres.py::test_annotation_backup_restores_history_pending_commands_and_ownership[cutover]",
+    "AC2": "tests/test_storage_inventory_postgres.py::test_summary_attempt_selection[False]",
+    "AC3": "tests/test_storage_inventory_postgres.py::test_summary_attempt_selection[True]"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "dd5bb78962f083d569beeb1ed9ea882b50f5adf494c102c1a5e295cdee8a5b73",
+    "AC2": "1ab213372191769189cec47ec973e6d0f2e0d9efac4185dcb6f9d08746cc8979",
+    "AC3": "e35100018d7d16e5b0d70b26d90779c215e3627739da63b44988906e549a4887"
+  }
+}

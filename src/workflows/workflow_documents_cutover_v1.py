@@ -35,8 +35,13 @@ from src.workflows.workflow_review_cutover_v1 import (
 from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction, workflow_transaction_active
 
 
+_REVIEWERS_CONSISTENT = """(SELECT COALESCE(jsonb_agg(v ORDER BY v),'[]'::jsonb)
+    FROM jsonb_array_elements(COALESCE({envelope}->'named_reviewers','[]'::jsonb)) v)
+    = (SELECT COALESCE(jsonb_agg(r.account_id ORDER BY r.account_id),'[]'::jsonb)
+       FROM workflow.document_reviewers r WHERE r.snapshot_id=d.snapshot_id)"""
+
 # Shared compact card shape; every consumer retains the same metadata checks.
-_DOCUMENT_CARD_COLUMNS = """d.snapshot_id,d.document_id,d.logical_document_id,d.source_id,d.title,d.class,d.state,
+_DOCUMENT_CARD_COLUMNS = f"""d.snapshot_id,d.document_id,d.logical_document_id,d.source_id,d.title,d.class,d.state,
                            to_char(d.source_date,'YYYY-MM-DD') AS date,
                            d.replaces_snapshot_id,
                            d.source_version AS version,d.source_sha256 AS sha256,
@@ -49,10 +54,7 @@ _DOCUMENT_CARD_COLUMNS = """d.snapshot_id,d.document_id,d.logical_document_id,d.
                                              'review_configuration','configuration_source']) k
                             WHERE d.envelope_payload ? k) AS details,
                            d.envelope_payload->'named_reviewers' AS named_reviewers,
-                           (SELECT COALESCE(jsonb_agg(v ORDER BY v),'[]'::jsonb)
-                            FROM jsonb_array_elements(COALESCE(d.envelope_payload->'named_reviewers','[]'::jsonb)) v)
-                           = (SELECT COALESCE(jsonb_agg(r.account_id ORDER BY r.account_id),'[]'::jsonb)
-                              FROM workflow.document_reviewers r WHERE r.snapshot_id=d.snapshot_id) AS reviewers_consistent"""
+                           {_REVIEWERS_CONSISTENT.format(envelope="d.envelope_payload")} AS reviewers_consistent"""
 
 def _document_cards_from_rows(rows):
     if any(not row['topic_id'] or not row['family'] for row in rows):
@@ -435,23 +437,21 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         """Metadata only; status history is selected separately for the visible page."""
         try:
             with self._connect() as con:
-                rows = con.execute("""
+                rows = con.execute(f"""
                     SELECT d.snapshot_id,d.title,d.source_version AS version,d.class,d.state,
                            d.publication_eligibility,
                            workflow.current_document_envelope(d)->>'processing_blocker' AS processing_blocker,
-                           CASE WHEN d.processing_storage_version=1 THEN
-                               (SELECT p.payload->'processing_attempts'->0->>'state' FROM workflow.processing_document_summaries p WHERE p.snapshot_id=d.snapshot_id)
-                               ELSE workflow.current_document_envelope(d)->'processing_attempts'->-1->>'state' END AS latest_processing_state,
-                           CASE WHEN d.processing_storage_version=1 THEN
-                               (SELECT p.payload->'processing_attempts'->0->>'expires_at' FROM workflow.processing_document_summaries p WHERE p.snapshot_id=d.snapshot_id)
-                               ELSE workflow.current_document_envelope(d)->'processing_attempts'->-1->>'expires_at' END AS latest_processing_expires_at,
+                           latest.attempt->>'state' AS latest_processing_state,
+                           latest.attempt->>'expires_at' AS latest_processing_expires_at,
                            ARRAY(SELECT r.account_id FROM workflow.document_reviewers r
                                  WHERE r.snapshot_id=d.snapshot_id ORDER BY r.account_id) AS named_reviewers,
-                           (SELECT COALESCE(jsonb_agg(v ORDER BY v),'[]'::jsonb)
-                            FROM jsonb_array_elements(COALESCE(workflow.current_document_envelope(d)->'named_reviewers','[]'::jsonb)) v)
-                           = (SELECT COALESCE(jsonb_agg(r.account_id ORDER BY r.account_id),'[]'::jsonb)
-                              FROM workflow.document_reviewers r WHERE r.snapshot_id=d.snapshot_id) AS reviewers_consistent
-                    FROM workflow.documents d ORDER BY d.acquired_at,d.snapshot_id
+                           {_REVIEWERS_CONSISTENT.format(envelope="workflow.current_document_envelope(d)")} AS reviewers_consistent
+                    FROM workflow.documents d
+                    LEFT JOIN workflow.processing_document_summaries p ON p.snapshot_id=d.snapshot_id
+                    CROSS JOIN LATERAL (VALUES (CASE WHEN d.processing_storage_version=1
+                        THEN p.payload->'processing_attempts'->0
+                        ELSE workflow.current_document_envelope(d)->'processing_attempts'->-1 END)) latest(attempt)
+                    ORDER BY d.acquired_at,d.snapshot_id
                 """ + (" LIMIT %s" if limit is not None else ""), ((limit,) if limit is not None else ())).fetchall()
             if any(not row['reviewers_consistent'] for row in rows):
                 raise WorkflowDocumentStoreError("workflow_document_reviewers_authority_mismatch")

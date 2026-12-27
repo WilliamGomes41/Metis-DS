@@ -89,20 +89,17 @@ CONSOLE_VERSION = "operations-console-v1.0.0"
 NON_BLOCKING_PROCESSING_REASONS = frozenset({PROCESSING_NOT_STARTED, PROCESSING_IN_PROGRESS})
 
 
-def stored_processing_blocked(envelope):
-    """A stored failure/expired attempt, never a normal not-started/running state."""
-    blocker = envelope.get("processing_blocker")
+def stored_processing_blocked(summary):
+    """Use the overview's latest attempt, including its stored expiry."""
+    blocker = summary.get("processing_blocker")
     if blocker and blocker not in NON_BLOCKING_PROCESSING_REASONS:
         return True
-    attempts = envelope.get("processing_attempts") or []
-    latest = attempts[-1] if attempts else {
-        "state": envelope.get("latest_processing_state"),
-        "expires_at": envelope.get("latest_processing_expires_at")}
-    if latest.get("state") in {"failed", "interrupted"}:
+    state = summary.get("latest_processing_state")
+    if state in {"failed", "interrupted"}:
         return True
     from src.vorming.processing_retry_v1 import now
-    return bool(latest.get("state") == "running" and latest.get("expires_at")
-                and datetime.fromisoformat(latest["expires_at"]) <= now())
+    expiry = summary.get("latest_processing_expires_at")
+    return bool(state == "running" and expiry and datetime.fromisoformat(expiry) <= now())
 
 
 PUBLISHED_ENVELOPE_STATES = frozenset({"published", "superseded", "withdrawn"})
