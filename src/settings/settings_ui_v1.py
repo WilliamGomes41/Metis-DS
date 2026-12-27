@@ -12,6 +12,7 @@ from src.console_presentation_v1 import _esc, _nav, _page
 from src.operations_console_v1 import OperationsConsole
 from src.settings.api_access_v1 import (
     DEFAULT_SCOPES, VALID_SCOPES, ApiAccessConflict, ApiAccessError, ApiAccessStoreError,
+    CredentialIssueResult, ProvisionedConsumer,
 )
 from src.vorming.llm_provider_v1 import load_llm_provider_config
 from src.vorming.passage_formation_policy_v1 import SEMANTIC_MODE, SEMANTIC_V2_MODE, SEMANTIC_V3_MODE
@@ -329,69 +330,44 @@ def install_settings_routes(
         application_requests_per_minute: int = Form(...),
         application_max_top_k: int = Form(...),
     ) -> HTMLResponse:
-        account = require(request)
-        if "publisher" not in account["roles"]:
-            raise ConsoleError("publisher_role_required")
+        account = _api_access_publisher(request)
         if access_store is None:
-            return HTMLResponse(
-                _page(
-                    f"""
-                    {_nav(account, "settings")}
-                    <section class="room">
-                      <h1>API Access</h1>
-                      <div class="banner err">API Access is in deze omgeving niet beschikbaar. Er is niets gewijzigd.</div>
-                    </section>
-                    """
-                ),
-                status_code=503,
+            return _api_access_error_response(
+                account, "API Access is in deze omgeving niet beschikbaar. Er is niets gewijzigd.", status_code=503,
             )
-
-        parse_ids = lambda raw: [part.strip() for line in raw.splitlines() for part in line.split(",") if part.strip()]
         try:
             result = access_store.provision_consumer(
                 actor_id=str(account["account_id"]),
                 tenant_name=tenant_name,
                 tenant_content_scope=tenant_content_scope,
-                tenant_document_ids=parse_ids(tenant_document_ids),
+                tenant_document_ids=_api_access_parse_ids(tenant_document_ids),
                 tenant_scopes=tenant_scopes,
                 tenant_requests_per_minute=tenant_requests_per_minute,
                 tenant_max_top_k=tenant_max_top_k,
                 application_name=application_name,
                 environment=environment,
                 application_content_scope=application_content_scope,
-                application_document_ids=parse_ids(application_document_ids),
+                application_document_ids=_api_access_parse_ids(application_document_ids),
                 application_scopes=application_scopes,
                 application_requests_per_minute=application_requests_per_minute,
                 application_max_top_k=application_max_top_k,
             )
         except ApiAccessError:
-            return HTMLResponse(
-                _page(
-                    f"""
-                    {_nav(account, "settings")}
-                    <section class="room">
-                      <h1>API Access</h1>
-                      <div class="banner err">De toegang kon niet worden aangemaakt. Controleer de ingevulde grenzen en probeer opnieuw.</div>
-                      <p><a href="/settings/api-access">Terug</a></p>
-                    </section>
-                    """
-                ),
+            return _api_access_error_response(
+                account,
+                "De toegang kon niet worden aangemaakt. Controleer de ingevulde grenzen en probeer opnieuw.",
                 status_code=400,
             )
         except ApiAccessStoreError:
-            return HTMLResponse(
-                _page(
-                    f"""
-                    {_nav(account, "settings")}
-                    <section class="room">
-                      <h1>API Access</h1>
-                      <div class="banner err">De API Access-opslag is niet bereikbaar. Er is niets gewijzigd.</div>
-                    </section>
-                    """
-                ),
-                status_code=503,
+            return _api_access_error_response(
+                account, "De API Access-opslag is niet bereikbaar. Er is niets gewijzigd.", status_code=503,
             )
+        return _api_access_credential_response(account, result)
 
+    def _api_access_credential_response(
+        account: dict[str, Any],
+        result: ProvisionedConsumer | CredentialIssueResult,
+    ) -> HTMLResponse:
         return HTMLResponse(
             _page(
                 f"""
@@ -619,28 +595,7 @@ def install_settings_routes(
             )
         except ApiAccessStoreError:
             return _api_access_error_response(account, "De API Access-opslag is niet bereikbaar. Er is niets gewijzigd.", status_code=503)
-        return HTMLResponse(
-            _page(
-                f"""
-                {_nav(account, "settings")}
-                <section class="room">
-                  <p><a href="/settings/api-access">← Terug naar API Access</a></p>
-                  <p class="eyebrow">Credential uitgegeven</p>
-                  <h1>Bewaar deze API-key nu</h1>
-                  <div class="banner warn">Deze plaintext key wordt na deze pagina niet opnieuw getoond.</div>
-                  <article class="doc-card">
-                    <p>Tenant <b>{_esc(result.tenant_id)}</b></p>
-                    <p>Applicatie <b>{_esc(result.application_id)}</b></p>
-                    <p>Credential <b>{_esc(result.credential_id)}</b></p>
-                    <label>API-key</label>
-                    <input value="{_esc(result.credential)}" readonly>
-                  </article>
-                </section>
-                """,
-                title="API-key uitgegeven — Metis",
-            ),
-            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
-        )
+        return _api_access_credential_response(account, result)
 
     @app.post("/settings/api-access/tenants/{tenant_id}/applications/{application_id}/credentials/{credential_id}/revoke")
     def settings_api_access_revoke_credential(

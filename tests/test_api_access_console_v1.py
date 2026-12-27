@@ -1,11 +1,22 @@
-"""API access settings on the production console and real PostgreSQL authority."""
+"""API access settings on the production console and real PostgreSQL authority.
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: toegang
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
+"""
 from tests.semantic_fixture_support import bind_fixture_selections
+from html import escape
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
-from src.settings.api_access_v1 import PostgresApiAccessStore
+from src.settings.api_access_v1 import (
+    ApiAccessConflict, ApiAccessError, ApiAccessStoreError, CredentialIssueResult,
+    PostgresApiAccessStore, ProvisionedConsumer,
+)
 from tests.test_api_access_lifecycle_v1 import _provision
 
 
@@ -29,8 +40,8 @@ def access(production_console, production_app, complete_postgres, monkeypatch):
                                  environment={'METIS_API_ACCESS_STORE':'postgres'})
     console.create_account(username='publisher.carla', password='publisher-secret', roles=['publisher'])
     console.create_account(username='researcher.rik', password='researcher-secret', roles=['researcher'])
-    def client(username='publisher.carla'):
-        value = TestClient(production_app(console), base_url='https://testserver')
+    def client(username='publisher.carla', *, environment=None):
+        value = TestClient(production_app(console, environment=environment), base_url='https://testserver')
         password = 'publisher-secret' if username=='publisher.carla' else 'researcher-secret'
         assert value.post('/login', data={'username':username,'password':password}, follow_redirects=False).status_code==303
         return value
@@ -58,6 +69,61 @@ def _grant_payload(version):
 
 def _grant_path(item):
     return f'/settings/api-access/tenants/{item.tenant_id}/applications/{item.application_id}/grant'
+
+
+def test_credential_responses_escape_values_and_disable_caching(access, monkeypatch):
+    client = access.client()
+    values = tuple(name + """<&"'>""" for name in ("tenant", "app", "credential-id", "fixture-key"))
+    for path, data, command, result in (
+        ("/settings/api-access/provision", _provision_payload(), "provision_consumer", ProvisionedConsumer),
+        ("/settings/api-access/tenants/t/applications/a/credentials", {}, "issue_credential", CredentialIssueResult),
+    ):
+        monkeypatch.setattr(access.store, command, Mock(return_value=result(*values)))
+        response = client.post(path, data=data, follow_redirects=False)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["pragma"] == "no-cache"
+        for value in values:
+            assert value not in response.text
+            assert response.text.count(escape(value)) == 1
+        assert f'<input value="{escape(values[-1])}" readonly>' in response.text
+
+
+def test_api_access_post_permissions_and_safe_errors(access, monkeypatch):
+    publisher = access.client()
+    researcher = access.client("researcher.rik")
+    anonymous = access.client()
+    anonymous.cookies.clear()
+    unavailable = access.client(environment={"METIS_API_ACCESS_STORE": "legacy"})
+    tenant = "/settings/api-access/tenants/t"
+    app = tenant + "/applications/a"
+    state = {"expected_version": "1", "target_state": "SUSPEND"}
+    secret = "synthetic-key-must-never-leak"
+    for path, data, command, invalid_status in (
+        ("/settings/api-access/provision", _provision_payload(), "provision_consumer", 400),
+        (tenant + "/policy", _grant_payload(1), "set_tenant_entitlement", 400),
+        (app + "/grant", _grant_payload(1), "set_application_grant", 400),
+        (tenant + "/state", state, "set_tenant_state", 400),
+        (app + "/state", state, "set_application_state", 400),
+        (app + "/credentials", {}, "issue_credential", 400),
+        (app + "/credentials/c/revoke", {}, "revoke_credential", 404),
+    ):
+        operation = Mock(side_effect=ApiAccessError(secret))
+        monkeypatch.setattr(access.store, command, operation)
+        for client, status in ((anonymous, 401), (researcher, 403), (unavailable, 503)):
+            response = client.post(path, data=data, follow_redirects=False)
+            assert response.status_code == status and secret not in response.text, path
+            operation.assert_not_called()
+        errors = [(ApiAccessError, invalid_status), (ApiAccessStoreError, 503)]
+        if "expected_version" in data:
+            errors.append((ApiAccessConflict, 409))
+        for error, status in errors:
+            operation.reset_mock()
+            operation.side_effect = error(secret)
+            response = publisher.post(path, data=data, follow_redirects=False)
+            operation.assert_called_once()
+            assert response.status_code == status, path
+            assert secret not in response.text and "Bewaar deze API-key nu" not in response.text
 
 
 def test_settings_exposes_api_access_directly(access):
