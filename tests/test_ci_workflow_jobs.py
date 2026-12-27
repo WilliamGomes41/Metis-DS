@@ -239,3 +239,15 @@ def test_local_browser_requirements_preserve_ordinary_diagnostics(tmp_path, monk
             patch.setenv(variable, "fixture")
             assert _browser_available(requirement) and _browser_available("either")
             assert not _browser_available("both")
+
+
+def test_browser_overlap_uses_existing_main_results():
+    jobs = workflow('ci.yml')['jobs']
+    step, = [s for s in jobs['test']['steps'] if 'ci_test_shards overlap' in s.get('run', '')]
+    assert step['if'] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    assert step['run'].strip() == 'python -m scripts.ci_test_shards overlap output/d6a-after.json'
+    assert step['env'] == {key: '${{ needs.browser.outputs.' + field + ' }}' for key, field in (
+        ('BROWSER_CASES', 'cases'), ('BROWSER_COUNTS', 'counts'), ('BROWSER_COMMIT', 'tested_commit'))}
+    assert jobs['browser']['outputs']['counts'] == '${{ steps.chromium.outputs.counts }}'
+    assert {'suite', 'browser'} <= set(jobs['test']['needs'])
+    assert 'browser' in jobs['package']['needs']
