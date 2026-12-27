@@ -4,11 +4,14 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+import ast
 import json
 import os
 import shlex
 from pathlib import Path
 import subprocess
+import sys
+import xml.etree.ElementTree as ET
 
 import yaml
 
@@ -156,31 +159,83 @@ def test_baseline_requires_successful_main_push_on_exact_sha(tmp_path):
             assert not output.read_text()
 
 
-def test_browser_job_executes_explainer_and_discrepancy_cases():
-    steps = workflow('ci.yml')['jobs']['browser']['steps']
-    script, = [step['run'] for step in steps if step.get('id') == 'chromium']
-    command, = [line for line in script.replace('\\\n', ' ').splitlines()
-                if line.strip().startswith('pytest ')]
-    args = shlex.split(command)
-    for module in ('test_browser_metis_explained', 'test_ko_review_discrepancy_browser'):
-        assert args.count(f'tests/{module}.py') == 1
+def _browser_filter():
+    step, = [s for s in workflow("ci.yml")["jobs"]["browser"]["steps"] if s.get("id") == "chromium"]
+    command = next(line for line in step["run"].splitlines() if " -m pytest " in line)
+    args = shlex.split(command.removesuffix("\\"))
+    return args[args.index("-m", 3) + 1]
 
 
-def test_nox_suite_partition_selects_chromium_without_guideline_tests():
-    """The full suite must run Nox even when the browser job already passed."""
-    steps = workflow('ci.yml')['jobs']['suite']['steps']
-    selection = next(step['run'] for step in steps if step.get('id') == 'selection')
-    query = next(line for line in selection.splitlines() if line.startswith('jq -r '))
-    expression = shlex.split(query.rstrip(' \\'))[2]
+def _collect(tmp_path, paths, *, index=0, count=1, expression=None):
+    report = tmp_path / "selection.json"
+    args = [sys.executable, "-m", "pytest", "-qq", "--collect-only", "-p", "scripts.ci_test_shards",
+            "--metis-shard-index", str(index), "--metis-shard-count", str(count),
+            "--metis-shard-manifest", str(report)]
+    if expression:
+        args.extend(["-m", expression])
+    subprocess.run([*args, *paths], cwd=ROOT, check=True, timeout=60)
+    return json.loads(report.read_text())
 
-    def browser_flag(nodes):
-        return subprocess.check_output(
-            ['jq', '-r', expression], input=json.dumps({'selected': nodes}), text=True
-        ).strip()
 
-    static = ['tests/test_nox_brand_assets.py::test_nox_illustration_has_transparent_background_and_visible_center']
-    assert browser_flag(static) == 'browser=false'
-    for issue in (1660, 1662, 1664, 1666, 1668, 1670, 1672, 1674, 1676, 1678):
-        proof = json.loads((ROOT / f'docs/change-contracts/{issue}-agent-proof.json').read_text())
-        for node in proof['tests'].values():
-            assert browser_flag([*static, node]) == 'browser=true', node
+def test_browser_job_executes_explainer_and_discrepancy_cases(tmp_path):
+    modules = ["tests/test_browser_metis_explained.py", "tests/test_ko_review_discrepancy_browser.py"]
+    selected = _collect(tmp_path, modules, expression=_browser_filter())
+    assert sorted(selected["selected"]) == [
+        modules[0] + "::test_metis_explained_desktop_mobile_and_no_javascript",
+        modules[1] + "::test_closed_recommendation_discrepancy_controls[False]",
+        modules[1] + "::test_closed_recommendation_discrepancy_controls[True]",
+    ]
+    assert selected["browser_nodes"] == selected["selected"]
+
+
+def test_nox_suite_partition_selects_chromium_without_guideline_tests(tmp_path):
+    steps = workflow("ci.yml")["jobs"]["suite"]["steps"]
+    selection = next(step["run"] for step in steps if step.get("id") == "selection")
+    query = shlex.split(selection[selection.index("jq "):])[2]
+    (tmp_path / "test_nox_future.py").write_text("import pytest\n@pytest.mark.browser\ndef test_new(): pass\n")
+    (tmp_path / "test_ordinary.py").write_text("def test_plain(): pass\n")
+    flags = {}
+    for index in range(2):
+        report = _collect(tmp_path, [tmp_path], index=index, count=2)
+        node, = report["selected"]
+        flags[node.split("::")[-1]] = subprocess.check_output(
+            ["jq", "-er", query], input=json.dumps(report), text=True).strip()
+    assert flags == {"test_new": "browser=true", "test_plain": "browser=false"}
+    job = _collect(tmp_path, [tmp_path], expression=_browser_filter())
+    assert len(job["selected"]) == 1 and job["selected"][0].endswith("::test_new")
+
+
+def test_nox_markers_are_local(tmp_path):
+    modules = sorted((ROOT / "tests").glob("test_nox_*.py"))
+    modules.append(ROOT / "tests/test_factory_browser_evidence.py")
+    for path in modules:
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ImportFrom) and node.module == "tests.test_nox_shell":
+                assert all(alias.name != "pytestmark" for alias in node.names), path
+
+    required = set()
+    for issue in range(1660, 1680, 2):
+        proof = json.loads((ROOT / f"docs/change-contracts/{issue}-agent-proof.json").read_text())
+        required.update(proof["tests"].values())
+    job = _collect(tmp_path, modules, expression=_browser_filter())
+    assert required - set(job["browser_nodes"]) == {
+        "tests/test_nox_diagnostics.py::test_document",
+        "tests/test_nox_diagnostics.py::test_unavailable",
+    }
+
+
+def test_local_browser_requirements_preserve_ordinary_diagnostics(tmp_path, monkeypatch):
+    from tests.conftest import _browser_available
+    for name in ("CI", "GITHUB_ACTIONS", "METIS_PLAYWRIGHT_MODULE", "METIS_BROWSER_EXECUTABLE"):
+        monkeypatch.delenv(name, raising=False)
+    report = tmp_path / "local.xml"
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "tests/test_nox_diagnostics.py",
+                    "--junitxml", str(report)], cwd=ROOT, check=True, timeout=100)
+    results = {case.get("name"): case.find("skipped") is None for case in ET.parse(report).iter("testcase")}
+    assert {name for name, ran in results.items() if ran} == {"test_document", "test_unavailable"}
+    assert {"test_frames", "test_regression", "test_help_only_on_request"} <= results.keys()
+    for variable, requirement in (("METIS_PLAYWRIGHT_MODULE", "module"), ("METIS_BROWSER_EXECUTABLE", "executable")):
+        with monkeypatch.context() as patch:
+            patch.setenv(variable, "fixture")
+            assert _browser_available(requirement) and _browser_available("either")
+            assert not _browser_available("both")

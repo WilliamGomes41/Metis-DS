@@ -10,7 +10,6 @@
 """
 
 import json
-import os
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from uuid import uuid4
@@ -339,10 +338,6 @@ def browser_selection(tmp_path_factory):
         test_desktop_mobile_review_context_exact_revision_and_separate_paths,
     )
 
-    # The suite shard uses Playwright's own Chromium. The browser job also
-    # supplies an explicit executable for the other browser scenarios.
-    if not (os.environ.get("METIS_BROWSER_EXECUTABLE") or os.environ.get("METIS_PLAYWRIGHT_MODULE")):
-        pytest.skip("Requires the Chromium job")
     output = tmp_path_factory.mktemp("selection")
     test_desktop_mobile_review_context_exact_revision_and_separate_paths(
         output,
@@ -352,6 +347,7 @@ def browser_selection(tmp_path_factory):
     return json.loads((output / "selection.json").read_text())
 
 
+@pytest.mark.browser(requires="either")
 def test_show_all_selected_cards_in_source_order(browser_selection):
     observed = browser_selection
     assert observed["sourceOrder"] == observed["expected"]
@@ -363,6 +359,7 @@ def test_show_all_selected_cards_in_source_order(browser_selection):
     )
 
 
+@pytest.mark.browser(requires="either")
 def test_expand_multiple_cards_without_side_effects(browser_selection):
     assert (
         browser_selection["expanded"] == 2 and browser_selection["openAfterClose"] == 1
@@ -371,6 +368,7 @@ def test_expand_multiple_cards_without_side_effects(browser_selection):
     assert browser_selection["unchanged"] == browser_selection["generation"]
 
 
+@pytest.mark.browser(requires="either")
 def test_read_type_specific_fields_and_shared_context(browser_selection):
     a, b, definition, finding = browser_selection["descriptions"]
     assert "Voorwaarde (gedeeld)" in a and "Voorwaarde (gedeeld)" in b
@@ -380,6 +378,7 @@ def test_read_type_specific_fields_and_shared_context(browser_selection):
     assert "Voorwaarde" not in definition + finding
 
 
+@pytest.mark.browser(requires="either")
 def test_edit_original_card_and_return_to_position(browser_selection):
     assert browser_selection["updated"].endswith(
         "Observeer de huid op dag 04. Losse tekst."
@@ -387,6 +386,7 @@ def test_edit_original_card_and_return_to_position(browser_selection):
     assert browser_selection["errors"] == []
 
 
+@pytest.mark.browser(requires="either")
 def test_group_both_lists_by_ko_type_across_pages(browser_selection):
     assert browser_selection["headings"] == [
         "Aanbeveling (38)",
@@ -397,6 +397,7 @@ def test_group_both_lists_by_ko_type_across_pages(browser_selection):
     ]
 
 
+@pytest.mark.browser(requires="either")
 def test_grouping_preserves_work_and_tracks_card_changes(browser_selection):
     assert browser_selection["after"] == browser_selection["generation"] + 1
     assert browser_selection["remaining"] == 42

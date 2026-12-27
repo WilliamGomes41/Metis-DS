@@ -14,7 +14,7 @@ import urllib.request
 import pytest
 
 
-@pytest.mark.skipif(not os.environ.get('METIS_BROWSER_EXECUTABLE'), reason='Chromium browser verification is opt-in')
+@pytest.mark.browser(requires="executable")
 def test_ko3_readiness_review_publish_withdraw_and_restart(tmp_path, complete_postgres):
     project = Path(__file__).resolve().parents[1]
     config = tmp_path / 'fixture.json'

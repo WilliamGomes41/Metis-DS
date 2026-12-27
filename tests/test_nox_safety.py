@@ -14,6 +14,7 @@ import json
 from urllib.parse import quote
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -21,7 +22,9 @@ from src.vorming import nox_command_routes as routes, nox_transcription, human_a
 from tests.production_support import restart_production
 from tests.test_browser_deploy_check import browser_server
 from tests.test_human_annotation_postgres import anchor, command, source
-from tests.test_nox_shell import check, pytestmark  # noqa: F401
+from tests.test_nox_shell import check
+
+pytestmark = pytest.mark.browser
 
 
 def browser(tmp_path, fixture, *cases):

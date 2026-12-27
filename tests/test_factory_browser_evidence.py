@@ -1,10 +1,14 @@
 """Integration checks using the existing PostgreSQL-backed Nox workplaces."""
 
+import pytest
+
 from src.settings import view_check
 from tests.test_nox_diagnostics import browser, case, read, start  # noqa: F401
 from tests.test_nox_explain import workplace as explanation  # noqa: F401
 from tests.test_nox_practice import workplace as practice  # noqa: F401
-from tests.test_nox_shell import check, pytestmark  # noqa: F401
+from tests.test_nox_shell import check
+
+pytestmark = pytest.mark.browser
 
 
 # release-control-evidence: scope/belofte - wait for the requested card and revision.

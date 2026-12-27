@@ -1,5 +1,9 @@
 """One movable Nox over the real PostgreSQL console, without Live."""
-from tests.test_nox_shell import check, console_browser_env, pytestmark  # noqa: F401
+import pytest
+
+from tests.test_nox_shell import check, console_browser_env as console_browser_env
+
+pytestmark = pytest.mark.browser
 
 
 def test_gesture(console_browser_env):

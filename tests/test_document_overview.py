@@ -6,7 +6,6 @@
 # release-control-evidence: releasebewijs
 """
 import json
-import os
 import subprocess
 
 import pytest
@@ -14,9 +13,7 @@ import pytest
 from tests.test_browser_deploy_check import browser_server
 from tests.test_nox_shell import check
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("METIS_PLAYWRIGHT_MODULE"), reason="Requires Playwright with Chromium"
-)
+pytestmark = pytest.mark.browser
 
 
 def run_overview(output, fixture):

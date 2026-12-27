@@ -27,8 +27,6 @@ from tests.test_human_annotation_postgres import source
 
 @pytest.fixture(scope='module')
 def observations(tmp_path_factory):
-    if not (os.environ.get('METIS_BROWSER_EXECUTABLE') or os.environ.get('METIS_PLAYWRIGHT_MODULE')):
-        pytest.skip('Requires Chromium or the Playwright browser job')
     root = Path(__file__).resolve().parents[1]
     output = tmp_path_factory.mktemp('guideline')
     with socket.socket() as port:
@@ -56,6 +54,7 @@ def observations(tmp_path_factory):
             server.wait(timeout=15)
 
 
+@pytest.mark.browser(requires="either")
 @pytest.mark.parametrize('criterion', [f'AC{i}' for i in (*range(27, 40), 60, 62)])
 def test_guideline_step(observations, criterion):
     assert observations[criterion] is True
