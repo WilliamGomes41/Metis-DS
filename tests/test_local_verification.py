@@ -264,6 +264,28 @@ def test_browser_sample():
     assert move.include_mapped(nodes, [ordinary, mapped]) == [ordinary, first, other, mapped]
 
 
+def test_changed_browser_behavior_is_never_sampled_out():
+    path = "tests/test_ui.py"
+    source = """
+import pytest
+pytestmark = pytest.mark.skipif(not os.environ.get('METIS_PLAYWRIGHT_MODULE'), reason='Requires browser')
+def helper(): return True
+def test_first(): pass
+def test_second(): assert helper()
+"""
+    migrated = source.replace(source.splitlines()[2], "pytestmark = pytest.mark.browser")
+    rows = [(path + "::test_first", "module"), (path + "::test_second", "module")]
+
+    def selection(current):
+        required = move.changed_browser_modules([path], {path: current}, lambda p: source)
+        return move.browser_sample([path], rows, required)
+
+    assert selection(migrated) == [rows[0][0]]
+    for changed in (migrated.replace("assert helper()", "assert False"),
+                    migrated.replace("return True", "return False")):
+        assert selection(changed) == [node for node, _ in rows]
+
+
 def test_browser_sample_incomplete():
     path = "tests/test_ui.py"
     case = (path + "::test_ui", "module")
