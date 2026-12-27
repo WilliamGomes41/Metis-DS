@@ -1,0 +1,14 @@
+{
+  "linear": "MET-399",
+  "github": 1734,
+  "tests": {
+    "AC1": "tests/test_review_disposition_choices.py::test_review_draft_preserves_allowed_choices",
+    "AC2": "tests/test_review_disposition_choices.py::test_review_draft_falls_back_to_empty_choices"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "3ae19fda8d4ab972bcc77d67f3d75ddaf4819ca1b139cf3e92314905c289f95c",
+    "AC2": "1ddea5c362ee7bcf7c2b1667ae20f0f501ce60c3dad7ea673fb9cde128ff12ed"
+  }
+}
