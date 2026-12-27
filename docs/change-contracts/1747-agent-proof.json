@@ -1,0 +1,18 @@
+{
+  "linear": "MET-421",
+  "github": 1747,
+  "tests": {
+    "AC1": "tests/test_decision_tree_proposal_route_v1.py::test_tree_spec_preserves_serialized_model_and_annotation_output",
+    "AC2": "tests/test_decision_tree_proposal_route_v1.py::test_sole_materialiser_owns_text_identity_and_mapping",
+    "AC3": "tests/test_decision_tree_proposal_route_v1.py::test_result_bundles_and_page_transitions_are_source_checked",
+    "AC4": "tests/test_decision_tree_proposal_route_v1.py::test_tree_uses_shared_document_spec_with_materialised_units"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "4431a45f6864f5ec15da5035ea2d52c58ff2dd46d589e0b29d30b359147c64b8",
+    "AC2": "d98f0b9d0420f3a5d754b0840ffa4e1f73a5f478d6da73b93b6dc18296baac0b",
+    "AC3": "b76bd3708acdbde5fd705960327ea43693d49d343033e1d8f77ccf968d7cac24",
+    "AC4": "2a24f6cff23764d804d3624d34a0f5a512dadce323f737e99eacaa31f001d4e0"
+  }
+}

@@ -22,6 +22,7 @@ from src.vorming.decision_tree_proposal_v1 import (
 )
 from src.integrity_kernel import stable_hash
 from src.vorming.decision_tree_contract_v1 import CONTRACT, FORMATION_MODE
+from src.vorming.document_spec_v1 import document_spec
 
 HUMAN_CONFIRMATION = "human_route_confirmation_required"
 _MODES = {"start": "continue", "action": "continue", "outcome": "terminal", "context": "context"}
@@ -138,11 +139,8 @@ def construct(proposal: Any, *, document_id: str, title: str, family: str, class
         if not ok:
             unresolved.append(f"result_bundle_unverified:{record['container']}")
     used = {fid for c in candidates for fid in c["source_fragment_ids"]} | used_labels
-    spec = {"spec_version": "console-ingest-1.0", "document_id": document_id, "object_version": "1.0",
-            "target_group": [], "care_setting": [],
-            "topic": [family, f"class:{class_}", f"source-kind:{content_kind}"],
-            "objects": [{"object_id": f"{document_id}-document", "object_type": "document",
-                         "text": title, "review_track": "technical"}, *candidates]}
+    spec = document_spec(document_id=document_id, title=title, family=family,
+                         class_=class_, content_kind=content_kind, units=candidates)
     return {
         "contract": CONTRACT,
         "proposal_contract": PROPOSAL_CONTRACT,
