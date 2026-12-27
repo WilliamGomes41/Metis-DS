@@ -153,9 +153,43 @@ def register_verified(api, expected):
     return sorted(expected["tests"])
 
 
+MAP_FIELDS = {"linear", "github", "project", "criteria", "tests", "after_deploy"}
+
+
+class MapMismatch(ValueError):
+    """Keep tracker and PR values out of the public status."""
+
+    def __init__(self, plan, expected):
+        self.public_message = self._describe(plan, expected)
+        super().__init__("Assignment or criteria changed: " + self.public_message)
+
+    @staticmethod
+    def _describe(plan, expected):
+        invalid = "Ongeldige toetslijst"
+        if not isinstance(plan, dict) or plan.keys() != MAP_FIELDS or expected.keys() != MAP_FIELDS:
+            return invalid
+        for field, message in (("linear", "Linear-opdracht gewijzigd"),
+                               ("github", "GitHub-registratie gewijzigd"),
+                               ("project", "Project gewijzigd")):
+            if plan[field] != expected[field]:
+                return message
+        for field, message in (("criteria", "Criterium gewijzigd"),
+                               ("tests", "Testkoppeling gewijzigd"),
+                               ("after_deploy", "Controle na uitrol gewijzigd")):
+            actual, wanted = plan[field], expected[field]
+            if not isinstance(actual, dict) or actual.keys() != wanted.keys():
+                return invalid
+            for key, value in wanted.items():
+                if actual[key] != value:
+                    if not re.fullmatch(r"AC[1-9][0-9]{0,8}", key) or key not in expected["criteria"]:
+                        return invalid
+                    return f"{message} ({key})"
+        return invalid
+
+
 def validate_map(plan, expected, *, locations=None):
-    require(set(plan) == {"linear", "github", "project", "criteria", "tests", "after_deploy"}
-            and plan == expected, "Assignment or criteria changed")
+    if not isinstance(plan, dict) or plan.keys() != MAP_FIELDS or plan != expected:
+        raise MapMismatch(plan, expected)
     tests, later = plan["tests"], plan["after_deploy"]
     require(isinstance(tests, dict) and isinstance(later, dict)
             and tests.keys().isdisjoint(later)

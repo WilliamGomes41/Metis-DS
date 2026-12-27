@@ -1,0 +1,16 @@
+{
+  "linear": "MET-414",
+  "github": 1722,
+  "tests": {
+    "AC1": "tests/test_agent_control.py::test_report_changed_criterion_safely",
+    "AC2": "tests/test_agent_control.py::test_distinguish_project_and_mapping_errors",
+    "AC3": "tests/test_agent_control.py::test_control_errors_redact_untrusted_values"
+  },
+  "after_deploy": {},
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "criteria": {
+    "AC1": "4fa3637f0807985dfdc79dc2557fd8e8b5336878356bbd6d4383f18185f2a613",
+    "AC2": "b751d1f81b8202742c9f6367bf32ab002a5c053e180ab66b56804d43b8f35f26",
+    "AC3": "b4edc876c3a18f06f8d826ffdac9a17c47e67ca375605a0366073810b4765b82"
+  }
+}

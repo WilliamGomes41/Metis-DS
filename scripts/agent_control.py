@@ -7,7 +7,7 @@ import re
 import sys
 
 from scripts import linear_github_sync as sync
-from scripts.agent_proof import MAP, live, read_json, require, validate_map
+from scripts.agent_proof import MAP, MapMismatch, live, read_json, require, validate_map
 from scripts.validate_change_contract import parse_fields, validate_change_contract
 
 ROOT = f"/repos/{sync.REPOSITORY}"
@@ -145,6 +145,9 @@ def reconcile(api, number, publish):
         require(current["head"]["sha"] == head and current["base"]["sha"] == pr["base"]["sha"]
                 and current["body"] == pr["body"] and current["state"] == "open"
                 and not current["draft"] and current["base"]["ref"] == "main", "PR changed")
+    except MapMismatch as error:
+        publish(head, "failure", error.public_message)
+        raise
     except Exception:
         publish(head, "failure", "Controle mislukt of bewijs ontbreekt")
         raise
@@ -183,7 +186,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception as error:
+    except Exception:
         # Never echo third-party text or private Linear fields into Actions logs.
-        print("Agent control failed:", type(error).__name__, file=sys.stderr)
+        print("Agent control failed", file=sys.stderr)
         sys.exit(1)
