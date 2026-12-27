@@ -6,11 +6,13 @@ This repository separates **triage state** from **execution**.
 
 ## Start condition
 
+Prepare the work item using the [Linear team agreements](https://linear.app/metis-phoenix/document/metis-nieuwe-werkpakketten-voorbereiden-1b79cd0cd96f). Read the current handoff and check dependencies before starting.
+
 A coding run starts only when a human or approved orchestration layer explicitly assigns one Linear work item to the `Metis Engineer` custom agent.
 
 The agent must verify that the work item:
 
-- is open in Linear team `MET` and has its Project field set;
+- is open in Linear team `MET`, has its Project field set, has an assignee and is In Progress;
 - has `ready-for-agent`;
 - does not also have `needs-triage`, `needs-info`, `ready-for-human`, or `wontfix`;
 - is an implementation ticket rather than a parent spec, decision map, research task, or other `wayfinder:*` planning ticket.
@@ -72,13 +74,13 @@ For Class C, focused artifact/contract verification plus mandatory repository ch
 
 For `Rewrite risk: high`, completion additionally requires a separate adversarial review pass that tries alternate writers/readers, inheritance/override/fallback paths, supported runtime/storage topologies, stale local versus durable state, duplicate authorities, partial cutover, restart, recovery, rollback, and failed cutover. Green CI alone is insufficient evidence that a high-risk rewrite is complete.
 
-The agent must run the [local verification sequence](../../AGENTS.md#verify) before opening a PR and must not merge its own PR. For every class, GitHub Actions runs the full suite. The same verification policy governs any local exception.
+The agent must run the [local verification sequence](../../AGENTS.md#verify) before opening a PR and must not merge its own PR. Follow the [review and GO procedure](../change-contracts/1340-agent-control.md#beoordelen-en-besluiten) for the tested commit.
 
 ## Cost and architecture discipline
 
 The agent MUST follow the cost-control, rewrite-risk, and stop-loss rules in `docs/agents/continuous-development.md`.
 
-In particular, do not create a new architecture rule, durable authority, abstraction layer, gate, or adjacent cleanup program unless the assigned promise or a named invariant requires it. Prefer reuse, consolidation, and deletion over parallel mechanisms.
+In particular, do not create a new architecture rule, durable authority, abstraction layer, gate, or adjacent cleanup program unless the assigned promise or a named invariant requires it. Use existing functions, tests and documents first. Before adding a module, test suite, skill or document, identify the specific responsibility the existing ones cannot cover. Consolidate duplicate instructions and link to the rule where it is maintained.
 
 Temporary dual-read or dual-write behavior is acceptable only when one authority remains named, divergence is detectable, reconciliation is deterministic, and removal criteria are defined. A mirror, cache, envelope, projection, or fallback must not silently become a second source of truth.
 

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 
@@ -54,3 +55,37 @@ def test_metis_engineer_agent_is_explicit_and_fail_closed() -> None:
 
     assert ".github/agents/metis-engineer.agent.md" in agents
     assert "docs/agents/execution-contract.md" in agents
+
+
+PROOF = "docs/change-contracts/1340-agent-control.md"
+
+
+def _linked_section(target):
+    entry = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert target in re.findall(r"\[[^\]]+\]\(([^)]+)\)", entry), target
+    path, anchor = target.split("#")
+    text = (ROOT / path).read_text(encoding="utf-8")
+    for section in text.split("\n## ")[1:]:
+        heading, _, body = section.partition("\n")
+        if heading.lower().replace(" ", "-") == anchor:
+            return body
+    raise AssertionError(f"Missing section: {target}")
+
+
+def test_agent_proof_entry_links_resolve():
+    start = _linked_section("docs/agents/execution-contract.md#start-condition")
+    assert _contains_all(start, "ready-for-agent", "Project", "In Progress", "explicitly assigns")
+    assert "scripts.agent_proof map" in _linked_section(PROOF + "#toetslijst")
+    assert "scripts.agent_proof prepare" in _linked_section(PROOF + "#voorbereiden")
+    assert ".githooks/pre-push" in _linked_section(PROOF + "#push-hook")
+    assert "GO <volledige-head-SHA>" in _linked_section(PROOF + "#beoordelen-en-besluiten")
+
+
+def test_agent_proof_review_routes_remain_reachable():
+    review = _linked_section(PROOF + "#beoordelen-en-besluiten")
+    ordinary, sensitive = (next(line for line in review.splitlines() if line.startswith(prefix))
+                           for prefix in ("- **Gewone", "- **Gevoelige"))
+    assert _contains_all(ordinary, "CI", "GO", "geen", "REVIEW")
+    assert _contains_all(sensitive, "AGENTS.md", "Class A", "tweede sessie", "tegenproef", "REVIEW")
+    assert _contains_all(review, "William", "GO <volledige-head-SHA>", "REVIEW <volledige-head-SHA>",
+                         "blokkerende reviewpunten", "nieuwe commit")

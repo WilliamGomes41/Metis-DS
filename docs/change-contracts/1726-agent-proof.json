@@ -1,0 +1,14 @@
+{
+  "linear": "MET-416",
+  "github": 1726,
+  "tests": {
+    "AC1": "tests/test_metis_engineer_agent.py::test_agent_proof_entry_links_resolve",
+    "AC2": "tests/test_metis_engineer_agent.py::test_agent_proof_review_routes_remain_reachable"
+  },
+  "after_deploy": {},
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "criteria": {
+    "AC1": "8e0a0ba76a9d2087d1ecdacb0b602ab8c83245ba2a1b6f86c5b73c7a747713b5",
+    "AC2": "990be08d8e6de8c9c1e078f8e8737c12423ffc9274f3927df6641d3bf4092515"
+  }
+}
