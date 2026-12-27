@@ -1,0 +1,16 @@
+{
+  "linear": "MET-396",
+  "github": 1728,
+  "tests": {
+    "AC1": "tests/test_console_release_v1.py::test_marker_validation_across_runtime_readers",
+    "AC2": "tests/test_console_release_v1.py::test_release_and_mcp_marker_fallbacks",
+    "AC3": "tests/test_architecture_boundaries.py::test_deployed_commit_marker_has_one_runtime_reader"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "b9ef126e0da26a45da227baa17dbc6c5330e456438c11c0d164f684d7ddd206d",
+    "AC2": "bc83100db4def1b9fc4bd3413b8516618766d6de9aff28cbc0d1c94d769915f5",
+    "AC3": "a9ad35f46ac9b3c0bca6b57990e1218dc52633a2b0fa8c167841a81352858fad"
+  }
+}

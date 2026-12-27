@@ -243,6 +243,64 @@ def _json_hash_copies(forwards, calls):
             yield path, node.lineno
 
 
+def _direct_marker_reads(tree):
+    """Track marker paths, not the commit values returned by the shared reader."""
+    names = {"DEPLOYED_COMMIT_MARKER", "DEPLOY_COMMIT_MARKER"}
+
+    def marker(expr):
+        if isinstance(expr, ast.Constant):
+            return isinstance(expr.value, str) and expr.value.split("/")[-1] == "deployed_commit.txt"
+        if isinstance(expr, ast.Name):
+            return expr.id in names
+        if isinstance(expr, ast.Attribute):
+            return expr.attr in names
+        if isinstance(expr, ast.BinOp):
+            return marker(expr.right)
+        if isinstance(expr, ast.Call) and isinstance(expr.func, (ast.Name, ast.Attribute)):
+            name = expr.func.id if isinstance(expr.func, ast.Name) else expr.func.attr
+            return name in {"Path", "join", "joinpath"} and any(map(marker, expr.args))
+        return False
+
+    def visit(node):
+        nonlocal names
+        outer = names
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names = names.copy()
+            if hasattr(node, "args"):
+                names.difference_update(a.arg for a in ast.walk(node.args) if isinstance(a, ast.arg))
+        if isinstance(node, ast.ImportFrom):
+            names.update(alias.asname for alias in node.names if alias.name in names and alias.asname)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            update = names.add if marker(node.value) else names.discard
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    update(target.id)
+        if isinstance(node, ast.Call) and reads_marker(node):
+            yield node.lineno
+        for child in ast.iter_child_nodes(node):
+            yield from visit(child)
+        names = outer
+
+    def reads_marker(call):
+        func = call.func
+        bound = isinstance(func, ast.Attribute) and marker(func.value)
+        if bound and func.attr in {"read_text", "read_bytes"}:
+            return True
+        if not (isinstance(func, ast.Name) and func.id == "open" or
+                isinstance(func, ast.Attribute) and func.attr == "open"):
+            return False
+        keywords = {kw.arg: kw.value for kw in call.keywords}
+        if not bound and not marker(call.args[0] if call.args else keywords.get("file")):
+            return False
+        index = 0 if bound else 1
+        mode = call.args[index] if len(call.args) > index else keywords.get("mode")
+        return not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)
+                    and "+" not in mode.value and any(flag in mode.value for flag in "wax"))
+
+    yield from visit(tree)
+
+
 def check_boundaries(root: Path) -> list[str]:
     errors: list[str] = []
     source = root / "src"
@@ -258,11 +316,15 @@ def check_boundaries(root: Path) -> list[str]:
     for path in sorted(source.rglob("*.py")):
         relative = path.relative_to(root).as_posix()
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
+            code = path.read_text(encoding="utf-8")
+            tree = ast.parse(code, filename=relative)
         except (SyntaxError, UnicodeError, OSError) as exc:
             errors.append(f"{relative}: cannot inspect Python source: {exc}")
             continue
         violations = set()
+        if relative != "src/deployment_identity_v1.py" and "deploy" in code.lower():
+            errors.extend(f"{relative}:{line}: use read_deployed_commit for the package marker"
+                          for line in _direct_marker_reads(tree))
         if relative != HASH_OWNER:
             _hash_flows(tree, relative, forwards, calls)
         for line, module in _imports(tree, relative):

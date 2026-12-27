@@ -11,6 +11,11 @@ import json
 from pathlib import Path
 import re
 
+if __package__:
+    from .deployment_identity_v1 import read_deployed_commit
+else:  # Standalone Azure package builder.
+    from deployment_identity_v1 import read_deployed_commit
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_FILE = "config/console_build.json"
 RELEASE_FILE = "config/console_release.json"
@@ -49,9 +54,9 @@ def console_release(root: Path | None = None) -> dict:
     result = {"version": None, "label": "Ontwikkelversie", "changes": definition["changes"]}
     try:
         build = json.loads((root / BUILD_FILE).read_text(encoding="utf-8"))
-        marker = (root / "config/deployed_commit.txt").read_text(encoding="ascii").strip()
+        marker = read_deployed_commit(marker=root / "config/deployed_commit.txt")
         if (not isinstance(build, dict) or not isinstance(build.get("version"), str)
-                or not re.fullmatch(r"[0-9a-f]{40}", marker) or build.get("commit") != marker):
+                or marker is None or build.get("commit") != marker):
             raise ValueError("console_build_invalid")
         if "generation" in definition:
             prefix = f'{definition["generation"]}.{definition["release"]}.'

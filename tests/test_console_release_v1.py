@@ -16,6 +16,9 @@ import pytest
 from scripts.console_release_notes import release_notes
 from scripts.stamp_console_release import stamp_release
 from src.console_release_v1 import BUILD_FILE, console_release
+from src import deployment_identity_v1 as identity
+from src.settings.metis_mcp_queries_v1 import McpQueries
+from src.vorming import attempt_diagnostics_v1 as attempts, pre_review_semantic_v1 as semantic
 from tests.test_console_entra_v1 import app_client, login
 
 
@@ -38,6 +41,59 @@ def test_runtime_reads_the_package_without_git_or_environment_override(package, 
     monkeypatch.setenv("METIS_BUILD_COMMIT", "b" * 40)
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("runtime must not consult Git"))
     assert console_release(package)["version"] == "1.32.7"
+
+
+def test_marker_validation_across_runtime_readers(package, monkeypatch):
+    marker = package / "config/deployed_commit.txt"
+    monkeypatch.setattr(identity, "DEPLOYED_COMMIT_MARKER", marker)
+    monkeypatch.setattr(semantic, "validate_provider_proposal", lambda *a, **kw: None)
+    monkeypatch.setattr(semantic, "resolve_proposal_evidence", lambda proposal, **kw: proposal)
+
+    def observe(replacement=None):
+        evidence = {}
+        requested = []
+        def checkpoint(phase, values):
+            if phase == "model_request":
+                requested.append(values["provider_evidence"]["deployed_commit"])
+
+        def respond(*args):
+            if replacement:
+                marker.write_text(replacement)
+            return {"output": [{"content": [{"type": "output_text", "text": "{}"}]}]}
+        semantic._provider_proposal(api_key="fixture", model="fixture", blocks=[], evidence_blocks=[],
+                                    post_json=respond, evidence=evidence, checkpoint=checkpoint)
+        return requested, evidence["deployed_commit"]
+
+    assert observe("b" * 40) == (["a" * 40], "b" * 40)
+    for data, expected in ((b"a" * 40 + b"\n", "a" * 40), (b"A" * 40, None),
+                           (b"x" * 40, None), (b"\xff", None), (None, None)):
+        if data is None:
+            marker.unlink()
+        else:
+            marker.write_bytes(data)
+        assert attempts.deployment_identity() == expected
+        assert McpQueries.deployed_commit() == (expected or "not_recorded")
+        assert observe() == ([expected], expected)
+        assert console_release(package)["version"] == ("1.32.7" if expected else None)
+    marker.mkdir()  # An existing path that cannot be read as a file, also under root.
+    assert attempts.deployment_identity() is None
+    assert McpQueries.deployed_commit() == "not_recorded"
+    assert observe() == ([None], None)
+    assert console_release(package)["label"] == "Versie niet beschikbaar"
+
+
+def test_release_and_mcp_marker_fallbacks(package, monkeypatch):
+    marker = package / "config/deployed_commit.txt"
+    monkeypatch.setattr(identity, "DEPLOYED_COMMIT_MARKER", marker)
+    marker.write_text("b" * 40)
+    assert McpQueries.deployed_commit() == "b" * 40
+    assert console_release(package)["label"] == "Versie niet beschikbaar"
+    marker.unlink()
+    assert McpQueries.deployed_commit() == "not_recorded"
+    (package / BUILD_FILE).write_text(json.dumps({"version": "1.32.7", "commit": None}))
+    assert console_release(package)["label"] == "Versie niet beschikbaar"
+    (package / BUILD_FILE).unlink()
+    assert console_release(package)["label"] == "Ontwikkelversie"
 
 
 @pytest.mark.parametrize("fault", ["commit", "version", "missing_build", "invalid_json", "release"])
@@ -170,7 +226,7 @@ def test_container_builder_preserves_legacy_rebuild_and_requires_new_metadata(tm
     (source / "Dockerfile.docling").rename(source / recipe)
     for name in ("scripts/build_azure_release_image.sh", "scripts/stamp_console_release.py",
                  "src/console_release_v1.py", "src/console_release_stamp_v1.py",
-                 "src/nox_knowledge_v1.py", "config/console_release.json"):
+                 "src/deployment_identity_v1.py", "src/nox_knowledge_v1.py", "config/console_release.json"):
         target = source / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo / name, target)

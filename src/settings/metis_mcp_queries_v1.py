@@ -3,6 +3,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.deployment_identity_v1 import read_deployed_commit
 from src.operations_console_v1 import ConsoleError, UNPUBLISHED_DELETE_EVENT
 from src.vorming.processing_evidence_export_v1 import processing_evidence_tables, SCHEMAS
 from src.review.review_ledger import read_events
@@ -169,9 +170,4 @@ class McpQueries:
 
     @staticmethod
     def deployed_commit():
-        path = Path(__file__).resolve().parents[2] / 'config' / 'deployed_commit.txt'
-        if not path.is_file():
-            return 'not_recorded'
-        import re
-        value = path.read_text().strip()
-        return value if re.fullmatch('[0-9a-f]{40}', value) else 'not_recorded'
+        return read_deployed_commit() or 'not_recorded'

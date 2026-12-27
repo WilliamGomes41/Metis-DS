@@ -29,6 +29,22 @@ def repository(tmp_path):
     return tmp_path
 
 
+def test_deployed_commit_marker_has_one_runtime_reader(repository):
+    path = repository / "src/consumer.py"
+    marker = "marker = root / 'config' / 'deployed_commit.txt'\n"
+    path.write_text(marker + "marker.exists()\nmarker.is_file()\nread_deployed_commit(marker=marker)")
+    package = repository / "src/azure_deploy_package.py"
+    package.write_text(marker + "marker.write_text(commit)\nmarker.open('w')\nopen(marker, mode='wb')")
+    other = repository / "src/other.py"
+    other.write_text("def build():\n    " + marker + "def read(marker):\n    return marker.read_text()")
+    assert check_boundaries(repository) == []
+    for reader in ("marker.read_text()", "open(marker)", "marker.open('r+')", "(root / 'config/deployed_commit.txt').read_bytes()",
+                   "DEPLOYED_COMMIT_MARKER.open()", "identity.DEPLOYED_COMMIT_MARKER.read_text()"):
+        path.write_text(marker + reader)
+        assert any("src/consumer.py" in error and "read_deployed_commit" in error
+                   for error in check_boundaries(repository)), reader
+
+
 def test_current_repository_satisfies_boundaries(monkeypatch):
     assert check_boundaries(ROOT) == []
     # Every exemption must still account for a real call in the current tree.
