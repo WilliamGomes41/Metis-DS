@@ -109,3 +109,17 @@ def test_summary_attempt_selection(tmp_path, production_console, monkeypatch, na
         envelope["processing_attempts"].insert(0, {"state": "failed", "attempt_id": "previous"})
         store.write_bundle(envelope=envelope)
         assert summary() == ("running", attempt["expires_at"])
+
+
+def test_stored_processing_blocked_uses_summary_only():
+    from src.operations_console_v1 import stored_processing_blocked
+
+    # Only the overview projection is authoritative, even with stale embedded history.
+    summary = {"processing_attempts": [{"state": "failed"}], "latest_processing_state": "running",
+               "latest_processing_expires_at": "2099-01-01T00:00:00Z"}
+    assert not stored_processing_blocked(summary)
+    assert stored_processing_blocked({**summary, "latest_processing_expires_at": "2000-01-01T00:00:00Z"})
+    assert stored_processing_blocked({"latest_processing_state": "interrupted"})
+    assert stored_processing_blocked({"latest_processing_state": "failed"})
+    assert stored_processing_blocked({"processing_blocker": "processing_dependency_failed"})
+    assert not stored_processing_blocked({})
