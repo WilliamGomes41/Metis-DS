@@ -1,0 +1,16 @@
+{
+  "linear": "MET-415",
+  "github": 1724,
+  "tests": {
+    "AC1": "tests/test_agent_control.py::test_pending_for_verified_running_ci",
+    "AC2": "tests/test_agent_control.py::test_invalid_ci_evidence_remains_failure",
+    "AC3": "tests/test_agent_control.py::test_completed_ci_still_requires_fresh_go"
+  },
+  "after_deploy": {},
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "criteria": {
+    "AC1": "12de54c31b4cc4aae31a4a36ac171edf3adb6019b2e56ecd3f8c46c6bae9ad9a",
+    "AC2": "02d71d8af538373019649efb233005d12d152f6c1f8e3e54fec13519e7fcd2fb",
+    "AC3": "3d7b595fc6220aec34c4f115e950ff51b0e0ce08381508d6f03ee6c4c66cb91e"
+  }
+}
