@@ -408,6 +408,7 @@ jobs:
   browser:
     outputs:
       cases: ${{ steps.chromium.outputs.cases }}
+      counts: ${{ steps.chromium.outputs.counts }}
       tested_commit: ${{ steps.chromium.outputs.tested_commit }}
     needs: [change-contract, architecture-boundaries]
     # Keep the OS compatible with the pinned Playwright in install-test-browser.
@@ -476,9 +477,10 @@ jobs:
           import json, os
           from scripts.ci_test_shards import browser_cases
           cases = browser_cases('output/browser.json', 'output/browser.xml')
-          cases += browser_cases('output/companion.json', 'output/companion.xml')
+          companion = browser_cases('output/companion.json', 'output/companion.xml')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              print('cases=' + json.dumps(cases), file=out)
+              print('cases=' + json.dumps(cases + companion), file=out)
+              print('counts=' + json.dumps([len(cases), len(companion)]), file=out)
           PYCODE
       - name: Upload synthetic browser evidence
         if: always()
@@ -585,6 +587,13 @@ jobs:
           python scripts/ci_test_shards.py merge --directory "$RUNNER_TEMP/suite-shards" \
             --count 10 --python-version "$EXPECTED_PYTHON" --commit "$(git rev-parse HEAD)" \
             --output output/d6a-after.json "${args[@]}"
+      - name: Report browser overlap with this main suite
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          BROWSER_CASES: ${{ needs.browser.outputs.cases }}
+          BROWSER_COUNTS: ${{ needs.browser.outputs.counts }}
+          BROWSER_COMMIT: ${{ needs.browser.outputs.tested_commit }}
+        run: python -m scripts.ci_test_shards overlap output/d6a-after.json
       - name: Upload suite timing and executed test results
         if: always()
         uses: actions/upload-artifact@v4

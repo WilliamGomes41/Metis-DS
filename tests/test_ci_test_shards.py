@@ -21,11 +21,11 @@ def test_balances_files_and_includes_unknown_tests_once():
     assert plan == distribute(reversed(files), {'tests/test_long.py': 10, 'tests/test_short.py': 2}, 2)
 
 
-def shard(tmp_path, index, nodes, *, collected=None, exit_code=0):
+def shard(tmp_path, index, nodes, *, collected=None, exit_code=0, count=2):
     directory = tmp_path / f'shard-{index}'
     directory.mkdir()
     all_nodes = collected or ['tests/test_a.py::test_a', 'tests/test_b.py::test_b']
-    report = dict(commit='a'*40, python='3.12.14', shard_index=index, shard_count=2,
+    report = dict(commit='a'*40, python='3.12.14', shard_index=index, shard_count=count,
                   collection_digest=collection_digest(all_nodes), collected=len(all_nodes),
                   selected=nodes, finished=nodes, exit_code=exit_code, seconds=2,
                   postgres_skips=[], postgres_version=160015)
@@ -159,3 +159,78 @@ def test_browser_proof_rejects_missing_capability_skips_and_missing_results(tmp_
         xml.write_text(f"<testsuite>{invalid}</testsuite>")
         with pytest.raises(ValueError, match="browser proof"):
             browser_cases(report, xml)
+
+
+def overlap_report(tmp_path):
+    a = 'tests/test_a.py::test_a'
+    b = 'tests/test_b.py::test_b'
+    shard(tmp_path, 0, [a])
+    shard(tmp_path, 1, [b])
+    output = tmp_path / 'merged.json'
+    merge(tmp_path, output, count=2, python_version='3.12', commit='a'*40)
+    return output, [['tests.test_a', 'test_a'], ['tests.test_b', 'test_b']]
+
+
+def test_browser_overlap_summary(tmp_path):
+    from scripts.ci_test_shards import browser_overlap
+
+    report, cases = overlap_report(tmp_path)
+    summary = browser_overlap(report, 'a'*40, 'a'*40, cases, [1, 1], count=2)
+    assert 'Chromium: 1/1' in summary and 'Aanvullend: 1/1' in summary
+    cases.append(['tests.test_new', 'test_new'])
+    summary = browser_overlap(report, 'a'*40, 'a'*40, cases, [1, 2], count=2)
+    assert 'Aanvullend: 1/2' in summary and 'tests.test_new::test_new' in summary
+
+
+def test_browser_overlap_rejects_invalid_evidence(tmp_path):
+    from scripts.ci_test_shards import browser_overlap
+
+    report, cases = overlap_report(tmp_path)
+
+    def compare(rows=cases, revision='a'*40):
+        return browser_overlap(report, 'a'*40, revision, rows, [1, 1], count=2)
+
+    for invalid in ([], cases[:1], [cases[0], cases[0]], [cases[0], 'ab']):
+        with pytest.raises(ValueError):
+            compare(invalid)
+    with pytest.raises(ValueError):
+        compare(revision='b'*40)
+    xml = report.with_suffix('.xml')
+    tree = ET.parse(xml)
+    case = next(tree.iter('testcase'))
+    ET.SubElement(case, 'skipped')
+    tree.write(xml)
+    data = json.loads(report.read_text())
+    report.write_text(json.dumps(dict(data, skipped=1)))
+    assert 'Chromium: 0/1' in compare() and 'tests.test_a::test_a' in compare()
+    case.find('skipped').tag = 'failure'
+    tree.write(xml)
+    with pytest.raises(ValueError):
+        compare()
+    case.remove(case.find('failure'))
+    tree.write(xml)
+    report.write_text(json.dumps(dict(data, commit='b'*40)))
+    with pytest.raises(ValueError):
+        compare()
+
+
+def test_overlap_command_reports_only_verified_results(tmp_path, monkeypatch):
+    nodes = [f'tests/test_{i}.py::test_case' for i in range(10)]
+    for i, node in enumerate(nodes):
+        shard(tmp_path, i, [node], collected=nodes, count=len(nodes))
+    report = tmp_path / 'merged.json'
+    merge(tmp_path, report, count=len(nodes), python_version='3.12', commit='a'*40)
+    summary = tmp_path / 'summary'
+    monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(summary))
+    monkeypatch.setenv('GITHUB_SHA', 'a'*40)
+    monkeypatch.setenv('BROWSER_COMMIT', 'a'*40)
+    monkeypatch.setenv('BROWSER_COUNTS', '[1, 1]')
+    monkeypatch.setenv('BROWSER_CASES', json.dumps([['tests.test_0', 'test_case'], ['tests.test_1', 'test_case']]))
+    command = [sys.executable, '-m', 'scripts.ci_test_shards', 'overlap', str(report)]
+    subprocess.run(command, check=True)
+    assert 'Chromium: 1/1' in summary.read_text() and 'Aanvullend: 1/1' in summary.read_text()
+    summary.unlink()
+    monkeypatch.setenv('BROWSER_COMMIT', 'b'*40)
+    result = subprocess.run(command, check=True, text=True, capture_output=True)
+    assert '::warning::' in result.stdout and 'niet vastgesteld' in summary.read_text()
+    assert '1/1' not in summary.read_text()

@@ -1,0 +1,16 @@
+{
+  "linear": "MET-419",
+  "github": 1742,
+  "tests": {
+    "AC1": "tests/test_ci_test_shards.py::test_browser_overlap_summary",
+    "AC2": "tests/test_ci_test_shards.py::test_browser_overlap_rejects_invalid_evidence",
+    "AC3": "tests/test_ci_workflow_jobs.py::test_browser_overlap_uses_existing_main_results"
+  },
+  "after_deploy": {},
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "criteria": {
+    "AC1": "5fab81e16e82bb141b3577d57c18e40aa08a51c3327cc4bac7567b73b262dfc3",
+    "AC2": "38284b22eac2f8b400092f5ff93e6fce1dc3971d9c80bb778dc0ce08bc0c54ff",
+    "AC3": "1d6fd2f532d38234c5227706da7419586a923091c6f70171079b13230813b61e"
+  }
+}
