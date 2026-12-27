@@ -14,6 +14,7 @@ import re
 
 import pytest
 
+from src.console_presentation_v1 import _REVIEW_DRAFT_SETS, _sanitize_review_draft
 from tests.test_review_disposition_precheck import (
     _legacy_review_window,
     _review_event_count,
@@ -22,6 +23,19 @@ from tests.test_review_disposition_precheck import (
 from tests.test_v233_review_audit_regressions import review_system  # noqa: F401  (fixture)
 
 CONFLICT = "review_disposition_conflict"
+
+
+def test_review_draft_preserves_allowed_choices():
+    for field, choices in _REVIEW_DRAFT_SETS.items():
+        for choice in choices:
+            assert _sanitize_review_draft({field: choice})[field] == choice
+
+
+def test_review_draft_falls_back_to_empty_choices():
+    fields = ("suitability", "eindoordeel", "documentpositie_action", "type_action")
+    for draft in (None, {}, dict.fromkeys(fields, ""), dict.fromkeys(fields, "ongeldig")):
+        result = _sanitize_review_draft(draft)
+        assert all(result[field] == "" for field in fields)
 
 
 class _Form(HTMLParser):
