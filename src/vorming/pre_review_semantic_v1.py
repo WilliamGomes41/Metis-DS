@@ -21,8 +21,8 @@ import time
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Callable, Mapping
+from src.deployment_identity_v1 import read_deployed_commit
 from src.integrity_kernel import stable_hash
 from src.vorming.document_spec_v1 import document_spec
 from src.vorming.prepared_source_views_v1 import (content_fragments as _content_fragments, candidate_fragments as _candidate_fragments, evidence_fragments as _evidence_fragments)
@@ -429,12 +429,7 @@ def _provider_proposal(
     transport = {}
     if evidence is not None:
         evidence.update(version="semantic-provider-evidence-v1", requested_at=requested_at, request=request_evidence)
-    try:
-        commit = (Path(__file__).resolve().parents[2] / "config/deployed_commit.txt").read_text().strip()
-    except OSError:
-        commit = ""
-    if evidence is not None:
-        evidence["deployed_commit"] = commit if re.fullmatch(r"[0-9a-f]{40}", commit) else None
+        evidence["deployed_commit"] = read_deployed_commit()
     if checkpoint:
         checkpoint("model_request", {"provider_evidence": evidence})
     headers = {"Authorization": f"Bearer {safe_key}", "Content-Type": "application/json"}
@@ -488,14 +483,8 @@ def _provider_proposal(
         # Never persist HTTP headers, credentials, arbitrary provider metadata or
         # reasoning. This observation travels through the existing run commit.
         usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
-        try:
-            commit = (Path(__file__).resolve().parents[2] / "config/deployed_commit.txt").read_text().strip()
-        except OSError:
-            commit = ""
-        if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
-            commit = None
         evidence.update(version="semantic-provider-evidence-v1", transport=transport, requested_at=requested_at,
-                        deployed_commit=commit, request=request_evidence,
+                        deployed_commit=read_deployed_commit(), request=request_evidence,
                         response={"id": response.get("id"), "status": response.get("status"),
                                   "output_text": output_text,
                                   "input_tokens": usage.get("input_tokens"),

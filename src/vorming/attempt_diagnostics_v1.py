@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from src.console_error import ConsoleError
+from src.deployment_identity_v1 import read_deployed_commit
 from src.integrity_kernel import stable_hash
 from src.vorming.processing_document_budget_v1 import leased, document_scoped
 
@@ -90,11 +91,7 @@ def classification(code):
 
 
 def deployment_identity():
-    try:
-        commit = (Path(__file__).resolve().parents[2] / "config/deployed_commit.txt").read_text().strip()
-    except OSError:
-        return None
-    return commit if len(commit) == 40 and all(c in "0123456789abcdef" for c in commit) else None
+    return read_deployed_commit()
 
 
 def checkpoint(attempt, phase, values):
