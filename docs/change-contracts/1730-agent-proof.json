@@ -1,0 +1,16 @@
+{
+  "linear": "MET-397",
+  "github": 1730,
+  "tests": {
+    "AC1": "tests/test_human_annotation_postgres.py::test_http_source_and_autosave_contract",
+    "AC2": "tests/test_annotation_script_cache.py::test_version_change_and_rollback_keep_exact_module_pairs",
+    "AC3": "tests/characterization/test_review_overview.py::test_review_route_table_golden"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "48765daccad0cecd4e806dfe54557586eef8edbc91fecb613e864386f478b74d",
+    "AC2": "7811613e2ba54ae7c7d7ca0115f0539844d24505de56bdddbdd0cacfe972a099",
+    "AC3": "e6e4e926919a842c808a806c580e5e3ef3f6017af8a8f2a550c9b8dd0da2afd7"
+  }
+}

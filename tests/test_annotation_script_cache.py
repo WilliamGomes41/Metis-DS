@@ -65,14 +65,19 @@ def _check_module_pair(tmp_path, monkeypatch, dependency):
     new, new_urls = deploy()
     auth = {"Authorization": "fixture"}
     for client, urls in ((old, old_urls), (new, new_urls)):
+        assert set(urls) == {"editor.js", "binding.mjs", "sharing.mjs", "tree.js", "build.js",
+                             "contents-confirm.js", "source-status.js", "finish.js"}
         for name, url in urls.items():
             assert client.get(url).status_code == 401
+            wrong = client.get(f"/annotations/assets/{'0' * 64}/{name}", headers=auth)
+            assert wrong.status_code == 404 and wrong.headers["cache-control"] == "no-store"
             response = client.get(url, headers=auth)
             assert response.status_code == 200
             assert url == f"/annotations/assets/{sha256(response.content).hexdigest()}/{name}"
             assert response.headers["cache-control"] == "private, max-age=31536000, immutable"
         editor = client.get(urls["editor.js"], headers=auth).text
-        assert urls[dependency] in re.findall(r"import .*? from '([^']+)'", editor)
+        imports = re.findall(r"import .*? from '([^']+)'", editor)
+        assert set(imports) == {urls["binding.mjs"], urls["sharing.mjs"]}
 
     for name in (dependency, "editor.js"):
         for client, stale_url in ((new, old_urls[name]), (old, new_urls[name])):
