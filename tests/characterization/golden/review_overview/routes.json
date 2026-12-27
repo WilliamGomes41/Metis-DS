@@ -73,19 +73,7 @@
       ]
     ],
     [
-      "/annotations/binding.mjs",
-      [
-        "GET"
-      ]
-    ],
-    [
       "/annotations/build",
-      [
-        "GET"
-      ]
-    ],
-    [
-      "/annotations/build.js",
       [
         "GET"
       ]
@@ -157,12 +145,6 @@
       ]
     ],
     [
-      "/annotations/editor.js",
-      [
-        "GET"
-      ]
-    ],
-    [
       "/annotations/finalize",
       [
         "POST"
@@ -199,12 +181,6 @@
       ]
     ],
     [
-      "/annotations/sharing.mjs",
-      [
-        "GET"
-      ]
-    ],
-    [
       "/annotations/source",
       [
         "POST"
@@ -238,12 +214,6 @@
       "/annotations/suggest",
       [
         "POST"
-      ]
-    ],
-    [
-      "/annotations/tree.js",
-      [
-        "GET"
       ]
     ],
     [

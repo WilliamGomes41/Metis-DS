@@ -13,6 +13,7 @@ from copy import deepcopy
 from uuid import uuid4
 from dataclasses import asdict
 import json
+import re
 import subprocess
 import sys
 import psycopg
@@ -212,14 +213,18 @@ def test_http_source_and_autosave_contract(tmp_path, production_console, product
     assert client.get('/annotations/api',params={'document':sid}).json()['entries'][0]['ranges'][0]['quote']==request['selection']['ranges'][0]['quote']
     original = client.get('/annotations/original',params={'document':sid})
     assert original.status_code==200 and original.headers['content-disposition'].startswith('attachment')
-    script = client.get('/annotations/editor.js')
-    assert script.status_code==200
-    assert script.headers['cache-control'] == 'no-store'
     assert response.headers['cache-control'] == 'no-store'
     assert original.headers['cache-control'] == 'no-store'
-    assert '<script type="module" src="/annotations/assets/' in response.text
-    binding_script = client.get('/annotations/binding.mjs')
+    editor_url, = re.findall(r'<script type="module" src="(/annotations/assets/[0-9a-f]{64}/editor\.js)"', response.text)
+    script = client.get(editor_url)
+    assert script.status_code == 200
+    assert script.headers['cache-control'] == 'private, max-age=31536000, immutable'
+    binding_url, = re.findall(r"from '(/annotations/assets/[0-9a-f]{64}/binding\.mjs)'", script.text)
+    binding_script = client.get(binding_url)
     assert binding_script.status_code == 200 and 'export function bindRange' in binding_script.text
+    for old_url in ('/annotations/tree.js', '/annotations/editor.js', '/annotations/binding.mjs',
+                    '/annotations/sharing.mjs', '/annotations/build.js'):
+        assert client.get(old_url).status_code == 404, old_url
     malformed=deepcopy(request);malformed['selection']['object_type']=[]
     assert client.post('/annotations/api',json=malformed).status_code==422
     malformed=deepcopy(request);malformed['selection']['ranges'][0]['block_id']=[]

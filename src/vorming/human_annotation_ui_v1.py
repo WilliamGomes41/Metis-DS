@@ -1,7 +1,6 @@
 """Source-first annotation workplace; every saved choice is server-confirmed."""
 from html import escape
 import json
-from pathlib import Path
 import re
 from uuid import uuid4
 import asyncio
@@ -1003,22 +1002,6 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
             location += '#' + quote(section, safe='')
         return RedirectResponse(location, status_code=303)
 
-    @app.get('/annotations/tree.js')
-    def tree_script(request: Request):
-        require(request)
-        return Response(Path(__file__).with_name('human_annotation_tree.js').read_text(),
-                        media_type='text/javascript', headers={'Cache-Control':'no-store'})
-
-    @app.get('/annotations/editor.js')
-    def script(request: Request):
-        require(request)
-        return Response(Path(__file__).with_name('human_annotation_editor.js').read_text(),media_type='text/javascript',headers={'Cache-Control':'no-store'})
-
-    @app.get('/annotations/binding.mjs')
-    def binding_script(request: Request):
-        require(request)
-        return Response(Path(__file__).with_name('human_annotation_binding.mjs').read_text(),media_type='text/javascript',headers={'Cache-Control':'no-store'})
-
     @app.post('/annotations/finalize')
     async def finalize_document(request: Request):
         actor = await asyncio.to_thread(require, request)
@@ -1267,12 +1250,6 @@ def install(app, console, require, page, nav, esc, *, dispatcher):
         return HTMLResponse(page(nav(actor, 'selection') + '<section class="room annotation-build-room">' +
                             body + '</section>', title=title, stylesheets=('annotation-build.css',)),
                             headers={'Cache-Control': 'no-store'})
-
-    @app.get('/annotations/build.js')
-    def build_script(request: Request):
-        require(request)
-        return Response(Path(__file__).with_name('human_annotation_build_status.js').read_text(),
-                        media_type='text/javascript', headers={'Cache-Control':'no-store'})
 
     @app.post('/annotations/source')
     async def prepare_source(request: Request):

@@ -33,12 +33,6 @@ def annotation_scripts(directory: Path):
 def install_annotation_scripts(app, require):
     urls, bodies = annotation_scripts(Path(__file__).parent)
 
-    @app.get("/annotations/sharing.mjs")
-    def sharing_script(request: Request):
-        require(request)
-        return Response(Path(__file__).with_name("human_annotation_sharing.mjs").read_bytes(),
-                        media_type="text/javascript", headers={"Cache-Control": "no-store"})
-
     @app.get("/annotations/assets/{digest}/{name}")
     def versioned_script(request: Request, digest: str, name: str):
         require(request)
