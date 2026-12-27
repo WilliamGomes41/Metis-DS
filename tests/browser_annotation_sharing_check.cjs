@@ -35,6 +35,14 @@ async function openGuideline(page, width) {
   return sid;
 }
 
+const outage=process.argv.includes('--identity-outage');
+async function failSessionOnce(page, path) {
+  await page.route('**/annotations/'+path, async route=>{
+    const response=await route.fetch({headers:{cookie:'console_session=test-identity-outage'}});
+    await route.fulfill({response});
+  },{times:1});
+}
+
 async function check(page,width) {
   const commands=[], errors=[];
   page.on('pageerror', error=>errors.push(error.message));
@@ -42,6 +50,18 @@ async function check(page,width) {
     if(new URL(request.url()).pathname==='/annotations/share') commands.push(request.postDataJSON());
   });
   const sid=await openGuideline(page,width);
+  if(outage) {
+    await failSessionOnce(page,'source-search?*');
+    const query=page.locator('#annotation-query');
+    await query.fill('huid');
+    const failed=page.waitForResponse('**/annotations/source-search?*');
+    await query.press('Enter');
+    assert.equal((await failed).status(),503);
+    await page.locator('#annotation-search-status').filter({hasText:'Probeer opnieuw'}).waitFor();
+    assert.equal(await query.inputValue(),'huid');
+    await query.press('Enter');
+    await page.locator('#annotation-search-results a').filter({hasText:A}).waitFor();
+  }
   const read=()=>page.evaluate(async sid=>(await (await fetch('/annotations/api?document='+sid)).json()).entries,sid);
   const block=text=>page.locator('[data-source-block]').filter({hasText:text});
   const contextFields=()=>page.evaluate(async sid=>(await (await fetch('/annotations/document-context?document='+sid)).json()).fields,sid);
@@ -125,7 +145,11 @@ async function check(page,width) {
   await select(condition);
   await host.getByRole('checkbox',{name:B}).check();
   await checkImpact(A,B);
-  if(width===1440) {
+  let failedShare;
+  if(outage) {
+    await failSessionOnce(page,'share');
+    failedShare=page.waitForResponse('**/annotations/share');
+  } else if(width===1440) {
     // Drop a genuine success after commit. The retry must replay the same command.
     await page.route('**/annotations/share',async route=>{
       const response=await route.fetch();
@@ -134,13 +158,26 @@ async function check(page,width) {
     },{times:1});
   }
   await button('Koppelen').click();
-  if(width===1440) await button('Opnieuw proberen').click();
+  if(outage) {
+    assert.equal((await failedShare).status(),503);
+    await button('Opnieuw proberen').waitFor();
+    assert(await host.getByRole('checkbox',{name:B}).isChecked());
+    assert.deepEqual(await read(),original);
+    assert.equal(commands.length,1);
+  }
+  if(outage || width===1440) await button('Opnieuw proberen').click();
   await saved();
-  if(width===1440) assert.deepEqual(commands[0],commands[1]);
+  if(outage || width===1440) assert.deepEqual(commands[0],commands[1]);
   const first=await read();
   assert.deepEqual(linked(first,A,'condition').shared,linked(first,B,'condition').shared);
   assert(linked(first,B,'condition').shared);
   assert.deepEqual(card(first,C),card(original,C));
+  if(outage) {
+    assert.equal(commands.length,2);
+    for(const text of [A,B]) assert.equal(card(first,text).revision,card(original,text).revision+1);
+    assert.deepEqual(errors,[]);
+    return;
+  }
   await list(B).getByRole('link').click();
   await row('condition').getByText(/Gedeeld/).waitFor();
   await page.locator('#annotation-question').locator('input[value=definition]').click();
@@ -228,7 +265,7 @@ async function check(page,width) {
 }
 withBrowserEvidence(chromium, {base, output, label:'sharing',
   launchOptions:{executablePath:process.env.METIS_BROWSER_EXECUTABLE, headless:true}}, async ({newContext}) => {
-  for (const width of [1440, 390]) {
+  for (const width of outage ? [1440] : [1440, 390]) {
     const context = await newContext({viewport:{width, height:width === 390 ? 844 : 1000}}, true);
     const page = await context.newPage();
     try { await check(page, width); }

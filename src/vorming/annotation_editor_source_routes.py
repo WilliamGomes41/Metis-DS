@@ -4,11 +4,12 @@ import asyncio
 from fastapi import Query, Request
 from fastapi.responses import JSONResponse
 
+from src.console.error_status import annotation_error_status
 from src.console_error import ConsoleError
 from src.vorming import annotation_document_context_v1 as context
-from src.vorming import human_annotation_v1 as annotations
 from src.vorming import annotation_document_search_v1 as search
 from src.vorming import annotation_editor_read_v1 as editor_read
+from src.vorming import human_annotation_v1 as annotations
 from src.vorming import nox_command_routes
 from src.vorming.human_annotation_contract_v1 import card_tasks
 
@@ -66,6 +67,14 @@ def guideline_panel(state):
     return CONTEXT_PANEL
 
 
+def _source_error_status(code: str, *, fallback: int) -> int:
+    if code == 'workflow_identity_unavailable':
+        return 503
+    if code == 'unknown_snapshot':
+        return 404
+    return annotation_error_status(code, fallback=fallback)
+
+
 def install_source_routes(app, console, require, *, source_document_html, confirmed_contents):
     nox_command_routes.install(app, console, require)
 
@@ -78,8 +87,8 @@ def install_source_routes(app, console, require, *, source_document_html, confir
             status = 200
         except ConsoleError as exc:
             code = exc.code
-            status = (401 if code == 'not_authenticated' else 403 if code in {'researcher_role_required', 'reviewer_not_named_on_snapshot'}
-                      else 404 if code in {'annotation_not_found', 'annotation_source_block_missing', 'unknown_snapshot'} else 409)
+            missing = code in {'annotation_not_found', 'annotation_source_block_missing'}
+            status = _source_error_status(code, fallback=404 if missing else 409)
             value = {'error': code}
         return JSONResponse(value, status_code=status, headers={'Cache-Control': 'private, no-store'})
 
@@ -110,18 +119,13 @@ def install_source_routes(app, console, require, *, source_document_html, confir
             value = await asyncio.to_thread(operation, console, actor_id=actor['account_id'], request=body)
         except ConsoleError as exc:
             code = exc.code
-            if code == 'not_authenticated':
-                status = 401
-            elif code in {'researcher_role_required', 'reviewer_not_named_on_snapshot'}:
-                status = 403
-            elif code == 'unknown_snapshot':
-                status = 404
-            elif code.endswith(('_conflict', '_stale')):
-                status = 409
+            if code.endswith(('_conflict', '_stale')):
+                fallback = 409
             elif code.endswith(('_invalid', '_mismatch', '_limit', '_duplicate')) or operation is annotations.share:
-                status = 422
+                fallback = 422
             else:
-                status = 503
+                fallback = 503
+            status = _source_error_status(code, fallback=fallback)
             return JSONResponse({'error': code}, status_code=status, headers=headers)
         return JSONResponse(value, headers=headers)
 

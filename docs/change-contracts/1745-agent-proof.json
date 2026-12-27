@@ -1,0 +1,18 @@
+{
+  "linear": "MET-420",
+  "github": 1745,
+  "tests": {
+    "AC1": "tests/test_annotation_source_route_errors.py::test_source_routes_reject_identity_outage_before_work",
+    "AC2": "tests/test_annotation_source_route_errors.py::test_source_routes_recheck_session_and_access",
+    "AC3": "tests/test_annotation_source_route_errors.py::test_source_routes_keep_specific_errors",
+    "AC4": "tests/test_annotation_source_route_errors.py::test_editor_retries_read_and_share_after_identity_outage"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "e2d93ca74e402668e40d4354c0d1f03b685de8b25f2b55c7251f9960ef8950d5",
+    "AC2": "637fb67e05c7978842d1fc203c656a12b12cc1ec62cc824414eb974b05067eb2",
+    "AC3": "79d902ec619fcb29f60f0de2bf2f2fa6c5e72e61461dafe1589a7baba62918ca",
+    "AC4": "0748ecefc03f62bd58b6abc37d2ec88f33211df8ff8a1dbf119256c7e714ba87"
+  }
+}
