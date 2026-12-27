@@ -183,10 +183,14 @@ def main():
         reconcile(api, number, publish)
 
 
-if __name__ == "__main__":
+def cli():
     try:
         main()
     except Exception:
         # Never echo third-party text or private Linear fields into Actions logs.
         print("Agent control failed", file=sys.stderr)
         sys.exit(1)
+
+
+if __name__ == "__main__":
+    cli()

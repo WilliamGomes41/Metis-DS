@@ -300,15 +300,16 @@ def status_run(tmp_path, monkeypatch, capsys):
     published = []
     api._request = lambda url, headers, payload: published.append(payload)
 
-    def run(expected, error=ValueError):
-        with pytest.raises(error):
-            control.main()
+    def run(expected):
+        with pytest.raises(SystemExit) as stopped:
+            control.cli()
+        assert stopped.value.code == 1
         assert len(published) == 1
         status = published.pop()
         assert (status["state"], status["description"]) == ("failure", expected)
         captured = capsys.readouterr()
         assert captured.out == f"{HEAD} failure {expected}\n"
-        assert not captured.err
+        assert captured.err == "Agent control failed\n"
 
     return api, run
 
@@ -339,7 +340,7 @@ def test_control_errors_redact_untrusted_values(status_run, monkeypatch):
         raise RuntimeError("private error")
 
     monkeypatch.setattr(control, "live", unavailable)
-    run("Controle mislukt of bewijs ontbreekt", RuntimeError)
+    run("Controle mislukt of bewijs ontbreekt")
 
 
 def test_controller_never_executes_pr_code_or_gets_merge_permission():
