@@ -898,9 +898,6 @@ _REVIEW_DRAFT_SETS = {
 }
 
 
-_REVIEW_DRAFT_DEFAULTS: dict[str, str] = {}
-
-
 _RECOMMENDATION_DIRECTION_VALUES = frozenset({"for", "against"})
 
 
@@ -926,9 +923,8 @@ def _sanitize_review_draft(draft: dict[str, Any] | None) -> dict[str, Any]:
         sanitized["discrepancy_error"] = ""
     closed_types = frozenset(CLOSED_OBJECT_TYPES) | frozenset(CLOSED_BOOM_TYPES)
     for key, allowed in _REVIEW_DRAFT_SETS.items():
-        default = _REVIEW_DRAFT_DEFAULTS.get(key, "")
-        value = sanitized.get(key, "") or default
-        sanitized[key] = value if value in allowed else default
+        value = sanitized.get(key, "")
+        sanitized[key] = value if value in allowed else ""
     confirmed = sanitized.get("confirmed_object_type", "")
     sanitized["confirmed_object_type"] = confirmed if confirmed in closed_types else ""
     direction = sanitized.get("recommendation_direction", "")
