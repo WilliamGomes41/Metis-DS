@@ -531,6 +531,128 @@ def local_selection(paths, tests, selected, browser, *, previous=None, changed=(
     return nodes
 
 
+def fixture_bodies(tree, *, legacy=False):
+    """Normalize legacy browser skips in the tree and return comparable fixture definitions."""
+    fixtures = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not any(ast.unparse(d).split("(")[0].split(".")[-1] == "fixture" for d in node.decorator_list):
+            continue
+        if legacy:
+            # Only recognize leading capability checks, never arbitrary skip conditions.
+            module = "os.environ.get('METIS_PLAYWRIGHT_MODULE')"
+            executable = "os.environ.get('METIS_BROWSER_EXECUTABLE')"
+            alias = ast.unparse(node.body[0]) == f"module = {module}"
+            index = int(alias or isinstance(node.body[0], (ast.Import, ast.ImportFrom)))
+            conditions = {f"not {module}", f"not ({executable} or {module})"}
+            if index < len(node.body) and isinstance(node.body[index], ast.If):
+                check = node.body[index]
+                if (not check.orelse and len(check.body) == 1
+                        and re.fullmatch(r"pytest\.skip\('[^']+'\)", ast.unparse(check.body[0]))
+                        and ast.unparse(check.test) in ({"not module"} if alias else conditions)):
+                    del node.body[index]
+                    if alias:
+                        node.body[0] = ast.parse("module = os.environ['METIS_PLAYWRIGHT_MODULE']").body[0]
+        fixtures.append(ast.dump(node))
+    return fixtures
+
+
+def browser_scope(changed, tests, previous):
+    """Only specialize an added setup hook that returns before touching ordinary tests."""
+    if any(p != "tests/conftest.py" and not re.fullmatch(r"tests/test_\w+\.py", p)
+           for p in changed):
+        return False
+    shared = "tests/conftest.py"
+    if shared not in changed or not set(changed) <= tests.keys():
+        return False
+
+    if any(fixture_bodies(ast.parse(previous(p) or ""), legacy=True) != fixture_bodies(ast.parse(tests[p]))
+           for p in changed if p != shared):
+        return False
+    old = ast.parse(previous(shared) or "").body
+    new = ast.parse(tests[shared]).body
+    additions = [n for n in new if isinstance(n, ast.FunctionDef)
+                 and n.name in {"_browser_available", "pytest_runtest_setup"}]
+    if [ast.dump(n) for n in old] != [ast.dump(n) for n in new if n not in additions]:
+        return False
+    if [n.name for n in additions] not in (["pytest_runtest_setup"],
+                                          ["_browser_available", "pytest_runtest_setup"]):
+        return False
+    if any(n.returns or n.args.defaults or n.args.kwonlyargs for n in additions):
+        return False
+    if len(additions) == 2 and (additions[0].decorator_list or ast.unparse(additions[0].args) != "requires"):
+        return False
+    hook = additions[-1]
+    guard = ast.parse('marker = item.get_closest_marker("browser")\nif marker is None: return')
+    return (ast.unparse(hook.args) == "item"
+            and [ast.unparse(d) for d in hook.decorator_list] == ["pytest.hookimpl(tryfirst=True)"]
+            and [ast.dump(n) for n in hook.body[:2]] == [ast.dump(n) for n in guard.body])
+
+
+def browser_code(source, *, legacy):
+    """Ignore marker migration only. Keep assertions, helpers, parameters and other decorators."""
+    tree = ast.parse(source)
+    fixture_bodies(tree, legacy=legacy)
+
+    def marker(expr):
+        if not legacy:
+            return isinstance(expr, (ast.Call, ast.Attribute)) and ast.unparse(expr).split("(")[0] == "pytest.mark.browser"
+        return (isinstance(expr, ast.Call) and ast.unparse(expr.func) == "pytest.mark.skipif"
+                and len(expr.args) == 1 and ast.unparse(expr.args[0]) in {
+                    "not BROWSER_ENV", "not os.environ.get('METIS_BROWSER_EXECUTABLE')",
+                    "not os.environ.get('METIS_PLAYWRIGHT_MODULE')"})
+
+    code = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            if ast.unparse(node.targets[0]) == "pytestmark" and marker(node.value):
+                continue
+            if legacy and ast.unparse(node) == "BROWSER_ENV = os.environ.get('METIS_BROWSER_EXECUTABLE')":
+                continue
+        if isinstance(node, ast.ImportFrom) and legacy:
+            node.names = [n for n in node.names if n.name != "pytestmark" or n.asname]
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            node.decorator_list = [d for d in node.decorator_list if not marker(d)]
+        code.append(node)
+    # Ignore redundant imports only when no remaining behavior uses the binding.
+    used = {ref.id for node in code for ref in ast.walk(node) if isinstance(ref, ast.Name)}
+    ignored = {"import " + name for name in {"pytest", "os"} - used}
+    return [ast.dump(node) for node in code
+            if not isinstance(node, ast.Import) or ast.unparse(node) not in ignored]
+
+
+def changed_browser_modules(paths, tests, previous):
+    return {path for path in paths
+            if browser_code(previous(path) or "", legacy=True) != browser_code(tests[path], legacy=False)}
+
+
+def browser_sample(paths, rows, required=()):
+    """Run changed modules in full and sample only requirements they do not cover."""
+    nodes, seen = [], set()
+    requirements = {kind for node, kind in rows if kind and node.split("::")[0] in required}
+    for node, requirement in rows:
+        if node in seen or requirement not in (None, "module", "both", "either", "executable"):
+            raise ValueError("Invalid browser collection")
+        seen.add(node)
+        if requirement is None or requirement not in requirements or node.split("::")[0] in required:
+            nodes.append(node)
+        if requirement is not None:
+            requirements.add(requirement)
+    if not requirements or {node.split("::")[0] for node in seen} != set(paths):
+        raise ValueError("Incomplete browser collection")
+    return nodes
+
+
+def collect_browser_sample(paths, required=()):
+    with tempfile.TemporaryDirectory() as directory:
+        report = Path(directory) / "collection.json"
+        subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-qq",
+                        "-p", "scripts.check_move_tests", "--metis-browser-plan", str(report),
+                        *paths], check=True, stdout=subprocess.DEVNULL)
+        return browser_sample(paths, json.loads(report.read_text()), required)
+
+
 def include_mapped(nodes, mapped):
     result = list(nodes)
     for node in mapped:
@@ -577,12 +699,32 @@ def check_budget(count, browsers, remaining, reason, *, characterization=False):
 def pytest_configure(config):
     # The deadline belongs to the scheduler, not to the evidence environment.
     config.metis_observed = set()
+    if config.getoption("--metis-browser-plan"):
+        if not config.option.collectonly:
+            raise ValueError("Browser planning requires --collect-only")
+        config.metis_collected = []
+        return
     config.metis_deadline = float(os.environ.pop("METIS_LOCAL_DEADLINE"))
+
+
+def pytest_itemcollected(item):
+    if hasattr(item.config, "metis_collected"):
+        item.config.metis_collected.append(item.nodeid)
 
 
 def pytest_collection_finish(session):
     # Loaded explicitly only by the local move runner, after parametrization.
     import pytest
+    plan = session.config.getoption("--metis-browser-plan")
+    if plan:
+        if sorted(session.config.metis_collected) != sorted(item.nodeid for item in session.items):
+            raise pytest.UsageError("Incomplete browser collection")
+        rows = []
+        for item in session.items:
+            mark = item.get_closest_marker("browser")
+            rows.append((item.nodeid, mark.kwargs.get("requires", "module") if mark else None))
+        Path(plan).write_text(json.dumps(rows))
+        return
     browsers = sum(Path(item.path).name.startswith("test_browser") for item in session.items)
     try:
         check_budget(len(session.items), browsers,
@@ -631,6 +773,7 @@ def error_routes(changes, mapped, selected):
 
 def pytest_addoption(parser):
     parser.addoption("--metis-route-proof")
+    parser.addoption("--metis-browser-plan")
 
 
 def pytest_runtest_call(item):
@@ -811,7 +954,15 @@ def main():
         selected = {path: reasons - {f"route {url}" for _, url in routes}
                     for path, reasons in selected.items()}
         paths = [p for p in paths if selected[p]]
-    local = local_selection(paths, tests, selected, browser, previous=previous, changed=changed, changes={} if routes else changes)
+    if browser_scope(changed, tests, previous):
+        direct = [path for path in paths if path in changed]
+        if not direct:
+            parser.error("Browser setup needs focused regression tests")
+        local = collect_browser_sample(direct, changed_browser_modules(direct, tests, previous))
+        print(f"Browser setup: {len(direct)} changed test files, full selection in CI")
+    else:
+        local = local_selection(paths, tests, selected, browser, previous=previous,
+                                changed=changed, changes={} if routes else changes)
     nodes = include_mapped(local, args.mapped or ())
     print(f"{len(nodes)} local targets", flush=True)
     if args.list:
