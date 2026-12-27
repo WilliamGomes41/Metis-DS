@@ -547,7 +547,9 @@ def test_browser_evidence_comes_from_required_browser_job(tmp_path):
             assert process.returncode != 0 and not output.exists()
         else:
             assert process.returncode == 0, process.stderr
-            assert json.loads(output.read_text().removeprefix("cases=")) == [
+            values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            assert json.loads(values["counts"]) == [1, 1]
+            assert json.loads(values["cases"]) == [
                 ["mod", "test_browser"], ["mod", "test_companion"]]
 
 

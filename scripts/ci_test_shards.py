@@ -4,6 +4,7 @@ import argparse
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -188,6 +189,38 @@ def merge(directory, output, *, count, python_version, commit, baseline=None):
     return report
 
 
+def browser_overlap(report, commit, browser_commit, cases, counts, *, count=10):
+    """Compare the two validated browser groups with this run's merged suite."""
+    from scripts.agent_proof import junit_identity
+    from scripts.compare_suite import read_suite
+
+    if (browser_commit != commit or not commit or not isinstance(counts, list)
+            or len(counts) != 2 or any(type(n) is not int or n <= 0 for n in counts)
+            or not isinstance(cases, list) or len(cases) != sum(counts)
+            or any(not isinstance(row, list) or len(row) != 2
+                   or not all(isinstance(s, str) and s for s in row) for row in cases)):
+        raise ValueError('Incomplete or mismatched browser evidence')
+    ids = list(map(tuple, cases))
+    if len(set(ids)) != len(ids):
+        raise ValueError('Duplicate browser case')
+    suite = read_suite(report, commit, count=count)
+    statuses = {junit_identity(node): status for node, status in suite.status.items()}
+    if len(statuses) != len(suite.status):
+        raise ValueError('Ambiguous suite identity')
+
+    lines = ['## Browserproeven die ook in de suite slaagden', '']
+    for label, group in [('Chromium', ids[:counts[0]]), ('Aanvullend', ids[counts[0]:])]:
+        missing = [key for key in group if statuses.get(key) != 'passed']
+        lines.append(f'- {label}: {len(group) - len(missing)}/{len(group)}')
+        if missing:
+            lines.append('')
+            for key in missing:
+                name = '::'.join(key).replace('\r', ' ').replace('\n', ' ')
+                lines.append(f'      {name} ({statuses.get(key, "ontbreekt")})')
+            lines.append('')
+    return '\n'.join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -198,7 +231,21 @@ def main():
     command.add_argument('--python-version', required=True)
     command.add_argument('--commit', required=True)
     command.add_argument('--baseline', type=Path)
+    overlap = commands.add_parser('overlap')
+    overlap.add_argument('report', type=Path)
     args = parser.parse_args()
+    if args.command == 'overlap':
+        try:
+            summary = browser_overlap(
+                args.report, os.environ['GITHUB_SHA'], os.environ['BROWSER_COMMIT'],
+                json.loads(os.environ['BROWSER_CASES']), json.loads(os.environ['BROWSER_COUNTS']))
+        except (ValueError, KeyError, TypeError, OSError, ET.ParseError):
+            # This observation is separate from the mandatory suite and browser gates.
+            summary = 'Browseroverlap niet vastgesteld. Het uitvoeringsbewijs ontbreekt of is ongeldig.'
+            print(f'::warning::{summary}')
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as out:
+            print(summary, file=out)
+        return
     report = merge(args.directory, args.output, count=args.count, python_version=args.python_version,
                    commit=args.commit, baseline=args.baseline)
     print(json.dumps({k: v for k, v in report.items() if k != 'shards'}))
