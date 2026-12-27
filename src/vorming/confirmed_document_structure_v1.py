@@ -2,7 +2,7 @@
 from src.integrity_kernel import stamp_canonical_hashes
 from src.vorming.annotation_write_guard_v1 import lock_current_source
 from src.vorming.human_annotation_contract_v1 import fail
-from src.vorming.human_annotation_records_v1 import read_extracted_set
+from src.vorming.human_annotation_records_v1 import read_set
 from src.vorming.source_selection_authorization_v1 import authorize
 from src.vorming.semantic_passage_v1 import semantic_source_blocks
 from src.workflows.processing_archives_v1 import encoded
@@ -71,7 +71,7 @@ def has_seal(con, snapshot_id):
 
 def confirm(console, *, actor_id, snapshot_id, extraction_hash, entries):
     authorize(console, actor_id, console._envelope(snapshot_id))
-    row, fragments = read_extracted_set(console, snapshot_id)
+    row, fragments = read_set(console, snapshot_id)
     if row['extraction_hash'] != extraction_hash:
         fail('annotation_structure_stale')
     entries = validated(entries, semantic_source_blocks(fragments))

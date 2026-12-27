@@ -24,7 +24,7 @@ WITNESS = 'annotation-frontier-v1:'
 
 
 def _document(con, actor, snapshot_id):
-    row = records.read_set(con, snapshot_id, with_extraction=False)
+    row = records.read_set(None, snapshot_id, editor_connection=con)
     if row is None:
         raise ConsoleError('unknown_snapshot')
     envelope = dict(row.pop('envelope') or {})
@@ -572,7 +572,7 @@ def check_input(console, *, actor_id, snapshot_id, annotation_id):
             basis = captured_basis(console, con, row)
             if historical_finding(payload):
                 # A historical relationship may refer to a removed range.
-                return entry, records.read_extracted_set(console, snapshot_id)[1], [], basis
+                return entry, records.read_set(console, snapshot_id)[1], [], basis
             ids = selection_block_ids(payload)
             if not ids:
                 return entry, [], [], basis

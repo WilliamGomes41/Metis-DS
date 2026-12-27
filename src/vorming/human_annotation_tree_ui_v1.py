@@ -14,7 +14,7 @@ def tree_card(console, actor_id, envelope, script_url):
     sid = envelope['snapshot_id']
     scope = {'actor_id': actor_id, 'snapshot_id': sid}
     state = build.overview(console, **scope)
-    row, fragments = records.read_extracted_set(console, sid)
+    row, fragments = records.read_set(console, sid)
     inventory = row['extraction']['tree_source']['inventory']
     export = envelope['content_kind'] == 'boom'
     saved = state['entries'][0] if state['entries'] else None

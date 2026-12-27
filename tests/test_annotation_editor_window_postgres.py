@@ -18,6 +18,20 @@ from tests.production_support import restart_production
 from tests.test_human_annotation_postgres import anchor, command, source
 
 
+def forbid_extraction_reads(monkeypatch, fail):
+    from src.vorming import human_annotation_records_v1 as records
+
+    read = records.read_set
+
+    def header_only(console, snapshot_id, *, editor_connection=None):
+        if editor_connection is None:
+            fail()
+        return read(console, snapshot_id, editor_connection=editor_connection)
+
+    monkeypatch.setattr(annotations, '_read_set', fail)
+    monkeypatch.setattr(records, 'read_set', header_only)
+
+
 def test_prepared_window_keeps_exact_anchors_after_restart_without_extraction(production_console, tmp_path, monkeypatch):
     console, actor, _, sid, full, _ = source(production_console, tmp_path)
     request = command(full, ranges=[anchor(full, 'Controleer'), anchor(full, 'Alleen bij', role='condition')])
@@ -27,8 +41,7 @@ def test_prepared_window_keeps_exact_anchors_after_restart_without_extraction(pr
 
     def unexpected_full_read(*args, **kwargs):
         pytest.fail('prepared editor fetched complete extraction or object history')
-    monkeypatch.setattr(annotations, '_read_set', unexpected_full_read)
-    monkeypatch.setattr("src.vorming.human_annotation_records_v1.read_extracted_set", unexpected_full_read)
+    forbid_extraction_reads(monkeypatch, unexpected_full_read)
     monkeypatch.setattr(resumed.workflow_document_store, 'list_document_objects', unexpected_full_read)
     monkeypatch.setattr(resumed, '_extract', unexpected_full_read)
     result = reader.overview(resumed, actor_id=actor, snapshot_id=sid, annotation_id=request['annotation_id'])
@@ -163,8 +176,7 @@ def test_empty_card_save_check_and_withdraw_read_no_source(production_console, t
     def unexpected_source(*args, **kwargs):
         pytest.fail('an empty prose card reconstructed, indexed or read the pinned text')
 
-    monkeypatch.setattr(annotations, '_read_set', unexpected_source)
-    monkeypatch.setattr("src.vorming.human_annotation_records_v1.read_extracted_set", unexpected_source)
+    forbid_extraction_reads(monkeypatch, unexpected_source)
     for method in ('navigation', 'read_blocks', 'exact_fragments', 'prepare_index'):
         monkeypatch.setattr(index, method, unexpected_source)
     for status in ('draft', 'withdrawn'):

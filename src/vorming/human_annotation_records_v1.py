@@ -10,12 +10,10 @@ def owns_source(console, snapshot_id):
         return con.execute('SELECT 1 FROM workflow.annotation_sets WHERE snapshot_id=%s', (snapshot_id,)).fetchone() is not None
 
 
-def read_set(con, snapshot_id, *, with_extraction):
-    """Read one snapshot in the caller's transaction. The editor only needs its header."""
-    if with_extraction:
-        return con.execute('SELECT s.*,e.payload AS extraction FROM workflow.annotation_sets s '
-            'JOIN workflow.prepared_extraction_versions e ON e.record_hash=s.extraction_hash WHERE s.snapshot_id=%s', (snapshot_id,)).fetchone()
-    return con.execute("""
+def read_set(console, snapshot_id, *, editor_connection=None):
+    """The editor reads only the header in its caller's transaction, without loading the extraction."""
+    if editor_connection is not None:
+        return editor_connection.execute("""
         SELECT d.snapshot_id,d.class,d.title,d.source_sha256 AS sha256,d.source_version AS version,
                d.source_id,d.document_id,d.content_kind,d.uploader_account_id,d.working_revision_id,
                jsonb_build_object('review_policy',policy.value->'review_policy',
@@ -31,11 +29,9 @@ def read_set(con, snapshot_id, *, with_extraction):
         CROSS JOIN LATERAL (SELECT COALESCE(d.review_read_envelope, workflow.current_document_envelope(d)) AS value) policy
         WHERE d.snapshot_id=%s
         """, (snapshot_id,)).fetchone()
-
-
-def read_extracted_set(console, snapshot_id):
     with console.workflow_document_store._connect() as con:
-        row = read_set(con, snapshot_id, with_extraction=True)
+        row = con.execute('SELECT s.*,e.payload AS extraction FROM workflow.annotation_sets s '
+            'JOIN workflow.prepared_extraction_versions e ON e.record_hash=s.extraction_hash WHERE s.snapshot_id=%s', (snapshot_id,)).fetchone()
     if row is None:
         fail('annotation_source_not_prepared')
     fragments = stored_extraction({**row['source_identity'], 'prepared_source_extraction': row['extraction']})
