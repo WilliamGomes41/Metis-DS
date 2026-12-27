@@ -1,0 +1,14 @@
+{
+  "linear": "MET-398",
+  "github": 1732,
+  "tests": {
+    "AC1": "tests/test_api_access_console_v1.py::test_credential_responses_escape_values_and_disable_caching",
+    "AC2": "tests/test_api_access_console_v1.py::test_api_access_post_permissions_and_safe_errors"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "e7c48559747aa0a2984de1de5db781793a767e6227b1c3b6949097a78fed1598",
+    "AC2": "8fd55828e325b4f2846a0214ad3a2bbac85363d7bc74c382d3417a172a6e6291"
+  }
+}
