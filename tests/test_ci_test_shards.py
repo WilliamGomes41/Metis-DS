@@ -125,3 +125,37 @@ def test_skip():
     selected = [node for r in reports for node in r['selected']]
     assert len(selected) == len(set(selected)) == 7
     assert all(sorted(r['selected']) == sorted(r['finished']) for r in reports)
+
+
+def test_browser_proof_rejects_missing_capability_skips_and_missing_results(tmp_path, monkeypatch):
+    from scripts.ci_test_shards import browser_cases
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.delenv("METIS_BROWSER_EXECUTABLE", raising=False)
+    monkeypatch.delenv("METIS_PLAYWRIGHT_MODULE", raising=False)
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run([sys.executable, "-m", "pytest", "-q",
+                             "tests/test_browser_metis_explained.py"], cwd=root,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 1 and "Missing browser configuration" in result.stdout
+
+    probe = tmp_path / "test_probe.py"
+    probe.write_text("import pytest\n@pytest.mark.browser\ndef test_new(): pytest.skip('unexpected')\n")
+    skipped = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "scripts.ci_test_shards",
+         "--metis-shard-index", "0", "--metis-shard-count", "1",
+         "--metis-shard-manifest", str(tmp_path / "skipped.json"), str(probe)],
+        cwd=root, capture_output=True, text=True, timeout=60)
+    assert skipped.returncode == 1 and "Missing successful browser execution" in skipped.stdout
+
+    report = tmp_path / "manifest.json"
+    xml = tmp_path / "proof.xml"
+    ids = ["test_probe.py::test_new"]
+    report.write_text(json.dumps(dict(selected=ids, finished=ids, pytest_exit_code=0)))
+    case = '<testcase classname="test_probe" name="test_new"/>'
+    xml.write_text(f"<testsuite>{case}</testsuite>")
+    assert browser_cases(report, xml) == [("test_probe", "test_new")]
+    for invalid in ("", case * 2, case.replace("test_new", "other"),
+                    case.replace("/>", "><skipped/></testcase>")):
+        xml.write_text(f"<testsuite>{invalid}</testsuite>")
+        with pytest.raises(ValueError, match="browser proof"):
+            browser_cases(report, xml)

@@ -62,7 +62,8 @@ def pytest_collection_finish(session):
         config._metis_distributing = False
     config._metis_shard_selection = dict(shard_index=index, shard_count=count,
         collection_digest=collection_digest(nodes), collected=len(nodes),
-        selected=[item.nodeid for item in selected])
+        selected=[item.nodeid for item in selected],
+        browser_nodes=[item.nodeid for item in selected if item.get_closest_marker("browser")])
 
 
 class ExecutionRecorder:
@@ -103,11 +104,36 @@ def pytest_sessionfinish(session, exitstatus):
         if item not in pytest_move_proof._pending
         and ('metis_move_proof', f'strict_xfail/{session.testscollected}') in item.user_properties
     ]
+    if not config.option.collectonly and not exitstatus:
+        required = set(selection["browser_nodes"])
+        passed = {item.nodeid for item in session.items
+                  if item not in pytest_move_proof._pending
+                  and ("metis_move_proof", f"passed/{session.testscollected}") in item.user_properties}
+        missing = required - passed.intersection(config._metis_shard_finished)
+        if missing:
+            print("Missing successful browser execution:", sorted(missing))
+            session.exitstatus = exitstatus = 1
     selection.update(excluded=sorted(config._metis_excluded),
                      finished=config._metis_shard_finished, pytest_exit_code=int(exitstatus))
     path = config.getoption('--metis-shard-manifest')
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(selection, indent=2)+'\n')
+
+
+def browser_cases(manifest, junit):
+    """Match every collected browser-job ID to one completed, passing JUnit case."""
+    from scripts.agent_proof import junit_identity
+
+    report = json.loads(Path(manifest).read_text())
+    selected = report["selected"]
+    root = ET.parse(junit)
+    cases = [(c.attrib["classname"], c.attrib["name"]) for c in root.iter("testcase")]
+    if (not selected or report["pytest_exit_code"] or selected != report["finished"]
+            or len(set(selected)) != len(selected)
+            or sorted(cases) != sorted(map(junit_identity, selected))
+            or any(next(root.iter(tag), None) is not None for tag in ("skipped", "failure", "error"))):
+        raise ValueError("Missing or unsuccessful browser proof")
+    return cases
 
 
 def merge(directory, output, *, count, python_version, commit, baseline=None):

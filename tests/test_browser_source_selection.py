@@ -14,7 +14,7 @@ import pytest
 from tests.complete_workflow_support import complete_postgres as workflow_postgres  # noqa: F401
 
 
-@pytest.mark.skipif(not os.environ.get("METIS_BROWSER_EXECUTABLE"), reason="Browser proof runs in the required GitHub acceptance job")
+@pytest.mark.browser(requires="both")
 def test_browser_workflow_order_receipt_selection_review_mobile(workflow_postgres, tmp_path):
     root = Path(__file__).resolve().parents[1]
     with socket.socket() as sock:

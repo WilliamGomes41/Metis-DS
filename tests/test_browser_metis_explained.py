@@ -14,7 +14,7 @@ import urllib.request
 import pytest
 
 
-@pytest.mark.skipif(not os.environ.get("METIS_BROWSER_EXECUTABLE"), reason="Chromium must be supplied for browser verification")
+@pytest.mark.browser(requires="executable")
 def test_metis_explained_desktop_mobile_and_no_javascript(tmp_path):
     root = Path(__file__).resolve().parents[1]
     with socket.socket() as connection:

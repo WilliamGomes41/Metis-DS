@@ -373,8 +373,8 @@ jobs:
           python -m pytest --collect-only -qq -p scripts.ci_test_shards \
             --metis-shard-index "$SHARD_INDEX" --metis-shard-count 10 \
             --metis-shard-manifest "$plan"
-          jq -r '"browser=" + (any(.selected[]; startswith("tests/test_factory_browser_evidence.py::") or startswith("tests/test_guideline_step.py::") or startswith("tests/test_knowledge_object_step.py::") or startswith("tests/test_document_overview.py::") or startswith("tests/test_annotation_finish.py::") or startswith("tests/test_guideline_selection_overview.py::") or startswith("tests/test_nox_shell.py::") or startswith("tests/test_nox_follow.py::") or startswith("tests/test_nox_diagnostics.py::") or startswith("tests/test_nox_commands.py::") or startswith("tests/test_nox_explain.py::") or startswith("tests/test_nox_source_selection.py::") or startswith("tests/test_nox_annotate.py::") or startswith("tests/test_nox_practice.py::") or startswith("tests/test_nox_handsfree.py::") or startswith("tests/test_nox_live.py::") or startswith("tests/test_nox_safety.py::")) | tostring)' \
-            "$plan" >> "$GITHUB_OUTPUT"
+          jq -er 'if (.browser_nodes | type) == "array" then "browser=" + ((.browser_nodes | length) > 0 | tostring)
+                  else error("Missing browser selection") end' "$plan" >> "$GITHUB_OUTPUT"
       - name: Install Chromium only for partitions with browser tests
         if: steps.selection.outputs.browser == 'true'
         uses: ./.github/actions/install-test-browser
@@ -390,6 +390,7 @@ jobs:
         run: |
           if [[ "$SELECTION_BROWSER" == true ]]; then
             export METIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/metis-browser/node_modules/playwright"
+            export METIS_BROWSER_EXECUTABLE="$(node -e 'process.stdout.write(require(process.env.METIS_PLAYWRIGHT_MODULE).chromium.executablePath())')"
           fi
           mkdir -p output/shard
           python scripts/measure_test_suite.py --output output/shard/result.json \
@@ -411,8 +412,8 @@ jobs:
     needs: [change-contract, architecture-boundaries]
     # Keep the OS compatible with the pinned Playwright in install-test-browser.
     runs-on: ubuntu-24.04
-    # Leave room for setup and evidence upload around the full Chromium run.
-    timeout-minutes: 30
+    # Include the additional marked workflows and independent companion evidence.
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16
@@ -463,24 +464,21 @@ jobs:
           echo "tested_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           export METIS_PLAYWRIGHT_MODULE="$RUNNER_TEMP/metis-browser/node_modules/playwright"
           export METIS_BROWSER_EXECUTABLE="$(node -e 'process.stdout.write(require(process.env.METIS_PLAYWRIGHT_MODULE).chromium.executablePath())')"
-          pytest -v --junitxml=output/browser.xml --basetemp="$RUNNER_TEMP/metis-browser-proof" \
-            tests/test_browser_evidence.py tests/test_browser_knowledge_context.py tests/test_browser_deploy_check.py \
-            tests/test_nox_shell.py tests/test_nox_follow.py tests/test_nox_diagnostics.py tests/test_nox_commands.py tests/test_nox_explain.py tests/test_nox_source_selection.py tests/test_nox_annotate.py tests/test_nox_practice.py tests/test_nox_handsfree.py tests/test_nox_live.py tests/test_nox_safety.py tests/test_annotation_finish.py tests/test_guideline_selection_overview.py tests/test_document_overview.py \
-            tests/test_browser_source_selection.py tests/test_browser_view_check.py \
-            tests/test_browser_metis_explained.py tests/test_ko_review_discrepancy_browser.py \
-            tests/test_ko3_readiness_browser.py tests/test_ko4_transitions_browser.py \
-            tests/test_review_formation_problems.py::test_real_browser_navigation_and_raad_read_only \
-            tests/test_section_incident.py::test_real_authenticated_browser_route_exports_correlated_evidence
+          mkdir -p output
+          proof=( -p scripts.ci_test_shards --metis-shard-index 0 --metis-shard-count 1 )
+          python -m pytest -v -m browser "${proof[@]}" --metis-shard-manifest output/browser.json \
+            --junitxml=output/browser.xml --basetemp="$RUNNER_TEMP/metis-browser-proof"
+          # Preserve the independent non-Chromium evidence previously run alongside these scenarios.
+          python -m pytest -v -m 'not browser' "${proof[@]}" --metis-shard-manifest output/companion.json \
+            --junitxml=output/companion.xml tests/test_browser_evidence.py tests/test_nox_diagnostics.py \
+            tests/test_annotation_finish.py tests/test_guideline_selection_overview.py
           python - <<'PYCODE'
-          import xml.etree.ElementTree as ET
           import json, os
-          root = ET.parse('output/browser.xml')
-          assert list(root.iter('testcase')), 'Missing executed browser proof'
-          assert not list(root.iter('skipped')), 'Browser proof must execute'
-          assert not list(root.iter('failure')) and not list(root.iter('error')), 'Browser proof must pass'
+          from scripts.ci_test_shards import browser_cases
+          cases = browser_cases('output/browser.json', 'output/browser.xml')
+          cases += browser_cases('output/companion.json', 'output/companion.xml')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              print('cases=' + json.dumps([[c.attrib['classname'], c.attrib['name']]
-                                           for c in root.iter('testcase')]), file=out)
+              print('cases=' + json.dumps(cases), file=out)
           PYCODE
       - name: Upload synthetic browser evidence
         if: always()
@@ -490,6 +488,9 @@ jobs:
           name: review-browser-desktop-mobile
           path: |
             output/browser.xml
+            output/browser.json
+            output/companion.xml
+            output/companion.json
             ${{ runner.temp }}/metis-browser-proof/
           if-no-files-found: error
 

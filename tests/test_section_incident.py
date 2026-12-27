@@ -10,6 +10,8 @@
 """
 import json
 
+import pytest
+
 from src.section_incident_v1 import build_incident
 
 ATTEMPT = 'a' * 32
@@ -158,6 +160,7 @@ def test_cli_exports_only_sanitized_evidence_and_refuses_overwrite(tmp_path):
     assert str(inp) not in again.stderr
 
 
+@pytest.mark.browser(requires="both")
 def test_real_authenticated_browser_route_exports_correlated_evidence(review_client, tmp_path, monkeypatch):
     """Real Chromium -> HTTP -> Metis route -> offline export, local storage fixture."""
     import os
@@ -165,11 +168,8 @@ def test_real_authenticated_browser_route_exports_correlated_evidence(review_cli
     import subprocess
     import threading
     import time
-    import pytest
     import uvicorn
     from src.request_diagnostics_v1 import RequestDiagnostics, _LOGGER
-    if not os.environ.get('METIS_BROWSER_EXECUTABLE') or not os.environ.get('METIS_PLAYWRIGHT_MODULE'):
-        pytest.skip('Configure Playwright and Chromium for the authenticated browser proof')
     console, client, sid = review_client
     rows = []
     monkeypatch.delenv('APPLICATIONINSIGHTS_CONNECTION_STRING', raising=False)

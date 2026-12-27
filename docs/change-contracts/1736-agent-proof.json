@@ -1,0 +1,20 @@
+{
+  "linear": "MET-400",
+  "github": 1736,
+  "tests": {
+    "AC1": "tests/test_ci_workflow_jobs.py::test_browser_job_executes_explainer_and_discrepancy_cases",
+    "AC2": "tests/test_ci_workflow_jobs.py::test_nox_suite_partition_selects_chromium_without_guideline_tests",
+    "AC3": "tests/test_ci_workflow_jobs.py::test_nox_markers_are_local",
+    "AC4": "tests/test_ci_workflow_jobs.py::test_local_browser_requirements_preserve_ordinary_diagnostics",
+    "AC5": "tests/test_ci_test_shards.py::test_browser_proof_rejects_missing_capability_skips_and_missing_results"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "8e97af50990ec6ae984dfc16fe66e2c4d003e8a0a0d5984ff037041b8d0d78f3",
+    "AC2": "56c40956ad9b329b6e775da1c4d0efcdb57f57c4a265a7ca3bd5907cb8984cbc",
+    "AC3": "9ad7f4d6e453f8ff3e5c03a6383759fe4135a49aabe5d8ede31b847ba2ab70a5",
+    "AC4": "94e57098d45a862aeae9f79dbff7e6da14f862645a57b23285dafbc30327cb3b",
+    "AC5": "1feb56dde30052e021c8e1845693fff6faabbc088db315e98e62baba9bbfe5a3"
+  }
+}

@@ -13,7 +13,7 @@ import urllib.request
 import pytest
 
 
-@pytest.mark.skipif(not os.environ.get('METIS_BROWSER_EXECUTABLE'), reason='Required browser acceptance job supplies Chromium')
+@pytest.mark.browser(requires="both")
 def test_browser_inzicht_investigation(tmp_path, complete_postgres):
     root = Path(__file__).resolve().parents[1]
     with socket.socket() as sock:
