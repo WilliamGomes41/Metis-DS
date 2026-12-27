@@ -123,3 +123,18 @@ def test_stored_processing_blocked_uses_summary_only():
     assert stored_processing_blocked({"latest_processing_state": "failed"})
     assert stored_processing_blocked({"processing_blocker": "processing_dependency_failed"})
     assert not stored_processing_blocked({})
+
+
+def test_cards_and_summary_reject_inconsistent_reviewers(tmp_path, production_console, monkeypatch):
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    console, sid, *_ = received(tmp_path, production_console, monkeypatch)
+    store = console.workflow_document_store
+    readers = (store.list_document_cards, store.list_document_summaries)
+    for read in readers:
+        assert read()[0]["named_reviewers"]
+    with psycopg.connect(store.config.dsn) as con:
+        assert con.execute("DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s", (sid,)).rowcount == 1
+    for read in readers:
+        with pytest.raises(WorkflowDocumentStoreError, match="workflow_document_reviewers_authority_mismatch"):
+            read()
