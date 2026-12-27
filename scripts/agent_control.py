@@ -17,6 +17,11 @@ SENSITIVE = (".github/", ".githooks/", "scripts/", "db/", "config/", "deployment
 ACTIONS = 15368
 
 
+def running(run):
+    return (run["status"] in ("queued", "in_progress") and run["conclusion"] is None
+            and run.get("completed_at") is None)
+
+
 def latest_handoff(api, number, head, runs):
     # Editing a PR starts a new workflow on the same SHA. An older run can
     # finish later, so neither the API order nor completed_at establishes age.
@@ -36,24 +41,31 @@ def latest_handoff(api, number, head, runs):
                 and type(w["run_number"]) is int and w["run_number"] > 0
                 and suites[w["check_suite_id"]]["head_sha"] == head, "Invalid handoff origin")
     latest = max(workflows, key=lambda w: w["run_number"])
-    require(latest["status"] == "completed" and latest["conclusion"] == "success",
+    pending = running(latest)
+    require(pending or (latest["status"] == "completed" and latest["conclusion"] == "success"),
             "Latest handoff not green")
-    return suites[latest["check_suite_id"]]
+    return suites[latest["check_suite_id"]], pending
 
 
 def passed_at(checks, head, *, api=None, number=None):
-    times = []
+    times, waiting = [], []
     for name in ("test", "handoff-contract"):
         runs = [r for r in checks if r["name"] == name and r["app"]["id"] == ACTIONS]
         if name == "handoff-contract" and len(runs) > 1 and api is not None:
-            run = latest_handoff(api, number, head, runs)
+            run, workflow_running = latest_handoff(api, number, head, runs)
         else:
             require(len(runs) == 1, "Missing or ambiguous GitHub Actions check")
-            run = runs[0]
-        require(run["head_sha"] == head and run["status"] == "completed"
-                and run["conclusion"] == "success", "CI not green on PR head")
-        times.append(datetime.fromisoformat(run["completed_at"]))
-    return max(times)
+            run, workflow_running = runs[0], False
+        require(run["head_sha"] == head, "Wrong CI revision")
+        # Inspect both checks before publishing a wait. A failure takes precedence.
+        pending = running(run)
+        if not pending:
+            require(run["status"] == "completed" and run["conclusion"] == "success",
+                    "CI not green on PR head")
+            times.append(datetime.fromisoformat(run["completed_at"]))
+        if pending or workflow_running:
+            waiting.append(name)
+    return (None if waiting else max(times)), waiting
 
 
 def decision(comments, head, green, risk, nodes):
@@ -108,13 +120,21 @@ def evaluate(api, pr, github, files):
     page = api.github(f"{ROOT}/commits/{head}/check-runs?filter=latest&per_page=100")
     runs = page["check_runs"]
     require(len(runs) == page["total_count"], "Incomplete check list")
-    green = passed_at(runs, head, api=api, number=number)
+    green, waiting = passed_at(runs, head, api=api, number=number)
     test = next(r for r in runs if r["name"] == "test" and r["app"]["id"] == ACTIONS)
     job = api.github(f"{ROOT}/actions/jobs/{test['id']}")
-    require(job["head_sha"] == head and job["workflow_name"] == "ci" and job["name"] == "test"
-            and job["conclusion"] == "success" and
-            any(step["name"] == STEP and step["conclusion"] == "success" for step in job["steps"]),
-            "Missing proof from the test job")
+    require(job["head_sha"] == head and job["workflow_name"] == "ci" and job["name"] == "test",
+            "Invalid test job origin")
+    if "test" in waiting and running(job):
+        require(all(step["conclusion"] not in ("failure", "cancelled", "timed_out")
+                    and (step["name"] != STEP or step["conclusion"] in (None, "success"))
+                    for step in job["steps"]), "Invalid proof from the test job")
+    else:
+        require(job["conclusion"] == "success" and
+                any(step["name"] == STEP and step["conclusion"] == "success" for step in job["steps"]),
+                "Missing proof from the test job")
+    if waiting:
+        return "pending", "Wacht op " + " en ".join(waiting)
     fields = parse_fields(body)
     risk = (fields["Change class"].upper() == "A" or fields["Rewrite risk"].lower() == "high"
             or fields["Touches lifecycle invariants"].lower() == "yes"

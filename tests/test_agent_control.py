@@ -230,6 +230,8 @@ class Remote:
     def __init__(self):
         self.map = plan()
         self.runs = checks()
+        self.job = dict(head_sha=HEAD, workflow_name="ci", name="test", status="completed",
+                        conclusion="success", steps=[{"name": control.STEP, "conclusion": "success"}])
         path = proof.MAP.format(1340)
         self.files = [{"filename": path}, {"filename": "scripts/check.py"}]
         self.comments = [review(), go()]
@@ -260,8 +262,7 @@ Proof: Regression tests
             f"/contents/{proof.MAP.format(1340)}?ref={HEAD}":
                 {"encoding": "base64", "size": len(data), "type": "file",
                  "content": base64.b64encode(data).decode()},
-            "/actions/jobs/1": {"head_sha": HEAD, "workflow_name": "ci", "name": "test", "conclusion": "success",
-                                "steps": [{"name": control.STEP, "conclusion": "success"}]},
+            "/actions/jobs/1": self.job,
         }
         return deepcopy(facts[path.removeprefix(control.ROOT)])
 
@@ -783,3 +784,73 @@ def test_duplicate_test_and_early_go_block():
     api.runs.append(dict(api.runs[0], id=4))
     with pytest.raises(ValueError, match="ambiguous"):
         control.evaluate(api, api.pr, sync.GitHub(api), api.files)
+
+
+def published_status(api):
+    results = []
+    control.reconcile(api, 20, lambda *args: results.append(args))
+    assert len(results) == 1 and results[0][0] == HEAD
+    return results[0][1:]
+
+
+def test_pending_for_verified_running_ci():
+    for status in ("queued", "in_progress"):
+        api = repeated_handoff()
+        api.runs[0].update(status=status, conclusion=None, completed_at=None)
+        api.job.update(status=status, conclusion=None, steps=[])
+        assert published_status(api) == ("pending", "Wacht op test")
+        api.runs[2].update(status=status, conclusion=None, completed_at=None)
+        api.workflows[1].update(status=status, conclusion=None)
+        assert published_status(api) == ("pending", "Wacht op test en handoff-contract")
+
+        api = repeated_handoff()
+        api.workflows[1].update(status=status, conclusion=None)
+        api.runs[2].update(status=status, conclusion=None, completed_at=None)
+        api.runs.reverse()
+        assert published_status(api) == ("pending", "Wacht op handoff-contract")
+
+
+def test_invalid_ci_evidence_remains_failure():
+    def blocked(api):
+        states = []
+        with pytest.raises(ValueError):
+            control.reconcile(api, 20, lambda _, state, __: states.append(state))
+        assert states == ["failure"]
+
+    for change in ({"conclusion": "failure"}, {"conclusion": "cancelled"}, {"conclusion": "skipped"},
+                   {"head_sha": BASE}, {"app": {"id": 123}}, {"status": "queued"}):
+        api = Remote()
+        api.runs[0].update(status="in_progress", conclusion=None, completed_at=None)
+        api.job.update(status="in_progress", conclusion=None, steps=[])
+        api.runs[1].update(change)
+        blocked(api)
+    for change in ({"head_sha": BASE}, {"workflow_name": "other"},
+                   {"steps": [{"name": control.STEP, "conclusion": "skipped"}]},
+                   {"steps": [{"name": "preflight", "conclusion": "failure"}]}):
+        api = Remote()
+        api.runs[0].update(status="queued", conclusion=None, completed_at=None)
+        api.job.update(status="queued", conclusion=None)
+        api.job.update(change)
+        blocked(api)
+    api = Remote()
+    api.runs.pop()
+    blocked(api)
+    api = Remote()
+    api.runs.append(dict(api.runs[0], id=99))
+    blocked(api)
+    api = Remote()
+    api.runs[1].update(status="queued", conclusion=None, completed_at=None)
+    api.job["steps"][0]["conclusion"] = "skipped"
+    blocked(api)
+
+
+def test_completed_ci_still_requires_fresh_go():
+    api = repeated_handoff()
+    api.runs[0].update(status="in_progress", conclusion=None, completed_at=None)
+    api.job.update(status="in_progress", conclusion=None, steps=[])
+    assert published_status(api) == ("pending", "Wacht op test")
+    api.runs[0].update(status="completed", conclusion="success", completed_at=note("", 4)["created_at"])
+    api.job = Remote().job
+    assert published_status(api) == ("pending", "GO voor deze commit na CI en review ontbreekt")
+    api.comments.append(note(f"GO {HEAD}", 5))
+    assert published_status(api)[0] == "success"
