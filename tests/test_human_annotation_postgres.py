@@ -222,8 +222,9 @@ def test_http_source_and_autosave_contract(tmp_path, production_console, product
     binding_url, = re.findall(r"from '(/annotations/assets/[0-9a-f]{64}/binding\.mjs)'", script.text)
     binding_script = client.get(binding_url)
     assert binding_script.status_code == 200 and 'export function bindRange' in binding_script.text
-    for name in ('tree.js', 'editor.js', 'binding.mjs', 'sharing.mjs', 'build.js'):
-        assert client.get('/annotations/' + name).status_code == 404, name
+    for old_url in ('/annotations/tree.js', '/annotations/editor.js', '/annotations/binding.mjs',
+                    '/annotations/sharing.mjs', '/annotations/build.js'):
+        assert client.get(old_url).status_code == 404, old_url
     malformed=deepcopy(request);malformed['selection']['object_type']=[]
     assert client.post('/annotations/api',json=malformed).status_code==422
     malformed=deepcopy(request);malformed['selection']['ranges'][0]['block_id']=[]
