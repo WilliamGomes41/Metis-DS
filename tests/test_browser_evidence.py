@@ -15,7 +15,6 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 PROJECT = TESTS.parent
-BROWSER_ENV = os.environ.get("METIS_BROWSER_EXECUTABLE")
 
 
 def run_node(script, *args, env=None):
@@ -62,7 +61,7 @@ def test_projector_rejects_an_oversized_or_unrecognized_trace(tmp_path):
     assert not safe_trace.exists()
 
 
-@pytest.mark.skipif(not BROWSER_ENV, reason="Chromium browser verification is opt-in")
+@pytest.mark.browser(requires="executable")
 @pytest.mark.parametrize("outcome", ["pass", "assertion", "browser-error"])
 def test_browser_evidence_only_exports_safe_trace_on_failure(tmp_path, outcome):
     result = run_node("""

@@ -12,7 +12,6 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from html.parser import HTMLParser
 import json
-import os
 import subprocess
 
 import pytest
@@ -44,8 +43,6 @@ class Forms(HTMLParser):
 
 @pytest.fixture(scope='module')
 def browser(tmp_path_factory):
-    if not (os.environ.get('METIS_BROWSER_EXECUTABLE') or os.environ.get('METIS_PLAYWRIGHT_MODULE')):
-        pytest.skip('Requires Chromium')
     output = tmp_path_factory.mktemp('finish')
     for root, env in browser_server(output, 'tests.browser_annotation_finish_fixture:app'):
         subprocess.run([env.get('METIS_BROWSER_NODE', 'node'), 'tests/browser_annotation_finish.cjs'],
@@ -58,9 +55,15 @@ def verify_anchors(rows, anchors):
         assert abs(rows[index][1] - x) <= 3 and abs(rows[index][2] - y) <= 3, rows[index]
 
 
-@pytest.mark.parametrize('criterion', [f'AF{i:02}' for i in range(1, 16)])
+SERVER_CASES = {"AF11", "AF12", "AF13", "AF15"}
+
+
+@pytest.mark.parametrize("criterion", [
+    pytest.param(case, marks=() if case in SERVER_CASES else pytest.mark.browser(requires="either"))
+    for case in (f"AF{i:02}" for i in range(1, 16))
+])
 def test_annotation_finish(criterion, request, production_console, production_app, tmp_path, monkeypatch):
-    if criterion not in {'AF11', 'AF12', 'AF13', 'AF15'}:
+    if criterion not in SERVER_CASES:
         data = request.getfixturevalue('browser')
         assert data['total'] == 43 and data['confirmations'] == 1
         assert data['generation'][0] == data['generation'][1]

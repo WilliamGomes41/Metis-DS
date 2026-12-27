@@ -134,9 +134,7 @@ def test_unavailable(case, tmp_path, monkeypatch):
 
 @pytest.fixture
 def browser(case, tmp_path):
-    module = os.environ.get('METIS_PLAYWRIGHT_MODULE')
-    if not module:
-        pytest.skip('Browser proof requires Playwright')
+    module = os.environ['METIS_PLAYWRIGHT_MODULE']
     executable = os.environ.get('METIS_BROWSER_EXECUTABLE') or subprocess.check_output(
         ['node', '-p', 'require(process.env.METIS_PLAYWRIGHT_MODULE).chromium.executablePath()'], text=True).strip()
     app, _, query, *_ = case
@@ -164,12 +162,14 @@ def browser(case, tmp_path):
             thread.join(6)
 
 
+@pytest.mark.browser
 def test_frames(case, browser):
     service, run = browser
     run('frames')
     assert service.store.history(case[2]['document']) == []
 
 
+@pytest.mark.browser
 def test_regression(case, browser):
     service, run = browser
     _, client, query, *_ = case
@@ -187,6 +187,7 @@ def test_regression(case, browser):
     assert [row['state'] for row in read(client, query)['checks']] == ['queued', 'completed']
 
 
+@pytest.mark.browser
 def test_help_only_on_request(case, browser):
     app, client, query, author, _ = case
     service, _ = browser

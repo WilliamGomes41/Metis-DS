@@ -528,20 +528,27 @@ def test_browser_evidence_comes_from_required_browser_job(tmp_path):
     script = run.split("python - <<'PYCODE'\n", 1)[1].split("\nPYCODE", 1)[0]
     (tmp_path / "output").mkdir()
     output = tmp_path / "github_output"
+    for name in ("browser", "companion"):
+        nodes = [f"mod.py::test_{name}"]
+        (tmp_path / f"output/{name}.json").write_text(json.dumps(
+            dict(selected=nodes, finished=nodes, pytest_exit_code=0)))
+    (tmp_path / "output/companion.xml").write_text(
+        '<testsuite><testcase classname="mod" name="test_companion"/></testsuite>')
     for tag in ("skipped", "failure", "error", ""):
         result = f"<{tag}/>" if tag else ""
         (tmp_path / "output/browser.xml").write_text(
-            f'<testsuite><testcase classname="mod" name="test_case">{result}</testcase></testsuite>'
+            f'<testsuite><testcase classname="mod" name="test_browser">{result}</testcase></testsuite>'
         )
         process = subprocess.run(
             [sys.executable, "-c", script], cwd=tmp_path,
-            env={**os.environ, "GITHUB_OUTPUT": str(output)}, capture_output=True,
+            env={**os.environ, "GITHUB_OUTPUT": str(output), "PYTHONPATH": str(Path.cwd())}, capture_output=True,
         )
         if tag:
             assert process.returncode != 0 and not output.exists()
         else:
             assert process.returncode == 0, process.stderr
-            assert json.loads(output.read_text().removeprefix("cases=")) == [["mod", "test_case"]]
+            assert json.loads(output.read_text().removeprefix("cases=")) == [
+                ["mod", "test_browser"], ["mod", "test_companion"]]
 
 
 class Registration(Remote):

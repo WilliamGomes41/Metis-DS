@@ -6,7 +6,6 @@
 # release-control-evidence: releasebewijs
 """
 import json
-import os
 from pathlib import Path
 import subprocess
 
@@ -19,7 +18,7 @@ from src.review.beslisboom_path_v1 import review_path_for_klasse
 from src.review.review_passage_read_v1 import read_review_passage
 
 
-@pytest.mark.skipif(not os.environ.get('METIS_BROWSER_EXECUTABLE'), reason='Chromium verification is opt-in')
+@pytest.mark.browser(requires="executable")
 @pytest.mark.parametrize('javascript', [True, False])
 def test_closed_recommendation_discrepancy_controls(tmp_path, production_console, monkeypatch, javascript):
     console, sid, reviewer, obj, client, page, data = prepared(tmp_path, production_console, monkeypatch)

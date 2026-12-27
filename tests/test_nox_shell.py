@@ -1,15 +1,11 @@
 """Nox in Chromium on the signed-in PostgreSQL console."""
-import os
 import subprocess
 
 import pytest
 
 from tests.test_browser_deploy_check import browser_server
 
-# The suite partition uses Playwright's own Chromium. The separate browser
-# job also supplies an explicit executable.
-pytestmark = pytest.mark.skipif(not os.environ.get('METIS_PLAYWRIGHT_MODULE'),
-                                reason='Requires Playwright with Chromium')
+pytestmark = pytest.mark.browser
 
 
 @pytest.fixture(scope='module')

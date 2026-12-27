@@ -19,8 +19,7 @@ import urllib.request
 import pytest
 
 
-pytestmark = pytest.mark.skipif(not os.environ.get('METIS_BROWSER_EXECUTABLE'),
-                              reason='Chromium browser verification is opt-in')
+pytestmark = pytest.mark.browser
 
 
 @pytest.fixture

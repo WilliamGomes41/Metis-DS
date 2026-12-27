@@ -17,7 +17,9 @@ import pytest
 
 from src.vorming import nox_transcription
 from tests.test_browser_deploy_check import browser_server
-from tests.test_nox_shell import check, pytestmark  # noqa: F401
+from tests.test_nox_shell import check
+
+pytestmark = pytest.mark.browser
 
 
 @pytest.fixture(scope='module')

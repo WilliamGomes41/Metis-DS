@@ -20,7 +20,7 @@ import urllib.request
 import pytest
 
 
-@pytest.mark.skipif(not os.environ.get('METIS_BROWSER_EXECUTABLE'), reason='Chromium browser verification is opt-in')
+@pytest.mark.browser(requires="executable")
 @pytest.mark.parametrize('fixture,script', [
     ('tests.browser_knowledge_context_fixture', 'browser_knowledge_context_check.cjs'),
     ('tests.browser_source_context_fixture', 'browser_source_context_check.cjs'),

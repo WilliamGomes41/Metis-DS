@@ -55,6 +55,26 @@ def _start_test_postgres(config):
     return config._metis_postgres_dsn
 
 
+def _browser_available(requires):
+    module = bool(os.environ.get("METIS_PLAYWRIGHT_MODULE"))
+    executable = bool(os.environ.get("METIS_BROWSER_EXECUTABLE"))
+    return {"module": module, "executable": executable, "both": module and executable,
+            "either": module or executable}[requires]
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    marker = item.get_closest_marker("browser")
+    if marker is None:
+        return
+    requires = marker.kwargs.get("requires", "module")
+    if not _browser_available(requires):
+        message = f"Missing browser configuration ({requires})"
+        if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
+            pytest.fail(message)
+        pytest.skip(message)
+
+
 def pytest_collection_modifyitems(config, items):
     """Require PG for selected runtime/adapter cases; pure mixed-module cases stay offline."""
     from tests.postgres_collection import PostgresCollectionInputs

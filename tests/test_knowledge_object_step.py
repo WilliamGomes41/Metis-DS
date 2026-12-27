@@ -8,7 +8,6 @@
 # release-control-evidence: releasebewijs
 """
 import json
-import os
 import subprocess
 
 import pytest
@@ -18,8 +17,6 @@ from tests.test_browser_deploy_check import browser_server
 
 @pytest.fixture(scope="module")
 def browser_results(tmp_path_factory):
-    if not os.environ.get("METIS_PLAYWRIGHT_MODULE"):
-        pytest.skip("Requires the Chromium job")
     output = tmp_path_factory.mktemp("knowledge-object")
     results = {}
 
@@ -44,6 +41,7 @@ def browser_results(tmp_path_factory):
     return observed
 
 
+@pytest.mark.browser
 @pytest.mark.parametrize("criterion", (
     "AC40 AC41 AC42 AC42a AC42b AC42c AC43 AC44 AC45 AC46 AC47 AC48 AC49 AC50 AC50a "
     "AC50b AC50c AC50d AC50e AC50f AC50g AC51 AC52 AC53 AC54 AC55 AC56 AC57 AC58 AC59 AC61 AC63 "
