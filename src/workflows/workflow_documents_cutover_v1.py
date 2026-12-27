@@ -439,19 +439,20 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                     SELECT d.snapshot_id,d.title,d.source_version AS version,d.class,d.state,
                            d.publication_eligibility,
                            workflow.current_document_envelope(d)->>'processing_blocker' AS processing_blocker,
-                           CASE WHEN d.processing_storage_version=1 THEN
-                               (SELECT p.payload->'processing_attempts'->0->>'state' FROM workflow.processing_document_summaries p WHERE p.snapshot_id=d.snapshot_id)
-                               ELSE workflow.current_document_envelope(d)->'processing_attempts'->-1->>'state' END AS latest_processing_state,
-                           CASE WHEN d.processing_storage_version=1 THEN
-                               (SELECT p.payload->'processing_attempts'->0->>'expires_at' FROM workflow.processing_document_summaries p WHERE p.snapshot_id=d.snapshot_id)
-                               ELSE workflow.current_document_envelope(d)->'processing_attempts'->-1->>'expires_at' END AS latest_processing_expires_at,
+                           latest.attempt->>'state' AS latest_processing_state,
+                           latest.attempt->>'expires_at' AS latest_processing_expires_at,
                            ARRAY(SELECT r.account_id FROM workflow.document_reviewers r
                                  WHERE r.snapshot_id=d.snapshot_id ORDER BY r.account_id) AS named_reviewers,
                            (SELECT COALESCE(jsonb_agg(v ORDER BY v),'[]'::jsonb)
                             FROM jsonb_array_elements(COALESCE(workflow.current_document_envelope(d)->'named_reviewers','[]'::jsonb)) v)
                            = (SELECT COALESCE(jsonb_agg(r.account_id ORDER BY r.account_id),'[]'::jsonb)
                               FROM workflow.document_reviewers r WHERE r.snapshot_id=d.snapshot_id) AS reviewers_consistent
-                    FROM workflow.documents d ORDER BY d.acquired_at,d.snapshot_id
+                    FROM workflow.documents d
+                    LEFT JOIN workflow.processing_document_summaries p ON p.snapshot_id=d.snapshot_id
+                    CROSS JOIN LATERAL (VALUES (CASE WHEN d.processing_storage_version=1
+                        THEN p.payload->'processing_attempts'->0
+                        ELSE workflow.current_document_envelope(d)->'processing_attempts'->-1 END)) latest(attempt)
+                    ORDER BY d.acquired_at,d.snapshot_id
                 """ + (" LIMIT %s" if limit is not None else ""), ((limit,) if limit is not None else ())).fetchall()
             if any(not row['reviewers_consistent'] for row in rows):
                 raise WorkflowDocumentStoreError("workflow_document_reviewers_authority_mismatch")

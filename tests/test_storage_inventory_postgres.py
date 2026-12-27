@@ -83,3 +83,29 @@ def test_unverified_combinations_stop_retirement(pair):
 def test_missing_or_inconsistent_population_blocks_retirement():
     assert summarize(0, [])["blockers"] == ["empty_inventory"]
     assert summarize(2, [(1, 1, 1, 0, 0, 0)])["blockers"] == ["count_mismatch"]
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_summary_attempt_selection(tmp_path, production_console, monkeypatch, native):
+    console, sid, actor, *_ = received(tmp_path, production_console, monkeypatch)
+    if not native:
+        monkeypatch.delenv("METIS_FORMATION_TASK_STORAGE")
+    store = console.workflow_document_store
+
+    def summary():
+        row = next(r for r in store.list_document_summaries() if r["snapshot_id"] == sid)
+        return row["latest_processing_state"], row["latest_processing_expires_at"]
+
+    assert summary() == (None, None)
+    attempt, _ = console.reserve_source_selection(actor_id=actor,
+        snapshot_id=sid, command_id="summary", expected_revision=console.objects_revision(sid))
+    with psycopg.connect(store.config.dsn) as con:
+        version = con.execute("SELECT processing_storage_version FROM workflow.documents "
+                              "WHERE snapshot_id=%s", (sid,)).fetchone()[0]
+    assert version == (1 if native else None)
+    assert summary() == ("running", attempt["expires_at"])
+    if not native:
+        envelope = store.get_envelope(sid)
+        envelope["processing_attempts"].insert(0, {"state": "failed", "attempt_id": "previous"})
+        store.write_bundle(envelope=envelope)
+        assert summary() == ("running", attempt["expires_at"])

@@ -26,7 +26,7 @@ from tests.production_support import restart_production
 from starlette.testclient import TestClient
 
 
-def source(production_console, tmp_path, *, profile='richtlijn'):
+def source(production_console, tmp_path, *, profile='richtlijn', background=False):
     console = production_console(root=tmp_path)
     researcher = console.create_account(username='annotator',password='annotation-secret',roles=('researcher',))
     reviewer = console.create_account(username='observer',password='annotation-secret',roles=('reviewer',))
@@ -35,6 +35,11 @@ def source(production_console, tmp_path, *, profile='richtlijn'):
         data='<html><body><h1>Advies</h1><p>Controleer 👩🏽‍⚕️ de huid bij café.</p><p>Alleen bij klachten.</p><p>Gelijke tekst. Gelijke tekst.</p><p>Herhaalde paragraaf.</p><p>Herhaalde paragraaf.</p><p>Onderzoek beschrijft de bevinding.</p></body></html>'.encode(),
         ingest_kind='new',title='Annotatieproef',version='1.0',date='2026-11-08',live_url='',class_=profile,family='test',named_reviewers=[reviewer['account_id']])['snapshot_id']
     before = console.workflow_document_store.get_envelope(sid)
+    if background:
+        from src.vorming import human_annotation_source_v1 as preparation
+        attempt, _ = preparation.reserve(console, actor_id=actor, snapshot_id=sid,
+            command_id='prepare-source', expected_revision=console.objects_revision(sid))
+        console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
     view = annotation.prepare(console,actor_id=actor,snapshot_id=sid,expected_revision=console.objects_revision(sid))
     return console, actor, reviewer, sid, view, before
 
@@ -326,16 +331,16 @@ def test_existing_unpublished_delete_cleans_annotation_input_atomically(tmp_path
             assert con.execute(f'SELECT count(*) AS n FROM workflow.{table} WHERE snapshot_id=%s',(sid,)).fetchone()['n']==0
 
 
-@pytest.mark.parametrize('storage',['legacy','v1'])
+@pytest.mark.parametrize('storage',['legacy','v1','cutover'])
 def test_annotation_backup_restores_history_pending_commands_and_ownership(tmp_path, production_console, monkeypatch, storage):
     from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
     from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter
     from tests.postgres_support import database, install_schema
     from tests.production_support import production_application
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE',storage)
-    if storage=='v1':
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'legacy' if storage=='cutover' else storage)
+    if storage in ('v1','cutover'):
         monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE','v1')
-    console, actor, _, sid, view, _ = source(production_console,tmp_path)
+    console, actor, _, sid, view, _ = source(production_console, tmp_path, background=storage=='cutover')
     request=command(view,ranges=[anchor(view,'Controleer'),anchor(view,'Alleen',role='condition')])
     first=annotation.save(console,actor_id=actor,**request)
     second={**request,'command_id':str(uuid4()),'expected_revision':1,'expected_generation':1,
@@ -346,7 +351,30 @@ def test_annotation_backup_restores_history_pending_commands_and_ownership(tmp_p
     annotation.save(console,actor_id=actor,**command(latest,status='withdrawn'))
     expected=annotation.overview(console,actor_id=actor,snapshot_id=sid)
     adapter=PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(console.workflow_document_store.config))
+    if storage == 'cutover':
+        from src.review.review_ledger import append_event
+        store = console.workflow_document_store
+        with console._reprocessing_transaction(sid):
+            append_event(console._ledger_path, event_type="cutover_probe", object_id=sid,
+                         object_version="1.0", actor="annotator", details={"snapshot_id": sid})
+
+        def layout():
+            with psycopg.connect(store.config.dsn) as con:
+                return con.execute('SELECT document_storage_version, processing_storage_version '
+                                   'FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()
+        assert layout() == (0, 1)
+        original = adapter.export_state()
+        assert original['workflow_tables']['review_events']
+        history = original['formation_recovery']['tables']
+        assert len(history['processing_attempts']) == 1
+        store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+        assert layout() == (1, 1)
     state=adapter.export_state()
+    if storage == 'cutover':
+        assert state['workflow_tables']['review_events'] == original['workflow_tables']['review_events']
+        for name, rows in history.items():
+            if name.startswith('annotation_') or name == 'processing_attempts':
+                assert state['formation_recovery']['tables'][name] == rows
     assert len(state['formation_recovery']['tables']['annotation_versions'])==3
     reordered=deepcopy(state)
     for rows in reordered['formation_recovery']['tables'].values():
@@ -355,7 +383,9 @@ def test_annotation_backup_restores_history_pending_commands_and_ownership(tmp_p
         install_schema(target_config.dsn)
         target=PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(target_config))
         target.restore_state(reordered)
-        assert target.export_state()['formation_recovery']==state['formation_recovery']
+        recovered = target.export_state()
+        assert recovered['formation_recovery'] == state['formation_recovery']
+        assert recovered['workflow_tables']['review_events'] == state['workflow_tables']['review_events']
         restored=production_application(console.root,target_config,runtime=console.runtime,
             source_store=console.source_store).state.operations_kernel
         assert annotation.overview(restored,actor_id=actor,snapshot_id=sid)==expected
