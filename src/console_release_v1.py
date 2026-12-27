@@ -11,7 +11,10 @@ import json
 from pathlib import Path
 import re
 
-from src.deployment_identity_v1 import read_deployed_commit
+if __package__:
+    from .deployment_identity_v1 import read_deployed_commit
+else:  # Standalone Azure package builder.
+    from deployment_identity_v1 import read_deployed_commit
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_FILE = "config/console_build.json"

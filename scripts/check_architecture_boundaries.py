@@ -261,21 +261,44 @@ def _direct_marker_reads(tree):
             return name in {"Path", "join", "joinpath"} and any(map(marker, expr.args))
         return False
 
-    for node in ast.walk(tree):
+    def visit(node):
+        nonlocal names
+        outer = names
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names = names.copy()
+            if hasattr(node, "args"):
+                names.difference_update(a.arg for a in ast.walk(node.args) if isinstance(a, ast.arg))
         if isinstance(node, ast.ImportFrom):
             names.update(alias.asname for alias in node.names if alias.name in names and alias.asname)
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and marker(node.value):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            names.update(t.id for t in targets if isinstance(t, ast.Name))
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if isinstance(func, ast.Attribute) and func.attr in {"read_text", "read_bytes", "open"} and marker(func.value):
+            update = names.add if marker(node.value) else names.discard
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    update(target.id)
+        if isinstance(node, ast.Call) and reads_marker(node):
             yield node.lineno
-        elif isinstance(func, (ast.Name, ast.Attribute)) and (
-                func.id if isinstance(func, ast.Name) else func.attr) == "open":
-            if any(map(marker, node.args[:1])) or any(marker(k.value) for k in node.keywords if k.arg == "file"):
-                yield node.lineno
+        for child in ast.iter_child_nodes(node):
+            yield from visit(child)
+        names = outer
+
+    def reads_marker(call):
+        func = call.func
+        bound = isinstance(func, ast.Attribute) and marker(func.value)
+        if bound and func.attr in {"read_text", "read_bytes"}:
+            return True
+        if not (isinstance(func, ast.Name) and func.id == "open" or
+                isinstance(func, ast.Attribute) and func.attr == "open"):
+            return False
+        keywords = {kw.arg: kw.value for kw in call.keywords}
+        if not bound and not marker(call.args[0] if call.args else keywords.get("file")):
+            return False
+        index = 0 if bound else 1
+        mode = call.args[index] if len(call.args) > index else keywords.get("mode")
+        return not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)
+                    and "+" not in mode.value and any(flag in mode.value for flag in "wax"))
+
+    yield from visit(tree)
 
 
 def check_boundaries(root: Path) -> list[str]:

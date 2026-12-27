@@ -49,18 +49,22 @@ def test_marker_validation_across_runtime_readers(package, monkeypatch):
     monkeypatch.setattr(semantic, "validate_provider_proposal", lambda *a, **kw: None)
     monkeypatch.setattr(semantic, "resolve_proposal_evidence", lambda proposal, **kw: proposal)
 
-    def observe():
+    def observe(replacement=None):
         evidence = {}
         requested = []
         def checkpoint(phase, values):
             if phase == "model_request":
                 requested.append(values["provider_evidence"]["deployed_commit"])
+
         def respond(*args):
+            if replacement:
+                marker.write_text(replacement)
             return {"output": [{"content": [{"type": "output_text", "text": "{}"}]}]}
         semantic._provider_proposal(api_key="fixture", model="fixture", blocks=[], evidence_blocks=[],
                                     post_json=respond, evidence=evidence, checkpoint=checkpoint)
         return requested, evidence["deployed_commit"]
 
+    assert observe("b" * 40) == (["a" * 40], "b" * 40)
     for data, expected in ((b"a" * 40 + b"\n", "a" * 40), (b"A" * 40, None),
                            (b"x" * 40, None), (b"\xff", None), (None, None)):
         if data is None:
@@ -222,7 +226,7 @@ def test_container_builder_preserves_legacy_rebuild_and_requires_new_metadata(tm
     (source / "Dockerfile.docling").rename(source / recipe)
     for name in ("scripts/build_azure_release_image.sh", "scripts/stamp_console_release.py",
                  "src/console_release_v1.py", "src/console_release_stamp_v1.py",
-                 "src/nox_knowledge_v1.py", "config/console_release.json"):
+                 "src/deployment_identity_v1.py", "src/nox_knowledge_v1.py", "config/console_release.json"):
         target = source / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo / name, target)
