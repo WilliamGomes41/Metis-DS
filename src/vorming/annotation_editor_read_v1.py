@@ -37,8 +37,7 @@ def _document(con, actor, snapshot_id):
                seal.generation AS sealed_generation,d.formation_evidence_id
         FROM workflow.documents d LEFT JOIN workflow.annotation_sets s USING(snapshot_id)
         LEFT JOIN workflow.annotation_seals seal ON seal.seal_id=s.current_seal_id
-        CROSS JOIN LATERAL (SELECT COALESCE(d.review_read_envelope, CASE WHEN d.document_storage_version=1
-                            THEN workflow.current_document_envelope(d) ELSE d.envelope_payload END) AS value) policy
+        CROSS JOIN LATERAL (SELECT COALESCE(d.review_read_envelope, workflow.current_document_envelope(d)) AS value) policy
         WHERE d.snapshot_id=%s
         """, (snapshot_id,)).fetchone()
     if row is None:

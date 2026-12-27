@@ -9,6 +9,8 @@
 """
 from copy import deepcopy
 
+import pytest
+
 from tests.test_human_annotation_build_postgres import saved_source
 from tests.test_human_annotation_review_postgres import approve, candidate, correction_request, execute_build
 from tests.test_vsa_publish_readiness_ui_v1 import MemorySourceStore, _complete_review
@@ -337,3 +339,25 @@ def test_canonical_lineage_does_not_rescan_audit_per_selected_document(tmp_path,
         actor='local-test',reason='Controle van de actuele registerleden',withdrawn_at='2026-11-09T00:00:00Z')
     after = inspect()
     assert [s for s in snapshots if before[s] != after[s]] == [snapshots[0]]
+
+
+@pytest.mark.parametrize("storage", ["legacy", "v1"])
+def test_quality_access_rejects_inconsistent_assignment(production_console, tmp_path, monkeypatch, storage):
+    from src.settings.quality_scope_v1 import QualityViewError, current_quality_scope
+    from src.settings.quality_workprocess_v1 import _cohort
+    from tests.test_human_annotation_postgres import source
+
+    monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", storage)
+    monkeypatch.setenv("METIS_FORMATION_TASK_STORAGE", "v1")
+    console, actor, _, sid, *_ = source(production_console, tmp_path)
+    account = {"account_id": actor}
+    store = console.workflow_document_store
+    assert current_quality_scope(console, account) == {sid}
+    with store._connect() as con:
+        assert [row["snapshot_id"] for row in _cohort(con, actor, {})] == [sid]
+        # The uploader still qualifies, so only the assignment check can deny access.
+        assert con.execute("DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s", (sid,)).rowcount == 1
+    assert current_quality_scope(console, account) == set()
+    with store._connect() as con, pytest.raises(QualityViewError) as failure:
+        _cohort(con, actor, {})
+    assert failure.value.status == 409
