@@ -231,12 +231,28 @@ def pytest_runtest_setup(item):
         return
     check(marker)
 """
-    assert move.browser_scope(paths, before, after)
-    assert not move.browser_scope(paths, before, after.replace("return 1", "return 2"))
-    assert not move.browser_scope(paths, before, after.replace("return\n", "skip()\n"))
-    assert not move.browser_scope(paths, before, after + "def pytest_sessionstart(): pass")
+    fixture = "@pytest.fixture\ndef shared_user(): return 1"
+    base = {shared: before, paths[1]: fixture}
+
+    def eligible(source, **changes):
+        return move.browser_scope(paths, {shared: source, paths[1]: fixture, **changes}, base.get)
+
+    assert eligible(after)
+    assert not eligible(after.replace("return 1", "return 2"))
+    assert not eligible(after.replace("return\n", "skip()\n"))
+    assert not eligible(after + "def pytest_sessionstart(): pass")
+    assert not eligible(after, **{paths[1]: fixture.replace("1", "2")})
+    assert not move.browser_scope(paths, {shared: after}, base.get)
+    base[paths[1]] = fixture.replace("return 1", """
+    if not os.environ.get('METIS_PLAYWRIGHT_MODULE'):
+        pytest.skip('Requires Chromium')
+    return 1""")
+    assert eligible(after)
+    assert not eligible(after, **{paths[1]: fixture.replace("1", "2")})
+    base[paths[1]] = base[paths[1]].replace("METIS_PLAYWRIGHT_MODULE", "OTHER")
+    assert not eligible(after)
     for extra in ("src/ui.py", "tests/support.py", "tests/launch.cjs"):
-        assert not move.browser_scope(paths + [extra], before, after)
+        assert not move.browser_scope(paths + [extra], {**base, shared: after, extra: ""}, base.get)
 
 
 def test_browser_sample():

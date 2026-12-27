@@ -531,13 +531,47 @@ def local_selection(paths, tests, selected, browser, *, previous=None, changed=(
     return nodes
 
 
-def browser_scope(changed, before, after):
+def fixture_bodies(source, *, legacy=False):
+    """Compare fixtures including their decorators, except migrated browser skips."""
+    fixtures = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not any(ast.unparse(d).split("(")[0].split(".")[-1] == "fixture" for d in node.decorator_list):
+            continue
+        if legacy:
+            # Only recognize leading capability checks, never arbitrary skip conditions.
+            module = "os.environ.get('METIS_PLAYWRIGHT_MODULE')"
+            executable = "os.environ.get('METIS_BROWSER_EXECUTABLE')"
+            alias = ast.unparse(node.body[0]) == f"module = {module}"
+            index = int(alias or isinstance(node.body[0], (ast.Import, ast.ImportFrom)))
+            conditions = {f"not {module}", f"not ({executable} or {module})"}
+            if index < len(node.body) and isinstance(node.body[index], ast.If):
+                check = node.body[index]
+                if (not check.orelse and len(check.body) == 1
+                        and re.fullmatch(r"pytest\.skip\('[^']+'\)", ast.unparse(check.body[0]))
+                        and ast.unparse(check.test) in ({"not module"} if alias else conditions)):
+                    del node.body[index]
+                    if alias:
+                        node.body[0] = ast.parse("module = os.environ['METIS_PLAYWRIGHT_MODULE']").body[0]
+        fixtures.append(ast.dump(node))
+    return fixtures
+
+
+def browser_scope(changed, tests, previous):
     """Only specialize an added setup hook that returns before touching ordinary tests."""
     if any(p != "tests/conftest.py" and not re.fullmatch(r"tests/test_\w+\.py", p)
            for p in changed):
         return False
-    old = ast.parse(before).body
-    new = ast.parse(after).body
+    shared = "tests/conftest.py"
+    if shared not in changed or not set(changed) <= tests.keys():
+        return False
+
+    if any(fixture_bodies(previous(p) or "", legacy=True) != fixture_bodies(tests[p])
+           for p in changed if p != shared):
+        return False
+    old = ast.parse(previous(shared) or "").body
+    new = ast.parse(tests[shared]).body
     additions = [n for n in new if isinstance(n, ast.FunctionDef)
                  and n.name in {"_browser_available", "pytest_runtest_setup"}]
     if [ast.dump(n) for n in old] != [ast.dump(n) for n in new if n not in additions]:
@@ -882,9 +916,7 @@ def main():
         selected = {path: reasons - {f"route {url}" for _, url in routes}
                     for path, reasons in selected.items()}
         paths = [p for p in paths if selected[p]]
-    shared = "tests/conftest.py"
-    before = previous(shared) if shared in changed and shared in tests else None
-    if before is not None and browser_scope(changed, before, tests[shared]):
+    if browser_scope(changed, tests, previous):
         direct = [path for path in paths if path in changed]
         if not direct:
             parser.error("Browser setup needs focused regression tests")
