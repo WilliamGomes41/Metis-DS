@@ -1,4 +1,6 @@
 """Read the pinned source and current revisions of an annotation set."""
+from dataclasses import dataclass
+
 from src.vorming.human_annotation_contract_v1 import fail
 from src.vorming.source_extraction_record_v1 import SourceIdentity, stored_extraction
 
@@ -10,10 +12,16 @@ def owns_source(console, snapshot_id):
         return con.execute('SELECT 1 FROM workflow.annotation_sets WHERE snapshot_id=%s', (snapshot_id,)).fetchone() is not None
 
 
-def read_set(console, snapshot_id, *, editor_connection=None):
+@dataclass(frozen=True)
+class EditorHeader:
+    """Request only metadata on the editor's existing database connection."""
+    connection: object
+
+
+def read_set(console, snapshot_id):
     """The editor reads only the header in its caller's transaction, without loading the extraction."""
-    if editor_connection is not None:
-        return editor_connection.execute("""
+    if isinstance(console, EditorHeader):
+        return console.connection.execute("""
         SELECT d.snapshot_id,d.class,d.title,d.source_sha256 AS sha256,d.source_version AS version,
                d.source_id,d.document_id,d.content_kind,d.uploader_account_id,d.working_revision_id,
                jsonb_build_object('review_policy',policy.value->'review_policy',

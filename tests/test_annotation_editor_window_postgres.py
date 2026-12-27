@@ -23,10 +23,10 @@ def forbid_extraction_reads(monkeypatch, fail):
 
     read = records.read_set
 
-    def header_only(console, snapshot_id, *, editor_connection=None):
-        if editor_connection is None:
+    def header_only(console, snapshot_id):
+        if not isinstance(console, records.EditorHeader):
             fail()
-        return read(console, snapshot_id, editor_connection=editor_connection)
+        return read(console, snapshot_id)
 
     monkeypatch.setattr(annotations, '_read_set', fail)
     monkeypatch.setattr(records, 'read_set', header_only)

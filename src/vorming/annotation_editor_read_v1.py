@@ -24,7 +24,7 @@ WITNESS = 'annotation-frontier-v1:'
 
 
 def _document(con, actor, snapshot_id):
-    row = records.read_set(None, snapshot_id, editor_connection=con)
+    row = records.read_set(records.EditorHeader(con), snapshot_id)
     if row is None:
         raise ConsoleError('unknown_snapshot')
     envelope = dict(row.pop('envelope') or {})
