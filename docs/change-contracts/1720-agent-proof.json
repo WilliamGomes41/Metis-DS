@@ -1,0 +1,16 @@
+{
+  "linear": "MET-417",
+  "github": 1720,
+  "tests": {
+    "AC1": "tests/test_source_batch_bounded_commands.py::test_generation_source_batch_keeps_history_outside_command_and_rejects_stale[6]",
+    "AC2": "tests/test_source_batch_bounded_commands.py::test_source_batch_lock_diagnostics_distinguish_sql_delay",
+    "AC3": "tests/test_source_batch_bounded_commands.py::test_generation_source_batch_keeps_history_outside_command_and_rejects_stale[1500]"
+  },
+  "after_deploy": {},
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "criteria": {
+    "AC1": "baf7f57fa7e6a0df0b2e5dcddc93e939998741fad994bc2773f121b5081b9970",
+    "AC2": "2b02f6b469c54ab11ad839d0286e8086af2a791709b8ccd20fc5211399b8e492",
+    "AC3": "cfa04d1863393051b3513483414ebb7873a929e12531f93cbf85ca4efa50369b"
+  }
+}

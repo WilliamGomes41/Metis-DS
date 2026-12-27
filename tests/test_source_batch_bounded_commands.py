@@ -1,14 +1,24 @@
 """Native source batches reuse the guarded command; no generic history reseal.
 
 # release-control-evidence: scope/belofte opslag concurrent stale recovery
-# release-control-evidence: toegang kwaliteit slop releasebewijs
+# release-control-evidence: toegang kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
+from contextlib import contextmanager, nullcontext
+import json
+from time import perf_counter
+from types import SimpleNamespace
+
+import psycopg
+import pytest
+
+from src.review import review_command_v1 as commands
 from src.review.source_context_commands_v1 import confirm_source_exclusions
 from src.operations_console_v1 import ConsoleError
 from src.review.review_passage_read_v1 import read_review_document
 from tests.test_source_accountability_v1 import system
 from src.workflows import revision_frontiers_postgres_v1 as frontiers
-import pytest
 
 
 def test_native_source_batch_uses_existing_delta_and_keeps_prepared_frontiers(
@@ -30,13 +40,101 @@ def test_native_source_batch_uses_existing_delta_and_keeps_prepared_frontiers(
             assert obj['governance']['validation_status']=='rejected'
 
 
+@contextmanager
+def _measure_source_batch(console, patch, history_rows, clock=perf_counter):
+    lock = console._store_write_lock
+    phase = commands.diagnostic_phase
+    holds = []
+    current = None
+
+    @contextmanager
+    def measured_lock():
+        nonlocal current
+        with lock():
+            if current is not None:
+                yield
+                return
+            started = clock()
+            current = dict(transaction_seconds=0., sql_calls=0, sql_seconds=0., longest_sql_seconds=0.)
+            try:
+                yield
+            finally:
+                current['outer_hold_seconds'] = clock() - started
+                holds.append(current)
+                current = None
+
+    @contextmanager
+    def measured_phase(name):
+        # The command enters its preconnected transaction inside this phase.
+        with phase(name):
+            if current is None or name != 'store_transaction':
+                yield
+                return
+            started = clock()
+            try:
+                yield
+            finally:
+                current['transaction_seconds'] += clock() - started
+
+    def timed_sql(execute):
+        def measured_execute(*args, **kwargs):
+            if current is None:
+                return execute(*args, **kwargs)
+            started = clock()
+            try:
+                return execute(*args, **kwargs)
+            finally:
+                duration = clock() - started
+                current['sql_calls'] += 1
+                current['sql_seconds'] += duration
+                current['longest_sql_seconds'] = max(current['longest_sql_seconds'], duration)
+        return measured_execute
+
+    patch.setattr(console, '_store_write_lock', measured_lock)
+    patch.setattr(commands, 'diagnostic_phase', measured_phase)
+    for method in ('execute', 'executemany'):
+        patch.setattr(psycopg.Cursor, method, timed_sql(getattr(psycopg.Cursor, method)))
+    started = clock()
+    yield
+    elapsed = clock() - started
+    report = json.dumps(dict(source_history_rows=history_rows, command_seconds=elapsed, locks=holds))
+    print(report)
+    assert elapsed <= 3, report
+    assert holds and max(row['outer_hold_seconds'] for row in holds) <= .250, report
+    assert any(row['transaction_seconds'] and row['sql_calls'] for row in holds), report
+
+
+def test_source_batch_lock_diagnostics_distinguish_sql_delay(monkeypatch, capsys):
+    console = SimpleNamespace(_store_write_lock=nullcontext)
+    # Equal lock holds, with different contributions from two SQL calls.
+    for durations, outside_sql in (((.250, .125), 0.), ((.09375, .03125), .250)):
+        now = 0.
+        calls = iter(durations)
+
+        def execute(*args):
+            nonlocal now
+            now += next(calls)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(psycopg.Cursor, 'execute', execute)
+            with pytest.raises(AssertionError) as failure:
+                with _measure_source_batch(console, patch, 6, clock=lambda: now):
+                    with console._store_write_lock(), commands.diagnostic_phase('store_transaction'):
+                        psycopg.Cursor.execute(None, 'private query')
+                        psycopg.Cursor.execute(None, 'another query')
+                        now += outside_sql
+            output = capsys.readouterr().out.strip()
+            assert output in str(failure.value)
+            assert json.loads(output) == dict(source_history_rows=6, command_seconds=.375, locks=[
+                dict(outer_hold_seconds=.375, transaction_seconds=.375, sql_calls=2,
+                     sql_seconds=sum(durations), longest_sql_seconds=max(durations))])
+
+
 @pytest.mark.parametrize('history_count', [6, 1500])
 def test_generation_source_batch_keeps_history_outside_command_and_rejects_stale(
     tmp_path, production_console, production_app, monkeypatch, history_count,
 ):
     from copy import deepcopy
-    from contextlib import contextmanager
-    from time import perf_counter
     from src.review.revision_workflow import revise_object
     from tests.test_review_command_bounded_http_v1 import bounded_post_only, physical_state
     console, initial, command = system(tmp_path, production_console=production_console)
@@ -49,21 +147,6 @@ def test_generation_source_batch_keeps_history_outside_command_and_rejects_stale
             reason='Retained-history source command cost proof', actor='synthetic-fixture', force=True)
         rows.append(previous)
     console._save_objects(sid, rows, expected_revision=console.objects_revision(sid))
-    holds, depth = [], 0
-    lock = console._store_write_lock
-    @contextmanager
-    def measured_lock():
-        nonlocal depth
-        with lock():
-            outer = depth == 0
-            depth += 1
-            started = perf_counter()
-            try:
-                yield
-            finally:
-                depth -= 1
-                if outer:
-                    holds.append(perf_counter() - started)
     with monkeypatch.context() as patch:
         def no_history(*args, **kwargs):
             raise AssertionError('source read loaded complete retained history')
@@ -72,24 +155,18 @@ def test_generation_source_batch_keeps_history_outside_command_and_rejects_stale
     command['expected_revision'] = inputs.revision
     assert inputs.revision.startswith('review-generation-v1:') and len(inputs.revision) < 512
     with bounded_post_only(console, sid, monkeypatch), monkeypatch.context() as patch:
-        patch.setattr(console, '_store_write_lock', measured_lock)
-        started = perf_counter()
-        confirm_source_exclusions(console, **command)
-        elapsed = perf_counter() - started
-    assert elapsed <= 3, elapsed
-    assert max(holds) <= .250, holds
+        with _measure_source_batch(console, patch, len(rows)):
+            confirm_source_exclusions(console, **command)
     durable = physical_state(console, sid)
     with pytest.raises(ConsoleError, match='snapshot_object_write_conflict'):
         confirm_source_exclusions(console, **command)
     assert physical_state(console, sid) == durable
     assert documents.review_command_window(sid, [obj['object_id'] for obj in initial]) is not None
-    print({'source_history_rows': len(rows), 'command_seconds': elapsed, 'outer_hold_seconds': max(holds)})
 
 
 def test_group_capture_includes_nonadjacent_automatic_context_target(complete_postgres):
     """The current group oracle consumes block-span links without an OID edge."""
     from copy import deepcopy
-    from types import SimpleNamespace
     from src.integrity_kernel import stamp_canonical_hashes
     from src.review.review_command_v1 import capture_histories
     from src.review.source_context_commands_v1 import source_group_candidates
