@@ -1,0 +1,18 @@
+{
+  "linear": "MET-429",
+  "github": 1749,
+  "tests": {
+    "AC1": "tests/test_v225_beslisboom_path.py::test_same_text_keeps_own_locator_after_ingest",
+    "AC2": "tests/test_v225_beslisboom_path.py::test_boom_locator_binds_original_json_field",
+    "AC3": "tests/test_v225_beslisboom_path.py::test_boom_locator_rejects_missing_or_ambiguous_evidence",
+    "AC4": "tests/test_v225_beslisboom_path.py::test_boom_locator_preserves_existing_fragment_hashes"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "e6ff750761b8f6f863720e55d4d3395311644f6b8c9003d00eca95920b594021",
+    "AC2": "ad716b242fab7c12a906b9ddfc1f18f7f6cf9ac556a0d92e16b0924728ad5315",
+    "AC3": "26c029e6ac6b56c127a6c6818833dd4aa0cfbac6a17b82e9b4c6a4fa48d12655",
+    "AC4": "ec5ce7032c4ccd21fea5a339559fb99284ad90ecac058bd1ad7f0e9210db68a4"
+  }
+}
