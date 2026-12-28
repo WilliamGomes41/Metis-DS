@@ -129,9 +129,19 @@ def test_blocked():
     with pytest.raises(TimeoutError):
         move.bounded(command, time.monotonic() + 10)
     assert len(list(Path(".").glob("started-*"))) == 3
+    # SIGKILL targets the whole group. The kernel can reap the parent before
+    # closing the workers' descriptors. A surviving worker holds its lock for 30s.
+    released_by = time.monotonic() + 1
     for path in Path(".").glob("started-*"):
         with path.open() as marker:
-            fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            while True:
+                try:
+                    fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= released_by:
+                        raise
+                    time.sleep(0.01)
     assert not Path("combined.xml").exists()
 
 
@@ -158,3 +168,37 @@ def test_browser_marker_keeps_one_suite(checkout):
     report = Path("combined.xml")
     assert move.run_tests(checkout, report) == 0
     assert len(ET.parse(report).findall("testsuite")) == 1
+
+
+def test_marker_fallback_cannot_lose_planned_test(checkout):
+    Path(checkout[0]).write_text("""
+import pytest, sys
+@pytest.mark.browser
+def test_ui(): pass
+if '--collect-only' in sys.argv:
+    def test_extra(): pass
+""")
+    report = Path("combined.xml")
+    with pytest.raises(ValueError, match="local test evidence"):
+        move.run_tests(checkout, report)
+    assert not report.exists()
+
+
+def test_marker_fallback_counts_browser_cost(checkout):
+    Path(checkout[0]).write_text("""
+import pytest
+@pytest.mark.browser
+@pytest.mark.parametrize("i", range(5))
+def test_ui(i): pass
+""")
+    with pytest.raises(ValueError, match="Broad selection"):
+        move.run_tests(checkout, Path("combined.xml"))
+    assert not Path("combined.xml").exists()
+
+
+def test_collection_budget_includes_characterization(checkout):
+    for path in checkout:
+        Path(path).write_text("import pytest\n@pytest.mark.parametrize('i', range(25))\ndef test_case(i): pass\n")
+    with pytest.raises(ValueError, match="Broad selection"):
+        move.run_tests(checkout, Path("combined.xml"), characterization=True)
+    assert not Path("combined.xml").exists()

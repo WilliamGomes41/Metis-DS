@@ -811,7 +811,7 @@ def pytest_collection_finish(session):
             from scripts.pytest_overlap import collection_context
             Path(local).write_text(json.dumps({
                 "nodes": session.config.metis_collected,
-                "browser": any(item.get_closest_marker("browser") is not None for item in session.items),
+                "browsers": sum(item.get_closest_marker("browser") is not None for item in session.items),
                 "context": collection_context(),
             }))
             return
@@ -821,7 +821,8 @@ def pytest_collection_finish(session):
             rows.append((item.nodeid, mark.kwargs.get("requires", "module") if mark else None))
         Path(plan).write_text(json.dumps(rows))
         return
-    browsers = sum(Path(item.path).name.startswith("test_browser") for item in session.items)
+    browsers = sum(Path(item.path).name.startswith("test_browser") or item.get_closest_marker("browser") is not None
+                   for item in session.items)
     try:
         check_budget(len(session.items), browsers,
                      session.config.metis_deadline - time.monotonic(),
@@ -907,11 +908,11 @@ def pytest_sessionfinish(session, exitstatus):
             print(f"Verified mapped HTTP responses: {len(required)}")
 
 
-def run_tests(paths, overlap=None, route_proof=None):
+def run_tests(paths, overlap=None, route_proof=None, *, characterization=False):
     if os.environ.get("METIS_LOCAL_WORKERS") == "3":
         from scripts import parallel_local_verification as parallel
         if parallel.eligible(paths, overlap, route_proof):
-            return parallel.run(paths, overlap, run_serial, check_budget)
+            return parallel.run(paths, overlap, run_serial, check_budget, characterization)
     return run_serial(paths, overlap, route_proof)
 
 
@@ -1084,7 +1085,7 @@ def main():
         if selected or any(affected(changes)):
             parser.error("No consumers found for changed bindings. Add focused regression tests.")
     proof = (sorted(routes), args.mapped) if routes else None
-    result = run_tests(nodes, args.overlap, proof) if nodes else 0
+    result = run_tests(nodes, args.overlap, proof, characterization=bool(coverage)) if nodes else 0
     if not result and coverage and check_characterization():
         return 1
     if git("rev-parse", "HEAD") != head or git("status", "--porcelain", "--", *scope):

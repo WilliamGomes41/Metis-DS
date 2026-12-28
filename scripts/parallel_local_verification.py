@@ -53,25 +53,27 @@ def verify_identities(suite, expected, context):
         raise ValueError("Missing local test evidence")
 
 
-def run(paths, report, run_serial, check_budget):
+def run(paths, report, run_serial, check_budget, characterization):
     deadline = float(os.environ["METIS_LOCAL_DEADLINE"])
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         plan = collect(paths, directory)
-        if plan["browser"]:
-            return run_serial(paths, report)
         # Apply the budget to the original parameterized collection, before partitioning.
-        check_budget(len(plan["nodes"]), 0, deadline - time.monotonic(),
-                     os.environ.get("METIS_LOCAL_RISK", ""))
-        timings = json.loads(TIMINGS.read_text())["file_seconds"]
-        assignment = distribute(paths, timings, WORKERS)
-        groups = [[path for path in paths if assignment[path] == i] for i in range(WORKERS)]
+        check_budget(len(plan["nodes"]), plan["browsers"], deadline - time.monotonic(),
+                     os.environ.get("METIS_LOCAL_RISK", ""), characterization=characterization)
+        # A browser marker discovered during collection keeps one process, but
+        # the report must still account for every node we have already seen.
+        groups = [paths]
+        if not plan["browsers"]:
+            timings = json.loads(TIMINGS.read_text())["file_seconds"]
+            assignment = distribute(paths, timings, WORKERS)
+            groups = [[path for path in paths if assignment[path] == i] for i in range(WORKERS)]
         if not all(groups) or sorted(p for group in groups for p in group) != sorted(paths):
             raise ValueError("Incomplete local test partition")
-        print(f"Parallel local proof: {len(plan['nodes'])} tests in {WORKERS} groups", flush=True)
-        files = [directory / f"group-{i}.xml" for i in range(WORKERS)]
+        print(f"Local proof: {len(plan['nodes'])} tests in {len(groups)} group(s)", flush=True)
+        files = [directory / f"group-{i}.xml" for i in range(len(groups))]
         # Keep every child in the process group owned by bounded(). No new deadline.
-        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        with ThreadPoolExecutor(max_workers=len(groups)) as pool:
             jobs = [pool.submit(run_serial, group, file, isolated_cache=True)
                     for group, file in zip(groups, files, strict=True)]
             if any(job.result() for job in jobs):
