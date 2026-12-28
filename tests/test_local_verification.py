@@ -30,6 +30,28 @@ def test_other():
     assert move.local_selection([path], {path: launcher}, {path: route}, {"tests/launch.cjs": b""}) == [path]
 
 
+def test_console_startup_preflight():
+    # PR #1754 changed only the startup test and documentation.
+    startup = "tests/test_console_auth_startup.py"
+    recovery = "tests/test_bounded_processing_lifecycle.py"
+    browser = "tests/test_browser_knowledge_context.py"
+    restart = recovery + "::test_initial_process_interruption_leaves_durable_recoverable_reservation"
+    card = (browser + "::test_desktop_mobile_review_context_exact_revision_and_separate_paths"
+            "[tests.browser_annotation_document_check_fixture-browser_annotation_document_check.cjs]")
+
+    def targets(change, *paths):
+        return move.local_selection(paths, {p: b"" for p in paths},
+                                    {p: {"changed"} for p in paths}, {}, changed=[change])
+
+    expected = [startup, restart, card]
+    for changed in (startup, "src/console_asgi.py", "src/console_auth_config.py",
+                    "tests/production_support.py", "tests/test_console_auth_composition.py"):
+        assert targets(changed, startup) == expected
+    assert move.include_mapped(expected, [card, restart]) == expected
+    assert targets(startup, startup, recovery, browser) == [startup, recovery, browser]
+    assert targets("tests/test_other.py", "tests/test_other.py") == ["tests/test_other.py"]
+
+
 # release-control-evidence: slop
 def test_budget(tmp_path):
     move.check_budget(10, 0, 300, "", characterization=True)
