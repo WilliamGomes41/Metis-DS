@@ -293,13 +293,18 @@ def callers(production, contracts):
     return impacted
 
 
-def references(path, text, patches, methods=()):
+def references(path, text, patches, methods=(), *, local_helpers=False):
     tree = ast.parse(text, path)
     aliases, names = resolver(tree, path, methods)
     for targets in aliases.values():
         yield from targets
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute):
+        if local_helpers and isinstance(node, ast.Import):
+            # An unaliased dotted import binds only its root in resolver().
+            for item in node.names:
+                if item.name.startswith("tests.") and not item.asname:
+                    yield item.name
+        elif isinstance(node, ast.Attribute):
             if isinstance(node.ctx, ast.Store):
                 patches.update(names(node))
             yield from names(node)
@@ -337,7 +342,40 @@ def route_declarations(source):
     return routes
 
 
-def select(changes, tests, changed_tests=(), *, browser=None, production=None, required=None):
+def independent_siblings(path, source, contract):
+    """Only plain functions beside a single, function-local contract import can be excluded."""
+    tree = ast.parse(source, path)
+    functions = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and not node.decorator_list and node.name not in functions:
+            functions[node.name] = node
+        elif not (isinstance(node, (ast.Import, ast.ImportFrom)) or
+                  isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)):
+            return set()
+    uses = [node for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+            for _, ref in imports(node, path) if ref == contract]
+    if len(uses) != 1:
+        return set()
+    name = next((key for key, fn in functions.items() if uses[0] in fn.body), None)
+    if not name or name.startswith(("pytest_", "__")) or "__getattr__" in functions:
+        return set()
+    # Forwarding, re-exports or dynamic lookup can connect otherwise unrelated siblings.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in {
+            name, "globals", "locals", "vars", "eval", "exec", "__import__", "__name__", "import_module",
+        }:
+            return set()
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and name in node.value:
+            return set()
+        if isinstance(node, ast.Attribute) and node.attr in {name, "__globals__", "__dict__", "import_module", "modules"}:
+            return set()
+        if isinstance(node, ast.alias) and node.name in {name, "*"}:
+            return set()
+    return {f"{module(path)}.{other}" for other in functions if other != name}
+
+
+def select(changes, tests, changed_tests=(), *, browser=None, production=None, required=None,
+           local_helpers=False):
     contracts = set()
     symbols, eager = affected(changes, contracts)
     methods = {ref.rsplit(".", 1)[-1] for ref in contracts}
@@ -350,20 +388,22 @@ def select(changes, tests, changed_tests=(), *, browser=None, production=None, r
     # This contract scans all production files without importing the handlers.
     if any(route_declarations(old) != route_declarations(new) for old, new in changes.values()):
         selected["tests/test_domain_workplaces_contract.py"].add("POST route declaration")
-    consumers = defaultdict(set)
+    consumers = defaultdict(lambda: defaultdict(set))
+    signature_hits = defaultdict(list)
     for path, text in tests.items():
         if path in changed_tests:
             selected[path].add("changed")
         patches = set()
-        for ref in references(path, text, patches, methods):
+        for ref in references(path, text, patches, methods, local_helpers=local_helpers and bool(contracts)):
             if ref.startswith("tests."):
-                consumers[ref].add(path)
-                consumers[ref.rpartition(".")[0]].add(path)
+                consumers[ref][path].add(ref)
+                consumers[ref.rpartition(".")[0]][path].add(ref)
             # A string patch may name a child of a removed module alias.
             while ref:
                 if ref in symbols:
                     selected[path].add(ref)
                 if ref in indirect:
+                    signature_hits[path].append(ref)
                     selected[path].update(indirect[ref])
                 ref = ref.rpartition(".")[0]
         for target in patches & eager:
@@ -373,9 +413,12 @@ def select(changes, tests, changed_tests=(), *, browser=None, production=None, r
     visited = set()
     while queue:
         path = queue.pop()
-        if path in visited:
+        hits = signature_hits[path]
+        # A later dependency on the file also requires a full pass, in either visit order.
+        isolated = local_helpers and len(hits) == 1 and hits[0] in contracts and selected[path] == {hits[0]}
+        if (path, isolated) in visited:
             continue
-        visited.add(path)
+        visited.add((path, isolated))
         # Do not expand from a test module into every suite reusing
         # unrelated helpers defined there.
         if Path(path).name.startswith("test_"):
@@ -384,11 +427,16 @@ def select(changes, tests, changed_tests=(), *, browser=None, production=None, r
             users = {p for p in tests if Path(p).is_relative_to(Path(path).parent)}
         else:
             users = consumers[module(path)]
+            if isolated:
+                siblings = independent_siblings(path, tests[path], hits[0])
+                if siblings:
+                    # A function's global namespace exposes the entire module.
+                    users = {user for user, refs in users.items()
+                             if not refs <= siblings or "__globals__" in str(tests[user])}
         for user in users:
-            if user not in selected:
-                queue.append(user)
-            if user != path:
+            if user != path and path not in selected[user]:
                 selected[user].add(path)
+                queue.append(user)
     return dict(selected)
 
 
@@ -943,7 +991,8 @@ def main():
     browser = {p: Path(p).read_bytes() for p in git("ls-files", "tests/*.cjs", "tests/*.js", "tests/*.mjs").splitlines()}
     required = set()
     production = {p: Path(p).read_bytes() for p in git("ls-files", "src/*.py").splitlines()} if changes else {}
-    selected = select(changes, tests, changed, browser=browser, production=production, required=required)
+    selected = select(changes, tests, changed, browser=browser, production=production, required=required,
+                      local_helpers=True)
     baseline = git("show", f"{base}:{BASELINE}") if git("ls-tree", "--name-only", base, BASELINE) else None
     coverage = characterization(changed, baseline)
     if coverage:

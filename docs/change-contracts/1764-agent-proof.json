@@ -1,0 +1,20 @@
+{
+  "linear": "MET-437",
+  "github": 1764,
+  "tests": {
+    "AC1": "tests/test_impact_preflight.py::test_isolated_helper_does_not_activate_unrelated_conftest_paths",
+    "AC2": "tests/test_impact_preflight.py::test_helper_consumers_follow_aliases_and_real_conftest_dependencies",
+    "AC3": "tests/test_impact_preflight.py::test_uncertain_or_shared_helper_keeps_broad_selection",
+    "AC4": "tests/test_impact_preflight.py::test_unrelated_import_cannot_supply_signature_evidence",
+    "AC5": "tests/test_impact_preflight.py::test_signature_change_preserves_direct_and_indirect_consumers"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "a0369c9a785293f420519dcb56f3014a68d045c27edf2a902d1131345ce0bdec",
+    "AC2": "a809c3030c2bd4d6640b5fd92bd443d839317f644b63929cde2af5a65949671e",
+    "AC3": "0611f4a80978635f987d44fc0305251efa68af1d83e907f80c2b9cf3f97408d8",
+    "AC4": "7c50a368ceb83618185134370e468dd428d7dfceefcdd3ebae0b5f7456eaac7c",
+    "AC5": "cbf9ab7065101008a11970b1cff35052511b18a3ec9ec99e602f04646e2d9433"
+  }
+}
