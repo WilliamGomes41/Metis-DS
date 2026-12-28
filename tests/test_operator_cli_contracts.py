@@ -1,24 +1,61 @@
 """Exercise the operator commands through their supported module entry points.
 
 # release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
-
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def run_module(module, *args, expected_code=0):
     result = subprocess.run([sys.executable, "-m", module, *map(str, args)],
-                            cwd=ROOT, capture_output=True, text=True)
+                            cwd=ROOT, capture_output=True, text=True, check=False)
     assert result.returncode == expected_code, result.stderr
     return json.loads(result.stdout)
+
+
+def test_storage_prepare_partitions_pilot_input(tmp_path):
+    source = tmp_path / "objects.jsonl"
+    approved = tmp_path / "approved.jsonl"
+    report = tmp_path / "report.json"
+    valid = {"object_id": "ok", "document_id": "doc", "governance": {
+        "validation_status": "approved", "validated_by": "reviewer", "validation_date": "2026-12-01",
+    }}
+    incomplete = {**valid, "object_id": "unchecked", "governance": {"validation_status": "approved"}}
+    source.write_text(json.dumps(valid) + "\n" + json.dumps(incomplete) + "\n")
+    summary = run_module("src.storage_prepare", source, "--approved-out", approved, "--report-out", report)
+    assert summary == {"input_objects": 2, "approved_objects": 1, "blocked_objects": 1, "embedding_ready": True}
+    assert json.loads(approved.read_text()) == valid
+    assert json.loads(report.read_text()) == {**summary, "blocked": [
+        {"object_id": "unchecked", "validation_status": "approved", "reason": "missing_validated_by"},
+    ]}
+
+
+def test_storage_prepare_isolates_concurrent_outputs(tmp_path):
+    # Independent operator jobs own separate paths. A blocked run must clear stale approvals.
+    def run_job(name):
+        source = tmp_path / f"{name}.jsonl"
+        approved = tmp_path / f"{name}.approved.jsonl"
+        report = tmp_path / f"{name}.json"
+        source.write_text(json.dumps({"object_id": name}) + "\n")
+        approved.write_text('{"object_id":"stale"}\n')
+        subprocess.run([sys.executable, "src/storage_prepare.py", source,
+                        "--approved-out", approved, "--report-out", report], cwd=ROOT, check=True)
+        assert approved.read_bytes() == b""
+        result = json.loads(report.read_text())
+        assert result["embedding_ready"] is False
+        assert result["blocked"] == [{"object_id": name, "reason": "status_not_approved", "validation_status": None}]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(run_job, ("first", "second")))
 
 
 def test_pdf_audit_reports_a_missing_anchor_on_the_requested_page(tmp_path):

@@ -1,0 +1,18 @@
+{
+  "linear": "MET-432",
+  "github": 1757,
+  "tests": {
+    "AC1": "tests/test_src_inventory_paths.py::test_storage_prepare_operator_inventory",
+    "AC2": "tests/test_operator_cli_contracts.py::test_storage_prepare_partitions_pilot_input",
+    "AC3": "tests/test_jsonl_readers.py::test_file_contract[storage]",
+    "AC4": "tests/test_operator_cli_contracts.py::test_storage_prepare_isolates_concurrent_outputs"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "878596ed1a03b27c8ad5cfd2a19238e39150182fa74bd45ea83b9892debad4b1",
+    "AC2": "66940b95faf8e586b9f9667accaaf9ea9543d77c71c6fd662a5fc7474a7cbf7f",
+    "AC3": "33f5dd233fc95ead814dca0e49af020011ef23b8067898de7c7604dbe67325b7",
+    "AC4": "edcb41c40d0dc76fe622098d28183714b560874d3c55ca7bc4b61c33559076d7"
+  }
+}
