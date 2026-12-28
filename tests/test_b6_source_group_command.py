@@ -224,13 +224,17 @@ def test_source_role_has_one_writer(tmp_path, production_console):
         (metadata, "excluded"), (single, "excluded"), (grouped, "excluded"), (grouped, "reset"),
     ]
 
-    # Also catch a second direct assignment after a call to the shared writer.
+    # Only the writer handles the raw role key. Other commands read via role_of.
+    # A nested write like metadata[ROLE_KEY]["role"] loads the outer subscript.
     module = ast.parse(inspect.getsource(commands))
     for fn in module.body:
-        if isinstance(fn, ast.FunctionDef) and fn.name != commands.source_role_version.__name__:
-            for node in ast.walk(fn):
-                if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
-                    assert ast.unparse(node.slice) not in {"ROLE_KEY", repr(commands.ROLE_KEY)}, fn.name
+        if not isinstance(fn, ast.FunctionDef) or fn.name == commands.source_role_version.__name__:
+            continue
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Name):
+                assert node.id != "ROLE_KEY", fn.name
+            elif isinstance(node, ast.Constant):
+                assert node.value != commands.ROLE_KEY, fn.name
 
 
 from tests.test_workflow_chain_recovery_v1 import recovery_postgres  # noqa: F401,E402
