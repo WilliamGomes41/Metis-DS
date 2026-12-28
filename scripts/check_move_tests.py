@@ -518,6 +518,12 @@ def browser_nodes(path, old, source, reasons, browser, changed, changes):
     return [k[:-3] for k in probes if k in links or k[:-3] in modified] or [path]
 
 
+CONSOLE_STARTUP = {
+    "src/console_asgi.py", "src/console_auth_config.py", "tests/production_support.py",
+    "tests/test_console_auth_startup.py", "tests/test_console_auth_composition.py",
+}
+
+
 def local_selection(paths, tests, selected, browser, *, previous=None, changed=(), changes=None):
     scripts = {Path(p).name.encode() for p in browser}
     nodes = []
@@ -528,6 +534,14 @@ def local_selection(paths, tests, selected, browser, *, previous=None, changed=(
             nodes.extend(browser_nodes(path, old, tests[path], selected[path], browser, changed, changes or {}))
         else:
             nodes.extend(route_nodes(path, tests[path], selected[path]))
+    # Startup crosses a process boundary and an asynchronously initialized
+    # editor. Neither consumer is visible from a change to startup tests alone.
+    if CONSOLE_STARTUP.intersection(changed):
+        return include_mapped(nodes, [
+            "tests/test_bounded_processing_lifecycle.py::test_initial_process_interruption_leaves_durable_recoverable_reservation",
+            "tests/test_browser_knowledge_context.py::test_desktop_mobile_review_context_exact_revision_and_separate_paths"
+            "[tests.browser_annotation_document_check_fixture-browser_annotation_document_check.cjs]",
+        ])
     return nodes
 
 
