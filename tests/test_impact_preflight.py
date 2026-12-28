@@ -10,13 +10,13 @@ import sys
 
 import pytest
 
-from scripts import check_move_tests as guard
+from scripts import check_move_tests as guard, ci_move_proof
 
 
 def impact(changes, tests, changed=(), browser=None, production=None):
     required = set()
     selected = guard.select(changes, tests, changed, browser=browser or {},
-                            production=production, required=required)
+                            production=production, required=required, local_helpers=True)
     paths = {p for p in selected if Path(p).name.startswith("test_")}
     return paths, guard.missing_evidence(selected, paths, tests, required)
 
@@ -183,3 +183,114 @@ def test_parameterized_route_respects_path_boundaries():
     browser = {"tests/docs.cjs": "page.goto(`${base}/docs/${id}`)"}
     assert impact(changes, tests, browser=browser) == (
         {"tests/test_direct.py", "tests/test_browser.py"}, set())
+
+
+SIGNATURE = {"src/selection.py": (
+    "def select(value, *, legacy=True): pass", "def select(value): pass",
+)}
+HELPERS = """def build():
+    from src.selection import select as choose
+    return choose(1)
+
+def bind(): pass
+def reset(): pass
+"""
+
+
+def test_isolated_helper_does_not_activate_unrelated_conftest_paths():
+    tests = {
+        "tests/helpers.py": HELPERS,
+        "tests/setup.py": "from .helpers import bind",
+        "tests/conftest.py": "from tests.helpers import reset\nfrom .setup import bind",
+        "tests/test_actual.py": "from .helpers import build\nbuild()",
+        "tests/test_unrelated.py": "from .helpers import reset",
+    }
+    assert impact(SIGNATURE, tests) == ({"tests/test_actual.py"}, set())
+    assert ci_move_proof.selection(SIGNATURE, tests) == {"tests/test_actual.py", "tests/test_unrelated.py"}
+
+
+def test_helper_consumers_follow_aliases_and_real_conftest_dependencies():
+    tests = {
+        "tests/helpers.py": HELPERS,
+        "tests/export.py": "from .helpers import build as prepare",
+        "tests/test_alias.py": "from .export import prepare as run\nrun()",
+        "tests/test_other.py": "",
+        "tests/sub/conftest.py": "from ..helpers import build as setup",
+        "tests/sub/test_subtree.py": "",
+    }
+    assert impact(SIGNATURE, tests) == ({"tests/test_alias.py", "tests/sub/test_subtree.py"}, set())
+    tests["tests/conftest.py"] = "from tests.export import prepare"
+    assert impact(SIGNATURE, tests) == (
+        {"tests/test_alias.py", "tests/test_other.py", "tests/sub/test_subtree.py"}, set())
+
+
+def test_uncertain_or_shared_helper_keeps_broad_selection():
+    helper = "tests/helpers.py"
+    # A directly selected test must not mask a second caller loaded through a fixture.
+    for imports, lookup in [
+        ("from importlib import import_module", "import_module(reset.__module__)"),
+        ("import inspect", "inspect.getmodule(object=reset)"),
+        ("from inspect import getmodule as lookup", "lookup(object=reset)"),
+        ("import sys\nalias = reset", "sys.modules[alias.__module__]"),
+    ]:
+        tests = {
+            helper: HELPERS,
+            "tests/conftest.py": (
+                f"import pytest\nfrom .helpers import reset\n{imports}\n"
+                f"@pytest.fixture\ndef prepared(): return {lookup}.build()"
+            ),
+            "tests/test_direct.py": "from src.selection import select",
+            "tests/test_real.py": "def test_real(prepared): assert prepared",
+        }
+        assert impact(SIGNATURE, tests) == ({"tests/test_direct.py", "tests/test_real.py"}, set()), lookup
+    for source, consumer, changed in [
+        ("@pytest.fixture\n" + HELPERS, "from .helpers import bind", []),
+        ("from src.selection import select\n" + HELPERS, "from .helpers import reset", []),
+        (HELPERS + "alias = build", "from .helpers import alias", []),
+        (HELPERS + "def wrap(): return build()", "from .helpers import wrap", []),
+        (HELPERS + "def wrap(): return globals()[name]()", "from .helpers import wrap", []),
+        (HELPERS + "def wrap(): return getattr(sys.modules[__name__], key)()", "from .helpers import wrap", []),
+        (HELPERS + "def wrap():\n from src.selection import select\n return select(2)",
+         "from .helpers import wrap", []),
+        (HELPERS, "from .helpers import reset", [helper]),
+        (HELPERS, "from .helpers import *", []),
+        (HELPERS, "from tests import helpers as h\ngetattr(h, name)()", []),
+        (HELPERS, "import tests.helpers as h\nh.build()", []),
+        (HELPERS, "import tests.helpers\ngetattr(tests.helpers, name)()", []),
+        (HELPERS, "from .helpers import reset\nreset.__globals__[key]()", []),
+        (HELPERS, "patch('tests.helpers.build')", []),
+    ]:
+        tests = {helper: source, "tests/conftest.py": consumer, "tests/test_suite.py": ""}
+        assert impact(SIGNATURE, tests, changed) == ({"tests/test_suite.py"}, set()), consumer
+
+
+def test_unrelated_import_cannot_supply_signature_evidence():
+    tests = {"tests/helpers.py": HELPERS, "tests/test_other.py": "from .helpers import bind"}
+    assert impact(SIGNATURE, tests) == (set(), {"src.selection.select"})
+
+
+def test_signature_change_preserves_direct_and_indirect_consumers():
+    production = {"src/formation.py": "from .selection import select\ndef prepare(): return select(1)"}
+    tests = {
+        "tests/helpers.py": HELPERS,
+        "tests/test_direct.py": "from src.selection import select",
+        "tests/test_indirect.py": "from src.formation import prepare",
+        "tests/test_fixture.py": "from .helpers import build as make\nmake()",
+        "tests/test_other.py": "from .helpers import reset",
+        "tests/test_changed.py": "",
+    }
+    assert impact(SIGNATURE, tests, ["tests/test_changed.py"], production=production) == ({
+        "tests/test_direct.py", "tests/test_indirect.py", "tests/test_fixture.py", "tests/test_changed.py",
+    }, set())
+
+
+def test_second_dependency_restores_whole_module_regardless_of_visit_order():
+    tests = {
+        "tests/common.py": "def value(): return 1",
+        "tests/helpers.py": HELPERS + "from .common import value",
+        "tests/test_other.py": "from .helpers import reset",
+        "tests/test_actual.py": "from .helpers import build",
+    }
+    for order in [tests, dict(reversed(tests.items()))]:
+        assert impact(SIGNATURE, order, ["tests/common.py"]) == (
+            {"tests/test_actual.py", "tests/test_other.py"}, set())
