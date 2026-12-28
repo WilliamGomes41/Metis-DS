@@ -226,6 +226,23 @@ def test_helper_consumers_follow_aliases_and_real_conftest_dependencies():
 
 def test_uncertain_or_shared_helper_keeps_broad_selection():
     helper = "tests/helpers.py"
+    # A directly selected test must not mask a second caller loaded through a fixture.
+    for imports, lookup in [
+        ("from importlib import import_module", "import_module(reset.__module__)"),
+        ("import inspect", "inspect.getmodule(object=reset)"),
+        ("from inspect import getmodule as lookup", "lookup(object=reset)"),
+        ("import sys\nalias = reset", "sys.modules[alias.__module__]"),
+    ]:
+        tests = {
+            helper: HELPERS,
+            "tests/conftest.py": (
+                f"import pytest\nfrom .helpers import reset\n{imports}\n"
+                f"@pytest.fixture\ndef prepared(): return {lookup}.build()"
+            ),
+            "tests/test_direct.py": "from src.selection import select",
+            "tests/test_real.py": "def test_real(prepared): assert prepared",
+        }
+        assert impact(SIGNATURE, tests) == ({"tests/test_direct.py", "tests/test_real.py"}, set()), lookup
     for source, consumer, changed in [
         ("@pytest.fixture\n" + HELPERS, "from .helpers import bind", []),
         ("from src.selection import select\n" + HELPERS, "from .helpers import reset", []),

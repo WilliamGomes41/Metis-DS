@@ -342,6 +342,29 @@ def route_declarations(source):
     return routes
 
 
+def only_sibling_imports(path, source, refs):
+    """Distinguish ordinary calls and named callbacks from access to the defining module."""
+    tree = ast.parse(source, path)
+    aliases = {name: ref for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+               for name, ref in imports(node, path) if ref in refs}
+    if set(aliases.values()) != refs:
+        return False
+    # Passing a function to inspect.getmodule (also by keyword), looking up
+    # its __module__ or saving it under another name can expose all helpers.
+    calls = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            calls.add(node.func)
+        if isinstance(node, ast.keyword) and node.arg:
+            calls.add(node.value)
+        if isinstance(node, ast.alias) and node.name == "getmodule":
+            return False
+        if isinstance(node, ast.Attribute) and node.attr == "getmodule":
+            return False
+    return all(node in calls for node in ast.walk(tree)
+               if isinstance(node, ast.Name) and node.id in aliases)
+
+
 def independent_siblings(path, source, contract):
     """Only plain functions beside a single, function-local contract import can be excluded."""
     tree = ast.parse(source, path)
@@ -367,9 +390,11 @@ def independent_siblings(path, source, contract):
             return set()
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and name in node.value:
             return set()
-        if isinstance(node, ast.Attribute) and node.attr in {name, "__globals__", "__dict__", "import_module", "modules"}:
+        if isinstance(node, ast.Attribute) and node.attr in {
+            name, "__globals__", "__dict__", "__module__", "import_module", "getmodule", "modules",
+        }:
             return set()
-        if isinstance(node, ast.alias) and node.name in {name, "*"}:
+        if isinstance(node, ast.alias) and node.name in {name, "*", "import_module", "getmodule"}:
             return set()
     return {f"{module(path)}.{other}" for other in functions if other != name}
 
@@ -430,9 +455,8 @@ def select(changes, tests, changed_tests=(), *, browser=None, production=None, r
             if isolated:
                 siblings = independent_siblings(path, tests[path], hits[0])
                 if siblings:
-                    # A function's global namespace exposes the entire module.
                     users = {user for user, refs in users.items()
-                             if not refs <= siblings or "__globals__" in str(tests[user])}
+                             if not refs <= siblings or not only_sibling_imports(user, tests[user], refs)}
         for user in users:
             if user != path and path not in selected[user]:
                 selected[user].add(path)
