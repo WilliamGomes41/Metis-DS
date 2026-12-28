@@ -29,7 +29,8 @@ def test_empty_screens_name_the_next_step(production_console, production_app) ->
     client = _client(production_console, production_app)
     documents = client.get("/tree").text
     assert 'Nog geen documenten. <a href="/ingest">Lever een document in</a> om te beginnen.' in documents
-    assert "<span>0 documenten</span>" in documents
+    assert "Zoekt op titel of onderwerp" in documents
+    assert "0 documenten" not in documents
     publish = client.get("/publish").text
     assert "Een ingeleverd document verschijnt hier; publiceren kan zodra de review is afgerond." in publish
     review = client.get("/review").text

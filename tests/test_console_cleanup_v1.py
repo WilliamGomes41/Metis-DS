@@ -46,7 +46,7 @@ def test_ingest_is_focused_and_documents_are_searchable_disclosures(tmp_path, *,
     found = client.get("/tree", params={"q": "document b"})
     assert len(Tags(found.text).documents()) == 1
     assert "Document B" in found.text and "Document A" not in found.text
-    assert "Geen documenten gevonden" in client.get("/tree?q=onvindbaar").text
+    assert "Geen documenten voor ‘onvindbaar’" in client.get("/tree?q=onvindbaar").text
 
 
 def test_search_reaches_later_pages_is_bounded_and_escapes_input():

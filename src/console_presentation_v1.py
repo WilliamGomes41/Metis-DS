@@ -775,10 +775,8 @@ def _review_location(
     return f"/review?document={snap}&object={quote(str(known), safe='')}{task_query}"
 
 
-def _document_list_page(rows: list[dict[str, Any]], *, q: str, page: int, path: str,
-                        quiet_single_page: bool = False, show_search: bool = True,
-                        page_params: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], str]:
-    """Bound rendered document lists; search the complete authorized collection."""
+def _document_list_window(rows: list[dict[str, Any]], *, q: str, page: int) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], int, int, int]:
+    """Search the complete authorized collection and bound one page of 25."""
     query = q.strip()
     terms = query.casefold().split()
     matches = [row for row in rows if all(term in (
@@ -787,6 +785,15 @@ def _document_list_page(rows: list[dict[str, Any]], *, q: str, page: int, path: 
     size = 25
     pages = max(1, (len(matches) + size - 1) // size)
     page = max(1, min(page, pages))
+    start = (page - 1) * size
+    return query, matches, matches[start:start + size], page, pages, start
+
+
+def _document_list_page(rows: list[dict[str, Any]], *, q: str, page: int, path: str,
+                        quiet_single_page: bool = False, show_search: bool = True,
+                        page_params: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], str]:
+    """Bound rendered document lists; search the complete authorized collection."""
+    query, matches, visible, page, pages, _start = _document_list_window(rows, q=q, page=page)
     links = []
     for number, label in ((page - 1, "Vorige"), (page + 1, "Volgende")):
         if 1 <= number <= pages:
@@ -798,7 +805,61 @@ def _document_list_page(rows: list[dict[str, Any]], *, q: str, page: int, path: 
     </form>''' if show_search else ""
     controls = form + f'''<nav class="document-pagination" aria-label="Documentpagina’s">
       <span>{len(matches)} {"document" if len(matches) == 1 else "documenten"}{"" if quiet_single_page and pages == 1 else f" · pagina {page} van {pages}"}</span> {" · ".join(links)}</nav>'''
-    return matches[(page - 1) * size:page * size], controls
+    return visible, controls
+
+
+def _documents_search_chrome(rows: list[dict[str, Any]], *, q: str, page: int,
+                             path: str = "/tree") -> tuple[list[dict[str, Any]], str, str, str]:
+    """Documents-only search strip, result line, bottom pager and empty-search card."""
+    query, matches, visible, page, pages, start = _document_list_window(rows, q=q, page=page)
+    total = len(rows)
+    clear = f'<a class="document-search-clear" href="{path}">Wis zoekopdracht</a>' if query else ""
+    search = f'''<div class="document-search-strip">
+      <form method="get" action="{path}" class="document-search">
+        <div class="document-search-field">
+          <label for="document-search-q">Zoek documenten</label>
+          <p class="document-search-help" id="document-search-help">Zoekt op titel of onderwerp</p>
+          <input id="document-search-q" type="search" name="q" value="{_esc(query)}" aria-describedby="document-search-help">
+        </div>
+        <button class="btn-primary" type="submit">Zoeken</button>
+        {clear}
+      </form>
+    </div>'''
+    if query and not matches:
+        empty = (
+            f'<div class="document-empty-card" role="status">'
+            f'<h2>Geen documenten voor ‘{_esc(query)}’</h2>'
+            f'<p>We zoeken op titel en onderwerp. Controleer de spelling of probeer een korter deel van de naam.</p>'
+            f'<p><a class="btn-primary" href="{path}">Wis zoekopdracht</a>'
+            f'<span class="document-empty-restore">Toont weer {"1 document" if total == 1 else f"alle {total} documenten"}</span></p>'
+            f'</div>'
+        )
+        return visible, search, "", empty
+    if query:
+        noun = "document" if total == 1 else "documenten"
+        result = f'<p class="document-result-line">{len(matches)} van {total} {noun} voor ‘{_esc(query)}’</p>'
+    elif total:
+        end = start + len(visible)
+        noun = "document" if total == 1 else "documenten"
+        result = f'<p class="document-result-line">Toont {start + 1}–{end} van {total} {noun}</p>'
+    else:
+        result = ""
+    pager = ""
+    if pages > 1:
+        steps = []
+        for number, label in ((page - 1, "Vorige"), (page + 1, "Volgende")):
+            if 1 <= number <= pages:
+                params = {"q": query, "page": number}
+                steps.append(f'<a href="{path}?{_esc(urlencode(params))}">{label}</a>')
+            else:
+                steps.append(f'<span class="document-pagination-idle">{label}</span>')
+            if label == "Vorige":
+                steps.append(f'<span>Pagina {page} van {pages}</span>')
+        pager = (
+            '<nav class="document-pagination document-pagination-bar" aria-label="Documentpagina’s">'
+            + "".join(steps) + "</nav>"
+        )
+    return visible, search + result, pager, ""
 
 
 def _document_status(row: dict[str, Any]) -> str:

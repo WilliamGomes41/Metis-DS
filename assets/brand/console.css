@@ -1908,9 +1908,97 @@ h1, h2,
    and deleting behind its own disclosure. */
 #documents h2 { margin: 40px 0 12px; }
 
-#documents .document-search + .document-pagination + h2 { margin-top: 24px; }
+#documents .document-search-strip {
+  background: var(--water-light);
+  color: var(--text);
+  padding: 16px 20px;
+  margin: 16px 0 12px;
+}
 
-#documents .document-pagination { color: var(--muted); margin: 0 0 8px; }
+#documents .document-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin: 0;
+}
+
+#documents .document-search-field { flex: 1 1 240px; }
+
+#documents .document-search-field label { margin-top: 0; }
+
+#documents .document-search-help {
+  margin: 0 0 6px;
+  color: var(--text);
+  font-weight: 400;
+}
+
+#documents .document-search .btn-primary {
+  margin-top: 0;
+  min-height: 44px;
+}
+
+#documents .document-search-clear {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--paars);
+}
+
+#documents .document-result-line {
+  margin: 0 0 16px;
+  color: var(--text);
+}
+
+#documents .document-search-strip + .document-result-line + h2,
+#documents .document-result-line + h2 { margin-top: 24px; }
+
+#documents .document-pagination-bar {
+  display: grid;
+  grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0 0;
+  color: var(--text);
+}
+
+#documents .document-pagination-bar > :first-child { justify-self: start; }
+
+#documents .document-pagination-bar > :last-child { justify-self: end; }
+
+#documents .document-pagination-bar a,
+#documents .document-pagination-idle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+}
+
+#documents .document-empty-card {
+  background: var(--wit);
+  color: var(--text);
+  border: 1px solid var(--water);
+  border-radius: 12px;
+  padding: 20px;
+  margin: 8px 0 0;
+}
+
+#documents .document-empty-card h2 { margin: 0 0 8px; }
+
+#documents .document-empty-card .btn-primary {
+  margin: 8px 12px 0 0;
+  min-height: 44px;
+}
+
+#documents .document-empty-restore { color: var(--text); }
+
+@media (max-width: 640px) {
+  #documents .document-search { align-items: stretch; }
+  #documents .document-search .btn-primary,
+  #documents .document-search-clear { width: 100%; }
+}
 
 #documents .doc-list { gap: 0; border-top: 1px solid var(--line); }
 

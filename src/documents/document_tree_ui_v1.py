@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from src.console_error import ConsoleError
 from src.console_presentation_v1 import (
-    _document_list_page, _document_status, _esc, _nav, _page, _status_label, _task_links,
+    _document_status, _documents_search_chrome, _esc, _nav, _page, _status_label, _task_links,
 )
 from src.documents.test_document_deletion_ui_v1 import control as test_delete_control
 from src.ingest.ingest_ui_v1 import document_class_options
@@ -137,9 +137,9 @@ def install_document_routes(
             f'<option value="{_esc(family)}"></option>'
             for family in sorted(payload["families"], key=str.casefold)
         )
-        visible, list_controls = _document_list_page(
+        visible, list_controls, list_pagination, empty_search = _documents_search_chrome(
             [child for node in payload["families"].values() for child in node["children"]],
-            q=q, page=page, path="/tree", quiet_single_page=True,
+            q=q, page=page, path="/tree",
         )
         visible_ids = {row["snapshot_id"] for row in visible}
         blocks: list[str] = []
@@ -245,7 +245,8 @@ def install_document_routes(
               {_task_links("documents")}
               <datalist id="move-family-options">{move_family_options}</datalist>
               {list_controls}
-              {"".join(blocks) or (f'<p class="document-empty">Geen documenten gevonden voor ‘{_esc(q.strip())}’. <a href="/tree">Wis zoekopdracht</a></p>' if q else empty)}
+              {"".join(blocks) or (empty_search if q else empty)}
+              {list_pagination}
             </section>
             """,
             title="Documenten — V&amp;VN Data Services",
