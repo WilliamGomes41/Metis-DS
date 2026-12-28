@@ -6,6 +6,9 @@ publish() stays G2-BLOCKED. Product API boom serving is not activated.
 PROTOCOL.md and docs/PROTOCOL_V2_* are not edited here.
 
 # release-control-evidence: kwaliteit
+# release-control-evidence: scope/belofte
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 from __future__ import annotations
 
@@ -840,6 +843,94 @@ def test_vitamine_d_extract_preserves_high_risk_fields(tmp_path: Path, *, produc
     assert outcomes
     assert content_requires_four_eyes(outcomes[0])
     assert not requires_four_eyes(outcomes[0])
+
+
+def test_same_text_keeps_own_locator_after_ingest(tmp_path, production_console):
+    console = _console(tmp_path, production_console=production_console)
+    accounts = _accounts(console)
+    phrase = "Dezelfde vraag?"
+    for first in ((), (1,), (0, 1)):
+        payload = json.loads(_boom_freeze_bytes())
+        for index, node in enumerate(payload["nodes"]):
+            node["text"] = phrase
+            if index in first:
+                payload["nodes"][index] = {"text": node.pop("text"), **node}
+        data = json.dumps(payload, ensure_ascii=False, indent=2).encode()
+        receipt = _ingest_boom(console, accounts, data=data, title=f"Boom {len(first)}",
+                               filename=f"boom-{len(first)}.json")
+        objects = console.snapshot_objects(receipt["snapshot_id"])
+        # The second node alone is a score list, independently of read order and locator.
+        nodes = [obj for obj in objects if obj["content"]["clean_text"] == phrase]
+        nodes.sort(key=lambda obj: bool(obj.get("scorelist")))
+        assert [bool(obj.get("scorelist")) for obj in nodes] == [False, True]
+        expected = []
+        for match in re.finditer(re.escape(json.dumps(phrase).encode()), data):
+            line = data.count(b"\n", 0, match.start()) + 1
+            expected.append(f"lines:{line}-{line};bytes:{match.start()}-{match.end()}")
+        assert [_locator_value(obj) for obj in nodes] == expected, first
+
+
+def test_boom_locator_binds_original_json_field():
+    phrase = 'Patiënt "A" \\ pad\n🩺'
+    # Mix escaped and literal UTF-8. Decoys and out-of-order collections must not shift matches.
+    for sep in (b"", b"\n  "):
+        literal = json.dumps(phrase, ensure_ascii=False).encode()
+        escaped = json.dumps(phrase).encode()
+        data = sep.join([
+            b'{"kind":"beslisboom-freeze","meta":{"nodes":[{"text":' + literal + b'}]},',
+            b'"outcomes":[{"text":' + escaped + b',"id":"o"}],',
+            b'"paths":[{"id":"p","extra":{"text":' + escaped + b'},"text":' + literal + b'}],',
+            b'"nodes":[{"te\\u0078t":' + escaped + b',"id":"n"}]}',
+        ])
+        rows = extract_boom_fragments(data, document_id="doc", source_id="src")
+        assert [row["boom_id"] for row in rows] == ["p", "n", "o"]
+        for row, marker, token in zip(rows, [b'"paths":[', b'"te\\u0078t":', b'"outcomes":['],
+                                      [literal, escaped, escaped], strict=True):
+            start = data.index(token, data.index(marker))
+            line = data.count(b"\n", 0, start) + 1
+            assert row["clean_text"] == phrase
+            assert row["source_locator"]["locator_value"] == f"lines:{line}-{line};bytes:{start}-{start + len(token)}"
+
+
+def test_boom_locator_rejects_missing_or_ambiguous_evidence(tmp_path, production_console):
+    from src.vorming import human_annotation_v1 as annotations
+
+    for node in (b'{"id":"n","extra":{"text":"other"}}', b'{"id":"n","text":null}',
+                 b'{"id":"n","text":"old","te\\u0078t":"other"}', b'{"id":"n","text":"  "}'):
+        data = (b'{"kind":"beslisboom-freeze","nodes":[' + node +
+                b'],"outcomes":[{"id":"o","text":"other"}]}')
+        with pytest.raises(ValueError, match="^boom_locator_unresolved$"):
+            extract_boom_fragments(data, document_id="doc", source_id="src")
+
+    console = _console(tmp_path, production_console=production_console)
+    accounts = _accounts(console)
+    actor = accounts["researcher"]["account_id"]
+    ambiguous = _boom_freeze_bytes().replace(b'"id": "node-score",', b'"id": "node-score", "text": "old",')
+    sid = console.receive_source(
+        actor_id=actor, filename="ambiguous.json", data=ambiguous, content_type="application/json",
+        ingest_kind="new", title="Ambigue boom", version="1.0", date="2025-04-01", live_url="",
+        class_="beslisboom", family="valrisico", named_reviewers=[accounts["reviewer"]["account_id"]],
+    )["snapshot_id"]
+    revision = console.objects_revision(sid)
+    with pytest.raises(ConsoleError, match="^invalid_boom_freeze$"):
+        annotations.prepare(console, actor_id=actor, snapshot_id=sid, expected_revision=revision)
+    assert console.objects_revision(sid) == revision
+    assert not console.snapshot_objects(sid)
+
+
+def test_boom_locator_preserves_existing_fragment_hashes():
+    from src.vorming.decision_tree_route_v1 import source_fragments
+
+    # Original freeze on 771b4bc7. Fragment hashes include the exact locator.
+    data = _boom_freeze_bytes()
+    rows = extract_boom_fragments(data, document_id="doc", source_id="src")
+    assert [row["fragment_hash"] for row in rows] == [
+        "e8c5d27617e45ed0d50727fab2af5c6d4fe9a34b0037c1ed7b141079cb16dec8",
+        "df93d544b0bdd9d8d097742e7cc2952940d876e99128ae051288fb94346ac8c2",
+        "9a21737cd674ee55d22de354531f15530ff7e340932a9e778aa2ac4292cce12d",
+        "1fa863b0449e49b1f569f93e7d88fe90866c39ed4bded3244d724f68c6a34886",
+    ]
+    assert source_fragments("boom", Path("boom.json"), data, document_id="doc", source_id="src") == rows
 
 
 def test_compact_json_freeze_uses_byte_span_locators(tmp_path: Path, *, production_console) -> None:

@@ -292,55 +292,77 @@ def _applies_if_ids(raw: Any) -> list[str]:
     return out
 
 
-def _json_string_byte_span(data: bytes, start: int) -> tuple[int, int, str]:
-    if start >= len(data) or data[start:start + 1] != b'"':
-        raise ValueError("boom_locator_unresolved")
-    index = start + 1
-    while index < len(data):
-        byte = data[index]
-        if byte == 0x5C:
-            index += 2
+# json.loads has already validated the freeze. Walk its original bytes so
+# escapes, whitespace and multibyte characters keep their exact positions.
+_JSON_TOKEN = re.compile(rb'"(?:[^"\\]++|\\.)*+"|[{}\[\]]|[^,:\s{}\[\]"]++')
+
+
+def _json_children(data: bytes, start: int) -> Iterable[re.Match[bytes]]:
+    """Yield immediate array values or alternating object keys and values."""
+    depth = 0
+    for token in _JSON_TOKEN.finditer(data, start + 1):
+        first = data[token.start()]
+        if first in b"}]":
+            if depth == 0:
+                return
+            depth -= 1
             continue
-        if byte == 0x22:
-            end = index + 1
-            return start, end, json.loads(data[start:end].decode("utf-8"))
-        index += 1
-    raise ValueError("boom_locator_unresolved")
+        if depth == 0:
+            yield token
+        if first in b"{[":
+            depth += 1
+
+
+def _json_fields(data: bytes, start: int, names: set[str]) -> dict[str, re.Match[bytes]]:
+    if not data.startswith(b"{", start):
+        raise ValueError("boom_locator_unresolved")
+    fields = {}
+    tokens = iter(_json_children(data, start))
+    for key in tokens:
+        name = json.loads(key[0])
+        value = next(tokens)
+        if name in names:
+            if name in fields:
+                raise ValueError("boom_locator_unresolved")
+            fields[name] = value
+    return fields
+
+
+def _json_string_byte_span(data: bytes, item_start: int) -> tuple[int, int, str]:
+    field = _json_fields(data, item_start, {"id", "text"}).get("text")
+    if field is None or not data.startswith(b'"', field.start()):
+        raise ValueError("boom_locator_unresolved")
+    text = json.loads(field[0])
+    if not text.strip():
+        raise ValueError("boom_locator_unresolved")
+    return field.start(), field.end(), text
 
 
 class BoomLocator:
-    """Exact v2.11 web_line_range locators into original freeze bytes."""
+    """Index direct text fields by collection and ordinal, independent of ID and text order."""
 
-    _ID_KEY = re.compile(rb'"id"\s*:\s*')
-    _TEXT_KEY = re.compile(rb'"text"\s*:\s*')
+    def __init__(self, data: bytes) -> None:
+        self._locations: dict[tuple[str, int], tuple[str, str]] = {}
+        line, previous = 1, 0
+        groups = _json_fields(data, data.index(b"{"), {"paths", "nodes", "outcomes"})
+        # Visit groups in file order so each newline is counted only once.
+        for group, array in groups.items():
+            if array[0] == b"null":
+                continue
+            if array[0] != b"[":
+                raise ValueError("boom_locator_unresolved")
+            for index, item in enumerate(_json_children(data, array.start())):
+                start, end, text = _json_string_byte_span(data, item.start())
+                # A JSON string cannot contain a literal newline.
+                line += data.count(b"\n", previous, start)
+                previous = end
+                self._locations[group, index] = (text, f"lines:{line}-{line};bytes:{start}-{end}")
 
-    @staticmethod
-    def span_for_item(data: bytes, item_id: str, text: str) -> tuple[int, int]:
-        encoded_id = json.dumps(item_id, ensure_ascii=False).encode("utf-8")
-        pos = 0
-        while True:
-            match = BoomLocator._ID_KEY.search(data, pos)
-            if match is None:
-                break
-            if data.startswith(encoded_id, match.end()):
-                text_key = BoomLocator._TEXT_KEY.search(data, match.end())
-                if text_key is not None:
-                    start, end, decoded = _json_string_byte_span(data, text_key.end())
-                    if decoded == text:
-                        return start, end
-            pos = match.end()
-        encoded_text = json.dumps(text, ensure_ascii=False).encode("utf-8")
-        index = data.find(encoded_text)
-        if index >= 0:
-            return index, index + len(encoded_text)
-        raise ValueError("boom_locator_unresolved")
-
-    @staticmethod
-    def locator_value(data: bytes, item_id: str, text: str) -> str:
-        start, end = BoomLocator.span_for_item(data, item_id, text)
-        line_start = data[:start].count(b"\n") + 1
-        line_end = line_start + data[start:end].count(b"\n")
-        return f"lines:{line_start}-{line_end};bytes:{start}-{end}"
+    def locator_value(self, group: str, index: int, text: str) -> str:
+        decoded, locator = self._locations[group, index]
+        if decoded != text:
+            raise ValueError("boom_locator_unresolved")
+        return locator
 
 
 def derive_boom_risk_fields(item: dict[str, Any], text: str) -> tuple[list[str], dict[str, Any]]:
@@ -375,16 +397,13 @@ def extract_boom_fragments(
         raise ValueError("empty_boom_freeze")
     rows: list[dict[str, Any]] = []
     seq = 0
-    for kind, items in (
-        ("path", payload.get("paths") or []),
-        ("node", payload.get("nodes") or []),
-        ("outcome", payload.get("outcomes") or []),
-    ):
-        for item in items:
-            text = str(item.get("text") or "").strip()
+    locators = BoomLocator(data)
+    for kind, group in (("path", "paths"), ("node", "nodes"), ("outcome", "outcomes")):
+        for index, item in enumerate(payload.get(group) or []):
+            locator = locators.locator_value(group, index, item["text"])
+            text = item["text"].strip()
             seq += 1
             boom_id = str(item.get("id") or f"{kind}-{seq}")
-            locator = BoomLocator.locator_value(data, boom_id, text)
             risk_fields, risk_metadata = derive_boom_risk_fields(item, text)
             fragment = {
                 "fragment_id": f"{document_id}-boom-f{seq:04d}",
