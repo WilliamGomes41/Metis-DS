@@ -1,0 +1,89 @@
+"""Opt-in file-level parallelism for combined local proof. No change to CI selection."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from scripts.agent_proof import junit_identity
+from scripts.ci_test_shards import distribute
+
+WORKERS = 3
+TIMINGS = Path(__file__).resolve().parents[1] / "config/test-suite-timings.json"
+
+
+def eligible(paths, report, routes):
+    return (os.environ.get("METIS_LOCAL_WORKERS") == str(WORKERS)
+            and "METIS_LOCAL_DEADLINE" in os.environ and report is not None
+            and not routes and os.environ.get("METIS_MEASURE_OVERLAP") != "1"
+            and len(set(paths)) >= WORKERS
+            and all("::" not in p and p.endswith(".py")
+                    and not Path(p).name.startswith("test_browser") for p in paths))
+
+
+def collect(paths, directory):
+    plan = directory / "plan.json"
+    subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-qq",
+                    "-p", "scripts.check_move_tests", "--metis-local-plan", str(plan),
+                    *paths], check=True, stdout=subprocess.DEVNULL)
+    data = json.loads(plan.read_text())
+    nodes = data["nodes"]
+    if (len(set(nodes)) != len(nodes) or len(set(paths)) != len(paths)
+            or len(data["context"]) != 3 or not all(data["context"])
+            or {node.partition("::")[0] for node in nodes} != set(paths)):
+        raise ValueError("Incomplete or duplicate local test collection")
+    return data
+
+
+def verify_identities(suite, expected, context):
+    """Match unflattened IDs to the original collection and the actual JUnit names."""
+    remaining = set(expected)
+    for case in suite.findall("testcase"):
+        prop, = case.findall("./properties/property[@name='metis_overlap']")
+        node, count, *actual = json.loads(prop.attrib["value"])
+        if (node not in remaining or count != len(expected) or actual != context
+                or junit_identity(node) != (case.get("classname"), case.get("name"))):
+            raise ValueError("Inconsistent local test evidence")
+        remaining.remove(node)
+    if remaining:
+        raise ValueError("Missing local test evidence")
+
+
+def run(paths, report, run_serial, check_budget):
+    deadline = float(os.environ["METIS_LOCAL_DEADLINE"])
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        plan = collect(paths, directory)
+        if plan["browser"]:
+            return run_serial(paths, report)
+        # Apply the budget to the original parameterized collection, before partitioning.
+        check_budget(len(plan["nodes"]), 0, deadline - time.monotonic(),
+                     os.environ.get("METIS_LOCAL_RISK", ""))
+        timings = json.loads(TIMINGS.read_text())["file_seconds"]
+        assignment = distribute(paths, timings, WORKERS)
+        groups = [[path for path in paths if assignment[path] == i] for i in range(WORKERS)]
+        if not all(groups) or sorted(p for group in groups for p in group) != sorted(paths):
+            raise ValueError("Incomplete local test partition")
+        print(f"Parallel local proof: {len(plan['nodes'])} tests in {WORKERS} groups", flush=True)
+        files = [directory / f"group-{i}.xml" for i in range(WORKERS)]
+        # Keep every child in the process group owned by bounded(). No new deadline.
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            jobs = [pool.submit(run_serial, group, file, isolated_cache=True)
+                    for group, file in zip(groups, files, strict=True)]
+            if any(job.result() for job in jobs):
+                return 1
+        combined = ET.Element("testsuites")
+        for group, file in zip(groups, files, strict=True):
+            suite, = ET.parse(file).getroot()
+            expected = {node for node in plan["nodes"] if node.partition("::")[0] in group}
+            verify_identities(suite, expected, plan["context"])
+            combined.append(suite)
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Local verification exceeded five minutes. No proof.")
+        with report.open("xb") as target:
+            ET.ElementTree(combined).write(target, encoding="utf-8")
+    return 0

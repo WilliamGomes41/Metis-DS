@@ -1,0 +1,160 @@
+"""Contracts for the combined local run. No external database, browser or tracker required."""
+import fcntl
+import json
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+from scripts import agent_proof
+from scripts import check_move_tests as move
+
+
+@pytest.fixture
+def checkout(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTHONPATH", str(root))
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.setenv("METIS_LOCAL_WORKERS", "3")
+    monkeypatch.setenv("METIS_LOCAL_DEADLINE", str(time.monotonic() + 180))
+    monkeypatch.delenv("METIS_MEASURE_OVERLAP", raising=False)
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "PYTEST_ADDOPTS", "METIS_LOCAL_RISK"):
+        monkeypatch.delenv(key, raising=False)
+
+    def git(*args):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    git("-c", "user.name=Local", "-c", "user.email=local@example.test",
+        "commit", "--allow-empty", "-qm", "base")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    Path("tests").mkdir()
+    paths = [f"tests/test_{n}.py" for n in range(3)]
+    for path in paths:
+        Path(path).write_text("def test_case(): pass\n")
+    return paths
+
+
+# release-control-evidence: scope/belofte
+def test_complete_parallel_evidence(checkout):
+    Path(checkout[0]).write_text("""
+import pytest
+class TestCases:
+    @pytest.mark.parametrize("arg", ["one", "two"])
+    def test_case(self, arg):
+        assert arg
+""")
+    Path(checkout[1]).write_text("""
+import pytest
+@pytest.mark.xfail(strict=True)
+def test_known():
+    assert False
+""")
+    Path(checkout[2]).write_text("def test_case(subtests):\n    with subtests.test(i=1): assert True\n")
+    report = Path("combined.xml")
+    assert move.run_tests(checkout, report) == 0
+    root = ET.parse(report)
+    assert len(root.findall("testsuite")) == 3
+    assert len(root.findall(".//testcase")) == 4
+    agent_proof.local_results(report, {"AC1": checkout[0] + "::TestCases::test_case[two]",
+                                       "AC2": checkout[2] + "::test_case"})
+    with pytest.raises(ValueError):
+        agent_proof.local_results(report, {"AC1": checkout[1] + "::test_known"})
+
+
+# release-control-evidence: slop
+def test_inconsistent_reports_are_rejected():
+    from scripts import parallel_local_verification as parallel
+
+    expected = {"tests/test_x.py::test_a", "tests/test_x.py::test_b"}
+    context = ["head", "base", "environment"]
+
+    def sample():
+        suite = ET.Element("testsuite")
+        for node in sorted(expected):
+            classname, name = agent_proof.junit_identity(node)
+            row = ET.SubElement(suite, "testcase", classname=classname, name=name)
+            ET.SubElement(ET.SubElement(row, "properties"), "property", name="metis_overlap",
+                          value=json.dumps([node, 2, *context]))
+        return suite
+
+    parallel.verify_identities(sample(), expected, context)
+    for broken in ("missing", "duplicate", "wrong", "junit", "count", "head", "base", "environment"):
+        suite = sample()
+        prop = suite[0].find(".//property")
+        values = json.loads(prop.get("value"))
+        if broken == "missing":
+            suite.remove(suite[0])
+        elif broken == "duplicate":
+            suite[1] = suite[0]
+        elif broken == "wrong":
+            values[0] = "tests/test_y.py::test_a"
+            suite[0].set("classname", "tests.test_y")
+        elif broken == "junit":
+            suite[0].set("name", "test_b")
+        else:
+            values[["count", "head", "base", "environment"].index(broken) + 1] = "other"
+        prop.set("value", json.dumps(values))
+        with pytest.raises(ValueError):
+            parallel.verify_identities(suite, expected, context)
+
+
+def test_failed_worker_never_publishes_evidence(checkout):
+    report = Path("combined.xml")
+    for body in ["assert False", "pytest.skip('unavailable')", "os._exit(3)", "os._exit(0)"]:
+        Path(checkout[1]).write_text(f"import os, pytest\ndef test_case(): {body}\n")
+        assert move.run_tests(checkout, report) != 0
+        assert not report.exists()
+
+
+# release-control-evidence: releasebewijs
+def test_one_deadline_for_all_workers(checkout):
+    for index, path in enumerate(checkout):
+        Path(path).write_text(f"""
+from pathlib import Path
+import fcntl
+import time
+def test_blocked():
+    with Path("started-{index}").open("w") as marker:
+        fcntl.flock(marker, fcntl.LOCK_EX)
+        time.sleep(30)
+""")
+    program = ("from pathlib import Path\nfrom scripts.check_move_tests import run_tests\n"
+               f"raise SystemExit(run_tests({checkout!r}, Path('combined.xml')))")
+    command = [sys.executable, "-c", program]
+    with pytest.raises(TimeoutError):
+        move.bounded(command, time.monotonic() + 10)
+    assert len(list(Path(".").glob("started-*"))) == 3
+    for path in Path(".").glob("started-*"):
+        with path.open() as marker:
+            fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert not Path("combined.xml").exists()
+
+
+def test_budget_and_serial_boundaries(checkout, monkeypatch):
+    from scripts import parallel_local_verification as parallel
+
+    assert parallel.eligible(checkout, Path("combined.xml"), None)
+    assert not parallel.eligible(checkout[:2], Path("combined.xml"), None)
+    assert not parallel.eligible(checkout, Path("combined.xml"), (["/edit"], []))
+    assert not parallel.eligible([*checkout, "tests/test_browser_demo.py"], Path("combined.xml"), None)
+    assert not parallel.eligible([*checkout, "tests/test_y.py::test_y"], Path("combined.xml"), None)
+    monkeypatch.delenv("METIS_LOCAL_WORKERS")
+    assert not parallel.eligible(checkout, Path("combined.xml"), None)
+    monkeypatch.setenv("METIS_LOCAL_WORKERS", "3")
+    for path in checkout:
+        Path(path).write_text("import pytest\n@pytest.mark.parametrize('i', range(110))\ndef test_case(i): pass\n")
+    with pytest.raises(ValueError, match="Broad selection"):
+        move.run_tests(checkout, Path("combined.xml"))
+    assert not Path("combined.xml").exists()
+
+
+def test_browser_marker_keeps_one_suite(checkout):
+    Path(checkout[0]).write_text("import pytest\n@pytest.mark.browser\ndef test_ui(): pass\n")
+    report = Path("combined.xml")
+    assert move.run_tests(checkout, report) == 0
+    assert len(ET.parse(report).findall("testsuite")) == 1

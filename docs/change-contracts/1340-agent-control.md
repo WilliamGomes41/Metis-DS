@@ -37,6 +37,12 @@ De inschatting gebruikt één seconde per gewone test en zestig seconden per bro
 
 Als in een bestaande GET- of POST-route uitsluitend de afhandeling van ConsoleError wijzigt, kan een gewijzigde gekoppelde test de losse URL-verwijzingen afdekken. De controle registreert per methode en pad de werkelijke 401- en 403-antwoorden tijdens de gekoppelde tests. Ontbreekt een antwoord, dan is het bewijs ongeldig. Zonder toepasselijke toetslijst of bij wijzigingen in het normale routeverloop blijft de ruimere selectie gelden. Ook bij deze uitzondering blijven gewijzigde scripts, aanroepers van browserscripts, fixtures, afhankelijkheden buiten de route en toepasselijke karakteriseringsproeven verplicht. De schatting reserveert ook 120 seconden voor de karakteriseringsproeven indien vereist. Splits losstaande wijzigingen aan de testomgeving af als de combinatie te groot is. Een losse voorvertoning zonder toetslijst toont de ruimere selectie.
 
+### Parallelle lokale controle
+
+Bij ten minste drie onafhankelijke, volledige Python-testbestanden kun je voor voorbereiding en push `METIS_LOCAL_WORKERS=3` instellen. Gebruik de standaard seriële route als tests onderling afhankelijk zijn of dezelfde externe resources wijzigen. Ook browserproeven, losse test-ID’s, routebewijs en de afzonderlijke overlapmeting blijven serieel.
+
+De voorbereiding controleert eerst de volledige verzameling en de risico-onderbouwing. De drie groepen krijgen samen de resterende tijd van de oorspronkelijke vijf minuten. De lokale controle gebruikt de bestandsverdeling van CI en toetst elk rapport aan de vooraf verzamelde test-ID’s, commit, basis en testomgeving. Een fout, ontbrekend of dubbel resultaat, ongeldige skip of time-out blokkeert het bewijs. Een strikte verwachte fout kan geen acceptatiecriterium afvinken.
+
 ## Push-hook
 
 Activeer in de agentclone `git config --local core.hooksPath .githooks` als die geen andere hooks gebruikt. Bewaar bestaande hooks in installaties die er al hebben en laat die de controle mede uitvoeren.
