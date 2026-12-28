@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from src.integrity_kernel import stable_hash
+from src.vorming import attempt_diagnostics_v1 as diagnostics, diagnostic_hash_transition_v1 as transition
 from src.vorming.attempt_diagnostics_v1 import classification, replay_diagnostic, comparable_envelope
 from src.operations_console_v1 import ConsoleError, OperationsConsole
 from src.vorming.processing_retry_v1 import reserve, finish, now, status
@@ -69,6 +71,69 @@ def test_rejected_proposal_exact_replay_and_safe_evidence(case, reason):
     assert next(m for m in manifest if m["dataset"] == "attempt_diagnostics.csv")["availability"] == "recorded"
 
 
+def _coverage_attempt(original, proposal_key, flag):
+    attempt = deepcopy(original)
+    record = attempt["diagnostic"]
+    if proposal_key == "resolved_proposal":
+        del record["proposal"], record["proposal_hash"]
+    if flag is not None:
+        record["validator_input"]["include_coverage"] = flag
+        record["validator_input_hash"] = stable_hash(record["validator_input"])
+    return attempt
+
+
+def test_replay_ignores_legacy_coverage_after_verification():
+    original = recorded_failure()
+    for key in ("proposal", "resolved_proposal"):
+        for flag in (None, True, False):
+            attempt = _coverage_attempt(original, key, flag)
+            record = attempt["diagnostic"]
+            record[key]["objects"][0]["recommendation_semantics"]["strength"] = "strong"
+            record[key + "_hash"] = stable_hash(record[key])
+            before = deepcopy(attempt)
+            expected = {"status": "validated", "unit_count": 1, "admission_authority": False}
+            assert replay_diagnostic(attempt) == expected
+            assert attempt == before
+            data = record.pop("validator_input")
+            record["validator_input_ref"] = "archived"
+            assert replay_diagnostic(attempt, input_resolver={"archived": data}.__getitem__) == expected
+            assert data == before["diagnostic"]["validator_input"]
+
+
+def test_replay_verifies_legacy_coverage_and_proposals():
+    original = recorded_failure()
+    for key in ("proposal", "resolved_proposal"):
+        attempt = _coverage_attempt(original, key, True)
+        record = attempt["diagnostic"]
+        record["validator_input"]["include_coverage"] = False
+        assert replay_diagnostic(attempt)["reason_code"] == "diagnostic_input_integrity_failed"
+        record["validator_input"]["include_coverage"] = True
+        record[key]["objects"] = []
+        assert replay_diagnostic(attempt)["reason_code"] == "diagnostic_input_integrity_failed"
+
+
+def test_coverage_change_requires_exact_validator_pair(monkeypatch):
+    attempt = _coverage_attempt(recorded_failure(), "proposal", False)
+    # Freeze the actual two source sets so future validator edits do not
+    # silently extend this exception. Keep the production allowlist intact.
+    archive = Path(__file__).parent / "fixtures" / "diagnostics" / "coverage-validator-sources.json"
+    sources = json.loads(archive.read_text(encoding="utf-8"))
+    recorded = {**sources["before"], "python_version": platform.python_version()}
+    current = {**recorded, **sources["changed"]}
+    attempt["diagnostic"]["validator_identity"] = recorded
+    monkeypatch.setattr(diagnostics, "validator_identity", lambda: current)
+    assert replay_diagnostic(attempt)["reason_code"] == "recommendation_strength_literal_mismatch"
+    for field in ("python_version", "integrity_kernel.py"):
+        changed = deepcopy(attempt)
+        changed["diagnostic"]["validator_identity"][field] = "unknown"
+        assert replay_diagnostic(changed)["reason_code"] == "diagnostic_validator_version_unavailable"
+    monkeypatch.setattr(diagnostics, "validator_identity", lambda: {**current, "integrity_kernel.py": "unknown"})
+    assert replay_diagnostic(attempt)["reason_code"] == "diagnostic_validator_version_unavailable"
+    attempt["diagnostic"]["validator_identity"] = current
+    monkeypatch.setattr(diagnostics, "validator_identity", lambda: recorded)
+    assert replay_diagnostic(attempt)["reason_code"] == "diagnostic_validator_version_unavailable"
+
+
 def test_replay_refuses_missing_changed_version_or_corrupted_input():
     assert replay_diagnostic({})["reason_code"] == "diagnostic_input_not_recorded"
     attempt = recorded_failure()
@@ -83,9 +148,6 @@ def test_replay_refuses_missing_changed_version_or_corrupted_input():
 
 @pytest.mark.parametrize("recorded_version", ["previous", "centralized"])
 def test_replay_accepts_exact_diagnostic_from_before_card_source_split(monkeypatch, recorded_version):
-    from src.integrity_kernel import stable_hash
-    from src.vorming import attempt_diagnostics_v1 as diagnostics, diagnostic_hash_transition_v1 as transition
-
     archive = Path(__file__).parent / "fixtures" / "diagnostic_before_hash_centralization.json"
     attempt = json.loads(archive.read_text(encoding="utf-8"))
     recorded = attempt["diagnostic"]
@@ -121,9 +183,6 @@ def test_replay_accepts_exact_diagnostic_from_before_card_source_split(monkeypat
     ("FORMATION_SOURCE_RULES", "ACYCLIC_SOURCE_RULES"),
 ])
 def test_source_moves_preserve_exact_replay_and_refuse_changed_sources(monkeypatch, prior_set, current_set):
-    from src.integrity_kernel import stable_hash
-    from src.vorming import attempt_diagnostics_v1 as diagnostics, diagnostic_hash_transition_v1 as transition
-
     current = diagnostics.validator_identity()
     current_sources = {key: value for key, value in current.items() if key != "python_version"}
     monkeypatch.setattr(transition, current_set, stable_hash(current_sources))
@@ -220,7 +279,6 @@ def test_production_adapter_recovery_http_and_concurrent_consumption(tmp_path, m
 
 
 def test_diagnostic_evidence_is_bounded_and_missing_data_is_explicit(monkeypatch):
-    import src.vorming.attempt_diagnostics_v1 as diagnostics
     monkeypatch.setattr(diagnostics, "MAX_DIAGNOSTIC_BYTES", 1000)
     attempt = {}
     diagnostics.checkpoint(attempt, "request", {"provider_evidence": {"request": "x"*2000}})

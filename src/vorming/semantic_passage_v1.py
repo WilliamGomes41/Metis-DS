@@ -1158,13 +1158,11 @@ def semantic_units_from_proposal(
     allowed_candidate_block_ids: set[str] | None = None,
     field_contract_v2: bool = False,
     field_contract_v3: bool = False,
-    include_coverage: bool = True,
 ) -> list[dict[str, Any]]:
     """Validate a proposal and return SemanticSelectionDecisions only.
 
-    This function does not create a KnowledgeCandidate. include_coverage is
-    ignored: coverage records are source accountability and are returned only
-    by source_coverage_records.
+    Use source_coverage_records for unselected text. Candidate creation
+    belongs to materialise_knowledge_candidates.
     """
 
     decisions, _coverage = _project_semantic_selection(

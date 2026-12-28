@@ -38,6 +38,16 @@ Versioned diagnostic replay fingerprints validator dependencies and verifies bot
 
 ## Compatibility and recovery
 
+[MET-436](https://linear.app/metis-phoenix/issue/MET-436) removes the unused
+`include_coverage` keyword from semantic selection. Replay verifies the
+original inline or referenced input, then omits this keyword from a copy
+for both proposal paths. The original evidence and its hash stay intact.
+The [source sets](../../tests/fixtures/diagnostics/coverage-validator-sources.json)
+pin the forward transition from `314e2c15` to the equivalent validator.
+It requires the same Python version and is independent of the earlier
+source moves. [The acceptance tests](1763-agent-proof.json) cover changed
+input, unknown versions and the reverse direction.
+
 Additive payload fields `diagnostic` and `processing_recovery`; export becomes v7 with explicit attempt-diagnostics and authorization datasets. Historical fields and canonical hashes unchanged. No SQL migration or destructive action. Old binaries ignore the additional metadata and still enforce the exhausted budget; do not grant while rolling back. Existing granted-but-unconsumed evidence survives, but only the new code understands its consumption. Grant is once per snapshot, bound to source/version/revision; changing revision invalidates execution rather than silently moving permission.
 
 Evidence contains application request payload, designated output text, selected provider status/usage and native transport observation. HTTP headers, API keys, arbitrary response metadata/reasoning and exception prose are excluded. Access uses the existing named-reviewer diagnostics/export boundary. Evidence write failure cannot be made durable by the same failing store; its safe error code is propagated and logged through the existing processing failure path. Storage recovery must precede retry.

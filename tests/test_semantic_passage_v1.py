@@ -5,6 +5,8 @@
 # release-control-evidence: releasebewijs
 """
 
+from inspect import signature
+
 import pytest
 
 from src.vorming.knowledge_materialisation_v1 import (
@@ -44,8 +46,7 @@ def _projection(fragments: list[dict], **kwargs):
         document_id=kwargs["document_id"],
         fragments=fragments,
     )
-    coverage_kwargs = {key: value for key, value in kwargs.items() if key != "include_coverage"}
-    coverage = source_coverage_records(fragments, **coverage_kwargs)
+    coverage = source_coverage_records(fragments, **kwargs)
     return ordered_source_projection(candidates, decisions, coverage, fragments)
 
 
@@ -368,6 +369,19 @@ def test_unselected_source_block_remains_as_unclassified_coverage_passage() -> N
     assert "proposed_object_type" not in omitted
     assert omitted["source_fragment_ids"] == ["frag-b"]
     assert omitted["semantic_passage"]["source_bound"] is True
+
+
+def test_selection_and_coverage_are_separate():
+    assert "include_coverage" not in signature(semantic_units_from_proposal).parameters
+    fragments = [_fragment("frag-1", "Vooraf. Gebruik behandeling X. Achteraf.")]
+    block, = semantic_source_blocks(fragments)
+    span = {"block_id": block["block_id"], "start": len("Vooraf. "), "end": len("Vooraf. Gebruik behandeling X.")}
+    proposal = {"objects": [{"spans": [span], "proposed_object_type": "recommendation"}]}
+    decision, = semantic_units_from_proposal(fragments, document_id="doc", proposal=proposal)
+    coverage = source_coverage_records(fragments, document_id="doc", proposal=proposal)
+    assert decision["decision_kind"] == "semantic_selection"
+    assert decision["spans"] == [span]
+    assert [row["clean_text"] for row in coverage] == ["Vooraf.", "Achteraf."]
 
 
 def test_partial_source_selection_preserves_prefix_and_suffix_as_coverage() -> None:
