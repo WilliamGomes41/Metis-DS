@@ -1,0 +1,22 @@
+{
+  "linear": "MET-435",
+  "github": 1761,
+  "tests": {
+    "AC1": "tests/test_source_context_review_v1.py::test_single_source_role_successors",
+    "AC2": "tests/test_source_accountability_v1.py::test_batch_and_single_exclusion_agree",
+    "AC3": "tests/test_b6_source_group_command.py::test_single_and_group_commands_write_the_same_source_state",
+    "AC4": "tests/test_source_context_review_v1.py::test_replacing_context_reopens_approval_and_preserves_unmodified_review_type",
+    "AC5": "tests/test_b6_source_group_command.py::test_source_role_has_one_writer",
+    "AC6": "tests/test_source_context_review_v1.py::test_native_context_commit_failure_restart_csv_mcp_and_stale_worker"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "9047ec5fd297b3fd93da548fd8486ac663a5224a1b4e45780f8d95f124ef1568",
+    "AC2": "b60cb6a918c008467f397ba329f2ddfbdda7948305b4aa442a9e9994e0d4fa5b",
+    "AC3": "d1af5343f8b0c4af083ac6f64f762efab2b856ee0ba82b31d18dbb528f2bef43",
+    "AC4": "790596f14c2f9ac14f7ac15945ef8e42514ed9a36131131558810bc5c8f1a21b",
+    "AC5": "095b4c54e51176bb7cdbc9cbcc5a13fa076568a53a098f41715beb7966284f38",
+    "AC6": "3e7eca357e00a2fc8ec975e2c0b68fe260722df3dc6182df6dc5775ab0f37c5d"
+  }
+}
