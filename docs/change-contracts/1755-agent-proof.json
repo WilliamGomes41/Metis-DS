@@ -1,0 +1,18 @@
+{
+  "linear": "MET-434",
+  "github": 1755,
+  "tests": {
+    "AC1": "tests/test_bounded_processing_lifecycle.py::test_initial_process_interruption_leaves_durable_recoverable_reservation",
+    "AC2": "tests/test_bounded_processing_lifecycle.py::test_native_stall_reserves_before_call_and_recovers_same_source",
+    "AC3": "tests/test_browser_knowledge_context.py::test_desktop_mobile_review_context_exact_revision_and_separate_paths[tests.browser_annotation_document_check_fixture-browser_annotation_document_check.cjs]",
+    "AC4": "tests/test_local_verification.py::test_console_startup_preflight"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "d3368375c7249ac72d8f1ed40bb546355b978c21bb040a853cd4761bbe4608a0",
+    "AC2": "96b06f26eedb2a76ca0db6895ec6f0bd8051c39474b9b8c39545f7b3ab6df7d8",
+    "AC3": "b00f3414bc2f0dc0a4810a2c421012b17a99955a2c67e7902ed59351aabcc83a",
+    "AC4": "d188328de777378a4d556ca83b1cb7fa645003b6c0f878ae97981995a5c6a417"
+  }
+}
