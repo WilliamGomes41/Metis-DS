@@ -202,3 +202,40 @@ def test_collection_budget_includes_characterization(checkout):
     with pytest.raises(ValueError, match="Broad selection"):
         move.run_tests(checkout, Path("combined.xml"), characterization=True)
     assert not Path("combined.xml").exists()
+
+
+def test_disposable_postgres_preserves_requested_environment(checkout, monkeypatch):
+    # Model tests/conftest.py starting a temporary server for one file. The
+    # other two workers never need a database, so retain the original input.
+    Path("tests/conftest.py").write_text("""
+import os
+from pathlib import Path
+
+def pytest_collection_modifyitems(config, items):
+    if not any(item.nodeid.startswith("tests/test_0.py::") for item in items):
+        return
+    key = "METIS_TEST_POSTGRES_DSN"
+    if not config.option.collectonly and Path("changed-input").exists():
+        os.environ[key] = "different-input"
+    config._metis_previous_dsn = os.environ.get(key)
+    state = Path(str(os.getpid()))
+    state.mkdir()
+    (state / "state.json").write_text("{}")
+    config._metis_postgres_state_dir = state
+    config._metis_postgres_dsn = "temporary-" + state.name
+    os.environ[key] = config._metis_postgres_dsn
+    if not config.option.collectonly and Path("override").exists():
+        os.environ[key] = "unrelated"
+""")
+    key = "METIS_TEST_POSTGRES_DSN"
+    monkeypatch.delenv(key, raising=False)
+    assert move.run_tests(checkout, Path("automatic.xml")) == 0
+    monkeypatch.setenv(key, "unreachable")
+    assert move.run_tests(checkout, Path("fallback.xml")) == 0
+    Path("override").touch()
+    assert move.run_tests(checkout, Path("changed.xml")) != 0
+    assert not Path("changed.xml").exists()
+    Path("override").rename("changed-input")
+    with pytest.raises(ValueError, match="Inconsistent local test evidence"):
+        move.run_tests(checkout, Path("input.xml"))
+    assert not Path("input.xml").exists()

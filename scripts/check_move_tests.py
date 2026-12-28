@@ -812,7 +812,7 @@ def pytest_collection_finish(session):
             Path(local).write_text(json.dumps({
                 "nodes": session.config.metis_collected,
                 "browsers": sum(item.get_closest_marker("browser") is not None for item in session.items),
-                "context": collection_context(),
+                "context": collection_context(session.config),
             }))
             return
         rows = []

@@ -41,7 +41,7 @@ Als in een bestaande GET- of POST-route uitsluitend de afhandeling van ConsoleEr
 
 Bij ten minste drie onafhankelijke, volledige Python-testbestanden kun je voor voorbereiding en push `METIS_LOCAL_WORKERS=3` instellen. Gebruik de standaard seriële route als tests onderling afhankelijk zijn of dezelfde externe resources wijzigen. Ook browserproeven, losse test-ID’s, routebewijs en de afzonderlijke overlapmeting blijven serieel.
 
-De voorbereiding controleert eerst de volledige verzameling en de risico-onderbouwing. De drie groepen krijgen samen de resterende tijd van de oorspronkelijke vijf minuten. De lokale controle gebruikt de bestandsverdeling van CI en toetst elk rapport aan de vooraf verzamelde test-ID’s, commit, basis en testomgeving. Een fout, ontbrekend of dubbel resultaat, ongeldige skip of time-out blokkeert het bewijs. Een strikte verwachte fout kan geen acceptatiecriterium afvinken.
+De voorbereiding controleert eerst de volledige verzameling en de risico-onderbouwing. De drie groepen krijgen samen de resterende tijd van de oorspronkelijke vijf minuten. De lokale controle gebruikt de bestandsverdeling van CI en toetst elk rapport aan de vooraf verzamelde test-ID’s, commit, basis en testomgeving. Bij een tijdelijke PostgreSQL-server controleert de proef de door pytest ingestelde verbinding en vergelijkt ze de oorspronkelijke verbindingsinstelling tussen groepen. Een fout, ontbrekend of dubbel resultaat, ongeldige skip of time-out blokkeert het bewijs. Een strikte verwachte fout kan geen acceptatiecriterium afvinken.
 
 ## Push-hook
 
