@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""Prepare validated V&VN knowledge objects for authoritative storage.
+"""Split historical pilot JSONL into approved rows and a rejection report.
 
-LEGACY-UNUSED in the current product: retained historical pilot CLI only.
-No current runtime, script or test caller. This approval-only partition is not
-the current publication gate. See config/code_lifecycle_inventory.v1.json.
-
-This step deliberately does NOT create embeddings. It validates the publication gate:
-only objects with governance.validation_status == 'approved' and a reviewer/date
-are eligible for storage in the approved dataset.
+Retained for operators pending confirmation of external use (MET-432).
+Tests exercise read_jsonl and both the module and direct script entry points.
+This pilot checks approval status, reviewer, date and identifiers only.
+It neither authorizes publication nor creates embeddings.
 """
 from __future__ import annotations
 

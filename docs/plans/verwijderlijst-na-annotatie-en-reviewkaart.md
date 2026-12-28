@@ -58,7 +58,6 @@ oorspronkelijke vindplaatsen. #1221 behandelt de twee overige functies.
 | `src/review/deterministic_review_repair_v1.py:360` | `_finalize_source_provenance` | Verwijderd in #1221. Bronselectie en samenvoegen gebruiken beide de bronverificatie en hashregels in `OperationsConsole.correct_object`. De oude wrapper had op `068b2a6f` geen aanroeper in de repository. De hersteltests doorlopen de reviewroute, herstart en rollback. |
 | `src/workflows/workflow_documents_cutover_v1.py:420` | `list_processing_history_inputs` | Komt nergens anders voor |
 | `src/workflows/workflow_remaining_cutover_v1.py:149` | `prior_object_audit_history` | Behouden in #1221 voor eerder gearchiveerde klassewijzigingen. De PostgreSQL-console leest de objecten uit het opgeslagen dossier. De regressietest leest twee wijzigingen na migratie en herstart, inclusief metadata, objectversies en volgorde. [Behoudsbesluit](../change-contracts/semantic-only-formation.md) · [Gedragstest](../../tests/test_workflow_remaining_cutover_v1.py) |
-| `src/storage_prepare.py` | hele module | `LEGACY-UNUSED`, maar expliciet behouden als OPENVRAAG-S3 in `docs/history/DEAD_CODE_REMOVAL.md`; extern operatorgebruik eerst besluiten |
 
 ### A2. Alleen nog door tests gebruikt
 
@@ -71,6 +70,7 @@ als methode op de console.
 
 | Module | Namen (testbestanden) |
 | --- | --- |
+| `src/storage_prepare.py` | `read_jsonl` in `test_jsonl_readers.py` en beide ingangen in `test_operator_cli_contracts.py`. Behouden volgens [MET-432](../change-contracts/1757-storage-prepare.md). |
 | `src/operations_console_v1.py` | `remaining_unclassified` (6), `remaining_not_duty` (1), `_save_objects_pinned` (1), `public_signup` (1), `snapshot_containers` (3), `silently_edit_object` (1), `live_snapshot` (1), `researcher_path` (1) |
 | `src/operations_console_app.py` | `_coverage_panel` (1), `_processing_diagnostics_html` (2) |
 | `src/review/beslisboom_path_v1.py` | `scorelist_item_model`, `boom_serving_activated`, `class_outranks`, `split_or_reject_multi_bullet_outcome`, `outcome_strength_applies`, `preferred_same_family_advice` (elk 1) |
@@ -165,9 +165,9 @@ van bekend gebruik door een beheerder.
 | `src.evaluation.validate_golden_set` | Retrieval- en extractie-evaluatie. De retrievaltest gebruikt `validate`. Vier extractietestsuites gebruiken de Python-functie `validate_extract_gold`. De historische [stap 6](../history/STEP6_RETRIEVAL_ACCEPTANCE_PREP_REPORT.md) beschrijft de retrievalset. | **Behouden.** De CLI toetst retrievalvragen. De vastgelegde set voor fractuurpreventie levert 24 geldige vragen op, waarvan zes een onthouding vereisen. |
 | `src.ingest.register_source_binary` | Bronbeheer. `test_register_source_binary.py` en `test_g2_source_store.py` gebruiken de registratiecode voor de exacte bronbytes en de opslaglocatie. | **Behouden.** Het commando schrijft de SHA-256-hash van het bestand in een JSON-register. Bij lokale registratie zonder onveranderlijke opslaglocatie blijft de status `blocked_pending_immutable_storage`. |
 | `src.protocol_approval_manifest` | Projecteigenaar voor protocolgoedkeuring. De historische auditketen bevat goedkeuringsmanifesten onder `data/assurance/`. `test_protocol_approval_manifest.py` controleert het formaat. | **Behouden voor historische reconstructie.** Met het oorspronkelijke documentpad en de vastgelegde commit schrijft de CLI versie 2.2 byte voor byte gelijk aan `data/assurance/protocol_v2_2_approval.json`. |
-| `src.storage_prepare` | Projecteigenaar / beheerder van de pilot. Alleen het [historische stappenplan](../history/STEP5_PREP_README.md) noemt een uitvoering. In de applicatie, tests en beheerscripts is op de onderzochte basis geen aanroeper gevonden. | **Besluit nodig (OPENVRAAG-S3).** Wordt dit commando buiten Git nog gebruikt voor een import of taak? Tot de eigenaar uitfasering bevestigt, blijft het bestaande pad beschikbaar. De proef met twee objecten gaf één goedgekeurde uitvoerregel en één geblokkeerd object in het rapport. |
+| `src.storage_prepare` | Pilotbeheer. Het [historische stappenplan](../history/STEP5_PREP_README.md) beschrijft de import. De tests gebruiken de lezer, de module en de bestandsingang. Extern gebruik is onbekend. | **Behouden (OPENVRAAG-S3).** William Gomes besloot op 28 december 2026 beide ingangen te behouden totdat beheer de taken en procedures heeft gecontroleerd. [Besluit en vervolg bij #1217](../change-contracts/1757-storage-prepare.md). |
 
-De vier behouden module-ingangen zijn via een nieuw Python-proces getest, inclusief
+De vijf behouden module-ingangen zijn via een nieuw Python-proces getest, inclusief
 exitcode en geschreven bestand. [CLI-contracttests](../../tests/test_operator_cli_contracts.py)
 
 ## B. Tweede wegen die nog aanstaan: eerst ontkoppelen, dan verwijderen
