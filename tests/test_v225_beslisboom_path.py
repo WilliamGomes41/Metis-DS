@@ -28,6 +28,7 @@ from src.review.beslisboom_path_v1 import (
     CLOSED_BOOM_TYPES,
     CLOSED_KLASSEN,
     RICHTLIJN_PATH_TYPES,
+    _json_string_byte_span,
     boom_freeze_errors,
     boom_serving_activated,
     class_outranks,
@@ -868,6 +869,16 @@ def test_same_text_keeps_own_locator_after_ingest(tmp_path, production_console):
             line = data.count(b"\n", 0, match.start()) + 1
             expected.append(f"lines:{line}-{line};bytes:{match.start()}-{match.end()}")
         assert [_locator_value(obj) for obj in nodes] == expected, first
+
+
+def test_json_string_span_is_bounded_by_its_own_item():
+    prefix = b'[{"text":"other"},'
+    field = b'"a\\u00eb\\"b"'
+    data = prefix + b'{"detail":{"text":"other"},"text":' + field + b',"id":"n"}]'
+    start = data.index(field)
+    assert _json_string_byte_span(data, len(prefix)) == (start, start + len(field), 'aë"b')
+    with pytest.raises(ValueError, match="^boom_locator_unresolved$"):
+        _json_string_byte_span(b'[{"id":"a"},{"text":"other"}]', 1)
 
 
 def test_boom_locator_binds_original_json_field():
