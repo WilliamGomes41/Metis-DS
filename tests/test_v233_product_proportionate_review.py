@@ -23,6 +23,10 @@ from src.review.proportionate_review_v1 import (
     regular_review_queue,
     render_normal_risk_batch_panel,
 )
+from src.review.review_assessment_v1 import ReviewAssessment, displayed_review_descriptor
+from src.review.review_duty_v1 import exact_current_approver_ids, review_duty_for
+from src.review.review_interaction_v1 import new_review_interaction_id
+from src.review.review_policy_v1 import CONTRACT
 from src.operations_console_v1 import ConsoleError
 
 
@@ -153,17 +157,25 @@ def batch_console(production_console, tmp_path, monkeypatch):
     from tests.semantic_fixture_support import install_fixture_history
     from tests.test_t4_single_knowledge_path_invariants import _project_policy
 
-    def make(requested):
+    def make(requested, *, require_second=False):
         console = production_console(root=tmp_path, processing_binder=bind_fixture_selections, isolated=True)
         bind_fixture_selections(console, [("Oedeem is een ophoping van vocht.", "definition")])
         author = console.create_account('author', 'fixture-password', ['researcher'])
         reviewer = console.create_account('reviewer', 'fixture-password', ['reviewer'])
+        reviewers = {"named_reviewers": [reviewer["account_id"]]}
+        if require_second:
+            extra = console.create_account("second", "fixture-password", ["reviewer"])
+            reviewers = {"named_reviewers": [], "review_policy": {
+                "contract": CONTRACT, "revision": 1, "primary": reviewer["account_id"],
+                "assignments": [{"reviewer_id": extra["account_id"], "participation": "required"}],
+            }}
         receipt = console.ingest(actor_id=author['account_id'], filename='batch.html',
             content_type='text/html', data=b'<html><h1>Begrippen</h1><h2>1 Achtergrond</h2><p>Oedeem is een ophoping van vocht.</p></html>',
             ingest_kind='new', title='Batch', version='1', date='2026-10-20', live_url='',
-            class_='richtlijn', family='batch', named_reviewers=[reviewer['account_id']])
+            class_='richtlijn', family='batch', **reviewers)
         sid = receipt['snapshot_id']
         base = next(o for o in console.snapshot_objects(sid) if o.get('proposed_object_type')=='definition')
+        assert base["metadata"]["admission"]["proposed_type"] == base["proposed_object_type"]
         rows = []
         for requested_row in requested:
             row = deepcopy(base)
@@ -176,7 +188,9 @@ def batch_console(production_console, tmp_path, monkeypatch):
             row['risk'].update({('risk_level' if key=='level' else key): value
                                 for key,value in requested_row['risk'].items()})
             row['metadata']['admission'] = deepcopy(requested_row['metadata']['admission'])
-            _project_policy(console, sid, row)
+            # Keep the ingested explicit policy in metadata for the two-reviewer case.
+            if not require_second:
+                _project_policy(console, sid, row)
             stamp_canonical_hashes(row)
             rows.append(row)
         install_fixture_history(console, sid, rows)
@@ -368,3 +382,145 @@ def test_singleton_has_individual_review_without_batch_controls(batch_console):
     assert 'name="object_ids"' not in html
     assert "data-select-review-batch" not in html
     assert 'action="/review/normal-risk/batch-confirm"' not in html
+
+
+def _proposal_pair(oid, proposed, admitted):
+    row = _obj(oid, proposed)
+    row["metadata"]["admission"]["proposed_type"] = admitted
+    return row
+
+
+def test_review_type_selection_across_object_and_admission():
+    # Routering leest het object, de individuele kaart leest ook de toelating.
+    for proposed, admitted, lane, displayed, issues in [
+        ("definition", "definition", "batch", "definition", ()),
+        ("explanation", "explanation", "batch", "explanation", ()),
+        ("factual_finding", "factual_finding", "contextual", "explanation", ()),
+        ("", "", "contextual", "unclassified", ("review_type_required",)),
+        ("", "definition", "contextual", "definition", ()),
+        ("definition", "", "batch", "definition", ()),
+        ("definition", "explanation", "batch", "explanation", ()),
+        ("definition", "factual_finding", "batch", "explanation", ()),
+        ("factual_finding", "definition", "contextual", "definition", ()),
+        ("definition", "recommendation", "batch", "recommendation", ("recommendation_semantics_required",)),
+    ]:
+        row = _proposal_pair("candidate", proposed, admitted)
+        duty = review_duty_for(row, review_path="richtlijn", fragments=_allowed_source())
+        card = displayed_review_descriptor(row, [row], "richtlijn", fragments=_allowed_source())
+        assert (duty["object_type"], duty["lane"]) == (proposed, lane), (proposed, admitted)
+        assert (card.object_type, card.issues) == (displayed, issues), (proposed, admitted)
+
+
+def _approve_displayed(console, oid):
+    sid = console.test_snapshot_id
+    console.review_object(
+        snapshot_id=sid, actor_id=console.test_reviewer_id, object_id=oid,
+        expected_revision=console.objects_revision(sid), decision="approve",
+        suitability="ja", eindoordeel="goedkeuren", evidence_not_applicable=True,
+        _interaction_id=new_review_interaction_id(), _compact_result=True,
+        _review_assessment=ReviewAssessment.from_evidence(affirmative_assessment()),
+    )
+
+
+def _submit_batch(console, *ids, reviewer=None):
+    sid = console.test_snapshot_id
+    console.batch_review_normal_risk(
+        snapshot_id=sid, actor_id=reviewer or console.test_reviewer_id, object_ids=list(ids),
+        expected_revision=console.objects_revision(sid), assessment=affirmative_assessment(),
+        evidence_not_applicable=True,
+    )
+
+
+def _assert_readback(console, expected):
+    sid = console.test_snapshot_id
+    rows = {row["object_id"]: row for row in console.snapshot_objects(sid)}
+    bindings = console.object_review_bindings(sid)
+    for oid, kind in expected.items():
+        row = rows[oid]
+        assert (row["object_type"], row["confirmed_object_type"]) == (kind, kind), oid
+        assert exact_current_approver_ids(row, bindings) == (console.test_reviewer_id,), oid
+
+
+def test_batch_keeps_confirmed_and_stored_types_over_stale_proposals(batch_console):
+    rows = []
+    for route in ("batch", "single"):
+        confirmed = _obj(f"{route}-confirmed", "definition")
+        confirmed.update(object_type="definition", confirmed_object_type="explanation")
+        stored = _obj(f"{route}-stored", "definition")
+        stored["object_type"] = "explanation"
+        rows.extend([confirmed, stored])
+    console = batch_console(rows)
+    _submit_batch(console, "batch-confirmed", "batch-stored")
+    _approve_displayed(console, "single-confirmed")
+    _approve_displayed(console, "single-stored")
+    _assert_readback(console, {
+        "batch-confirmed": "explanation", "batch-stored": "explanation",
+        "single-confirmed": "explanation",
+        # MET-430 reproducer: zonder bevestiging verdringt het voorstel het opgeslagen type.
+        "single-stored": "definition",
+    })
+
+
+def _batch_ids(console):
+    sid = console.test_snapshot_id
+    return {row["object_id"] for row in normal_risk_batch_queue(
+        console.snapshot_objects(sid), review_path="richtlijn",
+        bindings=console.object_review_bindings(sid), fragments=console.review_source_fragments(sid),
+    )}
+
+
+def _assert_batch_refused(console, *ids, reviewer=None):
+    sid = console.test_snapshot_id
+    before = console.snapshot_objects_and_revision(sid)
+    bindings = console.object_review_bindings(sid)
+    count = len(console.calls)
+    with pytest.raises(ConsoleError, match="normal_risk_batch_ineligible"):
+        _submit_batch(console, *ids, reviewer=reviewer)
+    assert len(console.calls) == count
+    assert console.snapshot_objects_and_revision(sid) == before
+    assert console.object_review_bindings(sid) == bindings
+
+
+def test_batch_queue_and_command_reject_ineligible_members_atomically(batch_console):
+    console = batch_console([
+        _obj("valid", "definition"), _obj("blocked", "definition", gate="blocked"),
+        _obj("high", "definition", high=True), _obj("uncertain", "definition", uncertain=True),
+        _obj("finding", "factual_finding"), _obj("missing", ""),
+    ])
+    assert _batch_ids(console) == {"valid"}
+    for oid in ("blocked", "high", "uncertain", "finding", "missing"):
+        _assert_batch_refused(console, "valid", oid)
+    with pytest.raises(ConsoleError, match="review_type_required"):
+        _approve_displayed(console, "missing")
+
+    second = batch_console([_obj("second", "definition")], require_second=True)
+    _approve_displayed(second, "second")
+    sid = second.test_snapshot_id
+    duty = review_duty_for(
+        second.snapshot_objects(sid)[0], review_path="richtlijn",
+        bindings=second.object_review_bindings(sid), fragments=second.review_source_fragments(sid),
+    )
+    assert (duty["stage"], duty["lane"]) == ("second_review", "contextual")
+    assert _batch_ids(second) == set()
+    other = second._envelope(sid)["review_policy"]["assignments"][0]["reviewer_id"]
+    _assert_batch_refused(second, "second", reviewer=other)
+
+
+def test_individual_and_batch_type_bindings_after_readback(batch_console):
+    rows = [_obj(f"{kind}-{i}", kind) for kind in ("definition", "explanation") for i in range(3)]
+    conflicts = [_proposal_pair(oid, "definition", "recommendation") for oid in ("a", "b")]
+    console = batch_console(rows + conflicts)
+    for kind in ("definition", "explanation"):
+        _approve_displayed(console, f"{kind}-0")
+        _submit_batch(console, f"{kind}-1", f"{kind}-2")
+    _assert_readback(console, {row["object_id"]: row["proposed_object_type"] for row in rows})
+
+    # MET-430 reproducer: bij herstel moet de batch deze twee objecten integraal weigeren.
+    assert _batch_ids(console) == {"a", "b"}
+    html = render_normal_risk_batch_panel(console, console.test_snapshot_id)
+    assert 'action="/review/normal-risk/batch-confirm"' in html
+    assert all(f'name="object_ids" value="{oid}"' in html for oid in ("a", "b"))
+    with pytest.raises(ConsoleError, match="recommendation_semantics_required"):
+        _approve_displayed(console, "a")
+    _submit_batch(console, "a", "b")
+    _assert_readback(console, {"a": "recommendation", "b": "recommendation"})
