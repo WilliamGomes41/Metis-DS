@@ -1,0 +1,18 @@
+{
+  "linear": "MET-430",
+  "github": 1751,
+  "tests": {
+    "AC1": "tests/test_v233_product_proportionate_review.py::test_review_type_selection_across_object_and_admission",
+    "AC2": "tests/test_v233_product_proportionate_review.py::test_batch_keeps_confirmed_and_stored_types_over_stale_proposals",
+    "AC3": "tests/test_v233_product_proportionate_review.py::test_batch_queue_and_command_reject_ineligible_members_atomically",
+    "AC4": "tests/test_v233_product_proportionate_review.py::test_individual_and_batch_type_bindings_after_readback"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "803f4bdca39136d92a513d7cce7d5edaac7011d19e3d19557b6ffc60e027987f",
+    "AC2": "dba970eb529b47c86d943a757d64aa9aa270bb05dee525dc576f307a9efb3dca",
+    "AC3": "da362b40beba6bb8b77dabcc61d9e1c42f48d584a1c597ae37b4a7b25a3ea1b0",
+    "AC4": "62aec0b6f351036f9b1b4714c343592b2ef5d64a60785fdcfd45045ab90f18f3"
+  }
+}
