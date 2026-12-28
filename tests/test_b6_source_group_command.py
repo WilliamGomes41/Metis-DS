@@ -6,13 +6,17 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+import ast
+import inspect
 import json
+from unittest.mock import patch
 
 import pytest
 
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
+from src.review import source_context_commands_v1 as commands
 from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
-from tests.test_source_accountability_v1 import DEFINITION, proposal
+from tests.test_source_accountability_v1 import DEFINITION, proposal, system
 from tests.test_source_context_review_ui_v1 import Forms
 
 FIRST = "Bij verslechtering is extra observatie nodig."
@@ -172,6 +176,7 @@ def test_single_and_group_commands_write_the_same_source_state(tmp_path, *, prod
     from src.review.source_context_commands_v1 import confirm_source_context, confirm_source_group, reset_source_group
     state, sid, reviewer = _document(tmp_path, production_console=production_console)
     single, grouped = _by_text(state, sid, FIRST)["object_id"], _by_text(state, sid, SECOND)["object_id"]
+    original_register = _by_text(state, sid, SECOND)["metadata"].get("passage_register")
 
     def shape(text):
         row = _by_text(state, sid, text)
@@ -184,18 +189,52 @@ def test_single_and_group_commands_write_the_same_source_state(tmp_path, *, prod
                            target_object_ids=[], reason="Los.", command_id="single",
                            expected_revision=state.objects_revision(sid))
     confirm_source_group(state, **_command(state, sid, reviewer, ids=[grouped]))
+    assert "group" not in _by_text(state, sid, FIRST)["metadata"]["source_role_review"]
+    assert _by_text(state, sid, SECOND)["metadata"]["source_role_review"]["group"] is True
     assert shape(FIRST) == shape(SECOND)
     confirm_source_context(state, actor_id=reviewer, snapshot_id=sid, source_object_id=single, role="reset",
                            target_object_ids=[], reason="Los terug.", command_id="single-reset",
                            expected_revision=state.objects_revision(sid))
     reset_source_group(state, actor_id=reviewer, snapshot_id=sid, group_command_id="group-1", reason="Terug.",
                        command_id="group-reset", expected_revision=state.objects_revision(sid))
-    single_role, _single_register, single_governance, _ = shape(FIRST)
+    single_role, single_register, single_governance, _ = shape(FIRST)
     group_role, group_register, group_governance, _ = shape(SECOND)
     # Same writer for role and governance; the group undo additionally restores the
     # pre-group register, where a single reset records a manual (review-owned) reopen.
     assert (single_role, single_governance) == (group_role, group_governance)
+    assert single_register["source"] == "review"
+    assert group_register == original_register
     assert group_register.get("source") != "review"
+
+
+def test_source_role_has_one_writer(tmp_path, production_console):
+    state, _, batch = system(tmp_path, production_console=production_console)
+    sid, reviewer = batch["snapshot_id"], batch["actor_id"]
+    single, metadata = batch["source_object_ids"]
+    grouped = _by_text(state, sid, FIRST)["object_id"]
+    with patch.object(commands, "source_role_version", wraps=commands.source_role_version) as writer:
+        commands.confirm_source_exclusions(state, **{**batch, "source_object_ids": [metadata]})
+        state.confirm_source_context(actor_id=reviewer, snapshot_id=sid, source_object_id=single,
+                                     role="excluded", target_object_ids=[], reason="Versie.", command_id="single",
+                                     expected_revision=state.objects_revision(sid))
+        commands.confirm_source_group(state, **_command(state, sid, reviewer, ids=[grouped]))
+        commands.reset_source_group(state, actor_id=reviewer, snapshot_id=sid, group_command_id="group-1",
+                                    reason="Terug.", command_id="undo", expected_revision=state.objects_revision(sid))
+    assert [(call.args[0]["object_id"], call.kwargs["role"]) for call in writer.call_args_list] == [
+        (metadata, "excluded"), (single, "excluded"), (grouped, "excluded"), (grouped, "reset"),
+    ]
+
+    # Only the writer handles the raw role key. Other commands read via role_of.
+    # A nested write like metadata[ROLE_KEY]["role"] loads the outer subscript.
+    module = ast.parse(inspect.getsource(commands))
+    for fn in module.body:
+        if not isinstance(fn, ast.FunctionDef) or fn.name == commands.source_role_version.__name__:
+            continue
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Name):
+                assert node.id != "ROLE_KEY", fn.name
+            elif isinstance(node, ast.Constant):
+                assert node.value != commands.ROLE_KEY, fn.name
 
 
 from tests.test_workflow_chain_recovery_v1 import recovery_postgres  # noqa: F401,E402
@@ -282,9 +321,7 @@ def test_one_section_with_two_proposed_reasons_gets_two_groups_and_reset_stays_w
 def test_tree_source_command_is_checked_and_dispatched_once(
     tmp_path, production_console, production_app, route, operation, fields,
 ):
-    from unittest.mock import patch
     from fastapi.testclient import TestClient
-    from src.review import source_context_commands_v1 as commands
     from tests.decision_graph_native_support import receive_tree
 
     state = production_console(root=tmp_path, source_store=tmp_path / "sources", runtime=tmp_path / "runtime")

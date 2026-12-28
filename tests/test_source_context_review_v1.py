@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from src.operations_console_v1 import ConsoleError
 from src.review.review_ledger import read_events
-from src.review.source_context_review_v1 import context_issues, projection, LINKS_KEY
+from src.review.source_context_review_v1 import LINKS_KEY, ROLE_KEY, context_issues, literal_identity, projection
 from src.review.source_context_commands_v1 import EVENT
 from src.vorming.processing_diagnostics_v1 import passage_export_rows
 from src.publication.publication_readiness_v1 import source_passage_closure
@@ -57,6 +57,54 @@ def _system(tmp_path, console=None, *, production_console=None, source_html=None
                    role='label', target_object_ids=[target['object_id']], reason='Het bronlabel hoort bij deze passage.',
                    command_id='context-test-1', expected_revision=state.objects_revision(sid))
     return state, researcher, reviewer, source, target, command
+
+
+def test_single_source_role_successors(tmp_path, production_console):
+    state, _, reviewer, source, target, command = _system(tmp_path, production_console=production_console)
+    sid = command['snapshot_id']
+    required = source['risk']['requires_second_review']
+    for patch, (role, status) in enumerate((
+        ('label', 'used_as_context'), ('context', 'used_as_context'),
+        ('excluded', 'excluded_with_reason'), ('reset', 'not_yet_assessed'),
+    ), 1):
+        targets = [target['object_id']] if status == 'used_as_context' else []
+        result = state.confirm_source_context(**{
+            **command, 'command_id': role, 'role': role, 'target_object_ids': targets,
+            'expected_revision': state.objects_revision(sid), 'reason': '  Handmatig beoordeeld.  ',
+        })
+        rows = {r['object_id']: r for r in state.snapshot_objects(sid)}
+        row = rows[source['object_id']]
+        assert row['object_version'] == result['source_object_version'] == f'1.0.{patch}'
+        assert row['content'] == source['content']
+        register = row['metadata']['passage_register']
+        assert (register['status'], register['source']) == (status, 'review')
+        assert register['reason_codes'] == ['reviewer_confirmed_source_role']
+        review = row['governance']
+        assert review['publication_status'] == 'unpublished'
+        assert review['review_snapshot_hash'] is None
+        assert review['second_review'] == {
+            'required': required, 'status': 'pending' if required else 'not_required',
+            'reviewer': None, 'review_date': None, 'snapshot_hash': None,
+        }
+        if role == 'reset':
+            assert ROLE_KEY not in row['metadata']
+            assert review['validation_status'] == 'needs_review'
+            assert review['validated_by'] is review['validation_date'] is None
+        else:
+            decision = row['metadata'][ROLE_KEY]
+            assert decision['role'] == decision['command_id'] == role
+            assert decision['reviewer_id'] == reviewer['account_id']
+            assert decision['reviewer'] == review['validated_by'] == reviewer['username']
+            assert decision['reviewed_at'][:10] == review['validation_date']
+            assert decision['literal_hash'] == literal_identity(source)
+            assert decision['reason'] == 'Handmatig beoordeeld.'
+            assert 'group' not in decision
+            assert review['validation_status'] == 'rejected'
+        links = rows[target['object_id']]['metadata'].get(LINKS_KEY, [])
+        assert [(link['source_object_version'], link['role']) for link in links] == (
+            [(row['object_version'], role)] if targets else []
+        )
+        assert not context_issues(rows.values())
 
 
 def test_context_retains_exact_source_restarts_and_invalidates_changed_text(tmp_path, *, production_console):
@@ -139,7 +187,15 @@ def test_replacing_context_reopens_approval_and_preserves_unmodified_review_type
                         decision='approve', confirmed_object_type='definition', relation_review_ack=True, assessment=affirmative_assessment(), evidence_not_applicable=True)
     assert any(row.get('valid') for row in state.object_review_bindings(sid) if row['object_id'] == target['object_id'])
     command['expected_revision'] = state.objects_revision(sid)
-    state.confirm_source_context(**command)
+    result = state.confirm_source_context(**command)
+    linked = next(row for row in state.snapshot_objects(sid) if row['object_id'] == target['object_id'])
+    link, = linked['metadata'][LINKS_KEY]
+    assert link['source_object_id'] == source['object_id']
+    assert link['source_object_version'] == result['source_object_version']
+    assert linked['governance']['validation_status'] == 'needs_review'
+    state = production_console(processing_binder=lambda console: None, root=tmp_path,
+                               source_store=tmp_path / 'sources', runtime=tmp_path / 'runtime')
+    assert linked in state.snapshot_objects(sid)
     assert not any(row.get('valid') for row in state.object_review_bindings(sid) if row['object_id'] == target['object_id'])
     state.review_object(actor_id=reviewer['account_id'], snapshot_id=sid, object_id=target['object_id'],
                         decision='approve', confirmed_object_type='definition', relation_review_ack=True, assessment=affirmative_assessment(), evidence_not_applicable=True)
@@ -150,6 +206,7 @@ def test_replacing_context_reopens_approval_and_preserves_unmodified_review_type
     assert LINKS_KEY not in linked['metadata']
     assert linked['confirmed_object_type'] == 'definition'
     assert linked['governance']['validation_status'] == 'needs_review'
+    assert not any(row.get('valid') for row in state.object_review_bindings(sid) if row['object_id'] == target['object_id'])
 
 
 def test_native_context_commit_failure_restart_csv_mcp_and_stale_worker(recovery_postgres, tmp_path, *, production_console):

@@ -18,6 +18,7 @@ from src.operations_console_v1 import ConsoleError
 from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing, semantic_spec_from_fragments
 from src.publication.publication_readiness_v1 import source_passage_closure
 from src.review.review_duty_v1 import review_duty_for
+from src.review.source_context_review_v1 import role_of
 from src.vorming.source_accountability_v1 import KEY, evidence_of, validate_assessments
 from src.vorming.source_bound_fields_v2 import FIELDS
 from src.review.source_context_commands_v1 import confirm_source_exclusions
@@ -69,6 +70,29 @@ def system(tmp_path, console=None, *, production_console):
         source_object_ids=[r["object_id"] for r in metadata], reason="Documentversie en datum, geen inhoudelijke kennis.",
         command_id="metadata-1", expected_revision=state.objects_revision(sid))
     return state, rows, command
+
+
+def test_batch_and_single_exclusion_agree(tmp_path, production_console):
+    state, _, command = system(tmp_path, production_console=production_console)
+    sid = command["snapshot_id"]
+    single, batch = command["source_object_ids"]
+    confirm_source_exclusions(state, **{**command, "source_object_ids": [batch]})
+    state.confirm_source_context(actor_id=command["actor_id"], snapshot_id=sid, source_object_id=single,
+                                 role="excluded", target_object_ids=[], reason=command["reason"],
+                                 command_id="single", expected_revision=state.objects_revision(sid))
+    rows = {r["object_id"]: r for r in state.snapshot_objects(sid)}
+    for oid in (single, batch):
+        role = role_of(rows[oid])
+        assert role["role"] == "excluded" and "group" not in role
+        assert role["reason"] == command["reason"]
+        assert role["reviewer_id"] == command["actor_id"]
+    assert rows[single]["object_version"] == rows[batch]["object_version"]
+    assert rows[single]["metadata"]["passage_register"] == rows[batch]["metadata"]["passage_register"]
+    # The two decisions can fall on different UTC dates.
+    def governance(oid):
+        return {k: v for k, v in rows[oid]["governance"].items() if k != "validation_date"}
+
+    assert governance(single) == governance(batch)
 
 
 def test_metadata_batch_preserves_unselected_condition_history_and_restart(tmp_path, *, production_console):
