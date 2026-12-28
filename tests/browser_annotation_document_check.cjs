@@ -56,9 +56,16 @@ const {selectText} = require('./browser_annotation_tasks.cjs');
     assert.equal(new URL(page.url()).pathname, '/annotations');
     // A second tab saves while Documentcontrole is opening on the original card.
     const card = workspace + '&annotation=' + manifest.saved_command.annotation_id;
-    await page.goto(card);
     const openCheck = page.getByRole('link', {name: 'Open selectieoverzicht', exact: true});
-    await openCheck.waitFor();
+    const editorReady = () => page.locator('#annotation-editor-inputs:enabled').waitFor({state:'attached'});
+    async function openInteractiveCard() {
+      await page.goto(card);
+      // The server link works before card validation, but only the editor
+      // handles a click through the refresh and finish flow tested here.
+      await editorReady();
+      await openCheck.waitFor();
+    }
+    await openInteractiveCard();
     assert.equal(await panelHeading.count(), 0);
     const other = await page.context().newPage();
     await other.goto(card);
@@ -102,24 +109,34 @@ const {selectText} = require('./browser_annotation_tasks.cjs');
     await currentCheck.click();
     await require('./browser_finish_route.cjs').checkSourcePanel(page);
     await panelHeading.waitFor();
-    await page.goto(card);
+    await openInteractiveCard();
     await openCheck.click();
     await require('./browser_finish_route.cjs').checkSourcePanel(page,manifest.saved_command.annotation_id);
     await page.waitForFunction(() => document.activeElement.id === 'annotation-document-check-title');
+    // The fragment can focus the heading before the coverage handler is installed.
+    // A native form submission would redirect to an overview without the card.
+    await editorReady();
     assert.equal(new URL(page.url()).searchParams.get('annotation'), manifest.saved_command.annotation_id);
     const markFull = toc.getByRole('button', {name: 'Dekking hele richtlijn controleren', exact: true});
     await markFull.click();
     await toc.locator('[data-section-status="open"]').first().waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('annotation'), manifest.saved_command.annotation_id);
     await page.getByRole('link', {name: 'Diagnostiek', exact: true}).last().click();
     assert.ok(new URL(page.url()).hash);
     await page.waitForFunction(() => !document.querySelector('[data-confirmed-document-build]'));
     await page.evaluate(() => window.scrollTo({top:0, behavior:'instant'}));
     await page.screenshot({path: output + '/document-check-open.png', fullPage: true});
     // The server-rendered link must keep the source position while editor setup is waiting.
-    const {promise: validatingCard, resolve: pauseCardBasis} = Promise.withResolvers();
-    await page.route(url => url.pathname === '/annotations/card-basis', pauseCardBasis, {times: 1});
-    await page.reload();
-    const cardBasisRequest = await validatingCard;
+    const cardBasis = /\/annotations\/card-basis(?:\?|$)/;
+    const {promise: paused, resolve: release} = Promise.withResolvers();
+    await page.route(cardBasis, async route => {
+      await paused;
+      await route.abort().catch(() => {});
+    }, {times: 1});
+    await Promise.all([
+      page.waitForRequest(cardBasis, {timeout: 10000}),
+      page.reload({waitUntil:'domcontentloaded'}),
+    ]);
     await toc.locator('[data-section-status="open"]').first().waitFor();
     const back=page.getByRole('link',{name:'Terug naar annoteren',exact:true});
     const section=(await toc.getByRole('link',{name:'Diagnostiek',exact:true}).getAttribute('href')).split('#').pop();
@@ -131,7 +148,7 @@ const {selectText} = require('./browser_annotation_tasks.cjs');
     try {
       await back.click();
     } finally {
-      await cardBasisRequest.abort().catch(() => {});
+      release();
     }
     await page.waitForURL(url=>!url.searchParams.has('overview') && !url.searchParams.has('annotation'));
     await page.locator('#annotation-editor-inputs:enabled').waitFor();

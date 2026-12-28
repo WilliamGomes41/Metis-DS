@@ -127,7 +127,7 @@ def test_native_stall_reserves_before_call_and_recovers_same_source(workflow_pos
     future=now()+timedelta(minutes=1)
     monkeypatch.setattr('src.vorming.processing_retry_v1.now',lambda:future)
     with peer(body=response) as (url,_):
-        bind(console,monkeypatch,url)
+        bind(console,monkeypatch,url,slow=True)
         from src.cli import cmd_processing_retry
         assert cmd_processing_retry(Namespace(actor_id=actor,snapshot_id=sid,command_id="recovery"))["state"]=="succeeded"
         assert console.retry_pre_review(actor_id=actor,snapshot_id=sid,command_id='recovery')['snapshot_id']==sid
@@ -270,9 +270,12 @@ def test_initial_process_interruption_leaves_durable_recoverable_reservation(wor
     monkeypatch.setattr('src.vorming.processing_retry_v1.now',lambda:future)
     assert final.processing_status(sid)['state']=='expired'
     assert final.processing_status(sid)['retry_allowed']
-    with peer(body=response) as (url,_):
-        bind(final,monkeypatch,url)
+    # The successful restart must tolerate a valid reply beyond the stall
+    # probe's 0.4 s idle limit. Keep the real transport and its bounded budget.
+    with peer(body=response, delay=0.6) as (url,received):
+        bind(final,monkeypatch,url,slow=True)
         final.retry_pre_review(actor_id=actor,snapshot_id=sid,command_id='restart')
+        assert received.is_set()
     assert [a['state'] for a in final._envelope(sid)['processing_attempts']]==['interrupted','succeeded']
 
 
