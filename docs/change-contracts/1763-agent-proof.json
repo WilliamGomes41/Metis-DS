@@ -1,0 +1,20 @@
+{
+  "linear": "MET-436",
+  "github": 1763,
+  "tests": {
+    "AC1": "tests/test_semantic_passage_v1.py::test_selection_and_coverage_are_separate",
+    "AC2": "tests/test_attempt_diagnostics_v1.py::test_replay_ignores_legacy_coverage_after_verification",
+    "AC3": "tests/test_attempt_diagnostics_v1.py::test_replay_verifies_legacy_coverage_and_proposals",
+    "AC4": "tests/test_attempt_diagnostics_v1.py::test_coverage_change_requires_exact_validator_pair",
+    "AC5": "tests/test_recoverable_formation_v1.py::test_invalid_candidate_quarantines_related_candidate_not_independent_one"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "ab10117ece947c8ca3fa93a2227ea834d98c51456454c6d22d44b66405110cbd",
+    "AC2": "6bdeae8fe3634287a8fd422d9df392043eed34ad7cd4907e48b92d83214fd4d0",
+    "AC3": "b69c64cf134e7069ffeefb493db0998ccc38801bb307a9c5236f29e9d520d492",
+    "AC4": "9989e92eb9d49b303d722018efe206576865f5316d5d56afbbfefeee3ca54f4d",
+    "AC5": "40531ca2ccd59ad349a729631d46904d237cfb453f28b1b0ba8d515033ebdaa1"
+  }
+}

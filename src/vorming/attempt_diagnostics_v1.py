@@ -4,6 +4,7 @@ from __future__ import annotations
 from src.console_error import ConsoleError
 from src.deployment_identity_v1 import read_deployed_commit
 from src.integrity_kernel import stable_hash
+from src.vorming import diagnostic_hash_transition_v1 as transition
 from src.vorming.processing_document_budget_v1 import leased, document_scoped
 
 import hashlib
@@ -51,24 +52,17 @@ def _compatible_validator(recorded, current):
         return True
     if not isinstance(recorded, dict) or recorded.get("python_version") != current["python_version"]:
         return False
-    from src.vorming.diagnostic_hash_transition_v1 import (
-        ACYCLIC_SOURCE_RULES, CARD_SOURCE_RULES, CENTRALIZED_SOURCES, FORMATION_SOURCE_RULES, PREVIOUS_SOURCES,
-    )
-
     recorded_sources = stable_hash({key: value for key, value in recorded.items() if key != "python_version"})
     current_sources = stable_hash({key: value for key, value in current.items() if key != "python_version"})
-    return (
-        (recorded_sources == PREVIOUS_SOURCES and current_sources == CENTRALIZED_SOURCES)
-        or (recorded_sources in (PREVIOUS_SOURCES, CENTRALIZED_SOURCES) and current_sources == CARD_SOURCE_RULES)
-        or (
-            recorded_sources in (PREVIOUS_SOURCES, CENTRALIZED_SOURCES, CARD_SOURCE_RULES)
-            and current_sources == FORMATION_SOURCE_RULES
-        )
-        or (
-            recorded_sources in (PREVIOUS_SOURCES, CENTRALIZED_SOURCES, CARD_SOURCE_RULES, FORMATION_SOURCE_RULES)
-            and current_sources == ACYCLIC_SOURCE_RULES
-        )
+    if (recorded_sources, current_sources) == transition.COVERAGE_PARAMETER_REMOVAL:
+        return True
+    # The earlier source moves form a separate, forward-only compatibility chain.
+    moves = (
+        transition.PREVIOUS_SOURCES, transition.CENTRALIZED_SOURCES, transition.CARD_SOURCE_RULES,
+        transition.FORMATION_SOURCE_RULES, transition.ACYCLIC_SOURCE_RULES,
     )
+    return any(current_sources == target and recorded_sources in moves[:index]
+               for index, target in enumerate(moves))
 
 
 def classification(code):
@@ -202,12 +196,16 @@ def replay_diagnostic(attempt, *, input_resolver=None):
         data = resolve_validator_input(diagnostic,input_resolver)
     except (ValueError, RuntimeError) as error:
         return {"status":"unavailable","reason_code":str(error)}
+    # The archived hash covers the original input, including the retired keyword.
+    # Keep both the stored record and any resolver-owned input intact.
+    selection_input = data.copy()
+    selection_input.pop("include_coverage", None)
     if "proposal" not in diagnostic and isinstance(diagnostic.get("resolved_proposal"),dict):
         if diagnostic.get("resolved_proposal_hash") != stable_hash(diagnostic["resolved_proposal"]):
             return {"status":"unavailable","reason_code":"diagnostic_input_integrity_failed"}
         from src.vorming.semantic_passage_v1 import semantic_units_from_proposal, SemanticPassageError
         try:
-            units = semantic_units_from_proposal(**data,proposal=diagnostic["resolved_proposal"])
+            units = semantic_units_from_proposal(**selection_input, proposal=diagnostic["resolved_proposal"])
         except SemanticPassageError as error:
             return {"status":"rejected","reason_code":error.code,"finding":error.finding}
         return {"status":"validated","unit_count":len(units),"admission_authority":False}
@@ -232,7 +230,7 @@ def replay_diagnostic(attempt, *, input_resolver=None):
             blocks=semantic_source_blocks(data["fragments"]),
             evidence_blocks=semantic_source_blocks(data["evidence_fragments"]),
             field_contract_v3=data.get("field_contract_v3", False))
-        units = semantic_units_from_proposal(**deepcopy(data), proposal=proposal)
+        units = semantic_units_from_proposal(**deepcopy(selection_input), proposal=proposal)
     except SemanticPassageError as error:
         return {"status": "rejected", "reason_code": error.code, "finding": error.finding}
     return {"status": "validated", "unit_count": len(units), "admission_authority": False}

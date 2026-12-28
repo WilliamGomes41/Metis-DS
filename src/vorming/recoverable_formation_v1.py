@@ -40,7 +40,7 @@ quarantine to both endpoints, transitively, rather than disappearing silently.
 
     def validate(value):
         from src.vorming.knowledge_materialisation_v1 import materialise_knowledge_candidates
-        decisions = semantic_units_from_proposal(**validator_input, proposal=value, include_coverage=False)
+        decisions = semantic_units_from_proposal(**validator_input, proposal=value)
         units = materialise_knowledge_candidates(
             decisions,
             document_id=validator_input["document_id"],

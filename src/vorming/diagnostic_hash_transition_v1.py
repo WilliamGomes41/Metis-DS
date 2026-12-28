@@ -12,3 +12,10 @@ FORMATION_SOURCE_RULES = "f47876cbe1f240487c6fe1c730cb21b1ab6d013aa06c32f6f8b6b7
 
 # The last import cleanup preserves the exact Review source proof.
 ACYCLIC_SOURCE_RULES = "39e8134150f785fb86b5a5c6f214d2834e5e6f2007fe9ccc5e73f2a68cc493db"
+
+# MET-436: only the exact transition from 314e2c15 to the same selection
+# rules without the unused public coverage keyword. No earlier source moves.
+COVERAGE_PARAMETER_REMOVAL = (
+    "e1cede1488b174e4bfbd6825f0ff45059040d7ec62c7ce39856014f54004d03c",
+    "507baffc0ea28b3b1f6813bba468903554e9791c33bb65715fc8bee4c6e92b26",
+)
