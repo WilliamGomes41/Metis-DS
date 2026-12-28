@@ -1,0 +1,24 @@
+{
+  "linear": "MET-405",
+  "github": 1758,
+  "tests": {
+    "AC1": "tests/test_document_tree_search_v1.py::test_tree_search_keeps_help_text_after_typing",
+    "AC2": "tests/test_document_tree_search_v1.py::test_tree_search_shows_clear_link_when_there_are_hits",
+    "AC3": "tests/test_document_tree_search_v1.py::test_tree_search_result_line_names_count_and_query",
+    "AC4": "tests/test_document_tree_search_v1.py::test_tree_pagination_bar_sits_under_the_list_with_large_targets",
+    "AC5": "tests/test_document_tree_search_v1.py::test_tree_empty_search_uses_one_card_instead_of_duplicate_notice",
+    "AC6": "tests/test_console_cleanup_v1.py::test_search_reaches_later_pages_is_bounded_and_escapes_input",
+    "AC7": "tests/test_document_tree_search_v1.py::test_tree_search_and_pagination_remain_usable_on_narrow_width"
+  },
+  "after_deploy": {},
+  "project": "a60b3e27-1dd9-4a84-9913-c8b68e7a6bd8",
+  "criteria": {
+    "AC1": "bcffbae8bdf601a9ab4e84516bad4dde5690e37cefe74155a11cb39bb92f3eb9",
+    "AC2": "142026f378f8b31861f633ee68385f4ded35b6e3b038f5a1dabfa5df24425cb3",
+    "AC3": "b58f10ed2ab3d990bd95745ce81bf58faac4970ae2cf6f9e31f20f7e6582dcc9",
+    "AC4": "df84c0f0eed549887a0240dc3149a1f3f784256a795e9984725e091df5632123",
+    "AC5": "a91c1578f1bc743476714a70b4716f38e877530e39e6cb7f03c66e93ead4dcc7",
+    "AC6": "0ac4c7ffc8343b7ad75e19cb688ee59185db30ee90836a8c779afd39b049c009",
+    "AC7": "b5b1e2308f10143dd4e22f88c685cacb122583ffdb9835eb8db2e021b2c55090"
+  }
+}
