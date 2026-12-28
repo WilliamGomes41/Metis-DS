@@ -7,10 +7,13 @@ unreachable from production ingest until an accepted protocol change.
 # release-control-evidence: scope/belofte
 # release-control-evidence: kwaliteit
 # release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
 from copy import deepcopy
 from pathlib import Path
 
@@ -99,10 +102,51 @@ def _proposal(src):
             "result_bundles": [], "unresolved": []}
 
 
-def _construct(frozen, proposal):
+def _construct(frozen, proposal, *, annotation=None):
     return construct(proposal, document_id="doc", title="Boom", family="f", class_="beslisboom",
                      content_kind="pdf", fragments=deepcopy(frozen["fragments"]),
-                     inventory=frozen["inventory"], model="test-model")
+                     inventory=frozen["inventory"], model="test-model" if annotation is None else None,
+                     annotation=annotation)
+
+
+def test_tree_spec_preserves_serialized_model_and_annotation_output(tmp_path):
+    from src.vorming.human_annotation_decision_tree_v1 import INPUT_CONTRACT, proposal_from_entries
+
+    frozen = _tree_pdf(tmp_path)
+    entries = _proposal(_Source(frozen))
+    model = _construct(frozen, entries)
+    entries["contract"] = INPUT_CONTRACT
+    for unit in entries["units"]:
+        del unit["quoted_text"]
+    proposal = proposal_from_entries(entries, fragments=frozen["fragments"], inventory=frozen["inventory"])
+    human = _construct(frozen, proposal, annotation={"actor": "reviewer", "annotation_seal_id": "seal-1"})
+
+    # Captured on 26cb5d7a before sharing document_spec. Keep field order significant.
+    for result, expected in (
+        (model, "f2cad1f92aec47d4a1ab6624dfbd20e090489c80d2ab1bc0fd34114415e68e73"),
+        (human, "6a53d0c7a11dbe0357124b7ff45505a3447a8cf15d020007c3f058a609ad0fca"),
+    ):
+        encoded = json.dumps(result["spec"], ensure_ascii=False, separators=(",", ":")).encode()
+        assert hashlib.sha256(encoded).hexdigest() == expected
+    assert model["graph_plan"] == human["graph_plan"]
+
+
+def test_tree_uses_shared_document_spec_with_materialised_units(tmp_path, monkeypatch):
+    from unittest.mock import Mock, sentinel
+
+    from src.vorming import decision_tree_construction_v1 as tree
+    from src.vorming import knowledge_materialisation_v1 as materialiser
+    from src.vorming.document_spec_v1 import document_spec
+
+    frozen = _tree_pdf(tmp_path)
+    proposal = _proposal(_Source(frozen))
+    candidates = _construct(frozen, proposal)["spec"]["objects"][1:]
+    monkeypatch.setattr(materialiser, "materialise_knowledge_candidates", Mock(return_value=candidates))
+    assert tree.document_spec is document_spec
+    shared = Mock(return_value=sentinel.spec)
+    monkeypatch.setattr(tree, "document_spec", shared)
+    assert _construct(frozen, proposal)["spec"] is sentinel.spec
+    assert shared.call_args.kwargs["units"] is candidates
 
 
 def test_candidate_route_binds_literal_units_labels_and_conditions(tmp_path):
@@ -127,12 +171,19 @@ def test_candidate_route_binds_literal_units_labels_and_conditions(tmp_path):
 
 def test_sole_materialiser_owns_text_identity_and_mapping(tmp_path, monkeypatch):
     frozen = _tree_pdf(tmp_path)
-    proposal = _proposal(_Source(frozen))
+    src = _Source(frozen)
+    proposal = _proposal(src)
     construction = _construct(frozen, proposal)
     decisions = [{"decision_kind": "semantic_selection", "selection_origin": "proposal_selected",
                   "spans": u["spans"], "source_text": u["quoted_text"]} for u in proposal["units"]]
     direct = materialise_knowledge_candidates(decisions, document_id="doc", fragments=frozen["fragments"])
     produced = construction["spec"]["objects"][1:]
+    assert produced[0]["source_fragment_ids"] == [src.fid["Is er sprake van een"], src.fid["mantelzorger?"]]
+    for candidate in produced:
+        passage = candidate["semantic_passage"]
+        assert passage["formation_mode"] == FORMATION_MODE
+        assert passage["model"] == "test-model"
+        assert passage["proposal_hash"] == construction["proposal_hash"]
     assert [(c["object_id"], c["clean_text"], c["source_fragment_ids"], c["semantic_passage"]["source_mapping"])
             for c in produced] == [(c["object_id"], c["clean_text"], c["source_fragment_ids"],
                                     c["semantic_passage"]["source_mapping"]) for c in direct]
@@ -225,13 +276,20 @@ def test_result_bundles_and_page_transitions_are_source_checked(tmp_path):
                           src.unit("ref", "Verwijs naar de huisarts.", "outcome")],
                 "connections": [{"ref": "t1", "from": "adv", "to": "ref", "kind": "page_transition",
                                  "label_span": None, "evidence_ids": [transition]}],
-                "context_bindings": [],
+                "context_bindings": [{"ref": "k1", "context": "m1", "applies_to": ["adv"]}],
                 "result_bundles": [{"ref": "b1", "container": "adv", "members": ["m1", "m2"]}],
                 "unresolved": []}
     construction = _construct(frozen, proposal)
     assert construction["relation_findings"] == []
     assert construction["result_bundle_issues"] == []
-    assert len(construction["graph_plan"]["edges"]) == 1
+    q, adv, m1, m2, ref = [obj["object_id"] for obj in construction["spec"]["objects"][1:]]
+    assert construction["references"] == {"q": q, "adv": adv, "m1": m1, "m2": m2, "ref": ref}
+    assert construction["context_bindings"] == [{"context": m1, "applies_to": [adv]}]
+    assert construction["result_bundles"] == [{"container": adv, "members": [m1, m2]}]
+    plan = construction["graph_plan"]
+    assert plan["entrypoints"] == [q]
+    assert plan["unresolved"] == [HUMAN_CONFIRMATION]
+    assert [(e["from"], e["to"], e["evidence_ids"]) for e in plan["edges"]] == [(adv, ref, [transition])]
     arm = candidate_arm(frozen, proposal, model="test-model")
     # The current graph validator accepts only graphic/export relation evidence:
     # a page transition stays a publication blocker until it is extended.
@@ -244,6 +302,13 @@ def test_result_bundles_and_page_transitions_are_source_checked(tmp_path):
     construction = _construct(frozen, wrong)
     assert construction["result_bundle_issues"]
     assert construction["relation_findings"][0]["codes"] == ["page_transition_unverified"]
+    assert construction["graph_plan"]["unresolved"] == [
+        HUMAN_CONFIRMATION, f"page_transition_unverified:{adv}->{ref}", f"result_bundle_unverified:{adv}",
+    ]
+    wrong["connections"][0]["to"] = "missing"
+    with pytest.raises(DecisionTreeProposalError) as error:
+        _construct(frozen, wrong)
+    assert error.value.code == "decision_proposal_endpoint_unknown"
 
 
 def test_acceptance_comparison_and_preregistered_decision(tmp_path):
