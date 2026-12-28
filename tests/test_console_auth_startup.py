@@ -4,9 +4,12 @@
 # release-control-evidence: toegang
 # release-control-evidence: beschikbaarheid
 # release-control-evidence: opslag recovery
+# release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+import hashlib
 import json
+import secrets
 import traceback
 
 import pytest
@@ -14,8 +17,27 @@ from fastapi.testclient import TestClient
 
 from src import console_asgi
 from src.console_entra_v1 import EntraConfig
-from src.deploy_identity_v1 import PRODUCTION_APP, PRODUCTION_IDENTITY, TEST_APP, TEST_IDENTITY
-from tests.test_console_entra_v1 import CLIENT, TENANT, USER, ORIGIN, FakeMicrosoft, claims, login
+from src.console_error import ConsoleError
+from src.deploy_identity_v1 import (
+    PRODUCTION_APP,
+    PRODUCTION_IDENTITY,
+    TEST_APP,
+    TEST_IDENTITY,
+)
+from src.publication.canonical_publication_postgres_v1 import (
+    PostgresCanonicalPublicationStore,
+)
+from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter
+from tests.test_console_entra_v1 import (
+    CLIENT,
+    ORIGIN,
+    TENANT,
+    USER,
+    FakeMicrosoft,
+    claims,
+    login,
+)
+from tests.test_workflow_chain_recovery_v1 import _install_schema
 
 
 @pytest.fixture
@@ -47,7 +69,7 @@ def production(monkeypatch):
     ("CONSOLE_PUBLIC_ORIGIN", "https://host:synthetic-canary"),
     ("METIS_ENTRA_ACCOUNT_BINDINGS_JSON", "synthetic-canary"),
     ("METIS_ENTRA_ACCOUNT_BINDINGS_JSON", json.dumps({USER: " "})),
-    ("METIS_ENTRA_ACCOUNT_BINDINGS_JSON", '{"%s":"a","%s":"b"}' % (USER, USER)),
+    ("METIS_ENTRA_ACCOUNT_BINDINGS_JSON", f'{{"{USER}":"a","{USER}":"b"}}'),
     ("METIS_DEPLOY_IDENTITY", "synthetic-canary"),
     ("METIS_DEPLOY_ENVIRONMENT", "test"), ("METIS_DEPLOY_IDENTITY", TEST_IDENTITY),
 ])
@@ -105,9 +127,6 @@ def test_azure_without_site_cannot_opt_into_local_auth(marker, production, monke
 
 
 def test_production_restart_and_restore(production_environment, production, monkeypatch, complete_postgres, capfd):
-    from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
-    from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter
-    from tests.test_workflow_chain_recovery_v1 import _install_schema
     from tests.test_publication_chain_recovery_v1 import FakeBlobStore
 
     monkeypatch.setenv("METIS_CANONICAL_DB_DSN", complete_postgres.dsn)
@@ -131,7 +150,12 @@ def test_production_restart_and_restore(production_environment, production, monk
         app = console_asgi.build_app()
         kernel = app.state.operations_kernel
         assert [a["account_id"] for a in kernel.list_accounts()] == [reviewer]
+        with pytest.raises(ConsoleError, match="entra_local_auth_disabled"):
+            kernel.authenticate("anne", "local-password")
+        with pytest.raises(ConsoleError, match="entra_local_auth_disabled"):
+            kernel.create_account("unexpected-local", "synthetic", ["reviewer"])
         store = kernel.workflow_identity_store
+        assert store.account_by_username("unexpected-local") is None
         app.state.microsoft_login = provider = FakeMicrosoft()
         client = TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
         if phase == "start":
@@ -188,3 +212,73 @@ def test_recognised_test_site_with_matching_hostname(host, production, monkeypat
     monkeypatch.setenv("WEBSITE_HOSTNAME", host)
     monkeypatch.setenv("METIS_CONSOLE_AUTH", "local")
     assert EntraConfig.from_environ(ORIGIN) is None
+
+
+def test_local_bootstrap_survives_restart_without_password_reset(production_environment, monkeypatch):
+    monkeypatch.setenv("CONSOLE_BOOTSTRAP_USERNAME", "local-owner")
+    monkeypatch.setenv("CONSOLE_BOOTSTRAP_PASSWORD", "synthetic-original")
+    first = console_asgi.build_app().state.operations_kernel
+    owner = first.authenticate("local-owner", "synthetic-original")["account_id"]
+
+    monkeypatch.setenv("CONSOLE_BOOTSTRAP_PASSWORD", "synthetic-replacement")
+    restarted = console_asgi.build_app().state.operations_kernel
+    assert [a["account_id"] for a in restarted.list_accounts()] == [owner]
+    with pytest.raises(ConsoleError, match="invalid_credentials"):
+        restarted.authenticate("local-owner", "synthetic-replacement")
+    assert restarted.authenticate("local-owner", "synthetic-original")["account_id"] == owner
+
+
+def test_local_account_storage_and_public_projection(production_environment):
+    kernel, _ = console_asgi.compose_console()
+    store = kernel.workflow_identity_store
+    password = "synthetic-same-input"
+    owner = kernel.create_account("owner", password, ["publisher"])
+    managed = kernel.create_managed_account(
+        actor_id=owner["account_id"], username="managed", password=password, roles=["reviewer"],
+    )
+    for public in [owner, managed, *kernel.list_accounts()]:
+        assert not {"password", "password_salt", "password_hash"}.intersection(public)
+    records = [store.account_by_id(a["account_id"]) for a in (owner, managed)]
+    assert len({r["password_salt"] for r in records if r["password_salt"]}) == 2
+    assert len({r["password_hash"] for r in records if r["password_hash"]}) == 2
+
+    # Independent legacy fixture. A change to the default must not lock out existing accounts.
+    salt = secrets.token_bytes(16)
+    store.create_account({
+        "account_id": "acc-synthetic", "username": "legacy", "display_name": "Legacy",
+        "roles": ["reviewer"], "created_at": "2026-01-01T00:00:00Z",
+        "password_salt": salt.hex(),
+        "password_hash": hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 80_000).hex(),
+    })
+    with pytest.raises(ConsoleError, match="invalid_credentials"):
+        kernel.authenticate("legacy", "synthetic-other")
+    assert kernel.authenticate("legacy", password)["account_id"] == "acc-synthetic"
+
+
+def test_local_restore_before_and_after_retirement(production_environment, complete_postgres):
+    from src.workflows.account_retirement_v1 import retire_account
+
+    kernel, _ = console_asgi.compose_console()
+    owner = kernel.create_account("owner", "synthetic-owner", ["publisher"])
+    reviewer = kernel.create_account("reviewer", "synthetic-review", ["reviewer"])["account_id"]
+    token = kernel.authenticate("reviewer", "synthetic-review")["token"]
+    adapter = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(complete_postgres))
+    before = adapter.export_state()
+    with kernel.workflow_identity_store._connect() as con:
+        retire_account(con, account_id=reviewer, actor_id=owner["account_id"], reason="Test complete", apply=True)
+    after = adapter.export_state()
+
+    for snapshot, retired in ((before, False), (after, True)):
+        _install_schema(complete_postgres.dsn)
+        adapter.restore_state(snapshot)
+        restored = console_asgi.build_app().state.operations_kernel
+        with pytest.raises(ConsoleError, match="not_authenticated"):
+            restored.session_account(token)
+        record = restored.workflow_identity_store.account_by_id(reviewer)
+        assert bool(record["retirement"]) is retired
+        if retired:
+            assert record["password_salt"] == record["password_hash"] == ""
+            with pytest.raises(ConsoleError, match="invalid_credentials"):
+                restored.authenticate("reviewer", "synthetic-review")
+        else:
+            assert restored.authenticate("reviewer", "synthetic-review")["account_id"] == reviewer

@@ -1,0 +1,18 @@
+{
+  "linear": "MET-431",
+  "github": 1753,
+  "tests": {
+    "AC1": "tests/test_console_auth_startup.py::test_local_bootstrap_survives_restart_without_password_reset",
+    "AC2": "tests/test_console_auth_startup.py::test_production_restart_and_restore",
+    "AC3": "tests/test_console_auth_startup.py::test_local_account_storage_and_public_projection",
+    "AC4": "tests/test_console_auth_startup.py::test_local_restore_before_and_after_retirement"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "2f978533f5f9bd44fdee7751a0306e845e0b6789018f68e1d07a1b4727373161",
+    "AC2": "cdc40d0fec483ceda89467c7a68e8a656bd63e61b97f8c626024dcdc7a8f9d77",
+    "AC3": "d4c2a5fccf8d9cc3abd0bdf207bcc2a36d28eb5b0c930a9d53817f51cd86c327",
+    "AC4": "76ec81b813e0eb9192d8be0e54725c8418543a9d6a4002e6a91f7cc57365930a"
+  }
+}
