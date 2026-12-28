@@ -785,11 +785,12 @@ def check_budget(count, browsers, remaining, reason, *, characterization=False):
 def pytest_configure(config):
     # The deadline belongs to the scheduler, not to the evidence environment.
     config.metis_observed = set()
-    if config.getoption("--metis-browser-plan"):
+    if config.getoption("--metis-browser-plan") or config.getoption("--metis-local-plan"):
         if not config.option.collectonly:
-            raise ValueError("Browser planning requires --collect-only")
+            raise ValueError("Planning requires --collect-only")
         config.metis_collected = []
-        return
+        if config.getoption("--metis-browser-plan"):
+            return
     config.metis_deadline = float(os.environ.pop("METIS_LOCAL_DEADLINE"))
 
 
@@ -802,16 +803,26 @@ def pytest_collection_finish(session):
     # Loaded explicitly only by the local move runner, after parametrization.
     import pytest
     plan = session.config.getoption("--metis-browser-plan")
-    if plan:
+    local = session.config.getoption("--metis-local-plan")
+    if plan or local:
         if sorted(session.config.metis_collected) != sorted(item.nodeid for item in session.items):
-            raise pytest.UsageError("Incomplete browser collection")
+            raise pytest.UsageError("Incomplete test collection")
+        if local:
+            from scripts.pytest_overlap import collection_context
+            Path(local).write_text(json.dumps({
+                "nodes": session.config.metis_collected,
+                "browsers": sum(item.get_closest_marker("browser") is not None for item in session.items),
+                "context": collection_context(session.config),
+            }))
+            return
         rows = []
         for item in session.items:
             mark = item.get_closest_marker("browser")
             rows.append((item.nodeid, mark.kwargs.get("requires", "module") if mark else None))
         Path(plan).write_text(json.dumps(rows))
         return
-    browsers = sum(Path(item.path).name.startswith("test_browser") for item in session.items)
+    browsers = sum(Path(item.path).name.startswith("test_browser") or item.get_closest_marker("browser") is not None
+                   for item in session.items)
     try:
         check_budget(len(session.items), browsers,
                      session.config.metis_deadline - time.monotonic(),
@@ -860,6 +871,7 @@ def error_routes(changes, mapped, selected):
 def pytest_addoption(parser):
     parser.addoption("--metis-route-proof")
     parser.addoption("--metis-browser-plan")
+    parser.addoption("--metis-local-plan")
 
 
 def pytest_runtest_call(item):
@@ -896,10 +908,20 @@ def pytest_sessionfinish(session, exitstatus):
             print(f"Verified mapped HTTP responses: {len(required)}")
 
 
-def run_tests(paths, overlap=None, route_proof=None):
+def run_tests(paths, overlap=None, route_proof=None, *, characterization=False):
+    if os.environ.get("METIS_LOCAL_WORKERS") == "3":
+        from scripts import parallel_local_verification as parallel
+        if parallel.eligible(paths, overlap, route_proof):
+            return parallel.run(paths, overlap, run_serial, check_budget, characterization)
+    return run_serial(paths, overlap, route_proof)
+
+
+def run_serial(paths, overlap=None, route_proof=None, *, isolated_cache=False):
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "results.xml"
         plugin = ["-p", "scripts.pytest_overlap"] if overlap else []
+        if isolated_cache:
+            plugin += ["-o", f"cache_dir={directory}/cache"]
         if route_proof:
             plugin += ["--metis-route-proof", json.dumps(route_proof)]
         if "METIS_LOCAL_DEADLINE" in os.environ:
@@ -1063,7 +1085,7 @@ def main():
         if selected or any(affected(changes)):
             parser.error("No consumers found for changed bindings. Add focused regression tests.")
     proof = (sorted(routes), args.mapped) if routes else None
-    result = run_tests(nodes, args.overlap, proof) if nodes else 0
+    result = run_tests(nodes, args.overlap, proof, characterization=bool(coverage)) if nodes else 0
     if not result and coverage and check_characterization():
         return 1
     if git("rev-parse", "HEAD") != head or git("status", "--porcelain", "--", *scope):

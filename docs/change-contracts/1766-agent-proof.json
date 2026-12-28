@@ -1,0 +1,20 @@
+{
+  "linear": "MET-438",
+  "github": 1766,
+  "tests": {
+    "AC1": "tests/test_parallel_local_verification.py::test_complete_parallel_evidence",
+    "AC2": "tests/test_parallel_local_verification.py::test_inconsistent_reports_are_rejected",
+    "AC3": "tests/test_parallel_local_verification.py::test_failed_worker_never_publishes_evidence",
+    "AC4": "tests/test_parallel_local_verification.py::test_one_deadline_for_all_workers",
+    "AC5": "tests/test_parallel_local_verification.py::test_budget_and_serial_boundaries"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "83d17340dd7dad3d874f2882b0e8f31fec033f7c730bbd7d4018813d205f10a4",
+    "AC2": "44db5df22e64cbaa47c24e6996a3e4d84b730aad7d66f63b0878857939c234af",
+    "AC3": "b353573a683c14bb7062d55fad9be55c50848e7d09305274a359a1b0d42c0055",
+    "AC4": "d9bbcf4fc2b47114f9c9c4439ab6407b7c8379bfcc004f0758b671b676c07137",
+    "AC5": "ef1578c25c505eb77b46eb2104615a27bbbebf1851dc714ce769279303ff1a7e"
+  }
+}
