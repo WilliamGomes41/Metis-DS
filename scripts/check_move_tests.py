@@ -739,6 +739,70 @@ def collect_browser_sample(paths, required=()):
         return browser_sample(paths, json.loads(report.read_text()), required)
 
 
+def changed_cases(path, before, after, helpers=(), required=()):
+    """Run changed functions with every parameter. Ambiguous changes keep the file."""
+    if not before:
+        return [path]
+
+    def split(source):
+        functions, other, shared = {}, [], set()
+        for item in ast.parse(source, path).body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name not in functions:
+                functions[item.name] = item
+            elif isinstance(item, ast.ImportFrom) and item.module in helpers and not item.level:
+                shared.update(name for name, _ in imports(item, path))
+            else:
+                other.append(ast.dump(item))
+        return functions, other, shared
+
+    old, prior, old_shared = split(before)
+    new, current, shared = split(after)
+    if prior != current or old.keys() - new.keys() or old_shared - shared or "*" in shared:
+        return [path]
+    changed = {name for name in new if name not in old or ast.dump(new[name]) != ast.dump(old[name])}
+    # A top-level helper import alone is not proof: exercise its callers.
+    names = shared | {ref.rsplit(".", 1)[-1] for ref in required}
+    names.update(alias for alias, ref in bindings(ast.parse(after), path) if ref in required)
+    for name, body in new.items():
+        if any((isinstance(n, ast.Name) and n.id in names)
+               or (isinstance(n, ast.Attribute) and n.attr in names)
+               or (isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in names)
+               for n in ast.walk(body)):
+            changed.add(name)
+    cases = {name for name in changed if name.startswith("test_")}
+    # Retain a caller for each changed helper, including pytest fixture parameters.
+    for helper in sorted(changed - cases):
+        users = [name for name, body in new.items() if name.startswith("test_")
+                 and any((isinstance(node, ast.Name) and node.id == helper)
+                         or (isinstance(node, ast.arg) and node.arg == helper) for node in ast.walk(body))]
+        if not users:
+            return [path]
+        if cases.isdisjoint(users):
+            cases.add(users[0])
+    return [f"{path}::{name}" for name in sorted(cases)] or [path]
+
+
+def shared_fixture_plan(paths, tests, selected, changed, changes, previous, required, mapped, risk):
+    """Only specialize an indirect root conftest fan-out. CI still uses select()."""
+    root = "tests/conftest.py"
+    if (not mapped or not risk.strip() or not required or not changes or root not in selected
+            or CONSOLE_STARTUP.intersection(changed)
+            or any((not p.endswith(".py") and p != BASELINE) or Path(p).name == "conftest.py"
+                   or Path(p).name.startswith(("test_browser", "browser_"))
+                   or p.startswith("tests/") and p != BASELINE and p not in tests for p in changed)
+            or any(changed_routes(*pair) for pair in changes.values())
+            or any(root not in selected[p] for p in paths)):
+        return None
+    direct = [p for p in paths if p in changed]
+    # The root dependency by itself cannot witness a changed signature or helper.
+    evidence = {p: reasons - {root} for p, reasons in selected.items()}
+    helpers = {p for p in changed if p in tests and p not in direct}
+    if not direct or not helpers.intersection(selected[root]) or missing_evidence(evidence, direct, tests, required | helpers):
+        return None
+    modules = {module(p) for p in helpers}
+    return [node for path in direct for node in changed_cases(path, previous(path), tests[path], modules, required)]
+
+
 def include_mapped(nodes, mapped):
     result = list(nodes)
     for node in mapped:
@@ -1063,7 +1127,12 @@ def main():
         selected = {path: reasons - {f"route {url}" for _, url in routes}
                     for path, reasons in selected.items()}
         paths = [p for p in paths if selected[p]]
-    if browser_scope(changed, tests, previous):
+    focused = shared_fixture_plan(paths, tests, selected, changed, changes, previous, required,
+                                  args.mapped, os.environ.get("METIS_LOCAL_RISK", ""))
+    if focused:
+        local = focused
+        print(f"Shared fixture: {len(local)} changed targets, {len(paths)} files in CI")
+    elif browser_scope(changed, tests, previous):
         direct = [path for path in paths if path in changed]
         if not direct:
             parser.error("Browser setup needs focused regression tests")

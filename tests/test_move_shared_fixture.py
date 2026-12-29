@@ -1,0 +1,70 @@
+"""Local scope for an indirect root fixture dependency.
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
+"""
+from scripts import check_move_tests as guard
+from scripts import ci_move_proof
+
+ROOT = "tests/conftest.py"
+DIRECT = "tests/test_direct.py"
+OTHER = "tests/test_other.py"
+HELPER = "tests/input_support.py"
+SOURCE = "src/upload.py"
+BEFORE = """from tests.input_support import submit
+def helper(): return 1
+def test_upload(): submit()
+def test_helper(): helper()
+def test_stable(): pass
+"""
+AFTER = BEFORE.replace("return 1", "return 2").replace("submit()", "submit(1)") + "def test_added(): pass\n"
+
+
+def example():
+    changes = {SOURCE: ("def send(): pass", "def send(version): pass")}
+    tests = {
+        ROOT: "from tests.input_support import submit",
+        HELPER: "from src.upload import send\ndef submit(version): send(version)",
+        DIRECT: AFTER,
+        OTHER: "def test_independent(): pass",
+    }
+    changed = [SOURCE, HELPER, DIRECT]
+    required = set()
+    selected = guard.select(changes, tests, changed, required=required)
+    return dict(paths=[DIRECT, OTHER], tests=tests, selected=selected, changed=changed,
+                changes=changes, previous=lambda path: BEFORE, required=required,
+                mapped=[OTHER + "::test_independent"], risk="Upload changes shared fixture")
+
+
+def test_shared_fixture_keeps_local_evidence():
+    args = example()
+    local = guard.shared_fixture_plan(**args)
+    assert guard.include_mapped(local, args["mapped"]) == [
+        DIRECT + "::test_added", DIRECT + "::test_helper", DIRECT + "::test_upload",
+        OTHER + "::test_independent",
+    ]
+    assert guard.changed_cases(DIRECT, None, AFTER) == [DIRECT]
+    assert guard.changed_cases(DIRECT, BEFORE, AFTER + "SETTING = True") == [DIRECT]
+
+
+def test_uncertain_scope_keeps_full_selection():
+    args = example()
+    for extra in (ROOT, "tests/browser_support.py", "tests/check.js", "tests/deleted.py"):
+        assert guard.shared_fixture_plan(**{**args, "changed": args["changed"] + [extra]}) is None
+    for override in (dict(risk="  "), dict(mapped=[]), dict(required=set()),
+                     dict(changes={SOURCE: ("", "@app.get('/upload')\ndef read(): pass")})):
+        assert guard.shared_fixture_plan(**{**args, **override}) is None
+    args["selected"][OTHER].remove(ROOT)
+    assert guard.shared_fixture_plan(**args) is None
+
+
+def test_ci_selection_and_missing_evidence_are_preserved():
+    args = example()
+    changes = {**args["changes"], DIRECT: (BEFORE, AFTER), HELPER: ("", args["tests"][HELPER])}
+    assert ci_move_proof.selection(changes, args["tests"]) == {DIRECT, OTHER}
+    args["tests"][DIRECT] = BEFORE + "def test_unrelated(): pass\n"
+    assert DIRECT + "::test_upload" in guard.shared_fixture_plan(**args)
+    args["selected"][DIRECT] = {ROOT, "changed"}
+    assert guard.shared_fixture_plan(**args) is None
+    assert guard.missing_evidence(args["selected"], args["paths"], args["tests"], {"missing"}) == {"missing"}
