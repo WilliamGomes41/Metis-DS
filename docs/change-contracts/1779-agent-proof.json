@@ -1,0 +1,16 @@
+{
+  "linear": "MET-453",
+  "github": 1779,
+  "tests": {
+    "AC1": "tests/test_move_shared_fixture.py::test_shared_fixture_keeps_local_evidence",
+    "AC2": "tests/test_move_shared_fixture.py::test_uncertain_scope_keeps_full_selection",
+    "AC3": "tests/test_move_shared_fixture.py::test_ci_selection_and_missing_evidence_are_preserved"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "87985c9a0f8fc329b6148a76ac3ad76af991beb6a8c0d8eabaa34568969a555c",
+    "AC2": "95fde1e72480237086e608fc8dd0678bd464ff616336aaaf5db96314fcf3223c",
+    "AC3": "0c3f47dd90835b066c2e713091a8357147d57d9109a5b8da6baa168c7de08138"
+  }
+}
