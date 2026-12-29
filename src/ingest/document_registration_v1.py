@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.console_error import ConsoleError
+from src.vorming.processing_retry_v1 import admission_closed
 from src.integrity_kernel import stable_hash
 from src.request_diagnostics_v1 import diagnostic_phase
 from src.vorming.decision_tree_contract_v1 import ANNOTATION_ROUTE
@@ -148,7 +149,6 @@ def register_source(
             return console._durable_receipt(prior), False
 
     if start_processing:
-        from src.vorming.processing_retry_v1 import admission_closed
         if admission_closed():
             raise ConsoleError("processing_admission_closed")
 
