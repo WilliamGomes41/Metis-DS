@@ -196,6 +196,28 @@ class PostgresWorkflowDocumentStore:
     document_context = annotation_document_context_postgres_v1
     annotation_sharing = annotation_sharing_postgres_v1
 
+    def processing_trace_input(self, header):
+        """Read stored trace fields without loading model calls, raw pages or quality archives."""
+        result = self.formation_input(header)
+        with self._connect() as con:
+            rows = con.execute("""
+                SELECT a.payload - 'diagnostic' AS attempt,
+                       a.payload->'diagnostic'->'origin_request_id' AS origin_request_id,
+                       a.payload->'diagnostic'->'origin_runtime' AS origin_runtime,
+                       a.payload->'diagnostic'->'execution_runtime' AS execution_runtime,
+                       a.payload->'diagnostic'->'extraction_checkpoint' AS extraction_checkpoint,
+                       a.payload->'diagnostic'->'omitted_evidence' AS omitted_evidence,
+                       (SELECT jsonb_agg(jsonb_build_object('phase', c.phase, 'at', c.recorded_at)
+                                        ORDER BY c.checkpoint_id)
+                          FROM workflow.processing_checkpoints c WHERE c.attempt_id=a.attempt_id) AS checkpoints,
+                       (SELECT c.payload->'formation_timings' FROM workflow.processing_checkpoints c
+                         WHERE c.attempt_id=a.attempt_id AND c.payload ? 'formation_timings'
+                         ORDER BY c.checkpoint_id DESC LIMIT 1) AS formation_timings
+                FROM workflow.processing_attempts a WHERE a.snapshot_id=%s ORDER BY a.started_at,a.attempt_id
+            """, (header['snapshot_id'],)).fetchall()
+        result['processing_attempts'] = [{**row.pop('attempt'), 'diagnostic': row} for row in rows]
+        return result
+
     def annotation_provenance(self, document):
         # Only use the exact revisions from the authorized overview, even during concurrent edits.
         with self._connect() as con:

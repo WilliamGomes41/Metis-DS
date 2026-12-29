@@ -310,7 +310,9 @@ def test_malformed_json_output_survives_before_parsing():
     assert replay_diagnostic(attempt)["reason_code"] == "diagnostic_input_not_recorded"
 
 
-def test_expired_attempt_is_interrupted_and_late_checkpoint_is_rejected(tmp_path, *, production_console):
+def test_expired_attempt_is_interrupted_and_late_checkpoint_is_rejected(tmp_path, monkeypatch, *, production_console):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     from tests.test_attempt_diagnostics_postgres import bound, ingest
     console = production_console(processing_binder=bind_fixture_selections, root=tmp_path, source_store=tmp_path/"sources", runtime=tmp_path/"runtime")
     bound(console)
@@ -325,6 +327,8 @@ def test_expired_attempt_is_interrupted_and_late_checkpoint_is_rejected(tmp_path
 
 
 def test_failed_diagnostic_write_stops_before_provider(tmp_path, monkeypatch, *, production_console):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     from tests.test_attempt_diagnostics_postgres import bound, ingest
     console = production_console(processing_binder=bind_fixture_selections, root=tmp_path, source_store=tmp_path/"sources", runtime=tmp_path/"runtime")
     bound(console)

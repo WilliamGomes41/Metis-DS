@@ -54,7 +54,8 @@ def execute(system):
                     object_ids=ids,expected_revision=_revision(sid,generation), assessment=affirmative_assessment(), evidence_not_applicable=True)
 
 
-@pytest.mark.parametrize('change', ['role','identity','roster','policy','source','quality','native0','binding','new_inbound'])
+@pytest.mark.parametrize('change, review_system', [(key, 'inline' if key in {'roster','policy','source','quality'} else 'current')
+    for key in ('role','identity','roster','policy','source','quality','native0','binding','new_inbound')], indirect=['review_system'], ids=['role','identity','roster','policy','source','quality','native0','binding','new_inbound'])
 def test_changed_preparation_inputs_refuse_without_overwriting_winner(review_system, monkeypatch, change):
     console,_client,sid,actor,ids=review_system
     command=execute(review_system)
@@ -63,6 +64,7 @@ def test_changed_preparation_inputs_refuse_without_overwriting_winner(review_sys
     actor_name=console._account(actor)['display_name']
     def mutation():
         with console.workflow_document_store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             if change=='role':con.execute("UPDATE workflow.accounts SET roles=ARRAY['researcher']::text[] WHERE account_id=%s",(actor,))
             elif change=='identity':con.execute("UPDATE workflow.accounts SET display_name='Changed reviewer' WHERE account_id=%s",(actor,))
             elif change=='native0':con.execute('UPDATE workflow.document_objects SET payload=payload WHERE snapshot_id=%s AND object_id=%s',(sid,ids[0]))
@@ -206,6 +208,7 @@ def test_prepared_write_handle_cannot_bypass_physical_or_owner_guard(review_syst
     elif kind=='wrong_snapshot':sid='another-snapshot'
     elif kind=='stale':
         with store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute('UPDATE workflow.document_objects SET payload=payload WHERE snapshot_id=%s AND object_id=%s',
                         (sid,before[0]['object_id']))
     winner=durable(console,review_system[2])

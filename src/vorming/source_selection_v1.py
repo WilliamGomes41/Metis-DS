@@ -105,8 +105,11 @@ def reserve_selection(console, *, actor_id, snapshot_id, command_id, expected_re
         if envelope.get("successor_guard"):
             from src.review.decision_successor_v1 import assert_parent_current
             assert_parent_current(console, envelope)
-        envelope["processing_configuration"] = (assert_resume_configuration(console, envelope)
-                                                    if kind == "resume" else processing_configuration.configuration(console))
+        if kind == "resume":
+            envelope["processing_configuration"] = assert_resume_configuration(console, envelope)
+        elif not (command_id == "ingest-" + snapshot_id and not envelope.get("processing_attempts")
+                  and envelope.get("processing_configuration")):
+            envelope["processing_configuration"] = active_configuration(console)
         attempt, fresh = reserve(envelope, command_id=command_id, actor_id=actor_id,
                                  revision=revision, clock=now(), limits=console._processing_limits(), kind=kind)
         if fresh:

@@ -166,7 +166,7 @@ def console_v3_story(tmp_path, make_console, *, production_app):
         assert 'recommendation_coverage.csv' in archive.namelist()
     restarted.reextract_unpublished(actor_id=author['account_id'], snapshot_id=sid)
     assert len(calls) == 2
-    assert len(restarted._envelope(sid)['semantic_replay']['provider_evidence']['supplementary_calls']) == 1
+    assert len(restarted._processing_history_envelope(sid)['semantic_replay']['provider_evidence']['supplementary_calls']) == 1
     before, revision = restarted.snapshot_objects(sid, include_blocked=True), restarted.objects_revision(sid)
     fail.append(True)
     env[LLM_MODEL_ENV] = 'different-model'
@@ -174,7 +174,7 @@ def console_v3_story(tmp_path, make_console, *, production_app):
         restarted.reextract_unpublished(actor_id=author['account_id'], snapshot_id=sid)
     assert restarted.snapshot_objects(sid, include_blocked=True) == before
     assert restarted.objects_revision(sid) == revision
-    assert restarted._envelope(sid)['processing_attempts'][-1]['state'] == 'failed'
+    assert restarted._processing_history_envelope(sid)['processing_attempts'][-1]['state'] == 'failed'
 
 
 def test_console_v3_survives_restart_replays_and_failed_replacement_is_atomic(tmp_path, *, production_app, production_console):

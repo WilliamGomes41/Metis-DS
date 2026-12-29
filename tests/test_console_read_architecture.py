@@ -20,6 +20,8 @@ from tests.test_insight_v1 import _login
 
 @pytest.mark.parametrize("evidence_records", [4000, 40000])
 def test_insight_overview_never_loads_full_documents_or_objects(tmp_path, production_console, production_app, monkeypatch, evidence_records):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
     env = store.get_envelope(sid)
@@ -355,12 +357,12 @@ def test_dispatch_expiry_scan_respects_bound(tmp_path, production_console):
         target = receipt['snapshot_id']
         console.reserve_source_selection(actor_id=users['researcher']['account_id'], snapshot_id=target,
             command_id=f'expiry-{index}', expected_revision=console.objects_revision(target))
-        env = console.workflow_document_store.get_envelope(target)
+        env = console._processing_command_envelope(target)
         env['processing_attempts'][-1]['expires_at'] = (now()-timedelta(seconds=1)).isoformat()
         console.workflow_document_store.write_bundle(envelope=env)
         snapshots.append(target)
     def interrupted():
-        return sum(console.workflow_document_store.get_envelope(s)['processing_attempts'][-1]['state'] == 'interrupted' for s in snapshots)
+        return sum(console._processing_history_envelope(s)['processing_attempts'][-1]['state'] == 'interrupted' for s in snapshots)
     assert pending(console, limit=1) == []
     assert interrupted() == 50, 'One scan must retain a bounded expiry discovery batch'
     assert pending(console, limit=1) == []
@@ -483,7 +485,7 @@ def test_pending_finds_task_after_expired_document_in_same_round(tmp_path, produ
         console.reserve_source_selection(actor_id=users['researcher']['account_id'], snapshot_id=sid,
             command_id=f'repair-{index}', expected_revision=console.objects_revision(sid))
         ids.append(sid)
-    env = console.workflow_document_store.get_envelope(ids[0])
+    env = console._processing_command_envelope(ids[0])
     env['processing_attempts'][-1]['expires_at'] = (now()-timedelta(seconds=1)).isoformat()
     console.workflow_document_store.write_bundle(envelope=env)
     found = pending(console, limit=1)
@@ -576,7 +578,7 @@ def test_failed_or_expired_latest_attempt_is_a_stored_block(tmp_path, production
     sid = _received(console, users)
     console.reserve_source_selection(actor_id=users['researcher']['account_id'], snapshot_id=sid,
         command_id='failure-notice', expected_revision=console.objects_revision(sid))
-    env = console.workflow_document_store.get_envelope(sid)
+    env = console._processing_command_envelope(sid)
     env.pop('processing_blocker', None)
     if state == 'failed':
         env['processing_attempts'][-1].update(state='failed', finished_at=now().isoformat(), error_code='processing_dependency_failed')
@@ -664,6 +666,8 @@ def test_deleted_document_between_summary_and_capture_is_partial(tmp_path, produ
 
 
 def test_review_overview_does_not_decode_unrelated_envelope_replay(tmp_path, production_console, production_app, monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     import src.request_diagnostics_v1 as diagnostics
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store

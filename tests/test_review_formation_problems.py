@@ -212,7 +212,7 @@ def test_exact_human_source_disposition_closes_only_its_problem(tmp_path, produc
     assert not [r for r in report['problems'] if r['code'] == 'semantic_evidence_literal_not_found']
     assert not console.processing_status(sid)['formation_incomplete']
     assert not console.publication_readiness(sid)['publish_allowed']  # A still needs review.
-    assert console._envelope(sid)['semantic_replay']['provider_evidence']['pending_rejections']
+    assert console._processing_history_envelope(sid)['semantic_replay']['provider_evidence']['pending_rejections']
     assert len(calls) == 3
 
 

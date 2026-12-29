@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from src.integrity_kernel import stable_hash
 from src.console_error import ConsoleError
 from src.forensic_trace_v1 import (
     HUMAN_FORMATION_REF_FILE,
@@ -472,14 +473,15 @@ def collect_blockage(console, *, actor_id, snapshot_id, current_checks=False, se
     from src.vorming.source_selection_v1 import assert_resume_configuration
     from src.vorming.blockage_diagnostics_v1 import blockage_report, code, revision_context
     from src.vorming.processing_trace_v1 import digest, mapping, runtime_identity
-    envelope = console._envelope(snapshot_id)
-    authorize(console, actor_id, envelope)
+    header = console._envelope(snapshot_id)
+    authorize(console, actor_id, header)
+    envelope = console._processing_history_envelope(snapshot_id) if '_document_inputs' in header else header
     revision = console.objects_revision(snapshot_id)
     tables = recorded_processing_tables(snapshot_id=snapshot_id, revision=revision, envelope=envelope)
     tables['revision'] = [revision_context(snapshot_id, revision, envelope)]
     checks = None
     if current_checks:
-        before = digest(json.dumps(envelope, sort_keys=True))
+        before = stable_hash(header)
         checks = {'snapshot_id':snapshot_id, 'revision_sha256':digest(revision), 'source_hash':envelope.get('sha256'),
                   'observed_at':datetime.now(timezone.utc).isoformat(), 'runtime':runtime_identity(), 'errors':{}}
         with console.document_read_operation(retained_only=True):
@@ -489,7 +491,8 @@ def collect_blockage(console, *, actor_id, snapshot_id, current_checks=False, se
                     if name == 'readiness':
                         from src.vorming.source_extraction_record_v1 import stored_extraction
                         from src.vorming.docling_contract_v1 import stored_fragments
-                        if stored_extraction(envelope) is None and stored_fragments(envelope) is None:
+                        source = console.workflow_document_store.source_input(header) if '_document_inputs' in header else header
+                        if stored_extraction(source) is None and stored_fragments(source) is None:
                             checks['errors'][name] = 'retained_source_not_recorded'
                             continue
                     checks[name] = call()
@@ -510,7 +513,7 @@ def collect_blockage(console, *, actor_id, snapshot_id, current_checks=False, se
             authorize(console, actor_id, after)
             try:
                 checks['consistent'] = (console.objects_revision(snapshot_id) == revision and
-                                        digest(json.dumps(after, sort_keys=True)) == before)
+                                        stable_hash(after) == before)
             except (ConsoleError, OSError, ValueError, TypeError, KeyError):
                 checks['consistent'] = False
     return blockage_report(tables, checks=checks, selected_attempt=selected_attempt)

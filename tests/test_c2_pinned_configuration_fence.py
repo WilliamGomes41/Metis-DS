@@ -24,7 +24,7 @@ from tests.test_resv1_reservation_configuration import _reextract_ready
 
 def _setup(tmp_path, *, production_console):
     console, sid, actor = _reextract_ready(tmp_path, production_console=production_console)
-    envelope = deepcopy(console._envelope(sid))
+    envelope = deepcopy(console._processing_history_envelope(sid))
     attempt = deepcopy(envelope['processing_attempts'][-1])
     assert attempt.get('processing_configuration'), 'fixture MOET have a pinned attempt'
     extracted = {'n': 0}

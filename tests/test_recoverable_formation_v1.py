@@ -79,7 +79,7 @@ def partial_story(tmp_path, make_console=None, *, production_console):
 
     restarted = make(); bind(restarted)
     assert restarted.snapshot_objects(sid) == before
-    assert incomplete(restarted._envelope(sid))
+    assert incomplete(restarted._processing_history_envelope(sid))
     revision = restarted.objects_revision(sid)
     mode['broken'] = False
     command = dict(actor_id=actor, snapshot_id=sid, command_id='resume-1', expected_revision=revision)
@@ -90,11 +90,11 @@ def partial_story(tmp_path, make_console=None, *, production_console):
     current = restarted.snapshot_objects(sid)
     assert next(o for o in current if o['object_id'] == first['object_id']) == first
     assert len([o for o in current if o.get('proposed_object_type') == 'recommendation']) == 2
-    assert not incomplete(restarted._envelope(sid))
+    assert not incomplete(restarted._processing_history_envelope(sid))
     processing = restarted.processing_status(sid)
     assert processing['formation_state'] == 'complete'
     assert processing['formation_progress']['pending_task_count'] == 0
-    resume_attempt = restarted._envelope(sid)['processing_attempts'][-1]
+    resume_attempt = restarted._processing_history_envelope(sid)['processing_attempts'][-1]
     assert resume_attempt['kind'] == 'resume'
     assert resume_attempt['state'] == 'succeeded'
     assert resume_attempt['formation_progress_made'] is True
@@ -115,14 +115,16 @@ def partial_story(tmp_path, make_console=None, *, production_console):
 
 
 
-def test_review_points_to_problems_with_or_without_candidate(tmp_path, *, production_app, production_console):
+def test_review_points_to_problems_with_or_without_candidate(tmp_path, monkeypatch, *, production_app, production_console):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     from fastapi.testclient import TestClient
     from src.operations_console_app import create_console_app, COOKIE
     from src.vorming.source_accountability_v1 import is_source_record
     state, sid, *_ = system(tmp_path, broken_first=True, production_console=production_console)
     objects = state.snapshot_objects(sid)
     assert objects and all(is_source_record(o) or o.get('object_type') in {'document', 'heading'} for o in objects)
-    assert incomplete(state._envelope(sid))
+    assert incomplete(state._processing_history_envelope(sid))
     client = TestClient(production_app(state))
     client.cookies.set(COOKIE, state.authenticate('reviewer', 'strong-test-password')['token'])
     page = client.get('/review', params={'document': sid, 'task': 'contextual'}).text
@@ -143,9 +145,11 @@ def test_review_points_to_problems_with_or_without_candidate(tmp_path, *, produc
     assert 'data-formation-incomplete' in partial_client.get('/review', params={'document': partial_sid, 'task': 'contextual'}).text
 
 
-def test_processing_status_projects_progress_for_pre_v10_bounded_evidence(tmp_path, *, production_console):
+def test_processing_status_projects_progress_for_pre_v10_bounded_evidence(tmp_path, monkeypatch, *, production_console):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     state, sid, _, _, _, _, make, bind = system(tmp_path, production_console=production_console)
-    envelope = deepcopy(state._envelope(sid))
+    envelope = deepcopy(state._processing_history_envelope(sid))
     provider = envelope['semantic_replay']['provider_evidence']
     provider.pop('formation_progress', None)
     provider.pop('formation_state', None)
@@ -164,8 +168,10 @@ def test_http_recovery_and_export_are_authorized_and_explicit(tmp_path, *, produ
     from fastapi.testclient import TestClient
     from src.operations_console_app import create_console_app, COOKIE
     from src.vorming.processing_evidence_export_v1 import processing_evidence_tables
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    store = FormationTaskStore(state.workflow_document_store)
     tables, _ = processing_evidence_tables(snapshot_id=sid, revision=state.objects_revision(sid),
-        envelope=state._envelope(sid), objects=state.snapshot_objects(sid))
+        envelope=state._processing_history_envelope(sid), diagnostic_reader=store.diagnostic, input_resolver=store.resolve_input, objects=state.snapshot_objects(sid))
     assert tables['formation_findings'][0]['reason_code'] == 'semantic_evidence_literal_not_found'
     assert tables['formation_findings'][0]['evidence_kind'] == 'rejected_producer_proposal_not_approved_knowledge'
     assert len(tables['formation_progress']) == 1
@@ -266,7 +272,7 @@ def test_recovery_stale_permission_failure_and_no_silent_completion(tmp_path, *,
     mode['dependency_failure'] = True
     state.resume_formation(actor_id=actor, snapshot_id=sid, command_id='provider-failed', expected_revision=revision)
     assert state.snapshot_objects(sid) == before
-    assert incomplete(state._envelope(sid))
+    assert incomplete(state._processing_history_envelope(sid))
     assert not state.publication_readiness(sid)['publish_allowed']
 
 
@@ -286,8 +292,8 @@ def test_failed_activation_retains_previous_bundle_and_can_restart(tmp_path, mon
     assert state.snapshot_objects(sid) == before
     restarted = make(); bind(restarted)
     assert restarted.snapshot_objects(sid) == before
-    assert restarted._envelope(sid)['processing_attempts'][-1]['state'] == 'failed'
-    assert incomplete(restarted._envelope(sid))
+    assert restarted._processing_history_envelope(sid)['processing_attempts'][-1]['state'] == 'failed'
+    assert incomplete(restarted._processing_history_envelope(sid))
 
 
 def test_concurrent_resume_cannot_overwrite_active_attempt(tmp_path, *, production_console):

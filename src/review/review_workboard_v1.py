@@ -213,8 +213,8 @@ def review_work_item(
     if not snapshot_id:
         return None
 
-    objects = inputs.objects if inputs is not None else console.snapshot_objects(snapshot_id)
-    bindings = inputs.bindings if inputs is not None else read_review_bindings(console, snapshot_id)
+    objects = inputs.objects if inputs is not None else console.snapshot_objects(snapshot_id, envelope=envelope)
+    bindings = inputs.bindings if inputs is not None else read_review_bindings(console, snapshot_id, objects=objects)
     fragments = (inputs.sources if inputs is not None and inputs.sources is not None
                  else console.review_source_fragments(snapshot_id, envelope=envelope))
     if fragments is not None and not (inputs is not None and inputs.sources is not None):

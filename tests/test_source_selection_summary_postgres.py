@@ -15,6 +15,7 @@ import time
 import psycopg
 import pytest
 
+from tests.historical_receipt_support import historical_receipt
 from tests.test_d5_4_review_interaction_evidence import _system
 from tests.test_insight_v1 import _login
 
@@ -26,6 +27,7 @@ def test_selected_source_survives_slow_document_decode(
     import src.workflows.workflow_transaction_v1 as transactions
     from src.request_diagnostics_v1 import _LOGGER
 
+    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     client = _login(console, users['researcher']['username'], production_app=production_app)
     envelope = console.workflow_document_store.get_envelope(sid)
@@ -90,6 +92,7 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
 
     console, users, _, _ = _system(tmp_path, production_console=production_console)
     # Large formation checkpoints belong to a running prose attempt; a tree has no model formation.
+    historical_receipt(monkeypatch, tasks=False)
     sid = _received(console, users, 'Concurrent checkpoint availability')
     attempt, _ = console.reserve_source_selection(
         actor_id=users['researcher']['account_id'], snapshot_id=sid,
@@ -165,6 +168,7 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
 def test_source_summary_does_not_reread_toasted_diagnostics(
     tmp_path, production_console, production_app, monkeypatch
 ):
+    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
     client = _login(console, users['researcher']['username'], production_app=production_app)
@@ -228,7 +232,7 @@ def test_received_source_reads_only_compact_inputs_in_both_layouts(
     from src.vorming.source_selection_v1 import annotation_follow_up
     from tests.test_review_formation_problems import received
 
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'legacy')
+    historical_receipt(monkeypatch, tasks=False)
     console, sid, *_ = received(tmp_path, production_console, monkeypatch)
     store = console.workflow_document_store
     envelope = store.get_envelope(sid)
@@ -262,10 +266,11 @@ def test_received_source_reads_only_compact_inputs_in_both_layouts(
 
 @pytest.mark.parametrize('reviewers', [None, ['not-the-assigned-reviewer']])
 def test_summary_still_rejects_invalid_reviewer_authority(
-    tmp_path, production_console, reviewers
+    tmp_path, production_console, reviewers, monkeypatch
 ):
     from src.operations_console_v1 import ConsoleError
     from psycopg.types.json import Jsonb
+    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
     # Bypass the writer only to model corrupt durable data, not a valid command.
@@ -307,10 +312,11 @@ def test_source_summary_database_failure_keeps_cause_and_request_id(
 
 
 def test_summary_trigger_covers_raw_writes_and_ignores_forged_projection(
-    tmp_path, production_console
+    tmp_path, production_console, monkeypatch
 ):
     from psycopg.types.json import Jsonb
     from src.vorming.source_selection_v1 import comparable_observations
+    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
     envelope = store.get_envelope(sid)
@@ -355,8 +361,9 @@ print(hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest())
     assert restarted.stdout.strip() == hashlib.sha256(json.dumps(summaries, sort_keys=True).encode()).hexdigest()
 
 
-def test_summary_write_rolls_back_with_envelope(tmp_path, production_console):
+def test_summary_write_rolls_back_with_envelope(tmp_path, production_console, monkeypatch):
     from src.workflows.workflow_transaction_v1 import workflow_transaction
+    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
     before = store.get_envelope(sid)

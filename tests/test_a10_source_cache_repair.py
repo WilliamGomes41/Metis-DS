@@ -82,7 +82,10 @@ def state(console, sid):
         "revision": console.objects_revision(sid), "events": read_events(console._ledger_path)})
 
 
-def seed(root, backend, route, patch):
+def seed(root, backend, route, patch, *, historical=False):
+    if historical or route in {"legacy-html", "legacy-pdf", "docling-historical-pdf"}:
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(patch, tasks=False)
     patch.setenv("METIS_PDF_EXTRACTOR", "legacy-comparison")
     app, console = installed(root, root / "cache-old", backend, patch)
     author = console.create_account(username="author", password="fixture-only", roles=("researcher",))
@@ -344,7 +347,7 @@ with pytest.MonkeyPatch.context() as patch:
 def test_mapping_change_during_preparation_preserves_winner(backend, tmp_path, monkeypatch):
     from contextlib import contextmanager
     from src.review.review_command_state_v1 import active_review_command
-    _, initial, _, sid, target, _ = seed(tmp_path, backend, "selected-html", monkeypatch)
+    _, initial, _, sid, target, _ = seed(tmp_path, backend, "selected-html", monkeypatch, historical=True)
     units = initial.source_units(snapshot_id=sid, object_id=target["object_id"])
     shutil.rmtree(tmp_path / "cache-old")
     app, console = installed(tmp_path, tmp_path / "cache-new", backend, monkeypatch)

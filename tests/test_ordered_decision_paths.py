@@ -46,7 +46,7 @@ def test_bundle_members_inherit_each_alternative_without_copying_nodes(tmp_path,
     console=_console(tmp_path, production_console=production_console); accounts=_accounts(console)
     sid=_ingest_boom(console,accounts,data=data,filename='bundle-paths.pdf',content_type='application/pdf',
                      named_reviewers=[],review_policy=policy(accounts))['snapshot_id']
-    env=console._envelope(sid); rows=console.snapshot_objects(sid)
+    env=console._tree_envelope(sid); rows=console.snapshot_objects(sid)
     by_text={o['content']['clean_text']:o for o in rows}
     container=next(o for o in rows if (o.get('metadata') or {}).get('result_bundle',{}).get('role')=='container')
     members=[o for o in rows if (o.get('metadata') or {}).get('result_bundle',{}).get('role')=='member']

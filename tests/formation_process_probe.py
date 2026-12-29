@@ -35,9 +35,9 @@ def run():
         console._extract = forbidden
         import src.vorming.source_reconstruction_v1 as reconstruction
         reconstruction._with_status = forbidden
-    attempt = next(a for a in console._envelope(sid)["processing_attempts"] if a["attempt_id"] == attempt_id)
+    attempt = next(a for a in console._processing_history_envelope(sid)["processing_attempts"] if a["attempt_id"] == attempt_id)
     console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=attempt)
-    print(json.dumps({"state":console._envelope(sid)["processing_attempts"][-1]["state"],"calls":calls}))
+    print(json.dumps({"state":console._processing_history_envelope(sid)["processing_attempts"][-1]["state"],"calls":calls}))
 
 
 if __name__ == "__main__":

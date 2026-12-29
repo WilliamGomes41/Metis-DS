@@ -9,6 +9,7 @@
 # release-control-evidence: releasebewijs
 """
 
+from tests.historical_receipt_support import historical_receipt
 from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
@@ -27,7 +28,9 @@ from tests.test_d5_4_review_interaction_evidence import _system
 
 
 @pytest.fixture
-def prepared(tmp_path, production_console):
+def prepared(tmp_path, production_console, monkeypatch):
+    # Corruption probes against pre-cutover rows without a task evidence seal.
+    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, oid = _system(tmp_path, production_console=production_console)
     cards.prepare_review_cards(console.workflow_document_store, sid)
     return console, users, sid, oid
@@ -239,6 +242,7 @@ def test_runtime_base_writer_uses_the_same_atomic_fact_owner(prepared):
 
 def test_explicit_legacy_preparation_builds_views_from_retained_source_without_original(tmp_path,production_console,monkeypatch):
     with monkeypatch.context() as patch:
+        historical_receipt(patch, tasks=False)
         patch.setattr(cards,'prepare_activation',lambda *a,**k:None)
         console,users,sid,oid=_system(tmp_path,production_console=production_console)
     store=console.workflow_document_store

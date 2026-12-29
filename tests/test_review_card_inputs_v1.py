@@ -31,7 +31,9 @@ def started(events, account):
 
 
 @pytest.mark.parametrize('azure',[False,True])
-def test_workboard_metadata_never_evaluates_full_archive(tmp_path, production_console, azure):
+def test_workboard_metadata_never_evaluates_full_archive(tmp_path, production_console, azure, monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path,
         production_console=lambda **options: production_console(azure=azure,**options))
     store = console.workflow_document_store
@@ -40,6 +42,7 @@ def test_workboard_metadata_never_evaluates_full_archive(tmp_path, production_co
     assert expected[sid]['envelope']['named_reviewers']
     before = deepcopy(store.get_envelope(sid))
     with store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute('ALTER TABLE workflow.documents DISABLE TRIGGER USER')
         try:
             # The old JSONB subtraction raises on scalar null. The valid compact

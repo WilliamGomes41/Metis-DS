@@ -95,9 +95,11 @@ def test_code_rollback_rebuilds_copies_and_preserves_pg_and_product_api(complete
     with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
         bundle.extractall(checkout, filter='data')
     try:
-        context, guard = _scenario(complete_postgres, root, monkeypatch, kind)
+        context, guard = _scenario(complete_postgres, root, monkeypatch, kind, historical=True)
         console, accounts = context['console'], context['accounts']
         with guard.installed(monkeypatch):
+            from tests.historical_receipt_support import historical_receipt
+            historical_receipt(monkeypatch, tasks=False)
             receipt = console.ingest(actor_id=accounts['researcher']['account_id'],
                 filename='rollback-successor.html', data=HTML_FIXTURE.read_bytes() + b'<!-- rollback -->',
                 content_type='text/html', ingest_kind='new_version',
@@ -127,7 +129,7 @@ def test_code_rollback_rebuilds_copies_and_preserves_pg_and_product_api(complete
             data['legacy'] = name == 'rollback'
             payload.write_text(json.dumps(data))
             output = tmp_path / f'{name}.json'
-            env = {**os.environ, 'PYTHONPATH': str(code)}
+            env = {**os.environ, 'PYTHONPATH': str(code), 'TZ': 'UTC'}
             result = subprocess.run([sys.executable, str(ROOT / 'tests/d5_rollback_support.py'), str(payload), str(output)],
                                     cwd=code, env=env, capture_output=True, text=True, timeout=90)
             assert result.returncode == 0, result.stderr[-5000:]

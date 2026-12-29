@@ -129,6 +129,8 @@ class TaskCheckpointWriter:
             if self.staged_extraction is not None:
                 from src.vorming.source_extraction_record_v1 import KEY
                 envelope = {**envelope, KEY:self.staged_extraction}
+            elif '_document_inputs' in envelope:
+                envelope = self.store.documents.source_input(envelope)
             with self._locked() as (con, active):
                 reference = self.store.retain_input(con, envelope=envelope,
                     validator_input=values.pop("validator_input"), semantic_identity=values["semantic_identity"],

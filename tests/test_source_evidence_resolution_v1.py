@@ -258,7 +258,7 @@ def test_console_literal_evidence_persists_and_replays_after_restart(tmp_path, *
     before = c.snapshot_objects(sid, include_blocked=True)
     target = next(o for o in before if KEY in (o.get("metadata") or {}))
     assert target["metadata"]["admission"]["gate_result"] == "allowed", target["metadata"]["admission"]["reason_codes"]
-    replay = deepcopy(c._envelope(sid)["semantic_replay"])
+    replay = deepcopy(c._processing_history_envelope(sid)["semantic_replay"])
     assert replay["proposal"]["objects"][0]["spans"][0]["end"] == 118
     assert replay["proposal"]["objects"][0]["recommendation_semantics"]["strength_evidence"]["end"] == 131
     assert json.loads(replay["provider_evidence"]["response"]["output_text"])["objects"][0]["spans"][0]["literal"] == ACTION
@@ -266,17 +266,17 @@ def test_console_literal_evidence_persists_and_replays_after_restart(tmp_path, *
     assert c.snapshot_objects(sid, include_blocked=True) == before
     c.reextract_unpublished(actor_id=author["account_id"], snapshot_id=sid)
     assert len(calls) == 1
-    assert c._envelope(sid)["semantic_replay"]["proposal"] == replay["proposal"]
+    assert c._processing_history_envelope(sid)["semantic_replay"]["proposal"] == replay["proposal"]
     # A failed fresh model call must not replace the existing objectset/replay.
     preserved = deepcopy(c.snapshot_objects(sid, include_blocked=True))
-    existing_replay = deepcopy(c._envelope(sid)["semantic_replay"])
+    existing_replay = deepcopy(c._processing_history_envelope(sid)["semantic_replay"])
     reject[0] = True; env[LLM_MODEL_ENV] = "different-model"
     from src.operations_console_v1 import ConsoleError
     with pytest.raises(ConsoleError, match="semantic_evidence_literal_not_found"):
         c.reextract_unpublished(actor_id=author["account_id"], snapshot_id=sid)
     c = open_console()
     assert c.snapshot_objects(sid, include_blocked=True) == preserved
-    assert c._envelope(sid)["semantic_replay"] == existing_replay
+    assert c._processing_history_envelope(sid)["semantic_replay"] == existing_replay
 
 
 B5E_BLOCK = {"block_id": "b", "text": "Bespreek de voorkeuren. Bespreek de ondersteuning."}

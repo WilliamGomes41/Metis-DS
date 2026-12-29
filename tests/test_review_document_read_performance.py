@@ -75,6 +75,13 @@ def test_document_queue_pages_preserve_every_candidate(review_client, task):
     assert console.snapshot_objects(sid) == before
 
 
+@pytest.fixture
+def inline_archive(monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
+
+
+@pytest.mark.usefixtures("inline_archive")
 def test_complete_document_does_not_transfer_processing_archives(review_client, monkeypatch):
     import src.console_performance_v1 as performance
 

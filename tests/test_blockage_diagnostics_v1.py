@@ -248,7 +248,10 @@ def test_zip_report_matches_recorded_state_and_never_runs_current_checks(console
         raise AssertionError('ZIP export reran a gate or processing')
     monkeypatch.setattr(state,'processing_status',forbidden)
     monkeypatch.setattr(state,'publication_readiness',forbidden)
-    payload = processing_evidence_zip(snapshot_id=sid,revision=revision,envelope=state._envelope(sid),objects=objects)
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    store = FormationTaskStore(state.workflow_document_store)
+    payload = processing_evidence_zip(snapshot_id=sid,revision=revision,envelope=state._processing_history_envelope(sid),objects=objects,
+                                      input_resolver=store.resolve_input, diagnostic_reader=store.diagnostic)
     path=tmp_path/'recorded.zip'; path.write_bytes(payload)
     report=blockage_report(read_blockage_zip(path))
     assert report['next_blocking_stage'] == 'source_formation'
@@ -318,6 +321,8 @@ def test_current_readiness_does_not_fall_back_to_native_extraction(console, monk
 
 
 def test_current_checks_stay_retained_only_if_source_metadata_changes_during_check(console, monkeypatch, *, production_console):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     state, sid, actor, reviewer, calls, mode, make, bind = partial(console, production_console=production_console)
     original=state.publication_readiness
     invoked=[]

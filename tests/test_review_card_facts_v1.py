@@ -185,7 +185,7 @@ def test_graph_card_facts_preserve_review_and_confirmation_states(tmp_path, prod
     def parity():
         objects = console.snapshot_objects(sid)
         facts = facts_for(objects, None)
-        envelope = console._envelope(sid)
+        envelope = console._tree_envelope(sid)
         with console.workflow_document_store._connect() as con:
             compact = con.execute("SELECT review_card_envelope->'decision_graph_evidence' AS inventory "
                                   "FROM workflow.documents WHERE snapshot_id=%s",(sid,)).fetchone()['inventory']

@@ -76,6 +76,9 @@ def test_complete_http_repair_prepares_before_transaction(tmp_path, monkeypatch,
 @pytest.mark.parametrize('change', ['role', 'identity', 'roster', 'policy', 'source',
                                    'unrelated_object', 'unrelated_without_epochs', 'retained_version'])
 def test_current_dependency_change_preserves_concurrent_winner(tmp_path, monkeypatch, production_console, change):
+    if change in {'roster', 'policy', 'source'}:
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=False)
     console, sid, obj, reviewer, fresh = setup_repair(tmp_path, production_console=production_console)
     units = console.source_units(snapshot_id=sid, object_id=obj['object_id'])
     if change == 'retained_version':
@@ -87,6 +90,7 @@ def test_current_dependency_change_preserves_concurrent_winner(tmp_path, monkeyp
 
     def mutation():
         with console.workflow_document_store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             if change == 'role':
                 con.execute("UPDATE workflow.accounts SET roles=ARRAY['researcher']::text[] WHERE account_id=%s", (reviewer['account_id'],))
             elif change == 'identity':

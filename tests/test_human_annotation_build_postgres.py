@@ -482,6 +482,7 @@ def test_old_candidate_writer_cannot_change_a_materialised_human_claim(tmp_path,
     changed['content']['clean_text'] = 'Door een andere route verzonnen.'
     with pytest.raises(psycopg.Error, match='annotation_activation_not_available'):
         with console.workflow_document_store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute('UPDATE workflow.document_objects SET payload=%s::jsonb WHERE snapshot_id=%s AND object_id=%s',
                         (json_text(changed),sid,original['object_id']))
     assert next(obj for obj in console.snapshot_objects(sid) if obj['object_id']==original['object_id']) == original
@@ -559,6 +560,7 @@ def test_unowned_model_source_cannot_claim_human_provenance_without_human_eviden
         'annotation_id':str(uuid4()), 'revision':1, 'payload_hash':'a'*64}
     with pytest.raises(psycopg.Error, match='annotation_activation_not_available'):
         with console.workflow_document_store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute('UPDATE workflow.document_objects SET payload=%s::jsonb WHERE snapshot_id=%s AND object_id=%s',
                         (json_text(forged), sid, oid))
             # Isolate this deferred producer boundary before the separate

@@ -252,6 +252,7 @@ def test_uncommitted_writer_refuses_deletion_without_deadlock(production_console
             yield con
     monkeypatch.setattr(deletion,'workflow_transaction',bounded_transaction)
     with console.workflow_document_store._connect() as worker:
+        worker.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         if writer=='document':
             worker.execute('SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE',(fresh,))
         elif writer=='document-table':

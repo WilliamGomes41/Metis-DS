@@ -93,7 +93,7 @@ def test_explicit_json_bundle_preserves_legacy_source_adapter(tmp_path, *, produ
                        review_policy=policy(accounts))["snapshot_id"]
     objects = console.snapshot_objects(sid)
     assert len([o for o in objects if o.get("metadata", {}).get("result_bundle", {}).get("role") == "member"]) == 2
-    verify_source_evidence(console, console._envelope(sid))
+    verify_source_evidence(console, console._tree_envelope(sid))
     successor = console.create_review_successor(actor_id=accounts["researcher"]["account_id"], snapshot_id=sid,
         command_id="json-class", reason="Andere interpretatie", expected_revision=console.objects_revision(sid), class_="richtlijn")
     assert successor["content_kind"] == "boom"

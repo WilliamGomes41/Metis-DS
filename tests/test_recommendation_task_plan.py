@@ -156,7 +156,7 @@ def test_native_resume_keeps_pinned_order_and_completed_work_when_local_grouping
     with pytest.raises(ConsoleError,match='processing_test_interrupted'):
         console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=attempt)
     assert calls[0] == ADVICE
-    saved = console._envelope(sid)['processing_attempts'][-1]
+    saved = console._processing_history_envelope(sid)['processing_attempts'][-1]
     ref = saved['diagnostic']['task_plan_ref']
     store = FormationTaskStore(console.workflow_document_store)
     original = store.load_task_plan(ref['context_id'],expected_hash=ref['plan_hash'])
@@ -171,7 +171,7 @@ def test_native_resume_keeps_pinned_order_and_completed_work_when_local_grouping
     restarted.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=following)
     assert calls == [ADVICE,'Was dagelijks de handen.','Was dagelijks de handen.','Droog de huid zorgvuldig.']
     assert set(plan_hashes) == {ref['plan_hash']}
-    final = restarted._envelope(sid)
+    final = restarted._processing_history_envelope(sid)
     assert final['processing_attempts'][-1]['state'] == 'succeeded'
     diagnostic = FormationTaskStore(restarted.workflow_document_store).diagnostic(final['processing_attempts'][-1])
     assert diagnostic['task_plan'] == original

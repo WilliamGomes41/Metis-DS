@@ -25,10 +25,10 @@ def mixed_provider(url, headers, payload, timeout):
     data = json.loads(payload['input'][1]['content'])
     if any('systematische waarneming' in row['text'] for row in data['source_blocks']):
         block = next(row for row in data['source_blocks'] if 'systematische waarneming' in row['text'])
-        proposal = {'objects': [{'spans': [{'block_id': block['block_id'], 'start': 0, 'end': len(block['text'])}],
+        proposal = {'objects': [{'spans': [{'block_id': block['block_id'], 'literal': block['text'], 'occurrence': None}],
                                 'proposed_object_type': 'definition', 'recommendation_semantics': None}],
                     'relations': [], 'abstain_reason': None}
-        return {'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': json.dumps(proposal)}]}]}
+        return {'status': 'completed', 'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': json.dumps(proposal)}]}]}
     return provider(url, headers, payload, timeout)
 
 

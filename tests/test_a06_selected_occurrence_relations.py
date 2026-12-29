@@ -17,6 +17,7 @@ import subprocess
 import sys
 
 import pytest
+from tests.historical_receipt_support import historical_receipt
 
 from src.review.knowledge_path_v1 import content_reviewable, source_lineage_resolves
 from src.operations_console_v1 import ConsoleError
@@ -90,7 +91,7 @@ def system(root, make=None, *, reverse=False, swap_sections=False, direction='bo
 def assert_bundle(state, sid):
     rows = state.snapshot_objects(sid, include_blocked=True)
     candidates = [o for o in rows if content_reviewable(o)]
-    envelope = state._envelope(sid)
+    envelope = state._processing_history_envelope(sid)
     assert len(candidates) == 3, [(a.get('state'), a.get('error_code'), a.get('validation_code'))
         for a in envelope.get('processing_attempts', [])]
     path, _ = state._verified_source_bytes(envelope)
@@ -169,7 +170,7 @@ def durable_story(root, monkeypatch, make=None, *, production_console):
         for key in ('semantic_passage', 'source_bound_fields', 'source_bound_context', 'knowledge_relation_evidence'):
             assert actual['metadata'].get(key) == obj['metadata'].get(key)
         assert actual['provenance']['source_fragments'] == obj['provenance']['source_fragments']
-    command = restarted._envelope(sid)['processing_attempts'][-1]['command_id']
+    command = restarted._processing_history_envelope(sid)['processing_attempts'][-1]['command_id']
     restarted.retry_pre_review(actor_id=actor, snapshot_id=sid, command_id=command)
     assert restarted.snapshot_objects(sid, include_blocked=True) == current
     assert len(calls) == call_count
@@ -271,9 +272,10 @@ def test_exact_relation_validation_still_rejects_invalid_endpoints(fault):
     assert units == before
 
 
-def test_older_occurrence_replay_requires_fresh_inference(tmp_path, *, production_console):
+def test_older_occurrence_replay_requires_fresh_inference(tmp_path, monkeypatch, *, production_console):
     from src.vorming.semantic_replay_v1 import stable_json_hash
     from src.vorming.source_occurrence_authority_v1 import SOURCE_OCCURRENCE_AUTHORITY_VERSION
+    historical_receipt(monkeypatch, tasks=False)
     state, sid, actor, _, calls, _, _, _, make, bind = system(tmp_path, production_console=production_console)
     envelope = deepcopy(state._envelope(sid))
     identity = envelope['semantic_replay']['identity']
@@ -290,10 +292,11 @@ def test_older_occurrence_replay_requires_fresh_inference(tmp_path, *, productio
     assert_bundle(restored, sid)
 
 
-def test_older_occurrence_checkpoint_cannot_resume_silently(tmp_path, *, production_console):
+def test_older_occurrence_checkpoint_cannot_resume_silently(tmp_path, monkeypatch, *, production_console):
     from tests.test_recoverable_formation_v1 import system as partial_system
     from src.vorming.semantic_replay_v1 import stable_json_hash
     from src.vorming.source_occurrence_authority_v1 import SOURCE_OCCURRENCE_AUTHORITY_VERSION
+    historical_receipt(monkeypatch, tasks=False)
     state, sid, actor, _, calls, _, make, bind = partial_system(tmp_path, production_console=production_console)
     envelope = deepcopy(state._envelope(sid))
     identity = envelope['semantic_replay']['identity']
@@ -332,7 +335,7 @@ def stale_story(root, monkeypatch, make=None, *, mutation, production_console):
         state.reextract_unpublished(actor_id=actor, snapshot_id=sid)
     restored = make()
     assert restored.snapshot_objects(sid, include_blocked=True) == (before if mutation == 'permission' else changed[:-1])
-    assert not any(a['state'] == 'succeeded' for a in restored._envelope(sid)['processing_attempts'][1:])
+    assert not any(a['state'] == 'succeeded' for a in restored._processing_history_envelope(sid)['processing_attempts'][1:])
 
 
 @pytest.mark.parametrize('mutation', ['permission', 'revision'])

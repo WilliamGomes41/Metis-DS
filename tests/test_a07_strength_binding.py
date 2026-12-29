@@ -237,7 +237,17 @@ def test_new_binding_is_rechecked_at_transform_and_admission(ancillary_metadata)
     assert (target['metadata'].get('admission') or {}).get('gate_result') != 'allowed'
 
 
-def test_console_persists_independence_quarantine_and_failed_replacement(tmp_path, *, production_console):
+def test_console_persists_independence_quarantine_and_failed_replacement(tmp_path, monkeypatch, *, production_console):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
+    _replacement_story(tmp_path, production_console, historical=True)
+
+
+def test_empty_quarantine_does_not_replace_active_evidence(tmp_path, production_console):
+    _replacement_story(tmp_path, production_console, historical=False)
+
+
+def _replacement_story(tmp_path, production_console, *, historical):
     import json
     from src.operations_console_v1 import ConsoleError
     from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing, PASSAGE_FORMATION_MODE_ENV
@@ -284,6 +294,18 @@ def test_console_persists_independence_quarantine_and_failed_replacement(tmp_pat
     c.reextract_unpublished(actor_id=author['account_id'], snapshot_id=sid)
     assert len(calls) == count  # exact replay, no new provider request
     mode[0] = 'borrowed'; env[LLM_MODEL_ENV] = 'a07-borrowed'
+    if not historical:
+        # A task with no admissible candidate fails before replacing valid work.
+        active = c.snapshot_objects(sid, include_blocked=True)
+        proof = c._envelope(sid)['_document_inputs']['proof_id']
+        assert proof
+        with pytest.raises(ConsoleError, match='source_formation_incomplete'):
+            c.reextract_unpublished(actor_id=author['account_id'], snapshot_id=sid)
+        restarted = reopen()
+        assert restarted.snapshot_objects(sid, include_blocked=True) == active
+        assert restarted._envelope(sid)['_document_inputs']['proof_id'] == proof
+        assert restarted._processing_command_envelope(sid)['processing_attempts'][-1]['state'] == 'failed'
+        return
     c.reextract_unpublished(actor_id=author['account_id'], snapshot_id=sid)
     quarantined = c.snapshot_objects(sid, include_blocked=True)
     from src.review.revision_workflow import current_revisions

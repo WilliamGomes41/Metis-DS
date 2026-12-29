@@ -33,12 +33,12 @@ def test_http_origin_survives_restart_duplicate_and_read_only_export(console, tm
         response = client.post('/annotations/source', data=data, follow_redirects=False)
         assert response.status_code == 303
         request_id = response.headers['x-metis-request-id']
-        attempt = deepcopy(console._envelope(sid)['processing_attempts'][-1])
+        attempt = deepcopy(console._processing_history_envelope(sid)['processing_attempts'][-1])
         assert attempt['diagnostic']['origin_request_id'] == request_id
         duplicate = client.post('/annotations/source', data=data, follow_redirects=False)
         assert duplicate.headers['x-metis-request-id'] != request_id
-        assert console._envelope(sid)['processing_attempts'] == [attempt]
-        before = deepcopy(console._envelope(sid))
+        assert console._processing_history_envelope(sid)['processing_attempts'] == [attempt]
+        before = deepcopy(console._processing_history_envelope(sid))
         def forbidden(*args, **kwargs):
             raise AssertionError('diagnostic read must not reconstruct or process')
         monkeypatch.setattr(console, '_read_source_fragments', forbidden)
@@ -57,11 +57,11 @@ def test_http_origin_survives_restart_duplicate_and_read_only_export(console, tm
             assert response.status_code == 200
             assert response.json()['selection'] == {'status': 'not_found', 'attempt_id': None}
             assert response.json()['attempts'] == []
-        assert console._envelope(sid) == before
+        assert console._processing_history_envelope(sid) == before
     restarted = restart(console)
-    assert restarted._envelope(sid)['processing_attempts'] == [attempt]
+    assert restarted._processing_history_envelope(sid)['processing_attempts'] == [attempt]
     from src.vorming.processing_trace_v1 import processing_trace
-    assert processing_trace(restarted._envelope(sid))['attempts'][0]['origin_request_id'] == request_id
+    assert processing_trace(restarted._processing_history_envelope(sid))['attempts'][0]['origin_request_id'] == request_id
 
 
 def restart(console):
@@ -82,11 +82,13 @@ def test_checkpoint_restart_and_retry_reuses_exact_extraction(console, monkeypat
     with pytest.raises(ConsoleError):
         console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=first)
     stopped = restart(console)
-    before = deepcopy(stopped._envelope(sid))
+    before = deepcopy(stopped._processing_history_envelope(sid))
     original = before['processing_attempts'][0]
     assert original['state'] == 'failed'
-    retained_hash = before['prepared_source_extraction']['record_hash']
-    assert original['diagnostic']['extraction_checkpoint']['record_hash'] == retained_hash
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    store = FormationTaskStore(stopped.workflow_document_store)
+    retained_hash = original['diagnostic']['staged_extraction_hash']
+    assert store.retained_extraction(before, retained_hash)['record_hash'] == retained_hash
     bind(stopped, provider)
     def forbidden(*args, **kwargs):
         raise AssertionError('committed extraction must be reused')
@@ -94,11 +96,11 @@ def test_checkpoint_restart_and_retry_reuses_exact_extraction(console, monkeypat
     second, _ = stopped.reserve_source_selection(actor_id=actor, snapshot_id=sid,
         command_id='second', expected_revision=stopped.objects_revision(sid))
     stopped.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=second)
-    after = restart(stopped)._envelope(sid)
+    after = restart(stopped)._processing_history_envelope(sid)
     assert after['processing_attempts'][0] == original
     latest = after['processing_attempts'][-1]
     assert latest['state'] == 'succeeded' and latest['retry_of'] == first['attempt_id']
-    assert 'extraction_reused' in [c['phase'] for c in latest['diagnostic']['checkpoints']]
+    assert 'extraction_reused' in [c['phase'] for c in store.diagnostic(latest)['checkpoints']]
     assert after['prepared_source_extraction']['record_hash'] == retained_hash
     trace = processing_trace(after)
     assert trace['attempts'][-1]['extraction_checkpoint_hash'] == retained_hash
@@ -130,7 +132,7 @@ def test_failed_reservation_does_not_persist_attempt_or_accepted_observation(con
     with pytest.raises(OSError, match='private storage failure'):
         console.reserve_source_selection(actor_id=actor, snapshot_id=sid,
             command_id='not-accepted', expected_revision=console.objects_revision(sid))
-    assert restart(console)._envelope(sid).get('processing_attempts', []) == []
+    assert restart(console)._processing_history_envelope(sid).get('processing_attempts', []) == []
     assert not any(r['event'] == 'processing_reserved' for r in records)
 
 
@@ -138,16 +140,18 @@ def test_failed_checkpoint_rolls_back_without_success_observation(console, monke
     from src.operations_console_v1 import ConsoleError
     from src.request_diagnostics_v1 import _LOGGER
     actor, reviewer = accounts(console)
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     sid = receive(console, actor, reviewer, 'checkpoint-failure')
     attempt, _ = console.reserve_source_selection(actor_id=actor, snapshot_id=sid,
         command_id='accepted', expected_revision=console.objects_revision(sid))
-    before = deepcopy(console._envelope(sid))
+    before = deepcopy(console._processing_history_envelope(sid))
     records = []
     monkeypatch.setattr(_LOGGER, 'info', lambda fmt, msg: records.append(json.loads(msg)))
     fail_write(console, monkeypatch)
     with pytest.raises(ConsoleError, match='processing_diagnostic_write_failed'):
         console._diagnostic_writer(sid, attempt['attempt_id'])('model_request', {'provider_evidence':{'private':'never-log'}})
-    assert restart(console)._envelope(sid) == before
+    assert restart(console)._processing_history_envelope(sid) == before
     assert not any(r['event'] == 'processing_checkpoint' for r in records)
 
 
@@ -168,7 +172,7 @@ def test_two_runtimes_claim_once_and_trace_hides_claim_token(console):
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(run, readers))
     assert sum(result is not None for result in results) == 1
-    stored = restart(console)._envelope(sid)
+    stored = restart(console)._processing_history_envelope(sid)
     trace = processing_trace(stored)
     token = stored['processing_attempts'][0]['dispatch']['token']
     assert trace['attempts'][0]['dispatch_state'] == 'claimed'
@@ -231,7 +235,7 @@ def test_process_death_preserves_origin_and_checkpoint_then_authorized_retry(con
             historical_request.setattr('src.request_diagnostics_v1.current_request_id', lambda: origin)
             console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id='crash-command',
                                              expected_revision=console.objects_revision(sid))
-    attempt = deepcopy(console._envelope(sid)['processing_attempts'][-1])
+    attempt = deepcopy(console._processing_history_envelope(sid)['processing_attempts'][-1])
     ctx = multiprocessing.get_context('spawn'); reached = ctx.Event()
     config = console.workflow_document_store.config if hasattr(console, 'workflow_document_store') else None
     process = ctx.Process(target=_crash_worker, args=(console.root, config, actor, sid, attempt, reached))
@@ -241,17 +245,17 @@ def test_process_death_preserves_origin_and_checkpoint_then_authorized_retry(con
         process.terminate(); process.join(5)
         assert not process.is_alive() and process.exitcode != 0
         recovered = restart(console)
-        frozen = deepcopy(recovered._envelope(sid))
+        frozen = deepcopy(recovered._processing_history_envelope(sid))
         trace = processing_trace(frozen)
         assert trace['attempts'][0]['origin_request_id'] == origin
         assert trace['attempts'][0]['stored_state'] == 'running'
         assert trace['attempts'][0]['execution_runtime']['runtime_id'] != trace['attempts'][0]['origin_runtime']['runtime_id']
         assert trace['attempts'][0]['extraction_checkpoint_hash'] == trace['artifacts']['extraction_record_hash']
         assert 'terminal_durable_result_not_recorded' in processing_incident(trace)['missing_evidence']
-        assert recovered._envelope(sid) == frozen
+        assert recovered._processing_history_envelope(sid) == frozen
         # Invoke existing expiry/transaction owner with a controlled test clock.
         with recovered._reprocessing_transaction(sid):
-            expired = deepcopy(recovered._envelope(sid))
+            expired = deepcopy(recovered._processing_command_envelope(sid))
             expire_running(expired, now()+timedelta(days=1))
             recovered._commit_prepared_store(envelopes={sid:expired}, snapshot_id=sid)
         bind(recovered, provider)
@@ -261,11 +265,11 @@ def test_process_death_preserves_origin_and_checkpoint_then_authorized_retry(con
         retry, _ = recovered.reserve_source_selection(actor_id=actor, snapshot_id=sid,
             command_id='after-crash', expected_revision=recovered.objects_revision(sid))
         recovered.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=retry)
-        final = restart(recovered)._envelope(sid)
+        final = restart(recovered)._processing_history_envelope(sid)
         assert final['processing_attempts'][0]['diagnostic']['origin_request_id'] == origin
         assert final['processing_attempts'][-1]['state'] == 'succeeded'
         assert final['processing_attempts'][-1]['retry_of'] == attempt['attempt_id']
-        assert final['prepared_source_extraction']['record_hash'] == frozen['prepared_source_extraction']['record_hash']
+        assert final['prepared_source_extraction']['record_hash'] == frozen['processing_attempts'][0]['diagnostic']['staged_extraction_hash']
     finally:
         if process.is_alive():
             process.terminate(); process.join(5)
@@ -281,17 +285,17 @@ def test_expired_diagnostic_read_is_nonmutating_and_late_writer_remains_fenced(c
     attempt, _ = console.reserve_source_selection(actor_id=actor, snapshot_id=sid,
         command_id='expires', expected_revision=console.objects_revision(sid))
     with console._reprocessing_transaction(sid):
-        expired = deepcopy(console._envelope(sid))
+        expired = deepcopy(console._processing_command_envelope(sid))
         expired['processing_attempts'][0]['expires_at'] = (now()-timedelta(seconds=1)).isoformat()
         console._commit_prepared_store(envelopes={sid:expired}, snapshot_id=sid)
     fresh = restart(console)
-    before = deepcopy(fresh._envelope(sid))
+    before = deepcopy(fresh._processing_history_envelope(sid))
     incident = processing_incident(processing_trace(before))
     assert incident['assessment']['stored_state'] == 'running'
     assert 'attempt_deadline_elapsed_reconcile_existing_authority' in incident['missing_evidence']
     with pytest.raises(ConsoleError, match='processing_attempt_expired'):
         fresh._diagnostic_writer(sid, attempt['attempt_id'])('model_response', {})
-    assert restart(fresh)._envelope(sid) == before
+    assert restart(fresh)._processing_history_envelope(sid) == before
 
 
 def recorded_attempt():
@@ -376,7 +380,7 @@ def test_semantic_resume_trace_keeps_completed_candidate_and_targets_only_open_w
     complete = next(o for o in before if o['content']['clean_text'] == FIRST)
     from src.telemetry.hub import HUB
     monkeypatch.setattr(HUB, 'record', lambda payload: None)
-    initial = processing_trace(state._envelope(sid))
+    initial = processing_trace(state._processing_history_envelope(sid))
     assert initial['artifacts']['formation_incomplete'] is True
     current = make(); bind_semantics(current); mode['broken'] = False
     def forbidden(*args, **kwargs):
@@ -397,7 +401,7 @@ def test_semantic_resume_trace_keeps_completed_candidate_and_targets_only_open_w
         from src.review.review_ledger import read_events
         params = {'document': sid, 'origin_request': origin}
         def stored():
-            return deepcopy(current._envelope(sid)), current.objects_revision(sid), read_events(current._ledger_path)
+            return deepcopy(current._processing_history_envelope(sid)), current.objects_revision(sid), read_events(current._ledger_path)
         before_reads = stored()
         trace = client.get('/inzicht/document/verwerkingsspoor', params=params).json()
         assert trace['selection'] == {'status': 'selected', 'attempt_id': attempt['attempt_id']}
@@ -467,7 +471,7 @@ def test_background_phases_do_not_reopen_finished_http_evidence(console, monkeyp
     assert http[-1]['event'] == 'request_finished'
     assert inherited_metrics == [None]
     assert any(r['event'] == 'processing_finished' and r['request_id'] == rid for r in events)
-    assert restart(console)._envelope(sid)['processing_attempts'][-1]['diagnostic']['origin_request_id'] == rid
+    assert restart(console)._processing_history_envelope(sid)['processing_attempts'][-1]['diagnostic']['origin_request_id'] == rid
 
 
 def test_trace_exports_checkpoint_size_and_task_timings_without_text():

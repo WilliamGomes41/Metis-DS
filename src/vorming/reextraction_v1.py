@@ -259,4 +259,6 @@ def _activate(console, source: _SourceRevision, prepared_envelope, objects, revi
         )
     if attempt_id is not None:
         observe('processing_finished', snapshot_id, stored)
+    if '_document_inputs' in prepared_envelope:
+        return console._receipt(console._envelope(snapshot_id))
     return console._receipt(prepared_envelope)

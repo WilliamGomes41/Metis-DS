@@ -9,6 +9,7 @@ from typing import Any
 
 from src.console_error import ConsoleError
 from src.vorming.processing_retry_v1 import admission_closed
+from src.vorming.source_processing_configuration_v1 import active_configuration
 from src.integrity_kernel import stable_hash
 from src.request_diagnostics_v1 import diagnostic_phase
 from src.vorming.decision_tree_contract_v1 import ANNOTATION_ROUTE
@@ -151,6 +152,7 @@ def register_source(
     if start_processing:
         if admission_closed():
             raise ConsoleError("processing_admission_closed")
+        configuration = active_configuration(console)
 
     immutable_locator, stored_path = store_source(upload)
     locator = immutable_locator or f"g0-local:sources/private/{upload.digest}/{upload.filename}"
@@ -198,6 +200,8 @@ def register_source(
         "console_version": console_version,
     }
 
+    if start_processing:
+        envelope["processing_configuration"] = configuration
     if ingest_command:
         envelope["ingest_command"] = ingest_command
     if upload.review_policy is not None:

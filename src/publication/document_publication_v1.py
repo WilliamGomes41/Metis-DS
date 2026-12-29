@@ -32,7 +32,11 @@ def _confirmation(console, snapshot_id: str, envelope: dict[str, Any]) -> str:
 def _prepare_tree(console, snapshot_id, header):
     if (header.get("decision_graph") and "_document_inputs" in header
             and not console.snapshot_is_published(snapshot_id)):
-        return console._tree_envelope(snapshot_id, envelope=header)
+        try:
+            return console._tree_envelope(snapshot_id, envelope=header)
+        except (AttributeError, ConsoleError):
+            # The locked readiness check owns the refusal and its audit record.
+            return None
     return None
 
 

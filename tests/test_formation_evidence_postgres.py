@@ -24,6 +24,7 @@ from threading import Event
 
 import psycopg
 import pytest
+from tests.historical_receipt_support import historical_receipt
 
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
@@ -33,9 +34,10 @@ from tests.test_formation_task_store_postgres import validator_data, checkpoint_
 
 
 @pytest.fixture(params=[False, True], ids=['local-source','azure-source'])
-def pending_proof(tmp_path, production_console, request):
+def pending_proof(tmp_path, production_console, request, monkeypatch):
     def factory(**kwargs):
         return production_console(azure=request.param, **kwargs)
+    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=factory)
     envelope = console._envelope(sid)
     data = validator_data(envelope)
@@ -154,13 +156,14 @@ print(json.dumps(proof['header']['capture']['replay_ref']))
 
 
 def test_actual_reextract_producer_seals_and_activates_without_manual_proof_calls(tmp_path, production_console, monkeypatch):
+    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
     from scripts.migrate_processing_attempts import migrate
     migrate(console.workflow_document_store, sid, apply=True)
     console.reextract_unpublished(actor_id=users['researcher']['account_id'], snapshot_id=sid)
     store = FormationTaskStore(console.workflow_document_store)
-    envelope = store.documents.get_envelope(sid)
+    envelope = console._processing_history_envelope(sid)
     diagnostic = envelope['processing_attempts'][-1]['diagnostic']
     assert diagnostic['final_validation']['version'] == 3
     ref = diagnostic['formation_evidence_ref']
@@ -347,7 +350,7 @@ def test_final_replay_and_accounting_cannot_jointly_omit_a_recorded_failure(tmp_
     store = FormationTaskStore(console.workflow_document_store)
     if route == 'pure_replay':
         console.reextract_unpublished(actor_id=actor, snapshot_id=sid)
-    envelope = store.documents.get_envelope(sid)
+    envelope = console._processing_history_envelope(sid)
     attempt = envelope['processing_attempts'][-1]
     if route == 'pure_replay':
         assert envelope['semantic_replay']['semantic_execution'] == 'replay'
@@ -368,6 +371,7 @@ def test_final_replay_and_accounting_cannot_jointly_omit_a_recorded_failure(tmp_
     ref = store.retain_processing_archive(store.prepare_processing_archive(envelope,kind='semantic_replay',
         record_key='forged-final',observed_revision=console.objects_revision(sid),payload=replay))
     with store.documents._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{diagnostic,formation_finalized_ref}',%s::jsonb) "
             'WHERE attempt_id=%s', (json_text(ref), attempt['attempt_id']))
         con.execute("UPDATE workflow.processing_checkpoints SET payload=jsonb_set(payload,'{provider_evidence}',%s::jsonb) "
@@ -446,6 +450,7 @@ def test_new_source_context_is_staged_and_switches_only_with_activation(tmp_path
     from scripts.migrate_processing_attempts import migrate
     def factory(**kwargs):
         return production_console(azure=azure, **kwargs)
+    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=factory)
     actor = users['researcher']['account_id']
     monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
@@ -585,7 +590,7 @@ def test_resume_before_validator_input_keeps_staged_extraction_and_active_review
     with pytest.raises(ConsoleError, match='pre_review_llm_response_timeout'):
         console.reextract_unpublished(actor_id=actor,snapshot_id=sid)
     monkeypatch.setattr(TaskCheckpointWriter, 'stage_extraction', original)
-    current = console._envelope(sid)
+    current = console._processing_command_envelope(sid)
     assert current['prepared_source_extraction'] == before['prepared_source_extraction']
     assert 'validator_input_ref' not in current['processing_attempts'][-1]['diagnostic']
     from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
@@ -600,7 +605,7 @@ def test_resume_before_validator_input_keeps_staged_extraction_and_active_review
     console = production_application(tmp_path, config, processing_binder=bind,
         source_store=tmp_path/'sources'/'private', runtime=tmp_path/'runtime'/'console').state.operations_kernel
     with console._reprocessing_transaction(sid):
-        current = console._envelope(sid)
+        current = console._processing_command_envelope(sid)
         # Use the actual reservation operation; it must carry the staged input
         # with the previous source refs into a newly persisted attempt.
         current['processing_configuration'] = current['processing_attempts'][-1]['processing_configuration']

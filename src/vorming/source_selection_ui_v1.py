@@ -657,8 +657,7 @@ def install(app, console, require, page, nav, esc):
             if (not result['can_start'] and status.get('state') != 'running' and status.get('formation_incomplete')
                     and 'researcher' in actor['roles'] and actor['account_id'] in envelope.get('named_reviewers', [])):
                 work_revision_url = '/review/policy?' + urlencode({'document': sid})
-            # collect has already loaded this request's full envelope; the list row is compact.
-            document = console._envelope(sid)
+            document = console._processing_command_envelope(sid)
             if href := personal_review_href(console, account=actor, envelope=document):
                 review = f'<a class="btn-primary" href="{esc(href)}">Naar Review</a>'
             if 'decision_graph' in document:
@@ -822,6 +821,9 @@ room.addEventListener('submit', event => {
         actor = require(request)
         envelope = console._envelope(document)
         authorize(console, actor['account_id'], envelope)
+        if "_document_inputs" in envelope:
+            envelope = console.workflow_document_store.processing_trace_input(envelope)
+            authorize(console, actor["account_id"], envelope)
         trace = processing_trace(envelope)
         if attempt is not None or origin_request is not None:
             selection = select_processing_attempt(envelope, attempt=attempt, origin_request=origin_request)

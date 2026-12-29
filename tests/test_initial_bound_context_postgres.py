@@ -88,7 +88,7 @@ def test_initial_bound_table_is_preserved_without_a_second_candidate(
             console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
         assert calls == [PARENT, FOLLOWING]
         assert console.snapshot_objects(sid) == []
-        reference = console._envelope(sid)["processing_attempts"][-1]["diagnostic"]["validator_input_ref"]
+        reference = console._processing_history_envelope(sid)["processing_attempts"][-1]["diagnostic"]["validator_input_ref"]
         retained = FormationTaskStore(console.workflow_document_store).task_results(reference["context_id"])
         assert len(retained) == 1
         assert retained[0]["proposal"]["objects"][0]["context_evidence"][0]["span"] == table_ref
@@ -113,7 +113,7 @@ def test_initial_bound_table_is_preserved_without_a_second_candidate(
     ]
     assert context[0]["source_mapping"]
     assert context[0]["source_refs"]
-    envelope = console._envelope(sid)
+    envelope = console._processing_history_envelope(sid)
     latest = envelope["processing_attempts"][-1]
     assert latest["state"] == "succeeded"
     store = FormationTaskStore(console.workflow_document_store)

@@ -28,7 +28,7 @@ def _console(tmp_path, *, production_console):
 
 
 def _attempts(console, sid, kind):
-    return [a for a in console._envelope(sid).get('processing_attempts', []) if a['kind'] == kind]
+    return [a for a in console._processing_history_envelope(sid).get('processing_attempts', []) if a['kind'] == kind]
 
 
 def _broken(monkeypatch):
@@ -75,11 +75,11 @@ def test_reextract_reservation_records_active_configuration(tmp_path, *, product
 
 def test_reextract_reservation_fails_closed_when_configuration_unreadable(tmp_path, monkeypatch, *, production_console):
     console, sid, actor = _reextract_ready(tmp_path, production_console=production_console)
-    before = list(console._envelope(sid)['processing_attempts'])
+    before = list(console._processing_history_envelope(sid)['processing_attempts'])
     _broken(monkeypatch)
     with pytest.raises(ConsoleError, match='processing_configuration_unavailable'):
         console.reextract_unpublished(actor_id=actor, snapshot_id=sid)
-    assert console._envelope(sid)['processing_attempts'] == before
+    assert console._processing_history_envelope(sid)['processing_attempts'] == before
 
 
 def test_stale_configuration_is_never_reserved_on_reextract(tmp_path, *, production_console):

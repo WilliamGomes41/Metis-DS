@@ -321,7 +321,7 @@ def test_resume_keeps_task_commits_through_late_activation_failure_and_restart(
     console.execute_source_selection(actor_id=author, snapshot_id=sid, attempt=attempt('retry-activation'))
     assert len(calls) == count + 1, 'Committed task results were sent to the provider again'
     expected = deepcopy(console.snapshot_objects(sid))
-    assert expected and console._envelope(sid)['processing_attempts'][-1]['state'] == 'succeeded'
+    assert expected and console._processing_history_envelope(sid)['processing_attempts'][-1]['state'] == 'succeeded'
     with store._connect() as con:
         assert con.execute('SELECT context_id,ranges_hash,result_hash,payload FROM workflow.formation_task_results '
             'ORDER BY ranges_hash').fetchall() == committed
