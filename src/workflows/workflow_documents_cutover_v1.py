@@ -51,7 +51,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         and processing history are not command inputs.
         """
         if envelope is None:
-            envelope,_ = self.review_document_input(snapshot_id, command=True)
+            envelope,_ = self.review_document_input(snapshot_id)
         if envelope.get('snapshot_id') != snapshot_id:
             raise WorkflowDocumentStoreError('workflow_document_metadata_incomplete')
         if envelope is not None and '_document_inputs' in envelope:
@@ -84,43 +84,22 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         except Exception as exc:
             raise WorkflowDocumentStoreError('workflow_document_read_failed') from exc
 
-    def review_document_input(self, snapshot_id: str, *, command: bool = False) -> tuple[dict[str, Any], str]:
+    def review_document_input(self, snapshot_id: str) -> tuple[dict[str, Any], str]:
         """Source/authorization inputs without replay and historical attempts."""
         try:
             with self._connect() as con:
                 columns = DOCUMENT_CARD_COLUMNS.format(envelope='d.review_envelope')
-                projection = "d.envelope_payload - ARRAY['semantic_replay','processing_attempts','quality_processing_runs']"
-                has_read_records = con.execute("SELECT to_regclass('workflow.source_read_roots') AS available").fetchone()['available']
-                if command or has_read_records:
-                    projection = ("(" + projection + " - 'prepared_source_extraction') || CASE "
-                        "WHEN d.envelope_payload ? 'prepared_source_extraction' THEN "
-                        "jsonb_build_object('prepared_source_extraction',"
-                        "(d.envelope_payload->'prepared_source_extraction') - ARRAY['fragments','docling_record']) "
-                        "ELSE '{}'::jsonb END")
-                notice = ("jsonb_build_object('provider_evidence',jsonb_build_object('formation_incomplete',"
-                          "d.envelope_payload#>'{semantic_replay,provider_evidence,formation_incomplete}'))")
-                replay = "COALESCE(d.envelope_payload->'semantic_replay' NOT IN ('null'::jsonb,'{}'::jsonb),false)"
-                if has_read_records:
-                    projection = f"COALESCE(d.review_read_envelope,({projection}))"
-                    notice = f"COALESCE(d.review_read_envelope->'_review_formation_notice',({notice}))"
-                    replay = f"COALESCE((d.review_read_envelope->>'_review_has_replay')::boolean,({replay}))"
-                projection=projection.replace('d.envelope_payload','workflow.current_document_envelope(d)')
-                notice=notice.replace('d.envelope_payload','workflow.current_document_envelope(d)')
-                replay=replay.replace('d.envelope_payload','workflow.current_document_envelope(d)')
                 # Derive the physical columns from the existing owned card
                 # projection. Do not materialize d.* and its raw source archive.
                 physical = (set(re.findall(r'\bd\.([a-z_][a-z_0-9]*)', columns)) - {'review_envelope'}) | {
-                    'object_generation','revision','topic_id','snapshot_id'}
-                if has_read_records:
-                    physical.add('review_source_ref')
+                    'object_generation','revision','topic_id','snapshot_id','review_source_ref'}
                 selected = ','.join('d.' + name for name in sorted(physical))
                 row = con.execute(
                     "WITH selected AS MATERIALIZED ("
-                    f"SELECT {selected}, {projection} AS review_envelope, {notice} AS formation_notice, "
-                    f"{replay} AS has_replay FROM workflow.documents d WHERE snapshot_id=%s) "
-                    f"SELECT {columns}, d.object_generation, d.revision, d.review_envelope, "
-                    + ("d.review_source_ref, " if has_read_records else "NULL::jsonb AS review_source_ref, ") +
-                    "d.formation_notice,d.has_replay, "
+                    f"SELECT {selected}, COALESCE(d.review_read_envelope, "
+                    "workflow.review_read_envelope_for(workflow.current_document_envelope(d))) AS review_envelope "
+                    "FROM workflow.documents d WHERE snapshot_id=%s) "
+                    f"SELECT {columns}, d.object_generation, d.revision, d.review_envelope, d.review_source_ref, "
                     "(SELECT p.payload->'processing_attempts'->0->>'state' "
                     "FROM workflow.processing_document_summaries p WHERE p.snapshot_id=d.snapshot_id) AS latest_processing_state "
                     "FROM selected d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id", (snapshot_id,),
@@ -128,20 +107,20 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             if row is None:
                 raise WorkflowDocumentStoreError('unknown_snapshot')
             envelope = dict(row['review_envelope'])
-            envelope.pop('_review_formation_notice', None)
-            envelope.pop('_review_has_replay', None)
+            notice = envelope.pop('_review_formation_notice')
+            has_replay = envelope.pop('_review_has_replay')
             if row['review_source_ref'] is not None:
                 envelope['_review_source_ref'] = row['review_source_ref']
             from src.vorming.recoverable_formation_v1 import incomplete
             # A negative prefilter only: uncertain/open formation still runs
             # the existing complete check, including current source closure.
-            envelope['_review_check_formation'] = incomplete({'semantic_replay': row['formation_notice']}) or (
+            envelope['_review_check_formation'] = incomplete({'semantic_replay': notice}) or (
                 envelope.get('processing_storage') == 'task-v1' and (
-                    not row['has_replay'] or row['latest_processing_state'] not in {'succeeded', 'incomplete_budget'}))
+                    not has_replay or row['latest_processing_state'] not in {'succeeded', 'incomplete_budget'}))
             card = document_cards_from_rows([row])[0]
             envelope.update({k: v for k, v in card.items()
                              if k not in {'review_envelope', 'object_generation', 'revision',
-                                          'formation_notice', 'has_replay', 'latest_processing_state', 'review_source_ref'}})
+                                          'latest_processing_state', 'review_source_ref'}})
             return envelope, f"{int(row['revision'])}:{int(row['object_generation'])}"
         except WorkflowDocumentStoreError:
             raise

@@ -223,7 +223,7 @@ def _prepare_review_source_inputs(console, envelope, original_ids, *, capture_do
 
 def _command_input(documents, snapshot_id):
     try:
-        return documents.review_document_input(snapshot_id, command=True)
+        return documents.review_document_input(snapshot_id)
     except WorkflowDocumentStoreError as exc:
         code = 'unknown_snapshot' if str(exc) == 'unknown_snapshot' else 'workflow_document_unavailable'
         raise ConsoleError(code) from exc
@@ -341,7 +341,7 @@ def execute_review_command(console, submitted, invoke, *, completed_command=None
                         reviews._lock_authorizations(con)
                         console._lock_document_row(con, sid)
                         console._require_role(command['actor_id'], 'reviewer', current=True, key_share=True)
-                        current, counters = documents.review_document_input(sid, command=True)
+                        current, counters = documents.review_document_input(sid)
                         if completed_command is not None and generation is None:
                             completed = completed_command(current)
                             if completed is not None:
@@ -440,7 +440,7 @@ def _batch_state(console, command, prepared_envelope, generation, *, admission_c
     """Actual current dependencies; called in each owner's consistent SQL phase."""
     sid, oid = command['snapshot_id'], command['object_id']
     store, reviews = console.workflow_document_store, console.workflow_review_store
-    current, counters = store.review_document_input(sid, command=True)
+    current, counters = store.review_document_input(sid)
     if ((generation is not None and counters != generation)
             or _source_identity(current) != _source_identity(prepared_envelope)):
         raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT)

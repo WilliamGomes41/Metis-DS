@@ -322,15 +322,6 @@ class ReviewSourceRecords:
                 FROM workflow.source_read_fragments f WHERE f.views_id=r.views_id),'[]'::jsonb) AS read_fragments
             """ if complete else ''
         with (nullcontext(con) if con is not None else self.documents._connect()) as con:
-            if con.execute("SELECT to_regclass('workflow.source_read_roots') AS table_name").fetchone()['table_name'] is None:
-                if envelope.get('_review_source_ref') is not None:
-                    fail('source_read_root_missing')
-                has_column = con.execute("SELECT 1 FROM information_schema.columns WHERE table_schema='workflow' "
-                    "AND table_name='documents' AND column_name='review_source_ref'").fetchone()
-                if has_column and con.execute('SELECT review_source_ref FROM workflow.documents WHERE snapshot_id=%s',
-                    (envelope['snapshot_id'],)).fetchone()['review_source_ref'] is not None:
-                    fail('source_read_root_missing')
-                return None
             reference = envelope.get('_review_source_ref')
             if reference is None:
                 # One bounded lookup captures both the optional pin and root.

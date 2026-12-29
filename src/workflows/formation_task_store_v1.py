@@ -562,12 +562,22 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
         """Pin only the captured extraction in the caller's document transaction."""
         with self.documents._connect() as con:
             formation_evidence_v1.assert_source_reference(con, snapshot_id, reference)
-            pinned = con.execute(
-                "UPDATE workflow.documents SET review_source_ref=%s::jsonb, review_read_envelope=NULL "
-                "WHERE snapshot_id=%s AND CASE WHEN document_storage_version=1 THEN "
-                "(SELECT refs->>'extraction_hash' FROM workflow.document_inputs i "
-                "WHERE i.snapshot_id=workflow.documents.snapshot_id) "
-                "ELSE envelope_payload#>>'{prepared_source_extraction,record_hash}' END=%s",
-                (json_text(reference), snapshot_id, reference['extraction_hash']),
-            )
-            return pinned.rowcount == 1
+            return self._pin_source(con, snapshot_id, reference, checkpoint=False)
+
+    @staticmethod
+    def pin_checkpoint_source(con, snapshot_id, reference):
+        """A checkpoint must never replace a source bound to active evidence."""
+        return FormationTaskStore._pin_source(con, snapshot_id, reference, checkpoint=True)
+
+    @staticmethod
+    def _pin_source(con, snapshot_id, reference, *, checkpoint):
+        pinned = con.execute(
+            "UPDATE workflow.documents SET review_source_ref=%s::jsonb, review_read_envelope=NULL "
+            "WHERE snapshot_id=%s AND CASE WHEN document_storage_version=1 THEN "
+            "(SELECT refs->>'extraction_hash' FROM workflow.document_inputs i "
+            "WHERE i.snapshot_id=workflow.documents.snapshot_id) "
+            "ELSE envelope_payload#>>'{prepared_source_extraction,record_hash}' END=%s"
+            + (" AND formation_evidence_id IS NULL" if checkpoint else ""),
+            (json_text(reference), snapshot_id, reference['extraction_hash']),
+        )
+        return pinned.rowcount == 1

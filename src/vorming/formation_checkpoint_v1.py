@@ -233,35 +233,21 @@ class TaskCheckpointWriter:
         if not self.input_reference:
             raise ConsoleError("formation_input_required")
         prepared=self.store.prepare_source_views(self.input_reference,payload)
-        with self.store.documents._connect() as con:
-            records_available = con.execute("SELECT to_regclass('workflow.source_read_roots') AS available").fetchone()['available']
-        read_reference = None
-        from src.workflows.formation_evidence_v1 import available
-        if records_available:
-            read_prepared = self.store.prepare_review_source(self.input_reference, payload)
-            read_reference = self.store.publish_review_source(read_prepared)
-        with self.store.documents._connect() as con:
-            evidence_available = available(con)
+        read_prepared = self.store.prepare_review_source(self.input_reference, payload)
+        read_reference = self.store.publish_review_source(read_prepared)
         with self._locked() as (con,active):
             reference=self.store.retain_source_views(con,self.input_reference,payload,prepared=prepared)
             if self.source_reference is not None and self.source_reference!=reference:
                 raise ConsoleError("source_views_reference_invalid")
             active.setdefault("diagnostic",{})["source_views_ref"]=reference
-            if read_reference is not None:
-                pinned = con.execute("UPDATE workflow.documents SET review_source_ref=%s::jsonb,review_read_envelope=NULL WHERE snapshot_id=%s "
-                    "AND CASE WHEN document_storage_version=1 THEN "
-                    "(SELECT refs->>'extraction_hash' FROM workflow.document_inputs i WHERE i.snapshot_id=workflow.documents.snapshot_id) "
-                    "ELSE envelope_payload#>>'{prepared_source_extraction,record_hash}' END=%s "
-                    + ("AND formation_evidence_id IS NULL" if evidence_available else ""),
-                    (json_text(read_reference),self.snapshot_id,read_reference['extraction_hash']))
-                if pinned.rowcount != 1:
-                    active_proof = con.execute('SELECT formation_evidence_id,document_storage_version FROM workflow.documents WHERE snapshot_id=%s',
-                        (self.snapshot_id,)).fetchone()
-                    staged=(active.get('diagnostic') or {}).get('staged_extraction_hash')
-                    if not active_proof or (active_proof['formation_evidence_id'] is None and not (
-                            active_proof['document_storage_version']==1 and staged==read_reference['extraction_hash'])):
-                        raise ConsoleError('processing_command_conflict')
-                active['diagnostic']['review_source_ref'] = read_reference
+            if not self.store.pin_checkpoint_source(con, self.snapshot_id, read_reference):
+                active_proof = con.execute('SELECT formation_evidence_id,document_storage_version FROM workflow.documents WHERE snapshot_id=%s',
+                    (self.snapshot_id,)).fetchone()
+                staged=(active.get('diagnostic') or {}).get('staged_extraction_hash')
+                if not active_proof or (active_proof['formation_evidence_id'] is None and not (
+                        active_proof['document_storage_version']==1 and staged==read_reference['extraction_hash'])):
+                    raise ConsoleError('processing_command_conflict')
+            active['diagnostic']['review_source_ref'] = read_reference
             self.store.checkpoint(con,self.attempt_id,"source_views_pinned",{"source_views_ref":reference})
         self.source_reference=reference
         self.review_source_reference=read_reference

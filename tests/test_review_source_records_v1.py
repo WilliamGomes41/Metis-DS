@@ -349,3 +349,35 @@ def test_compact_capture_follows_lifecycle_trigger_on_implicit_envelope_repair(t
         row = con.execute('SELECT review_read_envelope,review_read_envelope=workflow.review_read_envelope_for(envelope_payload) AS valid FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone()
         assert row['valid']
         assert row['review_read_envelope']['working_revision_id']
+
+
+def test_unprepared_review_reads_use_current_projection(tmp_path, production_console, monkeypatch):
+    import psycopg
+    _, envelope, store, *_ = source_records(tmp_path, production_console)
+    sid = envelope['snapshot_id']
+    expected = store.documents.review_document_input(sid)
+    with store.documents._connect() as con:
+        con.execute('ALTER TABLE workflow.documents DISABLE TRIGGER USER')
+        con.execute('UPDATE workflow.documents SET review_read_envelope=NULL WHERE snapshot_id=%s', (sid,))
+        con.execute('ALTER TABLE workflow.documents ENABLE TRIGGER USER')
+
+    execute = psycopg.Connection.execute
+    def observe(connection, query, *args, **kwargs):
+        assert "to_regclass('workflow.source_read_roots')" not in str(query)
+        return execute(connection, query, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, 'execute', observe)
+    actual = store.documents.review_document_input(sid)
+    assert actual == expected
+    assert 'fragments' not in actual[0]['prepared_source_extraction']
+    assert 'processing_attempts' not in actual[0]
+
+
+def test_missing_source_table_is_not_legacy_absence(tmp_path, production_console):
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+    _, envelope, store, *_ = source_records(tmp_path, production_console)
+    assert store.read_review_source(envelope) is None
+    with store.documents._connect() as con:
+        con.execute('DROP TABLE workflow.source_read_roots CASCADE')
+    with pytest.raises(WorkflowDocumentStoreError, match='source_read_unavailable'):
+        store.read_review_source(envelope)
