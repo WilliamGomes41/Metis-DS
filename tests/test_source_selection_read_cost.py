@@ -32,7 +32,13 @@ def _persist(console, durable, *, independent=False):
 
 
 @pytest.fixture
-def postgres_selection(review_client, request, monkeypatch):
+def inline_replay(monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
+
+
+@pytest.fixture
+def postgres_selection(inline_replay, review_client, request, monkeypatch):
     console, client, sid = review_client
     # Exclude background discovery from the single-request measurement.
     for handler in client.app.router.on_shutdown:

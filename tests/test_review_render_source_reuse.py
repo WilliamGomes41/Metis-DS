@@ -31,6 +31,9 @@ def review_client(tmp_path, request, monkeypatch, *, production_app, production_
     count = size if type(size) is int else 60 if size in ('large', 'batch-large') else 20
     texts = [f"Begrip {i} is een beschrijving van een afzonderlijke waarneming." for i in range(count)]
     raw_layout = size in ('raw', 'retained-raw')
+    if raw_layout:
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=False)
     retained = size in ('retained', 'retained-raw')
     if retained:
         from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing

@@ -445,6 +445,20 @@
       "anchor": {
         "text": "if (formation_context or {}).get(\"resume_formation\"):\nfrom src.vorming.source_selection_v1 import assert_resume_configuration\nassert_resume_configuration(console, console._processing_command_envelope(formation_context[\"snapshot_id\"]))"
       },
+      "status": "removed",
+      "reason": "De directe opdrachtlezing bij hervatten is verwijderd. De configuratiecontrole blijft open onder 1321-093."
+    },
+    {
+      "id": "1321-093",
+      "path": "src/vorming/pre_review_semantic_v1.py",
+      "lines": [
+        902,
+        904
+      ],
+      "category": "Aanvullende semantische prozaroute",
+      "anchor": {
+        "text": "if (formation_context or {}).get(\"resume_formation\"):\nfrom src.vorming.source_selection_v1 import assert_resume_configuration\nassert_resume_configuration(console, console._processing_envelope(formation_context[\"snapshot_id\"]))"
+      },
       "status": "open",
       "reason": "Inventariseer actieve opdrachten, configuratie en hervatbare werkrevisies."
     },
