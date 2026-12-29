@@ -832,7 +832,23 @@ def shared_fixture_plan(paths, tests, selected, changed, changes, previous, requ
     if not direct or not helpers.intersection(selected[root]) or missing_evidence(evidence, direct, tests, required | helpers):
         return None
     modules = {module(p) for p in helpers}
-    return [node for path in direct for node in changed_cases(path, previous(path), tests[path], modules, required)]
+    # select() also propagates reasons through unchanged production adapters.
+    # Preserve the entire file for a direct hit, including nested imports,
+    # aliases, method references and patches in otherwise unchanged tests.
+    symbols, eager = affected(changes)
+    methods = {ref.rsplit(".", 1)[-1] for ref in required}
+    nodes = []
+    for path in paths:
+        if selected[path].intersection(symbols | eager):
+            patches = set()
+            refs = references(path, tests[path], patches, methods, local_helpers=True)
+            if any(ref == target or ref.startswith(target + ".")
+                   for ref in refs for target in symbols) or patches & eager:
+                nodes.append(path)
+                continue
+        if path in direct:
+            nodes.extend(changed_cases(path, previous(path), tests[path], modules, required))
+    return nodes
 
 
 def include_mapped(nodes, mapped):

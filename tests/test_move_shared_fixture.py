@@ -109,3 +109,14 @@ def test_upload(): wrap()
     assert guard.changed_cases(DIRECT, before, after, {"tests.input_support"}) == [
         DIRECT + "::test_added", DIRECT + "::test_ok", DIRECT + "::test_upload",
     ]
+
+
+def test_direct_production_contract_keeps_changed_and_unchanged_files():
+    args = example()
+    args["tests"][OTHER] = "from src.upload import send\ndef test_original_contract(): send()"
+    before = BEFORE + "def test_local():\n    from src.upload import send as transmit\n    transmit()\n"
+    args["previous"] = lambda path: before
+    args["tests"][DIRECT] = before + "def test_new(): pass\n"
+    args["selected"] = guard.select(args["changes"], args["tests"], args["changed"],
+                                    local_helpers=True)
+    assert guard.shared_fixture_plan(**args) == [DIRECT, OTHER]
