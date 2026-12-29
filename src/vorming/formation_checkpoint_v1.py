@@ -52,16 +52,13 @@ class TaskCheckpointWriter:
         self.plan_reference = deepcopy((attempt.get("diagnostic") or {}).get("task_plan_ref"))
         self.input_reference = deepcopy((attempt.get("diagnostic") or {}).get("validator_input_ref"))
         self.staged_extraction = None
-        staged_hash = (attempt.get('diagnostic') or {}).get('staged_extraction_hash')
-        if staged_hash is not None:
-            with self.store.documents._connect() as con:
-                staged = con.execute('SELECT payload FROM workflow.prepared_extraction_versions '
-                    'WHERE record_hash=%s AND snapshot_id=%s', (staged_hash, snapshot_id)).fetchone()
-            if staged is None:
-                raise ConsoleError('formation_extraction_required')
-            from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
-            stored_extraction({**self.source_envelope, KEY:staged['payload']})
-            self.staged_extraction = staged['payload']
+        self._staged_hash = (attempt.get("diagnostic") or {}).get("staged_extraction_hash")
+        # A resume resolves the extraction together with its validated input.
+        if self._staged_hash is not None and not (attempt.get("kind") == "resume" and self.input_reference):
+            try:
+                self.staged_extraction = self.store.retained_extraction(self.source_envelope, self._staged_hash)
+            except WorkflowDocumentStoreError as error:
+                raise ConsoleError("formation_extraction_required") from error
         if attempt.get("kind")=="resume" and self.source_reference is not None and self.input_reference is None:
             raise ConsoleError("formation_input_required")
 
@@ -195,7 +192,10 @@ class TaskCheckpointWriter:
     def validate_resume_input(self):
         if self.input_reference:
             try:
-                self.preparation = self.store.resolve_preparation(self.input_reference,expected_snapshot_id=self.snapshot_id)
+                preparation = self.store.resolve_preparation(self.input_reference, expected_snapshot_id=self.snapshot_id)
+                if self._staged_hash is not None and preparation["extraction"]["record_hash"] != self._staged_hash:
+                    raise ConsoleError("formation_extraction_required")
+                self.preparation = preparation
             except WorkflowDocumentStoreError as error:
                 raise ConsoleError(str(error)) from error
 
