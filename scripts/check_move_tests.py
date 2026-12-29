@@ -266,7 +266,7 @@ def resolver(tree, path, methods=()):
     return aliases, names
 
 
-def callers(production, contracts):
+def callers(production, contracts, *, changes=None, unchanged=None):
     """Propagate a changed contract through statically resolvable Python calls."""
     impacted = defaultdict(set)
     if not contracts:
@@ -278,6 +278,10 @@ def callers(production, contracts):
     for ref, reasons in direct.items():
         impacted[ref].update(reasons)
     for path, text in production.items():
+        prior_calls = None
+        if changes and path in changes:
+            prior_calls = {ast.dump(n) for n in ast.walk(ast.parse(changes[path][0], path))
+                           if isinstance(n, ast.Call)}
         tree = ast.parse(text, path)
         aliases, names = resolver(tree, path, methods)
         for name, target in bindings(tree, path):
@@ -289,7 +293,12 @@ def callers(production, contracts):
                     if isinstance(call, ast.Call):
                         for ref in names(call.func):
                             if ref in direct:
-                                impacted[f"{module(path)}.{fn.name}"].update(direct[ref])
+                                adapter = f"{module(path)}.{fn.name}"
+                                impacted[adapter].update(direct[ref])
+                                # Compare calls rather than files: an unrelated edit does
+                                # not make an old invocation compatible with a new API.
+                                if unchanged is not None and (prior_calls is None or ast.dump(call) in prior_calls):
+                                    unchanged.add(adapter)
     return impacted
 
 
@@ -404,7 +413,8 @@ def select(changes, tests, changed_tests=(), *, browser=None, production=None, r
     contracts = set()
     symbols, eager = affected(changes, contracts)
     methods = {ref.rsplit(".", 1)[-1] for ref in contracts}
-    indirect = callers(production or {}, contracts)
+    unchanged = set()
+    indirect = callers(production or {}, contracts, changes=changes, unchanged=unchanged)
     if required is not None:
         required.update(contracts)
     selected = defaultdict(set)
@@ -430,6 +440,8 @@ def select(changes, tests, changed_tests=(), *, browser=None, production=None, r
                 if ref in indirect:
                     signature_hits[path].append(ref)
                     selected[path].update(indirect[ref])
+                    if local_helpers and ref in unchanged:
+                        selected[path].add("unchanged adapter " + ref)
                 ref = ref.rpartition(".")[0]
         for target in patches & eager:
             selected[path].add(target)
@@ -737,6 +749,192 @@ def collect_browser_sample(paths, required=()):
                         "-p", "scripts.check_move_tests", "--metis-browser-plan", str(report),
                         *paths], check=True, stdout=subprocess.DEVNULL)
         return browser_sample(paths, json.loads(report.read_text()), required)
+
+
+def changed_cases(path, before, after, helpers=(), required=()):
+    """Run changed functions with every parameter. Ambiguous changes keep the file."""
+    if not before:
+        return [path]
+
+    def support_names(node):
+        aliases = {alias for alias, ref in imports(node, path)
+                   if ref in helpers or ref.rpartition(".")[0] in helpers}
+        if isinstance(node, ast.Import):
+            # An unaliased dotted import binds the package root.
+            aliases.update(part.name.split(".")[0] for part in node.names
+                           if not part.asname and part.name in helpers)
+        return aliases
+
+    def split(source):
+        functions, other, shared = {}, [], set()
+        for item in ast.parse(source, path).body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name not in functions:
+                functions[item.name] = item
+            elif isinstance(item, (ast.Import, ast.ImportFrom)):
+                shared.update(support_names(item))
+                if not (isinstance(item, ast.ImportFrom) and item.module in helpers and not item.level):
+                    other.append(ast.dump(item))
+            else:
+                other.append(ast.dump(item))
+        return functions, other, shared
+
+    old, prior, old_shared = split(before)
+    new, current, shared = split(after)
+    if prior != current or old.keys() - new.keys() or old_shared - shared or "*" in shared:
+        return [path]
+    changed = {name for name in new if name not in old or ast.dump(new[name]) != ast.dump(old[name])}
+    # A top-level helper import alone is not proof: exercise its callers.
+    names = shared | {ref.rsplit(".", 1)[-1] for ref in required}
+    tree = ast.parse(after, path)
+    names.update(alias for alias, ref in bindings(tree, path) if ref in required)
+
+    def consumes(body):
+        return any((isinstance(n, ast.Name) and n.id in names)
+                   or (isinstance(n, ast.arg) and n.arg in names)
+                   or (isinstance(n, (ast.Import, ast.ImportFrom)) and support_names(n))
+                   or (isinstance(n, ast.Attribute) and n.attr in names)
+                   or (isinstance(n, ast.Constant) and isinstance(n.value, str)
+                       and (n.value in names or any(module_ref in n.value for module_ref in helpers)))
+                   for n in ast.walk(body))
+
+    dependencies = set()
+    for item in tree.body:
+        if isinstance(item, (ast.Import, ast.ImportFrom)):
+            continue
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if consumes(item):
+                dependencies.add(item.name)
+        elif consumes(item) or (isinstance(item, ast.ClassDef) and (
+            item.name.startswith("Test") or any(getattr(member, "name", "").startswith("test_")
+                                                for member in item.body)
+        )):
+            # Module aliases and test classes are outside the function-only plan.
+            return [path]
+    cases = {name for name in changed | dependencies if name.startswith("test_")}
+    # A wrapper can forward different argument shapes to the same changed dependency.
+    for helper in sorted((changed | dependencies) - cases):
+        users = [name for name, body in new.items() if name.startswith("test_")
+                 and any((isinstance(node, ast.Name) and node.id == helper)
+                         or (isinstance(node, ast.arg) and node.arg == helper) for node in ast.walk(body))]
+        if not users:
+            return [path]
+        args = new[helper].args
+        if (args.vararg or args.kwarg or helper not in old
+                or ast.dump(args) != ast.dump(old[helper].args)):
+            cases.update(users)
+        elif cases.isdisjoint(users):
+            cases.add(users[0])
+    return [f"{path}::{name}" for name in sorted(cases)] or [path]
+
+
+def unchanged_helpers(path, before, after):
+    """Exclude only independent named imports from a plain function-only support file."""
+    if not before:
+        return set()
+
+    def parts(source):
+        functions, rest = {}, []
+        for node in ast.parse(source, path).body:
+            if isinstance(node, ast.FunctionDef) and not node.decorator_list and node.name not in functions:
+                functions[node.name] = node
+            elif (isinstance(node, (ast.Import, ast.ImportFrom))
+                  or isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)):
+                rest.append(ast.dump(node))
+            else:
+                return {}, []
+        return functions, rest
+
+    old, prior = parts(before)
+    new, current = parts(after)
+    if prior != current or not new or old.keys() != new.keys() or "__getattr__" in new:
+        return set()
+    affected_names = {name for name in new if ast.dump(new[name]) != ast.dump(old[name])}
+    if not affected_names:
+        return set()
+    while True:
+        targets = affected_names | {"globals", "locals", "vars", "eval", "exec", "__import__",
+                                     "__name__", "__globals__", "__dict__", "modules", "import_module"}
+        callers = {name for name, fn in new.items() if any(
+            isinstance(n, ast.Name) and n.id in targets or isinstance(n, ast.Attribute) and n.attr in targets
+            or isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in targets
+            for n in ast.walk(fn))}
+        if callers <= affected_names:
+            return {f"{module(path)}.{name}" for name in new.keys() - affected_names}
+        affected_names.update(callers)
+
+
+def shared_fixture_plan(paths, tests, selected, changed, changes, previous, required, mapped, risk):
+    """Only specialize an indirect root conftest fan-out. CI still uses select()."""
+    root = "tests/conftest.py"
+    if (not mapped or not risk.strip() or not required or not changes or root not in selected
+            or CONSOLE_STARTUP.intersection(changed)
+            or any((not p.endswith(".py") and p != BASELINE) or Path(p).name == "conftest.py"
+                   or Path(p).name.startswith(("test_browser", "browser_"))
+                   or p.startswith("tests/") and p != BASELINE and p not in tests for p in changed)
+            or any(changed_routes(*pair) for pair in changes.values())
+            or any(root not in selected[p] for p in paths)):
+        return None
+    direct = [p for p in paths if p in changed]
+    # The root dependency by itself cannot witness a changed signature or helper.
+    evidence = {p: reasons - {root} for p, reasons in selected.items()}
+    helpers = {p for p in changed if p in tests and p not in direct}
+    if not direct or not helpers.intersection(selected[root]) or missing_evidence(evidence, direct, tests, required | helpers):
+        return None
+    # Follow the same dependency chains used for evidence, including re-exports.
+    # Exclude conftest so its global fan-out cannot stand in for an actual caller.
+    symbols, eager = affected(changes)
+    methods = {ref.rsplit(".", 1)[-1] for ref in required}
+
+    def production_hit(path):
+        if not selected[path].intersection(symbols | eager):
+            return False
+        patches = set()
+        refs = references(path, tests[path], patches, methods, local_helpers=True)
+        return any(ref == target or ref.startswith(target + ".")
+                   for ref in refs for target in symbols) or bool(patches & eager)
+
+    production_files = {p for p in selected if p in tests and production_hit(p)}
+    production_support = production_files - set(paths) - {root}
+    support = helpers | production_support
+    siblings = {p: unchanged_helpers(p, previous(p), tests[p]) for p in helpers - production_support}
+    queue = list(support)
+    pending = set(evidence) - set(paths) - {root} - support
+    while queue:
+        child = queue.pop()
+        for parent in list(pending):
+            if child not in evidence[parent]:
+                continue
+            if siblings.get(child):
+                refs = {ref for ref in references(parent, tests[parent], set(), local_helpers=True)
+                        if ref == module(child) or ref.startswith(module(child) + ".")}
+                if refs and refs <= siblings[child] and only_sibling_imports(parent, tests[parent], refs):
+                    continue
+            support.add(parent)
+            pending.remove(parent)
+            queue.append(parent)
+    modules = {module(p) for p in support}
+    def consumers(seeds, graph):
+        reached = set(seeds)
+        while reached:
+            users = {p for p, reasons in graph.items() if p not in reached and reasons & reached}
+            if not users:
+                break
+            reached.update(users)
+        return reached
+
+    nodes = []
+    adapters = {p for p, reasons in selected.items()
+                if any(reason.startswith("unchanged adapter ") for reason in reasons)}
+    full = production_files | consumers(adapters, selected)
+    # Unchanged test files have no changed functions to narrow to. Keep their
+    # independent production dependencies even across a chain of test adapters.
+    full.update(consumers(production_support, evidence) - set(direct))
+    for path in paths:
+        if path in full:
+            nodes.append(path)
+        elif path in direct:
+            nodes.extend(changed_cases(path, previous(path), tests[path], modules, required))
+    return nodes
 
 
 def include_mapped(nodes, mapped):
@@ -1063,7 +1261,12 @@ def main():
         selected = {path: reasons - {f"route {url}" for _, url in routes}
                     for path, reasons in selected.items()}
         paths = [p for p in paths if selected[p]]
-    if browser_scope(changed, tests, previous):
+    focused = shared_fixture_plan(paths, tests, selected, changed, changes, previous, required,
+                                  args.mapped, os.environ.get("METIS_LOCAL_RISK", ""))
+    if focused:
+        local = focused
+        print(f"Shared fixture: {len(local)} changed targets, {len(paths)} files in CI")
+    elif browser_scope(changed, tests, previous):
         direct = [path for path in paths if path in changed]
         if not direct:
             parser.error("Browser setup needs focused regression tests")
