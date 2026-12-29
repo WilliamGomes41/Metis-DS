@@ -1,0 +1,14 @@
+{
+  "after_deploy": {},
+  "criteria": {
+    "AC1": "45a8abfc220ef9b7d671babb00839f3a4f2c162cd7f20f96c24b9d20ffa2f3b9",
+    "AC2": "3556bb630dedae79efa519dba31000ee3dfa3b40e78e50016a5d178eb12347d4"
+  },
+  "github": 1776,
+  "linear": "MET-452",
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "tests": {
+    "AC1": "tests/test_agent_control.py::test_verify_hook_probes_default_hook",
+    "AC2": "tests/test_agent_control.py::test_verify_hook_uses_configured_git_hook_path"
+  }
+}
