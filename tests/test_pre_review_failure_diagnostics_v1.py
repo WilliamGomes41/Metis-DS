@@ -141,10 +141,8 @@ def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(local_cons
         assert attempts[-1]["state"] == "failed"
         old = deepcopy(before)
         assert attempts[:-1] == old.pop("processing_attempts")
-        previous_runs = old.pop("quality_processing_runs")
-        current_runs = after_failure.pop("quality_processing_runs")
-        assert current_runs[:len(previous_runs)] == previous_runs
-        assert len(current_runs) == len(previous_runs) + 1
+        assert attempts[-1]["error_code"] == code
+        assert attempts[-1]["processing_reference"] != attempts[0]["processing_reference"]
         assert after_failure == old
         assert console.objects_revision(sid) == before_revision
         assert console.object_review_bindings(sid) == before_bindings
@@ -162,7 +160,9 @@ def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(local_cons
         assert recovered["snapshot_id"] == sid and recovered["sha256"] == before["sha256"]
         assert "processing_blocker" not in recovered
         assert recovered["publication_eligibility"] != PRE_REVIEW_BLOCKED
-        assert len(recovered["quality_processing_runs"]) == 3  # both failed explicit selections retain evidence
+        recovered = restarted._processing_history_envelope(sid)
+        assert recovered["processing_attempts"][:2] == attempts
+        assert len(recovered["quality_processing_runs"]) == 1
         assert [attempt["state"] for attempt in recovered["processing_attempts"]] == ["failed", "failed", "succeeded"]
         assert restarted.waiting_task_counts(actor["account_id"])["review"] == 1
         assert _PROCESSING_REFERENCE.get() == "-"

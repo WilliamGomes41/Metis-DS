@@ -50,6 +50,14 @@ def test_direct_ingest_ignores_retired_settings(tmp_path, production_console, mo
     author, reviewer = accounts(console)
     from tests.semantic_fixture_support import bind_fixture_selections
     bind_fixture_selections(console)
+    from src.ingest import document_intake_v1 as intake, document_registration_v1 as registration
+    from unittest.mock import Mock
+    validate = Mock(wraps=intake._prepare_upload)
+    register = Mock(wraps=registration.register_source)
+    write = Mock(wraps=registration._register_receipt)
+    monkeypatch.setattr(intake, "_prepare_upload", validate)
+    monkeypatch.setattr(intake, "register_source", register)
+    monkeypatch.setattr(registration, "_register_receipt", write)
     request = command(author, reviewer)
     sid = console.ingest(**request)["snapshot_id"]
     assert console.snapshot_objects(sid)
@@ -57,6 +65,8 @@ def test_direct_ingest_ignores_retired_settings(tmp_path, production_console, mo
     restarted = state(tmp_path, production_console=production_console)
     assert restarted.ingest(**request)["snapshot_id"] == sid
     assert_single_receipt(restarted, 1)
+    assert validate.call_count == register.call_count == 2
+    write.assert_called_once()
 
 
 def test_retired_writers_stay_out_of_runtime():

@@ -151,6 +151,8 @@ def test_read_projections_share_one_envelope(tmp_path, production_console, monke
     monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", "v1" if layout == "compact" else "legacy")
     console, sid, actor, reviewer, *_ = received(tmp_path, production_console, monkeypatch)
     store = console.workflow_document_store
+    if layout != "compact":
+        historical_receipt(monkeypatch, tasks=layout == "tasks")
     console.receive_source(
         actor_id=actor, filename='other.html', content_type='text/html', ingest_kind='new',
         data=b'<html><body><p>Another document outside the requested page.</p></body></html>',

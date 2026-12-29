@@ -20,7 +20,10 @@ from tests.test_d5_4_review_interaction_evidence import _system
 
 
 def prepared(tmp_path, production_console):
-    console, users, sid, _ = _system(tmp_path, production_console=production_console)
+    from tests.historical_receipt_support import historical_receipt
+    with pytest.MonkeyPatch.context() as patch:
+        historical_receipt(patch, tasks=False)
+        console, users, sid, _ = _system(tmp_path, production_console=production_console)
     envelope = console._envelope(sid)
     return console,envelope,validator_data(envelope)
 
