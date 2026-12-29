@@ -15,6 +15,9 @@ from tests.test_review_formation_problems import execute
 
 @pytest.mark.parametrize("layout", ["v1", "legacy"])
 def test_task_failure_replaces_receipt_status(tmp_path, production_console, production_app, monkeypatch, layout):
+    from tests.historical_receipt_support import historical_receipt
+    if layout == "legacy":
+        historical_receipt(monkeypatch, tasks=True)
     monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", layout)
     monkeypatch.setenv("METIS_FORMATION_TASK_STORAGE", "v1")
     console = state(tmp_path, production_console=production_console)
@@ -52,6 +55,9 @@ def test_task_failure_replaces_receipt_status(tmp_path, production_console, prod
 
 @pytest.mark.parametrize("layout", ["v1", "legacy"])
 def test_expired_receipt_uses_latest_attempt_after_restart(tmp_path, production_console, monkeypatch, layout):
+    from tests.historical_receipt_support import historical_receipt
+    if layout == "legacy":
+        historical_receipt(monkeypatch, tasks=False)
     from datetime import datetime, timedelta
 
     from src.vorming.source_processing_dispatch_v1 import pending

@@ -13,8 +13,8 @@
     "AC9": "tests/test_operational_document_inputs_postgres.py::test_new_receipt_inserts_task_version_once",
     "AC10": "tests/test_operational_document_inputs_postgres.py::test_existing_receipt_cannot_be_readmitted",
     "AC11": "tests/test_operational_document_inputs_postgres.py::test_reviewer_replacement_rolls_back[v1]",
-    "AC12": "tests/test_operational_document_inputs_postgres.py::test_compact_receipt_needs_only_document_setting",
-    "AC13": "tests/test_operational_document_inputs_postgres.py::test_compact_receipt_rejects_conflicting_storage",
+    "AC12": "tests/test_operational_document_inputs_postgres.py::test_compact_receipt_needs_no_settings",
+    "AC13": "tests/test_operational_document_inputs_postgres.py::test_compact_receipt_ignores_conflicting_storage",
     "AC14": "tests/test_operational_document_inputs_postgres.py::test_explicit_cutover_keeps_formation_and_original_bytes_with_small_metadata[local-source]",
     "AC15": "tests/test_storage_inventory_postgres.py::test_read_projections_share_one_envelope[compact]",
     "AC16": "tests/test_storage_inventory_postgres.py::test_read_projections_share_one_envelope[inline]",
@@ -24,7 +24,11 @@
     "AC20": "tests/test_receipt_task_status.py::test_task_failure_replaces_receipt_status[v1]",
     "AC21": "tests/test_receipt_task_status.py::test_task_failure_replaces_receipt_status[legacy]",
     "AC22": "tests/test_receipt_extraction_postgres.py::test_retry_after_provider_failure[retained]",
-    "AC23": "tests/test_receipt_extraction_postgres.py::test_retry_after_provider_failure[missing]"
+    "AC23": "tests/test_receipt_extraction_postgres.py::test_retry_after_provider_failure[missing]",
+    "AC24": "tests/test_single_document_writer.py::test_web_receipt_without_settings",
+    "AC25": "tests/test_single_document_writer.py::test_direct_ingest_ignores_retired_settings",
+    "AC26": "tests/test_single_document_writer.py::test_retired_writers_stay_out_of_runtime",
+    "AC27": "tests/test_lifecycle_withdrawal_recovery_v1.py::test_http_withdrawal_complete_recovery_and_open_work_resume"
   },
   "after_deploy": {},
   "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
@@ -41,7 +45,7 @@
     "AC10": "2c59977439edc7fe148a0ef2c8eee31cfc9525381c7b30abbe53e4d9fbb12fa4",
     "AC11": "73b2dd2cdfde8ab2e5236d28df8b0e8b4fb7fa937f726dabc59ca13b22a3e5b6",
     "AC12": "fef36fac0280d62a1ec0e28d90aa1a36d5c430a5f628206b487e7063b2517b31",
-    "AC13": "cc613450ab0951d67328230d338defd916b58cae15bd632ab2891dce07d74d4b",
+    "AC13": "c3c0bc11af9f534eec3f55bdf77f9a90e9c5ac968ecebdeba8a1df02e85b1e6a",
     "AC14": "b59c030cf06ac8c765e1b3ccd91f6d3191161622f54dbd225ce76895924c7045",
     "AC15": "aa6f63d0329e9fa3d23436bbbee1c7acc32fbbf08473f68733a719371c3d09f7",
     "AC16": "76d5921ca3d550ef1bff26b7e493132ad458f7603ae26ec683785aefe4cf47c0",
@@ -51,6 +55,10 @@
     "AC20": "ea3a4cd9bcbc3f632e8fd9cc1015ad2da2ab04fecfdf217a686801996ba615fd",
     "AC21": "c8bf0553e72df78d0085c0a6d86df6b87f73bea4e0352e55210b8c31712359e2",
     "AC22": "65a061965bf46e5aa7b0a7414457d7e0e0a6053b9bf5f89ed55fb0d1813f479f",
-    "AC23": "9b02b57f2c3c8e53d59527ba168c153eba1c99c3d6c0e4da7035c3627a2d26ad"
+    "AC23": "9b02b57f2c3c8e53d59527ba168c153eba1c99c3d6c0e4da7035c3627a2d26ad",
+    "AC24": "f5f274071ab1558bf48e864f64c3d20db8f14261895e8d1aa018e26acb102e09",
+    "AC25": "1da2460919c319620459157006eb21d88b792753042f025d0a58d0ca6738fe15",
+    "AC26": "a9e3bd49b555e842b16e2075f2ada2981a9c49b737ab6a506e5db3d2a0909c0a",
+    "AC27": "a726af8efbe5097f6fe18e5371ed9c03a878cc8168e0ff6e0ed420ec48e1057d"
   }
 }

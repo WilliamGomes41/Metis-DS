@@ -101,7 +101,7 @@ def test_a26_receipt_without_provider_restart_duplicate_and_later_failure(backen
         sid=console.list_envelopes()[0]['snapshot_id']
         assert receipt.headers['location']==f'/annotations?document={sid}&received=yes'
         assert calls==[]
-        assert console._envelope(sid).get('processing_attempts',[])==[]
+        assert console._processing_history_envelope(sid).get('processing_attempts',[])==[]
         assert console.snapshot_objects(sid)==[]
         assert upload(client,reviewer).headers['location']==receipt.headers['location']
         assert len(console.list_envelopes())==1
@@ -154,7 +154,7 @@ def test_a26_short_selection_request_health_reads_writer_refresh_duplicate(backe
             for path in ('/health','/source-selection','/ingest','/'):
                 assert pool.submit(client.get,path).result(timeout=1).status_code==200
             assert prepare().status_code==303
-            assert len(calls)==1 and len(console._envelope(sid)['processing_attempts'])==1
+            assert len(calls)==1 and len(console._processing_history_envelope(sid)['processing_attempts'])==1
             # Independent writer actually commits while provider is paused.
             assert pool.submit(console.create_account,username='independent',password='fixture-only',roles=('researcher',)).result(timeout=1)
             assert 'Status: bezig' in client.get('/source-selection',params={'document':sid}).text
@@ -206,7 +206,7 @@ def test_a04_a05_successor_register_then_prepare_without_lock_and_stale_parent(b
             worker.result(10)
     assert console.snapshot_objects(sid)==before
     assert console.snapshot_objects(sid2)==[]
-    attempt=console._envelope(sid2)['processing_attempts'][-1]
+    attempt=console._processing_history_envelope(sid2)['processing_attempts'][-1]
     assert attempt['state']=='failed' and attempt['error_code']=='snapshot_object_write_conflict'
     assert observations==[(False,False,False)]
 
@@ -234,7 +234,7 @@ def test_restart_expired_reservation_resumes_without_losing_source(backend_state
         from tests.test_review_formation_problems import execute
         execute(restarted, sid, author, 'resume')
     final=state(tmp_path, production_console=production_console)
-    assert [a['state'] for a in final._envelope(sid)['processing_attempts']]==['interrupted','succeeded']
+    assert [a['state'] for a in final._processing_history_envelope(sid)['processing_attempts']]==['interrupted','succeeded']
     with pytest.raises(ConsoleError):
         final.execute_source_selection(actor_id=author,snapshot_id=sid,attempt=attempt)
     assert final.snapshot_objects(sid)
@@ -264,7 +264,7 @@ def test_unauthorized_start_and_storage_failure_never_call_provider(backend_stat
         sid=console.list_envelopes()[0]['snapshot_id']
         login(client,'outsider')
         assert start(client,console,sid).status_code==400
-        assert console._envelope(sid).get('processing_attempts',[])==[]
+        assert console._processing_history_envelope(sid).get('processing_attempts',[])==[]
         login(client)
         monkeypatch.setattr(console,'_commit_prepared_store',lambda **kwargs:(_ for _ in ()).throw(ConsoleError('workflow_document_write_failed')))
         assert upload(client,reviewer,command='broken').status_code==400
@@ -487,5 +487,5 @@ def test_expired_first_selection_can_complete_with_only_retained_source(tmp_path
         from src.vorming.source_accountability_v1 import is_source_record
         objects = [o for o in console.snapshot_objects(sid) if o['object_type'] != 'document']
         assert len(objects) == 1 and is_source_record(objects[0])
-    assert console._envelope(sid)['processing_attempts'][-1]['state']=='succeeded'
+    assert console._processing_history_envelope(sid)['processing_attempts'][-1]['state']=='succeeded'
     assert not console.publication_readiness(sid)['publish_allowed']

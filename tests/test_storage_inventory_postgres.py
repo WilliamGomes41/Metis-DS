@@ -17,6 +17,9 @@ from tests.test_review_formation_problems import received, execute
 
 @pytest.mark.parametrize("layout", ["legacy", "v1"])
 def test_new_writer_and_explicit_cutover(tmp_path, production_console, complete_postgres, monkeypatch, layout):
+    from tests.historical_receipt_support import historical_receipt
+    if layout == "legacy":
+        historical_receipt(monkeypatch, tasks=True)
     monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", layout)
     console, sid, author, *_ = received(tmp_path, production_console, monkeypatch)
     execute(console, sid, author, "operational-inputs")
@@ -87,9 +90,9 @@ def test_missing_or_inconsistent_population_blocks_retirement():
 
 @pytest.mark.parametrize("native", [False, True])
 def test_summary_attempt_selection(tmp_path, production_console, monkeypatch, native):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=native)
     console, sid, actor, *_ = received(tmp_path, production_console, monkeypatch)
-    if not native:
-        monkeypatch.delenv("METIS_FORMATION_TASK_STORAGE")
     store = console.workflow_document_store
 
     def summary():
@@ -142,10 +145,11 @@ def test_cards_and_summary_reject_inconsistent_reviewers(tmp_path, production_co
 
 @pytest.mark.parametrize("layout", ["inline", "tasks", "compact"])
 def test_read_projections_share_one_envelope(tmp_path, production_console, monkeypatch, layout):
+    from tests.historical_receipt_support import historical_receipt
+    if layout != "compact":
+        historical_receipt(monkeypatch, tasks=layout == "tasks")
     monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", "v1" if layout == "compact" else "legacy")
     console, sid, actor, reviewer, *_ = received(tmp_path, production_console, monkeypatch)
-    if layout == "inline":
-        monkeypatch.delenv("METIS_FORMATION_TASK_STORAGE")
     store = console.workflow_document_store
     console.receive_source(
         actor_id=actor, filename='other.html', content_type='text/html', ingest_kind='new',

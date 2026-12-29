@@ -194,7 +194,7 @@ def _scenario(runtime, monkeypatch, boundary, *, block_eventloop=False):
             child = receipt.headers["location"].split("document=")[1]
             assert not entered.is_set() and not build_calls
             assert console.snapshot_objects(child) == []
-            assert console._envelope(child).get("processing_attempts", []) == []
+            assert console._processing_history_envelope(child).get("processing_attempts", []) == []
             assert client.post("/review/successor", data=command,
                                follow_redirects=False).headers["location"] == receipt.headers["location"]
             assert len(console.list_envelopes()) == 2
@@ -246,13 +246,13 @@ def _scenario(runtime, monkeypatch, boundary, *, block_eventloop=False):
             independent = received.headers["location"].split("document=")[1].split("&")[0]
             assert console._envelope(independent)["uploader_account_id"] == other
             assert console.snapshot_objects(independent) == []
-            assert console._envelope(independent).get("processing_attempts", []) == []
+            assert console._processing_history_envelope(independent).get("processing_attempts", []) == []
             assert console._verified_source_bytes(console._envelope(independent))[1]
             # Repeating the same command while the work runs adds no second attempt.
-            attempts = len(console._envelope(child)["processing_attempts"])
+            attempts = len(console._processing_history_envelope(child)["processing_attempts"])
             assert available(client, "post", "/annotations/source", data=source_command,
                              follow_redirects=False).status_code in (303, 409)
-            assert len(console._envelope(child)["processing_attempts"]) == attempts
+            assert len(console._processing_history_envelope(child)["processing_attempts"]) == attempts
 
             if native:
                 # Expire the accepting browser, then revoke the other browser.
@@ -273,7 +273,7 @@ def _scenario(runtime, monkeypatch, boundary, *, block_eventloop=False):
                 assert available(second, "post", "/session/renew").status_code == 401
                 assert available(second, "get", "/ingest", follow_redirects=False).status_code == 303
                 assert _session_row(console, token_b) == revoked
-                assert len(console._envelope(child)["processing_attempts"]) == attempts
+                assert len(console._processing_history_envelope(child)["processing_attempts"]) == attempts
             assert observations == [(False, False, False)]
         finally:
             # Runs on the test thread even when the ASGI eventloop is blocked.
@@ -285,13 +285,13 @@ def _scenario(runtime, monkeypatch, boundary, *, block_eventloop=False):
             save_tree_annotation(console, author, child)
             assert len(extraction_calls) == extracted + 1
     if boundary == "builder":
-        _wait_until(lambda: console._envelope(child)["processing_attempts"][-1]["state"] != "running")
+        _wait_until(lambda: console._processing_history_envelope(child)["processing_attempts"][-1]["state"] != "running")
 
     assert console._envelope(parent) == parent_envelope
     assert console.snapshot_objects(parent) == parent_objects
     assert console.object_review_bindings(parent) == parent_bindings
     if boundary == "builder":
-        assert console._envelope(child)["processing_attempts"][-1]["state"] == "succeeded"
+        assert console._processing_history_envelope(child)["processing_attempts"][-1]["state"] == "succeeded"
         assert console.snapshot_objects(child)
         # The seal is materialised, verified and activated: three reads of one build.
         assert len(build_calls) == 3

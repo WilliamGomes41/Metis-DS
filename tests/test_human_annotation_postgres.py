@@ -333,6 +333,9 @@ def test_existing_unpublished_delete_cleans_annotation_input_atomically(tmp_path
 
 @pytest.mark.parametrize('storage',['legacy','v1','cutover'])
 def test_annotation_backup_restores_history_pending_commands_and_ownership(tmp_path, production_console, monkeypatch, storage):
+    from tests.historical_receipt_support import historical_receipt
+    if storage != 'v1':
+        historical_receipt(monkeypatch, tasks=storage == 'cutover')
     from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
     from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter
     from tests.postgres_support import database, install_schema

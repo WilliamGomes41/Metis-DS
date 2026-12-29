@@ -1,0 +1,69 @@
+"""One receipt writer for web, direct and repeated commands.
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale recovery
+# release-control-evidence: toegang
+# release-control-evidence: beschikbaarheid
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
+"""
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from tests.test_availability_repair import accounts, login, state, upload
+from tests.test_bounded_processing_lifecycle import command
+
+SETTINGS = ("METIS_DOCUMENT_INPUT_STORAGE", "METIS_FORMATION_TASK_STORAGE")
+
+
+def assert_single_receipt(console, attempts):
+    with console.workflow_document_store._connect() as con:
+        row, = con.execute("""
+            SELECT document_storage_version, processing_storage_version,
+                (SELECT count(*) FROM workflow.document_inputs i WHERE i.snapshot_id=d.snapshot_id) AS inputs,
+                (SELECT count(*) FROM workflow.processing_attempts a WHERE a.snapshot_id=d.snapshot_id) AS attempts
+            FROM workflow.documents d
+        """).fetchall()
+    assert row == dict(document_storage_version=1, processing_storage_version=1, inputs=1, attempts=attempts)
+
+
+def test_web_receipt_without_settings(tmp_path, production_console, production_app, monkeypatch):
+    for setting in SETTINGS:
+        monkeypatch.delenv(setting, raising=False)
+    console = state(tmp_path, production_console=production_console)
+    _, reviewer = accounts(console)
+    with TestClient(production_app(console), base_url="https://testserver") as client:
+        login(client)
+        first = upload(client, reviewer)
+        assert first.status_code == 303
+        assert_single_receipt(console, 0)
+        assert upload(client, reviewer).headers["location"] == first.headers["location"]
+        assert_single_receipt(console, 0)
+
+
+def test_direct_ingest_ignores_retired_settings(tmp_path, production_console, monkeypatch):
+    for setting in SETTINGS:
+        monkeypatch.setenv(setting, "legacy")
+    console = state(tmp_path, production_console=production_console)
+    author, reviewer = accounts(console)
+    from tests.semantic_fixture_support import bind_fixture_selections
+    bind_fixture_selections(console)
+    request = command(author, reviewer)
+    sid = console.ingest(**request)["snapshot_id"]
+    assert console.snapshot_objects(sid)
+    assert_single_receipt(console, 1)
+    restarted = state(tmp_path, production_console=production_console)
+    assert restarted.ingest(**request)["snapshot_id"] == sid
+    assert_single_receipt(restarted, 1)
+
+
+def test_retired_writers_stay_out_of_runtime():
+    root = Path(__file__).resolve().parents[1]
+    assert not (root / "src/ingest/initial_formation_v1.py").exists()
+    for folder in ("src", "scripts"):
+        for path in (root / folder).rglob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            for setting in SETTINGS:
+                assert setting not in source, path

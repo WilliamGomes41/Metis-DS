@@ -22,7 +22,6 @@ SECOND = 'Controleer dagelijks de huid.'
 
 
 def received(tmp_path, production_console, monkeypatch, *, source_html=None, all_blocks=False):
-    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
     console = production_console(root=tmp_path, processing_binder=lambda console: None)
     author, reviewer = accounts(console)
     calls, mode = [], {'broken': True}

@@ -9,10 +9,9 @@ from __future__ import annotations
 
 from src.console_read_operations_v1 import read_current_document_objects, require_document_store
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT, docling_console_error
-from src.workflows.operational_document_inputs_v1 import admission_requested
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from src.ingest.document_intake_v1 import receive_document
-from src.ingest.document_registration_v1 import CAPTURED, PROCESSING_NOT_STARTED, ValidatedUpload, document_receipt
+from src.ingest.document_registration_v1 import CAPTURED, PROCESSING_IN_PROGRESS, PROCESSING_NOT_STARTED, ValidatedUpload, document_receipt
 from src.ingest.ingest_limits_v1 import UrlFetcher, default_url_fetcher
 from src.ingest.source_validation_v1 import (
     classify_official_file as classify_official_file,
@@ -77,7 +76,6 @@ from src.review.revision_workflow import (revise_object, current_revisions,
                                    with_current_revision)
 from src.settings.quality_evidence_v1 import record_processing, instant as quality_instant
 from src.vorming import formation_recovery_commands_v1, reextraction_v1
-from src.ingest.initial_formation_v1 import PROCESSING_IN_PROGRESS
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -701,9 +699,6 @@ class OperationsConsole:
         _registration_boundary: Any = None,
         _registration_guard: Any = None,
     ) -> dict[str, Any]:
-        from src.workflows.formation_task_store_v1 import FormationTaskStore
-        from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
-
         return receive_document(
             self, actor_id=actor_id, ingest_kind=ingest_kind, title=title, version=version,
             date=date, live_url=live_url, class_=class_, family=family, named_reviewers=named_reviewers,
@@ -713,8 +708,7 @@ class OperationsConsole:
             revision_reason=revision_reason, receive_only=_receive_only,
             boundary=_registration_boundary, guard=_registration_guard,
             store_source=lambda source: _store_source(self.immutable_source_store, self.source_store, source),
-            clock=utc_now, console_version=CONSOLE_VERSION, admission_requested=admission_requested,
-            task_store=FormationTaskStore, prepare_cards=prepare_activation,
+            clock=utc_now, console_version=CONSOLE_VERSION,
         )
 
     def create_review_successor(self, **command: Any) -> dict[str, Any]:

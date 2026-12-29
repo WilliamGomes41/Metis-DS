@@ -44,7 +44,7 @@ def test_resume_after_restart_reuses_extraction_and_preserves_completed_object(t
     restarted.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
     assert len(calls) == previous + 1
     assert next(o for o in restarted.snapshot_objects(sid) if o['object_id'] == retained['object_id']) == retained
-    assert restarted._envelope(sid)['processing_attempts'][-1]['state'] == 'succeeded'
+    assert restarted._processing_history_envelope(sid)['processing_attempts'][-1]['state'] == 'succeeded'
     final = make()
     monkeypatch.setattr(final, '_extract', forbidden)
     assert final.review_source_fragments(sid)
@@ -62,7 +62,11 @@ def test_http_extraction_checkpoint_survives_provider_failure_and_restart(factor
         return original(*a, **kw)
     monkeypatch.setattr(first, '_extract', extract)
     def fail(*a):
-        assert stored_extraction(first._envelope(sid))
+        from src.workflows.formation_task_store_v1 import FormationTaskStore
+        attempt = first._processing_command_envelope(sid)['processing_attempts'][-1]
+        record = FormationTaskStore(first.workflow_document_store).retained_extraction(
+            first._envelope(sid), attempt['diagnostic']['staged_extraction_hash'])
+        assert stored_extraction({**first._envelope(sid), KEY: record})
         raise ConsoleError('pre_review_llm_connection_failed')
     bind(first, fail)
     app = installed_app(first)
@@ -78,7 +82,7 @@ def test_http_extraction_checkpoint_survives_provider_failure_and_restart(factor
         assert failure.value.code == 'pre_review_llm_connection_failed'
     assert extracted == [1]
     assert first.snapshot_objects(sid) == []
-    assert first._envelope(sid)['processing_attempts'][-1]['state'] == 'failed'
+    assert first._processing_history_envelope(sid)['processing_attempts'][-1]['state'] == 'failed'
     restarted = factory(); bind(restarted, provider)
     def forbidden(*a, **kw):
         raise AssertionError('RETRY_EXTRACTED_AGAIN')
@@ -90,11 +94,13 @@ def test_http_extraction_checkpoint_survives_provider_failure_and_restart(factor
         execute(restarted, sid, actor, 'retry-after-checkpoint')
     final = factory()
     assert final.snapshot_objects(sid)
-    assert final._envelope(sid)['processing_attempts'][-1]['state'] == 'succeeded'
+    assert final._processing_history_envelope(sid)['processing_attempts'][-1]['state'] == 'succeeded'
 
 
 @pytest.mark.parametrize('change', ['fragments', 'source', 'contract'])
 def test_corrupt_or_incompatible_extraction_cannot_fallback_or_replace_work(factory, tmp_path, monkeypatch, change, *, production_console):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     first, sid, actor, _, _, mode, make, attach = system(tmp_path, make_console=factory, production_console=production_console)
     before = deepcopy(first.snapshot_objects(sid))
     envelope = deepcopy(first._envelope(sid))
@@ -173,7 +179,7 @@ def test_revision_changed_during_extraction_rejects_checkpoint(factory, monkeypa
 
 def test_context_rejects_missing_identity_and_wrong_actor_before_work(tmp_path, *, production_console):
     console, sid, actor, _, _, _, _, _ = system(tmp_path, production_console=production_console)
-    envelope = deepcopy(console._envelope(sid))
+    envelope = deepcopy(console._processing_history_envelope(sid))
     attempt = envelope['processing_attempts'][-1]
     with pytest.raises(ConsoleError, match='processing_command_conflict'):
         build_formation_context(console, envelope=envelope, actor_id='another-actor',
@@ -184,6 +190,8 @@ def test_context_rejects_missing_identity_and_wrong_actor_before_work(tmp_path, 
 
 
 def test_explicit_reextraction_is_fresh_and_legacy_native_read_still_extracts(tmp_path, monkeypatch, *, production_console):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     console, sid, actor, _, _, _, _, _ = system(tmp_path, broken=False, production_console=production_console)
     original = console._extract
     calls = []

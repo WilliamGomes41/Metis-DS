@@ -54,7 +54,6 @@ def main():
             console=production_application(root/'runtime',config,processing_binder=bind).state.operations_kernel
             actor=console.create_account(username='reuse-author',password='fixture-password',roles=('researcher',))['account_id']
             reviewer=console.create_account(username='reuse-reviewer',password='fixture-password',roles=('reviewer',))['account_id']
-            os.environ['METIS_FORMATION_TASK_STORAGE']='v1'
             for total in map(int,args.counts.split(',')):
                 html='<html><body>'+''.join(f'<h1>Stap {i}</h1><p>Controleer dagelijks de huid bij patiënt {i}.</p>' for i in range(total))+'</body></html>'
                 sid=console.receive_source(actor_id=actor,filename=f'reuse-{total}.html',content_type='text/html',data=html.encode(),
@@ -70,7 +69,7 @@ def main():
                 else:
                     raise AssertionError('Fixture must interrupt after the first committed task')
                 initial=dict(counts,seconds=round(time.perf_counter()-start,6))
-                context=console._envelope(sid)['processing_attempts'][-1]['diagnostic']['validator_input_ref']['context_id']
+                context=console._processing_history_envelope(sid)['processing_attempts'][-1]['diagnostic']['validator_input_ref']['context_id']
                 with console.workflow_document_store._connect() as con:
                     first=con.execute('SELECT ranges_hash,result_hash FROM workflow.formation_task_results WHERE context_id=%s',(context,)).fetchone()
                 console=restart_production(console);bind(console)
@@ -84,7 +83,7 @@ def main():
                         (context,first['ranges_hash'])).fetchone()
                 assert same['result_hash']==first['result_hash']
                 assert len(calls)==total+1 and calls.count(calls[0])==1
-                assert console._envelope(sid)['processing_attempts'][-1]['state']=='succeeded'
+                assert console._processing_history_envelope(sid)['processing_attempts'][-1]['state']=='succeeded'
                 row={'tasks':total,'initial':initial,'resume':resumed,'provider_calls':len(calls),
                      'first_committed_task_reused':True,'first_result_hash_unchanged':True}
                 results.append(row);print(json.dumps(row),flush=True)

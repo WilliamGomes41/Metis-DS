@@ -18,6 +18,8 @@ import pytest
 
 @pytest.fixture(params=[False, True], ids=['local-source', 'azure-source'])
 def incomplete_document(tmp_path, production_console, monkeypatch, request):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=True)
     from tests.test_review_formation_problems import received, execute
     def factory(**options):
         return production_console(azure=request.param, **options)
@@ -82,6 +84,8 @@ def test_review_reads_commands_and_readiness_after_compact_cutover(incomplete_do
 
 @pytest.mark.parametrize('azure',[False,True])
 def test_native_resume_keeps_compact_storage_across_restart(tmp_path,production_console,monkeypatch,azure):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=True)
     from tests.test_review_formation_problems import received,execute,SECOND
     from tests.production_support import restart_production
     from tests.test_availability_repair import bind
@@ -177,6 +181,8 @@ def test_converted_workflow_backup_preserves_current_metadata_and_exact_history(
 
 @pytest.mark.parametrize('azure',[False,True])
 def test_tree_cutover_preserves_original_evidence_and_mutable_graph_commands(tmp_path,production_console,monkeypatch,azure):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=True)
     from tests.production_support import restart_production
     from tests.decision_tree_test_support import install_fragment_proposer
     from tests.test_decision_graph_chain import _accounts,ingest,complete_graph,command
@@ -372,6 +378,8 @@ def test_full_ingest_uses_existing_worker_with_new_compact_admission(tmp_path,pr
 
 
 def test_explicit_legacy_source_input_keeps_latest_accepted_extraction(tmp_path,production_console,monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=True)
     from tests.test_review_formation_problems import received
     from tests.test_docling_contract_v1 import result
     from src.vorming.docling_contract_v1 import translate,stored_fragments
@@ -401,6 +409,8 @@ def test_explicit_legacy_source_input_keeps_latest_accepted_extraction(tmp_path,
 
 @pytest.mark.parametrize('record',[{},None])
 def test_cutover_refuses_corrupt_present_source_without_get_reconstruction(tmp_path,production_console,monkeypatch,record):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=True)
     from tests.test_review_formation_problems import received
     from src.operations_console_v1 import ConsoleError
     console,sid,*_=received(tmp_path,production_console,monkeypatch)
@@ -415,6 +425,8 @@ def test_cutover_refuses_corrupt_present_source_without_get_reconstruction(tmp_p
 
 
 def test_absent_formation_keeps_original_empty_replay_shape_in_history(tmp_path,production_console,monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=True)
     from tests.test_review_formation_problems import received
     console,sid,*_=received(tmp_path,production_console,monkeypatch)
     store=console.workflow_document_store
@@ -464,6 +476,9 @@ def test_existing_receipt_cannot_be_readmitted(tmp_path, production_console, mon
 
 @pytest.mark.parametrize('layout', ['legacy', 'v1'])
 def test_reviewer_replacement_rolls_back(tmp_path, production_console, monkeypatch, layout):
+    from tests.historical_receipt_support import historical_receipt
+    if layout == 'legacy':
+        historical_receipt(monkeypatch, tasks=True)
     from tests.test_review_formation_problems import received
     from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
     monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', layout)
@@ -487,16 +502,11 @@ def test_reviewer_replacement_rolls_back(tmp_path, production_console, monkeypat
     assert store.get_envelope(sid) == before
 
 
-def test_compact_receipt_needs_only_document_setting(tmp_path, production_console, monkeypatch):
+def test_compact_receipt_needs_no_settings(tmp_path, production_console, monkeypatch):
     from tests.test_review_formation_problems import received, execute
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'v1')
-
-    def factory(**options):
-        # The shared receipt fixture enables the old switch before calling us.
-        monkeypatch.delenv('METIS_FORMATION_TASK_STORAGE', raising=False)
-        return production_console(**options)
-
-    console, sid, author, *_ = received(tmp_path, factory, monkeypatch)
+    for setting in ('METIS_DOCUMENT_INPUT_STORAGE', 'METIS_FORMATION_TASK_STORAGE'):
+        monkeypatch.delenv(setting, raising=False)
+    console, sid, author, *_ = received(tmp_path, production_console, monkeypatch)
     store = console.workflow_document_store
     execute(console, sid, author, 'single-storage-setting')
     assert console.processing_status(sid)['formation_incomplete']
@@ -509,14 +519,14 @@ def test_compact_receipt_needs_only_document_setting(tmp_path, production_consol
     assert row == {'document_storage_version': 1, 'processing_storage_version': 1, 'inputs': True}
 
 
-def test_compact_receipt_rejects_conflicting_storage():
-    from src.workflows.operational_document_inputs_v1 import admission_requested
-    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
-    for value in ('legacy', 'v2', ''):
-        with pytest.raises(WorkflowDocumentStoreError, match='native_task_storage_required'):
-            admission_requested({'METIS_DOCUMENT_INPUT_STORAGE': 'v1', 'METIS_FORMATION_TASK_STORAGE': value})
-    with pytest.raises(WorkflowDocumentStoreError, match='admission_configuration_invalid'):
-        admission_requested({'METIS_DOCUMENT_INPUT_STORAGE': 'v2'})
+def test_compact_receipt_ignores_conflicting_storage(tmp_path, production_console, monkeypatch):
+    from tests.test_review_formation_problems import received
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'v2')
+    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'legacy')
+    console, sid, *_ = received(tmp_path, production_console, monkeypatch)
+    envelope = console._envelope(sid)
+    assert envelope['_document_inputs']['layout'] == 1
+    assert envelope['processing_storage'] == 'task-v1'
 
 
 def test_archive_keys_survive_cutover_and_new_quality_runs(incomplete_document):

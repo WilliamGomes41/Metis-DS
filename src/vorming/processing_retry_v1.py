@@ -58,11 +58,6 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
         raise ConsoleError("processing_command_id_invalid")
     from src.vorming.bounded_model_call_v1 import ModelCallLimits
     limits = limits or ModelCallLimits()
-    # Explicit staged admission for new contexts only; historical attempts are
-    # migrated by the operator, never incidentally by a read or retry.
-    import os
-    if not envelope.get(KEY) and os.environ.get("METIS_FORMATION_TASK_STORAGE") == "v1":
-        envelope["processing_storage"] = "task-v1"
     attempts = envelope.setdefault(KEY, [])
     from src.vorming.prose_transition_contract_v1 import assert_execution
     assert_execution(envelope, kind=kind)

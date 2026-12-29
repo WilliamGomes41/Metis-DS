@@ -99,7 +99,7 @@ def test_native_stall_reserves_before_call_and_recovers_same_source(workflow_pos
         assert received.is_set()
         assert len(outcomes)==1 and outcomes[0]['snapshot_id']==sid
     monkeypatch.setattr(semantic, 'bounded_post_json', real_transport)
-    envelope=_console(tmp_path,workflow_postgres)._envelope(sid)
+    envelope=_console(tmp_path,workflow_postgres)._processing_history_envelope(sid)
     attempt=envelope['processing_attempts'][-1]
     assert attempt['state']=='failed'
     assert attempt['error_code']=='pre_review_llm_inactivity_timeout'
@@ -107,7 +107,7 @@ def test_native_stall_reserves_before_call_and_recovers_same_source(workflow_pos
     assert attempt['transport']['external_cancellation']=='unknown'
     assert attempt['limits']['automatic_retries']==0
     assert console.ingest(**command(actor,reviewer))['snapshot_id']==sid
-    assert len(console._envelope(sid)['processing_attempts'])==1
+    assert len(console._processing_history_envelope(sid)['processing_attempts'])==1
     with pytest.raises(ConsoleError,match='processing_retry_cooldown'):
         console.retry_pre_review(actor_id=actor,snapshot_id=sid,command_id='too-soon')
     from src.cli import cmd_processing_status
@@ -132,7 +132,7 @@ def test_native_stall_reserves_before_call_and_recovers_same_source(workflow_pos
         assert cmd_processing_retry(Namespace(actor_id=actor,snapshot_id=sid,command_id="recovery"))["state"]=="succeeded"
         assert console.retry_pre_review(actor_id=actor,snapshot_id=sid,command_id='recovery')['snapshot_id']==sid
     final=_console(tmp_path,workflow_postgres)
-    envelope=final._envelope(sid)
+    envelope=final._processing_history_envelope(sid)
     assert [a['state'] for a in envelope['processing_attempts']]==['failed','succeeded']
     assert envelope['sha256']==original_hash
     assert final.snapshot_objects(sid)
@@ -150,12 +150,12 @@ def test_response_cannot_activate_after_concurrent_change(workflow_postgres,tmp_
             monkeypatch.setattr('src.vorming.processing_retry_v1.now',lambda:future)
         elif change=='monotonic':
             future=time.monotonic()+120
-            monkeypatch.setattr('src.ingest.initial_formation_v1.time',SimpleNamespace(monotonic=lambda:future))
+            monkeypatch.setattr('src.vorming.reextraction_v1.time',SimpleNamespace(monotonic=lambda:future))
         elif change=='source':
             console._source_cache_path(envelope).write_bytes(b'changed-source')
         else:
             from tests.test_workflow_postgres_concurrency import _authorization
-            second.workflow_document_store.write_bundle(envelope=envelope, objects=[{
+            second.workflow_document_store.write_bundle(envelope=second._envelope(envelope["snapshot_id"]), objects=[{
                 'object_id': 'existing-a', 'object_version': '1.0',
                 'governance': {'validation_status': 'approved'}}])
             second.workflow_review_store.replace_snapshot_bindings(envelope['snapshot_id'], [
@@ -198,8 +198,8 @@ def test_reviewer_decision_during_native_reextract_survives_stale_activation(wor
     assert retained and final.snapshot_objects(sid)==retained
     assert retained != before
     assert review_events and final.workflow_review_store.read_events()==review_events
-    assert final._envelope(sid)['processing_attempts'][-1]['state']=='failed'
-    assert len(final._envelope(sid)['quality_processing_runs'])==1
+    assert final._processing_history_envelope(sid)['processing_attempts'][-1]['state']=='failed'
+    assert len(final._processing_history_envelope(sid)['quality_processing_runs'])==1
 
 
 def test_model_budget_uses_remaining_attempt_time_and_never_calls_after_expiry(tmp_path, monkeypatch, *, production_console):
@@ -276,7 +276,7 @@ def test_initial_process_interruption_leaves_durable_recoverable_reservation(wor
         bind(final,monkeypatch,url,slow=True)
         final.retry_pre_review(actor_id=actor,snapshot_id=sid,command_id='restart')
         assert received.is_set()
-    assert [a['state'] for a in final._envelope(sid)['processing_attempts']]==['interrupted','succeeded']
+    assert [a['state'] for a in final._processing_history_envelope(sid)['processing_attempts']]==['interrupted','succeeded']
 
 
 def test_retry_caps_structural_errors_and_legacy_reader():
