@@ -170,7 +170,7 @@ def prepared_write(system):
     store=console.workflow_document_store
     from src.workflows.workflow_transaction_v1 import workflow_read_transaction
     with workflow_read_transaction(store):
-        envelope,_=store.review_document_input(sid,command=True)
+        envelope,_=store.review_document_input(sid)
         before=store.review_command_window(sid,ids)
     after=deepcopy(before)
     after[0]['governance']['validation_status']='approved'

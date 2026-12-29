@@ -22,7 +22,7 @@ def test_source_confirmation_opens_database_connections_outside_the_store_lock(
     state, _, _, _, _, command = _system(tmp_path, production_console=production_console)
     if revision_kind == 'generation':
         sid = command['snapshot_id']
-        _, counters = state.workflow_document_store.review_document_input(sid, command=True)
+        _, counters = state.workflow_document_store.review_document_input(sid)
         command['expected_revision'] = _revision(sid, counters)
     connect = psycopg.connect
     lock_depths = []

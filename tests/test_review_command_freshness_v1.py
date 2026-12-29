@@ -206,7 +206,7 @@ def test_same_version_binding_winner_preserves_each_public_precondition(system, 
     if variant == 'm2':
         token = a.objects_revision(sid)
     elif variant == 'generation':
-        _, counters = a.workflow_document_store.review_document_input(sid, command=True)
+        _, counters = a.workflow_document_store.review_document_input(sid)
         token = _revision(sid, counters)
     before_version = focal['object_version']
     bindings_before = deepcopy(b.object_review_bindings(sid))
