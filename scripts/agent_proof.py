@@ -369,9 +369,7 @@ def probe_marker(remote, url, data):
 def verify_hook():
     hook = Path(git("rev-parse", "--git-path", "hooks/pre-push")).absolute()
     require(hook.is_file() and os.access(hook, os.X_OK), "Enable .githooks/pre-push")
-    if hook.resolve() == Path(".githooks/pre-push").resolve():
-        return
-    # A wrapper must forward both arguments and stdin, and propagate a refusal.
+    # Probe the hook Git selects, even when it lives at the expected path.
     ref = "refs/heads/metis-probe-" + os.urandom(16).hex()
     data = f"{ref} {git('rev-parse', 'HEAD')} {ref} {'0' * 40}\n"
     env = {k: v for k, v in os.environ.items()

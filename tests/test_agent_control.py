@@ -721,20 +721,38 @@ def test_prepare_checks_delegation_and_failure_propagation(
         assert not path.exists() and not api.writes
 
 
-def test_verify_hook_uses_configured_git_hook_path(tmp_path, monkeypatch):
+@pytest.fixture
+def hook_repo(tmp_path, monkeypatch):
     # Exercise Git's actual path selection in an isolated checkout.
     root = Path(__file__).resolve().parents[1]
     for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.chdir(tmp_path)
     proof.git("init", "-q")
-    (tmp_path / ".githooks").symlink_to(root / ".githooks", target_is_directory=True)
+    hook = tmp_path / ".githooks" / "pre-push"
+    hook.parent.mkdir()
+    hook.write_bytes((root / ".githooks" / "pre-push").read_bytes())
+    hook.chmod(0o755)
     (tmp_path / "scripts").symlink_to(root / "scripts", target_is_directory=True)
-    custom = tmp_path / "local hooks"
-    custom.mkdir()
-    proof.git("config", "core.hooksPath", str(custom))
+    proof.git("config", "core.hooksPath", ".githooks")
     proof.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
               "commit", "--allow-empty", "-qm", "fixture")
+    return tmp_path
+
+
+def test_verify_hook_probes_default_hook(hook_repo):
+    proof.verify_hook()
+    hook = hook_repo / ".githooks" / "pre-push"
+    for status in (0, 1):
+        hook.write_text(f"#!/bin/sh\nexit {status}\n")
+        with pytest.raises(ValueError, match="failure propagation"):
+            proof.verify_hook()
+
+
+def test_verify_hook_uses_configured_git_hook_path(hook_repo):
+    custom = hook_repo / "local hooks"
+    custom.mkdir()
+    proof.git("config", "core.hooksPath", str(custom))
     with pytest.raises(ValueError, match="Enable"):
         proof.verify_hook()
     hook = custom / "pre-push"
