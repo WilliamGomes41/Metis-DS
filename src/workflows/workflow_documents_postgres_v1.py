@@ -33,6 +33,69 @@ class WorkflowDocumentStoreError(RuntimeError):
     """Fail-closed workflow document persistence error."""
 
 
+REVIEWERS_CONSISTENT = """(SELECT COALESCE(jsonb_agg(v ORDER BY v),'[]'::jsonb)
+    FROM jsonb_array_elements(COALESCE({envelope}->'named_reviewers','[]'::jsonb)) v)
+    = (SELECT COALESCE(jsonb_agg(r.account_id ORDER BY r.account_id),'[]'::jsonb)
+       FROM workflow.document_reviewers r WHERE r.snapshot_id=d.snapshot_id)"""
+
+# Keep the stable function behind a per-row projection. OFFSET 0 prevents
+# PostgreSQL from inlining it into each field and each metadata-key lookup.
+CURRENT_DOCUMENT = """CROSS JOIN LATERAL (
+    SELECT workflow.current_document_envelope(d::workflow.documents) AS payload OFFSET 0
+) doc"""
+
+STATUS_COLUMNS = """d.snapshot_id,d.title,d.source_version AS version,d.class,d.state,
+    d.publication_eligibility,doc.payload->>'processing_blocker' AS processing_blocker"""
+
+NAMED_REVIEWERS = """ARRAY(SELECT r.account_id FROM workflow.document_reviewers r
+    WHERE r.snapshot_id=d.snapshot_id ORDER BY r.account_id) AS named_reviewers"""
+
+# Shared compact card shape; every consumer retains the same metadata checks.
+DOCUMENT_CARD_COLUMNS = """d.snapshot_id,d.document_id,d.logical_document_id,d.source_id,d.title,d.class,d.state,
+                           to_char(d.source_date,'YYYY-MM-DD') AS date,
+                           d.replaces_snapshot_id,
+                           d.source_version AS version,d.source_sha256 AS sha256,
+                           d.publication_eligibility,d.uploader_account_id,
+                           d.topic_id,t.display_name AS family,
+                           {envelope}->'is_live_capture' AS is_live_capture,
+                           {envelope}->>'acquired_at' AS acquired_at,
+                           (SELECT jsonb_object_agg(k,{envelope}->k)
+                            FROM unnest(ARRAY['review_policy','processing_blocker','source_declaration',
+                                             'review_configuration','configuration_source']) k
+                            WHERE {envelope} ? k) AS details,
+                           {envelope}->'named_reviewers' AS named_reviewers,
+                           """ + REVIEWERS_CONSISTENT + """ AS reviewers_consistent"""
+
+def document_summary_rows(con, limit):
+    # Select the page before reconstructing any compact inputs.
+    documents = "workflow.documents" if limit is None else """
+        (SELECT * FROM workflow.documents ORDER BY acquired_at,snapshot_id LIMIT %s)
+    """
+    return con.execute(f"""
+        SELECT {STATUS_COLUMNS},
+               latest.attempt->>'state' AS latest_processing_state,
+               latest.attempt->>'expires_at' AS latest_processing_expires_at,
+               {NAMED_REVIEWERS},
+               {REVIEWERS_CONSISTENT.format(envelope="doc.payload")} AS reviewers_consistent
+        FROM {documents} d
+        {CURRENT_DOCUMENT}
+        LEFT JOIN workflow.processing_document_summaries p ON p.snapshot_id=d.snapshot_id
+        CROSS JOIN LATERAL (VALUES (CASE WHEN d.processing_storage_version=1
+            THEN p.payload->'processing_attempts'->0
+            ELSE doc.payload->'processing_attempts'->-1 END)) latest(attempt)
+        ORDER BY d.acquired_at,d.snapshot_id
+    """, ((limit,) if limit is not None else ())).fetchall()
+
+
+def document_cards_from_rows(rows):
+    if any(not row['topic_id'] or not row['family'] for row in rows):
+        raise WorkflowDocumentStoreError("workflow_topic_identity_not_prepared")
+    if any(not row['reviewers_consistent'] for row in rows):
+        raise WorkflowDocumentStoreError('workflow_document_reviewers_authority_mismatch')
+    return [{**{key: value for key, value in row.items() if key not in {'details', 'reviewers_consistent'}},
+             **(row['details'] or {})} for row in rows]
+
+
 @contextmanager
 def session_lock_for_digest(open_independent_connection: Callable[[], Any], digest: str) -> Iterator[Any]:
     """Serialize work across short transactions on a dedicated PostgreSQL session."""
