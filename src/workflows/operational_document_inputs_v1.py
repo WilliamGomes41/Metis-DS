@@ -44,9 +44,50 @@ def admission_requested(environ=None):
     value=settings.get('METIS_DOCUMENT_INPUT_STORAGE','').strip()
     if value not in {'','legacy','v1'}:
         fail('admission_configuration_invalid')
-    if value=='v1' and settings.get('METIS_FORMATION_TASK_STORAGE')!='v1':
+    if value=='v1' and settings.get('METIS_FORMATION_TASK_STORAGE', 'v1') != 'v1':
         fail('native_task_storage_required')
     return value=='v1'
+
+
+def _initial_refs(envelope):
+    return {
+        'layout': 1,
+        'acquired_at_z': str(envelope.get('acquired_at') or '').endswith('Z'),
+        'fields': sorted((set(envelope) & SCALARS.keys()) | {'processing_storage'}),
+        'shapes': {k: ('absent' if k not in envelope else 'null' if envelope[k] is None else 'value')
+                   for k in HEAVY},
+        'formation_variant': 'absent',
+        'replay': None, 'quality': None, 'extraction_hash': None, 'tree': None, 'tree_route': False,
+    }
+
+
+def _archive_input(tasks, envelope, revision, kind, payload, *, ordinal=None, historical=False):
+    # Live quality runs use their ordinal alone. Preserve the existing archive keys.
+    prefix = 'operation-tree-' if kind == 'tree_formation' else 'operation-'
+    if ordinal is None or historical:
+        prefix += digest(revision)[:16] + '-'
+    if ordinal is not None:
+        prefix += str(ordinal) + '-'
+    prepared = tasks.prepare_processing_archive(
+        envelope, kind=kind, record_key=prefix + digest(encoded(payload)),
+        observed_revision=revision, payload=payload,
+    )
+    ref = tasks.retain_processing_archive(prepared)
+    tasks.prepare_archive_inputs(ref, envelope=envelope)
+    return ref
+
+
+def _retain_tree(tasks, envelope, revision, refs):
+    tree = {k: envelope[k] for k in TREE_FIELDS if k in envelope}
+    if not tree:
+        return False
+    refs['tree'] = _archive_input(tasks, envelope, revision, 'tree_formation', tree)
+    refs['tree_route'] = bool(tree.get('decision_tree_formation'))
+    if refs['replay'] is None and not refs.get('human'):
+        refs['formation_variant'] = 'tree'
+    for key, value in tree.items():
+        refs['shapes'][key] = 'value' if value is not None else 'null'
+    return True
 
 
 def metadata(envelope):
@@ -69,10 +110,7 @@ class OperationalDocumentInputs:
         if any(envelope.get(key) for key in HEAVY):
             fail('new_document_must_be_unformed')
         capture=con.execute(CAPTURE,(snapshot_id,)).fetchone()
-        refs={'layout':1,'acquired_at_z':str(envelope.get('acquired_at') or '').endswith('Z'),
-            'fields':sorted((set(envelope)&SCALARS.keys()) | {'processing_storage'}),
-            'shapes':{k:('absent' if k not in envelope else 'null' if envelope[k] is None else 'value') for k in HEAVY},
-            'formation_variant':'absent','replay':None,'quality':None,'extraction_hash':None,'tree':None,'tree_route':False}
+        refs = _initial_refs(envelope)
         con.execute('INSERT INTO workflow.document_inputs(snapshot_id,metadata,refs,extraction_header,notice,'
             "prepared_capture,prepared_quality_count,prepared_has_replay) VALUES(%s,%s::jsonb,%s::jsonb,'null'::jsonb,'{}'::jsonb,%s::jsonb,0,false)",
             (snapshot_id,encoded(metadata(envelope)),encoded(refs),encoded(capture)))
@@ -133,11 +171,12 @@ class OperationalDocumentInputs:
         if (capture['formation_evidence_id'] is None and (latest.get('diagnostic') or {}).get('validator_input_ref')
                 and envelope.get('semantic_replay')):
             fail('legacy_formation_preparation_required')
-        refs = {'layout':1,'acquired_at_z':str(envelope.get('acquired_at') or '').endswith('Z'),'fields':sorted((set(envelope)&SCALARS.keys()) | {'processing_storage'}),
-                'shapes':{k:('absent' if k not in envelope else 'null' if envelope[k] is None else 'value') for k in HEAVY},
-                'formation_variant':'semantic' if envelope.get('semantic_replay') else
-                    'tree' if envelope.get('decision_graph') else 'absent',
-                'replay':None,'quality':None,'extraction_hash':None,'tree':None,'tree_route':False}
+        refs = _initial_refs(envelope)
+        revision = encoded(capture)
+        if envelope.get('semantic_replay'):
+            refs['formation_variant'] = 'semantic'
+        elif envelope.get('decision_graph'):
+            refs['formation_variant'] = 'tree'
         if envelope.get('human_formation_ref'):
             refs.update(formation_variant='human', human=deepcopy(envelope['human_formation_ref']))
         records=[]
@@ -145,28 +184,16 @@ class OperationalDocumentInputs:
         if replay is not None and not isinstance(replay,dict):
             fail('replay_invalid')
         if replay:
-            prepared=tasks.prepare_processing_archive(envelope,kind='semantic_replay',
-                record_key='operation-'+digest(encoded(capture))[:16]+'-'+digest(encoded(replay)),observed_revision=encoded(capture),payload=replay)
-            refs['replay']=tasks.retain_processing_archive(prepared)
-            tasks.prepare_archive_inputs(refs['replay'],envelope=envelope)
+            refs['replay'] = _archive_input(tasks, envelope, revision, 'semantic_replay', replay)
             records.append(('semantic_replay',0,refs['replay']))
         for ordinal,run in enumerate(envelope.get('quality_processing_runs') or []):
-            prepared=tasks.prepare_processing_archive(envelope,kind='quality_processing_run',
-                record_key='operation-'+digest(encoded(capture))[:16]+'-'+str(ordinal)+'-'+digest(encoded(run)),observed_revision=encoded(capture),payload=run)
-            ref=tasks.retain_processing_archive(prepared)
-            tasks.prepare_archive_inputs(ref,envelope=envelope)
+            ref = _archive_input(tasks, envelope, revision, 'quality_processing_run', run,
+                                 ordinal=ordinal, historical=True)
             records.append(('quality_processing_run',ordinal,ref))
             refs['quality']=ref
-        tree={k:envelope[k] for k in TREE_FIELDS if k in envelope}
-        if tree:
-            ref=tasks.retain_processing_archive(tasks.prepare_processing_archive(envelope,kind='tree_formation',
-                record_key='operation-tree-'+digest(encoded(capture))[:16]+'-'+digest(encoded(tree)),observed_revision=encoded(capture),payload=tree))
-            tasks.prepare_archive_inputs(ref,envelope=envelope)
-            refs['tree']=ref
-            refs['tree_route']=bool(tree.get('decision_tree_formation'))
-            if refs['replay'] is None and not refs.get('human'):
-                refs['formation_variant']='tree'
-            records.append(('tree_formation',0,ref))
+        has_tree = _retain_tree(tasks, envelope, revision, refs)
+        if has_tree:
+            records.append(('tree_formation', 0, refs['tree']))
         extraction=envelope.get('prepared_source_extraction')
         extraction_header=None
         if 'prepared_source_extraction' in envelope:
@@ -194,9 +221,9 @@ class OperationalDocumentInputs:
                 'ON CONFLICT(snapshot_id) DO UPDATE SET metadata=EXCLUDED.metadata,refs=EXCLUDED.refs,'
                 'extraction_header=EXCLUDED.extraction_header,notice=EXCLUDED.notice,prepared_capture=EXCLUDED.prepared_capture,'
                 'prepared_quality_count=EXCLUDED.prepared_quality_count,prepared_has_replay=EXCLUDED.prepared_has_replay,prepared_has_tree=EXCLUDED.prepared_has_tree',
-                (snapshot_id,encoded(metadata(envelope)),encoded(refs),encoded(extraction_header),encoded(notice),encoded(capture),
-                 len(envelope.get('quality_processing_runs') or []),bool(replay),bool(tree)))
-        return PreparedOperationalInputs(snapshot_id,encoded(capture))
+                (snapshot_id,encoded(metadata(envelope)),encoded(refs),encoded(extraction_header),encoded(notice),revision,
+                 len(envelope.get('quality_processing_runs') or []),bool(replay),has_tree))
+        return PreparedOperationalInputs(snapshot_id,revision)
 
     def activate_operational_inputs(self, prepared):
         if not isinstance(prepared,PreparedOperationalInputs):
@@ -301,6 +328,7 @@ class OperationalDocumentInputs:
         from src.workflows.formation_task_store_v1 import FormationTaskStore
         tasks=FormationTaskStore(self)
         before=envelope['_document_inputs']
+        revision = encoded(before)
         refs=deepcopy(before)
         refs.pop('proof_id',None)
         records=[]
@@ -313,10 +341,7 @@ class OperationalDocumentInputs:
             if envelope.get('processing_storage')=='task-v1':
                 from src.workflows.formation_evidence_contract_v1 import activation_replay
                 replay=activation_replay(replay)
-            prepared=tasks.prepare_processing_archive(envelope,kind='semantic_replay',
-                record_key='operation-'+digest(encoded(before))[:16]+'-'+digest(encoded(replay)),observed_revision=encoded(before),payload=replay)
-            refs['replay']=tasks.retain_processing_archive(prepared)
-            tasks.prepare_archive_inputs(refs['replay'],envelope=envelope)
+            refs['replay'] = _archive_input(tasks, envelope, revision, 'semantic_replay', replay)
             refs['formation_variant']='semantic'
             refs['shapes']['semantic_replay']='value'
         with self._connect() as con:
@@ -325,24 +350,12 @@ class OperationalDocumentInputs:
         for run in envelope.get('quality_processing_runs') or []:
             if before['quality'] is not None and digest(encoded(run))==before['quality']['payload_hash']:
                 continue
-            ref=tasks.retain_processing_archive(tasks.prepare_processing_archive(envelope,kind='quality_processing_run',
-                record_key='operation-'+str(ordinal)+'-'+digest(encoded(run)),observed_revision=encoded(before),payload=run))
-            tasks.prepare_archive_inputs(ref,envelope=envelope)
+            ref = _archive_input(tasks, envelope, revision, 'quality_processing_run', run, ordinal=ordinal)
             records.append(('quality_processing_run',ordinal,ref))
             ordinal+=1
             refs['quality']=ref
             refs['shapes']['quality_processing_runs']='value'
-        tree={k:envelope[k] for k in TREE_FIELDS if k in envelope}
-        if tree:
-            ref=tasks.retain_processing_archive(tasks.prepare_processing_archive(envelope,kind='tree_formation',
-                record_key='operation-tree-'+digest(encoded(before))[:16]+'-'+digest(encoded(tree)),observed_revision=encoded(before),payload=tree))
-            tasks.prepare_archive_inputs(ref,envelope=envelope)
-            refs['tree']=ref
-            refs['tree_route']=bool(tree.get('decision_tree_formation'))
-            if refs['replay'] is None and not refs.get('human'):
-                refs['formation_variant']='tree'
-            for key in tree:
-                refs['shapes'][key]='value' if tree[key] is not None else 'null'
+        _retain_tree(tasks, envelope, revision, refs)
         extraction=envelope.get('prepared_source_extraction')
         if extraction and 'fragments' in extraction:
             from src.vorming.source_extraction_record_v1 import stored_extraction
@@ -356,7 +369,7 @@ class OperationalDocumentInputs:
         with self._connect() as con:
             notice=(con.execute("SELECT header->'notice' AS notice FROM workflow.processing_archive_inputs WHERE archive_id=%s",
                 (refs['replay']['archive_id'],)).fetchone()['notice'] if refs['replay'] else {})
-        prepared=PreparedOperationalWrite(encoded(before),encoded(refs),encoded(extraction),encoded(notice),encoded(records))
+        prepared=PreparedOperationalWrite(revision,encoded(refs),encoded(extraction),encoded(notice),encoded(records))
         result={k:deepcopy(v) for k,v in envelope.items() if k not in HEAVY-{'processing_attempts'}}
         if extraction is not None:
             result['prepared_source_extraction']=extraction

@@ -69,9 +69,12 @@ in deze momentopname. Ook dan blijven onderstaande controles verplicht.
 
 1. Controleer per actieve app en worker de werkelijk gebruikte instellingen.
    [Nieuwe compacte ontvangst](../../src/workflows/operational_document_inputs_v1.py)
-   vereist zowel `METIS_DOCUMENT_INPUT_STORAGE=v1` als
-   `METIS_FORMATION_TASK_STORAGE=v1`. Leeg of `legacy` voor de eerste
-   instelling laat de oude documentroute toe. Vergelijk met echte nieuwe
+   gebruikt met `METIS_DOCUMENT_INPUT_STORAGE=v1` altijd taakopslag.
+   Laat `METIS_FORMATION_TASK_STORAGE=v1` staan zolang oudere versies of
+   terugval naar de oude documentroute mogelijk zijn. In deze versie mag de
+   tweede instelling bij compacte ontvangst ontbreken. Een expliciete andere
+   waarde blokkeert die ontvangst. Een lege documentinstelling of `legacy`
+   laat de oude documentroute toe. Vergelijk met echte nieuwe
    ontvangsten en herhaal de telling na een representatieve werkperiode.
 2. Vergelijk elke nog herstelbare back-upgeneratie met de telling op het
    bijbehorende back-upmoment. Test per aanwezige combinatie oud en recent
