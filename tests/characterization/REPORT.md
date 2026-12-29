@@ -1,5 +1,15 @@
 # Karakterisering ingest en reviewruimte
 
+## Eén documentopslag voor nieuwe uploads (MET-265)
+
+Op `efc061cfe4e8561364b99d6e69dcbc68048f9959` slaagden alle 35 scenario’s
+met Python 3.12 en PostgreSQL. In het reviewbord veranderde alleen de AST-hash.
+De bronselectie behield 145 uitgevoerde regels en 30 uitgevoerde vertakkingen.
+De drie extra regels en twee vertakkingen voor het verwerkingsspoor vallen
+buiten deze scenario’s. De HTTP-tests in `tests/test_processing_trace_v1.py`
+controleren de toegang en de selectie van opgeslagen pogingen bij export.
+De overige elf modules en de verwachte mutatieresultaten bleven gelijk.
+
 ## Standaardweergave van Nox (MET-360)
 
 De 35 karakteriseringsproeven slaagden op PostgreSQL na herstel van de

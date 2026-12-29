@@ -162,3 +162,14 @@ def test_sql_seal_refuses_self_consistent_numeric_substitution(indexed_system,or
                 con.execute('INSERT INTO workflow.processing_archive_input_members VALUES(%s,%s,%s,%s,%s,%s)',
                     (ref['archive_id'],r,k,o,h,t))
             con.execute('UPDATE workflow.processing_archive_inputs SET sealed=true WHERE archive_id=%s',(ref['archive_id'],))
+
+
+def test_read_archive_inputs_rejects_missing_pinned_proof(indexed_system):
+    from src.workflows.processing_archive_inputs_v1 import ProcessingArchiveInputs
+    _, store, envelope = indexed_system
+    ref = retained(store, envelope, kind='semantic_replay', key='proof-required',
+                   payload=envelope['semantic_replay'])
+    assert store.read_archive_inputs(ref, envelope=envelope, roles=('identity',)) == [
+        ('identity', '0', envelope['semantic_replay']['identity'])]
+    with pytest.raises(WorkflowDocumentStoreError, match='proof_binding_failed'):
+        ProcessingArchiveInputs.read_archive_inputs(store, ref, envelope=envelope, roles=('identity',), proof_id='0' * 64)
