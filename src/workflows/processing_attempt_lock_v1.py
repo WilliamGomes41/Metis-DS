@@ -5,7 +5,6 @@ from copy import deepcopy
 
 from src.console_error import ConsoleError
 from src.workflows.formation_task_store_v1 import FormationTaskStore
-from src.workflows.workflow_documents_postgres_v1 import json_text
 
 
 @contextmanager
@@ -18,18 +17,12 @@ def locked(console, sid, attempt_id):
         with con.transaction():
             con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("SET LOCAL lock_timeout='5s'")
-            document = con.execute('SELECT snapshot_id,source_sha256 AS sha256,source_version AS version,'
-                'object_generation,processing_storage_version FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE', (sid,)).fetchone()
-            if not document or document['processing_storage_version'] != 1:
+            document = store.lock_task_document(con, sid)
+            if not document:
                 raise ConsoleError('processing_storage_compatible_writer_required')
-            row = con.execute('SELECT payload,object_generation FROM workflow.processing_attempts '
-                'WHERE snapshot_id=%s AND attempt_id=%s FOR UPDATE', (sid, attempt_id)).fetchone()
-            if not row:
-                raise ConsoleError('processing_attempt_not_active')
+            row = store.lock_attempt(con, sid, attempt_id)
             active = row['payload']
             before = deepcopy(active)
             yield con, document, row, active
             if active != before:
-                con.execute('UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 WHERE attempt_id=%s',
-                    (json_text(active), attempt_id))
-                store.checkpoint_summary(con, sid, active)
+                store.save_locked_attempt(con, sid, attempt_id, active)

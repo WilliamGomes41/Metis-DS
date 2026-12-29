@@ -110,16 +110,8 @@ def block(con, snapshot_id, active, error):
 
 
 def native_attempt(console, sid, attempt_id=None):
-    with console.workflow_document_store._connect() as con:
-        row = con.execute('SELECT CASE WHEN d.document_storage_version=1 THEN i.payload ELSE a.payload END AS payload '
-            'FROM workflow.processing_attempts a JOIN workflow.documents d USING(snapshot_id) '
-            'LEFT JOIN workflow.processing_attempt_inputs i ON i.attempt_id=a.attempt_id '
-            'WHERE a.snapshot_id=%s AND d.processing_storage_version=1 '
-            + ('AND a.attempt_id=%s ' if attempt_id else '') + 'ORDER BY a.started_at DESC LIMIT 1',
-            (sid, attempt_id) if attempt_id else (sid,)).fetchone()
-    if row and row['payload'] is None:
-        raise ConsoleError('document_inputs_attempt_index_incomplete')
-    return row['payload'] if row and leased(row['payload']) else None
+    attempt = FormationTaskStore(console.workflow_document_store).native_attempt(sid, attempt_id)
+    return attempt if attempt and leased(attempt) else None
 
 
 def discover(console, sid, attempt):

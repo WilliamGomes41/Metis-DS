@@ -5,6 +5,7 @@ context identity, idempotency and provenance; it never creates candidates.
 """
 from copy import deepcopy
 
+from src.console_error import ConsoleError
 from src.vorming.semantic_replay_v1 import stable_json_hash
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
 from src.workflows.review_source_records_v1 import ReviewSourceRecords
@@ -417,6 +418,51 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
             con.execute("INSERT INTO workflow.processing_document_summaries(snapshot_id,payload) VALUES(%s,%s::jsonb) "
                         "ON CONFLICT(snapshot_id) DO UPDATE SET payload=EXCLUDED.payload",
                         (snapshot_id,json_text(summary)))
+
+    def native_attempt(self, snapshot_id, attempt_id, *, for_checkpoint=False):
+        """Read only a task-owned attempt. A checkpoint needs the full diagnostic."""
+        targeted = for_checkpoint or bool(attempt_id)
+        with self.documents._connect() as con:
+            row = con.execute(
+                'SELECT a.attempt_id, CASE WHEN d.document_storage_version=1 AND NOT %s '
+                'THEN i.payload ELSE a.payload END AS payload FROM workflow.documents d '
+                'LEFT JOIN workflow.processing_attempts a ON a.snapshot_id=d.snapshot_id '
+                + ('AND a.attempt_id=%s ' if targeted else '') +
+                'LEFT JOIN workflow.processing_attempt_inputs i ON i.attempt_id=a.attempt_id '
+                'WHERE d.snapshot_id=%s AND d.processing_storage_version=1 '
+                'ORDER BY a.started_at DESC LIMIT 1',
+                (for_checkpoint, attempt_id, snapshot_id) if targeted else (False, snapshot_id)).fetchone()
+        if row is None:
+            return None
+        if row['attempt_id'] is None:
+            if for_checkpoint:
+                raise ConsoleError('processing_attempt_not_active')
+            return None
+        if row['payload'] is None:
+            raise ConsoleError('document_inputs_attempt_index_incomplete')
+        return row['payload']
+
+    @staticmethod
+    def lock_task_document(con, snapshot_id):
+        """Lock before choosing the writer, even for a legacy document."""
+        row = con.execute(
+            'SELECT snapshot_id,source_sha256 AS sha256,source_version AS version,document_id,'
+            'state,working_revision_id,object_generation,processing_storage_version '
+            'FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE', (snapshot_id,)).fetchone()
+        return row if row and row['processing_storage_version'] == 1 else None
+
+    @staticmethod
+    def lock_attempt(con, snapshot_id, attempt_id):
+        row = con.execute('SELECT payload,object_generation FROM workflow.processing_attempts '
+                          'WHERE snapshot_id=%s AND attempt_id=%s FOR UPDATE', (snapshot_id, attempt_id)).fetchone()
+        if not row:
+            raise ConsoleError('processing_attempt_not_active')
+        return row
+
+    def save_locked_attempt(self, con, snapshot_id, attempt_id, active):
+        con.execute('UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 '
+                    'WHERE attempt_id=%s', (json_text(active), attempt_id))
+        self.checkpoint_summary(con, snapshot_id, active)
 
     @staticmethod
     def checkpoint_summary(con, snapshot_id, active):
