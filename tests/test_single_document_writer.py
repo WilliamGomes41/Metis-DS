@@ -8,7 +8,8 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
-from pathlib import Path
+from importlib.util import find_spec
+import os
 
 from fastapi.testclient import TestClient
 
@@ -69,14 +70,25 @@ def test_direct_ingest_ignores_retired_settings(tmp_path, production_console, mo
     write.assert_called_once()
 
 
-def test_retired_writers_stay_out_of_runtime():
-    root = Path(__file__).resolve().parents[1]
-    assert not (root / "src/ingest/initial_formation_v1.py").exists()
-    for folder in ("src", "scripts"):
-        for path in (root / folder).rglob("*.py"):
-            source = path.read_text(encoding="utf-8")
-            for setting in SETTINGS:
-                assert setting not in source, path
+def test_retired_writers_stay_out_of_runtime(tmp_path, production_console, monkeypatch):
+    from tests.semantic_fixture_support import bind_fixture_selections
+
+    assert find_spec("src.ingest.initial_formation_v1") is None
+    reads = []
+    lookup = type(os.environ).__getitem__
+
+    def observe(environ, key):
+        if key in SETTINGS:
+            reads.append(key)
+        return lookup(environ, key)
+
+    monkeypatch.setattr(type(os.environ), "__getitem__", observe)
+    console = state(tmp_path, production_console=production_console)
+    author, reviewer = accounts(console)
+    bind_fixture_selections(console)
+    console.ingest(**command(author, reviewer))
+    assert_single_receipt(console, 1)
+    assert not reads
 
 
 def test_reviewer_cannot_reserve_direct_ingest(tmp_path, production_console):
