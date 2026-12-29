@@ -409,9 +409,8 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
     def list_document_summaries(self, *, limit: int | None = None) -> list[dict[str, Any]]:
         """Metadata only; status history is selected separately for the visible page."""
         # Select the page before reconstructing any compact inputs.
-        page = "" if limit is None else """
-            JOIN (SELECT snapshot_id FROM workflow.documents
-                  ORDER BY acquired_at,snapshot_id LIMIT %s) page ON page.snapshot_id=d.snapshot_id
+        documents = "workflow.documents" if limit is None else """
+            (SELECT * FROM workflow.documents ORDER BY acquired_at,snapshot_id LIMIT %s)
         """
         try:
             with self._connect() as con:
@@ -421,8 +420,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                            latest.attempt->>'expires_at' AS latest_processing_expires_at,
                            {NAMED_REVIEWERS},
                            {REVIEWERS_CONSISTENT.format(envelope="doc.payload")} AS reviewers_consistent
-                    FROM workflow.documents d
-                    {page}
+                    FROM {documents} d
                     {CURRENT_DOCUMENT}
                     LEFT JOIN workflow.processing_document_summaries p ON p.snapshot_id=d.snapshot_id
                     CROSS JOIN LATERAL (VALUES (CASE WHEN d.processing_storage_version=1

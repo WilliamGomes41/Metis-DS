@@ -153,7 +153,9 @@ def test_read_projections_share_one_envelope(tmp_path, production_console, monke
         title='Other', version='1', date='2026-10-25', live_url='', class_='richtlijn',
         family='fixture', named_reviewers=[reviewer],
     )
-    first, _ = store.list_document_summaries()
+    first, outside = store.list_document_summaries()
+    other = store.get_envelope(outside["snapshot_id"])
+    store.write_bundle(envelope=dict(other, title="Unreadable", named_reviewers=[], publication_eligibility="blocked_pending_review"))
     sid = first["snapshot_id"]
     attempt, _ = console.reserve_source_selection(
         actor_id=actor, snapshot_id=sid, command_id="measure-reads",
@@ -172,6 +174,9 @@ def test_read_projections_share_one_envelope(tmp_path, production_console, monke
             CREATE FUNCTION workflow.current_document_envelope(d workflow.documents)
             RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
             BEGIN
+                IF d.title = 'Unreadable' THEN
+                    RAISE EXCEPTION 'document_inputs_required';
+                END IF;
                 PERFORM nextval('workflow.envelope_reads');
                 RETURN workflow.measured_envelope(d);
             END $$;
@@ -187,6 +192,12 @@ def test_read_projections_share_one_envelope(tmp_path, production_console, monke
         summaries = count() - cards
         status = store.document_processing_inputs([sid])[sid]
         statuses = count() - cards - summaries
+        monkeypatch.setattr(console, 'review_card_read_mode', 'legacy', raising=False)
+        assert console.review_workboard_summaries(reviewer) == {}
+        assert count() == cards + summaries + statuses
+        with pytest.raises(psycopg.errors.RaiseException, match="document_inputs_required"):
+            con.execute("SELECT workflow.current_document_envelope(d) FROM workflow.documents d WHERE snapshot_id=%s",
+                        (outside["snapshot_id"],))
     assert card["named_reviewers"] == summary["named_reviewers"] == status["named_reviewers"] == [reviewer]
     assert summary["latest_processing_state"] == status["processing_attempts"][-1]["state"] == "running"
     assert summary["latest_processing_expires_at"] == attempt["expires_at"]

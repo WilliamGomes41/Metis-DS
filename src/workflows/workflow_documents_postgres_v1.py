@@ -41,7 +41,7 @@ REVIEWERS_CONSISTENT = """(SELECT COALESCE(jsonb_agg(v ORDER BY v),'[]'::jsonb)
 # Keep the stable function behind a per-row projection. OFFSET 0 prevents
 # PostgreSQL from inlining it into each field and each metadata-key lookup.
 CURRENT_DOCUMENT = """CROSS JOIN LATERAL (
-    SELECT workflow.current_document_envelope(d) AS payload OFFSET 0
+    SELECT workflow.current_document_envelope(d::workflow.documents) AS payload OFFSET 0
 ) doc"""
 
 STATUS_COLUMNS = """d.snapshot_id,d.title,d.source_version AS version,d.class,d.state,

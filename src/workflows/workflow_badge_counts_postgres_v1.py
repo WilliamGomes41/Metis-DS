@@ -362,13 +362,16 @@ class _PostgresBadgeCountsMixin:
                                    WHERE a ? k) ORDER BY n)
                                FROM jsonb_array_elements(COALESCE(NULLIF(doc.payload->'quality_processing_runs','null'::jsonb),'[]'::jsonb))
                                  WITH ORDINALITY AS runs(a,n)), '[]'::jsonb)) AS review_inputs
-                    FROM workflow.documents d
+                    FROM (
+                        SELECT d.* FROM workflow.documents d
+                        JOIN workflow.document_reviewers r ON r.snapshot_id=d.snapshot_id
+                        WHERE r.account_id=%s
+                          AND d.snapshot_id=COALESCE(%s,d.snapshot_id)
+                          AND d.publication_eligibility<>%s
+                        OFFSET 0
+                    ) d
                     LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
-                    JOIN workflow.document_reviewers r ON r.snapshot_id=d.snapshot_id
                     {CURRENT_DOCUMENT}
-                    WHERE r.account_id=%s
-                      AND d.snapshot_id=COALESCE(%s,d.snapshot_id)
-                      AND d.publication_eligibility<>%s
                     ORDER BY d.snapshot_id
                     """,
                     (account_id, snapshot_id or None, PRE_REVIEW_BLOCKED),
