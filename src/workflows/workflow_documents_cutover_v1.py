@@ -24,7 +24,7 @@ from src.operations_console_v1 import (
     _objects_jsonl_bytes,
 )
 from src.workflows.workflow_documents_postgres_v1 import (
-    CURRENT_DOCUMENT, DOCUMENT_CARD_COLUMNS, NAMED_REVIEWERS, REVIEWERS_CONSISTENT,
+    CURRENT_DOCUMENT, DOCUMENT_CARD_COLUMNS, NAMED_REVIEWERS, document_summary_rows,
     STATUS_COLUMNS, document_cards_from_rows,
     PostgresWorkflowDocumentStore,
     WorkflowDocumentStoreError,
@@ -408,26 +408,9 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
 
     def list_document_summaries(self, *, limit: int | None = None) -> list[dict[str, Any]]:
         """Metadata only; status history is selected separately for the visible page."""
-        # Select the page before reconstructing any compact inputs.
-        documents = "workflow.documents" if limit is None else """
-            (SELECT * FROM workflow.documents ORDER BY acquired_at,snapshot_id LIMIT %s)
-        """
         try:
             with self._connect() as con:
-                rows = con.execute(f"""
-                    SELECT {STATUS_COLUMNS},
-                           latest.attempt->>'state' AS latest_processing_state,
-                           latest.attempt->>'expires_at' AS latest_processing_expires_at,
-                           {NAMED_REVIEWERS},
-                           {REVIEWERS_CONSISTENT.format(envelope="doc.payload")} AS reviewers_consistent
-                    FROM {documents} d
-                    {CURRENT_DOCUMENT}
-                    LEFT JOIN workflow.processing_document_summaries p ON p.snapshot_id=d.snapshot_id
-                    CROSS JOIN LATERAL (VALUES (CASE WHEN d.processing_storage_version=1
-                        THEN p.payload->'processing_attempts'->0
-                        ELSE doc.payload->'processing_attempts'->-1 END)) latest(attempt)
-                    ORDER BY d.acquired_at,d.snapshot_id
-                """, ((limit,) if limit is not None else ())).fetchall()
+                rows = document_summary_rows(con, limit)
             if any(not row['reviewers_consistent'] for row in rows):
                 raise WorkflowDocumentStoreError("workflow_document_reviewers_authority_mismatch")
             return [dict(row) for row in rows]
