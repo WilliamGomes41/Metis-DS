@@ -115,7 +115,7 @@ We accepteren de expliciete extra record-/migratiegrens in ruil voor gepubliceer
 
 ## Geïmplementeerde overgang en compatibiliteit
 
-Migratie 030 is geregistreerd. `METIS_DOCUMENT_INPUT_STORAGE=v1` kiest alleen voor nieuwe ontvangst de compacte representatie en vereist native `METIS_FORMATION_TASK_STORAGE=v1`. Lege waarde of `legacy` laat nieuwe ontvangst op de bestaande route; andere waarden weigeren. Uitgeschakelde admission zet reeds compacte documenten niet terug. Geen startup-, GET- of retryconversie van bestaande documenten.
+Migratie 030 is geregistreerd. `METIS_DOCUMENT_INPUT_STORAGE=v1` kiest alleen voor nieuwe ontvangst de compacte representatie met taakopslag. Sinds MET-265 mag `METIS_FORMATION_TASK_STORAGE` hierbij ontbreken. Als deze instelling aanwezig is, moet de waarde `v1` zijn. Een lege documentinstelling of `legacy` laat nieuwe ontvangst op de bestaande route. Andere waarden worden geweigerd. Uitgeschakelde admission zet reeds compacte documenten niet terug. Geen startup-, GET- of retryconversie van bestaande documenten.
 
 `prepare_operational_inputs` maakt een servergebonden plan buiten de documentlock. Dat plan controleert de werkelijke oorspronkelijke envelope, volledige archiveleden, bronbinding en exacte attemptidentiteit. `activate_operational_inputs` vergelijkt revisie, objectgeneratie, bron/proofpins en attemptrecordversies onder dezelfde documentlock. Een gewijzigd plan of stale capture weigert. Een oude writer kan de oorspronkelijke envelope en nieuwe object/attemptstate niet stilzwijgend overschrijven. Legacy inlinepogingen worden alleen als exacte inactieve kopieën voorbereid; eigenaarconflicten weigeren. Niet-compatibele legacyproofs blijven expliciet onvoorbereid.
 

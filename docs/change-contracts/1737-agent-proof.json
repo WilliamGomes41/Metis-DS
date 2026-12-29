@@ -12,7 +12,10 @@
     "AC8": "tests/test_worker_handover_v1.py::test_missing_native_attempt_never_uses_legacy_writer",
     "AC9": "tests/test_operational_document_inputs_postgres.py::test_new_receipt_inserts_task_version_once",
     "AC10": "tests/test_operational_document_inputs_postgres.py::test_existing_receipt_cannot_be_readmitted",
-    "AC11": "tests/test_operational_document_inputs_postgres.py::test_reviewer_replacement_rolls_back[v1]"
+    "AC11": "tests/test_operational_document_inputs_postgres.py::test_reviewer_replacement_rolls_back[v1]",
+    "AC12": "tests/test_operational_document_inputs_postgres.py::test_compact_receipt_needs_only_document_setting",
+    "AC13": "tests/test_operational_document_inputs_postgres.py::test_compact_receipt_rejects_conflicting_storage",
+    "AC14": "tests/test_operational_document_inputs_postgres.py::test_explicit_cutover_keeps_formation_and_original_bytes_with_small_metadata[local-source]"
   },
   "after_deploy": {},
   "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
@@ -27,6 +30,9 @@
     "AC8": "c281eea77d85ae44727ce8f9cf8c40b7b8f2b36d5aaad9af15f11c88fc421045",
     "AC9": "edae5f0831dd103672880c81b3b7cd6789a5e97d2a27ba280cce6e5dcb8102d3",
     "AC10": "2c59977439edc7fe148a0ef2c8eee31cfc9525381c7b30abbe53e4d9fbb12fa4",
-    "AC11": "73b2dd2cdfde8ab2e5236d28df8b0e8b4fb7fa937f726dabc59ca13b22a3e5b6"
+    "AC11": "73b2dd2cdfde8ab2e5236d28df8b0e8b4fb7fa937f726dabc59ca13b22a3e5b6",
+    "AC12": "fef36fac0280d62a1ec0e28d90aa1a36d5c430a5f628206b487e7063b2517b31",
+    "AC13": "cc613450ab0951d67328230d338defd916b58cae15bd632ab2891dce07d74d4b",
+    "AC14": "b59c030cf06ac8c765e1b3ccd91f6d3191161622f54dbd225ce76895924c7045"
   }
 }

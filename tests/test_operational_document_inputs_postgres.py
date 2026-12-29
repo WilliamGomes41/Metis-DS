@@ -485,3 +485,60 @@ def test_reviewer_replacement_rolls_back(tmp_path, production_console, monkeypat
         store.write_bundle(envelope=dict(before, title='Rejected', named_reviewers=[author]))
     assert 'reviewer replacement interrupted' in str(error.value.__cause__)
     assert store.get_envelope(sid) == before
+
+
+def test_compact_receipt_needs_only_document_setting(tmp_path, production_console, monkeypatch):
+    from tests.test_review_formation_problems import received, execute
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'v1')
+
+    def factory(**options):
+        # The shared receipt fixture enables the old switch before calling us.
+        monkeypatch.delenv('METIS_FORMATION_TASK_STORAGE', raising=False)
+        return production_console(**options)
+
+    console, sid, author, *_ = received(tmp_path, factory, monkeypatch)
+    store = console.workflow_document_store
+    execute(console, sid, author, 'single-storage-setting')
+    assert console.processing_status(sid)['formation_incomplete']
+    with store._connect() as con:
+        row = con.execute("""
+            SELECT document_storage_version, processing_storage_version,
+                   EXISTS (SELECT 1 FROM workflow.processing_attempt_inputs WHERE snapshot_id=d.snapshot_id) AS inputs
+            FROM workflow.documents d WHERE snapshot_id=%s
+        """, (sid,)).fetchone()
+    assert row == {'document_storage_version': 1, 'processing_storage_version': 1, 'inputs': True}
+
+
+def test_compact_receipt_rejects_conflicting_storage():
+    from src.workflows.operational_document_inputs_v1 import admission_requested
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+    for value in ('legacy', 'v2', ''):
+        with pytest.raises(WorkflowDocumentStoreError, match='native_task_storage_required'):
+            admission_requested({'METIS_DOCUMENT_INPUT_STORAGE': 'v1', 'METIS_FORMATION_TASK_STORAGE': value})
+    with pytest.raises(WorkflowDocumentStoreError, match='admission_configuration_invalid'):
+        admission_requested({'METIS_DOCUMENT_INPUT_STORAGE': 'v2'})
+
+
+def test_archive_keys_survive_cutover_and_new_quality_runs(incomplete_document):
+    from src.workflows.processing_archives_v1 import digest, encoded
+    console, sid, *_ = incomplete_document
+    store = console.workflow_document_store
+    prepared = store.prepare_operational_inputs(sid)
+    store.activate_operational_inputs(prepared)
+    header = store.get_envelope(sid)
+    refs = header['_document_inputs']
+    prefix = 'operation-' + digest(prepared.capture_text)[:16] + '-'
+    assert refs['replay']['record_key'] == prefix + refs['replay']['payload_hash']
+    with store._connect() as con:
+        runs = con.execute(
+            "SELECT ordinal, reference FROM workflow.document_processing_records "
+            "WHERE snapshot_id=%s AND kind='quality_processing_run' ORDER BY ordinal", (sid,)
+        ).fetchall()
+    assert runs
+    for row in runs:
+        ref = row['reference']
+        assert ref['record_key'] == prefix + str(row['ordinal']) + '-' + ref['payload_hash']
+    run = {'run_id': 'next-quality-run'}
+    change = store.prepare_producer_inputs(dict(header, quality_processing_runs=[run]))
+    records = json.loads(change['_prepared_document_write'].records_text)
+    assert records[0][2]['record_key'] == 'operation-' + str(len(runs)) + '-' + digest(encoded(run))
