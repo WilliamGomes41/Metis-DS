@@ -48,7 +48,7 @@ def blocked(root, config, monkeypatch):
 
 def test_failure_deduplication_success_http_and_restart(workflow_postgres, tmp_path, monkeypatch):
     console, actor, sid, reject = blocked(tmp_path, workflow_postgres, monkeypatch)
-    before = deepcopy(console._envelope(sid))
+    before = deepcopy(console._processing_history_envelope(sid))
     calls = []
     original = console._fragments_and_spec
     def failed(*args, **kwargs):
@@ -60,11 +60,12 @@ def test_failure_deduplication_success_http_and_restart(workflow_postgres, tmp_p
             console.retry_pre_review(actor_id=actor, snapshot_id=sid, command_id="failed")
     assert len(calls) == 1
     restarted = _console(tmp_path, workflow_postgres)
-    envelope = restarted._envelope(sid)
+    envelope = restarted._processing_history_envelope(sid)
     assert envelope["sha256"] == before["sha256"]
     assert envelope["publication_eligibility"] == PRE_REVIEW_BLOCKED
     assert restarted.snapshot_objects(sid) == []
-    assert envelope["quality_processing_runs"] == before["quality_processing_runs"]
+    assert envelope.get("quality_processing_runs", []) == before.get("quality_processing_runs", [])
+    assert envelope[KEY][:-1] == before[KEY]
     attempt = envelope[KEY][-1]
     assert attempt["state"] == "failed"
     assert attempt["validation_code"] == "recommendation_strength_literal_mismatch"
@@ -74,7 +75,7 @@ def test_failure_deduplication_success_http_and_restart(workflow_postgres, tmp_p
     client = _client(restarted)
     response = client.post("/tree/reprocess", data={"snapshot_id": sid, "command_id": "success"}, follow_redirects=False)
     assert response.status_code == 404
-    assert restarted._envelope(sid)[KEY][-1]["state"] == "failed"
+    assert restarted._processing_history_envelope(sid)[KEY][-1]["state"] == "failed"
     args = dict(actor_id=actor, snapshot_id=sid, command_id='success', expected_revision=restarted.objects_revision(sid))
     accepted, fresh = restarted.reserve_source_selection(**args)
     assert fresh
@@ -82,19 +83,19 @@ def test_failure_deduplication_success_http_and_restart(workflow_postgres, tmp_p
     duplicate, fresh = restarted.reserve_source_selection(**args)
     assert not fresh and duplicate['attempt_id'] == accepted['attempt_id']
     final = _console(tmp_path, workflow_postgres)
-    assert final._envelope(sid)[KEY][-1]["state"] == "succeeded"
-    assert final._envelope(sid)["quality_processing_runs"][-1]["attempt_id"] == final._envelope(sid)[KEY][-1]["attempt_id"]
+    assert final._processing_history_envelope(sid)[KEY][-1]["state"] == "succeeded"
+    assert final._processing_history_envelope(sid)["quality_processing_runs"][-1]["attempt_id"] == final._processing_history_envelope(sid)[KEY][-1]["attempt_id"]
     assert final.snapshot_objects(sid)
-    assert final._envelope(sid)["sha256"] == before["sha256"]
+    assert final._processing_history_envelope(sid)["sha256"] == before["sha256"]
     # The initial failed ingest attempt plus the failed retry and the success.
-    assert len(final._envelope(sid)[KEY]) == len(before.get(KEY) or []) + 2
+    assert len(final._processing_history_envelope(sid)[KEY]) == len(before.get(KEY) or []) + 2
     diagnostics = _client(final).get("/inzicht/document/diagnostiek", params={"document": sid}).json()
     assert diagnostics["processing_attempts"][0]["validation_code"] == attempt["validation_code"]
 
 
 def test_concurrent_duplicate_and_other_command_cannot_start_second_attempt(workflow_postgres, tmp_path, monkeypatch):
     console, actor, sid, _ = blocked(tmp_path, workflow_postgres, monkeypatch)
-    initial = console._envelope(sid).get(KEY) or []
+    initial = console._processing_history_envelope(sid).get(KEY) or []
     second = _console(tmp_path / "other-runtime", workflow_postgres)
     started, release = Event(), Event()
     original = console._fragments_and_spec
@@ -134,7 +135,7 @@ except ConsoleError as error:
         worker.join(15)
     assert len(results) == 1 and isinstance(results[0], dict), results
     restarted = _console(tmp_path, workflow_postgres)
-    assert len(restarted._envelope(sid)[KEY]) == len(initial) + 1
+    assert len(restarted._processing_history_envelope(sid)[KEY]) == len(initial) + 1
 
 
 @pytest.mark.parametrize("mutation,code", [
@@ -189,7 +190,7 @@ def test_source_and_timeout_failures_are_durable_without_private_prose(workflow_
         monkeypatch.setattr(console, "_fragments_and_spec", timeout)
     with pytest.raises((ConsoleError, TimeoutError)):
         console.retry_pre_review(actor_id=actor, snapshot_id=sid, command_id="failure")
-    envelope = _console(tmp_path, workflow_postgres)._envelope(sid)
+    envelope = _console(tmp_path, workflow_postgres)._processing_history_envelope(sid)
     assert envelope[KEY][-1]["error_code"] == code
     assert "private-provider" not in str(envelope[KEY])
     assert envelope["publication_eligibility"] == PRE_REVIEW_BLOCKED
@@ -236,15 +237,15 @@ def test_changes_during_provider_work_block_stale_activation(workflow_postgres, 
         assert restarted.processing_status(sid)["retry_allowed"] is False
         # No failure checkpoint may rewrite a now-immutable WorkingRevision.
         assert restarted._envelope(sid) == sealed[0]
-        assert restarted._envelope(sid)[KEY][-1]["state"] == "running"
+        assert restarted._processing_history_envelope(sid)[KEY][-1]["state"] == "running"
     else:
-        assert restarted._envelope(sid)[KEY][-1]["state"] == "failed"
-    assert not any(a["state"] == "succeeded" for a in restarted._envelope(sid)[KEY])
+        assert restarted._processing_history_envelope(sid)[KEY][-1]["state"] == "failed"
+    assert not any(a["state"] == "succeeded" for a in restarted._processing_history_envelope(sid)[KEY])
 
 
 def test_expired_worker_cannot_overwrite_recovered_success(workflow_postgres, tmp_path, monkeypatch):
     console, actor, sid, _ = blocked(tmp_path, workflow_postgres, monkeypatch)
-    initial = console._envelope(sid).get(KEY) or []
+    initial = console._processing_history_envelope(sid).get(KEY) or []
     second = _console(tmp_path, workflow_postgres)
     original = console._fragments_and_spec
     import src.vorming.processing_retry_v1 as retry
@@ -259,7 +260,7 @@ def test_expired_worker_cannot_overwrite_recovered_success(workflow_postgres, tm
         console.retry_pre_review(actor_id=actor, snapshot_id=sid, command_id="old-worker")
     assert error.value.code == "processing_attempt_not_active"
     restarted = _console(tmp_path, workflow_postgres)
-    envelope = restarted._envelope(sid)
+    envelope = restarted._processing_history_envelope(sid)
     assert [a["state"] for a in envelope[KEY][len(initial):]] == ["interrupted", "succeeded"]
     assert envelope["quality_processing_runs"][-1]["attempt_id"] == envelope[KEY][-1]["attempt_id"]
     assert restarted.snapshot_objects(sid)
@@ -274,13 +275,13 @@ def test_interruption_expiry_recovery_and_failed_activation_are_non_destructive(
     with pytest.raises(KeyboardInterrupt):
         console.retry_pre_review(actor_id=actor, snapshot_id=sid, command_id="crashed")
     restarted = _console(tmp_path, workflow_postgres)
-    assert restarted._envelope(sid)[KEY][-1]["state"] == "running"
+    assert restarted._processing_history_envelope(sid)[KEY][-1]["state"] == "running"
     import src.vorming.processing_retry_v1 as retry
     future = now() + timedelta(hours=1)
     monkeypatch.setattr(retry, "now", lambda: future)
     with pytest.raises(ConsoleError, match="processing_attempt_expired"):
         restarted.retry_pre_review(actor_id=actor, snapshot_id=sid, command_id="crashed")
-    assert _console(tmp_path, workflow_postgres)._envelope(sid)[KEY][-1]["state"] == "interrupted"
+    assert _console(tmp_path, workflow_postgres)._processing_history_envelope(sid)[KEY][-1]["state"] == "interrupted"
     store = restarted.workflow_document_store
     write = store.write_bundle
     def commit_failure(**kwargs):
@@ -296,8 +297,10 @@ def test_interruption_expiry_recovery_and_failed_activation_are_non_destructive(
     final = _console(tmp_path, workflow_postgres)
     assert final.snapshot_objects(sid) == []
     assert final._envelope(sid)["publication_eligibility"] == PRE_REVIEW_BLOCKED
-    assert final._envelope(sid)[KEY][-1]["state"] == "failed"
-    assert not any(a["state"] == "succeeded" for a in final._envelope(sid)[KEY])
+    assert final._processing_history_envelope(sid)[KEY][-1]["state"] == "failed"
+    assert not any(a["state"] == "succeeded" for a in final._processing_history_envelope(sid)[KEY])
     monkeypatch.setattr(store, "write_bundle", write)
     restarted.retry_pre_review(actor_id=actor, snapshot_id=sid, command_id="recovered")
-    assert _console(tmp_path, workflow_postgres)._envelope(sid)[KEY][-1]["state"] == "succeeded"
+    history = _console(tmp_path, workflow_postgres)._processing_history_envelope(sid)[KEY]
+    assert history[-2]["started_at"] < history[-1]["started_at"]
+    assert _console(tmp_path, workflow_postgres)._processing_history_envelope(sid)[KEY][-1]["state"] == "succeeded"

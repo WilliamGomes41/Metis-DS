@@ -474,6 +474,8 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
                 return False
             if enclosing_transaction:
                 raise ConsoleError("formation_checkpoint_requires_independent_transaction")
+            if store.documents._release_history_locked(con, snapshot_id) is not None:
+                raise ConsoleError("published_working_revision_immutable")
             row = store.lock_attempt(con, snapshot_id, attempt_id)
             active = row["payload"]
             if active["state"] != "running" or (active.get("dispatch") or {}).get("token") != claim_token:
