@@ -2,7 +2,11 @@
 
 # release-control-evidence: scope/belofte
 # release-control-evidence: opslag concurrent stale recovery
-# release-control-evidence: toegang beschikbaarheid kwaliteit slop releasebewijs
+# release-control-evidence: toegang
+# release-control-evidence: beschikbaarheid
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 
 from tests.ko_review_fixture_support import affirmative_assessment
