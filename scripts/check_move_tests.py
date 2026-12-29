@@ -784,27 +784,32 @@ def changed_cases(path, before, after, helpers=(), required=()):
                    or (isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in names)
                    for n in ast.walk(body))
 
+    dependencies = set()
     for item in tree.body:
         if isinstance(item, (ast.Import, ast.ImportFrom)):
             continue
         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if consumes(item):
-                changed.add(item.name)
+                dependencies.add(item.name)
         elif consumes(item) or (isinstance(item, ast.ClassDef) and (
             item.name.startswith("Test") or any(getattr(member, "name", "").startswith("test_")
                                                 for member in item.body)
         )):
             # Module aliases and test classes are outside the function-only plan.
             return [path]
-    cases = {name for name in changed if name.startswith("test_")}
-    # Retain a caller for each changed helper, including pytest fixture parameters.
-    for helper in sorted(changed - cases):
+    cases = {name for name in changed | dependencies if name.startswith("test_")}
+    # A wrapper can forward different argument shapes to the same changed dependency.
+    for helper in sorted((changed | dependencies) - cases):
         users = [name for name, body in new.items() if name.startswith("test_")
                  and any((isinstance(node, ast.Name) and node.id == helper)
                          or (isinstance(node, ast.arg) and node.arg == helper) for node in ast.walk(body))]
         if not users:
             return [path]
-        if cases.isdisjoint(users):
+        args = new[helper].args
+        if (args.vararg or args.kwarg or helper not in old
+                or ast.dump(args) != ast.dump(old[helper].args)):
+            cases.update(users)
+        elif cases.isdisjoint(users):
             cases.add(users[0])
     return [f"{path}::{name}" for name in sorted(cases)] or [path]
 

@@ -97,3 +97,15 @@ def test_module_scope_and_class_consumers_keep_the_whole_file():
         before = "from tests import input_support as support\n" + source + "\n"
         after = before + "def test_added(): pass\n"
         assert guard.changed_cases(DIRECT, before, after, {"tests.input_support"}) == [DIRECT]
+
+
+def test_variadic_helper_keeps_both_valid_and_broken_callers():
+    before = """import tests.input_support as support
+def wrap(*args): support.submit(*args)
+def test_ok(): wrap(1)
+def test_upload(): wrap()
+"""
+    after = before + "def test_added(): pass\n"
+    assert guard.changed_cases(DIRECT, before, after, {"tests.input_support"}) == [
+        DIRECT + "::test_added", DIRECT + "::test_ok", DIRECT + "::test_upload",
+    ]
