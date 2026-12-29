@@ -68,3 +68,21 @@ def test_ci_selection_and_missing_evidence_are_preserved():
     args["selected"][DIRECT] = {ROOT, "changed"}
     assert guard.shared_fixture_plan(**args) is None
     assert guard.missing_evidence(args["selected"], args["paths"], args["tests"], {"missing"}) == {"missing"}
+
+
+def test_unchanged_consumers_of_changed_support_are_not_lost():
+    for statement, consumer in [
+        ("from tests import input_support as support", "(): support.submit()"),
+        ("import tests.input_support as support", "(): support.submit()"),
+        ("import tests.input_support", "(): tests.input_support.submit()"),
+        ("from tests.input_support import submit as fixture", "(fixture): assert True"),
+        ("from .input_support import submit as fixture", "(*, fixture): assert True"),
+        ("", "():\n    from tests.input_support import submit as run\n    run()"),
+    ]:
+        args = example()
+        old = statement + "\ndef test_upload" + consumer + "\n"
+        args["previous"] = lambda path: old
+        args["tests"][DIRECT] = old + "def test_added(): pass\n"
+        args["selected"] = guard.select(args["changes"], args["tests"], args["changed"],
+                                        local_helpers=True)
+        assert guard.shared_fixture_plan(**args) == [DIRECT + "::test_added", DIRECT + "::test_upload"], statement

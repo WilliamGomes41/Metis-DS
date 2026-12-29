@@ -744,13 +744,24 @@ def changed_cases(path, before, after, helpers=(), required=()):
     if not before:
         return [path]
 
+    def support_names(node):
+        aliases = {alias for alias, ref in imports(node, path)
+                   if ref in helpers or ref.rpartition(".")[0] in helpers}
+        if isinstance(node, ast.Import):
+            # An unaliased dotted import binds the package root.
+            aliases.update(part.name.split(".")[0] for part in node.names
+                           if not part.asname and part.name in helpers)
+        return aliases
+
     def split(source):
         functions, other, shared = {}, [], set()
         for item in ast.parse(source, path).body:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name not in functions:
                 functions[item.name] = item
-            elif isinstance(item, ast.ImportFrom) and item.module in helpers and not item.level:
-                shared.update(name for name, _ in imports(item, path))
+            elif isinstance(item, (ast.Import, ast.ImportFrom)):
+                shared.update(support_names(item))
+                if not (isinstance(item, ast.ImportFrom) and item.module in helpers and not item.level):
+                    other.append(ast.dump(item))
             else:
                 other.append(ast.dump(item))
         return functions, other, shared
@@ -765,6 +776,8 @@ def changed_cases(path, before, after, helpers=(), required=()):
     names.update(alias for alias, ref in bindings(ast.parse(after), path) if ref in required)
     for name, body in new.items():
         if any((isinstance(n, ast.Name) and n.id in names)
+               or (isinstance(n, ast.arg) and n.arg in names)
+               or (isinstance(n, (ast.Import, ast.ImportFrom)) and support_names(n))
                or (isinstance(n, ast.Attribute) and n.attr in names)
                or (isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in names)
                for n in ast.walk(body)):
