@@ -21,22 +21,13 @@ console = app.state.operations_kernel
 author, reviewer = accounts(console)
 
 
-def mixed_provider(url, headers, payload, timeout):
-    data = json.loads(payload['input'][1]['content'])
-    if any('systematische waarneming' in row['text'] for row in data['source_blocks']):
-        block = next(row for row in data['source_blocks'] if 'systematische waarneming' in row['text'])
-        proposal = {'objects': [{'spans': [{'block_id': block['block_id'], 'literal': block['text'], 'occurrence': None}],
-                                'proposed_object_type': 'definition', 'recommendation_semantics': None}],
-                    'relations': [], 'abstain_reason': None}
-        return {'status': 'completed', 'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': json.dumps(proposal)}]}]}
-    return provider(url, headers, payload, timeout)
-
-
-bind(console, mixed_provider)
+bind(console, provider)
 receipt = console.ingest(actor_id=author, filename='fixture.html', content_type='text/html',
     data=b'<html><body><p>Gebruik geen zalf.</p></body></html>', ingest_kind='new',
     title='Single passage', version='1', date='2026-10-21', live_url='',
     class_='richtlijn', family='fixture', named_reviewers=[reviewer])
+# The second scenario installs its own source-context provider and contract.
+console._pre_review_semantic_bound = False
 _, _, source_reviewer, _, _, command = _system(console.runtime / 'mixed-source', console=console)
 configure(app, console, None, console.runtime / 'private-test-evidence',
           origin=os.environ['METIS_BROWSER_BASE'], module=os.environ['METIS_PLAYWRIGHT_MODULE'],

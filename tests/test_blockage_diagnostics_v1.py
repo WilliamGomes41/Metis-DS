@@ -284,6 +284,23 @@ def test_actual_recovery_moves_diagnosis_to_review_and_keeps_old_findings_histor
     assert len(calls) == 3
 
 
+def test_access_revoked_before_history_read_blocks_export(console, monkeypatch, *, production_console):
+    from src.operations_console_v1 import ConsoleError
+    state, sid, _, reviewer, *_ = partial(console, production_console=production_console)
+    read = state._processing_history_envelope
+
+    def revoke(snapshot_id):
+        with state._reprocessing_transaction(snapshot_id):
+            current = deepcopy(state._envelope(snapshot_id))
+            current['named_reviewers'].remove(reviewer)
+            state._commit_prepared_store(envelopes={snapshot_id: current}, snapshot_id=snapshot_id)
+        return read(snapshot_id)
+
+    monkeypatch.setattr(state, '_processing_history_envelope', revoke)
+    with pytest.raises(ConsoleError, match='reviewer_not_named_on_snapshot'):
+        collect_blockage(state, actor_id=reviewer, snapshot_id=sid)
+
+
 def test_access_revoked_during_current_checks_is_denied_not_exported(console, monkeypatch, *, production_console):
     from src.operations_console_v1 import ConsoleError
     state, sid, actor, reviewer, calls, mode, make, bind = partial(console, production_console=production_console)

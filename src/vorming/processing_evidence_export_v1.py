@@ -475,7 +475,10 @@ def collect_blockage(console, *, actor_id, snapshot_id, current_checks=False, se
     from src.vorming.processing_trace_v1 import digest, mapping, runtime_identity
     header = console._envelope(snapshot_id)
     authorize(console, actor_id, header)
-    envelope = console._processing_history_envelope(snapshot_id) if '_document_inputs' in header else header
+    envelope = header
+    if '_document_inputs' in header:
+        envelope = console._processing_history_envelope(snapshot_id)
+        authorize(console, actor_id, envelope)
     revision = console.objects_revision(snapshot_id)
     tables = recorded_processing_tables(snapshot_id=snapshot_id, revision=revision, envelope=envelope)
     tables['revision'] = [revision_context(snapshot_id, revision, envelope)]
