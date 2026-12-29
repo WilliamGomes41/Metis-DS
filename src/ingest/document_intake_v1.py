@@ -44,6 +44,7 @@ def receive_document(
                 raise
             if console.processing_status(sid)["state"] != "failed":
                 raise
+            return document_receipt({**console._envelope(sid), "processing_blocker": error.code})
     return document_receipt(console._envelope(sid))
 
 

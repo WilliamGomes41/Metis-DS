@@ -21,6 +21,7 @@ import time
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
+from src.vorming.source_preparation_context_v1 import prose_export_fragments
 from typing import Any, Callable, Mapping
 from src.deployment_identity_v1 import read_deployed_commit
 from src.integrity_kernel import stable_hash
@@ -930,9 +931,7 @@ def bind_pre_review_semantic_processing(
                                          accounted_pages=(formation_context or {}).get("page_accountings"),
                                          **extraction_kwargs)
         if kind == "boom":
-            # Outside the decision-tree class an export is read as source text:
-            # its node kinds are not candidate types.
-            fragments = [{k: v for k, v in f.items() if k != "boom_kind"} for f in fragments]
+            fragments = prose_export_fragments(fragments)
         from src.vorming.docling_pdf_v1 import release_conversion_capacity
         release_conversion_capacity()
         if checkpoint:

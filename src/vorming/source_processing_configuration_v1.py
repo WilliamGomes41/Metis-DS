@@ -22,6 +22,8 @@ def active_configuration(console):
 
 def extractor_contract(kind):
     """Current raw extraction identity, independent of semantic/model policy."""
+    if kind == 'boom':
+        return 'boom-freeze-v1'
     if kind == 'html':
         from src.vorming.extract_html_v1 import PARSER_VERSION
         return PARSER_VERSION
