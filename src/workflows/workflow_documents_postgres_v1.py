@@ -146,10 +146,10 @@ class PostgresWorkflowDocumentStore:
             raise WorkflowDocumentStoreError(str(exc)) from exc
 
     @staticmethod
-    def _replace_reviewers_locked(con, snapshot_id, envelope, *, new=False):
+    def _replace_reviewers_locked(con, snapshot_id, reviewers, *, new=False):
         if not new:
             con.execute("DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s", (snapshot_id,))
-        for reviewer in sorted(set(str(x) for x in envelope.get("named_reviewers") or [])):
+        for reviewer in reviewers:
             con.execute(
                 "INSERT INTO workflow.document_reviewers(snapshot_id,account_id) VALUES(%s,%s)",
                 (snapshot_id, reviewer),

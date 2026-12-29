@@ -815,7 +815,8 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 (*topic_values[1:], json_text(stored_envelope), snapshot_id),
             )
         if not unchanged:
-            self._replace_reviewers_locked(con, snapshot_id, stored_envelope, new=existing is None)
+            reviewers = sorted(set(str(x) for x in stored_envelope.get("named_reviewers") or []))
+            self._replace_reviewers_locked(con, snapshot_id, reviewers, new=existing is None)
         if task_storage:
             from src.workflows.formation_task_store_v1 import FormationTaskStore
             if existing is not None and existing["processing_storage_version"] != 1:

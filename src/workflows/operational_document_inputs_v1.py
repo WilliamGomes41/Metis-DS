@@ -463,8 +463,9 @@ class OperationalDocumentInputs:
         values=self._document_values(envelope)
         # Reviewer authority remains the existing relational rows; refresh them
         # before aggregate projections inspect the new compact representation.
-        if sorted(set(envelope.get('named_reviewers') or [])) != self._reviewers(con,envelope['snapshot_id']):
-            self._replace_reviewers_locked(con, envelope['snapshot_id'], envelope)
+        reviewers = sorted(set(envelope.get('named_reviewers') or []))
+        if reviewers != self._reviewers(con, envelope['snapshot_id']):
+            self._replace_reviewers_locked(con, envelope['snapshot_id'], reviewers)
         topic=self._resolve_topic_locked(con,envelope['family'])
         next_metadata=metadata(envelope)
         con.execute('UPDATE workflow.document_inputs SET metadata=%s::jsonb,refs=%s::jsonb,extraction_header=%s::jsonb,notice=%s::jsonb '
