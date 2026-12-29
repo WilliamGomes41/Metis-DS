@@ -773,15 +773,29 @@ def changed_cases(path, before, after, helpers=(), required=()):
     changed = {name for name in new if name not in old or ast.dump(new[name]) != ast.dump(old[name])}
     # A top-level helper import alone is not proof: exercise its callers.
     names = shared | {ref.rsplit(".", 1)[-1] for ref in required}
-    names.update(alias for alias, ref in bindings(ast.parse(after), path) if ref in required)
-    for name, body in new.items():
-        if any((isinstance(n, ast.Name) and n.id in names)
-               or (isinstance(n, ast.arg) and n.arg in names)
-               or (isinstance(n, (ast.Import, ast.ImportFrom)) and support_names(n))
-               or (isinstance(n, ast.Attribute) and n.attr in names)
-               or (isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in names)
-               for n in ast.walk(body)):
-            changed.add(name)
+    tree = ast.parse(after, path)
+    names.update(alias for alias, ref in bindings(tree, path) if ref in required)
+
+    def consumes(body):
+        return any((isinstance(n, ast.Name) and n.id in names)
+                   or (isinstance(n, ast.arg) and n.arg in names)
+                   or (isinstance(n, (ast.Import, ast.ImportFrom)) and support_names(n))
+                   or (isinstance(n, ast.Attribute) and n.attr in names)
+                   or (isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in names)
+                   for n in ast.walk(body))
+
+    for item in tree.body:
+        if isinstance(item, (ast.Import, ast.ImportFrom)):
+            continue
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if consumes(item):
+                changed.add(item.name)
+        elif consumes(item) or (isinstance(item, ast.ClassDef) and (
+            item.name.startswith("Test") or any(getattr(member, "name", "").startswith("test_")
+                                                for member in item.body)
+        )):
+            # Module aliases and test classes are outside the function-only plan.
+            return [path]
     cases = {name for name in changed if name.startswith("test_")}
     # Retain a caller for each changed helper, including pytest fixture parameters.
     for helper in sorted(changed - cases):

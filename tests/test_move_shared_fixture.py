@@ -86,3 +86,14 @@ def test_unchanged_consumers_of_changed_support_are_not_lost():
         args["selected"] = guard.select(args["changes"], args["tests"], args["changed"],
                                         local_helpers=True)
         assert guard.shared_fixture_plan(**args) == [DIRECT + "::test_added", DIRECT + "::test_upload"], statement
+
+
+def test_module_scope_and_class_consumers_keep_the_whole_file():
+    for source in (
+        "class TestDownloads:\n    def test_upload(self): support.submit()",
+        "submit = support.submit\ndef test_upload(): submit()",
+        "class Suite:\n    def test_upload(self): pass",
+    ):
+        before = "from tests import input_support as support\n" + source + "\n"
+        after = before + "def test_added(): pass\n"
+        assert guard.changed_cases(DIRECT, before, after, {"tests.input_support"}) == [DIRECT]
