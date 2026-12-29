@@ -793,7 +793,8 @@ def changed_cases(path, before, after, helpers=(), required=()):
                    or (isinstance(n, ast.arg) and n.arg in names)
                    or (isinstance(n, (ast.Import, ast.ImportFrom)) and support_names(n))
                    or (isinstance(n, ast.Attribute) and n.attr in names)
-                   or (isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in names)
+                   or (isinstance(n, ast.Constant) and isinstance(n.value, str)
+                       and (n.value in names or any(module_ref in n.value for module_ref in helpers)))
                    for n in ast.walk(body))
 
     dependencies = set()
@@ -881,9 +882,22 @@ def shared_fixture_plan(paths, tests, selected, changed, changes, previous, requ
         return None
     # Follow the same dependency chains used for evidence, including re-exports.
     # Exclude conftest so its global fan-out cannot stand in for an actual caller.
-    support = set(helpers)
-    siblings = {p: unchanged_helpers(p, previous(p), tests[p]) for p in helpers}
-    queue = list(helpers)
+    symbols, eager = affected(changes)
+    methods = {ref.rsplit(".", 1)[-1] for ref in required}
+
+    def production_hit(path):
+        if not selected[path].intersection(symbols | eager):
+            return False
+        patches = set()
+        refs = references(path, tests[path], patches, methods, local_helpers=True)
+        return any(ref == target or ref.startswith(target + ".")
+                   for ref in refs for target in symbols) or bool(patches & eager)
+
+    production_files = {p for p in selected if p in tests and production_hit(p)}
+    production_support = production_files - set(paths) - {root}
+    support = helpers | production_support
+    siblings = {p: unchanged_helpers(p, previous(p), tests[p]) for p in helpers - production_support}
+    queue = list(support)
     pending = set(evidence) - set(paths) - {root} - support
     while queue:
         child = queue.pop()
@@ -899,31 +913,26 @@ def shared_fixture_plan(paths, tests, selected, changed, changes, previous, requ
             pending.remove(parent)
             queue.append(parent)
     modules = {module(p) for p in support}
-    # select() also propagates reasons through unchanged production adapters.
-    # Preserve the entire file for a direct hit, including nested imports,
-    # aliases, method references and patches in otherwise unchanged tests.
-    symbols, eager = affected(changes)
-    methods = {ref.rsplit(".", 1)[-1] for ref in required}
+    def consumers(seeds, graph):
+        reached = set(seeds)
+        while reached:
+            users = {p for p, reasons in graph.items() if p not in reached and reasons & reached}
+            if not users:
+                break
+            reached.update(users)
+        return reached
+
     nodes = []
     adapters = {p for p, reasons in selected.items()
                 if any(reason.startswith("unchanged adapter ") for reason in reasons)}
-    while adapters:
-        users = {p for p, reasons in selected.items() if p not in adapters and reasons & adapters}
-        if not users:
-            break
-        adapters.update(users)
+    full = production_files | consumers(adapters, selected)
+    # Unchanged test files have no changed functions to narrow to. Keep their
+    # independent production dependencies even across a chain of test adapters.
+    full.update(consumers(production_support, evidence) - set(direct))
     for path in paths:
-        if path in adapters:
+        if path in full:
             nodes.append(path)
-            continue
-        if selected[path].intersection(symbols | eager):
-            patches = set()
-            refs = references(path, tests[path], patches, methods, local_helpers=True)
-            if any(ref == target or ref.startswith(target + ".")
-                   for ref in refs for target in symbols) or patches & eager:
-                nodes.append(path)
-                continue
-        if path in direct:
+        elif path in direct:
             nodes.extend(changed_cases(path, previous(path), tests[path], modules, required))
     return nodes
 

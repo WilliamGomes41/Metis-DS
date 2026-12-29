@@ -161,3 +161,30 @@ def test_unchanged_adapter_call_keeps_its_independent_test():
     args["selected"] = guard.select(args["changes"], args["tests"], args["changed"],
                                     production={"src/adapter.py": adapter}, local_helpers=True)
     assert OTHER in guard.shared_fixture_plan(**args)
+
+
+def test_literal_dynamic_helper_import_retains_original_consumer():
+    args = example()
+    before = "import importlib\ndef test_upload(): importlib.import_module('tests.input_support').submit()\n"
+    args["previous"] = lambda path: before
+    args["tests"][DIRECT] = before + "def test_added(): pass\n"
+    args["selected"] = guard.select(args["changes"], args["tests"], args["changed"], local_helpers=True)
+    assert guard.shared_fixture_plan(**args) == [DIRECT + "::test_added", DIRECT + "::test_upload"]
+
+
+def test_independent_support_call_to_production_is_a_traversal_root():
+    args = example()
+    args["tests"]["tests/adapter_support.py"] = "from src.upload import send\ndef forward(): send()"
+    before = "from tests.adapter_support import forward\ndef test_upload(): forward()\n"
+    args["previous"] = lambda path: before
+    args["tests"][DIRECT] = before + "from tests.input_support import submit\ndef test_added(): submit(1)\n"
+    args["selected"] = guard.select(args["changes"], args["tests"], args["changed"], local_helpers=True)
+    assert guard.shared_fixture_plan(**args) == [DIRECT + "::test_added", DIRECT + "::test_upload"]
+
+
+def test_unchanged_test_reaching_production_through_support_keeps_full_file():
+    args = example()
+    args["tests"]["tests/adapter_support.py"] = "from tests.input_support import submit"
+    args["tests"][OTHER] = "from tests.adapter_support import submit\ndef test_other(): submit()"
+    args["selected"] = guard.select(args["changes"], args["tests"], args["changed"], local_helpers=True)
+    assert OTHER in guard.shared_fixture_plan(**args)
