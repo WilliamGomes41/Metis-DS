@@ -20,7 +20,9 @@
     "AC16": "tests/test_storage_inventory_postgres.py::test_read_projections_share_one_envelope[inline]",
     "AC17": "tests/test_review_source_records_v1.py::test_unprepared_review_reads_use_current_projection",
     "AC18": "tests/test_review_source_records_v1.py::test_missing_source_table_is_not_legacy_absence",
-    "AC19": "tests/test_review_source_records_v1.py::test_compact_capture_is_atomic_and_does_not_evaluate_legacy_archive"
+    "AC19": "tests/test_review_source_records_v1.py::test_compact_capture_is_atomic_and_does_not_evaluate_legacy_archive",
+    "AC20": "tests/test_receipt_task_status.py::test_task_failure_replaces_receipt_status[v1]",
+    "AC21": "tests/test_receipt_task_status.py::test_task_failure_replaces_receipt_status[legacy]"
   },
   "after_deploy": {},
   "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
@@ -43,6 +45,8 @@
     "AC16": "76d5921ca3d550ef1bff26b7e493132ad458f7603ae26ec683785aefe4cf47c0",
     "AC17": "55e4fecc1c42742baef94e48e027a83f040815f3efb5d495d50ef224ab60db42",
     "AC18": "db73248b3626c4b019694bab9bfae51fb76b30e133d1c6b1a97b0e9647220508",
-    "AC19": "a80b9389d2befc9d0a9f5e5e402fcf4d3de371233f42024480bc33265ffb9cd7"
+    "AC19": "a80b9389d2befc9d0a9f5e5e402fcf4d3de371233f42024480bc33265ffb9cd7",
+    "AC20": "ea3a4cd9bcbc3f632e8fd9cc1015ad2da2ab04fecfdf217a686801996ba615fd",
+    "AC21": "c8bf0553e72df78d0085c0a6d86df6b87f73bea4e0352e55210b8c31712359e2"
   }
 }

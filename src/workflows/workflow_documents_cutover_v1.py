@@ -19,12 +19,12 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from src.operations_console_v1 import (
-    ConsoleError,
+    ConsoleError, PROCESSING_NOT_STARTED,
     SNAPSHOT_OBJECT_WRITE_CONFLICT,
     _objects_jsonl_bytes,
 )
 from src.workflows.workflow_documents_postgres_v1 import (
-    CURRENT_DOCUMENT, DOCUMENT_CARD_COLUMNS, NAMED_REVIEWERS, document_summary_rows,
+    CURRENT_DOCUMENT, DOCUMENT_CARD_COLUMNS, NAMED_REVIEWERS, document_card_rows, document_summary_rows,
     STATUS_COLUMNS, document_cards_from_rows,
     PostgresWorkflowDocumentStore,
     WorkflowDocumentStoreError,
@@ -377,14 +377,12 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             return []
         try:
             with self._connect() as con:
-                rows = con.execute(f"""
-                    SELECT {DOCUMENT_CARD_COLUMNS.format(envelope='doc.payload')}
-                    FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
-                    {CURRENT_DOCUMENT}
-                """ + (" WHERE d.snapshot_id=ANY(%s)" if snapshot_ids is not None else "")
-                    + " ORDER BY d.acquired_at,d.snapshot_id",
-                    ((snapshot_ids,) if snapshot_ids is not None else ())).fetchall()
-            return document_cards_from_rows(rows)
+                cards = document_cards_from_rows(document_card_rows(con, snapshot_ids))
+            for card in cards:
+                state = card.pop("receipt_attempt_state")
+                if state in {"failed", "interrupted"} and card.get("processing_blocker") == PROCESSING_NOT_STARTED:
+                    del card["processing_blocker"]
+            return cards
         except WorkflowDocumentStoreError:
             raise
         except Exception as exc:
