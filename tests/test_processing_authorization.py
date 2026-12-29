@@ -29,7 +29,7 @@ def console(tmp_path, *, production_console):
 
 
 def snapshot(console, sid):
-    return deepcopy((console._envelope(sid), console.snapshot_objects(sid),
+    return deepcopy((console._processing_history_envelope(sid), console.snapshot_objects(sid),
                      console.object_review_bindings(sid)))
 
 
@@ -122,7 +122,7 @@ def test_separate_publisher_recovery_requires_current_authority(console, change)
     limits = ModelCallLimits(max_attempts=1)
     console._model_call_limits_reader = lambda: limits
     with console._reprocessing_transaction(sid):
-        envelope = deepcopy(console._envelope(sid))
+        envelope = deepcopy(console._processing_command_envelope(sid))
         attempt, _ = reserve(envelope, actor_id=author, command_id="exhausted",
             revision=console.objects_revision(sid), clock=now(), limits=limits)
         finish(envelope, attempt["attempt_id"], state="failed", error=ConsoleError("fixture_failure"))
@@ -138,7 +138,7 @@ def test_separate_publisher_recovery_requires_current_authority(console, change)
         with pytest.raises(ConsoleError, match="researcher_role_required"):
             console.retry_pre_review(actor_id=publisher, snapshot_id=sid, command_id="no-processing-right")
         assert console._envelope(sid)["processing_recovery"] == grant
-        assert console._envelope(sid)["processing_attempts"] == before[0]["processing_attempts"]
+        assert console._processing_history_envelope(sid)["processing_attempts"] == before[0]["processing_attempts"]
     else:
         with pytest.raises(ConsoleError, match="publisher_role_required" if change == "roles" else "not_authenticated"):
             console.authorize_processing_recovery(actor_id=publisher, snapshot_id=sid, reason="Synthetic repair")
@@ -177,7 +177,7 @@ def test_revocation_before_claim_duplicate_and_direct_retry_cannot_mutate(consol
             command_id="existing", expected_revision=revision),
         lambda: console.retry_pre_review(actor_id=reviewer, snapshot_id=sid, command_id="existing"),
         lambda: console.execute_source_selection(actor_id=reviewer, snapshot_id=sid, attempt=attempt),
-        lambda: claim(console, snapshot_id=sid, attempt_id=attempt["attempt_id"]),
+        lambda: claim(console, actor_id=reviewer, snapshot_id=sid, attempt_id=attempt["attempt_id"]),
         lambda: SourceProcessingDispatcher(console)._execute(sid, attempt),
     ):
         with pytest.raises(ConsoleError):
@@ -208,7 +208,7 @@ def test_authorized_controls_and_successful_duplicate_recheck(console, entry, ac
     else:
         console.reextract_unpublished(actor_id=actor, snapshot_id=sid)
     assert calls == [1] and console.snapshot_objects(sid)
-    assert console._envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
+    assert console._processing_history_envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
     # Successful duplicate is protected too; role loss cannot expose old receipt.
     author_account = next(a for a in console.list_accounts() if a["username"] == "author")
     restart(console).assign_roles(actor_id=author_account["account_id"], account_id=actor, roles=("publisher",))
@@ -254,8 +254,8 @@ def test_revocation_during_preparation_cannot_activate(console, monkeypatch, bou
     final = restart(console)
     assert final.snapshot_objects(sid) == [] and final.object_review_bindings(sid) == []
     assert final._verified_source_bytes(final._envelope(sid))[1] == source_bytes
-    assert len(final._envelope(sid)["processing_attempts"]) == 1
-    assert final._envelope(sid)["processing_attempts"][0]["state"] == "failed"
+    assert len(final._processing_history_envelope(sid)["processing_attempts"]) == 1
+    assert final._processing_history_envelope(sid)["processing_attempts"][0]["state"] == "failed"
     assert len(calls) == (1 if boundary == "provider" else 0)
 
 
@@ -287,7 +287,7 @@ def test_actual_resume_preserves_completed_work_and_denies_outsider(console, mon
     first.resume_formation(actor_id=reviewer, snapshot_id=sid,
         command_id="authorized-resume", expected_revision=first.objects_revision(sid))
     assert len(calls) == prior_calls + 1
-    assert first._envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
+    assert first._processing_history_envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
     retained = next(row for row in before[1] if row.get("metadata", {}).get("admission", {}).get("gate_result") == "allowed")
     assert next(row for row in first.snapshot_objects(sid) if row["object_id"] == retained["object_id"]) == retained
 
@@ -299,6 +299,10 @@ def test_native_revocation_is_ordered_with_short_admission(workflow_postgres, tm
     first = production_console(root=tmp_path, processing_binder=bind_fixture_selections)
     author, reviewer = accounts(first)
     bind(first, provider)
+    if boundary == "standalone_activation":
+        # Only an unsealed historical document permits a standalone activation.
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=False)
     sid = receive(first, author, reviewer, "native-order")
     if boundary == "standalone_activation":
         first.retry_pre_review(actor_id=reviewer, snapshot_id=sid, command_id="initial")
@@ -341,7 +345,7 @@ def test_native_revocation_is_ordered_with_short_admission(workflow_postgres, tm
         update.result(timeout=5)
     if boundary == "standalone_activation":
         assert result["snapshot_id"] == sid
-        assert len(first._envelope(sid)["processing_attempts"]) == 1
+        assert len(first._processing_history_envelope(sid)["processing_attempts"]) == 1
     else:
         attempt, fresh = result
         assert fresh

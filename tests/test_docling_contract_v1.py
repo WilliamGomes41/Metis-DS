@@ -232,11 +232,11 @@ def test_missing_true_pipeline_persists_failed_attempt_and_duplicate_restarts_sa
                    named_reviewers=[reviewer["account_id"]], command_id="docling-failure")
     receipt = console.ingest(**command); sid = receipt["snapshot_id"]
     assert not console.snapshot_objects(sid)
-    assert receipt["processing_attempts"][-1]["state"] == "failed"
-    assert receipt["processing_attempts"][-1]["error_code"] == "docling_runtime_not_configured"
+    assert console._processing_history_envelope(sid)["processing_attempts"][-1]["state"] == "failed"
+    assert console._processing_history_envelope(sid)["processing_attempts"][-1]["error_code"] == "docling_runtime_not_configured"
     restarted = create()
     assert restarted.ingest(**command)["snapshot_id"] == sid
-    assert len(restarted._envelope(sid)["processing_attempts"]) == 1
+    assert len(restarted._processing_history_envelope(sid)["processing_attempts"]) == 1
     assert restarted.processing_status(sid)["retry_allowed"]
     assert restarted._verified_source_bytes(restarted._envelope(sid))[1] == data
 
@@ -419,12 +419,12 @@ def test_unverified_page_failure_is_durable_and_visible_without_partial_activati
     sid = receipt["snapshot_id"]
     restarted = create()
     assert restarted.processing_status(sid)["state"] == "failed"
-    assert restarted._envelope(sid)["processing_attempts"][-1]["error_code"] == expected_code
+    assert restarted._processing_history_envelope(sid)["processing_attempts"][-1]["error_code"] == expected_code
     assert not restarted.snapshot_objects(sid)
     assert stored_fragments(restarted._envelope(sid)) is None
     assert restarted._verified_source_bytes(restarted._envelope(sid))[1] == data
     assert restarted.ingest(**command)["snapshot_id"] == sid
-    assert len(restarted._envelope(sid)["processing_attempts"]) == 1
+    assert len(restarted._processing_history_envelope(sid)["processing_attempts"]) == 1
     with TestClient(production_app(restarted), base_url="https://testserver") as client:
         assert client.post("/login", data={"username": "reviewer", "password": "test-secret-long"},
                            follow_redirects=False).status_code == 303
@@ -434,7 +434,7 @@ def test_unverified_page_failure_is_durable_and_visible_without_partial_activati
         assert pre_review["blocked"] and pre_review["object_count"] == 0
         assert pre_review["reason_code"] == expected_code
         assert "lege en gescande pagina’s" in pre_review["message"]
-        diagnostic = restarted._envelope(sid)["processing_attempts"][-1]["diagnostic"]
+        diagnostic = restarted._processing_history_envelope(sid)["processing_attempts"][-1]["diagnostic"]
         if all_text_missing:
             assert "unverified_pages" not in diagnostic
         else:
@@ -719,7 +719,7 @@ def test_unresolved_page_blocks_formation_until_accounted_then_is_left_out(tmp_p
     create, sid, calls, author, reviewer, outsider = _unresolved_pdf(tmp_path, monkeypatch, production_console)
     restarted = create()
     envelope = restarted._envelope(sid)
-    attempt = envelope["processing_attempts"][-1]
+    attempt = restarted._processing_history_envelope(sid)["processing_attempts"][-1]
     assert attempt["error_code"] == "docling_pages_unresolved"
     assert attempt["diagnostic"]["page_findings"] == [{"page": 2, "reasons": ["docling_page_text_unverified"]}]
     assert not restarted.snapshot_objects(sid)
@@ -754,15 +754,19 @@ def test_unresolved_page_blocks_formation_until_accounted_then_is_left_out(tmp_p
     with pytest.raises(ConsoleError, match="source_processing_strategy_unconfigured"):
         restarted.retry_pre_review(actor_id=author["account_id"], snapshot_id=sid, command_id="after-accounting")
     assert calls == [True, True]
-    retried = create()._envelope(sid)["processing_attempts"][-1]
+    retried = create()._processing_history_envelope(sid)["processing_attempts"][-1]
     assert retried["error_code"] == "source_processing_strategy_unconfigured"
-    assert "extraction_checkpoint" in [row["phase"] for row in retried["diagnostic"]["checkpoints"]]
+    checkpoint_hash = retried["diagnostic"]["staged_extraction_hash"]
     assert "page_findings" not in retried["diagnostic"]
     # The retained extraction that formation used leaves page 2 out on the recorded accounting.
     from src.vorming.source_preparation_context_v1 import stored_extraction
-    extracted = stored_extraction(create()._envelope(sid))
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    source = restarted._envelope(sid)
+    record = FormationTaskStore(restarted.workflow_document_store).retained_extraction(source, checkpoint_hash)
+    source = {**source, "prepared_source_extraction": record}
+    extracted = stored_extraction(source)
     assert {f["source_page"] for f in extracted} == {1}
     assert [row["basis"] for row in extracted.extraction_record["set_aside_pages"]] == ["recorded_accounting"]
     # The diagnosis names the page the checkpointed extraction left out.
     from src.vorming.docling_contract_v1 import set_aside_pages
-    assert [row["page"] for row in set_aside_pages(create()._envelope(sid))] == [2]
+    assert [row["page"] for row in set_aside_pages(source)] == [2]

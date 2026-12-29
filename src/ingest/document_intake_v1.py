@@ -22,11 +22,12 @@ def receive_document(
     if store is None:
         raise ConsoleError("document_inputs_postgres_required")
     upload = _prepare_upload(console, **command)
+    start_processing = not receive_only and upload.class_ != "beslisboom"
     receipt, created = register_source(
         console, upload, boundary=boundary, guard=guard, store_source=store_source,
-        clock=clock, console_version=console_version,
+        clock=clock, console_version=console_version, start_processing=start_processing,
     )
-    if not created or receive_only or upload.class_ == "beslisboom":
+    if not created or not start_processing:
         return receipt
     actor_id = upload.actor_id
     sid = receipt["snapshot_id"]

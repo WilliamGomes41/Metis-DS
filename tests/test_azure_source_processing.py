@@ -77,7 +77,7 @@ def test_restart_recovers_pending_sql_command_after_http_wake_failure_without_fi
         response = client.post("/annotations/source", data={"document": sid, "command_id": "start",
             "expected_revision": first.objects_revision(sid)}, follow_redirects=False)
         assert response.status_code == 500
-    attempt = first._envelope(sid)["processing_attempts"][-1]
+    attempt = first._processing_history_envelope(sid)["processing_attempts"][-1]
     assert attempt["dispatch"]["state"] == "pending"
     assert first.snapshot_objects(sid) == []
     shutil.rmtree(tmp_path / "first")  # every cache/mirror is disposable
@@ -93,9 +93,9 @@ def test_restart_recovers_pending_sql_command_after_http_wake_failure_without_fi
         prepared = client.get("/source-selection", params={"document": sid})
         assert prepared.status_code == 200 and prepared.url.path == "/annotations"
     final = production_console(root=tmp_path / "third", processing_binder=bind_fixture_selections, azure=True, immutable_source_store=blob)
-    assert final._envelope(sid)["processing_attempts"][-1]["command_id"] == "start"
-    assert final._envelope(sid)["processing_attempts"][-1]["dispatch"]["state"] == "claimed"
-    assert final._envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
+    assert final._processing_history_envelope(sid)["processing_attempts"][-1]["command_id"] == "start"
+    assert final._processing_history_envelope(sid)["processing_attempts"][-1]["dispatch"]["state"] == "claimed"
+    assert final._processing_history_envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
     import json
     assert not calls and blob.reads >= 2
     assert json.loads(final._verified_source_bytes(final._envelope(sid))[1])["kind"] == "beslisboom-freeze"
@@ -215,8 +215,8 @@ def test_native_two_kernels_claim_one_attempt_and_writer_remains_available(workf
             release_claim.set()
             release.set()
             work.result(timeout=10)
-    assert second._envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
-    assert len(second._envelope(sid)["processing_attempts"]) == 1
+    assert second._processing_history_envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
+    assert len(second._processing_history_envelope(sid)["processing_attempts"]) == 1
     assert records and max(r["boundary_through_commit_seconds"] for r in records) < 5
     print("NATIVE_LOCK_EVIDENCE=" + json.dumps({
         "measurement_version": "postgres-lock-through-commit-v2",
@@ -236,14 +236,14 @@ def test_changed_strategy_fails_before_provider_and_preserves_receipt(tmp_path, 
     console._processing_configuration_reader = lambda: {"mode": "different", "model": "different"}
     with pytest.raises(ConsoleError, match="processing_configuration_changed"):
         console.execute_source_selection(actor_id=author, snapshot_id=sid, attempt=attempt)
-    stored = console._envelope(sid)
+    stored = console._processing_history_envelope(sid)
     assert stored["processing_attempts"][-1]["state"] == "failed"
     assert stored["processing_attempts"][-1]["error_code"] == "processing_configuration_changed"
     assert console.snapshot_objects(sid) == [] and calls == []
     assert console._verified_source_bytes(stored)[1]
 
 
-def test_expired_pending_command_is_interrupted_not_automatically_retried(tmp_path, monkeypatch, *, production_console):
+def test_expired_pending_command_is_blocked_not_automatically_retried(tmp_path, monkeypatch, *, production_console):
     from src.vorming.source_processing_dispatch_v1 import pending
     console = state(tmp_path, production_console=production_console)
     calls = []
@@ -251,9 +251,13 @@ def test_expired_pending_command_is_interrupted_not_automatically_retried(tmp_pa
     attempt, _ = reserve(console, author, sid)
     future = datetime.fromisoformat(attempt["expires_at"]) + timedelta(seconds=1)
     monkeypatch.setattr("src.vorming.source_processing_dispatch_v1.now", lambda: future)
+    monkeypatch.setattr("src.vorming.worker_handover_v1.now", lambda: future)
     assert pending(console) == []
-    assert console._envelope(sid)["processing_attempts"][-1]["state"] == "interrupted"
-    assert console._envelope(sid)["processing_attempts"][-1]["command_id"] == "start"
+    stopped, = console._processing_history_envelope(sid)["processing_attempts"]
+    assert stopped["state"] == "failed"
+    assert stopped["dispatch"]["state"] == "blocked"
+    assert stopped["dispatch"]["blocked_reason"] == "processing_attempt_expired"
+    assert stopped["command_id"] == "start"
     assert calls == []
 
 

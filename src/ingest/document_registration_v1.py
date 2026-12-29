@@ -130,7 +130,7 @@ class ValidatedUpload:
 
 def register_source(
     console, upload: ValidatedUpload, *,
-    boundary, guard, store_source, clock, console_version,
+    boundary, guard, store_source, clock, console_version, start_processing,
 ) -> tuple[dict[str, Any], bool]:
     """Only the creator of this receipt may start automatic processing."""
     ingest_command = upload.command()
@@ -146,6 +146,11 @@ def register_source(
             if prior.get("ingest_command") != ingest_command:
                 raise ConsoleError("ingest_command_conflict")
             return console._durable_receipt(prior), False
+
+    if start_processing:
+        from src.vorming.processing_retry_v1 import admission_closed
+        if admission_closed():
+            raise ConsoleError("processing_admission_closed")
 
     immutable_locator, stored_path = store_source(upload)
     locator = immutable_locator or f"g0-local:sources/private/{upload.digest}/{upload.filename}"

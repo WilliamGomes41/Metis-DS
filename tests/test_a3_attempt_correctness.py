@@ -207,7 +207,7 @@ def test_source_selection_page_does_not_offer_hervatten_after_contract_change(ch
 def test_concurrent_resumes_after_contract_change_are_all_rejected_before_work(changed_contract):
     from concurrent.futures import ThreadPoolExecutor
     state, sid, actor = changed_contract
-    before = list(state._envelope(sid)['processing_attempts'])
+    before = list(state._processing_history_envelope(sid)['processing_attempts'])
     revision = state.objects_revision(sid)
 
     def attempt(i):
@@ -218,4 +218,4 @@ def test_concurrent_resumes_after_contract_change_are_all_rejected_before_work(c
     with ThreadPoolExecutor(4) as pool:
         codes = list(pool.map(attempt, range(4)))
     assert codes == ['processing_resume_configuration_incompatible'] * 4
-    assert state._envelope(sid)['processing_attempts'] == before
+    assert state._processing_history_envelope(sid)['processing_attempts'] == before

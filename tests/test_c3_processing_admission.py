@@ -242,4 +242,4 @@ def test_e2e_llm_ingest_extracts_once_when_admission_open(tmp_path, monkeypatch,
     extracted = _count_extract(console)
     sid, _, _ = ingest(console)
     assert (extracted['n'], provider['n']) == (1, 1)
-    assert console._envelope(sid)['processing_attempts'][-1]['state'] == 'succeeded'
+    assert console._processing_history_envelope(sid)['processing_attempts'][-1]['state'] == 'succeeded'

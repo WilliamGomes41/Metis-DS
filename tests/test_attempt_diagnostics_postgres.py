@@ -44,27 +44,30 @@ def test_failed_initial_ingest_evidence_restart_replay_and_success_activation(wo
     console = _console(tmp_path, workflow_postgres)
     bound(console)
     sid, actor, reviewer = ingest(console)
-    persisted = deepcopy(console._envelope(sid))
+    persisted = deepcopy(console._processing_history_envelope(sid))
     attempt = persisted["processing_attempts"][-1]
     assert attempt["state"] == "failed"
-    assert attempt["diagnostic"]["finding"]["reason_code"] == "semantic_span_bounds_invalid"
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    store = FormationTaskStore(console.workflow_document_store)
+    evidence = {**attempt, "diagnostic": store.diagnostic(attempt)}
+    assert evidence["diagnostic"]["finding"]["reason_code"] == "semantic_span_bounds_invalid"
     assert "DO_NOT_STORE_SECRET" not in json.dumps(persisted)
     restarted = _console(tmp_path, workflow_postgres)
-    assert restarted._envelope(sid) == persisted
+    assert restarted._processing_history_envelope(sid) == persisted
     assert restarted.snapshot_objects(sid) == []
-    assert replay_diagnostic(attempt)["reason_code"] == "semantic_span_bounds_invalid"
+    assert replay_diagnostic(evidence, input_resolver=store.resolve_input)["reason_code"] == "semantic_span_bounds_invalid"
     client = _client(restarted)
     response = client.get("/inzicht/document/poging", params={"document": sid, "attempt_id": attempt["attempt_id"]})
     assert response.status_code == 404
-    assert replay_diagnostic(attempt)["status"] == "rejected"
-    assert restarted._envelope(sid) == persisted
+    assert replay_diagnostic(evidence, input_resolver=store.resolve_input)["status"] == "rejected"
+    assert restarted._processing_history_envelope(sid) == persisted
     bound(restarted, reject=False)
     restarted.retry_pre_review(actor_id=actor, snapshot_id=sid, command_id="success")
     after = _console(tmp_path, workflow_postgres)
     assert after.snapshot_objects(sid)
-    last = after._envelope(sid)["processing_attempts"][-1]
-    assert last["state"] == "succeeded" and last["diagnostic"]["provider_evidence"]["response"]["output_text"]
-    assert after._envelope(sid)["processing_attempts"][0] == attempt
+    last = after._processing_history_envelope(sid)["processing_attempts"][-1]
+    assert last["state"] == "succeeded" and store.diagnostic(last)["provider_evidence"]["response"]["output_text"]
+    assert after._processing_history_envelope(sid)["processing_attempts"][0] == attempt
 
 
 def test_recovery_permission_http_restart_and_concurrent_consumption(workflow_postgres, tmp_path):
@@ -76,12 +79,12 @@ def test_recovery_permission_http_restart_and_concurrent_consumption(workflow_po
     for i in range(3):
         with pytest.raises(ConsoleError):
             console.retry_pre_review(actor_id=actor, snapshot_id=sid, command_id=f"fail-{i}")
-    prior = deepcopy(console._envelope(sid)["processing_attempts"])
+    prior = deepcopy(console._processing_history_envelope(sid)["processing_attempts"])
     with pytest.raises(ConsoleError, match="publisher_role_required"):
         console.authorize_processing_recovery(actor_id=actor, snapshot_id=sid, reason="Investigate")
     client = _client(console)
     assert client.post("/tree/processing-recovery", data={"snapshot_id": sid, "reason": "Record rejected evidence"}, follow_redirects=False).status_code == 404
-    assert console._envelope(sid)["processing_attempts"] == prior
+    assert console._processing_history_envelope(sid)["processing_attempts"] == prior
     console.authorize_processing_recovery(actor_id=reviewer, snapshot_id=sid, reason="Record rejected evidence")
     restarted = _console(tmp_path, workflow_postgres)
     assert restarted.processing_status(sid)["retry_allowed"]
@@ -103,7 +106,7 @@ def test_recovery_permission_http_restart_and_concurrent_consumption(workflow_po
     for worker in workers:
         worker.join(timeout=15)
         assert not worker.is_alive()
-    final = _console(tmp_path, workflow_postgres)._envelope(sid)
+    final = _console(tmp_path, workflow_postgres)._processing_history_envelope(sid)
     assert len(final["processing_attempts"]) == 5
     assert final["processing_attempts"][:4] == prior
     assert final["processing_recovery"]["consumed_by"] == final["processing_attempts"][-1]["attempt_id"]
