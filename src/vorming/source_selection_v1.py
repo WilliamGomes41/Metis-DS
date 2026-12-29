@@ -73,6 +73,8 @@ def require_model_selection_allowed(console, snapshot_id, envelope):
 
 
 def reserve_selection(console, *, actor_id, snapshot_id, command_id, expected_revision):
+    if command_id == "ingest-" + snapshot_id:
+        console._require_role(actor_id, "researcher")
     with console._reprocessing_transaction(snapshot_id):
         envelope = deepcopy(console._processing_command_envelope(snapshot_id,command_id=command_id))
         authorize(console, actor_id, envelope)

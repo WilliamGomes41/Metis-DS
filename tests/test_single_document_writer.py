@@ -77,3 +77,18 @@ def test_retired_writers_stay_out_of_runtime():
             source = path.read_text(encoding="utf-8")
             for setting in SETTINGS:
                 assert setting not in source, path
+
+
+def test_reviewer_cannot_reserve_direct_ingest(tmp_path, production_console):
+    import pytest
+    from src.console_error import ConsoleError
+    from src.vorming.source_selection_v1 import reserve_selection
+
+    console = state(tmp_path, production_console=production_console)
+    author, reviewer = accounts(console)
+    sid = console.receive_source(**command(author, reviewer))["snapshot_id"]
+    with pytest.raises(ConsoleError) as denied:
+        reserve_selection(console, actor_id=reviewer, snapshot_id=sid,
+                          command_id="ingest-" + sid, expected_revision=console.objects_revision(sid))
+    assert denied.value.code == "researcher_role_required"
+    assert_single_receipt(console, 0)
