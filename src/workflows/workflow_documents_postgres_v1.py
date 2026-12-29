@@ -66,6 +66,27 @@ DOCUMENT_CARD_COLUMNS = """d.snapshot_id,d.document_id,d.logical_document_id,d.s
                            {envelope}->'named_reviewers' AS named_reviewers,
                            """ + REVIEWERS_CONSISTENT + """ AS reviewers_consistent"""
 
+# Task summaries keep the latest attempt first. Embedded histories append it.
+LATEST_ATTEMPT = """
+        LEFT JOIN workflow.processing_document_summaries p ON p.snapshot_id=d.snapshot_id
+        CROSS JOIN LATERAL (VALUES (CASE WHEN d.processing_storage_version=1
+            THEN p.payload->'processing_attempts'->0
+            ELSE doc.payload->'processing_attempts'->-1 END)) latest(attempt)
+"""
+
+
+def document_card_rows(con, snapshot_ids):
+    return con.execute(f"""
+        SELECT {DOCUMENT_CARD_COLUMNS.format(envelope='doc.payload')},
+               latest.attempt->>'state' AS receipt_attempt_state
+        FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
+        {CURRENT_DOCUMENT}
+        {LATEST_ATTEMPT}
+    """ + (" WHERE d.snapshot_id=ANY(%s)" if snapshot_ids is not None else "")
+        + " ORDER BY d.acquired_at,d.snapshot_id",
+        ((snapshot_ids,) if snapshot_ids is not None else ())).fetchall()
+
+
 def document_summary_rows(con, limit):
     # Select the page before reconstructing any compact inputs.
     documents = "workflow.documents" if limit is None else """
@@ -79,10 +100,7 @@ def document_summary_rows(con, limit):
                {REVIEWERS_CONSISTENT.format(envelope="doc.payload")} AS reviewers_consistent
         FROM {documents} d
         {CURRENT_DOCUMENT}
-        LEFT JOIN workflow.processing_document_summaries p ON p.snapshot_id=d.snapshot_id
-        CROSS JOIN LATERAL (VALUES (CASE WHEN d.processing_storage_version=1
-            THEN p.payload->'processing_attempts'->0
-            ELSE doc.payload->'processing_attempts'->-1 END)) latest(attempt)
+        {LATEST_ATTEMPT}
         ORDER BY d.acquired_at,d.snapshot_id
     """, ((limit,) if limit is not None else ())).fetchall()
 
