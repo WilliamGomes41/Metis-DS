@@ -302,6 +302,8 @@ def review_work_item(
     if "decision_graph" in envelope and not published:
         from src.vorming.decision_graph_v1 import publication_issues, review_target
         inventory = inputs.graph_inventory if inputs is not None else None
+        if inventory is None and "_document_inputs" in envelope:
+            inventory = console._tree_envelope(snapshot_id, envelope=envelope)["decision_graph_evidence"]
         graph_issues = (publication_issues(envelope, objects, inventory=inventory)
                         if inventory is not None else publication_issues(envelope, objects))
         target = review_target(envelope["decision_graph"], objects, envelope["review_policy"])

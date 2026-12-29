@@ -16,10 +16,11 @@ def test_source_overview_running_golden(tmp_path, production_console, golden, di
     sid = receipt['snapshot_id']
     # A received tree runs one background step: preparing its source for annotation.
     from tests.decision_graph_native_support import reserve_tree_source
-    reserve_tree_source(console, ACTOR, sid, 'golden-running')
-    env = console.workflow_document_store.get_envelope(sid)
-    env['processing_attempts'][-1]['dispatch']['state'] = dispatch_state
-    console.workflow_document_store.write_bundle(envelope=env)
+    attempt = reserve_tree_source(console, ACTOR, sid, 'golden-running')
+    if dispatch_state == 'claimed':
+        from src.vorming.source_processing_dispatch_v1 import claim
+        attempt = claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id'], actor_id=ACTOR)
+    assert attempt['dispatch']['state'] == dispatch_state
     app = FastAPI()
     install(app, console, lambda request: console._account(ACTOR), lambda body: body, lambda *_: '', html.escape)
     response = TestClient(app).get('/source-selection')
