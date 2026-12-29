@@ -97,7 +97,12 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 row = con.execute(
                     "WITH selected AS MATERIALIZED ("
                     f"SELECT {selected}, COALESCE(d.review_read_envelope, "
-                    "workflow.review_read_envelope_for(workflow.current_document_envelope(d))) AS review_envelope "
+                    # Match refresh_review_read_envelope without opening a replay archive.
+                    "CASE WHEN d.document_storage_version=1 THEN ("
+                    "SELECT workflow.current_document_envelope(d) || jsonb_build_object("
+                    "'_review_formation_notice',i.notice,'_review_has_replay',i.refs->'replay'<>'null'::jsonb) "
+                    "FROM workflow.document_inputs i WHERE i.snapshot_id=d.snapshot_id) "
+                    "ELSE workflow.review_read_envelope_for(d.envelope_payload) END) AS review_envelope "
                     "FROM workflow.documents d WHERE snapshot_id=%s) "
                     f"SELECT {columns}, d.object_generation, d.revision, d.review_envelope, d.review_source_ref, "
                     "(SELECT p.payload->'processing_attempts'->0->>'state' "

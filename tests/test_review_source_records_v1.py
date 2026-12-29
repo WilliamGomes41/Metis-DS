@@ -384,3 +384,20 @@ def test_missing_source_table_is_not_legacy_absence(tmp_path, production_console
         con.execute('DROP TABLE workflow.source_read_roots CASCADE')
     with pytest.raises(WorkflowDocumentStoreError, match='source_read_unavailable'):
         store.read_review_source(envelope)
+
+
+def test_unprepared_compact_review_keeps_replay_status(tmp_path, production_console, monkeypatch):
+    from tests.test_review_formation_problems import received, execute
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'v1')
+    console, sid, actor, _, _, mode, _ = received(tmp_path, production_console, monkeypatch)
+    mode['broken'] = False
+    execute(console, sid, actor, 'compact-review')
+    store = console.workflow_document_store
+    expected = store.review_document_input(sid)
+    assert expected[0]['_document_inputs']['replay']
+    assert expected[0]['_review_check_formation'] is False
+    with store._connect() as con:
+        con.execute('ALTER TABLE workflow.documents DISABLE TRIGGER USER')
+        con.execute('UPDATE workflow.documents SET review_read_envelope=NULL WHERE snapshot_id=%s', (sid,))
+        con.execute('ALTER TABLE workflow.documents ENABLE TRIGGER USER')
+    assert store.review_document_input(sid) == expected
