@@ -1,7 +1,9 @@
 """The receipt is not an authoritative processing outcome.
 
 # release-control-evidence: scope/belofte opslag concurrent stale recovery
-# release-control-evidence: toegang beschikbaarheid kwaliteit slop releasebewijs
+# release-control-evidence: toegang beschikbaarheid kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 import pytest
 from fastapi.testclient import TestClient
