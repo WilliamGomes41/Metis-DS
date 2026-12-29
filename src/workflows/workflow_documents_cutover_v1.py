@@ -767,9 +767,17 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         return [self._payload(row['payload']) for row in rows]
 
     def _write_envelope_locked(self, con: Any, envelope: Mapping[str, Any], *, document_storage_admission=False) -> None:
-        if document_storage_admission and "_document_inputs" in envelope:
+        snapshot_id = str(envelope["snapshot_id"])
+        existing = con.execute(
+            "SELECT document_storage_version,processing_storage_version,"
+            "CASE WHEN document_storage_version=0 THEN envelope_payload END AS envelope_payload "
+            "FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
+            (snapshot_id,),
+        ).fetchone()
+        if document_storage_admission and (existing is not None or "_document_inputs" in envelope):
             raise WorkflowDocumentStoreError("document_inputs_existing_document_requires_explicit_preparation")
-        if self._write_operational_envelope_locked(con,envelope):
+        if existing is not None and existing["document_storage_version"] == 1:
+            self._write_operational_envelope_locked(con, envelope)
             return
         topic = self._resolve_topic_locked(con, str(envelope.get("family") or ""))
         stored_envelope = deepcopy(dict(envelope))
@@ -783,13 +791,6 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 stored_envelope['semantic_replay'] = activation_replay(stored_envelope['semantic_replay'])
         values = self._document_values(stored_envelope)
         topic_values = (*values[:5], topic["topic_id"], *values[5:])
-        snapshot_id = str(stored_envelope["snapshot_id"])
-        existing = con.execute(
-            "SELECT snapshot_id,envelope_payload,processing_storage_version FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
-            (snapshot_id,),
-        ).fetchone()
-        if document_storage_admission and existing is not None:
-            raise WorkflowDocumentStoreError('document_inputs_existing_document_requires_explicit_preparation')
         unchanged = bool(task_storage and existing is not None
             and self._payload(existing["envelope_payload"]) == stored_envelope
             and self._reviewers(con,snapshot_id) == sorted(set(stored_envelope.get("named_reviewers") or [])))
@@ -799,9 +800,9 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 "snapshot_id,source_id,document_id,title,family,topic_id,class,state,publication_eligibility,content_kind,"
                 "ingest_kind,source_version,source_date,source_sha256,source_locator,immutable_storage_locator,"
                 "live_url,uploader_account_id,replaces_snapshot_id,object_diff,clinical_rereview_required,"
-                "acquired_at,console_version,envelope_payload) VALUES("
-                "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s::jsonb)",
-                (*topic_values, json_text(stored_envelope)),
+                "acquired_at,console_version,envelope_payload,processing_storage_version) VALUES("
+                "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s::jsonb,%s)",
+                (*topic_values, json_text(stored_envelope), 1 if task_storage else None),
             )
         elif not unchanged:
             con.execute(
@@ -814,15 +815,10 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 (*topic_values[1:], json_text(stored_envelope), snapshot_id),
             )
         if not unchanged:
-            con.execute("DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s", (snapshot_id,))
-            for reviewer in sorted(set(str(x) for x in stored_envelope.get("named_reviewers") or [])):
-                con.execute(
-                    "INSERT INTO workflow.document_reviewers(snapshot_id,account_id) VALUES(%s,%s)",
-                    (snapshot_id, reviewer),
-                )
+            self._replace_reviewers_locked(con, snapshot_id, stored_envelope, new=existing is None)
         if task_storage:
             from src.workflows.formation_task_store_v1 import FormationTaskStore
-            if existing is None or existing["processing_storage_version"] != 1:
+            if existing is not None and existing["processing_storage_version"] != 1:
                 con.execute("UPDATE workflow.documents SET processing_storage_version=1 WHERE snapshot_id=%s", (snapshot_id,))
             FormationTaskStore.save_attempts(con, snapshot_id, attempts)
         if document_storage_admission:
