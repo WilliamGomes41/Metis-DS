@@ -6,7 +6,10 @@
     "AC2": "tests/test_storage_inventory_postgres.py::test_summary_attempt_selection[False]",
     "AC3": "tests/test_storage_inventory_postgres.py::test_summary_attempt_selection[True]",
     "AC4": "tests/test_annotation_editor_window_postgres.py::test_window_authorizes_without_optional_review_card_projection[v1]",
-    "AC5": "tests/test_quality_workprocess_v1.py::test_quality_access_rejects_inconsistent_assignment[v1]"
+    "AC5": "tests/test_quality_workprocess_v1.py::test_quality_access_rejects_inconsistent_assignment[v1]",
+    "AC6": "tests/test_worker_handover_v1.py::test_dispatcher_finishes_same_command_after_handover_and_kernel_restart",
+    "AC7": "tests/test_worker_handover_v1.py::test_lease_reclaim_fences_previous_checkpoint_failure_and_execution[v1]",
+    "AC8": "tests/test_worker_handover_v1.py::test_missing_native_attempt_never_uses_legacy_writer"
   },
   "after_deploy": {},
   "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
@@ -15,6 +18,9 @@
     "AC2": "1ab213372191769189cec47ec973e6d0f2e0d9efac4185dcb6f9d08746cc8979",
     "AC3": "e35100018d7d16e5b0d70b26d90779c215e3627739da63b44988906e549a4887",
     "AC4": "1f1a3f7837014a6842fe16d429f92a847806f73829cabf933a41786ae3a78c62",
-    "AC5": "ef507a5f5cb4635b28742538ba90229191e4c25d5fc318b6c3155f40af0ac759"
+    "AC5": "ef507a5f5cb4635b28742538ba90229191e4c25d5fc318b6c3155f40af0ac759",
+    "AC6": "a664d37f324aad415821ec54e1e7dd7bdab847918ec14b6d3b25f913a320da8d",
+    "AC7": "33628cb5cbbc8c9da9a1e300bb412d29d1d137c3a27d26afdc5908fac9d20659",
+    "AC8": "c281eea77d85ae44727ce8f9cf8c40b7b8f2b36d5aaad9af15f11c88fc421045"
   }
 }

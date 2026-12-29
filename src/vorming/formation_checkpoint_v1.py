@@ -75,17 +75,10 @@ class TaskCheckpointWriter:
             with con.transaction():
                 con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
                 con.execute("SET LOCAL lock_timeout='5s'")
-                document = con.execute(
-                    "SELECT snapshot_id,source_sha256 AS sha256,source_version AS version,document_id,"
-                    "state,working_revision_id,object_generation,processing_storage_version "
-                    "FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE", (self.snapshot_id,)).fetchone()
-                if not document or document["processing_storage_version"] != 1:
+                document = self.store.lock_task_document(con, self.snapshot_id)
+                if not document:
                     raise ConsoleError("processing_storage_compatible_writer_required")
-                row = con.execute("SELECT payload,object_generation FROM workflow.processing_attempts "
-                                  "WHERE snapshot_id=%s AND attempt_id=%s FOR UPDATE",
-                                  (self.snapshot_id,self.attempt_id)).fetchone()
-                if not row:
-                    raise ConsoleError("processing_attempt_not_active")
+                row = self.store.lock_attempt(con, self.snapshot_id, self.attempt_id)
                 active = assert_active({"processing_attempts": [row["payload"]]}, self.attempt_id, now())
                 if (active["source_hash"] != document["sha256"]
                         or active["source_version"] != document["version"]
@@ -108,9 +101,7 @@ class TaskCheckpointWriter:
                 yield con, active
                 # Expiry may occur while waiting for another actor's row lock.
                 assert_active({"processing_attempts": [active]}, self.attempt_id, now())
-                con.execute("UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 WHERE attempt_id=%s",
-                            (json_text(active),self.attempt_id))
-                self.store.checkpoint_summary(con,self.snapshot_id,active)
+                self.store.save_locked_attempt(con, self.snapshot_id, self.attempt_id, active)
 
     def __call__(self, phase, values):
         # Timings are attempt evidence, but each checkpoint carries only its
@@ -473,16 +464,9 @@ class TaskCheckpointWriter:
 
 def task_checkpoint_writer(console, snapshot_id, attempt_id):
     """Explicit legacy/new-format dispatch; no envelope or archive read."""
-    store = console.workflow_document_store
-    with store._connect() as con:
-        row = con.execute("SELECT d.processing_storage_version,a.payload FROM workflow.documents d "
-                          "LEFT JOIN workflow.processing_attempts a ON a.snapshot_id=d.snapshot_id AND a.attempt_id=%s "
-                          "WHERE d.snapshot_id=%s",(attempt_id,snapshot_id)).fetchone()
-    if row and row["processing_storage_version"] == 1:
-        if row["payload"] is None:
-            raise ConsoleError("processing_attempt_not_active")
-        return TaskCheckpointWriter(console,snapshot_id,row["payload"])
-    return None
+    store = FormationTaskStore(console.workflow_document_store)
+    attempt = store.native_attempt(snapshot_id, attempt_id, for_checkpoint=True)
+    return TaskCheckpointWriter(console, snapshot_id, attempt) if attempt is not None else None
 
 
 from src.vorming.human_annotation_recovery_v1 import finish_task_failure
@@ -500,16 +484,11 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
     with store.documents._connect() as con:
         with con.transaction():
             con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
-            document = con.execute("SELECT processing_storage_version FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
-                                   (snapshot_id,)).fetchone()
-            if not document or document["processing_storage_version"] != 1:
+            if not store.lock_task_document(con, snapshot_id):
                 return False
             if enclosing_transaction:
                 raise ConsoleError("formation_checkpoint_requires_independent_transaction")
-            row = con.execute("SELECT payload FROM workflow.processing_attempts WHERE snapshot_id=%s AND attempt_id=%s FOR UPDATE",
-                              (snapshot_id,attempt_id)).fetchone()
-            if not row:
-                raise ConsoleError("processing_attempt_not_active")
+            row = store.lock_attempt(con, snapshot_id, attempt_id)
             active = row["payload"]
             if active["state"] != "running" or (active.get("dispatch") or {}).get("token") != claim_token:
                 return True
@@ -520,9 +499,7 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
                     and datetime.fromisoformat(active["expires_at"]) > now()
                     and getattr(error,"code",None) in {"processing_worker_deadline_reached","processing_attempt_expired"}):
                 dispatch.update(state="pending",token=None,released_at=now().isoformat(),release_reason="worker_deadline")
-                con.execute("UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 WHERE attempt_id=%s",
-                    (json_text(active),attempt_id))
-                store.checkpoint_summary(con,snapshot_id,active)
+                store.save_locked_attempt(con, snapshot_id, attempt_id, active)
                 return "handover"
             if leased(active):
                 if (dispatch.get("state") == "claimed" and datetime.fromisoformat(dispatch["lease_expires_at"]) <= now()
@@ -530,9 +507,7 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
                         and (not dispatch.get("budget_expires_at") or datetime.fromisoformat(dispatch["budget_expires_at"]) > now())):
                     # The old worker no longer has authority to fail this command.
                     dispatch.update(state="pending",token=None,released_at=now().isoformat(),release_reason="lease_expired")
-                    con.execute("UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 WHERE attempt_id=%s",
-                                (json_text(active),attempt_id))
-                    store.checkpoint_summary(con,snapshot_id,active)
+                    store.save_locked_attempt(con, snapshot_id, attempt_id, active)
                     return True
             if leased(active):
                 if datetime.fromisoformat(active["expires_at"]) <= now():
@@ -543,9 +518,7 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
             if leased(active):
                 active["dispatch"].update(state="blocked", blocked_reason=getattr(error,"code","processing_dependency_failed"),
                     required_action="Los de blokkade op en start opnieuw met de bestaande herstelautorisatie waar vereist.")
-            con.execute("UPDATE workflow.processing_attempts SET payload=%s::jsonb,record_version=record_version+1 WHERE attempt_id=%s",
-                        (json_text(active),attempt_id))
-            store.checkpoint_summary(con,snapshot_id,active)
+            store.save_locked_attempt(con, snapshot_id, attempt_id, active)
     from src.vorming.processing_trace_v1 import observe
     observe("processing_finished",snapshot_id,active)
     return True

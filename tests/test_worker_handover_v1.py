@@ -27,8 +27,11 @@ from tests.test_d5_4_review_interaction_evidence import _system
 from tests.test_recommendation_context_v3 import response_for
 
 
-def setup_command(tmp_path, production_console, monkeypatch, request_hook=None, *, reserve=True):
+def setup_command(tmp_path, production_console, monkeypatch, request_hook=None, *, reserve=True, storage=None):
     console, users, _, _ = _system(tmp_path, production_console=production_console)
+    if storage is not None:
+        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+        monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
     actor = users['researcher']['account_id']
     sid = console.receive_source(actor_id=actor, filename='handover.html', content_type='text/html',
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p><h1>Drie</h1><p>Was dagelijks de handen.</p></body></html>',
@@ -119,21 +122,43 @@ def test_dispatcher_finishes_same_command_after_handover_and_kernel_restart(
         assert trace.json()['selection'] == {'status': 'selected', 'attempt_id': done['attempt_id']}
 
 
-def test_lease_reclaim_fences_previous_checkpoint_failure_and_execution(tmp_path, production_console, monkeypatch):
+def stored_attempts(console, sid):
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    with console.workflow_document_store._connect() as con:
+        return FormationTaskStore.attempts(con, sid, include_versions=True)
+
+
+def test_missing_native_attempt_never_uses_legacy_writer(tmp_path, production_console, monkeypatch):
+    console, _, sid, attempt, *_ = setup_command(tmp_path, production_console, monkeypatch, storage='v1')
+    before = stored_attempts(console, sid)
+    with pytest.raises(ConsoleError, match='processing_attempt_not_active'):
+        console._diagnostic_writer(sid, 'absent')
+    with pytest.raises(ConsoleError, match='processing_attempt_not_active'):
+        console._record_processing_failure(sid, 'absent', ConsoleError('processing_old_worker'))
+    assert stored_attempts(console, sid) == before
+    assert claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id']) is not None
+
+
+# Keep the original 0/1 test ID stable when adding the compact 1/1 case.
+@pytest.mark.parametrize('storage', [pytest.param('legacy', id=pytest.HIDDEN_PARAM), 'v1'])
+def test_lease_reclaim_fences_previous_checkpoint_failure_and_execution(tmp_path, production_console, monkeypatch, storage):
     from src.vorming.formation_checkpoint_v1 import TaskCheckpointWriter
-    console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
+    console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch, storage=storage)
     first = claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id'])
     stale = TaskCheckpointWriter(console, sid, first)
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch,lease_expires_at}',%s::jsonb) WHERE attempt_id=%s",
             (json.dumps((now()-timedelta(seconds=1)).isoformat()), attempt['attempt_id']))
     assert pending(console)[0][0] == sid
     second = claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id'])
     assert second['dispatch']['token'] != first['dispatch']['token']
+    before = stored_attempts(console, sid)
     with pytest.raises(ConsoleError, match='processing_command_conflict'):
         stale('stale-write', {})
     console._record_processing_failure(sid, attempt['attempt_id'], ConsoleError('processing_old_worker'), claim_token=stale.claim_token)
-    assert console._envelope(sid)['processing_attempts'][-1]['state'] == 'running'
+    assert stored_attempts(console, sid) == before
+    assert before[-1]['state'] == 'running' and before[-1]['dispatch']['token'] == second['dispatch']['token']
     with pytest.raises(ConsoleError, match='processing_command_conflict'):
         console._execute_source_attempt(actor_id=actor, snapshot_id=sid, attempt=first, deadline=10**12)
     assert calls == []
@@ -227,6 +252,35 @@ def test_rollback_does_not_publish_partial_claim(tmp_path, production_console, m
             active['dispatch'].update(state='claimed', token='uncommitted')
             raise RuntimeError('rollback')
     assert console._envelope(sid)['processing_attempts'][-1] == before
+
+
+def test_claim_and_summary_roll_back_together(tmp_path, production_console, monkeypatch):
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    console, _, sid, attempt, *_ = setup_command(tmp_path, production_console, monkeypatch, storage='v1')
+
+    def state(con):
+        return con.execute(
+            'SELECT a.payload,a.record_version,s.payload AS summary,i.payload AS compact '
+            'FROM workflow.processing_attempts a JOIN workflow.processing_document_summaries s USING(snapshot_id) '
+            'JOIN workflow.processing_attempt_inputs i USING(attempt_id) WHERE a.attempt_id=%s',
+            (attempt['attempt_id'],)).fetchone()
+
+    with console.workflow_document_store._connect() as con:
+        before = state(con)
+    summarize = FormationTaskStore.checkpoint_summary
+
+    def interrupt(con, snapshot_id, active):
+        summarize(con, snapshot_id, active)
+        updated = state(con)
+        assert updated['record_version'] == before['record_version'] + 1
+        assert updated['summary'] != before['summary']
+        raise RuntimeError('interrupt after summary')
+
+    monkeypatch.setattr(FormationTaskStore, 'checkpoint_summary', staticmethod(interrupt))
+    with pytest.raises(RuntimeError, match='interrupt after summary'):
+        claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id'])
+    with console.workflow_document_store._connect() as con:
+        assert state(con) == before
 
 
 def test_sigkill_then_new_worker_reclaims_same_command_without_human_start(tmp_path, production_console, monkeypatch):
