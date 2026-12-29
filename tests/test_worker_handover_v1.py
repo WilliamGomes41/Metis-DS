@@ -139,7 +139,8 @@ def test_missing_native_attempt_never_uses_legacy_writer(tmp_path, production_co
     assert claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id']) is not None
 
 
-@pytest.mark.parametrize('storage', ['legacy', 'v1'])
+# Keep the original 0/1 test ID stable when adding the compact 1/1 case.
+@pytest.mark.parametrize('storage', [pytest.param('legacy', id=pytest.HIDDEN_PARAM), 'v1'])
 def test_lease_reclaim_fences_previous_checkpoint_failure_and_execution(tmp_path, production_console, monkeypatch, storage):
     from src.vorming.formation_checkpoint_v1 import TaskCheckpointWriter
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch, storage=storage)
