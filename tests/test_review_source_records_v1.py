@@ -353,6 +353,7 @@ def test_compact_capture_follows_lifecycle_trigger_on_implicit_envelope_repair(t
 
 def test_unprepared_review_reads_use_current_projection(tmp_path, production_console, monkeypatch):
     import psycopg
+    from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDocumentRuntimeStore
     _, envelope, store, *_ = source_records(tmp_path, production_console)
     sid = envelope['snapshot_id']
     expected = store.documents.review_document_input(sid)
@@ -367,7 +368,9 @@ def test_unprepared_review_reads_use_current_projection(tmp_path, production_con
         return execute(connection, query, *args, **kwargs)
 
     monkeypatch.setattr(psycopg.Connection, 'execute', observe)
-    actual = store.documents.review_document_input(sid)
+    restarted = PostgresWorkflowDocumentRuntimeStore(store.documents.config)
+    actual = PostgresWorkflowDocumentRuntimeStore.review_document_input(restarted, sid)
+    assert store.documents.review_document_input(sid) == actual
     assert actual == expected
     assert 'fragments' not in actual[0]['prepared_source_extraction']
     assert 'processing_attempts' not in actual[0]
