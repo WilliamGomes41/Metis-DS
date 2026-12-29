@@ -48,3 +48,30 @@ def test_task_failure_replaces_receipt_status(tmp_path, production_console, prod
         assert "nog niet gestart" not in page.text
         assert "private-provider-response" not in page.text
     assert restarted._processing_history_envelope(sid) == before
+
+
+@pytest.mark.parametrize("layout", ["v1", "legacy"])
+def test_expired_receipt_uses_latest_attempt_after_restart(tmp_path, production_console, monkeypatch, layout):
+    from datetime import datetime, timedelta
+
+    from src.vorming.source_processing_dispatch_v1 import pending
+    from tests.test_azure_source_processing import received, reserve
+
+    monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", layout)
+    monkeypatch.setenv("METIS_FORMATION_TASK_STORAGE", layout)
+    console = state(tmp_path, production_console=production_console)
+    calls = []
+    author, _, sid = received(console, calls)
+    attempt, _ = reserve(console, author, sid)
+    future = datetime.fromisoformat(attempt["expires_at"]) + timedelta(seconds=1)
+    monkeypatch.setattr("src.vorming.source_processing_dispatch_v1.now", lambda: future)
+    monkeypatch.setattr("src.vorming.processing_retry_v1.now", lambda: future)
+    assert pending(console) == []
+    restarted = state(tmp_path, production_console=production_console)
+    store = restarted.workflow_document_store
+    expected = "failed" if layout == "v1" else "interrupted"
+    assert store.list_document_summaries()[0]["latest_processing_state"] == expected
+    card, = store.list_document_cards([sid])
+    assert "processing_blocker" not in card
+    assert "processing_attempts" not in card and "receipt_attempt_state" not in card
+    assert calls == []
