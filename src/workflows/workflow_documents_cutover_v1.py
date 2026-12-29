@@ -24,6 +24,8 @@ from src.operations_console_v1 import (
     _objects_jsonl_bytes,
 )
 from src.workflows.workflow_documents_postgres_v1 import (
+    CURRENT_DOCUMENT, DOCUMENT_CARD_COLUMNS, NAMED_REVIEWERS, REVIEWERS_CONSISTENT,
+    STATUS_COLUMNS, document_cards_from_rows,
     PostgresWorkflowDocumentStore,
     WorkflowDocumentStoreError,
     json_text,
@@ -33,36 +35,6 @@ from src.workflows.workflow_review_cutover_v1 import (
     REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE, _PostgresWorkflowReviewMixin,
 )
 from src.workflows.workflow_transaction_v1 import bind_workflow_stores, workflow_transaction, workflow_transaction_active
-
-
-_REVIEWERS_CONSISTENT = """(SELECT COALESCE(jsonb_agg(v ORDER BY v),'[]'::jsonb)
-    FROM jsonb_array_elements(COALESCE({envelope}->'named_reviewers','[]'::jsonb)) v)
-    = (SELECT COALESCE(jsonb_agg(r.account_id ORDER BY r.account_id),'[]'::jsonb)
-       FROM workflow.document_reviewers r WHERE r.snapshot_id=d.snapshot_id)"""
-
-# Shared compact card shape; every consumer retains the same metadata checks.
-_DOCUMENT_CARD_COLUMNS = f"""d.snapshot_id,d.document_id,d.logical_document_id,d.source_id,d.title,d.class,d.state,
-                           to_char(d.source_date,'YYYY-MM-DD') AS date,
-                           d.replaces_snapshot_id,
-                           d.source_version AS version,d.source_sha256 AS sha256,
-                           d.publication_eligibility,d.uploader_account_id,
-                           d.topic_id,t.display_name AS family,
-                           d.envelope_payload->'is_live_capture' AS is_live_capture,
-                           d.envelope_payload->>'acquired_at' AS acquired_at,
-                           (SELECT jsonb_object_agg(k,d.envelope_payload->k)
-                            FROM unnest(ARRAY['review_policy','processing_blocker','source_declaration',
-                                             'review_configuration','configuration_source']) k
-                            WHERE d.envelope_payload ? k) AS details,
-                           d.envelope_payload->'named_reviewers' AS named_reviewers,
-                           {_REVIEWERS_CONSISTENT.format(envelope="d.envelope_payload")} AS reviewers_consistent"""
-
-def _document_cards_from_rows(rows):
-    if any(not row['topic_id'] or not row['family'] for row in rows):
-        raise WorkflowDocumentStoreError("workflow_topic_identity_not_prepared")
-    if any(not row['reviewers_consistent'] for row in rows):
-        raise WorkflowDocumentStoreError('workflow_document_reviewers_authority_mismatch')
-    return [{**{key: value for key, value in row.items() if key not in {'details', 'reviewers_consistent'}},
-             **(row['details'] or {})} for row in rows]
 
 
 from src.workflows.operational_document_inputs_v1 import OperationalDocumentInputs
@@ -116,7 +88,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         """Source/authorization inputs without replay and historical attempts."""
         try:
             with self._connect() as con:
-                columns = _DOCUMENT_CARD_COLUMNS.replace('d.envelope_payload', 'd.review_envelope')
+                columns = DOCUMENT_CARD_COLUMNS.format(envelope='d.review_envelope')
                 projection = "d.envelope_payload - ARRAY['semantic_replay','processing_attempts','quality_processing_runs']"
                 has_read_records = con.execute("SELECT to_regclass('workflow.source_read_roots') AS available").fetchone()['available']
                 if command or has_read_records:
@@ -166,7 +138,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             envelope['_review_check_formation'] = incomplete({'semantic_replay': row['formation_notice']}) or (
                 envelope.get('processing_storage') == 'task-v1' and (
                     not row['has_replay'] or row['latest_processing_state'] not in {'succeeded', 'incomplete_budget'}))
-            card = _document_cards_from_rows([row])[0]
+            card = document_cards_from_rows([row])[0]
             envelope.update({k: v for k, v in card.items()
                              if k not in {'review_envelope', 'object_generation', 'revision',
                                           'formation_notice', 'has_replay', 'latest_processing_state', 'review_source_ref'}})
@@ -422,12 +394,13 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         try:
             with self._connect() as con:
                 rows = con.execute(f"""
-                    SELECT {_DOCUMENT_CARD_COLUMNS.replace('d.envelope_payload','workflow.current_document_envelope(d)')}
+                    SELECT {DOCUMENT_CARD_COLUMNS.format(envelope='doc.payload')}
                     FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
+                    {CURRENT_DOCUMENT}
                 """ + (" WHERE d.snapshot_id=ANY(%s)" if snapshot_ids is not None else "")
                     + " ORDER BY d.acquired_at,d.snapshot_id",
                     ((snapshot_ids,) if snapshot_ids is not None else ())).fetchall()
-            return _document_cards_from_rows(rows)
+            return document_cards_from_rows(rows)
         except WorkflowDocumentStoreError:
             raise
         except Exception as exc:
@@ -435,24 +408,28 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
 
     def list_document_summaries(self, *, limit: int | None = None) -> list[dict[str, Any]]:
         """Metadata only; status history is selected separately for the visible page."""
+        # Select the page before reconstructing any compact inputs.
+        page = "" if limit is None else """
+            JOIN (SELECT snapshot_id FROM workflow.documents
+                  ORDER BY acquired_at,snapshot_id LIMIT %s) page ON page.snapshot_id=d.snapshot_id
+        """
         try:
             with self._connect() as con:
                 rows = con.execute(f"""
-                    SELECT d.snapshot_id,d.title,d.source_version AS version,d.class,d.state,
-                           d.publication_eligibility,
-                           workflow.current_document_envelope(d)->>'processing_blocker' AS processing_blocker,
+                    SELECT {STATUS_COLUMNS},
                            latest.attempt->>'state' AS latest_processing_state,
                            latest.attempt->>'expires_at' AS latest_processing_expires_at,
-                           ARRAY(SELECT r.account_id FROM workflow.document_reviewers r
-                                 WHERE r.snapshot_id=d.snapshot_id ORDER BY r.account_id) AS named_reviewers,
-                           {_REVIEWERS_CONSISTENT.format(envelope="workflow.current_document_envelope(d)")} AS reviewers_consistent
+                           {NAMED_REVIEWERS},
+                           {REVIEWERS_CONSISTENT.format(envelope="doc.payload")} AS reviewers_consistent
                     FROM workflow.documents d
+                    {page}
+                    {CURRENT_DOCUMENT}
                     LEFT JOIN workflow.processing_document_summaries p ON p.snapshot_id=d.snapshot_id
                     CROSS JOIN LATERAL (VALUES (CASE WHEN d.processing_storage_version=1
                         THEN p.payload->'processing_attempts'->0
-                        ELSE workflow.current_document_envelope(d)->'processing_attempts'->-1 END)) latest(attempt)
+                        ELSE doc.payload->'processing_attempts'->-1 END)) latest(attempt)
                     ORDER BY d.acquired_at,d.snapshot_id
-                """ + (" LIMIT %s" if limit is not None else ""), ((limit,) if limit is not None else ())).fetchall()
+                """, ((limit,) if limit is not None else ())).fetchall()
             if any(not row['reviewers_consistent'] for row in rows):
                 raise WorkflowDocumentStoreError("workflow_document_reviewers_authority_mismatch")
             return [dict(row) for row in rows]
@@ -467,14 +444,11 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             return {}
         try:
             with self._connect() as con:
-                rows = con.execute("""
-                    SELECT d.snapshot_id, d.title, d.source_version AS version,
-                           d.class, d.state, d.publication_eligibility,
-                           d.source_sha256 AS sha256,
-                           workflow.current_document_envelope(d)->>'processing_blocker' AS processing_blocker,
-                           jsonb_strip_nulls(jsonb_build_object('consumed_by', workflow.current_document_envelope(d)->'processing_recovery'->'consumed_by',
-                               'source_hash', workflow.current_document_envelope(d)->'processing_recovery'->'source_hash',
-                               'source_version', workflow.current_document_envelope(d)->'processing_recovery'->'source_version')) AS processing_recovery,
+                rows = con.execute(f"""
+                    SELECT {STATUS_COLUMNS}, d.source_sha256 AS sha256,
+                           jsonb_strip_nulls(jsonb_build_object('consumed_by', doc.payload->'processing_recovery'->'consumed_by',
+                               'source_hash', doc.payload->'processing_recovery'->'source_hash',
+                               'source_version', doc.payload->'processing_recovery'->'source_version')) AS processing_recovery,
                            CASE WHEN d.processing_storage_version=1 THEN
                                COALESCE((SELECT jsonb_agg(p.payload-'diagnostic' ORDER BY p.started_at,p.attempt_id)
                                    FROM workflow.processing_attempts p WHERE p.snapshot_id=d.snapshot_id),'[]'::jsonb)
@@ -486,11 +460,11 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                                'limits', jsonb_strip_nulls(jsonb_build_object('max_attempts', a->'limits'->'max_attempts')),
                                'transport', jsonb_build_object('external_cancellation', a->'transport'->'external_cancellation')
                            ) ORDER BY n)
-                             FROM jsonb_array_elements(COALESCE(workflow.current_document_envelope(d)->'processing_attempts', '[]'::jsonb))
+                             FROM jsonb_array_elements(COALESCE(doc.payload->'processing_attempts', '[]'::jsonb))
                                   WITH ORDINALITY AS attempts(a,n)), '[]'::jsonb) END AS processing_attempts,
-                           ARRAY(SELECT r.account_id FROM workflow.document_reviewers r
-                                 WHERE r.snapshot_id=d.snapshot_id ORDER BY r.account_id) AS named_reviewers
-                    FROM workflow.documents d WHERE d.snapshot_id=ANY(%s) ORDER BY d.acquired_at,d.snapshot_id
+                           {NAMED_REVIEWERS}
+                    FROM workflow.documents d {CURRENT_DOCUMENT}
+                    WHERE d.snapshot_id=ANY(%s) ORDER BY d.acquired_at,d.snapshot_id
                 """, (snapshot_ids,)).fetchall()
             return {str(row["snapshot_id"]): dict(row) for row in rows}
         except Exception as exc:

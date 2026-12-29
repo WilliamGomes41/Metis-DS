@@ -18,9 +18,10 @@ from src.publication.release_scope_postgres_v1 import document_evidence_sql
 from src.review.review_risk_fields_v1 import HIGH_RISK_FIELDS
 from src.review.knowledge_object_state_v1 import FINAL_VALIDATION_STATUSES
 from src.operations_console_v1 import CAPTURED, PRE_REVIEW_BLOCKED, ConsoleError
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
-from src.workflows.workflow_documents_cutover_v1 import (
-    _DOCUMENT_CARD_COLUMNS, _document_cards_from_rows, _PostgresWorkflowDocumentsMixin,
+from src.workflows.workflow_documents_cutover_v1 import _PostgresWorkflowDocumentsMixin
+from src.workflows.workflow_documents_postgres_v1 import (
+    WorkflowDocumentStoreError,
+    CURRENT_DOCUMENT, DOCUMENT_CARD_COLUMNS, document_cards_from_rows,
 )
 from src.workflows.task_counts_v1 import visible_counts
 from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError
@@ -336,7 +337,7 @@ class _PostgresBadgeCountsMixin:
                     envelope_column = ('COALESCE(d.review_card_envelope,d.review_read_envelope,workflow.current_document_envelope(d))'
                         if getattr(self, 'review_card_read_mode', 'legacy') == 'compact' else
                         'COALESCE(d.review_read_envelope,workflow.current_document_envelope(d))')
-                    columns = _DOCUMENT_CARD_COLUMNS.replace('d.envelope_payload', envelope_column)
+                    columns = DOCUMENT_CARD_COLUMNS.format(envelope=envelope_column)
                     rows = con.execute(
                         f"SELECT {columns} FROM workflow.documents d "
                         "LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id WHERE EXISTS ("
@@ -346,24 +347,25 @@ class _PostgresBadgeCountsMixin:
                         (account_id, snapshot_id or None, PRE_REVIEW_BLOCKED),
                     ).fetchall()
                     return {row['snapshot_id']: {'envelope': row, '_metadata_only': True}
-                            for row in _document_cards_from_rows(rows)}
+                            for row in document_cards_from_rows(rows)}
                 rows = con.execute(
                     f"""
-                    SELECT {_DOCUMENT_CARD_COLUMNS.replace('d.envelope_payload','workflow.current_document_envelope(d)')},
-                           COALESCE((SELECT jsonb_object_agg(k,workflow.current_document_envelope(d)->k)
+                    SELECT {DOCUMENT_CARD_COLUMNS.format(envelope='doc.payload')},
+                           COALESCE((SELECT jsonb_object_agg(k,doc.payload->k)
                              FROM unnest(ARRAY['content_kind','binary_path','immutable_storage_locator',
                                'prepared_source_extraction','decision_tree_formation','decision_unit_contract',
                                'decision_graph','decision_graph_evidence','decision_graph_reviews']) k
-                             WHERE workflow.current_document_envelope(d) ? k), '{{}}'::jsonb)
+                             WHERE doc.payload ? k), '{{}}'::jsonb)
                            || jsonb_build_object('quality_processing_runs', COALESCE((
                                SELECT jsonb_agg((SELECT jsonb_object_agg(k,a->k)
                                    FROM unnest(ARRAY['outcome','document_extraction','extractor_versions','source_fragments']) k
                                    WHERE a ? k) ORDER BY n)
-                               FROM jsonb_array_elements(COALESCE(NULLIF(workflow.current_document_envelope(d)->'quality_processing_runs','null'::jsonb),'[]'::jsonb))
+                               FROM jsonb_array_elements(COALESCE(NULLIF(doc.payload->'quality_processing_runs','null'::jsonb),'[]'::jsonb))
                                  WITH ORDINALITY AS runs(a,n)), '[]'::jsonb)) AS review_inputs
                     FROM workflow.documents d
                     LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
                     JOIN workflow.document_reviewers r ON r.snapshot_id=d.snapshot_id
+                    {CURRENT_DOCUMENT}
                     WHERE r.account_id=%s
                       AND d.snapshot_id=COALESCE(%s,d.snapshot_id)
                       AND d.publication_eligibility<>%s
@@ -379,7 +381,7 @@ class _PostgresBadgeCountsMixin:
         # Compact list metadata and only the source/graph inputs required by the
         # existing duty kernel. Never decode unrelated replay/attempt payloads.
         out: dict[str, dict[str, Any]] = {}
-        for row in _document_cards_from_rows(rows):
+        for row in document_cards_from_rows(rows):
             envelope = row.pop("review_inputs")
             if isinstance(envelope, str):
                 envelope = json.loads(envelope)
