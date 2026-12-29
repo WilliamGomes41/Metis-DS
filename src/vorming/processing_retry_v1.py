@@ -87,8 +87,8 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
     # PostgreSQL orders attempts by start time, then an opaque random ID.
     if attempts and attempts[-1].get("started_at") and envelope.get("processing_storage") == "task-v1":
         previous = datetime.fromisoformat(attempts[-1]["started_at"])
-        if clock == previous:
-            clock += timedelta(microseconds=1)
+        if clock <= previous:
+            clock = previous + timedelta(microseconds=1)
     attempt = {"version": VERSION, "attempt_id": "pa_" + uuid.uuid4().hex,
                "command_id": command_id, "actor_id": actor_id, "source_hash": envelope["sha256"],
                "expected_revision": revision, "source_version": envelope["version"], "kind":kind,

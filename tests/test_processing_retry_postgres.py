@@ -304,3 +304,18 @@ def test_interruption_expiry_recovery_and_failed_activation_are_non_destructive(
     history = _console(tmp_path, workflow_postgres)._processing_history_envelope(sid)[KEY]
     assert history[-2]["started_at"] < history[-1]["started_at"]
     assert _console(tmp_path, workflow_postgres)._processing_history_envelope(sid)[KEY][-1]["state"] == "succeeded"
+
+
+def test_task_attempts_keep_reservation_order_with_a_frozen_clock():
+    from src.vorming.processing_retry_v1 import reserve, finish
+
+    envelope = dict(sha256="a" * 64, version="1.0", processing_storage="task-v1",
+                    publication_eligibility=PRE_REVIEW_BLOCKED,
+                    processing_blocker="pre_review_llm_provider_unavailable")
+    clock = now()
+    for command in ("one", "two", "three"):
+        attempt, fresh = reserve(envelope, command_id=command, actor_id="actor", revision="r", clock=clock)
+        assert fresh
+        finish(envelope, attempt["attempt_id"], state="failed", error=ConsoleError("pre_review_llm_connection_failed"))
+    first, second, third = envelope[KEY]
+    assert first["started_at"] < second["started_at"] < third["started_at"]
