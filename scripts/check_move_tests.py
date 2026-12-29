@@ -814,6 +814,42 @@ def changed_cases(path, before, after, helpers=(), required=()):
     return [f"{path}::{name}" for name in sorted(cases)] or [path]
 
 
+def unchanged_helpers(path, before, after):
+    """Exclude only independent named imports from a plain function-only support file."""
+    if not before:
+        return set()
+
+    def parts(source):
+        functions, rest = {}, []
+        for node in ast.parse(source, path).body:
+            if isinstance(node, ast.FunctionDef) and not node.decorator_list and node.name not in functions:
+                functions[node.name] = node
+            elif (isinstance(node, (ast.Import, ast.ImportFrom))
+                  or isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)):
+                rest.append(ast.dump(node))
+            else:
+                return {}, []
+        return functions, rest
+
+    old, prior = parts(before)
+    new, current = parts(after)
+    if prior != current or not new or old.keys() != new.keys() or "__getattr__" in new:
+        return set()
+    affected_names = {name for name in new if ast.dump(new[name]) != ast.dump(old[name])}
+    if not affected_names:
+        return set()
+    while True:
+        targets = affected_names | {"globals", "locals", "vars", "eval", "exec", "__import__",
+                                     "__name__", "__globals__", "__dict__", "modules", "import_module"}
+        callers = {name for name, fn in new.items() if any(
+            isinstance(n, ast.Name) and n.id in targets or isinstance(n, ast.Attribute) and n.attr in targets
+            or isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in targets
+            for n in ast.walk(fn))}
+        if callers <= affected_names:
+            return {f"{module(path)}.{name}" for name in new.keys() - affected_names}
+        affected_names.update(callers)
+
+
 def shared_fixture_plan(paths, tests, selected, changed, changes, previous, required, mapped, risk):
     """Only specialize an indirect root conftest fan-out. CI still uses select()."""
     root = "tests/conftest.py"
@@ -831,7 +867,26 @@ def shared_fixture_plan(paths, tests, selected, changed, changes, previous, requ
     helpers = {p for p in changed if p in tests and p not in direct}
     if not direct or not helpers.intersection(selected[root]) or missing_evidence(evidence, direct, tests, required | helpers):
         return None
-    modules = {module(p) for p in helpers}
+    # Follow the same dependency chains used for evidence, including re-exports.
+    # Exclude conftest so its global fan-out cannot stand in for an actual caller.
+    support = set(helpers)
+    siblings = {p: unchanged_helpers(p, previous(p), tests[p]) for p in helpers}
+    queue = list(helpers)
+    pending = set(evidence) - set(paths) - {root} - support
+    while queue:
+        child = queue.pop()
+        for parent in list(pending):
+            if child not in evidence[parent]:
+                continue
+            if siblings.get(child):
+                refs = {ref for ref in references(parent, tests[parent], set(), local_helpers=True)
+                        if ref == module(child) or ref.startswith(module(child) + ".")}
+                if refs and refs <= siblings[child] and only_sibling_imports(parent, tests[parent], refs):
+                    continue
+            support.add(parent)
+            pending.remove(parent)
+            queue.append(parent)
+    modules = {module(p) for p in support}
     # select() also propagates reasons through unchanged production adapters.
     # Preserve the entire file for a direct hit, including nested imports,
     # aliases, method references and patches in otherwise unchanged tests.

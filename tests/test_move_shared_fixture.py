@@ -120,3 +120,28 @@ def test_direct_production_contract_keeps_changed_and_unchanged_files():
     args["selected"] = guard.select(args["changes"], args["tests"], args["changed"],
                                     local_helpers=True)
     assert guard.shared_fixture_plan(**args) == [DIRECT, OTHER]
+
+
+def test_changed_file_keeps_consumer_through_unchanged_support_chain():
+    args = example()
+    args["tests"]["tests/adapter_support.py"] = "from tests.input_support import submit\ndef forward(): submit()"
+    args["tests"]["tests/bridge.py"] = "from tests.adapter_support import forward"
+    before = "from tests.bridge import forward\ndef test_upload(): forward()\n"
+    args["tests"][DIRECT] = before + "def test_added(): pass\n"
+    args["previous"] = lambda path: before
+    args["selected"] = guard.select(args["changes"], args["tests"], args["changed"],
+                                    local_helpers=True)
+    assert guard.shared_fixture_plan(**args) == [DIRECT + "::test_added", DIRECT + "::test_upload"]
+
+
+def test_only_independent_sibling_is_excluded_from_support_propagation():
+    before = """def submit(): return 1
+def forward(): return submit()
+def wrapper(): return forward()
+def dynamic(): return globals()['submit']()
+def unrelated(): return 0
+"""
+    after = before.replace("return 1", "return 2")
+    assert guard.unchanged_helpers(HELPER, before, after) == {"tests.input_support.unrelated"}
+    for uncertain in ("SETTING = 1", "from module import name", "class Adapter: pass"):
+        assert not guard.unchanged_helpers(HELPER, before, after + uncertain)
