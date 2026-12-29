@@ -428,10 +428,7 @@ class OperationalDocumentInputs:
         return envelope
 
     def _write_operational_envelope_locked(self,con,envelope):
-        row=con.execute('SELECT document_storage_version FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE',
-                        (envelope['snapshot_id'],)).fetchone()
-        if row is None or row['document_storage_version']==0:
-            return False
+        """The caller locked the document and verified its compact layout."""
         con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         current=con.execute('SELECT workflow.current_document_envelope(d) AS envelope FROM workflow.documents d '
                             'WHERE snapshot_id=%s',(envelope['snapshot_id'],)).fetchone()['envelope']
@@ -466,11 +463,9 @@ class OperationalDocumentInputs:
         values=self._document_values(envelope)
         # Reviewer authority remains the existing relational rows; refresh them
         # before aggregate projections inspect the new compact representation.
-        if sorted(set(envelope.get('named_reviewers') or [])) != self._reviewers(con,envelope['snapshot_id']):
-            con.execute('DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s',(envelope['snapshot_id'],))
-            for actor in sorted(set(envelope.get('named_reviewers') or [])):
-                con.execute('INSERT INTO workflow.document_reviewers(snapshot_id,account_id) VALUES(%s,%s)',
-                            (envelope['snapshot_id'],actor))
+        reviewers = sorted(set(envelope.get('named_reviewers') or []))
+        if reviewers != self._reviewers(con, envelope['snapshot_id']):
+            self._replace_reviewers_locked(con, envelope['snapshot_id'], reviewers)
         topic=self._resolve_topic_locked(con,envelope['family'])
         next_metadata=metadata(envelope)
         con.execute('UPDATE workflow.document_inputs SET metadata=%s::jsonb,refs=%s::jsonb,extraction_header=%s::jsonb,notice=%s::jsonb '
@@ -487,4 +482,3 @@ class OperationalDocumentInputs:
         if 'processing_attempts' in envelope:
             from src.workflows.formation_task_store_v1 import FormationTaskStore
             FormationTaskStore.save_attempts(con,envelope['snapshot_id'],envelope['processing_attempts'])
-        return True

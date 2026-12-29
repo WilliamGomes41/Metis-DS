@@ -2,7 +2,11 @@
 
 # release-control-evidence: scope/belofte
 # release-control-evidence: opslag concurrent stale recovery
-# release-control-evidence: toegang beschikbaarheid kwaliteit slop releasebewijs
+# release-control-evidence: toegang
+# release-control-evidence: beschikbaarheid
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 
 from tests.ko_review_fixture_support import affirmative_assessment
@@ -420,3 +424,64 @@ def test_absent_formation_keeps_original_empty_replay_shape_in_history(tmp_path,
     store.activate_operational_inputs(store.prepare_operational_inputs(sid))
     assert store.get_envelope(sid)['_document_inputs']['formation_variant']=='absent'
     assert store.processing_history_input(sid)==envelope
+
+
+def test_new_receipt_inserts_task_version_once(tmp_path, production_console, monkeypatch):
+    from tests.test_review_formation_problems import received
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'v1')
+    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+    console = production_console(root=tmp_path, processing_binder=lambda console: None)
+    store = console.workflow_document_store
+    with store._connect() as con:
+        con.execute("""
+            CREATE FUNCTION workflow.check_new_task_version() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_OP = 'UPDATE' OR NEW.processing_storage_version IS DISTINCT FROM 1 THEN
+                    RAISE EXCEPTION 'expected task version on insert only';
+                END IF;
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER check_new_task_version BEFORE INSERT OR UPDATE OF processing_storage_version
+            ON workflow.documents FOR EACH ROW EXECUTE FUNCTION workflow.check_new_task_version();
+        """)
+    _, sid, *_ = received(tmp_path, lambda **options: console, monkeypatch)
+    assert store.get_envelope(sid)['_document_inputs']['layout'] == 1
+
+
+def test_existing_receipt_cannot_be_readmitted(tmp_path, production_console, monkeypatch):
+    from tests.test_review_formation_problems import received
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'v1')
+    console, sid, *_ = received(tmp_path, production_console, monkeypatch)
+    store = console.workflow_document_store
+    before = store.get_envelope(sid)
+    submitted = dict(before, title='Rejected')
+    submitted.pop('_document_inputs')
+    with pytest.raises(WorkflowDocumentStoreError, match='existing_document_requires_explicit_preparation'):
+        store.write_bundle(envelope=submitted, document_storage_admission=True)
+    assert store.get_envelope(sid) == before
+
+
+@pytest.mark.parametrize('layout', ['legacy', 'v1'])
+def test_reviewer_replacement_rolls_back(tmp_path, production_console, monkeypatch, layout):
+    from tests.test_review_formation_problems import received
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', layout)
+    console, sid, author, reviewer, *_ = received(tmp_path, production_console, monkeypatch)
+    store = console.workflow_document_store
+    before = store.get_envelope(sid)
+    assert before['named_reviewers'] == [reviewer]
+    assert ('_document_inputs' in before) == (layout == 'v1')
+    with store._connect() as con:
+        con.execute("""
+            CREATE FUNCTION workflow.reject_reviewer() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'reviewer replacement interrupted';
+            END $$;
+            CREATE TRIGGER reject_reviewer AFTER INSERT ON workflow.document_reviewers
+            FOR EACH ROW EXECUTE FUNCTION workflow.reject_reviewer();
+        """)
+    with pytest.raises(WorkflowDocumentStoreError, match='bundle_write_failed') as error:
+        store.write_bundle(envelope=dict(before, title='Rejected', named_reviewers=[author]))
+    assert 'reviewer replacement interrupted' in str(error.value.__cause__)
+    assert store.get_envelope(sid) == before

@@ -354,7 +354,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                     con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
                     PostgresWorkflowReviewStore._lock_authorizations(con)
                     document = con.execute(
-                        "SELECT state,document_storage_version "
+                        "SELECT state "
                         "FROM workflow.documents d WHERE snapshot_id=%s FOR UPDATE", (snapshot_id,),
                     ).fetchone()
                     if document is None:
