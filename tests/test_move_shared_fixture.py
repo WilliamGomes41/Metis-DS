@@ -145,3 +145,19 @@ def unrelated(): return 0
     assert guard.unchanged_helpers(HELPER, before, after) == {"tests.input_support.unrelated"}
     for uncertain in ("SETTING = 1", "from module import name", "class Adapter: pass"):
         assert not guard.unchanged_helpers(HELPER, before, after + uncertain)
+
+
+def test_unchanged_adapter_call_keeps_its_independent_test():
+    args = example()
+    args["tests"][OTHER] = "from src.adapter import upload\ndef test_adapter(): upload()"
+    adapter = "from src.upload import send\ndef upload(): send()"
+    for extra in ({}, {"src/adapter.py": (adapter, adapter + "\ndef unrelated(): pass")}):
+        args["changes"].update(extra)
+        args["selected"] = guard.select(args["changes"], args["tests"], args["changed"],
+                                        production={"src/adapter.py": adapter}, local_helpers=True)
+        assert OTHER in guard.shared_fixture_plan(**args)
+    args["tests"]["tests/adapter_support.py"] = "from src.adapter import upload"
+    args["tests"][OTHER] = "from tests.adapter_support import upload\ndef test_adapter(): upload()"
+    args["selected"] = guard.select(args["changes"], args["tests"], args["changed"],
+                                    production={"src/adapter.py": adapter}, local_helpers=True)
+    assert OTHER in guard.shared_fixture_plan(**args)

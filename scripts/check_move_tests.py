@@ -266,7 +266,7 @@ def resolver(tree, path, methods=()):
     return aliases, names
 
 
-def callers(production, contracts):
+def callers(production, contracts, *, changes=None, unchanged=None):
     """Propagate a changed contract through statically resolvable Python calls."""
     impacted = defaultdict(set)
     if not contracts:
@@ -278,6 +278,10 @@ def callers(production, contracts):
     for ref, reasons in direct.items():
         impacted[ref].update(reasons)
     for path, text in production.items():
+        prior_calls = None
+        if changes and path in changes:
+            prior_calls = {ast.dump(n) for n in ast.walk(ast.parse(changes[path][0], path))
+                           if isinstance(n, ast.Call)}
         tree = ast.parse(text, path)
         aliases, names = resolver(tree, path, methods)
         for name, target in bindings(tree, path):
@@ -289,7 +293,12 @@ def callers(production, contracts):
                     if isinstance(call, ast.Call):
                         for ref in names(call.func):
                             if ref in direct:
-                                impacted[f"{module(path)}.{fn.name}"].update(direct[ref])
+                                adapter = f"{module(path)}.{fn.name}"
+                                impacted[adapter].update(direct[ref])
+                                # Compare calls rather than files: an unrelated edit does
+                                # not make an old invocation compatible with a new API.
+                                if unchanged is not None and (prior_calls is None or ast.dump(call) in prior_calls):
+                                    unchanged.add(adapter)
     return impacted
 
 
@@ -404,7 +413,8 @@ def select(changes, tests, changed_tests=(), *, browser=None, production=None, r
     contracts = set()
     symbols, eager = affected(changes, contracts)
     methods = {ref.rsplit(".", 1)[-1] for ref in contracts}
-    indirect = callers(production or {}, contracts)
+    unchanged = set()
+    indirect = callers(production or {}, contracts, changes=changes, unchanged=unchanged)
     if required is not None:
         required.update(contracts)
     selected = defaultdict(set)
@@ -430,6 +440,8 @@ def select(changes, tests, changed_tests=(), *, browser=None, production=None, r
                 if ref in indirect:
                     signature_hits[path].append(ref)
                     selected[path].update(indirect[ref])
+                    if local_helpers and ref in unchanged:
+                        selected[path].add("unchanged adapter " + ref)
                 ref = ref.rpartition(".")[0]
         for target in patches & eager:
             selected[path].add(target)
@@ -893,7 +905,17 @@ def shared_fixture_plan(paths, tests, selected, changed, changes, previous, requ
     symbols, eager = affected(changes)
     methods = {ref.rsplit(".", 1)[-1] for ref in required}
     nodes = []
+    adapters = {p for p, reasons in selected.items()
+                if any(reason.startswith("unchanged adapter ") for reason in reasons)}
+    while adapters:
+        users = {p for p, reasons in selected.items() if p not in adapters and reasons & adapters}
+        if not users:
+            break
+        adapters.update(users)
     for path in paths:
+        if path in adapters:
+            nodes.append(path)
+            continue
         if selected[path].intersection(symbols | eager):
             patches = set()
             refs = references(path, tests[path], patches, methods, local_helpers=True)
