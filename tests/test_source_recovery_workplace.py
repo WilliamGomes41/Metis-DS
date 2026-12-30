@@ -63,7 +63,8 @@ def test_page_accounting_owner_errors_and_native_restart(tmp_path, monkeypatch, 
     assert 'Verantwoord; start de verwerking opnieuw.' in browser.get(response.headers['location']).text
 
 
-def test_grant_only_authorizes_and_publisher_only_caller_is_preserved(tmp_path, *, production_console, production_app):
+def test_grant_only_authorizes_and_publisher_only_caller_is_preserved(tmp_path, monkeypatch, *, production_console, production_app):
+    monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", "v1")
     console = production_console(root=tmp_path, processing_binder=lambda console: None)
     author, reviewer = accounts(console)
     sid = blocked_source(console, author, reviewer, 'recovery-grant')
