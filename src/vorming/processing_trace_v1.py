@@ -135,7 +135,7 @@ def project_attempt(attempt):
         'error_code': token(attempt.get('error_code'), r'[a-z][a-z0-9_]{0,95}'),
         'checkpoints': [{'phase': choice(row.get('phase'), PHASES), 'at': timestamp(row.get('at')), 'bytes': number(row.get('bytes'))}
                         for row in history[-MAX_CHECKPOINTS:] if isinstance(row, dict)],
-        'omitted_checkpoints': max(0, len(history)-MAX_CHECKPOINTS),
+        'omitted_checkpoints': diagnostic.get('_trace_skipped', 0) + max(0, len(history)-MAX_CHECKPOINTS),
         'diagnostic_evidence_omitted': bool(diagnostic.get('omitted_evidence')),
         'formation_timings': task_timings(diagnostic.get('formation_timings')),
         'extraction_checkpoint_hash': sha(mapping(diagnostic.get('extraction_checkpoint')).get('record_hash')),
@@ -163,7 +163,7 @@ def processing_trace(envelope):
         'observed_at': datetime.now(timezone.utc).isoformat(),
         'authority': 'stored_workflow_envelope', 'domain_completion': 'not_assessed',
         'attempts': [project_attempt(a) for a in attempts[-MAX_ATTEMPTS:]],
-        'omitted_attempts': max(0, len(attempts)-MAX_ATTEMPTS),
+        'omitted_attempts': envelope.get('_trace_skipped', 0) + max(0, len(attempts)-MAX_ATTEMPTS),
         'artifacts': {'extraction_record_hash': sha(extraction.get('record_hash')),
             'extraction_fragment_count': len(extraction['fragments']) if isinstance(extraction.get('fragments'), list) else None,
             'semantic_identity_hash': sha(mapping(replay.get('identity')).get('hash')),
@@ -193,7 +193,7 @@ def select_processing_attempt(envelope, *, attempt=None, origin_request=None):
         matches = [row for row in recent if mapping(row.get('diagnostic')).get('origin_request_id') == origin_request]
     if len(matches) > 1:
         return {'status': 'ambiguous'}
-    if len(rows) > MAX_ATTEMPTS and (origin_request is not None or not matches):
+    if (envelope.get('_trace_skipped') or len(rows) > MAX_ATTEMPTS) and (origin_request is not None or not matches):
         return {'status': 'history_truncated'}
     if not matches:
         return {'status': 'not_found'}

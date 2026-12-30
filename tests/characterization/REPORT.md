@@ -267,3 +267,11 @@ python -m pytest -q tests/characterization
 ```
 
 Een golden-update gebeurt uitsluitend bewust met `--record-characterization`, gevolgd door inhoudelijke beoordeling van de gewijzigde golden-bestanden. Aanvullende repositorychecks: repository-preflight PASS, architecture-boundaries PASS, change-contract-validatie PASS, release-control-preflight PASS en de bestaande architectuurtests groen. De volledige bestaande repositorysuite is niet als groen geclaimd; dit bewijs betreft de nieuwe karakteriseringstests en deze afzonderlijke repositorychecks.
+
+### MET-457 · Verwerkingsspoor
+
+De 35 karakteriseringstests blijven groen. In `source_selection_ui_v1.py` blijven 145 regels uitgevoerd.
+De download valt buiten deze scenario’s. De extra lezing en de controle op een verdwenen document
+voegen zes onuitgevoerde regels en twee onuitgevoerde takken toe. De volgende routes verschuiven.
+De HTTP-tests in `tests/test_processing_trace_compact.py` controleren afzonderlijk de poging na herstart,
+de begrenzing van checkpoints en de toegang bij intrekking van een toewijzing.

@@ -818,10 +818,17 @@ room.addEventListener('submit', event => {
     def processing_trace_export(request: Request, document: str = '', attempt: str | None = None,
                                 origin_request: str | None = None):
         from src.vorming.source_selection_authorization_v1 import authorize
-        from src.vorming.processing_trace_v1 import processing_trace, select_processing_attempt
+        from src.vorming.processing_trace_v1 import (MAX_ATTEMPTS, MAX_CHECKPOINTS, processing_trace,
+                                                      select_processing_attempt)
         actor = require(request)
         envelope = console._envelope(document)
         authorize(console, actor['account_id'], envelope)
+        store = console.workflow_document_store
+        envelope = store.processing_trace_input(envelope, attempts=MAX_ATTEMPTS, checkpoints=MAX_CHECKPOINTS)
+        current = store.get_envelope(document)
+        if current is None:
+            raise ConsoleError('unknown_snapshot')
+        authorize(console, actor['account_id'], current)
         trace = processing_trace(envelope)
         if attempt is not None or origin_request is not None:
             selection = select_processing_attempt(envelope, attempt=attempt, origin_request=origin_request)
