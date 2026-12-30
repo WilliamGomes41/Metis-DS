@@ -284,3 +284,14 @@ uitgevoerde regels in de console van 497 naar 493. Er worden 86 in plaats
 van 82 vertakkingen uitgevoerd. Het reviewbord leest de opgeslagen invoer
 en gaat van 253 naar 255 uitgevoerde regels en van 55 naar 56 uitgevoerde
 vertakkingen. De overige modules en de verwachte schermuitvoer blijven gelijk.
+
+### MET-265 · Alleen taakopslag voor checkpoints en fouten
+
+De 35 scenario’s op commit `73b8604b` slagen met PostgreSQL en Python 3.12.
+Alleen de console verandert. Daar stijgt het aantal uitgevoerde regels van
+493 naar 495 en daalt het aantal gemiste regels van 305 naar 276. De 86
+uitgevoerde takken blijven gelijk in aantal. Het aantal gemiste takken
+daalt van 150 naar 144. Na correctie voor verschoven regelnummers verliezen
+ongewijzigde regels en takken geen dekking. De twee inline schrijvers zijn
+verwijderd. De tests in `test_source_dispatch_hardening.py` controleren
+afzonderlijk de weigering van een ontbrekende claim en van inline werk.
