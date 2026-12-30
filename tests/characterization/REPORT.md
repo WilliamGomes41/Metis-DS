@@ -275,3 +275,12 @@ De download valt buiten deze scenario’s. De extra lezing en de controle op een
 voegen per saldo vijf onuitgevoerde regels en twee onuitgevoerde takken toe. De volgende routes verschuiven.
 De HTTP-tests in `tests/test_processing_trace_compact.py` controleren afzonderlijk de poging na herstart,
 de begrenzing van checkpoints en de toegang bij intrekking van een toewijzing.
+
+### MET-265 · Eén schrijfroutine voor nieuwe documenten
+
+Na integratie van #1789 slagen 35 scenario’s met Python 3.12 en PostgreSQL.
+Door het verwijderen van de oude aanroep en de opslagkeuze daalt het aantal
+uitgevoerde regels in de console van 497 naar 493. Er worden 86 in plaats
+van 82 vertakkingen uitgevoerd. Het reviewbord leest de opgeslagen invoer
+en gaat van 253 naar 255 uitgevoerde regels en van 55 naar 56 uitgevoerde
+vertakkingen. De overige modules en de verwachte schermuitvoer blijven gelijk.
