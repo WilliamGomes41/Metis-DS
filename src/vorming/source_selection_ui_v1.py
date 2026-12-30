@@ -11,6 +11,9 @@ from fastapi import HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from src.console_error import ConsoleError
+from src.vorming.processing_trace_v1 import (
+    MAX_ATTEMPTS, MAX_CHECKPOINTS, processing_trace, select_processing_attempt,
+)
 from src.review.review_workboard_v1 import personal_review_href
 from src.vorming.source_accounting_v1 import SOURCE_PAGE_ACCOUNTING_CATEGORIES
 from src.vorming.source_selection_v1 import (
@@ -818,8 +821,6 @@ room.addEventListener('submit', event => {
     def processing_trace_export(request: Request, document: str = '', attempt: str | None = None,
                                 origin_request: str | None = None):
         from src.vorming.source_selection_authorization_v1 import authorize
-        from src.vorming.processing_trace_v1 import (MAX_ATTEMPTS, MAX_CHECKPOINTS, processing_trace,
-                                                      select_processing_attempt)
         actor = require(request)
         envelope = console._envelope(document)
         authorize(console, actor['account_id'], envelope)

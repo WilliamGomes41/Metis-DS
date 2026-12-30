@@ -5,6 +5,7 @@ row/identity/lock as every other document command. Reads never migrate data.
 """
 from copy import deepcopy
 from dataclasses import dataclass
+from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.formation_evidence_contract_v1 import PreparedOperationalWrite, replay_reference
 import json
 
@@ -120,7 +121,6 @@ class OperationalDocumentInputs:
     def prepare_operational_inputs(self, snapshot_id):
         if workflow_transaction_active():
             fail('requires_independent_transaction')
-        from src.workflows.formation_task_store_v1 import FormationTaskStore
         tasks = FormationTaskStore(self)
         with self._connect() as con:
             con.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
@@ -251,7 +251,6 @@ class OperationalDocumentInputs:
         """Explicit current intrinsic inputs, never historical provider bodies."""
         if '_document_inputs' not in envelope:
             return envelope
-        from src.workflows.formation_task_store_v1 import FormationTaskStore
         result=deepcopy(envelope)
         pins=envelope['_document_inputs']
         if bool(pins.get('replay')) != (pins.get('formation_variant')=='semantic'):
@@ -272,7 +271,6 @@ class OperationalDocumentInputs:
             if envelope.get('decision_graph'):
                 fail('tree_source_missing')
             return envelope
-        from src.workflows.formation_task_store_v1 import FormationTaskStore
         parts=FormationTaskStore(self).read_archive_inputs(ref,envelope=envelope,roles=fields)
         result=deepcopy(envelope)
         result.update({role:value for role,_,value in parts})
@@ -281,7 +279,6 @@ class OperationalDocumentInputs:
     def source_input(self, envelope):
         if '_document_inputs' not in envelope:
             return envelope
-        from src.workflows.formation_task_store_v1 import FormationTaskStore
         tasks=FormationTaskStore(self)
         result=deepcopy(envelope)
         refs=envelope['_document_inputs']
@@ -313,7 +310,6 @@ class OperationalDocumentInputs:
             fail('requires_independent_transaction')
         if '_document_inputs' not in envelope:
             return envelope
-        from src.workflows.formation_task_store_v1 import FormationTaskStore
         result=self.source_input(self.processing_command_input(envelope))
         if envelope['_document_inputs']['replay'] is not None:
             result['semantic_replay']=FormationTaskStore(self).read_processing_archive(
@@ -325,7 +321,6 @@ class OperationalDocumentInputs:
             return envelope
         if workflow_transaction_active():
             fail('requires_independent_transaction')
-        from src.workflows.formation_task_store_v1 import FormationTaskStore
         tasks=FormationTaskStore(self)
         before=envelope['_document_inputs']
         revision = encoded(before)
@@ -403,11 +398,65 @@ class OperationalDocumentInputs:
                 or (r['payload'].get('kind')=='resume' and r['payload'].get('state')=='succeeded'))))}
         return result
 
+    def processing_trace_input(self, header, *, attempts, checkpoints):
+        """Read the export window without loading provider calls, raw pages or quality archives."""
+        if '_document_inputs' not in header:
+            return header
+        result = dict(header)
+        pins = header['_document_inputs']
+        if pins.get('formation_variant') == 'semantic':
+            members = FormationTaskStore(self).read_archive_inputs(
+                pins['replay'], envelope=header, roles=('meta', 'identity', 'provider'),
+                proof_id=pins.get('proof_id'))
+            parts = {role: value for role, _, value in members}
+            result['semantic_replay'] = {
+                'identity': {'hash': parts['identity'].get('hash')},
+                'validation': parts['meta'].get('validation'),
+                'provider_evidence': {key: parts['provider'].get(key)
+                                      for key in ('formation_incomplete', 'formation_progress')},
+            }
+        with self._connect() as con:
+            rows = con.execute("""
+                WITH recent AS (
+                    SELECT attempt_id, payload, started_at, count(*) OVER () AS total
+                    FROM workflow.processing_attempts WHERE snapshot_id=%s
+                    ORDER BY started_at DESC, attempt_id DESC LIMIT %s
+                )
+                SELECT a.total, a.payload - 'diagnostic' AS attempt,
+                       a.payload->'diagnostic'->'origin_request_id' AS origin_request_id,
+                       a.payload->'diagnostic'->'origin_runtime' AS origin_runtime,
+                       a.payload->'diagnostic'->'execution_runtime' AS execution_runtime,
+                       a.payload->'diagnostic'->'extraction_checkpoint'->'record_hash' AS extraction_hash,
+                       a.payload->'diagnostic'->'omitted_evidence' AS omitted_evidence,
+                       COALESCE((SELECT c.payload->'formation_timings' FROM workflow.processing_checkpoints c
+                         WHERE c.attempt_id=a.attempt_id AND c.payload ? 'formation_timings'
+                         ORDER BY c.checkpoint_id DESC LIMIT 1),
+                         a.payload->'diagnostic'->'formation_timings') AS formation_timings,
+                       COALESCE(NULLIF(a.payload->'diagnostic'->'checkpoints', 'null'), '[]') ||
+                           COALESCE(history.events, '[]') AS checkpoints,
+                       history.skipped AS _trace_skipped
+                FROM recent a CROSS JOIN LATERAL (
+                    SELECT jsonb_agg(jsonb_build_object('phase', phase, 'at', recorded_at)
+                                     ORDER BY checkpoint_id) AS events,
+                           COALESCE(max(n) - count(*), 0) AS skipped
+                    FROM (SELECT checkpoint_id, phase, recorded_at, count(*) OVER () AS n
+                          FROM workflow.processing_checkpoints WHERE attempt_id=a.attempt_id
+                          ORDER BY checkpoint_id DESC LIMIT %s) c
+                ) history ORDER BY a.started_at, a.attempt_id
+            """, (header['snapshot_id'], attempts, checkpoints)).fetchall()
+        result['_trace_skipped'] = rows[0]['total'] - len(rows) if rows else 0
+        result['processing_attempts'] = []
+        for row in rows:
+            attempt = row.pop('attempt')
+            row.pop('total')
+            row['extraction_checkpoint'] = {'record_hash': row.pop('extraction_hash')}
+            result['processing_attempts'].append({**attempt, 'diagnostic': row})
+        return result
+
     def processing_history_input(self, snapshot_id):
         envelope=self.get_envelope(snapshot_id)
         if envelope is None or '_document_inputs' not in envelope:
             return envelope
-        from src.workflows.formation_task_store_v1 import FormationTaskStore
         tasks=FormationTaskStore(self)
         refs=envelope.pop('_document_inputs')
         if refs.get('human'):
@@ -493,5 +542,4 @@ class OperationalDocumentInputs:
             +',topic_id=%s,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE snapshot_id=%s',
             (*values[1:],topic['topic_id'],envelope['snapshot_id']))
         if 'processing_attempts' in envelope:
-            from src.workflows.formation_task_store_v1 import FormationTaskStore
             FormationTaskStore.save_attempts(con,envelope['snapshot_id'],envelope['processing_attempts'])
