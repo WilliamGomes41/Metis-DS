@@ -96,12 +96,6 @@ def retire_open_tree_attempts(console):
               FROM workflow.processing_attempts a JOIN workflow.documents d USING(snapshot_id)
              WHERE d.class='beslisboom' AND a.payload->>'state'='running'
                AND a.payload->>'kind' NOT IN ('human_annotation_source','human_annotation_build')
-            UNION
-            SELECT d.snapshot_id, a->>'attempt_id'
-              FROM workflow.documents d CROSS JOIN LATERAL
-                   jsonb_array_elements(COALESCE(NULLIF(d.envelope_payload->'processing_attempts','null'), '[]')) a
-             WHERE d.class='beslisboom' AND d.processing_storage_version IS DISTINCT FROM 1
-               AND a->>'state'='running' AND a->>'kind' NOT IN ('human_annotation_source','human_annotation_build')
         """).fetchall()
     for row in rows:
         sid, aid = row['snapshot_id'], row['attempt_id']

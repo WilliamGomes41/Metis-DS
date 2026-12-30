@@ -82,17 +82,13 @@ def closing(view):
             'expected_generation': view['generation'], 'expected_revision': view['objects_revision']}
 
 
-@pytest.mark.parametrize('storage', ['legacy', 'v1'])
 def test_processing_evidence_retains_human_source_identity_after_restart(
-        tmp_path, production_console, production_app, monkeypatch, storage):
+        tmp_path, production_console, production_app):
     from fastapi.testclient import TestClient
     from src.forensic_trace_v1 import compare_traces, independent_source_lineage_acceptance, load_evidence, trace
     from src.vorming.processing_evidence_export_v1 import processing_evidence_tables
     from src.vorming.worker_handover_v1 import native_attempt
 
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
-    if storage == 'v1':
-        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
     console, actor, sid, _ = saved_source(production_console, tmp_path)
     receipt = build.finalize(console, actor_id=actor, **closing(build.overview(console, actor_id=actor, snapshot_id=sid)))
     console.execute_source_selection(actor_id=actor, snapshot_id=sid,
@@ -163,11 +159,7 @@ def test_processing_evidence_retains_human_source_identity_after_restart(
     assert trace(load_evidence(mismatched_pin))['summary']['identity']['source_reconstruction_hash'] is None
 
 
-@pytest.mark.parametrize('storage', ['legacy', 'v1'])
-def test_saved_source_seal_restart_dispatch_build_and_human_evidence(tmp_path, production_console, monkeypatch, storage):
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
-    if storage == 'v1':
-        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+def test_saved_source_seal_restart_dispatch_build_and_human_evidence(tmp_path, production_console, monkeypatch):
     console, actor, sid, saved_request = saved_source(production_console, tmp_path)
     resumed = restart_production(console)
     view = build.overview(resumed, actor_id=actor, snapshot_id=sid)
@@ -204,12 +196,11 @@ def test_saved_source_seal_restart_dispatch_build_and_human_evidence(tmp_path, p
     assert not latest.snapshot_is_published(sid)
     assert latest.object_review_bindings(sid) == []
     assert annotation.save(latest, actor_id=actor, **saved_request)['revision'] == 1
-    if storage == 'v1':
-        import psycopg
-        with pytest.raises(psycopg.Error, match='document_inputs_human_binding_changed'):
-            with latest.workflow_document_store._connect() as con:
-                con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
-                con.execute("UPDATE workflow.document_inputs SET refs=(refs-'human')||jsonb_build_object('formation_variant','absent') WHERE snapshot_id=%s", (sid,))
+    import psycopg
+    with pytest.raises(psycopg.Error, match='document_inputs_human_binding_changed'):
+        with latest.workflow_document_store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+            con.execute("UPDATE workflow.document_inputs SET refs=(refs-'human')||jsonb_build_object('formation_variant','absent') WHERE snapshot_id=%s", (sid,))
     reviewer = latest._envelope(sid)['named_reviewers'][0]
     confirmed = latest.confirm_object_type(actor_id=reviewer, snapshot_id=sid,
         object_id=candidates[0]['object_id'], confirmed_object_type='explanation',
@@ -218,11 +209,7 @@ def test_saved_source_seal_restart_dispatch_build_and_human_evidence(tmp_path, p
     assert confirmed['content'] == candidates[0]['content']
 
 
-@pytest.mark.parametrize('storage', ['legacy', 'v1'])
-def test_duplicate_claim_refused_without_losing_original_or_its_receipt(tmp_path, production_console, monkeypatch, storage):
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
-    if storage == 'v1':
-        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+def test_duplicate_claim_refused_without_losing_original_or_its_receipt(tmp_path, production_console):
     console, actor, sid, request = saved_source(production_console, tmp_path)
     duplicate = {**deepcopy(request), 'command_id': str(uuid4()), 'annotation_id': str(uuid4()), 'expected_generation': 1}
     with pytest.raises(ConsoleError, match='annotation_core_duplicate') as conflict:
@@ -263,11 +250,7 @@ def test_concurrent_duplicate_finalize_is_one_seal_and_one_job(tmp_path, product
         build.finalize(console, actor_id=actor, **{**close, 'overview_hash': 'changed'})
 
 
-@pytest.mark.parametrize('storage', ['legacy', 'v1'])
-def test_metadata_change_invalidates_overview_without_changing_annotation_generation(tmp_path, production_console, monkeypatch, storage):
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
-    if storage == 'v1':
-        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+def test_metadata_change_invalidates_overview_without_changing_annotation_generation(tmp_path, production_console):
     console, actor, sid, _ = saved_source(production_console, tmp_path)
     before = build.overview(console, actor_id=actor, snapshot_id=sid)
     changed = deepcopy(console._envelope(sid))
@@ -281,11 +264,7 @@ def test_metadata_change_invalidates_overview_without_changing_annotation_genera
         assert con.execute('SELECT count(*) AS n FROM workflow.processing_attempts WHERE snapshot_id=%s', (sid,)).fetchone()['n'] == 0
 
 
-@pytest.mark.parametrize('storage', ['legacy', 'v1'])
-def test_correction_after_prepared_proof_prevents_activation_and_preserves_both_inputs(tmp_path, production_console, monkeypatch, storage):
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
-    if storage == 'v1':
-        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+def test_correction_after_prepared_proof_prevents_activation_and_preserves_both_inputs(tmp_path, production_console, monkeypatch):
     console, actor, sid, request = saved_source(production_console, tmp_path)
     receipt = build.finalize(console, actor_id=actor, **closing(build.overview(console, actor_id=actor, snapshot_id=sid)))
     from src.workflows import review_card_inputs_postgres_v1 as cards
@@ -308,11 +287,7 @@ def test_correction_after_prepared_proof_prevents_activation_and_preserves_both_
 
 
 @pytest.mark.parametrize('built', [False, True])
-@pytest.mark.parametrize('storage', ['legacy', 'v1'])
-def test_backup_restores_exact_seal_job_and_human_proof(tmp_path, production_console, monkeypatch, built, storage):
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
-    if storage == 'v1':
-        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+def test_backup_restores_exact_seal_job_and_human_proof(tmp_path, production_console, built):
     console, actor, sid, _ = saved_source(production_console, tmp_path)
     receipt = build.finalize(console, actor_id=actor, **closing(build.overview(console, actor_id=actor, snapshot_id=sid)))
     from src.vorming.worker_handover_v1 import native_attempt
