@@ -879,11 +879,11 @@ def unchanged_helpers(path, before, after):
         affected_names.update(callers)
 
 
-def launches_module(fn, path, source):
+def launches_module(statements, path, source):
     """Recognize the subprocess probe launched with python -m."""
     if not ast.unparse(ast.parse(source)).endswith("if __name__ == '__main__':\n    run()"):
         return False
-    commands = {n.value.args[0].id for block in fn.body if isinstance(block, ast.With)
+    commands = {n.value.args[0].id for block in statements if isinstance(block, ast.With)
                 for n in block.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
                 and ast.unparse(n.value.func) == "subprocess.Popen" and n.value.args
                 and isinstance(n.value.args[0], ast.Name)}
@@ -891,7 +891,7 @@ def launches_module(fn, path, source):
                and n.targets[0].id in commands and isinstance(n.value, ast.List) and len(n.value.elts) >= 3
                and ast.unparse(n.value.elts[0]) == "sys.executable"
                and all(isinstance(e, ast.Constant) for e in n.value.elts[1:3])
-               and [e.value for e in n.value.elts[1:3]] == ["-m", module(path)] for n in fn.body)
+               and [e.value for e in n.value.elts[1:3]] == ["-m", module(path)] for n in statements)
 
 
 def uniform_new_calls(path, name, tests, users):
@@ -937,6 +937,7 @@ def helper_witnesses(path, before, after, candidates, tests, users):
         return None
     needed = {name for name in new if old.get(name) != new[name]}
     if any(fn.args.vararg or fn.args.kwarg or fn.decorator_list
+           or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(fn))
            for source in (before or "", after) for fn in ast.parse(source).body
            if isinstance(fn, ast.FunctionDef) and fn.name in needed):
         return None
@@ -949,10 +950,16 @@ def helper_witnesses(path, before, after, candidates, tests, users):
         for fn in tree.body:
             if not isinstance(fn, ast.FunctionDef) or fn.name != name:
                 continue
-            imported = {a.name for n in [*tree.body, *fn.body]
+            # A syntactic call after an early exit is not evidence.
+            prefix = []
+            for statement in fn.body:
+                if any(isinstance(n, (ast.Return, ast.Raise)) for n in ast.walk(statement)):
+                    break
+                prefix.append(statement)
+            imported = {a.name for n in [*tree.body, *prefix]
                         if isinstance(n, ast.ImportFrom) and n.module == module(path)
                         for a in n.names if not a.asname}
-            calls = {n.value.func.id for n in fn.body if isinstance(n, ast.Expr)
+            calls = {n.value.func.id for n in prefix if isinstance(n, ast.Expr)
                      and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)}
             rebound = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))}
             rebound.update(n.arg for n in ast.walk(fn) if isinstance(n, ast.arg))
@@ -961,7 +968,7 @@ def helper_witnesses(path, before, after, candidates, tests, users):
             rebound.update(key for n in ast.walk(fn) for key, target in imports(n, file)
                            if target != f"{module(path)}.{key}")
             hit = (needed & imported & calls) - rebound
-            if set(new) == {"run"} and launches_module(fn, path, after):
+            if set(new) == {"run"} and launches_module(prefix, path, after):
                 hit |= needed
             if hit:
                 witnesses.append(case)

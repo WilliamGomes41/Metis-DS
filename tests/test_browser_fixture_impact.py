@@ -62,6 +62,17 @@ def test_uncertain_dependencies_keep_full_selection():
     assert move.contract_plan(**data) is None
     assert not move.uniform_new_calls(HELPER, "seed", data["tests"], [CLIENT])
     data = scope()
+    data = scope()
+    data["tests"][CLIENT] = b"from tests.support import seed\ndef test_call(): return; seed()"
+    assert move.contract_plan(**data) is None
+    for statement in ("yield 1", "yield from [1]"):
+        data = scope()
+        data["tests"][ROOT] = b"from tests.support import seed"
+        data["tests"][HELPER] = f"def seed(): raise RuntimeError(); {statement}".encode()
+        data["tests"][CLIENT] = b"from tests.support import seed\ndef test_call(): seed()\ndef test_iterates(): list(seed())"
+        data["selected"] = move.select(data["changes"], data["tests"], data["changed"], browser={}, local_helpers=True)
+        data["previous"] = {MATRIX: SOURCE, FIXTURE: b"app = old()", HELPER: b"def seed(): yield 1"}.get
+        assert move.contract_plan(**data) is None
     for old, new in [(b"@contextmanager\ndef seed(): yield 1", b"def seed(): yield 1"),
                      (b"def seed(): yield 1", b"@contextmanager\ndef seed(): yield 1")]:
         data = scope()
