@@ -119,7 +119,7 @@ def test_missing_member_or_compact_replay_is_never_empty_formation(indexed_syste
 from tests.test_formation_evidence_postgres import pending_proof  # noqa: E402, F401
 
 
-def test_original_and_activation_replay_are_bound_without_conflating_hashes(pending_proof):
+def test_original_and_activation_replay_are_bound_without_conflating_hashes(pending_proof, monkeypatch):
     _, _, writer, envelope, proof_ref = pending_proof
     store = writer.store
     with store.documents._connect() as con:
@@ -127,8 +127,18 @@ def test_original_and_activation_replay_are_bound_without_conflating_hashes(pend
                              (proof_ref['proof_id'],)).fetchone()['header']
     ref = header['capture']['replay_ref']
     store.prepare_archive_inputs(ref,envelope=envelope)
-    result = store.formation_assessment_input({**envelope,'_document_inputs':{
-        'layout':1,'formation_variant':'semantic','replay':ref,'proof_id':proof_ref['proof_id']}})
+    execute = psycopg.Connection.execute
+    statements = []
+
+    def counted(connection, query, *args, **kwargs):
+        statements.append(str(query).strip().split()[0])
+        return execute(connection, query, *args, **kwargs)
+
+    with monkeypatch.context() as measure:
+        measure.setattr(psycopg.Connection, "execute", counted)
+        result = store.formation_assessment_input({**envelope,'_document_inputs':{
+            'layout':1,'formation_variant':'semantic','replay':ref,'proof_id':proof_ref['proof_id']}})
+    assert statements == ["SELECT"]
     assert result.archive_id == ref['archive_id']
     assert result.payload_hash == ref['payload_hash']
     assert result.replay['proposal'] == store.read_processing_archive(ref,envelope=envelope)['proposal']
@@ -162,3 +172,14 @@ def test_sql_seal_refuses_self_consistent_numeric_substitution(indexed_system,or
                 con.execute('INSERT INTO workflow.processing_archive_input_members VALUES(%s,%s,%s,%s,%s,%s)',
                     (ref['archive_id'],r,k,o,h,t))
             con.execute('UPDATE workflow.processing_archive_inputs SET sealed=true WHERE archive_id=%s',(ref['archive_id'],))
+
+
+def test_read_archive_inputs_rejects_missing_pinned_proof(indexed_system):
+    from src.workflows.processing_archive_inputs_v1 import ProcessingArchiveInputs
+    _, store, envelope = indexed_system
+    ref = retained(store, envelope, kind='semantic_replay', key='proof-required',
+                   payload=envelope['semantic_replay'])
+    assert store.read_archive_inputs(ref, envelope=envelope, roles=('identity',)) == [
+        ('identity', '0', envelope['semantic_replay']['identity'])]
+    with pytest.raises(WorkflowDocumentStoreError, match='proof_binding_failed'):
+        ProcessingArchiveInputs.read_archive_inputs(store, ref, envelope=envelope, roles=('identity',), proof_id='0' * 64)

@@ -1,0 +1,22 @@
+{
+  "linear": "MET-455",
+  "github": 1784,
+  "tests": {
+    "AC1": "tests/test_processing_archive_inputs_postgres.py::test_original_and_activation_replay_are_bound_without_conflating_hashes[local-source]",
+    "AC2": "tests/test_processing_archive_inputs_postgres.py::test_read_archive_inputs_rejects_missing_pinned_proof[local-source]",
+    "AC3": "tests/test_processing_archive_inputs_postgres.py::test_quality_candidate_selection_keeps_original_order_duplicates_and_hashes[local-source]",
+    "AC4": "tests/test_processing_archive_inputs_postgres.py::test_original_and_activation_replay_are_bound_without_conflating_hashes[azure-source]",
+    "AC5": "tests/test_processing_archive_inputs_postgres.py::test_read_archive_inputs_rejects_missing_pinned_proof[azure-source]",
+    "AC6": "tests/test_processing_archive_inputs_postgres.py::test_quality_candidate_selection_keeps_original_order_duplicates_and_hashes[azure-source]"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "bd3d1aa72ca6ec93c301becfe941a0caf5934bc25ad852382c6f7221c9b01fd3",
+    "AC2": "44b36a04fbb51e2081cd2d160926f930aee6d4dee2532030550540968d59969c",
+    "AC3": "7671e5d2789a2b28c87c2d6b73b9ce63e92e36b28df843f0abd77693d93917f4",
+    "AC4": "60b24792b6a84e20fd45669900a23e1453d4f9c2b4eeb2f2163c74ddbb69cd4e",
+    "AC5": "5b20f95ff394fa12a41ded19ed072e256a3784601cd575681d7f3b841f0c839d",
+    "AC6": "af1cf97c84572744785d5846026c3845099d865255ef2e6e2eb81494b8ce1470"
+  }
+}

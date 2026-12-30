@@ -124,37 +124,49 @@ class ProcessingArchiveInputs:
                             (reference['archive_id'],))
         return reference
 
-    def read_archive_inputs(self, reference, *, envelope, roles, object_ids=None):
+    def read_archive_inputs(self, reference, *, envelope, roles, object_ids=None, proof_id=None):
         if (not isinstance(reference, dict) or type(reference.get('layout')) is not int
                 or reference['layout'] != 1
                 or set(reference) != {'layout','archive_id','kind','record_key','payload_hash'}):
             fail('reference_invalid')
         with self.documents._connect() as con:
             from src.workflows.processing_archives_v1 import HEADER, reference as archive_reference
-            archive = con.execute('SELECT ' + HEADER + ' FROM workflow.processing_archives WHERE archive_id=%s',
-                                  (reference['archive_id'],)).fetchone()
-            if not archive:
+            # Observe the selected members and the optional proof in one database snapshot.
+            record = con.execute("""
+                SELECT to_jsonb(a) AS archive, i.header, i.header_hash, i.sealed,
+                       f.header AS proof, f.sealed AS proof_sealed,
+                       (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.role, m.member_key) FROM (
+                            SELECT role,member_key,object_id,payload_hash,payload_text
+                            FROM workflow.processing_archive_input_members
+                            WHERE archive_id=a.archive_id AND role=ANY(%s)
+                              AND (%s OR role<>'candidate' OR object_id=ANY(%s))
+                        ) m) AS members
+                FROM (SELECT """ + HEADER + """ FROM workflow.processing_archives WHERE archive_id=%s) a
+                JOIN workflow.processing_archive_inputs i ON i.archive_id=a.archive_id
+                LEFT JOIN workflow.formation_evidence_roots f ON f.proof_id=%s
+            """, (list(roles), object_ids is None, list(object_ids or []), reference['archive_id'], proof_id)).fetchone()
+            if not record:
                 fail('missing')
+            archive = record['archive']
             self._check_archive_header(archive, envelope=envelope)
             if archive_reference(archive) != reference:
                 fail('reference_invalid')
-            root = con.execute('SELECT header,header_hash,sealed FROM workflow.processing_archive_inputs '
-                               'WHERE archive_id=%s',(reference['archive_id'],)).fetchone()
-            if root is None:
-                fail('missing')
-            header = root['header']
-            if (not root['sealed'] or digest(encoded(header)) != root['header_hash']
+            header = record['header']
+            if (not record['sealed'] or digest(encoded(header)) != record['header_hash']
                     or header.get('layout') != 1 or header.get('source') != source_binding(envelope)
                     or header.get('kind') != reference.get('kind')
                     or header.get('archive_id') != reference['archive_id']
                     or header.get('payload_hash') != reference.get('payload_hash')):
                 fail('integrity_failed')
-            rows = con.execute('SELECT role,member_key,object_id,payload_hash,payload_text '
-                'FROM workflow.processing_archive_input_members WHERE archive_id=%s AND role=ANY(%s) '
-                + ('AND (role<>\'candidate\' OR object_id=ANY(%s)) ' if object_ids is not None else '')
-                + 'ORDER BY role,member_key',
-                ((reference['archive_id'],list(roles),list(object_ids)) if object_ids is not None
-                 else (reference['archive_id'],list(roles)))).fetchall()
+            rows = record['members'] or []
+            if proof_id is not None:
+                proof = record['proof']
+                if (not proof or not record['proof_sealed'] or proof['source'] != source_binding(envelope)
+                        or digest(encoded(proof)) != proof_id
+                        or proof['activation_replay_hash'] != header.get('activation_replay_hash')
+                        or not (reference == proof['capture']['replay_ref']
+                                or reference['payload_hash'] == proof['activation_replay_hash'])):
+                    fail('proof_binding_failed')
         expected = [m for m in header['manifest'] if m[0] in roles and (
             object_ids is None or m[0] != 'candidate' or m[2] in object_ids)]
         if [[r[k] for k in ('role','member_key','object_id','payload_hash')] for r in rows] != expected:
@@ -179,7 +191,7 @@ class ProcessingArchiveInputs:
         if reference is None:
             fail('required_replay_missing')
         parts = dict((role,value) for role,_,value in self.read_archive_inputs(reference,envelope=envelope,
-            roles=('meta','identity','proposal','provider')))
+            roles=('meta','identity','proposal','provider'), proof_id=pins.get('proof_id')))
         if set(parts) != {'meta','identity','proposal','provider'}:
             fail('membership_incomplete')
         replay = {**parts['meta'],'identity':parts['identity'],'proposal':parts['proposal'],
@@ -187,20 +199,4 @@ class ProcessingArchiveInputs:
         from src.vorming.semantic_replay_v1 import exact_replay_lookup, LOOKUP_HIT
         if exact_replay_lookup(replay,expected_identity=replay['identity']).status != LOOKUP_HIT:
             fail('replay_invalid')
-        # The full original replay, not only its proposal, is bound to the native
-        # proof. Legacy adapters retain the original exact-lookup contract.
-        proof_id = pins.get('proof_id')
-        if proof_id is not None:
-            with self.documents._connect() as con:
-                proof = con.execute('SELECT header,sealed FROM workflow.formation_evidence_roots WHERE proof_id=%s',
-                                    (proof_id,)).fetchone()
-                archive_input = con.execute('SELECT header FROM workflow.processing_archive_inputs WHERE archive_id=%s',
-                                            (reference['archive_id'],)).fetchone()
-            if (not proof or not proof['sealed'] or proof['header']['source'] != source_binding(envelope)
-                    or digest(encoded(proof['header'])) != proof_id
-                    or not archive_input or proof['header']['activation_replay_hash']
-                        != archive_input['header'].get('activation_replay_hash')
-                    or not (reference == proof['header']['capture']['replay_ref']
-                            or reference['payload_hash'] == proof['header']['activation_replay_hash'])):
-                fail('proof_binding_failed')
         return FormationAssessmentInput(replay,reference['archive_id'],reference['payload_hash'],source_binding(envelope))
