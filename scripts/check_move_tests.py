@@ -950,6 +950,26 @@ def helper_witnesses(path, before, after, candidates, tests, users):
         for fn in tree.body:
             if not isinstance(fn, ast.FunctionDef) or fn.name != name:
                 continue
+            # Accept plain tests and literal pytest parameter sets only.
+            if any(not isinstance(d, ast.Call) or ast.unparse(d.func) != "pytest.mark.parametrize"
+                   or d.keywords or len(d.args) != 2 for d in fn.decorator_list):
+                continue
+            try:
+                for decorator in fn.decorator_list:
+                    for arg in decorator.args:
+                        ast.literal_eval(arg)
+            except (ValueError, SyntaxError):
+                continue
+            patches = set()
+            list(references(file, tests[file], patches, local_helpers=True))
+            if any(target == module(path) or target.startswith(module(path) + ".")
+                   for target in patches if isinstance(target, str)):
+                continue
+            if any(isinstance(n, ast.Call) and
+                   getattr(n.func, "attr", getattr(n.func, "id", None)) in
+                   {"patch", "setattr", "delattr", "setitem", "delitem", "object", "mock_open"}
+                   for n in ast.walk(fn)):
+                continue
             # A syntactic call after an early exit is not evidence.
             prefix = []
             for statement in fn.body:

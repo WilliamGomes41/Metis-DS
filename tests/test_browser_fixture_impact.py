@@ -65,6 +65,19 @@ def test_uncertain_dependencies_keep_full_selection():
     data = scope()
     data["tests"][CLIENT] = b"from tests.support import seed\ndef test_call(): return; seed()"
     assert move.contract_plan(**data) is None
+    for replacement in [
+        "@patch('tests.support.seed', new=lambda: None)\ndef test_call(): from tests.support import seed; seed()",
+        "def test_call(monkeypatch): monkeypatch.setattr('tests.support.seed', lambda: None); seed()",
+        "def test_call():\n    with patch.object(support, 'seed'): pass\n    seed()",
+        "support.seed = fake\ndef test_call(): from tests.support import seed; seed()",
+    ]:
+        data = scope()
+        data["tests"][ROOT] = b"from tests.support import seed"
+        data["tests"][HELPER] = b"def seed(): raise RuntimeError()"
+        data["tests"][CLIENT] = ("from tests import support\nfrom tests.support import seed\n" +
+                                 replacement + "\ndef test_real(): seed()").encode()
+        data["selected"] = move.select(data["changes"], data["tests"], data["changed"], browser={}, local_helpers=True)
+        assert move.contract_plan(**data) is None
     for statement in ("yield 1", "yield from [1]"):
         data = scope()
         data["tests"][ROOT] = b"from tests.support import seed"
