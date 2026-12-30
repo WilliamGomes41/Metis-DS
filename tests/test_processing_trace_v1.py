@@ -136,22 +136,38 @@ def test_failed_reservation_does_not_persist_attempt_or_accepted_observation(con
     assert not any(r['event'] == 'processing_reserved' for r in records)
 
 
+def fail_checkpoint(console):
+    with console.workflow_document_store._connect() as con:
+        con.execute("""CREATE FUNCTION reject_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
+                       BEGIN RAISE EXCEPTION 'private storage failure'; END $$""")
+        con.execute("CREATE TRIGGER reject_checkpoint AFTER INSERT ON workflow.processing_checkpoints "
+                    "FOR EACH ROW EXECUTE FUNCTION reject_checkpoint()")
+
+
 def test_failed_checkpoint_rolls_back_without_success_observation(console, monkeypatch):
     from src.operations_console_v1 import ConsoleError
     from src.request_diagnostics_v1 import _LOGGER
     actor, reviewer = accounts(console)
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
+    from src.vorming.source_processing_dispatch_v1 import claim
+    bind(console, provider)
     sid = receive(console, actor, reviewer, 'checkpoint-failure')
     attempt, _ = console.reserve_source_selection(actor_id=actor, snapshot_id=sid,
         command_id='accepted', expected_revision=console.objects_revision(sid))
+    assert claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id'])
+    def checkpoints():
+        with console.workflow_document_store._connect() as con:
+            return con.execute("SELECT phase, payload FROM workflow.processing_checkpoints "
+                               "WHERE attempt_id=%s ORDER BY phase, payload", (attempt['attempt_id'],)).fetchall()
+
+    initial = checkpoints()
     before = deepcopy(console._processing_history_envelope(sid))
     records = []
     monkeypatch.setattr(_LOGGER, 'info', lambda fmt, msg: records.append(json.loads(msg)))
-    fail_write(console, monkeypatch)
+    fail_checkpoint(console)
     with pytest.raises(ConsoleError, match='processing_diagnostic_write_failed'):
         console._diagnostic_writer(sid, attempt['attempt_id'])('model_request', {'provider_evidence':{'private':'never-log'}})
     assert restart(console)._processing_history_envelope(sid) == before
+    assert checkpoints() == initial
     assert not any(r['event'] == 'processing_checkpoint' for r in records)
 
 

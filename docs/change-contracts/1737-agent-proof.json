@@ -32,7 +32,10 @@
     "AC28": "tests/test_annotation_build_status_postgres.py::test_status_is_document_scoped_and_follows_durable_build_history[v1]",
     "AC29": "tests/test_1321_historical_dossiers.py::test_restart_recovers_interrupted_tree_once",
     "AC30": "tests/test_worker_handover_v1.py::test_checkpoint_requires_evidence_storage",
-    "AC31": "tests/test_source_dispatch_hardening.py::test_dispatch_scans_only_task_storage"
+    "AC31": "tests/test_source_dispatch_hardening.py::test_dispatch_scans_only_task_storage",
+    "AC32": "tests/test_attempt_diagnostics_v1.py::test_failed_diagnostic_write_stops_before_provider",
+    "AC33": "tests/test_processing_trace_v1.py::test_failed_checkpoint_rolls_back_without_success_observation[postgres]",
+    "AC34": "tests/test_source_selection_summary_postgres.py::test_source_pages_stay_available_during_real_large_checkpoints"
   },
   "after_deploy": {},
   "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
@@ -67,6 +70,9 @@
     "AC28": "dada8dcda27ab7822b0952129af8f10c1d82dbc378d3e29d77e8a4f7a83b829d",
     "AC29": "b30b63a00b5ee5e761186ad80dbfca2dcda13285ee3d01211971ecdb2a785b3e",
     "AC30": "a821512dc8db8466e18764c61ccf1d1efbd8deae58d172a21821bace69189ddd",
-    "AC31": "5b33bcac7f1528b21c7e924ade6b53ed67698258baabaa98b45c868a2fc9cf2f"
+    "AC31": "5b33bcac7f1528b21c7e924ade6b53ed67698258baabaa98b45c868a2fc9cf2f",
+    "AC32": "bdbe88056f0d4e6deb8746152618790e8eca275b4f0c86c72602b0e3c09cb362",
+    "AC33": "74787b0df283c954cee04ae42993ed0e31ff06cfd8a363fe45600cc178dc8107",
+    "AC34": "16bc9eab7bd1e4df38e7ba0e0da9a80f9cf1b990302ed6ed79059d316e5fa615"
   }
 }

@@ -359,8 +359,11 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
 
     @staticmethod
     def checkpoint(con, attempt_id, phase, values):
-        con.execute("INSERT INTO workflow.processing_checkpoints(attempt_id,phase,payload) VALUES(%s,%s,%s::jsonb)",
-                    (attempt_id,phase,json_text(values)))
+        try:
+            con.execute("INSERT INTO workflow.processing_checkpoints(attempt_id,phase,payload) VALUES(%s,%s,%s::jsonb)",
+                        (attempt_id, phase, json_text(values)))
+        except con.Error as error:
+            raise ConsoleError("processing_diagnostic_write_failed") from error
 
     @staticmethod
     def attempts(con, snapshot_id, *, include_versions=False):

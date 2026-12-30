@@ -92,7 +92,7 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
 
     console, users, _, _ = _system(tmp_path, production_console=production_console)
     # Large formation checkpoints belong to a running prose attempt; a tree has no model formation.
-    historical_receipt(monkeypatch, tasks=False)
+    historical_receipt(monkeypatch, tasks=True)
     sid = _received(console, users, 'Concurrent checkpoint availability')
     attempt, _ = console.reserve_source_selection(
         actor_id=users['researcher']['account_id'], snapshot_id=sid,
@@ -106,6 +106,7 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
         previous.update(attempt_id=f'pa_{index:032x}', command_id=f'previous-{index}',
                         state='interrupted', finished_at=previous['started_at'],
                         diagnostic={'phase': 'proposal_received', 'validator_input': fragments})
+        previous.pop('_record_version', None)
         history.append(previous)
     envelope['processing_attempts'][-1]['diagnostic']['validator_input'] = fragments
     envelope['processing_attempts'] = history + envelope['processing_attempts']
@@ -115,15 +116,15 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
     assert claimed is not None
     checkpoint = writer._diagnostic_writer(sid, attempt['attempt_id'])
     client = _login(console, users['researcher']['username'], production_app=production_app)
-    original_write = writer.workflow_document_store.write_bundle
+    original_write = checkpoint.store.save_locked_attempt
     original_execute = psycopg.Connection.execute
     get_mutations = []
     pause = {}
 
-    def paused_checkpoint(**kwargs):
-        result = original_write(**kwargs)
+    def paused_checkpoint(*args, **kwargs):
+        result = original_write(*args, **kwargs)
         # The real checkpoint has written its new row version. Its outer
-        # StoreCommand still owns the transaction and row lock during both GETs.
+        # task writer still owns the transaction and row lock during both GETs.
         pause['written'].set()
         assert pause['release'].wait(15)
         return result
@@ -138,7 +139,7 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
                 get_mutations.append(sql.split()[0])
         return original_execute(connection, query, *args, **kwargs)
 
-    monkeypatch.setattr(writer.workflow_document_store, 'write_bundle', paused_checkpoint)
+    monkeypatch.setattr(checkpoint.store, 'save_locked_attempt', paused_checkpoint)
     monkeypatch.setattr(psycopg.Connection, 'execute', observed_execute)
     durations = []
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -161,7 +162,10 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
     print('CONCURRENT_SOURCE_CHECKPOINT_READS', durations)
     assert not get_mutations
     stored = writer.workflow_document_store.get_envelope(sid)
-    assert stored['processing_attempts'][-1]['diagnostic']['current_task']['index'] == 3
+    with writer.workflow_document_store._connect() as con:
+        latest = con.execute("SELECT payload FROM workflow.processing_checkpoints WHERE attempt_id=%s "
+                             "AND phase='model_request'", (attempt['attempt_id'],)).fetchall()
+    assert sorted(row['payload']['current_task']['index'] for row in latest) == [1, 2, 3]
     assert stored['processing_attempts'][-1]['state'] == 'running'
 
 
