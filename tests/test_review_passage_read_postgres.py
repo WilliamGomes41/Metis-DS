@@ -12,16 +12,14 @@ from tests.test_review_render_source_reuse import review_client  # noqa: F401
 import pytest
 
 
-def execute_legacy_receipt(console, sid, author, command, monkeypatch):
-    """Historical pre-029 receipt; readers run with current capabilities again.
+def execute_legacy_receipt(console, sid, author, command):
+    """Use an inline historical receipt without disabling current evidence checks.
 
     These tests deliberately inject invalid legacy inline data. Current sealed
     proof/source immutability is covered by test_formation_evidence_postgres.
     """
     from tests.test_review_formation_problems import execute
-    with monkeypatch.context() as historical:
-        historical.setattr('src.workflows.formation_evidence_v1.available', lambda con: False)
-        execute(console, sid, author, command)
+    execute(console, sid, author, command)
     with console.workflow_document_store._connect() as con:
         assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s',
                            (sid,)).fetchone()['formation_evidence_id'] is None
@@ -94,9 +92,9 @@ def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_close
     from tests.test_review_formation_problems import received, execute
     from tests.test_availability_repair import login
 
-    historical_receipt(monkeypatch, tasks=True)
+    historical_receipt(monkeypatch, tasks=False)
     console, sid, author, _, _, _, _ = received(tmp_path, production_console, monkeypatch)
-    execute_legacy_receipt(console, sid, author, 'passage-fail-closed', monkeypatch)
+    execute_legacy_receipt(console, sid, author, 'passage-fail-closed')
     store = console.workflow_document_store
     if layout == 'legacy':
         with store._connect() as con:
@@ -186,9 +184,9 @@ def test_passage_notice_does_not_mix_a_new_document_generation_into_captured_inp
     from src.vorming.source_preparation_context_v1 import KEY
     from tests.test_review_formation_problems import received, execute
 
-    historical_receipt(monkeypatch, tasks=True)
+    historical_receipt(monkeypatch, tasks=False)
     console, sid, author, reviewer, _, _, _ = received(tmp_path, production_console, monkeypatch)
-    execute_legacy_receipt(console, sid, author, 'passage-changed-extraction', monkeypatch)
+    execute_legacy_receipt(console, sid, author, 'passage-changed-extraction')
     store = console.workflow_document_store
     if layout == 'legacy':
         with store._connect() as con:

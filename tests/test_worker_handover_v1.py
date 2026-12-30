@@ -608,3 +608,13 @@ def test_heartbeat_distinguishes_retry_recovery_and_lease_loss(monkeypatch, capl
     assert 'consecutive_failures=2' in messages[1] and 'seconds_since_success=unknown' in messages[1]
     assert 'consecutive_failures=1' in messages[3] and 'seconds_since_success=30' in messages[3]
     assert 'private' not in caplog.text
+
+
+def test_checkpoint_requires_evidence_storage(tmp_path, production_console, monkeypatch):
+    console, _, sid, attempt, calls, _ = setup_command(tmp_path, production_console, monkeypatch, storage='v1')
+    before = stored_attempts(console, sid)
+    monkeypatch.setattr('src.workflows.formation_evidence_v1.available', lambda con: False)
+    with pytest.raises(ConsoleError, match='formation_evidence_storage_required'):
+        console._diagnostic_writer(sid, attempt['attempt_id'])
+    assert stored_attempts(console, sid) == before
+    assert not calls

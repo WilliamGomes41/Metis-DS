@@ -374,3 +374,23 @@ def test_scan_outage_skips_full_capacity_and_recovers_pending_command(console, m
     assert "consecutive_failures=2" in messages[1]
     assert "consecutive_failures=1" in messages[3] and "seconds_since_success=1" in messages[3]
     assert "private connection details" not in caplog.text
+
+
+def test_dispatch_scans_only_task_storage(tmp_path, production_console, monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+
+    console = production_console(root=tmp_path, processing_binder=bind_fixture_selections)
+    actor, reviewer = accounts(console)
+    bind(console, provider)
+    historical_receipt(monkeypatch, tasks=False)
+    old = receive(console, actor, reviewer, 'inline')
+    reserve(console, actor, old)
+    current = receive(console, actor, reviewer, 'compact')
+    attempt = reserve(console, actor, current)
+    store = console.workflow_document_store
+    assert store.dispatched_snapshot_ids(clock=now()) == [current]
+    assert store.dispatched_snapshot_ids(clock=now(), limit=1, after_snapshot=current) == [current]
+    assert [(sid, row['attempt_id']) for sid, row in pending(console)] == [(current, attempt['attempt_id'])]
+    # A stale expiry candidate must never dispatch an inline attempt under lock.
+    monkeypatch.setattr(store, 'dispatched_snapshot_ids', lambda **kwargs: [old])
+    assert pending(console) == []
