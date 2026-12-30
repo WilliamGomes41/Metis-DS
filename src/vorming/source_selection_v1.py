@@ -88,10 +88,10 @@ def reserve_selection(console, *, actor_id, snapshot_id, command_id, expected_re
                     or previous.get("source_version", envelope["version"]) != envelope["version"]):
                 raise ConsoleError("processing_command_conflict")
             return deepcopy(previous), False
-        require_task_storage(envelope)
         objects, revision = console.snapshot_objects_and_revision(snapshot_id, include_blocked=True)
         if revision != expected_revision:
             raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT, current_revision=revision)
+        require_task_storage(envelope)
         if console._can_resume_formation(snapshot_id):
             kind = "resume"
         else:

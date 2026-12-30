@@ -9,6 +9,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
 from src.console_error import ConsoleError
+from src.vorming.prose_transition_contract_v1 import assert_execution
 
 KEY = "processing_attempts"
 VERSION = "source-reprocessing-v3"
@@ -55,6 +56,7 @@ def admission_closed(environ=None) -> bool:
 
 def require_task_storage(envelope):
     if envelope.get("processing_storage") != "task-v1":
+        assert_execution(envelope)
         raise ConsoleError("processing_storage_compatible_writer_required")
 
 
@@ -64,7 +66,6 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
     from src.vorming.bounded_model_call_v1 import ModelCallLimits
     limits = limits or ModelCallLimits()
     attempts = envelope.setdefault(KEY, [])
-    from src.vorming.prose_transition_contract_v1 import assert_execution
     assert_execution(envelope, kind=kind)
     expire_running(envelope, clock)
     for attempt in attempts:
