@@ -86,6 +86,10 @@ def scope():
 def test_combined_contract_evidence():
     data = scope()
     assert move.contract_plan(**data) == [NEW, CASE, *EXPECTED]
+    for adapter in (CLIENT, HELPER):
+        data["selected"][adapter] = {"src.writer.save", "unchanged adapter src.adapter.upload"}
+        assert move.contract_plan(**data) is None
+        data = scope()
     data["selected"][NEW].clear()
     data["selected"][ROOT].add("src.writer.save")
     assert move.contract_plan(**data) is None

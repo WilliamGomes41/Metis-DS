@@ -944,11 +944,17 @@ def helper_witnesses(path, before, after, candidates, tests):
     return None
 
 
+def unchanged_adapters(selected):
+    return {p for p, reasons in selected.items()
+            if any(reason.startswith("unchanged adapter ") for reason in reasons)}
+
+
 def contract_plan(paths, tests, selected, changed, changes, previous, required, mapped, risk, browser, extra):
     """Local only. Require explicit helper cases and independent signature evidence."""
     root = "tests/conftest.py"
     if (not extra.strip() or not mapped or not risk.strip() or len(paths) <= LOCAL_SECONDS
-            or not changes or root not in selected or CONSOLE_STARTUP.intersection(changed)
+            or not changes or root not in selected or unchanged_adapters(selected)
+            or CONSOLE_STARTUP.intersection(changed)
             or any(root not in selected[p] for p in paths)
             or any(changed_routes(*pair) for pair in changes.values())):
         return None
@@ -1070,8 +1076,7 @@ def shared_fixture_plan(paths, tests, selected, changed, changes, previous, requ
         return reached
 
     nodes = []
-    adapters = {p for p, reasons in selected.items()
-                if any(reason.startswith("unchanged adapter ") for reason in reasons)}
+    adapters = unchanged_adapters(selected)
     full = production_files | consumers(adapters, selected)
     # Unchanged test files have no changed functions to narrow to. Keep their
     # independent production dependencies even across a chain of test adapters.
