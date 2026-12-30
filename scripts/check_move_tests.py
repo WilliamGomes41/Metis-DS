@@ -944,6 +944,21 @@ def helper_witnesses(path, before, after, candidates, tests):
     return None
 
 
+def direct_production_files(selected, tests, changes, required):
+    symbols, eager = affected(changes)
+    methods = {ref.rsplit(".", 1)[-1] for ref in required}
+
+    def production_hit(path):
+        if not selected[path].intersection(symbols | eager):
+            return False
+        patches = set()
+        refs = references(path, tests[path], patches, methods, local_helpers=True)
+        return any(ref == target or ref.startswith(target + ".")
+                   for ref in refs for target in symbols) or bool(patches & eager)
+
+    return {p for p in selected if p in tests and production_hit(p)}
+
+
 def unchanged_adapters(selected):
     return {p for p, reasons in selected.items()
             if any(reason.startswith("unchanged adapter ") for reason in reasons)}
@@ -1003,12 +1018,10 @@ def contract_plan(paths, tests, selected, changed, changes, previous, required, 
             if matrix == [p]:
                 return None
             nodes.extend(matrix)
-        if p in paths and reasons & (required - fixtures):
-            refs = set(references(p, tests[p], set(), {r.split(".")[-1] for r in required}, local_helpers=True))
-            if any(ref == target or ref.startswith(target + ".") for ref in refs for target in required):
-                nodes = [n for n in nodes if not n.startswith(p + "::")]
-                if p not in nodes:
-                    nodes.append(p)
+    # A removed name has callers but no surviving signature in required.
+    direct_files = direct_production_files(selected, tests, changes, required).intersection(paths)
+    nodes = [node for node in nodes if "::" not in node or node.split(":")[0] not in direct_files]
+    nodes.extend(sorted(direct_files - set(nodes)))
     evidence = {p: reasons - {root} for p, reasons in selected.items()}
     files = {n.split(":")[0] for n in nodes + list(mapped)}
     if missing_evidence(evidence, files, tests, required | helpers):
@@ -1035,18 +1048,7 @@ def shared_fixture_plan(paths, tests, selected, changed, changes, previous, requ
         return None
     # Follow the same dependency chains used for evidence, including re-exports.
     # Exclude conftest so its global fan-out cannot stand in for an actual caller.
-    symbols, eager = affected(changes)
-    methods = {ref.rsplit(".", 1)[-1] for ref in required}
-
-    def production_hit(path):
-        if not selected[path].intersection(symbols | eager):
-            return False
-        patches = set()
-        refs = references(path, tests[path], patches, methods, local_helpers=True)
-        return any(ref == target or ref.startswith(target + ".")
-                   for ref in refs for target in symbols) or bool(patches & eager)
-
-    production_files = {p for p in selected if p in tests and production_hit(p)}
+    production_files = direct_production_files(selected, tests, changes, required)
     production_support = production_files - set(paths) - {root}
     support = helpers | production_support
     siblings = {p: unchanged_helpers(p, previous(p), tests[p]) for p in helpers - production_support}

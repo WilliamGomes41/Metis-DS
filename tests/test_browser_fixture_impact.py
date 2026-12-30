@@ -86,6 +86,12 @@ def scope():
 def test_combined_contract_evidence():
     data = scope()
     assert move.contract_plan(**data) == [NEW, CASE, *EXPECTED]
+    legacy = "tests/test_indirect_0.py"
+    data["tests"][legacy] = b"from src.writer import legacy\ndef test_old(): legacy()"
+    data["changes"]["src/writer.py"] = ("def save(): pass\ndef legacy(): pass", "def save(arg): pass")
+    data["selected"][legacy].add("src.writer.legacy")
+    assert legacy in move.contract_plan(**data)
+    data = scope()
     for adapter in (CLIENT, HELPER):
         data["selected"][adapter] = {"src.writer.save", "unchanged adapter src.adapter.upload"}
         assert move.contract_plan(**data) is None
