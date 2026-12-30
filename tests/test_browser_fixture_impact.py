@@ -50,6 +50,10 @@ def test_uncertain_dependencies_keep_full_selection():
     data["tests"][CLIENT] = b"from tests.support import seed\ndef test_call(): seed = lambda: None; seed()"
     assert move.contract_plan(**data) is None
     data = scope()
+    data["tests"][CLIENT] = (b"from tests.support import seed\n"
+                             b"def test_call(): from unittest.mock import Mock as seed; seed()")
+    assert move.contract_plan(**data) is None
+    data = scope()
     data["tests"][HELPER] += b"\ndef unseen(): pass"
     assert move.contract_plan(**data) is None
 

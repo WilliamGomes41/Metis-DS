@@ -879,6 +879,19 @@ def unchanged_helpers(path, before, after):
         affected_names.update(callers)
 
 
+def launches_module(fn, path, source):
+    """Recognize the subprocess probe launched with python -m."""
+    if not ast.unparse(ast.parse(source)).endswith("if __name__ == '__main__':\n    run()"):
+        return False
+    commands = {n.args[0].id for n in ast.walk(fn) if isinstance(n, ast.Call)
+                and ast.unparse(n.func) == "subprocess.Popen" and n.args and isinstance(n.args[0], ast.Name)}
+    return any(isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+               and n.targets[0].id in commands and isinstance(n.value, ast.List) and len(n.value.elts) >= 3
+               and ast.unparse(n.value.elts[0]) == "sys.executable"
+               and all(isinstance(e, ast.Constant) for e in n.value.elts[1:3])
+               and [e.value for e in n.value.elts[1:3]] == ["-m", module(path)] for n in fn.body)
+
+
 def helper_witnesses(path, before, after, candidates, tests):
     """Require a direct caller for every changed top-level function."""
     def split(source):
@@ -909,7 +922,7 @@ def helper_witnesses(path, before, after, candidates, tests):
         for fn in tree.body:
             if not isinstance(fn, ast.FunctionDef) or fn.name != name:
                 continue
-            imports = {a.name for n in [*tree.body, *ast.walk(fn)]
+            imported = {a.name for n in [*tree.body, *ast.walk(fn)]
                        if isinstance(n, ast.ImportFrom) and n.module == module(path)
                        for a in n.names if not a.asname}
             calls = {n.func.id for n in ast.walk(fn) if isinstance(n, ast.Call)
@@ -917,14 +930,11 @@ def helper_witnesses(path, before, after, candidates, tests):
             rebound = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))}
             rebound.update(n.arg for n in ast.walk(fn) if isinstance(n, ast.arg))
             rebound.update(n.name for n in ast.walk(fn) if isinstance(n, (ast.FunctionDef, ast.ClassDef)))
-            rebound.update(name for name, target in bindings(tree, file) if target is None)
-            hit = (needed & imports & calls) - rebound
-            if (set(new) == {"run"} and ast.unparse(ast.parse(after)).endswith("if __name__ == '__main__':\n    run()")
-                    and any(isinstance(n, ast.List) and len(n.elts) >= 3
-                            and ast.unparse(n.elts[0]) == "sys.executable"
-                            and all(isinstance(e, ast.Constant) for e in n.elts[1:3])
-                            and [e.value for e in n.elts[1:3]] == ["-m", module(path)]
-                            for n in ast.walk(fn))):
+            rebound.update(key for key, target in bindings(tree, file) if target != f"{module(path)}.{key}")
+            rebound.update(key for n in ast.walk(fn) for key, target in imports(n, file)
+                           if target != f"{module(path)}.{key}")
+            hit = (needed & imported & calls) - rebound
+            if set(new) == {"run"} and launches_module(fn, path, after):
                 hit |= needed
             if hit:
                 witnesses.append(case)
