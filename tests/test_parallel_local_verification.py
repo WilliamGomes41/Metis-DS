@@ -239,3 +239,59 @@ def pytest_collection_modifyitems(config, items):
     with pytest.raises(ValueError, match="Inconsistent local test evidence"):
         move.run_tests(checkout, Path("input.xml"))
     assert not Path("input.xml").exists()
+
+
+def test_opt_in_deadline(monkeypatch):
+    deadlines = []
+    monkeypatch.setattr(move, "bounded", lambda cmd, deadline: deadlines.append(deadline))
+    monkeypatch.setattr(agent_proof, "local_results", lambda *args: None)
+    monkeypatch.setattr(time, "monotonic", lambda: 100)
+    for workers, seconds in [(None, 300), ("3", 300), ("4", 600), ("5", 300)]:
+        monkeypatch.delenv("METIS_LOCAL_WORKERS", raising=False)
+        if workers:
+            monkeypatch.setenv("METIS_LOCAL_WORKERS", workers)
+        deadlines.clear()
+        agent_proof.verify_local({"AC1": "tests/test_a.py::test_a"}, "origin/main", report=Path("combined.xml"))
+        assert len(deadlines) > 1 and set(deadlines) == {100 + seconds}
+
+
+def test_mixed_four_workers(checkout, monkeypatch):
+    monkeypatch.setenv("METIS_LOCAL_WORKERS", "4")
+    module = "tests/test_more.py"
+    Path(module).write_text("""
+import pytest
+@pytest.mark.parametrize("i", [1, 2, 3])
+def test_param(i): assert i != 2
+def test_unselected(): assert False
+""")
+    ids = [module + "::test_param[1]", module + "::test_param[3]"]
+    report = Path("combined.xml")
+    assert move.run_tests([*checkout, *ids], report) == 0
+    suites = ET.parse(report).findall("testsuite")
+    assert len(suites) == 4
+    groups = [[json.loads(p.get("value"))[0] for p in suite.findall(
+        ".//property[@name='metis_overlap']")] for suite in suites]
+    from scripts import parallel_local_verification as parallel
+
+    assert not parallel.eligible([*checkout[:2], *ids], report, None)
+    assert not parallel.eligible([*checkout, "tests/test_browser_ui.py::test_ui"], report, None)
+    assert ids in groups
+    assert sorted(n for group in groups for n in group) == sorted(
+        [*(p + "::test_case" for p in checkout), *ids])
+
+
+def test_invalid_mixed_collection(tmp_path, monkeypatch):
+    from scripts import parallel_local_verification as parallel
+
+    module = "tests/test_more.py"
+    a, b = [module + "::test_" + name for name in ("a", "b")]
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: None)
+    (tmp_path / "plan.json").write_text(json.dumps(
+        {"nodes": [a, b], "context": ["head", "base", "env"]}))
+    assert parallel.collect([a, b], tmp_path)["nodes"] == [a, b]
+    for targets, nodes in [([a, b], [a]), ([a], [a, b]), ([module, a], [a, b]),
+                           ([a, b], [a, a, b]), ([a, a], [a])]:
+        (tmp_path / "plan.json").write_text(json.dumps(
+            {"nodes": nodes, "context": ["head", "base", "env"]}))
+        with pytest.raises(ValueError, match="collection"):
+            parallel.collect(targets, tmp_path)

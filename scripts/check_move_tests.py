@@ -1163,10 +1163,14 @@ def include_mapped(nodes, mapped):
 LOCAL_SECONDS = 300
 
 
+def local_seconds():
+    return 600 if os.environ.get("METIS_LOCAL_WORKERS") == "4" else LOCAL_SECONDS
+
+
 def bounded(command, deadline):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        raise TimeoutError("Local verification paused at five minutes. No proof.")
+        raise TimeoutError("Local verification deadline reached. No proof.")
     env = dict(os.environ, METIS_LOCAL_DEADLINE=str(deadline))
     with subprocess.Popen(command, start_new_session=True, env=env) as process:
         try:
@@ -1178,7 +1182,7 @@ def bounded(command, deadline):
             except ProcessLookupError:
                 pass
             if isinstance(exc, subprocess.TimeoutExpired):
-                raise TimeoutError(f"Local verification paused after five minutes in {command[:3]}. No proof.") from exc
+                raise TimeoutError(f"Local verification deadline reached in {command[:3]}. No proof.") from exc
             raise
         if code:
             raise subprocess.CalledProcessError(code, command)
@@ -1322,7 +1326,7 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 def run_tests(paths, overlap=None, route_proof=None, *, characterization=False):
-    if os.environ.get("METIS_LOCAL_WORKERS") == "3":
+    if os.environ.get("METIS_LOCAL_WORKERS") in {"3", "4"}:
         from scripts import parallel_local_verification as parallel
         if parallel.eligible(paths, overlap, route_proof):
             return parallel.run(paths, overlap, run_serial, check_budget, characterization)
@@ -1526,7 +1530,7 @@ if __name__ == "__main__":
     if "--list" in sys.argv:
         sys.exit(main())
     try:
-        bounded(move_command(sys.argv[1:]), time.monotonic() + LOCAL_SECONDS)
+        bounded(move_command(sys.argv[1:]), time.monotonic() + local_seconds())
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
     except TimeoutError as error:

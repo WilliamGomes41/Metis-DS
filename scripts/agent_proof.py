@@ -322,13 +322,13 @@ def verify_local(tests, base, measure_head=None, *, report=None):
         ["-m", "pytest", "-q", "tests/test_architecture_invariants.py"],
     ]
     if report is not None:
-        from scripts.check_move_tests import bounded, LOCAL_SECONDS, move_command
-        deadline = time.monotonic() + LOCAL_SECONDS
+        from scripts.check_move_tests import bounded, local_seconds, move_command
+        deadline = time.monotonic() + local_seconds()
         for command in commands:
             bounded([sys.executable, *command], deadline)
         bounded(move_command(["--base", base, "--overlap", str(report), "--mapped", *tests.values()]), deadline)
         local_results(report, tests)
-        require(time.monotonic() <= deadline, "Local verification exceeded five minutes")
+        require(time.monotonic() <= deadline, "Local verification exceeded its deadline")
         return
     for command in commands:
         subprocess.run([sys.executable, *command], check=True)

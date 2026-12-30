@@ -31,7 +31,7 @@ Begin op een schone werkbranch vanaf de actuele main. Stel vóór de voorbereidi
 
 Laat de vertrouwde regisseur voor die werkbranch `python -m scripts.agent_proof prepare MET-211 /pad/naar/werkbranch` uitvoeren. Controleer vooraf of elke proef het bijbehorende criterium inhoudelijk bewijst. De regisseur controleert de actieve hook, draait de basiscontroles en de gecombineerde selectie zonder tracker-sleutels en leest de opdracht opnieuw. Pas na geslaagde proeven vinkt hij de bijbehorende criteria in Linear af. Rapporteer open observaties na uitrol afzonderlijk. Alleen na bevestiging door teruglezen schrijft hij de opdracht met de bevestigde criteria in de gitdirectory voor één branch, basis en commit.
 
-Voor alle wijzigingsklassen volgt de hook [de lokale verificatieafspraken](../../AGENTS.md#verify). Na de basiscontroles vult de regisseur de verplaatsingsselectie aan met ontbrekende test-ID’s uit de gevalideerde toetslijst. Een test die beide doelen dient draait eenmaal. De regisseur controleert het rapport per exact test-ID. Na vijf minuten stopt een onvolledige controle zonder pushbewijs. Meld welke stap te lang duurde en verhelp de oorzaak.
+Voor alle wijzigingsklassen volgt de hook [de lokale verificatieafspraken](../../AGENTS.md#verify). Na de basiscontroles vult de regisseur de verplaatsingsselectie aan met ontbrekende test-ID’s uit de gevalideerde toetslijst. Een test die beide doelen dient draait eenmaal. De regisseur controleert het rapport per exact test-ID. Een onvolledige controle stopt standaard na vijf minuten zonder pushbewijs. Meld welke stap te lang duurde en verhelp de oorzaak.
 
 De inschatting gebruikt één seconde per gewone test en zestig seconden per browsergeval. Bij een te ruime selectie is vooraf een concrete risico-onderbouwing in `METIS_LOCAL_RISK` nodig. Noteer het risico in de overdracht. De tijdslimiet blijft gelijk. Een lege selectie blokkeert de push. Voer aanvullende gerichte proeven voor risico’s en foutgevallen apart uit.
 
@@ -49,9 +49,11 @@ Voor de combinatie van een gewijzigde browserfixture en indirecte selectie via d
 
 ### Parallelle lokale controle
 
-Bij ten minste drie onafhankelijke, volledige Python-testbestanden kun je voor voorbereiding en push `METIS_LOCAL_WORKERS=3` instellen. Gebruik de standaard seriële route als tests onderling afhankelijk zijn of dezelfde externe resources wijzigen. Ook browserproeven, losse test-ID’s, routebewijs en de afzonderlijke overlapmeting blijven serieel.
+Bij ten minste drie onafhankelijke, volledige Python-testbestanden kun je voor voorbereiding en push `METIS_LOCAL_WORKERS=3` instellen. Gebruik de standaard seriële route als tests onderling afhankelijk zijn of dezelfde externe resources wijzigen. Met drie processen blijven losse test-ID’s serieel.
 
-De voorbereiding controleert eerst de volledige verzameling en de risico-onderbouwing. De drie groepen krijgen samen de resterende tijd van de oorspronkelijke vijf minuten. De lokale controle gebruikt de bestandsverdeling van CI en toetst elk rapport aan de vooraf verzamelde test-ID’s, commit, basis en testomgeving. Bij een tijdelijke PostgreSQL-server controleert de proef de door pytest ingestelde verbinding en vergelijkt ze de oorspronkelijke verbindingsinstelling tussen groepen. Een fout, ontbrekend of dubbel resultaat, ongeldige skip of time-out blokkeert het bewijs. Een strikte verwachte fout kan geen acceptatiecriterium afvinken.
+Stel voor voorbereiding en push expliciet `METIS_LOCAL_WORKERS=4` in voor één gezamenlijke limiet van tien minuten. Vanaf vier onafhankelijke bestanden verdeelt deze optie ook combinaties van bestanden en losse test-ID’s over vier processen. Tests uit hetzelfde bestand blijven bij elkaar. Browserproeven, routebewijs en de afzonderlijke overlapmeting blijven serieel.
+
+De voorbereiding controleert eerst de volledige verzameling en de risico-onderbouwing. Alle groepen delen de resterende tijd. De lokale controle gebruikt de bestandsverdeling van CI en toetst elk rapport aan de vooraf verzamelde test-ID’s, commit, basis en testomgeving. Bij een tijdelijke PostgreSQL-server controleert de proef de door pytest ingestelde verbinding en vergelijkt ze de oorspronkelijke verbindingsinstelling tussen groepen. Een fout, ontbrekend of dubbel resultaat, ongeldige skip of time-out blokkeert het bewijs. Een strikte verwachte fout kan geen acceptatiecriterium afvinken.
 
 ## Push-hook
 
