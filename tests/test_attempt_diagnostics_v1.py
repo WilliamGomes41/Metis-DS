@@ -311,38 +311,26 @@ def test_malformed_json_output_survives_before_parsing():
 
 
 def test_expired_attempt_is_interrupted_and_late_checkpoint_is_rejected(tmp_path, monkeypatch, *, production_console):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
-    from tests.test_attempt_diagnostics_postgres import bound, ingest
-    console = production_console(processing_binder=bind_fixture_selections, root=tmp_path, source_store=tmp_path/"sources", runtime=tmp_path/"runtime")
-    bound(console)
-    sid, actor, reviewer = ingest(console)
-    with console._reprocessing_transaction(sid):
-        envelope = deepcopy(console._envelope(sid))
-        attempt, _ = reserve(envelope, command_id="expired", actor_id=actor, revision=console.objects_revision(sid), clock=now()-timedelta(hours=2))
-        console._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
+    from datetime import datetime
+    from tests.test_worker_handover_v1 import setup_command, stored_attempts
+    console, _, sid, attempt, *_ = setup_command(tmp_path, production_console, monkeypatch)
+    before = stored_attempts(console, sid)
+    late = datetime.fromisoformat(attempt["expires_at"]) + timedelta(seconds=1)
+    monkeypatch.setattr("src.vorming.formation_checkpoint_v1.now", lambda: late)
     with pytest.raises(ConsoleError, match="processing_attempt_expired"):
         console._diagnostic_writer(sid, attempt["attempt_id"])("late", {"proposal": {}})
-    assert "proposal" not in console._envelope(sid)["processing_attempts"][-1]["diagnostic"]
+    assert stored_attempts(console, sid) == before
 
 
 def test_failed_diagnostic_write_stops_before_provider(tmp_path, monkeypatch, *, production_console):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
-    from tests.test_attempt_diagnostics_postgres import bound, ingest
-    console = production_console(processing_binder=bind_fixture_selections, root=tmp_path, source_store=tmp_path/"sources", runtime=tmp_path/"runtime")
-    bound(console)
-    sid, actor, reviewer = ingest(console)
-    with console._reprocessing_transaction(sid):
-        envelope = deepcopy(console._envelope(sid))
-        attempt, _ = reserve(envelope, command_id="write-failed", actor_id=actor, revision=console.objects_revision(sid), clock=now())
-        console._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
-    def fail(**kwargs):
-        raise RuntimeError("must not expose exception prose")
-    monkeypatch.setattr(console, "_commit_prepared_store", fail)
+    from tests.test_worker_handover_v1 import setup_command
+    from tests.test_processing_trace_v1 import fail_checkpoint
+    console, actor, sid, attempt, calls, _ = setup_command(tmp_path, production_console, monkeypatch)
+    fail_checkpoint(console)
     with pytest.raises(ConsoleError, match="processing_diagnostic_write_failed") as caught:
-        console._diagnostic_writer(sid, attempt["attempt_id"])("model_request", {})
-    assert "exception prose" not in str(caught.value)
+        console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
+    assert "private storage" not in str(caught.value)
+    assert calls == []
 
 
 @pytest.mark.parametrize("case,reason", [("abstain", "pre_review_llm_abstained"), ("context", "source_bound_context_required")])

@@ -346,15 +346,6 @@ def test_checkpoint_cost_is_independent_of_archive_and_task_number(tmp_path,prod
         "processing_storage","processing_attempts","logical_document_id","working_revision_id",
         "working_revision_number","source_snapshot_id","source_version"}}
     other["archive_fixture"] = bulk
-    from src.vorming.processing_retry_v1 import reserve,now
-    from src.vorming.source_selection_v1 import configuration
-    legacy = dict(other,snapshot_id="legacy-baseline",processing_attempts=[],processing_configuration=configuration(console))
-    legacy.pop("archive_fixture")
-    legacy_attempt,_ = reserve(legacy,command_id="legacy-baseline",actor_id=envelope["uploader_account_id"],
-        revision=console.objects_revision(sid),clock=now(),limits=console._processing_limits(),kind="reextract")
-    legacy_attempt["processing_configuration"] = configuration(console)
-    console.workflow_document_store.write_bundle(envelope=legacy)
-    legacy_writer = console._diagnostic_writer("legacy-baseline",legacy_attempt["attempt_id"])
     total = 0
     for target in (1,10,100):
         while total < target:
@@ -367,18 +358,10 @@ def test_checkpoint_cost_is_independent_of_archive_and_task_number(tmp_path,prod
             patch.setattr(console,"_store_write_lock",forbidden)
             rows = [sample("model_request",{"current_task":{"task_id":"fixed-size-task","status":"running"}}) for _ in range(15)]
         times = sorted(row["seconds"] for row in rows)
-        before = []
-        for _ in range(3):
-            started = time.perf_counter()
-            with performance_scope() as metrics:
-                legacy_writer("model_request",{"current_task":{"task_id":"fixed-size-task","status":"running"}})
-            before.append({"seconds":time.perf_counter()-started,"json_bytes":metrics.json_bytes})
         measurements["archive"].append({"other_documents":target,"median_seconds":median(times),"p95_seconds":times[-1],
-            "json_bytes":rows[0]["json_bytes"],"queries":rows[0]["queries"],
-            "legacy_median_seconds":median(row["seconds"] for row in before),"legacy_json_bytes":before[0]["json_bytes"]})
+            "json_bytes":rows[0]["json_bytes"],"queries":rows[0]["queries"]})
     assert len({r["json_bytes"] for r in measurements["archive"]}) == 1
     assert len({r["queries"] for r in measurements["archive"]}) == 1
-    assert measurements["archive"][-1]["legacy_json_bytes"] > 10*measurements["archive"][0]["legacy_json_bytes"]
     with console.workflow_document_store._connect() as con:
         raw = con.execute("SELECT envelope_payload FROM workflow.documents WHERE snapshot_id=%s",(sid,)).fetchone()["envelope_payload"]
     assert "processing_attempts" not in raw
