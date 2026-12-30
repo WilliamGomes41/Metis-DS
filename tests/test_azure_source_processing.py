@@ -243,7 +243,7 @@ def test_changed_strategy_fails_before_provider_and_preserves_receipt(tmp_path, 
     assert console._verified_source_bytes(stored)[1]
 
 
-def test_expired_pending_command_is_blocked_not_automatically_retried(tmp_path, monkeypatch, *, production_console):
+def test_expired_pending_command_is_interrupted_not_automatically_retried(tmp_path, monkeypatch, *, production_console):
     from src.vorming.source_processing_dispatch_v1 import pending
     console = state(tmp_path, production_console=production_console)
     calls = []

@@ -502,10 +502,10 @@ def test_reviewer_replacement_rolls_back(tmp_path, production_console, monkeypat
     assert store.get_envelope(sid) == before
 
 
-def test_compact_receipt_needs_no_settings(tmp_path, production_console, monkeypatch):
+def test_compact_receipt_needs_only_document_setting(tmp_path, production_console, monkeypatch):
     from tests.test_review_formation_problems import received, execute
-    for setting in ('METIS_DOCUMENT_INPUT_STORAGE', 'METIS_FORMATION_TASK_STORAGE'):
-        monkeypatch.delenv(setting, raising=False)
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'v1')
+    monkeypatch.delenv('METIS_FORMATION_TASK_STORAGE', raising=False)
     console, sid, author, *_ = received(tmp_path, production_console, monkeypatch)
     store = console.workflow_document_store
     execute(console, sid, author, 'single-storage-setting')
@@ -519,7 +519,8 @@ def test_compact_receipt_needs_no_settings(tmp_path, production_console, monkeyp
     assert row == {'document_storage_version': 1, 'processing_storage_version': 1, 'inputs': True}
 
 
-def test_compact_receipt_ignores_conflicting_storage(tmp_path, production_console, monkeypatch):
+def test_compact_receipt_rejects_conflicting_storage(tmp_path, production_console, monkeypatch):
+    """Reject the conflicting layout choice while still accepting the document."""
     from tests.test_review_formation_problems import received
     monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'v2')
     monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'legacy')
