@@ -437,3 +437,15 @@ def test_inline_attempt_rejected_before_mutation(tmp_path, production_console, m
         else:
             console.execute_source_selection(snapshot_id=sid, attempt=attempt, actor_id=actor)
     assert console._processing_history_envelope(sid) == before
+
+
+def test_missing_dispatch_cannot_fail_unclaimed_task(tmp_path, production_console, monkeypatch):
+    from tests.test_worker_handover_v1 import setup_command, stored_attempts
+
+    console, actor, sid, attempt, calls, _ = setup_command(tmp_path, production_console, monkeypatch, storage='v1')
+    before = stored_attempts(console, sid)
+    attempt.pop('dispatch')
+    with pytest.raises(ConsoleError, match='processing_command_conflict'):
+        console.execute_source_selection(snapshot_id=sid, actor_id=actor, attempt=attempt)
+    assert stored_attempts(console, sid) == before
+    assert not calls

@@ -601,6 +601,10 @@ def _semantic_execution_before_review(
             replay_rejection_reason = lookup.reason or "semantic_replay_record_rejected"
 
     checkpoint = (formation_context or {}).get("diagnostic_checkpoint")
+    # A newly written checkpoint cannot validate the replay it is resuming.
+    if field_contract_v3 and blocks and (formation_context or {}).get("resume_formation") and proposal is None:
+        if not hasattr(checkpoint, "task_results") or (existing_replay and not checkpoint.input_reference):
+            raise ConsoleError("semantic_replay_policy_mismatch")
     validator_input = {"fragments": content_fragments, "document_id": document_id,
                        "evidence_fragments": evidence_fragments,
                        "allowed_candidate_block_ids": sorted(allowed_candidate_block_ids),
@@ -613,9 +617,6 @@ def _semantic_execution_before_review(
     if blocks and hasattr(checkpoint,"retain_source_views"):
         checkpoint.retain_source_views(fragments.root.payload)
     if field_contract_v3 and blocks and (proposal is None or (formation_context or {}).get("resume_formation")):
-        if ((formation_context or {}).get("resume_formation") and proposal is None
-                and not hasattr(checkpoint, "task_results")):
-            raise ConsoleError("semantic_replay_policy_mismatch")
         from src.vorming.bounded_formation_v1 import execute
         limits = model_limits or ModelCallLimits(total=DEFAULT_TIMEOUT_SECONDS)
         def provider(**kwargs):

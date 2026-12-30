@@ -928,7 +928,10 @@ class OperationsConsole:
             authorize(self, actor_id, current)
             stored = assert_active(current, attempt["attempt_id"], now())
             require_task_storage(current)
-            if (stored.get("dispatch") or {}).get("token") != (attempt.get("dispatch") or {}).get("token"):
+            dispatch = stored.get("dispatch") or {}
+            if dispatch and (dispatch.get("state") != "claimed" or not dispatch.get("token")):
+                raise ConsoleError("processing_command_conflict")
+            if dispatch.get("token") != (attempt.get("dispatch") or {}).get("token"):
                 raise ConsoleError("processing_command_conflict")
             if stored["actor_id"] != actor_id or any(
                 attempt.get(key) != stored.get(key) for key in
