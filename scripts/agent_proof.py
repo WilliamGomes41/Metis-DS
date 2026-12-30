@@ -218,8 +218,10 @@ def validate_map(plan, expected, *, locations=None):
         evidence = set()
         for key in keys:
             digest = plan["criteria"][key]
+            duplicate = keys[1] if key == keys[0] else key
+            where = f"line {locations[duplicate]}: {duplicate}" if locations else duplicate
             require(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}:[a-f0-9]{64}", digest),
-                    f"{key}: shared test requires ' | bewijs: ' with a specific assertion")
+                    f"{where} duplicate test for {keys[0]}: {key} requires ' | bewijs: ' with a specific assertion")
             check = digest.split(":")[1]
             require(check not in evidence, f"{key}: repeated assertion for shared test")
             evidence.add(check)
