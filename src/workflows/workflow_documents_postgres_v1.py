@@ -197,6 +197,30 @@ class PostgresWorkflowDocumentStore:
     document_context = annotation_document_context_postgres_v1
     annotation_sharing = annotation_sharing_postgres_v1
 
+    def dispatched_snapshot_ids(self, *, clock, limit=None, after_snapshot=None) -> list[str]:
+        """Bound discovery to pending work and expiry candidates, never claimed live work."""
+        if limit is not None and limit <= 0:
+            return []
+        try:
+            with self._connect() as con:
+                rows = con.execute("""
+                    SELECT d.snapshot_id FROM workflow.documents d
+                    WHERE d.processing_storage_version=1 AND EXISTS (
+                        SELECT 1 FROM workflow.processing_attempts a WHERE a.snapshot_id=d.snapshot_id
+                        AND a.payload->>'state'='running' AND a.payload->'dispatch' IS NOT NULL
+                        AND (a.payload->'dispatch'->>'state'='pending' OR (a.payload->>'expires_at')::timestamptz<=%(clock)s
+                            OR (a.payload->'dispatch'->>'version' IN ('source-dispatch-v2','source-dispatch-v3') AND
+                                ((a.payload->'dispatch'->>'lease_expires_at')::timestamptz<=%(clock)s
+                                 OR (a.payload->'dispatch'->>'budget_expires_at')::timestamptz<=%(clock)s))))
+                    ORDER BY CASE WHEN (d.acquired_at,d.snapshot_id) <=
+                        (SELECT p.acquired_at,p.snapshot_id FROM workflow.documents p WHERE p.snapshot_id=%(after)s)
+                        THEN 1 ELSE 0 END, d.acquired_at,d.snapshot_id
+                    LIMIT %(limit)s
+                """, {"clock": clock, "after": after_snapshot, "limit": limit}).fetchall()
+            return [str(row["snapshot_id"]) for row in rows]
+        except Exception as exc:
+            raise WorkflowDocumentStoreError("workflow_dispatch_discovery_failed") from exc
+
     def processing_trace_input(self, header, *, attempts, checkpoints):
         """Read the export window without loading provider calls, raw pages or quality archives."""
         if '_document_inputs' not in header:
