@@ -236,7 +236,7 @@ class OperationalDocumentInputs:
                 con.execute('UPDATE workflow.documents SET document_storage_version=1,processing_storage_version=1,revision=revision+1,'
                     'formation_evidence_id=formation_evidence_id WHERE snapshot_id=%s',(prepared.snapshot_id,))
 
-    def formation_input(self, envelope):
+    def formation_input(self, envelope, *, trace_only=False):
         """Explicit current intrinsic inputs, never historical provider bodies."""
         if '_document_inputs' not in envelope:
             return envelope
@@ -245,7 +245,18 @@ class OperationalDocumentInputs:
         pins=envelope['_document_inputs']
         if bool(pins.get('replay')) != (pins.get('formation_variant')=='semantic'):
             fail('formation_variant_inconsistent')
-        if pins.get('formation_variant') == 'semantic':
+        if pins.get('formation_variant') == 'semantic' and trace_only:
+            members = FormationTaskStore(self).read_archive_inputs(
+                pins['replay'], envelope=envelope, roles=('meta', 'identity', 'provider'),
+                proof_id=pins.get('proof_id'))
+            parts = {role: value for role, _, value in members}
+            result['semantic_replay'] = {
+                'identity': {'hash': parts['identity'].get('hash')},
+                'validation': parts['meta'].get('validation'),
+                'provider_evidence': {key: parts['provider'].get(key)
+                                      for key in ('formation_incomplete', 'formation_progress')},
+            }
+        elif pins.get('formation_variant') == 'semantic':
             result['semantic_replay']=deepcopy(FormationTaskStore(self).formation_assessment_input(envelope).replay)
         elif pins.get('formation_variant') == 'human':
             result['human_formation_ref'] = deepcopy(pins['human'])

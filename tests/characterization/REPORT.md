@@ -1,14 +1,12 @@
 # Karakterisering ingest en reviewruimte
 
-## Eén documentopslag voor nieuwe uploads (MET-265)
+## Bronherstel bij compacte opslag (MET-456)
 
-Op `efc061cfe4e8561364b99d6e69dcbc68048f9959` slaagden alle 35 scenario’s
-met Python 3.12 en PostgreSQL. In het reviewbord veranderde alleen de AST-hash.
-De bronselectie behield 145 uitgevoerde regels en 30 uitgevoerde vertakkingen.
-De drie extra regels en twee vertakkingen voor het verwerkingsspoor vallen
-buiten deze scenario’s. De HTTP-tests in `tests/test_processing_trace_v1.py`
-controleren de toegang en de selectie van opgeslagen pogingen bij export.
-De overige elf modules en de verwachte mutatieresultaten bleven gelijk.
+Alle 35 scenario’s slaagden met Python 3.12 en PostgreSQL. Alleen de AST-hash van
+`source_selection_ui_v1.py` veranderde. De 145 uitgevoerde regels en 30 uitgevoerde
+vertakkingen bleven gelijk. De overige twaalf modules zijn ongewijzigd.
+De herstelproef in `tests/test_source_recovery_workplace.py` controleert de
+paginaverantwoording met compacte opslag, een onbevoegde gebruiker en herstart.
 
 ## Standaardweergave van Nox (MET-360)
 
@@ -269,3 +267,11 @@ python -m pytest -q tests/characterization
 ```
 
 Een golden-update gebeurt uitsluitend bewust met `--record-characterization`, gevolgd door inhoudelijke beoordeling van de gewijzigde golden-bestanden. Aanvullende repositorychecks: repository-preflight PASS, architecture-boundaries PASS, change-contract-validatie PASS, release-control-preflight PASS en de bestaande architectuurtests groen. De volledige bestaande repositorysuite is niet als groen geclaimd; dit bewijs betreft de nieuwe karakteriseringstests en deze afzonderlijke repositorychecks.
+
+### MET-457 · Verwerkingsspoor
+
+De 35 karakteriseringstests blijven groen. In `source_selection_ui_v1.py` stijgt het aantal uitgevoerde regels door de import op moduleniveau van 145 naar 146.
+De download valt buiten deze scenario’s. De extra lezing en de controle op een verdwenen document
+voegen per saldo vijf onuitgevoerde regels en twee onuitgevoerde takken toe. De volgende routes verschuiven.
+De HTTP-tests in `tests/test_processing_trace_compact.py` controleren afzonderlijk de poging na herstart,
+de begrenzing van checkpoints en de toegang bij intrekking van een toewijzing.

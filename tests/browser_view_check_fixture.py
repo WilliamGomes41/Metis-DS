@@ -10,6 +10,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from tests.browser_postgres_support import browser_application
+from tests.production_support import restart_production
 from tests.test_availability_repair import accounts, bind, provider
 from tests.test_azure_source_processing import ImmutableBlobFixture
 from tests.test_view_check_postgres import configure
@@ -20,15 +21,13 @@ app = browser_application('view-check-browser', processing_binder=lambda state: 
 console = app.state.operations_kernel
 author, reviewer = accounts(console)
 
-
 bind(console, provider)
 receipt = console.ingest(actor_id=author, filename='fixture.html', content_type='text/html',
     data=b'<html><body><p>Gebruik geen zalf.</p></body></html>', ingest_kind='new',
     title='Single passage', version='1', date='2026-10-21', live_url='',
     class_='richtlijn', family='fixture', named_reviewers=[reviewer])
-# The second scenario installs its own source-context provider and contract.
-console._pre_review_semantic_bound = False
-_, _, source_reviewer, _, _, command = _system(console.runtime / 'mixed-source', console=console)
+# Keep the second provider isolated while sharing the committed test database.
+_, _, source_reviewer, _, _, command = _system(console.runtime / 'mixed-source', console=restart_production(console))
 configure(app, console, None, console.runtime / 'private-test-evidence',
           origin=os.environ['METIS_BROWSER_BASE'], module=os.environ['METIS_PLAYWRIGHT_MODULE'],
           browser=os.environ['METIS_BROWSER_EXECUTABLE'])

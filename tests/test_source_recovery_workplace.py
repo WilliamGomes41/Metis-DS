@@ -1,7 +1,10 @@
 """C: one editable workplace, unchanged native accounting/grant owners.
 
 # release-control-evidence: scope/belofte opslag concurrent stale interrupt retry version-compat recovery
-# release-control-evidence: toegang kwaliteit slop releasebewijs
+# release-control-evidence: toegang
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 from copy import deepcopy
 from html import escape
@@ -19,12 +22,14 @@ def client(console, production_app, username='author'):
     return result
 
 
-def test_page_accounting_owner_errors_and_native_restart(tmp_path, *, production_console, production_app):
+def test_page_accounting_owner_errors_and_native_restart(tmp_path, monkeypatch, *, production_console, production_app):
+    monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", "v1")
     console = production_console(root=tmp_path, processing_binder=lambda console: None)
     author, reviewer = accounts(console)
     console.create_account(username='outsider', password='fixture-only', roles=('reviewer',))
     sid = blocked_source(console, author, reviewer, 'page-accounting', pages=True)
     browser = client(console, production_app)
+    assert "_document_inputs" in console._envelope(sid)
     before = deepcopy(console._processing_history_envelope(sid))
     for url in ('/inzicht/document?document=' + sid, '/source-selection?document=' + sid):
         response = browser.get(url)
@@ -58,7 +63,8 @@ def test_page_accounting_owner_errors_and_native_restart(tmp_path, *, production
     assert 'Verantwoord; start de verwerking opnieuw.' in browser.get(response.headers['location']).text
 
 
-def test_grant_only_authorizes_and_publisher_only_caller_is_preserved(tmp_path, *, production_console, production_app):
+def test_grant_only_authorizes_and_publisher_only_caller_is_preserved(tmp_path, monkeypatch, *, production_console, production_app):
+    monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", "v1")
     console = production_console(root=tmp_path, processing_binder=lambda console: None)
     author, reviewer = accounts(console)
     sid = blocked_source(console, author, reviewer, 'recovery-grant')

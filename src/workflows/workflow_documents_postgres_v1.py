@@ -9,6 +9,7 @@ from __future__ import annotations
 from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
 from src.publication.release_scope_postgres_v1 import snapshot_history
 from src.console_performance_v1 import connect_postgres
+from src.vorming.processing_trace_v1 import MAX_TASK_TIMINGS
 
 import json
 from contextlib import contextmanager
@@ -196,26 +197,72 @@ class PostgresWorkflowDocumentStore:
     document_context = annotation_document_context_postgres_v1
     annotation_sharing = annotation_sharing_postgres_v1
 
-    def processing_trace_input(self, header):
-        """Read stored trace fields without loading model calls, raw pages or quality archives."""
-        result = self.formation_input(header)
+    def processing_trace_input(self, header, *, attempts, checkpoints):
+        """Read the export window without loading provider calls, raw pages or quality archives."""
+        if '_document_inputs' not in header:
+            return header
+        result = self.formation_input(header, trace_only=True)
         with self._connect() as con:
             rows = con.execute("""
-                SELECT a.payload - 'diagnostic' AS attempt,
+                WITH recent AS (
+                    SELECT attempt_id, payload, started_at, count(*) OVER () AS total
+                    FROM workflow.processing_attempts WHERE snapshot_id=%s
+                    ORDER BY started_at DESC, attempt_id DESC LIMIT %s
+                )
+                SELECT a.total, a.payload - 'diagnostic' AS attempt,
                        a.payload->'diagnostic'->'origin_request_id' AS origin_request_id,
                        a.payload->'diagnostic'->'origin_runtime' AS origin_runtime,
                        a.payload->'diagnostic'->'execution_runtime' AS execution_runtime,
-                       a.payload->'diagnostic'->'extraction_checkpoint' AS extraction_checkpoint,
+                       a.payload->'diagnostic'->'extraction_checkpoint'->'record_hash' AS extraction_hash,
                        a.payload->'diagnostic'->'omitted_evidence' AS omitted_evidence,
-                       (SELECT jsonb_agg(jsonb_build_object('phase', c.phase, 'at', c.recorded_at)
-                                        ORDER BY c.checkpoint_id)
-                          FROM workflow.processing_checkpoints c WHERE c.attempt_id=a.attempt_id) AS checkpoints,
-                       (SELECT c.payload->'formation_timings' FROM workflow.processing_checkpoints c
-                         WHERE c.attempt_id=a.attempt_id AND c.payload ? 'formation_timings'
-                         ORDER BY c.checkpoint_id DESC LIMIT 1) AS formation_timings
-                FROM workflow.processing_attempts a WHERE a.snapshot_id=%s ORDER BY a.started_at,a.attempt_id
-            """, (header['snapshot_id'],)).fetchall()
-        result['processing_attempts'] = [{**row.pop('attempt'), 'diagnostic': row} for row in rows]
+                       timings.events AS formation_timings,
+                       COALESCE(NULLIF(a.payload->'diagnostic'->'checkpoints', 'null'), '[]') ||
+                           COALESCE(history.events, '[]') AS checkpoints,
+                       history.skipped AS _trace_skipped
+                FROM recent a
+                CROSS JOIN LATERAL (
+                    -- Each task can be measured again after its checkpoint write completes.
+                    WITH measurements AS (
+                        SELECT c.checkpoint_id, item.position, item.timing
+                        FROM workflow.processing_checkpoints c
+                        CROSS JOIN LATERAL jsonb_array_elements(
+                            CASE WHEN jsonb_typeof(c.payload->'formation_timings')='array'
+                                 THEN c.payload->'formation_timings'
+                                 ELSE jsonb_build_array(c.payload->'timing') END
+                        ) WITH ORDINALITY AS item(timing, position)
+                        WHERE c.attempt_id=a.attempt_id AND (c.payload ? 'formation_timings' OR c.payload ? 'timing')
+                        UNION ALL
+                        SELECT 0, item.position, item.timing
+                        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(
+                            a.payload->'diagnostic'->'formation_timings')='array'
+                            THEN a.payload->'diagnostic'->'formation_timings' ELSE '[]' END)
+                            WITH ORDINALITY AS item(timing, position)
+                    ), latest AS (
+                        SELECT DISTINCT ON (timing->>'phase', timing->>'task_id', timing->>'index')
+                               timing, checkpoint_id, position
+                        FROM measurements WHERE jsonb_typeof(timing)='object'
+                        ORDER BY timing->>'phase', timing->>'task_id', timing->>'index',
+                                 checkpoint_id DESC, position DESC
+                    )
+                    SELECT jsonb_agg(timing ORDER BY checkpoint_id, position) AS events
+                    FROM (SELECT * FROM latest ORDER BY checkpoint_id DESC, position DESC LIMIT %s) selected
+                ) timings
+                CROSS JOIN LATERAL (
+                    SELECT jsonb_agg(jsonb_build_object('phase', phase, 'at', recorded_at)
+                                     ORDER BY checkpoint_id) AS events,
+                           COALESCE(max(n) - count(*), 0) AS skipped
+                    FROM (SELECT checkpoint_id, phase, recorded_at, count(*) OVER () AS n
+                          FROM workflow.processing_checkpoints WHERE attempt_id=a.attempt_id
+                          ORDER BY checkpoint_id DESC LIMIT %s) c
+                ) history ORDER BY a.started_at, a.attempt_id
+            """, (header['snapshot_id'], attempts, MAX_TASK_TIMINGS, checkpoints)).fetchall()
+        result['_trace_skipped'] = rows[0]['total'] - len(rows) if rows else 0
+        result['processing_attempts'] = []
+        for row in rows:
+            attempt = row.pop('attempt')
+            row.pop('total')
+            row['extraction_checkpoint'] = {'record_hash': row.pop('extraction_hash')}
+            result['processing_attempts'].append({**attempt, 'diagnostic': row})
         return result
 
     def annotation_provenance(self, document):

@@ -11,6 +11,9 @@ from fastapi import HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from src.console_error import ConsoleError
+from src.vorming.processing_trace_v1 import (
+    MAX_ATTEMPTS, MAX_CHECKPOINTS, processing_trace, select_processing_attempt,
+)
 from src.review.review_workboard_v1 import personal_review_href
 from src.vorming.source_accounting_v1 import SOURCE_PAGE_ACCOUNTING_CATEGORIES
 from src.vorming.source_selection_v1 import (
@@ -657,6 +660,7 @@ def install(app, console, require, page, nav, esc):
             if (not result['can_start'] and status.get('state') != 'running' and status.get('formation_incomplete')
                     and 'researcher' in actor['roles'] and actor['account_id'] in envelope.get('named_reviewers', [])):
                 work_revision_url = '/review/policy?' + urlencode({'document': sid})
+            # Compact headers omit the attempt and page findings required by recovery.
             document = console._processing_command_envelope(sid)
             if href := personal_review_href(console, account=actor, envelope=document):
                 review = f'<a class="btn-primary" href="{esc(href)}">Naar Review</a>'
@@ -817,13 +821,15 @@ room.addEventListener('submit', event => {
     def processing_trace_export(request: Request, document: str = '', attempt: str | None = None,
                                 origin_request: str | None = None):
         from src.vorming.source_selection_authorization_v1 import authorize
-        from src.vorming.processing_trace_v1 import processing_trace, select_processing_attempt
         actor = require(request)
         envelope = console._envelope(document)
         authorize(console, actor['account_id'], envelope)
-        if "_document_inputs" in envelope:
-            envelope = console.workflow_document_store.processing_trace_input(envelope)
-            authorize(console, actor["account_id"], envelope)
+        store = console.workflow_document_store
+        envelope = store.processing_trace_input(envelope, attempts=MAX_ATTEMPTS, checkpoints=MAX_CHECKPOINTS)
+        current = store.get_envelope(document)
+        if current is None:
+            raise ConsoleError('unknown_snapshot')
+        authorize(console, actor['account_id'], current)
         trace = processing_trace(envelope)
         if attempt is not None or origin_request is not None:
             selection = select_processing_attempt(envelope, attempt=attempt, origin_request=origin_request)

@@ -1,7 +1,12 @@
 """Owner-derived input membership is neither new closure nor activation authority.
 
-# release-control-evidence: scope/belofte opslag concurrent stale recovery
-# release-control-evidence: toegang beschikbaarheid kwaliteit slop releasebewijs
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale recovery
+# release-control-evidence: toegang
+# release-control-evidence: beschikbaarheid
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 from copy import deepcopy
 import json
@@ -61,6 +66,7 @@ def test_quality_candidate_selection_keeps_original_order_duplicates_and_hashes(
     ref = retained(store,envelope,kind='quality_processing_run',key='indexed-quality',payload=payload)
     parts = store.read_archive_inputs(ref,envelope=envelope,roles=('meta','candidate'),object_ids=['wanted'])
     assert [p[2]['fingerprint'] for p in parts if p[0]=='candidate'] == ['first','second']
+    assert store.read_archive_inputs(ref, envelope=envelope, roles=("candidate",), object_ids=[]) == []
     assert len(encoded(parts)) < 1000
     assert encoded([p[2] for p in parts if p[0]=='candidate']) == encoded([payload['candidates'][0],payload['candidates'][2]])
     assert store.read_processing_archive(ref,envelope=envelope) == payload
@@ -119,7 +125,7 @@ def test_missing_member_or_compact_replay_is_never_empty_formation(indexed_syste
 from tests.test_formation_evidence_postgres import pending_proof  # noqa: E402, F401
 
 
-def test_original_and_activation_replay_are_bound_without_conflating_hashes(pending_proof):
+def test_original_and_activation_replay_are_bound_without_conflating_hashes(pending_proof, monkeypatch):
     _, _, writer, envelope, proof_ref = pending_proof
     store = writer.store
     with store.documents._connect() as con:
@@ -127,8 +133,18 @@ def test_original_and_activation_replay_are_bound_without_conflating_hashes(pend
                              (proof_ref['proof_id'],)).fetchone()['header']
     ref = header['capture']['replay_ref']
     store.prepare_archive_inputs(ref,envelope=envelope)
-    result = store.formation_assessment_input({**envelope,'_document_inputs':{
-        'layout':1,'formation_variant':'semantic','replay':ref,'proof_id':proof_ref['proof_id']}})
+    execute = psycopg.Connection.execute
+    statements = []
+
+    def counted(connection, query, *args, **kwargs):
+        statements.append(str(query).strip().split()[0])
+        return execute(connection, query, *args, **kwargs)
+
+    with monkeypatch.context() as measure:
+        measure.setattr(psycopg.Connection, "execute", counted)
+        result = store.formation_assessment_input({**envelope,'_document_inputs':{
+            'layout':1,'formation_variant':'semantic','replay':ref,'proof_id':proof_ref['proof_id']}})
+    assert statements == ["SELECT"]
     assert result.archive_id == ref['archive_id']
     assert result.payload_hash == ref['payload_hash']
     assert result.replay['proposal'] == store.read_processing_archive(ref,envelope=envelope)['proposal']
