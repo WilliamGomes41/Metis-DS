@@ -603,7 +603,10 @@ def _semantic_execution_before_review(
     checkpoint = (formation_context or {}).get("diagnostic_checkpoint")
     # A newly written checkpoint cannot validate the replay it is resuming.
     if field_contract_v3 and blocks and (formation_context or {}).get("resume_formation") and proposal is None:
-        if not hasattr(checkpoint, "task_results") or (existing_replay and not checkpoint.input_reference):
+        # A staged extraction can resume before the first validator input exists.
+        if not hasattr(checkpoint, "task_results") or (
+            existing_replay and checkpoint.input_reference is None and checkpoint.staged_extraction is None
+        ):
             raise ConsoleError("semantic_replay_policy_mismatch")
     validator_input = {"fragments": content_fragments, "document_id": document_id,
                        "evidence_fragments": evidence_fragments,
