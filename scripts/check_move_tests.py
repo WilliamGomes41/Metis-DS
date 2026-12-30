@@ -967,6 +967,16 @@ def helper_witnesses(path, before, after, candidates, tests, users):
     return None
 
 
+def consumers(seeds, graph):
+    reached = set(seeds)
+    while reached:
+        users = {p for p, reasons in graph.items() if p not in reached and reasons & reached}
+        if not users:
+            break
+        reached.update(users)
+    return reached
+
+
 def direct_production_files(selected, tests, changes, required):
     symbols, eager = affected(changes)
     methods = {ref.rsplit(".", 1)[-1] for ref in required}
@@ -1043,10 +1053,15 @@ def contract_plan(paths, tests, selected, changed, changes, previous, required, 
                 return None
             nodes.extend(matrix)
     # A removed name has callers but no surviving signature in required.
-    direct_files = direct_production_files(selected, tests, changes, required).intersection(paths)
+    production = direct_production_files(selected, tests, changes, required)
+    evidence = {p: reasons - {root} for p, reasons in selected.items()}
+    # A new helper already requires uniform calls and a direct witness above.
+    # Preserve all callers of existing support code, including re-exports.
+    fresh = {p for p in helpers if previous(p) is None}
+    support = production - set(paths) - fresh
+    direct_files = (production | consumers(support, evidence)).intersection(paths)
     nodes = [node for node in nodes if "::" not in node or node.split(":")[0] not in direct_files]
     nodes.extend(sorted(direct_files - set(nodes)))
-    evidence = {p: reasons - {root} for p, reasons in selected.items()}
     files = {n.split(":")[0] for n in nodes + list(mapped)}
     if missing_evidence(evidence, files, tests, required | helpers):
         return None
@@ -1092,15 +1107,6 @@ def shared_fixture_plan(paths, tests, selected, changed, changes, previous, requ
             pending.remove(parent)
             queue.append(parent)
     modules = {module(p) for p in support}
-    def consumers(seeds, graph):
-        reached = set(seeds)
-        while reached:
-            users = {p for p, reasons in graph.items() if p not in reached and reasons & reached}
-            if not users:
-                break
-            reached.update(users)
-        return reached
-
     nodes = []
     adapters = unchanged_adapters(selected)
     full = production_files | consumers(adapters, selected)

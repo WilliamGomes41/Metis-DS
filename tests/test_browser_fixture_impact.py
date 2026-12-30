@@ -100,6 +100,13 @@ def test_combined_contract_evidence():
     data["selected"][legacy].add("src.writer.legacy")
     assert legacy in move.contract_plan(**data)
     data = scope()
+    data["tests"][ROOT] = b"from tests.support import seed"
+    data["tests"]["tests/writer_support.py"] = b"from src.writer import save\ndef upload(): save()"
+    data["tests"]["tests/adapter.py"] = b"from tests.writer_support import upload"
+    data["tests"][legacy] = b"from tests.adapter import upload\ndef test_upload(): upload()"
+    data["selected"] = move.select(data["changes"], data["tests"], data["changed"], browser={}, local_helpers=True)
+    assert legacy in move.contract_plan(**data)
+    data = scope()
     for adapter in (CLIENT, HELPER):
         data["selected"][adapter] = {"src.writer.save", "unchanged adapter src.adapter.upload"}
         assert move.contract_plan(**data) is None
