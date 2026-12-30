@@ -15,7 +15,11 @@ from tests.test_human_annotation_build_postgres import closing
 from src.operations_console_v1 import ConsoleError
 
 
-def test_export_tree_publishes_with_only_selection_and_entry_labelled(production_console, tmp_path):
+@pytest.mark.parametrize('storage', ['legacy', 'v1'])
+def test_export_tree_publishes_with_only_selection_and_entry_labelled(production_console, tmp_path, monkeypatch, storage):
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
+    if storage == 'v1':
+        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
     console = production_console(root=tmp_path, immutable_source_store=MemorySourceStore())
     accounts = _accounts(console)
     actor = accounts['researcher']['account_id']
@@ -77,7 +81,11 @@ def publish_reviewed(console, accounts, sid, *, second_required=False):
     assert result['status'] == 'PASS', result
 
 
-def test_pdf_tree_publishes_without_a_model(production_console, tmp_path):
+@pytest.mark.parametrize('storage', ['legacy', 'v1'])
+def test_pdf_tree_publishes_without_a_model(production_console, tmp_path, monkeypatch, storage):
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
+    if storage == 'v1':
+        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
     from src.vorming.decision_tree_construction_v1 import proposal_inputs
     from src.vorming.human_annotation_decision_tree_v1 import empty_entries
     import fitz
@@ -128,7 +136,11 @@ def test_pdf_tree_publishes_without_a_model(production_console, tmp_path):
     publish_reviewed(console, accounts, sid)
 
 
-def test_direct_ingest_registers_tree_for_annotation(production_console, tmp_path):
+@pytest.mark.parametrize('storage', ['legacy', 'v1'])
+def test_direct_ingest_registers_tree_for_annotation(production_console, tmp_path, monkeypatch, storage):
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
+    if storage == 'v1':
+        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
     from tests.test_decision_graph_chain import source_pdf
     console = production_console(root=tmp_path, immutable_source_store=MemorySourceStore())
     accounts = _accounts(console)
@@ -156,10 +168,13 @@ def test_direct_ingest_registers_tree_for_annotation(production_console, tmp_pat
     assert annotation.prepare(console, **scope, expected_revision=revision)['blocks']
 
 
-def test_open_tree_attempt_closes_once_and_successor_can_annotate(production_console, tmp_path):
+@pytest.mark.parametrize('storage', ['legacy', 'v1'])
+def test_open_tree_attempt_closes_once_and_successor_can_annotate(production_console, tmp_path, monkeypatch, storage):
     from src.vorming.processing_retry_v1 import reserve, now
     from src.vorming.source_processing_dispatch_v1 import retire_open_tree_attempts
     from tests.test_decision_graph_chain import source_pdf
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
+    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', storage)
     console = production_console(root=tmp_path, immutable_source_store=MemorySourceStore())
     accounts = _accounts(console)
     actor = accounts['researcher']['account_id']

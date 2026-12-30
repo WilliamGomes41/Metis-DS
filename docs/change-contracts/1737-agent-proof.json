@@ -29,7 +29,7 @@
     "AC25": "tests/test_single_document_writer.py::test_direct_ingest_ignores_retired_settings",
     "AC26": "tests/test_single_document_writer.py::test_retired_writers_stay_out_of_runtime",
     "AC27": "tests/test_lifecycle_withdrawal_recovery_v1.py::test_http_withdrawal_complete_recovery_and_open_work_resume",
-    "AC28": "tests/test_annotation_build_status_postgres.py::test_status_is_document_scoped_and_follows_durable_build_history",
+    "AC28": "tests/test_annotation_build_status_postgres.py::test_status_is_document_scoped_and_follows_durable_build_history[v1]",
     "AC29": "tests/test_1321_historical_dossiers.py::test_restart_recovers_interrupted_tree_once"
   },
   "after_deploy": {},

@@ -7,6 +7,7 @@
 # release-control-evidence: releasebewijs
 """
 
+import pytest
 from starlette.testclient import TestClient
 
 from src.operations_console_v1 import ConsoleError
@@ -19,8 +20,12 @@ from tests.test_human_annotation_build_postgres import closing, saved_source
 from tests.test_human_annotation_review_postgres import correction_request
 
 
+@pytest.mark.parametrize('storage', ['legacy', 'v1'])
 def test_status_is_document_scoped_and_follows_durable_build_history(
-        tmp_path, monkeypatch, production_console, production_app):
+        tmp_path, monkeypatch, production_console, production_app, storage):
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
+    if storage == 'v1':
+        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
     console, actor, sid, saved = saved_source(
         production_console, tmp_path, review_option='uploader_sole', context_function='supported_by',
     )
