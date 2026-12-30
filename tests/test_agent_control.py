@@ -35,6 +35,14 @@ def active():
     return linear, gh
 
 
+def shared_assignment():
+    row, gh = active()
+    row["description"] = (f"- [ ] AC1 · Delivery | bewijs: status is 200\n"
+                          f"- [ ] AC2 · Body | bewijs: payload matches input\n\n"
+                          f"AC1 = {NODE}\nAC2 = {NODE}")
+    return row, gh
+
+
 def assigned():
     return proof.assignment(*active())
 
@@ -70,6 +78,9 @@ def test_triage_remains_binding(changes):
 
 def test_each_criterion_requires_its_own_executed_test_or_open_deploy_observation(tmp_path):
     mapping = proof.validate_map(plan(), assigned())
+    assert mapping == {"AC1": NODE}
+    mapping = proof.assignment(*shared_assignment())["tests"]
+    assert mapping == {"AC1": NODE, "AC2": NODE}
     report = tmp_path / "report.xml"
     case = '<testcase classname="tests.test_example" name="test_delivery">{}</testcase>'
     report.write_text("<testsuite>" + case.format("") + "</testsuite>")
@@ -118,6 +129,15 @@ def test_separate_pdf_acceptance_is_never_database_or_criterion_proof(tmp_path, 
 def test_missing_duplicate_and_changed_acceptance_rows_are_rejected():
     with pytest.raises(ValueError):
         proof.read_json('{"AC1":1, "AC1":2}')
+    row, gh = shared_assignment()
+    original = proof.assignment(row, gh)
+    for replacement in ("", " | bewijs: status IS 200"):
+        invalid = row["description"].replace(" | bewijs: payload matches input", replacement)
+        with pytest.raises(ValueError, match="AC2"):
+            proof.assignment(dict(row, description=invalid), gh)
+    changed = row["description"].replace("matches input", "is empty")
+    with pytest.raises(proof.MapMismatch):
+        proof.validate_map(original, proof.assignment(dict(row, description=changed), gh))
     assert proof.criteria("- [ ] a\n  b") != proof.criteria("- [ ] a\n  c")
     for patch in (dict(tests={"AC2": NODE}, after_deploy={"AC1": "open"}),
                   dict(tests={"AC1": NODE + "_fake"}), dict(after_deploy={}), dict(criteria=proof.criteria("- [ ] changed")),
@@ -144,6 +164,7 @@ def test_local_push_runs_only_mapped_cases_after_required_checks(monkeypatch):
     with pytest.raises(ValueError, match="No local acceptance"):
         proof.verify_local({}, BASE)
     assert not calls
+    tests["AC3"] = NODE
     proof.verify_local(tests, BASE)
     assert calls[:-1] == [
         ["-I", "scripts/verify_local_imports.py", "--base", BASE],
@@ -156,7 +177,7 @@ def test_local_push_runs_only_mapped_cases_after_required_checks(monkeypatch):
     ]
     assert calls[-1][:3] == ["-m", "pytest", "-q"]
     assert calls[-1][3].startswith("--junitxml=")
-    assert calls[-1][4:] == list(tests.values())
+    assert calls[-1][4:] == [NODE, tests["AC2"]]
 
 
 def test_push_stops_at_first_failing_command(monkeypatch):
@@ -192,6 +213,15 @@ def vote(comments, risk=True):
 def test_risk_requires_concrete_counterexample_on_current_revision():
     assert vote([go()], risk=False) == "success"
     assert vote([review(), go()]) == "success"
+    required = {NODE, NODE + "_second"}
+    def assess(notes):
+        return control.decision(notes + [note(f"GO {HEAD}", 7)], HEAD,
+                                datetime.fromisoformat(REP), False, required, shared=required)[0]
+
+    second = note(review()["body"].replace(NODE, NODE + "_second"), 5)
+    assert assess([review()]) == "pending"
+    assert assess([second, review()]) == "success"
+    assert assess([review(), note(f"REVIEW {HEAD}\nFAIL", 4), second]) == "pending"
     for bad in (note(f"REVIEW {HEAD}", 2), note(f"REVIEW {BASE}\n{NODE}\nold", 2),
                 note(f"REVIEW {HEAD}\nother\nwrong case", 2), note(f"REVIEW {HEAD}\n{NODE}\n ", 2)):
         assert vote([bad, go()]) == "pending"
@@ -283,6 +313,20 @@ def test_complete_pr_and_recheck_after_changed_evidence():
     with pytest.raises(ValueError):
         control.reconcile(api, 20, publish)
     assert emitted[-1] == (HEAD, "failure")
+
+    api = Remote()
+    api.files[1]["filename"] = "src/example.py"
+    api.comments = [go()]
+    control.reconcile(api, 20, publish)
+    assert emitted[-1] == (HEAD, "success")
+    row, gh = shared_assignment()
+    api.linear = lambda *_: {"issue": row}
+    api.map = proof.assignment(row, gh)
+    control.reconcile(api, 20, publish)
+    assert emitted[-1] == (HEAD, "pending")
+    api.comments = [review(), go()]
+    control.reconcile(api, 20, publish)
+    assert emitted[-1] == (HEAD, "success")
 
 
 @pytest.fixture

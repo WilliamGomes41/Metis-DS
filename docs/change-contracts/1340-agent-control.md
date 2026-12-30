@@ -21,6 +21,22 @@ AC1 = tests/test_agent_control.py::test_push_ref_must_match_tested_branch_and_co
 AC2 = after-deploy
 ```
 
+**Hergebruik van tests**
+
+Zoek eerst een bestaande proef die de verwachte uitkomst daadwerkelijk controleert. Gebruik één exacte pytest-ID voor meerdere criteria als dezelfde uitvoering voor elk criterium een afzonderlijke controle bevat. Sluit elk gedeeld criterium af met ` | bewijs: ` en de specifieke gecontroleerde uitkomst. Bijvoorbeeld
+
+```text
+- [ ] AC1 · De aanvraag wordt geweigerd | bewijs: de HTTP-status is 403
+- [ ] AC2 · De bron blijft ongewijzigd | bewijs: de revisie na de aanvraag is gelijk aan de beginrevisie
+
+AC1 = tests/test_example.py::test_refused_write
+AC2 = tests/test_example.py::test_refused_write
+```
+
+De toetslijst bevat bij expliciet bewijs de criteriumhash en de hash van de genormaliseerde bewijsomschrijving, gescheiden door een dubbele punt. De selectie voert een gedeelde proef eenmaal uit en toetst het resultaat voor ieder criterium. Verschillende parameters blijven aparte gevallen. Geef vóór invoering van deze wijziging geen gedeelde koppelingen aan oudere controleversies.
+
+Controleer vóór voorbereiding per uitkomst of de bijbehorende assertie de bedoelde fout vangt. Verschillende omschrijvingen bewijzen dit op zichzelf niet. Voor iedere gedeelde test-ID is een eigen onafhankelijke REVIEW op dezelfde commit vereist, ook bij laag risico. Benoem daarin de tegenproeven voor alle bijbehorende criteria. Na een afgekeurde review of bewerkt commentaar moeten de gedeelde proeven opnieuw beoordeeld worden. GO volgt na de laatste review en CI.
+
 Voer de opdrachten voor de planning uit vanuit een vertrouwde installatie van de scripts op main. Houd de toegangsgegevens buiten de testomgeving. De regisseur heeft voor `prepare` ook schrijfrechten op het Linear-werkitem nodig. Controleer het gegenereerde bestand voordat het aan de commit wordt toegevoegd. Publiceer nooit de bronbeschrijving of ruwe testgegevens. De toetslijst bevat alleen verwijzingen, samenvattingen in de vorm van hashes en testnamen. De regisseur kan ook dezelfde geverifieerde velden via de bestaande koppelingen aan `assignment()` leveren.
 
 Maak het bestand met `python -m scripts.agent_proof map MET-211`. Bewaar de JSON als `docs/change-contracts/1340-agent-proof.json`. Gebruik voor ander werk het bijbehorende Linear-ID en GitHub-nummer.

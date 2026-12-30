@@ -68,8 +68,16 @@ def criteria(description):
         require(not re.search(r"<issue\s+[^>]*/>", prose),
                 f"AC{i}: use inline code for the issue identifier and move the link to context")
     # Hash rather than publish the Linear text. A reordered or edited row needs a new map.
-    return {f"AC{i}": hashlib.sha256(" ".join(row.split()).encode()).hexdigest()
-            for i, row in enumerate(rows, 1)}
+    hashes = {}
+    for i, row in enumerate(rows, 1):
+        normalized = " ".join(row.split())
+        digest = hashlib.sha256(normalized.encode()).hexdigest()
+        # Opt-in only. Keep the existing hash format for ordinary criteria.
+        _, marker, evidence = normalized.rpartition(" | bewijs: ")
+        if marker:
+            digest += ":" + hashlib.sha256(evidence.casefold().encode()).hexdigest()
+        hashes[f"AC{i}"] = digest
+    return hashes
 
 
 def assignment(linear, registration):
@@ -203,9 +211,20 @@ def validate_map(plan, expected, *, locations=None):
         require(isinstance(node, str) and re.fullmatch(
             r"tests/(?:\w+/)*test_\w+\.py::(?:\w+::)*test_\w+(?:\[.+\])?", node),
             f"{where} expected concrete pytest node ID or after-deploy")
-        if node in seen:
-            raise ValueError(f"{where} duplicate test for {seen[node]}")
-        seen[node] = key
+        seen.setdefault(node, []).append(key)
+    for keys in seen.values():
+        if len(keys) < 2:
+            continue
+        evidence = set()
+        for key in keys:
+            digest = plan["criteria"][key]
+            duplicate = keys[1] if key == keys[0] else key
+            where = f"line {locations[duplicate]}: {duplicate}" if locations else duplicate
+            require(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}:[a-f0-9]{64}", digest),
+                    f"{where} duplicate test for {keys[0]}: {key} requires ' | bewijs: ' with a specific assertion")
+            check = digest.split(":")[1]
+            require(check not in evidence, f"{key}: repeated assertion for shared test")
+            evidence.add(check)
     return tests
 
 
@@ -326,7 +345,7 @@ def verify_local(tests, base, measure_head=None, *, report=None):
         deadline = time.monotonic() + local_seconds()
         for command in commands:
             bounded([sys.executable, *command], deadline)
-        bounded(move_command(["--base", base, "--overlap", str(report), "--mapped", *tests.values()]), deadline)
+        bounded(move_command(["--base", base, "--overlap", str(report), "--mapped", *dict.fromkeys(tests.values())]), deadline)
         local_results(report, tests)
         require(time.monotonic() <= deadline, "Local verification exceeded its deadline")
         return
@@ -353,7 +372,7 @@ def verify_mapped(tests, *, overlap=None):
         report = Path(overlap or tmp) / "acceptance.xml"
         plugin = ["-p", "scripts.pytest_overlap"] if overlap else []
         subprocess.run([sys.executable, "-m", "pytest", "-q", f"--junitxml={report}",
-                        *plugin, *tests.values()], check=True)
+                        *plugin, *dict.fromkeys(tests.values())], check=True)
         local_results(report, tests)
 
 

@@ -1,0 +1,18 @@
+{
+  "linear": "MET-465",
+  "github": 1798,
+  "tests": {
+    "AC1": "tests/test_agent_control.py::test_missing_duplicate_and_changed_acceptance_rows_are_rejected",
+    "AC2": "tests/test_agent_control.py::test_local_push_runs_only_mapped_cases_after_required_checks",
+    "AC3": "tests/test_agent_control.py::test_each_criterion_requires_its_own_executed_test_or_open_deploy_observation",
+    "AC4": "tests/test_agent_control.py::test_complete_pr_and_recheck_after_changed_evidence"
+  },
+  "after_deploy": {},
+  "project": "4525ea99-dee6-4f82-9453-76bed428f985",
+  "criteria": {
+    "AC1": "ad15f4cf7dcfac19f3bd02eb378ae6e16ef1a1b4818439bc24c07863cd8cad1a",
+    "AC2": "cb43885cb2bad85b39f7e7ec717b4dee06c79397a6c3b8543a1a54836bfcd598",
+    "AC3": "956cd933ebe4eebd84df824f6438c8d809af8b588147f8e43cac79868fc93191",
+    "AC4": "4616df3df5b3b33e87d29e87f626695991ab3eabab22a2f74459689133cf5691"
+  }
+}
