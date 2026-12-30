@@ -54,6 +54,11 @@ def test_status_is_document_scoped_and_follows_durable_build_history(
     client = login(console)
     assert 'Er is nog geen bouwopdracht voor dit document.' in page(client)
     with console.workflow_document_store._connect() as con:
+        layout = con.execute(
+            'SELECT document_storage_version, processing_storage_version FROM workflow.documents WHERE snapshot_id=%s',
+            (sid,),
+        ).fetchone()
+        assert layout == {'document_storage_version': 1, 'processing_storage_version': 1}
         assert build.latest_build(con, sid) is None
     stopped = build.finalize(console, actor_id=actor, **closing(build.overview(console, **scope)))['attempt_id']
     assert 'Wacht op verwerking' in page(client)
