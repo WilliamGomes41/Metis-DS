@@ -12,17 +12,40 @@ from pathlib import Path
 from scripts.agent_proof import junit_identity
 from scripts.ci_test_shards import distribute
 
-WORKERS = 3
 TIMINGS = Path(__file__).resolve().parents[1] / "config/test-suite-timings.json"
 
 
+def module(target):
+    return target.partition("::")[0]
+
+
 def eligible(paths, report, routes):
-    return (os.environ.get("METIS_LOCAL_WORKERS") == str(WORKERS)
+    workers = os.environ.get("METIS_LOCAL_WORKERS")
+    modules = {module(p) for p in paths}
+    return (workers in {"3", "4"}
             and "METIS_LOCAL_DEADLINE" in os.environ and report is not None
             and not routes and os.environ.get("METIS_MEASURE_OVERLAP") != "1"
-            and len(set(paths)) >= WORKERS
-            and all("::" not in p and p.endswith(".py")
-                    and not Path(p).name.startswith("test_browser") for p in paths))
+            and len(modules) >= int(workers)
+            and (workers == "4" or all("::" not in p for p in paths))
+            and all(p.endswith(".py") and not Path(p).name.startswith("test_browser")
+                    for p in modules))
+
+
+def covers_once(paths, nodes):
+    # A selector may cover a module, class, parametrized function or exact case.
+    def matches(target, node):
+        if "[" in target:
+            return node == target
+        return (node == target or node.startswith(target + "::")
+                or ("::" in target and node.startswith(target + "[")))
+
+    seen = set()
+    for node in nodes:
+        selectors = [p for p in paths if matches(p, node)]
+        if len(selectors) != 1:
+            return False
+        seen.add(selectors[0])
+    return len(seen) == len(paths)
 
 
 def collect(paths, directory):
@@ -34,7 +57,7 @@ def collect(paths, directory):
     nodes = data["nodes"]
     if (len(set(nodes)) != len(nodes) or len(set(paths)) != len(paths)
             or len(data["context"]) != 3 or not all(data["context"])
-            or {node.partition("::")[0] for node in nodes} != set(paths)):
+            or not covers_once(paths, nodes)):
         raise ValueError("Incomplete or duplicate local test collection")
     return data
 
@@ -66,8 +89,9 @@ def run(paths, report, run_serial, check_budget, characterization):
         groups = [paths]
         if not plan["browsers"]:
             timings = json.loads(TIMINGS.read_text())["file_seconds"]
-            assignment = distribute(paths, timings, WORKERS)
-            groups = [[path for path in paths if assignment[path] == i] for i in range(WORKERS)]
+            workers = int(os.environ["METIS_LOCAL_WORKERS"])
+            assignment = distribute({module(p) for p in paths}, timings, workers)
+            groups = [[path for path in paths if assignment[module(path)] == i] for i in range(workers)]
         if not all(groups) or sorted(p for group in groups for p in group) != sorted(paths):
             raise ValueError("Incomplete local test partition")
         print(f"Local proof: {len(plan['nodes'])} tests in {len(groups)} group(s)", flush=True)
@@ -81,11 +105,12 @@ def run(paths, report, run_serial, check_budget, characterization):
         combined = ET.Element("testsuites")
         for group, file in zip(groups, files, strict=True):
             suite, = ET.parse(file).getroot()
-            expected = {node for node in plan["nodes"] if node.partition("::")[0] in group}
+            modules = {module(p) for p in group}
+            expected = {node for node in plan["nodes"] if module(node) in modules}
             verify_identities(suite, expected, plan["context"])
             combined.append(suite)
         if time.monotonic() >= deadline:
-            raise TimeoutError("Local verification exceeded five minutes. No proof.")
+            raise TimeoutError("Local verification exceeded its deadline. No proof.")
         with report.open("xb") as target:
             ET.ElementTree(combined).write(target, encoding="utf-8")
     return 0

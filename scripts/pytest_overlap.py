@@ -13,7 +13,7 @@ def collection_context(config):
     # tests/conftest.py can assign a different disposable port per process.
     # Compare the requested DSN only when the managed server is still in use.
     state = getattr(config, "_metis_postgres_state_dir", None)
-    if (inputs.get("METIS_LOCAL_WORKERS") == "3" and inputs.get("METIS_MEASURE_OVERLAP") != "1"
+    if (inputs.get("METIS_LOCAL_WORKERS") in {"3", "4"} and inputs.get("METIS_MEASURE_OVERLAP") != "1"
             and state is not None and (state / "state.json").is_file()):
         key = "METIS_TEST_POSTGRES_DSN"
         if inputs.get(key) != config._metis_postgres_dsn:

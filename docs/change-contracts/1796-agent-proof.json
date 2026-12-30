@@ -1,0 +1,16 @@
+{
+  "linear": "MET-464",
+  "github": 1796,
+  "tests": {
+    "AC1": "tests/test_parallel_local_verification.py::test_opt_in_deadline",
+    "AC2": "tests/test_parallel_local_verification.py::test_mixed_four_workers",
+    "AC3": "tests/test_parallel_local_verification.py::test_invalid_mixed_collection"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "78c390a44f1138f7704bf000e11232ffe00392f5a73b468083062a1c05885bff",
+    "AC2": "5901eb0edf41469325af58e9f1b56f119bcd4e0d268a5921565d9e6b907d9f97",
+    "AC3": "dc694feff9301b2445605d050dcfe3794c1cbd7738025d98fc236e01aee03766"
+  }
+}
