@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from src.vorming import processing_trace_v1, source_selection_ui_v1
 from src.workflows.formation_task_store_v1 import FormationTaskStore
+from src.workflows.operational_document_inputs_v1 import OperationalDocumentInputs
 from src.vorming.source_processing_dispatch_v1 import SourceProcessingDispatcher
 from tests.decision_graph_native_support import receive_tree, reserve_tree_source
 from tests.production_support import restart_production
@@ -94,7 +95,7 @@ def test_semantic_trace_skips_proposal(tmp_path, production_console, monkeypatch
     console, sid, *_ = system(tmp_path, production_console=production_console)
     header = console._envelope(sid)
     assert header['_document_inputs']['formation_variant'] == 'semantic'
-    assessment = console.workflow_document_store.formation_input(header)
+    assessment = OperationalDocumentInputs.formation_input(console.workflow_document_store, header)
     assert 'proposal' in assessment['semantic_replay']
     read = FormationTaskStore.read_archive_inputs
 
