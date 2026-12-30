@@ -581,7 +581,8 @@ def browser_nodes(path, old, source, reasons, browser, changed, changes):
         body = ast.unparse(tree)
         launches = [n for n in ast.walk(fn) if isinstance(n, ast.BinOp)
                     and ast.unparse(n) == "fixture + ':app'"]
-        if (old != source or len(launches) != 1 or fn.decorator_list
+        if (old != source or len(launches) != 1
+                or any(ast.unparse(d) != "pytest.mark.browser(requires='executable')" for d in fn.decorator_list)
                 or any(name.split(".")[-1] in body for name in fixtures)):
             return [path]
     matched = set()
@@ -913,7 +914,11 @@ def helper_witnesses(path, before, after, candidates, tests):
                        for a in n.names if not a.asname}
             calls = {n.func.id for n in ast.walk(fn) if isinstance(n, ast.Call)
                      and isinstance(n.func, ast.Name)}
-            hit = needed & imports & calls
+            rebound = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))}
+            rebound.update(n.arg for n in ast.walk(fn) if isinstance(n, ast.arg))
+            rebound.update(n.name for n in ast.walk(fn) if isinstance(n, (ast.FunctionDef, ast.ClassDef)))
+            rebound.update(name for name, target in bindings(tree, file) if target is None)
+            hit = (needed & imports & calls) - rebound
             if (set(new) == {"run"} and ast.unparse(ast.parse(after)).endswith("if __name__ == '__main__':\n    run()")
                     and any(isinstance(n, ast.List) and len(n.elts) >= 3
                             and ast.unparse(n.elts[0]) == "sys.executable"
@@ -974,7 +979,11 @@ def contract_plan(paths, tests, selected, changed, changes, previous, required, 
         if direct:
             if p not in paths or not p.startswith("tests/test_browser_"):
                 return None
-            matrix = browser_nodes(p, previous(p), tests[p], direct, browser, changed, changes)
+            # Other unmodified rows are indirect CI consumers. A separate
+            # launcher dependency (e.g. a shared seed) prevents narrowing.
+            signals = {r for r in reasons - {root}
+                       if r in changed or not re.fullmatch(r"tests/browser_\w+_fixture\.py", r)}
+            matrix = browser_nodes(p, previous(p), tests[p], signals, browser, changed, changes)
             if matrix == [p]:
                 return None
             nodes.extend(matrix)

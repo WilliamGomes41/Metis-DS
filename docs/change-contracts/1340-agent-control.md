@@ -43,11 +43,11 @@ Een gewijzigde Python-helper kan via de ongewijzigde `tests/conftest.py` alle te
 
 De lokale proef behoudt de toetslijst, nieuwe testbestanden, gewijzigde testfuncties met alle parameters, aanroepen van de geraakte functies en minstens één gebruiker per gewijzigde lokale hulpfunctie. Bestanden met een directe verwijzing naar een gewijzigd productiecontract blijven volledig geselecteerd, ook bij lokale aliassen of ongewijzigde tests. Dat geldt ook voor tests van productiecode waarin de aanroep van dat contract ongewijzigd bleef. Bij variabele argumenten en nieuwe of gewijzigde hulpsignaturen blijven alle directe aanroepers geselecteerd. Bij testklassen en onduidelijke afhankelijkheden op moduleniveau blijft het hele testbestand geselecteerd. Gewijzigde helpers en aanroepsignaturen moeten vanuit de gewijzigde tests bereikbaar zijn zonder de algemene conftest mee te tellen. Wijzigingen aan conftest, browserbestanden of routes behouden de gewone selectie. De afzonderlijke karakteriseringsproef en de tijdslimiet blijven gelden.
 
-### Parallelle lokale controle
-
 Bij een ongewijzigde browsermatrix draait lokaal elk script dat de gewijzigde fixture letterlijk start. Een onbekende afhankelijkheid houdt het volledige bestand in de selectie.
 
 Voor de combinatie van een gewijzigde browserfixture en indirecte selectie via de hoofdfixture van meer dan 300 testbestanden bestaat een afzonderlijke steekproef. Geef naast de toetslijst en `METIS_LOCAL_RISK` in `METIS_LOCAL_CONTRACT_CASES` extra testfuncties op, gescheiden door spaties, in de vorm `tests/test_bestand.py::test_functie`. Controleer met `--list --mapped` of alle contracten aan bod komen. De proef behoudt de gekoppelde criteria, nieuwe bestanden, directe contracttests, gebruikers van gewijzigde hulpfuncties en geraakte browserscenario’s. Overige gewijzigde tests draaien in CI. Zonder aantoonbare dekking vervalt de steekproef.
+
+### Parallelle lokale controle
 
 Bij ten minste drie onafhankelijke, volledige Python-testbestanden kun je voor voorbereiding en push `METIS_LOCAL_WORKERS=3` instellen. Gebruik de standaard seriële route als tests onderling afhankelijk zijn of dezelfde externe resources wijzigen. Ook browserproeven, losse test-ID’s, routebewijs en de afzonderlijke overlapmeting blijven serieel.
 

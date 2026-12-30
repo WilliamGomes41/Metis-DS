@@ -16,6 +16,7 @@ from scripts import check_move_tests as move
 MATRIX = "tests/test_browser_launch.py"
 FIXTURE = "tests/browser_one_fixture.py"
 SOURCE = b"""
+@pytest.mark.browser(requires="executable")
 @pytest.mark.parametrize('fixture,script', [
     ('tests.browser_one_fixture', 'first.cjs'),
     ('tests.browser_other_fixture', 'other.cjs'),
@@ -42,6 +43,12 @@ def test_uncertain_dependencies_keep_full_selection():
     for override in ({"risk": " "}, {"mapped": []}, {"extra": ""}, {"extra": CASE + "_missing"},
                      {"required": {FIXTURE, "src.writer.other"}}):
         assert move.contract_plan(**dict(scope(), **override)) is None
+    data = scope()
+    data["selected"][MATRIX].add(HELPER)
+    assert move.contract_plan(**data) is None
+    data = scope()
+    data["tests"][CLIENT] = b"from tests.support import seed\ndef test_call(): seed = lambda: None; seed()"
+    assert move.contract_plan(**data) is None
     data = scope()
     data["tests"][HELPER] += b"\ndef unseen(): pass"
     assert move.contract_plan(**data) is None
