@@ -1,7 +1,12 @@
 """Owner-derived input membership is neither new closure nor activation authority.
 
-# release-control-evidence: scope/belofte opslag concurrent stale recovery
-# release-control-evidence: toegang beschikbaarheid kwaliteit slop releasebewijs
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale recovery
+# release-control-evidence: toegang
+# release-control-evidence: beschikbaarheid
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 from copy import deepcopy
 import json
@@ -61,6 +66,7 @@ def test_quality_candidate_selection_keeps_original_order_duplicates_and_hashes(
     ref = retained(store,envelope,kind='quality_processing_run',key='indexed-quality',payload=payload)
     parts = store.read_archive_inputs(ref,envelope=envelope,roles=('meta','candidate'),object_ids=['wanted'])
     assert [p[2]['fingerprint'] for p in parts if p[0]=='candidate'] == ['first','second']
+    assert store.read_archive_inputs(ref, envelope=envelope, roles=("candidate",), object_ids=[]) == []
     assert len(encoded(parts)) < 1000
     assert encoded([p[2] for p in parts if p[0]=='candidate']) == encoded([payload['candidates'][0],payload['candidates'][2]])
     assert store.read_processing_archive(ref,envelope=envelope) == payload
