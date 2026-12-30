@@ -62,6 +62,18 @@ def test_uncertain_dependencies_keep_full_selection():
     assert move.contract_plan(**data) is None
     assert not move.uniform_new_calls(HELPER, "seed", data["tests"], [CLIENT])
     data = scope()
+    for signature, values, first, pair in [("*args", "args", "1", "1, 2"),
+                                            ("**kwargs", "kwargs.values()", "a=1", "a=1, b=2")]:
+        data = scope()
+        data["tests"][ROOT] = b"from tests.support import seed"
+        data["tests"][HELPER] = f"def seed({signature}): value, = {values}".encode()
+        data["tests"][CLIENT] = (f"from tests.support import seed\ndef test_call(): seed({first})\n"
+                                 f"def test_pair(): seed({pair})").encode()
+        data["selected"] = move.select(data["changes"], data["tests"], data["changed"], browser={}, local_helpers=True)
+        data["previous"] = {MATRIX: SOURCE, FIXTURE: b"app = old()",
+                            HELPER: f"def seed({signature}): return len({values})".encode()}.get
+        assert move.contract_plan(**data) is None
+    data = scope()
     data["tests"][HELPER] += b"\ndef unseen(): pass"
     assert move.contract_plan(**data) is None
 
