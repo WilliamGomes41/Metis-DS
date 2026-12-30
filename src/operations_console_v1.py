@@ -23,6 +23,7 @@ from src.ingest.unpublished_deletion_v1 import (
     UNPUBLISHED_DELETE_EVENT as UNPUBLISHED_DELETE_EVENT,
     unpublished_delete_permitted as unpublished_delete_permitted,
 )
+from src.vorming.processing_retry_v1 import require_task_storage
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 from src.request_diagnostics_v1 import diagnostic_clock, diagnostic_phase, diagnostic_since
 from src.utc_clock import utc_now
@@ -918,7 +919,7 @@ class OperationsConsole:
             raise
 
     def _execute_source_attempt(self, *, actor_id, snapshot_id, attempt, deadline):
-        from src.vorming.processing_retry_v1 import assert_active, now, require_task_storage
+        from src.vorming.processing_retry_v1 import assert_active, now
         from src.vorming.source_selection_authorization_v1 import authorize
         # Denial precedes the failure recorder: a forged or revoked caller must
         # not claim/fail another actor's accepted attempt.
