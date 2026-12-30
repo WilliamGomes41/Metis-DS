@@ -391,3 +391,6 @@ def test_dispatch_scans_only_task_storage(tmp_path, production_console, monkeypa
     assert store.dispatched_snapshot_ids(clock=now()) == [current]
     assert store.dispatched_snapshot_ids(clock=now(), limit=1, after_snapshot=current) == [current]
     assert [(sid, row['attempt_id']) for sid, row in pending(console)] == [(current, attempt['attempt_id'])]
+    # A stale expiry candidate must never dispatch an inline attempt under lock.
+    monkeypatch.setattr(store, 'dispatched_snapshot_ids', lambda **kwargs: [old])
+    assert pending(console) == []

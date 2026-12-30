@@ -76,6 +76,8 @@ def pending(console, *, limit=None, after_snapshot=None):
             expire_running(envelope, now())
             if envelope.get("processing_attempts") != before:
                 console._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
+            if envelope.get("processing_storage") != "task-v1":
+                continue  # Historical attempts can expire but cannot be dispatched.
             for attempt in envelope.get("processing_attempts") or []:
                 if (attempt["state"] == "running"
                         and (attempt.get("dispatch") or {}).get("state") == "pending"):
