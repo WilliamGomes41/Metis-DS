@@ -1,0 +1,16 @@
+{
+  "linear": "MET-454",
+  "github": 1782,
+  "tests": {
+    "AC1": "tests/test_formation_revision_postgres.py::test_large_revision",
+    "AC2": "tests/test_formation_revision_postgres.py::test_existing_context",
+    "AC3": "tests/test_formation_revision_postgres.py::test_short_revision"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "b3c447b89c77c2187ec83ccc1b2900849965a57b66140c81e373100c72182bbd",
+    "AC2": "d678464f43aac5cec4e5d8242468d95b6bb9091307f83e63c77a88b625c13f57",
+    "AC3": "ff765325eee0850c6b5b99af187a77abbd0287f26f814551f53ba65203b34d0d"
+  }
+}
