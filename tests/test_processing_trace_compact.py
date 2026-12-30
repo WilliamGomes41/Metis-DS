@@ -10,7 +10,7 @@
 """
 from fastapi.testclient import TestClient
 
-from src.vorming import processing_trace_v1
+from src.vorming import processing_trace_v1, source_selection_ui_v1
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.vorming.source_processing_dispatch_v1 import SourceProcessingDispatcher
 from tests.decision_graph_native_support import receive_tree, reserve_tree_source
@@ -36,6 +36,7 @@ def compact_document(production_console, monkeypatch):
 
 def test_compact_trace_after_restart(production_console, production_app, monkeypatch):
     console, sid, attempt_id = compact_document(production_console, monkeypatch)
+    monkeypatch.setattr(source_selection_ui_v1, 'MAX_CHECKPOINTS', 1)
     monkeypatch.setattr(processing_trace_v1, 'MAX_CHECKPOINTS', 1)
     with console.workflow_document_store._connect() as con:
         FormationTaskStore.checkpoint(con, attempt_id, 'model_request', {})

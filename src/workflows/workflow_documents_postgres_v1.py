@@ -196,6 +196,49 @@ class PostgresWorkflowDocumentStore:
     document_context = annotation_document_context_postgres_v1
     annotation_sharing = annotation_sharing_postgres_v1
 
+    def processing_trace_input(self, header, *, attempts, checkpoints):
+        """Read the export window without loading provider calls, raw pages or quality archives."""
+        if '_document_inputs' not in header:
+            return header
+        result = self.formation_input(header, trace_only=True)
+        with self._connect() as con:
+            rows = con.execute("""
+                WITH recent AS (
+                    SELECT attempt_id, payload, started_at, count(*) OVER () AS total
+                    FROM workflow.processing_attempts WHERE snapshot_id=%s
+                    ORDER BY started_at DESC, attempt_id DESC LIMIT %s
+                )
+                SELECT a.total, a.payload - 'diagnostic' AS attempt,
+                       a.payload->'diagnostic'->'origin_request_id' AS origin_request_id,
+                       a.payload->'diagnostic'->'origin_runtime' AS origin_runtime,
+                       a.payload->'diagnostic'->'execution_runtime' AS execution_runtime,
+                       a.payload->'diagnostic'->'extraction_checkpoint'->'record_hash' AS extraction_hash,
+                       a.payload->'diagnostic'->'omitted_evidence' AS omitted_evidence,
+                       COALESCE((SELECT c.payload->'formation_timings' FROM workflow.processing_checkpoints c
+                         WHERE c.attempt_id=a.attempt_id AND c.payload ? 'formation_timings'
+                         ORDER BY c.checkpoint_id DESC LIMIT 1),
+                         a.payload->'diagnostic'->'formation_timings') AS formation_timings,
+                       COALESCE(NULLIF(a.payload->'diagnostic'->'checkpoints', 'null'), '[]') ||
+                           COALESCE(history.events, '[]') AS checkpoints,
+                       history.skipped AS _trace_skipped
+                FROM recent a CROSS JOIN LATERAL (
+                    SELECT jsonb_agg(jsonb_build_object('phase', phase, 'at', recorded_at)
+                                     ORDER BY checkpoint_id) AS events,
+                           COALESCE(max(n) - count(*), 0) AS skipped
+                    FROM (SELECT checkpoint_id, phase, recorded_at, count(*) OVER () AS n
+                          FROM workflow.processing_checkpoints WHERE attempt_id=a.attempt_id
+                          ORDER BY checkpoint_id DESC LIMIT %s) c
+                ) history ORDER BY a.started_at, a.attempt_id
+            """, (header['snapshot_id'], attempts, checkpoints)).fetchall()
+        result['_trace_skipped'] = rows[0]['total'] - len(rows) if rows else 0
+        result['processing_attempts'] = []
+        for row in rows:
+            attempt = row.pop('attempt')
+            row.pop('total')
+            row['extraction_checkpoint'] = {'record_hash': row.pop('extraction_hash')}
+            result['processing_attempts'].append({**attempt, 'diagnostic': row})
+        return result
+
     def annotation_provenance(self, document):
         # Only use the exact revisions from the authorized overview, even during concurrent edits.
         with self._connect() as con:
