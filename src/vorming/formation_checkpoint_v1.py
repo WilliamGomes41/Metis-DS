@@ -29,7 +29,10 @@ class TaskCheckpointWriter:
         self.store = FormationTaskStore(console.workflow_document_store)
         self.attempt_id = attempt["attempt_id"]
         self.expected_revision = attempt['expected_revision']
+        from src.workflows.formation_evidence_v1 import available
         with self.store.documents._connect() as con:
+            if not available(con):
+                raise ConsoleError('formation_evidence_storage_required')
             self.source_envelope = con.execute('SELECT snapshot_id,source_id,document_id,source_sha256 AS sha256,'
                 'source_version AS version,content_kind,logical_document_id,working_revision_id '
                 'FROM workflow.documents WHERE snapshot_id=%s', (snapshot_id,)).fetchone()
@@ -258,10 +261,7 @@ class TaskCheckpointWriter:
     def stage_extraction(self, record):
         """Keep active Review input intact while preparing a successor result."""
         from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
-        from src.workflows.formation_evidence_v1 import available
         with self.store.documents._connect() as con:
-            if not available(con):
-                return False
             current = con.execute('SELECT formation_evidence_id,document_storage_version FROM workflow.documents WHERE snapshot_id=%s',
                                   (self.snapshot_id,)).fetchone()
         if not current or (current['formation_evidence_id'] is None and current['document_storage_version']==0):
@@ -330,8 +330,7 @@ class TaskCheckpointWriter:
             committed = self.store.commit_task(con,context_id=self.input_reference["context_id"],ranges=task["target_spans"],
                 payload=payload,attempt_id=self.attempt_id,claim_token=self.claim_token)
             self._commit_cursor(active)
-            if call_ref is not None:
-                self.store.checkpoint(con,self.attempt_id,'formation_call',{'call_ref':call_ref})
+            self.store.checkpoint(con,self.attempt_id,'formation_call',{'call_ref':call_ref})
             if committed:
                 active["formation_progress_made"] = True
             active.setdefault("diagnostic", {})["phase"] = "proposal_received"
@@ -340,22 +339,15 @@ class TaskCheckpointWriter:
         self.committed_this_worker = True
 
     def _archive_calls(self, calls, label):
-        from src.workflows.formation_evidence_v1 import available
         from src.vorming.semantic_replay_v1 import stable_json_hash
-        with self.store.documents._connect() as con:
-            if not available(con):
-                return None
         prepared = self.store.prepare_processing_archive(self.source_envelope, kind='semantic_replay',
             record_key=label + ':' + self.attempt_id + ':' + stable_json_hash(calls),
             observed_revision=self.expected_revision, payload={'calls':calls})
         return self.store.retain_processing_archive(prepared)
 
     def begin_formation_calls(self, evidence, *, resuming):
-        from src.workflows.formation_evidence_v1 import call_sequence, available
+        from src.workflows.formation_evidence_v1 import call_sequence
         from src.workflows.processing_archives_v1 import encoded
-        with self.store.documents._connect() as con:
-            if not available(con):
-                return
         prior = self.store.active_replay_input(self.console._envelope(self.snapshot_id))
         expected = call_sequence(prior.get('provider_evidence') or {}) if resuming else []
         expected += [row['evidence'] for row in self.task_results()]
@@ -364,9 +356,8 @@ class TaskCheckpointWriter:
         if encoded(expected) != encoded(actual):
             raise ConsoleError('formation_evidence_call_basis_changed')
         reference = self._archive_calls(actual, 'basis')
-        if reference is not None:
-            with self._locked() as (con, active):
-                self.store.checkpoint(con,self.attempt_id,'formation_call_basis',{'call_ref':reference})
+        with self._locked() as (con, active):
+            self.store.checkpoint(con,self.attempt_id,'formation_call_basis',{'call_ref':reference})
 
     def final_validation(self, proposal):
         """Bind the one successful joint gate to the exact committed result set."""
@@ -374,12 +365,10 @@ class TaskCheckpointWriter:
         from src.vorming.attempt_diagnostics_v1 import validator_identity
         if not self.input_reference:
             raise ConsoleError("formation_input_required")
-        from src.workflows.formation_evidence_v1 import available
         with self.store.documents._connect() as con:
-            version = 3 if available(con) else 2
             rows = con.execute("SELECT ranges_hash,result_hash FROM workflow.formation_task_results "
                                "WHERE context_id=%s ORDER BY ranges_hash",(self.input_reference["context_id"],)).fetchall()
-        evidence = {"version":version,"result_set_hash":stable_json_hash(rows),
+        evidence = {"version":3,"result_set_hash":stable_json_hash(rows),
                     "proposal_hash":stable_json_hash(proposal),"validator_identity":validator_identity()}
         with self._locked() as (con, active):
             current = con.execute("SELECT ranges_hash,result_hash FROM workflow.formation_task_results "
@@ -395,11 +384,8 @@ class TaskCheckpointWriter:
 
     def seal_formation(self, replay):
         """Producer hook after complete accounting, before object activation."""
-        from src.workflows.formation_evidence_v1 import available, capture
+        from src.workflows.formation_evidence_v1 import capture
         from src.vorming.semantic_replay_v1 import stable_json_hash
-        with self.store.documents._connect() as con:
-            if not available(con):
-                return
         if not self.input_reference:
             raise ConsoleError('formation_input_required')
         envelope = self.console._envelope(self.snapshot_id)
