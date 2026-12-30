@@ -13,7 +13,8 @@ import os
 
 from fastapi.testclient import TestClient
 
-from tests.test_availability_repair import accounts, login, state, upload
+from src.console_error import ConsoleError
+from tests.test_availability_repair import accounts, bind, login, state, upload
 from tests.test_bounded_processing_lifecycle import command
 
 SETTINGS = ("METIS_DOCUMENT_INPUT_STORAGE", "METIS_FORMATION_TASK_STORAGE")
@@ -104,3 +105,27 @@ def test_reviewer_cannot_reserve_direct_ingest(tmp_path, production_console):
                           command_id="ingest-" + sid, expected_revision=console.objects_revision(sid))
     assert denied.value.code == "researcher_role_required"
     assert_single_receipt(console, 0)
+
+
+def test_repeated_direct_ingest_reports_stored_failure_without_new_attempt(tmp_path, production_console):
+    console = state(tmp_path, production_console=production_console)
+    request = command(*accounts(console))
+    calls = []
+
+    def fail(*args):
+        calls.append(True)
+        raise ConsoleError('pre_review_llm_connection_failed')
+
+    bind(console, fail)
+    first = console.ingest(**request)
+    assert calls
+    initial_calls = len(calls)
+    restarted = state(tmp_path, production_console=production_console)
+    bind(restarted, fail)
+    before = restarted._processing_history_envelope(first['snapshot_id'])
+    repeated = restarted.ingest(**request)
+    assert repeated['snapshot_id'] == first['snapshot_id']
+    assert repeated['processing_blocker'] == first['processing_blocker'] == 'pre_review_llm_connection_failed'
+    assert restarted._processing_history_envelope(first['snapshot_id']) == before
+    assert_single_receipt(restarted, 1)
+    assert len(calls) == initial_calls

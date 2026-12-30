@@ -27,10 +27,17 @@ def receive_document(
         console, upload, boundary=boundary, guard=guard, store_source=store_source,
         clock=clock, console_version=console_version, start_processing=start_processing,
     )
-    if not created or not start_processing:
+    if not start_processing:
+        return receipt
+    sid = receipt["snapshot_id"]
+    if not created:
+        # The document header can still say "not started" after a failed task.
+        current = console._processing_command_envelope(sid)
+        latest = next(reversed(current.get("processing_attempts") or []), {})
+        if latest.get("state") == "failed" and latest.get("error_code"):
+            return {**receipt, "processing_blocker": latest["error_code"]}
         return receipt
     actor_id = upload.actor_id
-    sid = receipt["snapshot_id"]
     attempt, fresh = console.reserve_source_selection(
         actor_id=actor_id, snapshot_id=sid, command_id="ingest-" + sid,
         expected_revision=store.revision_for_rows([]),
