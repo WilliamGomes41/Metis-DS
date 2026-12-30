@@ -28,7 +28,9 @@
     "AC24": "tests/test_single_document_writer.py::test_web_receipt_without_settings",
     "AC25": "tests/test_single_document_writer.py::test_direct_ingest_ignores_retired_settings",
     "AC26": "tests/test_single_document_writer.py::test_retired_writers_stay_out_of_runtime",
-    "AC27": "tests/test_lifecycle_withdrawal_recovery_v1.py::test_http_withdrawal_complete_recovery_and_open_work_resume"
+    "AC27": "tests/test_lifecycle_withdrawal_recovery_v1.py::test_http_withdrawal_complete_recovery_and_open_work_resume",
+    "AC28": "tests/test_annotation_build_status_postgres.py::test_status_is_document_scoped_and_follows_durable_build_history[v1]",
+    "AC29": "tests/test_1321_historical_dossiers.py::test_restart_recovers_interrupted_tree_once"
   },
   "after_deploy": {},
   "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
@@ -59,6 +61,8 @@
     "AC24": "f5f274071ab1558bf48e864f64c3d20db8f14261895e8d1aa018e26acb102e09",
     "AC25": "1da2460919c319620459157006eb21d88b792753042f025d0a58d0ca6738fe15",
     "AC26": "a9e3bd49b555e842b16e2075f2ada2981a9c49b737ab6a506e5db3d2a0909c0a",
-    "AC27": "a726af8efbe5097f6fe18e5371ed9c03a878cc8168e0ff6e0ed420ec48e1057d"
+    "AC27": "a726af8efbe5097f6fe18e5371ed9c03a878cc8168e0ff6e0ed420ec48e1057d",
+    "AC28": "dada8dcda27ab7822b0952129af8f10c1d82dbc378d3e29d77e8a4f7a83b829d",
+    "AC29": "b30b63a00b5ee5e761186ad80dbfca2dcda13285ee3d01211971ecdb2a785b3e"
   }
 }

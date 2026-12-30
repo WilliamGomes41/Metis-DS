@@ -20,13 +20,6 @@ def _quality_candidates(con, snapshot_id, attempt):
               JOIN workflow.processing_archives a
                 ON a.archive_id = r.archive_id AND a.snapshot_id = r.snapshot_id
              WHERE r.snapshot_id = %(snapshot)s AND r.kind = 'quality_processing_run'
-            UNION ALL
-            SELECT run
-              FROM workflow.documents d
-              CROSS JOIN LATERAL jsonb_array_elements(
-                  COALESCE(NULLIF(d.envelope_payload->'quality_processing_runs', 'null'), '[]')
-              ) AS legacy(run)
-             WHERE d.snapshot_id = %(snapshot)s AND d.document_storage_version = 0
         )
         SELECT ARRAY(
             SELECT candidate->>'object_id'
