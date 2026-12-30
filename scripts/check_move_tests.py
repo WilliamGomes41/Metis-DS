@@ -555,7 +555,8 @@ def browser_nodes(path, old, source, reasons, browser, changed, changes):
     """Only specialize the repository's literal fixture/Chromium matrix."""
     if not old or any(r != "changed" and not r.startswith(("route ", "tests/")) for r in reasons):
         return [path]
-    functions = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)]
+    tree = ast.parse(source)
+    functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
     if len(functions) != 1 or not functions[0].name.startswith("test_"):
         return [path]
     fn = functions[0]
@@ -573,6 +574,18 @@ def browser_nodes(path, old, source, reasons, browser, changed, changes):
         return [path]
     if len(set(rows)) != len(rows):
         return [path]
+    fixtures = {module(p): p for p in reasons & set(changed)
+                if re.fullmatch(r"tests/browser_\w+_fixture\.py", p)}
+    if fixtures:
+        fn.decorator_list.remove(marks[0])
+        body = ast.unparse(tree)
+        launches = [n for n in ast.walk(fn) if isinstance(n, ast.BinOp)
+                    and ast.unparse(n) == "fixture + ':app'"]
+        if (old != source or len(launches) != 1
+                or any(ast.unparse(d) != "pytest.mark.browser(requires='executable')" for d in fn.decorator_list)
+                or any(name.split(".")[-1] in body for name in fixtures)):
+            return [path]
+    matched = set()
     probes = {}
     modified = set()
     for fixture, script in rows:
@@ -581,6 +594,9 @@ def browser_nodes(path, old, source, reasons, browser, changed, changes):
         if before is None or after is None:
             return [path]
         node = f"{path}::{fn.name}[{fixture}-{script}]"
+        if fixture in fixtures:
+            matched.add(fixtures[fixture])
+            modified.add(node)
         if ast.dump(before) != ast.dump(after):
             modified.add(node)
         # Keep calls to subsidiary scripts in their guarded case. Literal
@@ -597,7 +613,7 @@ def browser_nodes(path, old, source, reasons, browser, changed, changes):
                     counts.keys, counts.values = [], []
         probes[node + ".py"] = ast.unparse(after) + "\n" + repr(script)
     links = browser_links(changes, changed, probes, browser, None)
-    if not reasons - {"changed"} <= set().union(*(links.get(k, set()) for k in probes)):
+    if not reasons - {"changed"} - matched <= set().union(*(links.get(k, set()) for k in probes)):
         return [path]
     return [k[:-3] for k in probes if k in links or k[:-3] in modified] or [path]
 
@@ -863,6 +879,226 @@ def unchanged_helpers(path, before, after):
         affected_names.update(callers)
 
 
+def launches_module(statements, path, source):
+    """Recognize the subprocess probe launched with python -m."""
+    if not ast.unparse(ast.parse(source)).endswith("if __name__ == '__main__':\n    run()"):
+        return False
+    commands = {n.value.args[0].id for block in statements if isinstance(block, ast.With)
+                for n in block.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                and ast.unparse(n.value.func) == "subprocess.Popen" and n.value.args
+                and isinstance(n.value.args[0], ast.Name)}
+    return any(isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+               and n.targets[0].id in commands and isinstance(n.value, ast.List) and len(n.value.elts) >= 3
+               and ast.unparse(n.value.elts[0]) == "sys.executable"
+               and all(isinstance(e, ast.Constant) for e in n.value.elts[1:3])
+               and [e.value for e in n.value.elts[1:3]] == ["-m", module(path)] for n in statements)
+
+
+def uniform_new_calls(path, name, tests, users):
+    """Only sample a new module if direct callers all use the same argument shape."""
+    shapes = set()
+    for user in users:
+        tree = ast.parse(tests[user])
+        if not any(isinstance(n, ast.ImportFrom) and n.module == module(path)
+                   and any(a.name == name and not a.asname for a in n.names) for n in ast.walk(tree)):
+            return False
+        uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == name]
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and n.func in uses]
+        if not calls or len(calls) != len(uses):
+            return False
+        for call in calls:
+            if any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
+                return False
+            shapes.add((len(call.args), tuple(sorted(k.arg for k in call.keywords))))
+    return len(shapes) == 1
+
+
+def helper_witnesses(path, before, after, candidates, tests, users):
+    """Require a direct caller for every changed top-level function."""
+    def split(source):
+        functions, rest = {}, []
+        for node in ast.parse(source or "").body:
+            if isinstance(node, ast.FunctionDef):
+                if node.name in functions:
+                    return {}, None
+                functions[node.name] = ast.dump(node)
+            elif not before and (isinstance(node, (ast.Import, ast.ImportFrom))
+                                 or isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)):
+                continue
+            else:
+                rest.append(ast.dump(node))
+        return functions, rest
+
+    if before is not None and signatures(ast.parse(before)) != signatures(ast.parse(after)):
+        return None
+    old, prior = split(before)
+    new, current = split(after)
+    if current is None or prior != current or old.keys() - new.keys():
+        return None
+    needed = {name for name in new if old.get(name) != new[name]}
+    if any(fn.args.vararg or fn.args.kwarg or fn.decorator_list
+           or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(fn))
+           for source in (before or "", after) for fn in ast.parse(source).body
+           if isinstance(fn, ast.FunctionDef) and fn.name in needed):
+        return None
+    if not needed or (before is None and not all(uniform_new_calls(path, n, tests, users) for n in needed)):
+        return None
+    witnesses = []
+    for case in candidates:
+        file, name = case.split("::")
+        tree = ast.parse(tests[file])
+        for fn in tree.body:
+            if not isinstance(fn, ast.FunctionDef) or fn.name != name:
+                continue
+            # Accept plain tests and literal pytest parameter sets only.
+            if any(not isinstance(d, ast.Call) or ast.unparse(d.func) != "pytest.mark.parametrize"
+                   or d.keywords or len(d.args) != 2 for d in fn.decorator_list):
+                continue
+            try:
+                for decorator in fn.decorator_list:
+                    for arg in decorator.args:
+                        ast.literal_eval(arg)
+            except (ValueError, SyntaxError):
+                continue
+            patches = set()
+            list(references(file, tests[file], patches, local_helpers=True))
+            if any(target == module(path) or target.startswith(module(path) + ".")
+                   for target in patches if isinstance(target, str)):
+                continue
+            if any(isinstance(n, ast.Call) and
+                   getattr(n.func, "attr", getattr(n.func, "id", None)) in
+                   {"patch", "setattr", "delattr", "setitem", "delitem", "object", "mock_open"}
+                   for n in ast.walk(fn)):
+                continue
+            # A syntactic call after an early exit is not evidence.
+            prefix = []
+            for statement in fn.body:
+                if any(isinstance(n, (ast.Return, ast.Raise)) for n in ast.walk(statement)):
+                    break
+                prefix.append(statement)
+            imported = {a.name for n in [*tree.body, *prefix]
+                        if isinstance(n, ast.ImportFrom) and n.module == module(path)
+                        for a in n.names if not a.asname}
+            calls = {n.value.func.id for n in prefix if isinstance(n, ast.Expr)
+                     and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)}
+            rebound = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))}
+            rebound.update(n.arg for n in ast.walk(fn) if isinstance(n, ast.arg))
+            rebound.update(n.name for n in ast.walk(fn) if isinstance(n, (ast.FunctionDef, ast.ClassDef)))
+            rebound.update(key for key, target in bindings(tree, file) if target != f"{module(path)}.{key}")
+            rebound.update(key for n in ast.walk(fn) for key, target in imports(n, file)
+                           if target != f"{module(path)}.{key}")
+            hit = (needed & imported & calls) - rebound
+            if set(new) == {"run"} and launches_module(prefix, path, after):
+                hit |= needed
+            if hit:
+                witnesses.append(case)
+                needed -= hit
+                if not needed:
+                    return witnesses
+    return None
+
+
+def consumers(seeds, graph):
+    reached = set(seeds)
+    while reached:
+        users = {p for p, reasons in graph.items() if p not in reached and reasons & reached}
+        if not users:
+            break
+        reached.update(users)
+    return reached
+
+
+def direct_production_files(selected, tests, changes, required):
+    symbols, eager = affected(changes)
+    methods = {ref.rsplit(".", 1)[-1] for ref in required}
+
+    def production_hit(path):
+        if not selected[path].intersection(symbols | eager):
+            return False
+        patches = set()
+        refs = references(path, tests[path], patches, methods, local_helpers=True)
+        return any(ref == target or ref.startswith(target + ".")
+                   for ref in refs for target in symbols) or bool(patches & eager)
+
+    return {p for p in selected if p in tests and production_hit(p)}
+
+
+def unchanged_adapters(selected):
+    return {p for p, reasons in selected.items()
+            if any(reason.startswith("unchanged adapter ") for reason in reasons)}
+
+
+def contract_plan(paths, tests, selected, changed, changes, previous, required, mapped, risk, browser, extra):
+    """Local only. Require explicit helper cases and independent signature evidence."""
+    root = "tests/conftest.py"
+    if (not extra.strip() or not mapped or not risk.strip() or len(paths) <= LOCAL_SECONDS
+            or not changes or root not in selected or unchanged_adapters(selected)
+            or CONSOLE_STARTUP.intersection(changed)
+            or any(root not in selected[p] for p in paths)
+            or any(changed_routes(*pair) for pair in changes.values())):
+        return None
+    fixtures = {p for p in changed if re.fullmatch(r"tests/browser_\w+_fixture\.py", p)}
+    if not fixtures or not fixtures <= required or not required - fixtures:
+        return None
+    new = []
+    helpers = set()
+    for p in changed:
+        if p in changes or p in (BASELINE, "tests/characterization/REPORT.md"):
+            continue
+        if p not in tests or Path(p).name.startswith(("conftest", "test_browser")):
+            return None
+        if p in fixtures:
+            if not previous(p):
+                return None
+        elif Path(p).name.startswith("browser_"):
+            return None
+        elif p in paths:
+            if not previous(p):
+                new.append(p)
+        else:
+            helpers.add(p)
+    if not new or not helpers & selected[root]:
+        return None
+    cases = list(dict.fromkeys([n.split("[")[0] for n in mapped] + extra.split()))
+    if any(not re.fullmatch(r"tests/[\w/]+\.py::test_\w+", n) or n.split(":")[0] not in paths
+           for n in cases):
+        return None
+    nodes = include_mapped(sorted(new), extra.split())
+    for helper in sorted(helpers):
+        users = [p for p, reasons in selected.items() if helper in reasons and p in tests]
+        hits = helper_witnesses(helper, previous(helper), tests[helper], cases, tests, users)
+        if not hits:
+            return None
+        nodes = include_mapped(nodes, hits)
+    for p, reasons in selected.items():
+        direct = reasons & fixtures
+        if direct:
+            if p not in paths or not p.startswith("tests/test_browser_"):
+                return None
+            # Other unmodified rows are indirect CI consumers. A separate
+            # launcher dependency (e.g. a shared seed) prevents narrowing.
+            signals = {r for r in reasons - {root}
+                       if r in changed or not re.fullmatch(r"tests/browser_\w+_fixture\.py", r)}
+            matrix = browser_nodes(p, previous(p), tests[p], signals, browser, changed, changes)
+            if matrix == [p]:
+                return None
+            nodes.extend(matrix)
+    # A removed name has callers but no surviving signature in required.
+    production = direct_production_files(selected, tests, changes, required)
+    evidence = {p: reasons - {root} for p, reasons in selected.items()}
+    # A new helper already requires uniform calls and a direct witness above.
+    # Preserve all callers of existing support code, including re-exports.
+    fresh = {p for p in helpers if previous(p) is None}
+    support = production - set(paths) - fresh
+    direct_files = (production | consumers(support, evidence)).intersection(paths)
+    nodes = [node for node in nodes if "::" not in node or node.split(":")[0] not in direct_files]
+    nodes.extend(sorted(direct_files - set(nodes)))
+    files = {n.split(":")[0] for n in nodes + list(mapped)}
+    if missing_evidence(evidence, files, tests, required | helpers):
+        return None
+    return nodes
+
+
 def shared_fixture_plan(paths, tests, selected, changed, changes, previous, required, mapped, risk):
     """Only specialize an indirect root conftest fan-out. CI still uses select()."""
     root = "tests/conftest.py"
@@ -882,18 +1118,7 @@ def shared_fixture_plan(paths, tests, selected, changed, changes, previous, requ
         return None
     # Follow the same dependency chains used for evidence, including re-exports.
     # Exclude conftest so its global fan-out cannot stand in for an actual caller.
-    symbols, eager = affected(changes)
-    methods = {ref.rsplit(".", 1)[-1] for ref in required}
-
-    def production_hit(path):
-        if not selected[path].intersection(symbols | eager):
-            return False
-        patches = set()
-        refs = references(path, tests[path], patches, methods, local_helpers=True)
-        return any(ref == target or ref.startswith(target + ".")
-                   for ref in refs for target in symbols) or bool(patches & eager)
-
-    production_files = {p for p in selected if p in tests and production_hit(p)}
+    production_files = direct_production_files(selected, tests, changes, required)
     production_support = production_files - set(paths) - {root}
     support = helpers | production_support
     siblings = {p: unchanged_helpers(p, previous(p), tests[p]) for p in helpers - production_support}
@@ -913,18 +1138,8 @@ def shared_fixture_plan(paths, tests, selected, changed, changes, previous, requ
             pending.remove(parent)
             queue.append(parent)
     modules = {module(p) for p in support}
-    def consumers(seeds, graph):
-        reached = set(seeds)
-        while reached:
-            users = {p for p, reasons in graph.items() if p not in reached and reasons & reached}
-            if not users:
-                break
-            reached.update(users)
-        return reached
-
     nodes = []
-    adapters = {p for p, reasons in selected.items()
-                if any(reason.startswith("unchanged adapter ") for reason in reasons)}
+    adapters = unchanged_adapters(selected)
     full = production_files | consumers(adapters, selected)
     # Unchanged test files have no changed functions to narrow to. Keep their
     # independent production dependencies even across a chain of test adapters.
@@ -1261,8 +1476,14 @@ def main():
         selected = {path: reasons - {f"route {url}" for _, url in routes}
                     for path, reasons in selected.items()}
         paths = [p for p in paths if selected[p]]
-    focused = shared_fixture_plan(paths, tests, selected, changed, changes, previous, required,
-                                  args.mapped, os.environ.get("METIS_LOCAL_RISK", ""))
+    risk = os.environ.get("METIS_LOCAL_RISK", "")
+    focused = contract_plan(paths, tests, selected, changed, changes, previous, required,
+                            args.mapped, risk, browser, os.environ.get("METIS_LOCAL_CONTRACT_CASES", ""))
+    if focused:
+        print("Local contract sample only, full selection in CI:", risk)
+    else:
+        focused = shared_fixture_plan(paths, tests, selected, changed, changes, previous, required,
+                                      args.mapped, risk)
     if focused:
         local = focused
         print(f"Shared fixture: {len(local)} changed targets, {len(paths)} files in CI")
