@@ -1,0 +1,18 @@
+{
+  "linear": "MET-459",
+  "github": 1791,
+  "tests": {
+    "AC1": "tests/test_browser_fixture_impact.py::test_matrix_selects_every_matching_script",
+    "AC2": "tests/test_browser_fixture_impact.py::test_uncertain_dependencies_keep_full_selection",
+    "AC3": "tests/test_browser_fixture_impact.py::test_combined_contract_evidence",
+    "AC4": "tests/test_browser_fixture_impact.py::test_local_plan_does_not_change_ci"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "edf860e8c798a8800465e0492be05341b7aa0b0b42b87d31bf9eb9360241f54f",
+    "AC2": "c1d491e5b3610a0963725dfd0c3349e543e6ddf7df49f6642c5b86f3a3cb2f40",
+    "AC3": "6045f96742fc423e34ea38c20bb531e468b50bae5cbb78babcf9d195b862441d",
+    "AC4": "a24dc73e467ec2f0e56e931ea98b8a401c18dd8652e901e69f3718c9350d736d"
+  }
+}
