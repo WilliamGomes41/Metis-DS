@@ -62,6 +62,12 @@ def test_uncertain_dependencies_keep_full_selection():
     assert move.contract_plan(**data) is None
     assert not move.uniform_new_calls(HELPER, "seed", data["tests"], [CLIENT])
     data = scope()
+    for old, new in [(b"@contextmanager\ndef seed(): yield 1", b"def seed(): yield 1"),
+                     (b"def seed(): yield 1", b"@contextmanager\ndef seed(): yield 1")]:
+        data = scope()
+        data["previous"] = {MATRIX: SOURCE, FIXTURE: b"app = old()", HELPER: old}.get
+        data["tests"][HELPER] = new
+        assert move.contract_plan(**data) is None
     for signature, values, first, pair in [("*args", "args", "1", "1, 2"),
                                             ("**kwargs", "kwargs.values()", "a=1", "a=1, b=2")]:
         data = scope()

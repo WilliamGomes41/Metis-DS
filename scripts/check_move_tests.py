@@ -936,7 +936,8 @@ def helper_witnesses(path, before, after, candidates, tests, users):
     if current is None or prior != current or old.keys() - new.keys():
         return None
     needed = {name for name in new if old.get(name) != new[name]}
-    if any(fn.args.vararg or fn.args.kwarg or fn.decorator_list for fn in ast.parse(after).body
+    if any(fn.args.vararg or fn.args.kwarg or fn.decorator_list
+           for source in (before or "", after) for fn in ast.parse(source).body
            if isinstance(fn, ast.FunctionDef) and fn.name in needed):
         return None
     if not needed or (before is None and not all(uniform_new_calls(path, n, tests, users) for n in needed)):
