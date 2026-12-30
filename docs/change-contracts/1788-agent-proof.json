@@ -1,0 +1,14 @@
+{
+  "linear": "MET-457",
+  "github": 1788,
+  "tests": {
+    "AC1": "tests/test_processing_trace_compact.py::test_compact_trace_after_restart",
+    "AC2": "tests/test_processing_trace_compact.py::test_compact_trace_rechecks_assignment"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "5f950a5745b5c17be7f107734ada26e9922462889a50a6936734fb90be0f93d9",
+    "AC2": "755df6e3f55c61d59ebdf546454a0636ea1aa6f27f6a2f2276be2d4d34933ea1"
+  }
+}
