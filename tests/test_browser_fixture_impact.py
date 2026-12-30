@@ -54,6 +54,14 @@ def test_uncertain_dependencies_keep_full_selection():
                              b"def test_call(): from unittest.mock import Mock as seed; seed()")
     assert move.contract_plan(**data) is None
     data = scope()
+    data["tests"][CLIENT] = b"from tests.support import seed\ndef test_call():\n    def unused(): seed()"
+    assert move.contract_plan(**data) is None
+    data = scope()
+    data["tests"][HELPER] = b"def seed(arg): pass"
+    data["tests"][CLIENT] = b"from tests.support import seed\ndef test_call(): seed(1)\ndef test_legacy(): seed()"
+    assert move.contract_plan(**data) is None
+    assert not move.uniform_new_calls(HELPER, "seed", data["tests"], [CLIENT])
+    data = scope()
     data["tests"][HELPER] += b"\ndef unseen(): pass"
     assert move.contract_plan(**data) is None
 

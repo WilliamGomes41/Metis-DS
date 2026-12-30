@@ -883,8 +883,10 @@ def launches_module(fn, path, source):
     """Recognize the subprocess probe launched with python -m."""
     if not ast.unparse(ast.parse(source)).endswith("if __name__ == '__main__':\n    run()"):
         return False
-    commands = {n.args[0].id for n in ast.walk(fn) if isinstance(n, ast.Call)
-                and ast.unparse(n.func) == "subprocess.Popen" and n.args and isinstance(n.args[0], ast.Name)}
+    commands = {n.value.args[0].id for block in fn.body if isinstance(block, ast.With)
+                for n in block.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                and ast.unparse(n.value.func) == "subprocess.Popen" and n.value.args
+                and isinstance(n.value.args[0], ast.Name)}
     return any(isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
                and n.targets[0].id in commands and isinstance(n.value, ast.List) and len(n.value.elts) >= 3
                and ast.unparse(n.value.elts[0]) == "sys.executable"
@@ -892,7 +894,26 @@ def launches_module(fn, path, source):
                and [e.value for e in n.value.elts[1:3]] == ["-m", module(path)] for n in fn.body)
 
 
-def helper_witnesses(path, before, after, candidates, tests):
+def uniform_new_calls(path, name, tests, users):
+    """Only sample a new module if direct callers all use the same argument shape."""
+    shapes = set()
+    for user in users:
+        tree = ast.parse(tests[user])
+        if not any(isinstance(n, ast.ImportFrom) and n.module == module(path)
+                   and any(a.name == name and not a.asname for a in n.names) for n in ast.walk(tree)):
+            return False
+        uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == name]
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and n.func in uses]
+        if not calls or len(calls) != len(uses):
+            return False
+        for call in calls:
+            if any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
+                return False
+            shapes.add((len(call.args), tuple(sorted(k.arg for k in call.keywords))))
+    return len(shapes) == 1
+
+
+def helper_witnesses(path, before, after, candidates, tests, users):
     """Require a direct caller for every changed top-level function."""
     def split(source):
         functions, rest = {}, []
@@ -908,12 +929,14 @@ def helper_witnesses(path, before, after, candidates, tests):
                 rest.append(ast.dump(node))
         return functions, rest
 
+    if before is not None and signatures(ast.parse(before)) != signatures(ast.parse(after)):
+        return None
     old, prior = split(before)
     new, current = split(after)
     if current is None or prior != current or old.keys() - new.keys():
         return None
     needed = {name for name in new if old.get(name) != new[name]}
-    if not needed:
+    if not needed or (before is None and not all(uniform_new_calls(path, n, tests, users) for n in needed)):
         return None
     witnesses = []
     for case in candidates:
@@ -922,11 +945,11 @@ def helper_witnesses(path, before, after, candidates, tests):
         for fn in tree.body:
             if not isinstance(fn, ast.FunctionDef) or fn.name != name:
                 continue
-            imported = {a.name for n in [*tree.body, *ast.walk(fn)]
-                       if isinstance(n, ast.ImportFrom) and n.module == module(path)
-                       for a in n.names if not a.asname}
-            calls = {n.func.id for n in ast.walk(fn) if isinstance(n, ast.Call)
-                     and isinstance(n.func, ast.Name)}
+            imported = {a.name for n in [*tree.body, *fn.body]
+                        if isinstance(n, ast.ImportFrom) and n.module == module(path)
+                        for a in n.names if not a.asname}
+            calls = {n.value.func.id for n in fn.body if isinstance(n, ast.Expr)
+                     and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)}
             rebound = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))}
             rebound.update(n.arg for n in ast.walk(fn) if isinstance(n, ast.arg))
             rebound.update(n.name for n in ast.walk(fn) if isinstance(n, (ast.FunctionDef, ast.ClassDef)))
@@ -1001,7 +1024,8 @@ def contract_plan(paths, tests, selected, changed, changes, previous, required, 
         return None
     nodes = include_mapped(sorted(new), extra.split())
     for helper in sorted(helpers):
-        hits = helper_witnesses(helper, previous(helper), tests[helper], cases, tests)
+        users = [p for p, reasons in selected.items() if helper in reasons and p in tests]
+        hits = helper_witnesses(helper, previous(helper), tests[helper], cases, tests, users)
         if not hits:
             return None
         nodes = include_mapped(nodes, hits)
