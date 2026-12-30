@@ -40,8 +40,12 @@ def test_compact_trace_after_restart(production_console, production_app, monkeyp
     monkeypatch.setattr(source_selection_ui_v1, 'MAX_CHECKPOINTS', 1)
     monkeypatch.setattr(processing_trace_v1, 'MAX_CHECKPOINTS', 1)
     with console.workflow_document_store._connect() as con:
-        FormationTaskStore.checkpoint(con, attempt_id, 'model_request', {})
-        FormationTaskStore.checkpoint(con, attempt_id, 'model_response', {'text': 'private-page'})
+        first = {'task_id': 'a' * 64, 'phase': 'initial', 'index': 1, 'status': 'completed'}
+        second = {'task_id': 'b' * 64, 'phase': 'initial', 'index': 2, 'status': 'not_started'}
+        FormationTaskStore.checkpoint(con, attempt_id, 'model_request', {'formation_timings': [first]})
+        FormationTaskStore.checkpoint(con, attempt_id, 'model_response', {
+            'formation_timings': [{**first, 'checkpoint_after_seconds': 0.25}], 'text': 'private-page'})
+        FormationTaskStore.checkpoint(con, attempt_id, 'formation_accounted', {'formation_timings': [second]})
     before = console._processing_history_envelope(sid)
     stored = before['processing_attempts'][0]['diagnostic'].get('checkpoints', [])
 
@@ -59,8 +63,11 @@ def test_compact_trace_after_restart(production_console, production_app, monkeyp
         assert trace['selection'] == {'status': 'selected', 'attempt_id': attempt_id}
         assert [row['attempt_id'] for row in trace['attempts']] == [attempt_id]
         assert trace['attempts'][0]['dispatch_state'] == 'pending'
-        assert [event['phase'] for event in trace['attempts'][0]['checkpoints']] == ['model_response']
-        assert trace['attempts'][0]['omitted_checkpoints'] == 1 + len(stored)
+        assert [event['phase'] for event in trace['attempts'][0]['checkpoints']] == ['formation_accounted']
+        assert trace['attempts'][0]['omitted_checkpoints'] == 2 + len(stored)
+        timings = trace['attempts'][0]['formation_timings']
+        assert [(row['index'], row['status']) for row in timings] == [(1, 'completed'), (2, 'not_started')]
+        assert timings[0]['checkpoint_after_seconds'] == 0.25
         assert 'private-command' not in response.text
         assert 'private-page' not in response.text
     assert console._processing_history_envelope(sid) == before
