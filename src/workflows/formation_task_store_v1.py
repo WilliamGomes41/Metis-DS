@@ -86,11 +86,22 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
         self._immutable(con, "formation_inputs", "artifact_id", artifact_id,
                         ["snapshot_id", "extraction_hash"], [envelope["snapshot_id"], extraction["record_hash"]], payload)
         semantic_hash = stable_json_hash(semantic_identity)
-        context_id = stable_json_hash({"artifact_id": artifact_id, "semantic_hash": semantic_hash,
-                                       "expected_revision": expected_revision})
+        # The full concurrency token stays in the immutable input and activation
+        # gate. Only its duplicate in the PostgreSQL B-tree must fit one entry.
+        context_revision = expected_revision
+        identity = {"artifact_id": artifact_id, "semantic_hash": semantic_hash,
+                    "expected_revision": expected_revision}
+        context_id = stable_json_hash(identity)
+        if len(expected_revision.encode("utf-8")) > 2048:
+            # Previously accepted compressible tokens may already own task results.
+            existing = con.execute("SELECT 1 FROM workflow.formation_contexts WHERE context_id=%s",
+                                   (context_id,)).fetchone()
+            if not existing:
+                context_revision = "sha256:" + stable_json_hash(expected_revision)
+                context_id = stable_json_hash({**identity, "expected_revision": context_revision})
         con.execute("INSERT INTO workflow.formation_contexts(context_id,snapshot_id,artifact_id,semantic_identity,semantic_hash,expected_revision) "
                     "VALUES(%s,%s,%s,%s::jsonb,%s,%s) ON CONFLICT DO NOTHING",
-                    (context_id,envelope["snapshot_id"],artifact_id,json_text(semantic_identity),semantic_hash,expected_revision))
+                    (context_id,envelope["snapshot_id"],artifact_id,json_text(semantic_identity),semantic_hash,context_revision))
         return {"version": 1, "artifact_id": artifact_id, "context_id": context_id,
                 "snapshot_id":envelope["snapshot_id"],"source_hash":envelope["sha256"],
                 "source_version":envelope["version"],
