@@ -289,7 +289,9 @@ def test_invalid_mixed_collection(tmp_path, monkeypatch):
     (tmp_path / "plan.json").write_text(json.dumps(
         {"nodes": [a, b], "context": ["head", "base", "env"]}))
     assert parallel.collect([a, b], tmp_path)["nodes"] == [a, b]
-    for targets, nodes in [([a, b], [a]), ([a], [a, b]), ([module, a], [a, b]),
+    for targets, nodes in [([a + "[1]"], [a + "[1][extra]"]),
+                           ([a + "[1]"], [a + "[1]::extra"]),
+                           ([a, b], [a]), ([a], [a, b]), ([module, a], [a, b]),
                            ([a, b], [a, a, b]), ([a, a], [a])]:
         (tmp_path / "plan.json").write_text(json.dumps(
             {"nodes": nodes, "context": ["head", "base", "env"]}))

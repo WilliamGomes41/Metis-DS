@@ -33,13 +33,18 @@ def eligible(paths, report, routes):
 
 def covers_once(paths, nodes):
     # A selector may cover a module, class, parametrized function or exact case.
+    def matches(target, node):
+        if "[" in target:
+            return node == target
+        return (node == target or node.startswith(target + "::")
+                or ("::" in target and node.startswith(target + "[")))
+
     seen = set()
     for node in nodes:
-        matches = [p for p in paths if node == p or node.startswith(p + "::")
-                   or ("::" in p and node.startswith(p + "["))]
-        if len(matches) != 1:
+        selectors = [p for p in paths if matches(p, node)]
+        if len(selectors) != 1:
             return False
-        seen.add(matches[0])
+        seen.add(selectors[0])
     return len(seen) == len(paths)
 
 
