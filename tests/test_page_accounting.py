@@ -50,7 +50,7 @@ def test_accounting_is_atomic_and_authorized(tmp_path, production_console, monke
     assert restarted.workflow_review_store.read_events() == events
     row = restarted.account_source_page(actor_id=actor, **command)
     final = create()
-    envelope = final._envelope(sid)
+    envelope = final._processing_history_envelope(sid)
     assert envelope["source_page_accountings"] == [row]
     assert row["source_sha256"] == envelope["sha256"]
     assert row["actor_id"] == actor

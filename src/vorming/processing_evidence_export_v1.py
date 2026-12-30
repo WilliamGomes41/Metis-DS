@@ -10,6 +10,7 @@ from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from src.console_error import ConsoleError
+from src.integrity_kernel import stable_hash
 from src.forensic_trace_v1 import (
     HUMAN_FORMATION_REF_FILE,
     human_source_basis, project_human_source_blocks,
@@ -467,19 +468,26 @@ def processing_evidence_zip(**kwargs: Any) -> bytes:
 
 
 def collect_blockage(console, *, actor_id, snapshot_id, current_checks=False, selected_attempt=None):
-    """One authorized document. Default path reads only envelope/revision metadata."""
+    """Read stored evidence for one authorized document without rerunning processing."""
     from src.vorming.source_selection_authorization_v1 import authorize
     from src.vorming.source_selection_v1 import assert_resume_configuration
     from src.vorming.blockage_diagnostics_v1 import blockage_report, code, revision_context
     from src.vorming.processing_trace_v1 import digest, mapping, runtime_identity
-    envelope = console._envelope(snapshot_id)
-    authorize(console, actor_id, envelope)
+    header = console._envelope(snapshot_id)
+    authorize(console, actor_id, header)
+    envelope = console._processing_history_envelope(snapshot_id)
+    if envelope is None:
+        raise ConsoleError('unknown_snapshot')
     revision = console.objects_revision(snapshot_id)
+    current = console.workflow_document_store.get_envelope(snapshot_id)
+    if current is None:
+        raise ConsoleError('unknown_snapshot')
+    authorize(console, actor_id, current)
     tables = recorded_processing_tables(snapshot_id=snapshot_id, revision=revision, envelope=envelope)
     tables['revision'] = [revision_context(snapshot_id, revision, envelope)]
     checks = None
     if current_checks:
-        before = digest(json.dumps(envelope, sort_keys=True))
+        before = stable_hash(header)
         checks = {'snapshot_id':snapshot_id, 'revision_sha256':digest(revision), 'source_hash':envelope.get('sha256'),
                   'observed_at':datetime.now(timezone.utc).isoformat(), 'runtime':runtime_identity(), 'errors':{}}
         with console.document_read_operation(retained_only=True):
@@ -510,7 +518,7 @@ def collect_blockage(console, *, actor_id, snapshot_id, current_checks=False, se
             authorize(console, actor_id, after)
             try:
                 checks['consistent'] = (console.objects_revision(snapshot_id) == revision and
-                                        digest(json.dumps(after, sort_keys=True)) == before)
+                                        stable_hash(after) == before)
             except (ConsoleError, OSError, ValueError, TypeError, KeyError):
                 checks['consistent'] = False
     return blockage_report(tables, checks=checks, selected_attempt=selected_attempt)

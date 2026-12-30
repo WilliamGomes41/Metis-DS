@@ -33,6 +33,14 @@ pytestmark = pytest.mark.skipif(os.environ.get("METIS_DOCLING_REAL_ACCEPTANCE") 
                               reason="Real Docling/models acceptance environment required; not proven by unit tests")
 
 
+def retained_fragments(console, sid):
+    from src.vorming.source_extraction_record_v1 import stored_extraction
+
+    source = console.workflow_document_store.source_input(console._envelope(sid))
+    extraction = stored_extraction(source)
+    return extraction if extraction is not None else stored_fragments(source)
+
+
 def pdf(tmp_path, text=TEXT, heading="Screening"):
     path = tmp_path / "source.pdf"
     with fitz.open() as doc:
@@ -82,7 +90,7 @@ def test_real_mixed_digital_and_scanned_pdf_names_the_scanned_page_before_activa
     # A scanned page is never treated as empty: formation waits, and the
     # failure names page and reason, never text.
     assert restarted.processing_status(sid)["state"] == "failed"
-    attempt = restarted._envelope(sid)["processing_attempts"][-1]
+    attempt = restarted._processing_history_envelope(sid)["processing_attempts"][-1]
     assert attempt["error_code"] == "docling_pages_unresolved"
     # Docling may report the scan as a picture or report nothing; the PDF's own
     # image keeps it unresolved either way.
@@ -90,7 +98,7 @@ def test_real_mixed_digital_and_scanned_pdf_names_the_scanned_page_before_activa
     assert finding["page"] == 2
     assert finding["reasons"] in (["docling_page_non_text_content"], ["docling_page_text_unverified"])
     assert not restarted.snapshot_objects(sid)
-    assert stored_fragments(restarted._envelope(sid)) is None
+    assert retained_fragments(restarted, sid) is None
     assert restarted._verified_source_bytes(restarted._envelope(sid))[1] == source.read_bytes()
     # The strict extraction that decision trees use still blocks with its own code.
     with pytest.raises(DoclingError, match="page_text_unverified") as raised:
@@ -191,7 +199,8 @@ def chain(root, create_console):
     assert target["governance"]["validation_status"] == "needs_review"
     locator = target["provenance"]["source_fragments"][0]["source_locator"]["locator_value"]
     assert TEXT in passage_from_pdf_freeze(source.read_bytes(), locator)
-    before = stored_fragments(console._envelope(sid))
+    before = retained_fragments(console, sid)
+    assert before
     console.review_object(actor_id=reviewer["account_id"], snapshot_id=sid,
                           object_id=target["object_id"], decision="reject", comment="Controlled review evidence")
     # Persist extraction-free history like later processing records. This does
@@ -201,9 +210,10 @@ def chain(root, create_console):
     envelope = deepcopy(console._envelope(sid))
     record_processing(envelope, console.snapshot_objects(sid), fragments=[], replay=None,
                       started_at="retained-history-regression")
-    console._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
+    prepared = console.workflow_document_store.prepare_producer_inputs(envelope)
+    console._commit_prepared_store(envelopes={sid: prepared}, snapshot_id=sid)
     restarted = create_console()
-    assert stored_fragments(restarted._envelope(sid)) == before
+    assert retained_fragments(restarted, sid) == before
     source_path, _ = restarted._verified_source_bytes(restarted._envelope(sid))
     assert restarted._read_source_fragments(restarted._envelope(sid), source_path) == before
     restored_target = next(o for o in restarted.snapshot_objects(sid) if o["object_id"] == target["object_id"])
@@ -293,14 +303,15 @@ def test_real_pdf_postgres_successful_publication_and_restart(tmp_path, recovery
         console.review_object(actor_id=accounts["first"]["account_id"], snapshot_id=sid,
             object_id=obj["object_id"], decision="reject", suitability="ja", eindoordeel="afwijzen",
             comment="Fixture: no separate knowledge object for this source passage")
-    before = stored_fragments(console._envelope(sid))
+    before = retained_fragments(console, sid)
+    assert before
     published = console.publish(actor_id=accounts["publisher"]["account_id"], snapshot_id=sid)
     assert published.get("status") != "BLOCKED", published
     release = console.canonical_publication_store.release_for_snapshot(sid)
     assert release and any(o["object_id"] == target["object_id"] for o in release["objects"])
     restarted = create()
     assert restarted.canonical_publication_store.release_for_snapshot(sid) == release
-    assert stored_fragments(restarted._envelope(sid)) == before
+    assert retained_fragments(restarted, sid) == before
     with pytest.raises(ConsoleError):
         restarted.reextract_unpublished(actor_id=accounts["author"]["account_id"], snapshot_id=sid)
 
@@ -339,23 +350,23 @@ def test_real_converter_timeout_restart_retry_no_partial_activation(tmp_path, mo
         live_url="", class_="richtlijn", family="test", named_reviewers=[reviewer["account_id"]])
     sid = receipt["snapshot_id"]
     assert console.processing_status(sid)["state"] == "failed"
-    assert receipt["processing_attempts"][-1]["error_code"] == "docling_timeout"
+    assert console._processing_history_envelope(sid)["processing_attempts"][-1]["error_code"] == "docling_timeout"
     assert not console.snapshot_objects(sid)
-    assert stored_fragments(console._envelope(sid)) is None
+    assert retained_fragments(console, sid) is None
     assert console._verified_source_bytes(console._envelope(sid))[1] == source.read_bytes()
     monkeypatch.setenv("METIS_DOCLING_TIMEOUT_SECONDS", "1200")
     restarted = bind(create())
     restarted.retry_pre_review(actor_id=author["account_id"], snapshot_id=sid, command_id="real-retry")
     assert restarted.processing_status(sid)["state"] == "succeeded"
-    assert [a["state"] for a in restarted._envelope(sid)["processing_attempts"]] == ["failed", "succeeded"]
-    before = stored_fragments(restarted._envelope(sid))
+    assert [a["state"] for a in restarted._processing_history_envelope(sid)["processing_attempts"]] == ["failed", "succeeded"]
+    before = retained_fragments(restarted, sid)
     assert before and restarted.snapshot_objects(sid)
     # A successful duplicate must return durable work even with runtime disabled.
     monkeypatch.delenv("METIS_DOCLING_PYTHON")
     replay = create()
     replay.retry_pre_review(actor_id=author["account_id"], snapshot_id=sid, command_id="real-retry")
-    assert stored_fragments(replay._envelope(sid)) == before
-    assert len(replay._envelope(sid)["processing_attempts"]) == 2
+    assert retained_fragments(replay, sid) == before
+    assert len(replay._processing_history_envelope(sid)["processing_attempts"]) == 2
 
 
 def test_real_pdf_postgres_commit_rollback_and_concurrent_retry(tmp_path, workflow_postgres, monkeypatch):
@@ -402,7 +413,7 @@ def test_real_pdf_postgres_commit_rollback_and_concurrent_retry(tmp_path, workfl
     restarted = create()
     assert restarted.processing_status(sid)["state"] == "failed"
     assert not restarted.snapshot_objects(sid)
-    assert stored_fragments(restarted._envelope(sid)) is None
+    assert retained_fragments(restarted, sid) is None
     monkeypatch.setattr(store, "write_bundle", write)
     second = create(tmp_path / "second-runtime")
     started, release = Event(), Event()
@@ -426,7 +437,7 @@ def test_real_pdf_postgres_commit_rollback_and_concurrent_retry(tmp_path, workfl
             with pytest.raises(ConsoleError, match="processing_attempt_in_progress"):
                 second.retry_pre_review(actor_id=actor, snapshot_id=sid, command_id=key)
         assert not second.snapshot_objects(sid)
-        assert stored_fragments(second._envelope(sid)) is None
+        assert retained_fragments(second, sid) is None
     finally:
         release.set()
         thread.join(90)
@@ -434,5 +445,5 @@ def test_real_pdf_postgres_commit_rollback_and_concurrent_retry(tmp_path, workfl
     assert len(outcomes) == 1 and isinstance(outcomes[0], dict), outcomes
     final = create()
     assert final.processing_status(sid)["state"] == "succeeded"
-    assert [a["state"] for a in final._envelope(sid)["processing_attempts"]] == ["failed", "failed", "succeeded"]
-    assert stored_fragments(final._envelope(sid)) and final.snapshot_objects(sid)
+    assert [a["state"] for a in final._processing_history_envelope(sid)["processing_attempts"]] == ["failed", "failed", "succeeded"]
+    assert retained_fragments(final, sid) and final.snapshot_objects(sid)

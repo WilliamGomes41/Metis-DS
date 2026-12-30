@@ -139,7 +139,8 @@ def test_next_passage_uses_verified_cards_then_real_passage(tmp_path, production
     assert next(o for o in restarted.snapshot_objects(sid) if o['object_id'] == ids[0])['governance']['validation_status'] == 'approved'
 
 
-@pytest.mark.parametrize('change', ['role', 'identity', 'roster', 'policy', 'source', 'quality', 'native0', 'binding', 'new_inbound'])
+@pytest.mark.parametrize('change, review_system', [(key, 'inline' if key in {'roster','policy','source','quality','native0'} else 'current')
+    for key in ('role','identity','roster','policy','source','quality','native0','binding','new_inbound')], indirect=['review_system'], ids=['role','identity','roster','policy','source','quality','native0','binding','new_inbound'])
 def test_ordinary_prepared_save_rechecks_current_dependencies(review_system, monkeypatch, change):
     from src.integrity_kernel import compute_canonical_object_hash
     from src.operations_console_v1 import ConsoleError
@@ -170,6 +171,7 @@ def test_ordinary_prepared_save_rechecks_current_dependencies(review_system, mon
             winner.append(durable(console, sid))
             return
         with store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             if change == 'role':
                 con.execute("UPDATE workflow.accounts SET roles=ARRAY['researcher']::text[] WHERE account_id=%s", (actor,))
             elif change == 'native0':
@@ -257,6 +259,7 @@ def test_passage_read_keeps_lineage_without_downloading_retained_prefix(review_s
     from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
     first_successor = rows[-512]
     with store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{content,clean_text}',"
                     "'\"Tampered historical text\"'::jsonb,true) WHERE snapshot_id=%s AND object_id=%s AND object_version=%s",
                     (sid, ids[0], first_successor['object_version']))

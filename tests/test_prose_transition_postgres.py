@@ -66,7 +66,9 @@ def request(console, actor, sid, attempt):
 @pytest.mark.parametrize(('layout', 'task_storage'), [('legacy', 'legacy'), ('legacy', 'v1'), ('v1', 'v1')])
 def test_http_stop_is_durable_idempotent_and_does_not_resume_old_work(tmp_path, production_console, monkeypatch, layout, task_storage):
     monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', layout)
+    if layout == 'legacy':
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=task_storage == 'v1')
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch, task_storage=task_storage)
     before = deepcopy(console._envelope(sid))
     client = TestClient(application_for(console))  # No startup delivery before the explicit stop.
@@ -125,7 +127,9 @@ def test_unauthorized_stale_and_missing_guards_leave_work_unchanged(tmp_path, pr
 @pytest.mark.parametrize('layout', ['legacy', 'v1'])
 def test_native_guards_reject_rollback_writer_and_old_attempt_resurrection(tmp_path, production_console, monkeypatch, layout):
     monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', layout)
+    if layout == 'legacy':
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=True)
     console, actor, sid, attempt, calls, _ = setup_command(tmp_path, production_console, monkeypatch)
     receipt = transition.stop(console, **request(console, actor, sid, attempt))
     with console.workflow_document_store._connect() as con:

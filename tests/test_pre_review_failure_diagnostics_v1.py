@@ -74,21 +74,21 @@ def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(local_cons
         sid = envelope["snapshot_id"]
         assert "Document veilig ontvangen" in response.text
         assert "Bron openen voor annotatie" in response.text
-        assert not console._envelope(sid).get("processing_attempts")
+        assert not console._processing_history_envelope(sid).get("processing_attempts")
         from tests.test_review_formation_problems import execute
         with pytest.raises(ConsoleError) as failure_error:
             execute(console, sid, actor["account_id"], 'selection-diagnostics')
         assert failure_error.value.code == code
         response = client.get("/source-selection", params={"document": sid})
         assert "Vormingsproblemen" not in response.text
-        envelope = console._envelope(sid)
+        envelope = console._processing_history_envelope(sid)
         # The combined workspace now includes the former problem room's
         # collapsed technical evidence. Keep codes out of the primary copy.
         public_copy = re.sub(r'<details class="formation-technical">.*?</details>', '', response.text, flags=re.S)
         assert code not in public_copy
         assert 'private-provider-response' not in response.text
         assert envelope["publication_eligibility"] == PRE_REVIEW_BLOCKED
-        assert envelope["processing_blocker"] == code
+        assert envelope["processing_attempts"][-1]["error_code"] == code
         assert console.snapshot_objects(sid) == []
         assert console.waiting_task_counts(actor["account_id"])["review"] == 0
         assert console.document_status(sid) == "blocked"
@@ -114,13 +114,13 @@ def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(local_cons
 
         response = client.post("/tree/reprocess", data={"snapshot_id": sid}, follow_redirects=False)
         assert response.status_code == 404
-        assert console._envelope(sid) == before
+        assert console._processing_history_envelope(sid) == before
         with pytest.raises(ConsoleError) as failure_error:
             execute(console, sid, actor["account_id"], 'retry-diagnostics')
         assert failure_error.value.code == code
         response = client.get("/source-selection", params={"document": sid})
         assert response.status_code == 200 and "Vormingsproblemen" not in response.text
-        reference = console._envelope(sid)["processing_attempts"][-1]["processing_reference"]
+        reference = console._processing_history_envelope(sid)["processing_attempts"][-1]["processing_reference"]
         assert re.fullmatch(r"[a-f0-9]{32}", reference)
         assert "Verwerkingsreferentie:" not in response.text
         assert "Validatiereden:" not in response.text
@@ -136,15 +136,13 @@ def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(local_cons
         assert "private-" not in caplog.text and "private-" not in response.text
         assert _PROCESSING_REFERENCE.get() == "-"
 
-        after_failure = deepcopy(console._envelope(sid))
+        after_failure = deepcopy(console._processing_history_envelope(sid))
         attempts = after_failure.pop("processing_attempts")
         assert attempts[-1]["state"] == "failed"
         old = deepcopy(before)
         assert attempts[:-1] == old.pop("processing_attempts")
-        previous_runs = old.pop("quality_processing_runs")
-        current_runs = after_failure.pop("quality_processing_runs")
-        assert current_runs[:len(previous_runs)] == previous_runs
-        assert len(current_runs) == len(previous_runs) + 1
+        assert attempts[-1]["error_code"] == code
+        assert attempts[-1]["processing_reference"] != attempts[0]["processing_reference"]
         assert after_failure == old
         assert console.objects_revision(sid) == before_revision
         assert console.object_review_bindings(sid) == before_bindings
@@ -156,13 +154,15 @@ def test_blocked_capture_retry_diagnostics_and_restart_preserve_state(local_cons
         assert client.get(f"/inzicht/document/diagnostiek?document={sid}").status_code == 401
 
         restarted = fixture_console(tmp_path, failure, workflow_postgres)
-        assert restarted._envelope(sid)["processing_attempts"][-1]["processing_reference"] == reference
+        assert restarted._processing_history_envelope(sid)["processing_attempts"][-1]["processing_reference"] == reference
         failure["kind"] = "valid"
         recovered = restarted.reextract_unpublished(actor_id=actor["account_id"], snapshot_id=sid)
         assert recovered["snapshot_id"] == sid and recovered["sha256"] == before["sha256"]
         assert "processing_blocker" not in recovered
         assert recovered["publication_eligibility"] != PRE_REVIEW_BLOCKED
-        assert len(recovered["quality_processing_runs"]) == 3  # both failed explicit selections retain evidence
+        recovered = restarted._processing_history_envelope(sid)
+        assert recovered["processing_attempts"][:2] == attempts
+        assert len(recovered["quality_processing_runs"]) == 1
         assert [attempt["state"] for attempt in recovered["processing_attempts"]] == ["failed", "failed", "succeeded"]
         assert restarted.waiting_task_counts(actor["account_id"])["review"] == 1
         assert _PROCESSING_REFERENCE.get() == "-"

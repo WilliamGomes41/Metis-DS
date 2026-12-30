@@ -82,7 +82,9 @@ def test_stop_assignment_survives_restart_and_handoff(
     attempt = reserve(console, actor, sid)
     stop(console, actor, sid, attempt, boundary, monkeypatch)
     restarted = restart_production(console)
-    recorded = worker.native_attempt(restarted, sid, attempt)['diagnostic']['annotation_recoveries']
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    tasks = FormationTaskStore(restarted.workflow_document_store)
+    recorded = tasks.native_attempt(sid, attempt, for_checkpoint=True)['diagnostic']['annotation_recoveries']
     finding, = recorded
     assert (finding['category'], finding['step'], finding['assignee_id']) == (category, step, primary)
     assert 'private diagnostic' not in str(finding)
@@ -116,7 +118,7 @@ def test_stop_assignment_survives_restart_and_handoff(
         assert operator.post('/annotations/build/recovery', data=form).status_code == 409
         assert operator.get(href).status_code == 404
         assert 'Open actuele Documentcontrole' in builder.get('/').text
-    record = worker.native_attempt(restarted, sid, attempt)['diagnostic']['annotation_recoveries'][0]
+    record = tasks.native_attempt(sid, attempt, for_checkpoint=True)['diagnostic']['annotation_recoveries'][0]
     assert record['assignee_id'] == actor and record['handoffs'][0]['by'] == primary
     newer = reserve(restarted, actor, sid)
     restarted.execute_source_selection(actor_id=actor, snapshot_id=sid,

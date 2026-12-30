@@ -105,7 +105,7 @@ def test_shared_source_inputs_keep_the_same_processing_decision(tmp_path, produc
     monkeypatch.setattr(processing_retry_v1, 'now', lambda: instant)
     before = durable(console, sid)
     ordinary = console.processing_status(sid, actor_id=author)
-    fragments = stored_extraction(console._envelope(sid))
+    fragments = stored_extraction(console.workflow_document_store.source_input(console._envelope(sid)))
     captured = console.processing_status(sid, actor_id=author, formation_fragments=fragments)
     assert captured == ordinary
     assert durable(console, sid) == before

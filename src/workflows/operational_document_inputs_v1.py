@@ -38,17 +38,6 @@ def fail(reason):
     raise WorkflowDocumentStoreError('document_inputs_' + reason)
 
 
-def admission_requested(environ=None):
-    import os
-    settings=os.environ if environ is None else environ
-    value=settings.get('METIS_DOCUMENT_INPUT_STORAGE','').strip()
-    if value not in {'','legacy','v1'}:
-        fail('admission_configuration_invalid')
-    if value=='v1' and settings.get('METIS_FORMATION_TASK_STORAGE', 'v1') != 'v1':
-        fail('native_task_storage_required')
-    return value=='v1'
-
-
 def _initial_refs(envelope):
     return {
         'layout': 1,

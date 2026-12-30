@@ -23,12 +23,13 @@ from tests.test_recommendation_context_v3 import response_for
 
 def interrupted(tmp_path,production_console,monkeypatch):
     console,users,_,_ = _system(tmp_path,production_console=production_console)
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=True)
     actor = users['researcher']['account_id']
     sid = console.receive_source(actor_id=actor,filename='reuse.html',content_type='text/html',
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p><h1>Drie</h1><p>Was dagelijks de handen.</p></body></html>',
         ingest_kind='new',title='Reuse',version='1',date='2026-10-25',live_url='',class_='richtlijn',family='test',
         named_reviewers=[users['reviewer_a']['account_id']])['snapshot_id']
-    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE','v1')
     calls=[]
     def provider(_url,_headers,payload,_timeout):
         request=json.loads(payload['input'][1]['content'])
@@ -50,7 +51,7 @@ def interrupted(tmp_path,production_console,monkeypatch):
 
 def test_new_worker_reuses_exact_sources_and_tasks_with_extractor_and_reconstructor_forbidden(tmp_path,production_console,monkeypatch):
     console,actor,sid,calls,bind=interrupted(tmp_path,production_console,monkeypatch)
-    before=deepcopy(console._envelope(sid))
+    before=deepcopy(console._processing_history_envelope(sid))
     with console.workflow_document_store._connect() as con:
         first=con.execute('SELECT context_id,ranges_hash,result_hash,payload FROM workflow.formation_task_results').fetchone()
     restarted=restart_production(console);bind(restarted)
@@ -66,7 +67,7 @@ def test_new_worker_reuses_exact_sources_and_tasks_with_extractor_and_reconstruc
         same=con.execute('SELECT context_id,ranges_hash,result_hash,payload FROM workflow.formation_task_results '
             'WHERE context_id=%s AND ranges_hash=%s',(first['context_id'],first['ranges_hash'])).fetchone()
     assert same==first
-    final=restarted._envelope(sid)
+    final=restarted._processing_history_envelope(sid)
     assert final['processing_attempts'][-1]['state']=='succeeded'
     assert final['prepared_source_extraction']==before['prepared_source_extraction']
     assert final['processing_attempts'][-1]['diagnostic']['source_views_ref']==before['processing_attempts'][-1]['diagnostic']['source_views_ref']
@@ -80,9 +81,9 @@ def test_new_worker_reuses_exact_sources_and_tasks_with_extractor_and_reconstruc
 def test_invalid_committed_evidence_stops_before_model_work(tmp_path,production_console,monkeypatch,damage,expected):
     from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
     console,actor,sid,calls,bind=interrupted(tmp_path,production_console,monkeypatch)
-    attempt=console._envelope(sid)['processing_attempts'][-1]
+    attempt=console._processing_history_envelope(sid)['processing_attempts'][-1]
     ref=attempt['diagnostic']['source_views_ref']
-    source=deepcopy(console._envelope(sid)['prepared_source_extraction'])
+    source=deepcopy(console._processing_history_envelope(sid)['prepared_source_extraction'])
     with console.workflow_document_store._connect() as con:
         if damage=='missing':
             con.execute('DELETE FROM workflow.formation_source_views WHERE views_id=%s',(ref['views_id'],))
@@ -101,12 +102,12 @@ def test_invalid_committed_evidence_stops_before_model_work(tmp_path,production_
     with pytest.raises((ConsoleError,WorkflowDocumentStoreError),match=expected):
         restarted.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=following)
     assert len(calls)==2
-    assert restarted._envelope(sid)['prepared_source_extraction']==source
+    assert restarted._processing_history_envelope(sid)['prepared_source_extraction']==source
 
 
 def test_old_unmarked_context_is_prepared_once_without_reextracting_or_losing_work(tmp_path,production_console,monkeypatch):
     console,actor,sid,calls,bind=interrupted(tmp_path,production_console,monkeypatch)
-    attempt=console._envelope(sid)['processing_attempts'][-1]
+    attempt=console._processing_history_envelope(sid)['processing_attempts'][-1]
     # Simulate the precise pre-#839 durable shape: input/results/plan exist,
     # source-view marker and table row have never been recorded.
     with console.workflow_document_store._connect() as con:
@@ -121,7 +122,7 @@ def test_old_unmarked_context_is_prepared_once_without_reextracting_or_losing_wo
     following,_=restarted.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id='upgrade-resume',
         expected_revision=restarted.objects_revision(sid))
     restarted.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=following)
-    final=restarted._envelope(sid)
+    final=restarted._processing_history_envelope(sid)
     assert final['processing_attempts'][-1]['diagnostic']['source_views_ref']
     assert calls.count('Gebruik geen zalf.')==1
     with restarted.workflow_document_store._connect() as con:
@@ -141,8 +142,8 @@ def test_explicit_authorized_reextraction_remains_available(tmp_path,production_
     monkeypatch.setattr(console,'_extract',counted)
     console.reextract_unpublished(actor_id=actor,snapshot_id=sid)
     assert extracted==[True]
-    assert console._envelope(sid)['processing_attempts'][-1]['kind']=='reextract'
-    assert console._envelope(sid)['processing_attempts'][-1]['state']=='succeeded'
+    assert console._processing_history_envelope(sid)['processing_attempts'][-1]['kind']=='reextract'
+    assert console._processing_history_envelope(sid)['processing_attempts'][-1]['state']=='succeeded'
 
 
 def test_immutable_views_match_existing_source_projections_and_mutable_inputs_stay_checked():

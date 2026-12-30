@@ -147,6 +147,10 @@ def correct_object(
         new_envelopes[snapshot_id] = new_envelope
     new_bindings = deepcopy(review_bindings_view(self))
     new_bindings[snapshot_id] = invalidate_for_object(new_bindings.get(snapshot_id, []), object_id)
+    audit_envelope = envelope
+    if '_document_inputs' in envelope and 'quality_processing_runs' not in envelope:
+        runs = self.workflow_document_store.review_command_quality_input(snapshot_id, [object_id], envelope=envelope)
+        audit_envelope = {**envelope, 'quality_processing_runs': runs}
 
     def record_correction():
         append_event(self._ledger_path, event_type="revision_created", object_id=object_id,
@@ -157,7 +161,7 @@ def correct_object(
         append_event(self._ledger_path, event_type="quality_object_corrected", object_id=object_id,
                      object_version=revised["object_version"], actor=account["username"],
                      details={"snapshot_id": snapshot_id,
-                              "quality_evidence": review_evidence(envelope, target, revised)})
+                              "quality_evidence": review_evidence(audit_envelope, target, revised)})
 
     with self._store_write_lock():
         try:

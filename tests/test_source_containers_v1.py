@@ -122,7 +122,9 @@ def test_kernel_ui_export_and_manual_reset_survive_restart(tmp_path, make_consol
     assert f'data-source-record="{source_id}"' in page
     assert 'Er staat geen werk open in deze lijst.' in page
     assert f'data-source-record="{source_id}"' not in _render_review_index(sid, rows, 'richtlijn', task='inventory')
-    tables, _ = processing_evidence_tables(snapshot_id=sid, revision=state.objects_revision(sid), envelope=state._envelope(sid), objects=rows)
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    store = FormationTaskStore(state.workflow_document_store)
+    tables, _ = processing_evidence_tables(snapshot_id=sid, revision=state.objects_revision(sid), envelope=state._processing_history_envelope(sid), diagnostic_reader=store.diagnostic, input_resolver=store.resolve_input, objects=rows)
     assert tables['source_usage'][0]['accounted'] and tables['formation_tasks'][0]['status'] == 'completed'
     command = dict(actor_id=reviewer['account_id'], snapshot_id=sid, source_object_id=source_id,
         role='reset', target_object_ids=[], reason='Controleer dit bronbesluit opnieuw.', command_id='reopen', expected_revision=state.objects_revision(sid))

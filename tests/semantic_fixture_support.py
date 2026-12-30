@@ -212,6 +212,7 @@ def install_fixture_history(console, snapshot_id, rows, *, predates_annotation=F
     store = getattr(console, "workflow_document_store", None)
     if store is not None:
         with store._connect() as connection:
+            connection.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             if predates_annotation:
                 # The annotation guard is a statement trigger; rows from before it existed skip it.
                 connection.execute("SET LOCAL session_replication_role = replica")

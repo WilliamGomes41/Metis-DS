@@ -80,7 +80,8 @@ def document_evidence_panel(app, state, account, envelope, *, attempt=None, orig
     )
     # Reuse the blocker and page evidence from the existing processing history.
     attempts = envelope.get("processing_attempts") or []
-    diagnostic = (attempts[-1].get("diagnostic") or {}) if attempts else {}
+    latest = attempts[-1] if attempts else {}
+    diagnostic = latest.get("diagnostic") or {}
     # The blocker message points here for the pages without usable source text.
     unverified = [str(page) for page in diagnostic.get("unverified_pages") or [] if type(page) is int]
     pages = (f'<p>Pagina’s zonder verwerkbare brontekst: {escape(", ".join(unverified))}</p>'
@@ -120,7 +121,10 @@ def document_evidence_panel(app, state, account, envelope, *, attempt=None, orig
         checked_attempt = attempt or (params.get("attempt", "") if origin_request else "")
         checks = view_check_panel(app, state, account, document, checked_attempt)
     links = "".join(f"<li>{link}</li>" for link in exports)
-    reasons = dict.fromkeys(filter(None, (envelope.get("processing_blocker"), diagnostic.get("reason_code"))))
+    reasons = dict.fromkeys(filter(None, (
+        latest.get("error_code") or envelope.get("processing_blocker"),
+        latest.get("validation_code") or diagnostic.get("reason_code"),
+    )))
     details = ""
     if reasons:
         codes = ", ".join(f"<code>{escape(reason)}</code>" for reason in reasons)

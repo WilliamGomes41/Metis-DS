@@ -266,11 +266,14 @@ def test_current_authorization_and_source_version_checked_on_every_save(tmp_path
     console.workflow_identity_store.update_roles(actor,['researcher'])
     with pytest.raises(psycopg.errors.RaiseException,match='annotation_source_immutable'):
         with console.workflow_document_store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("UPDATE workflow.documents SET source_version='2.0' WHERE snapshot_id=%s",(sid,))
     assert annotation.save(console,actor_id=actor,**request)['generation']==1
 
 
-def test_rollback_writer_cannot_activate_or_reserve_over_human_input(tmp_path, production_console):
+def test_rollback_writer_cannot_activate_or_reserve_over_human_input(tmp_path, production_console, monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     console, actor, _, sid, view, _ = source(production_console,tmp_path)
     with pytest.raises(psycopg.errors.RaiseException,match='annotation_activation_not_available'):
         with console.workflow_document_store._connect() as con:
@@ -333,6 +336,9 @@ def test_existing_unpublished_delete_cleans_annotation_input_atomically(tmp_path
 
 @pytest.mark.parametrize('storage',['legacy','v1','cutover'])
 def test_annotation_backup_restores_history_pending_commands_and_ownership(tmp_path, production_console, monkeypatch, storage):
+    from tests.historical_receipt_support import historical_receipt
+    if storage != 'v1':
+        historical_receipt(monkeypatch, tasks=storage == 'cutover')
     from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
     from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter
     from tests.postgres_support import database, install_schema

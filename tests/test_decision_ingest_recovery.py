@@ -40,6 +40,7 @@ def test_timeout_after_source_storage_then_retry_and_restart(tmp_path, monkeypat
     restarted = state()
     # The bound runtime retains the failed attempt; it never activates objects.
     for envelope in restarted.list_envelopes():
+        envelope = restarted._processing_history_envelope(envelope["snapshot_id"])
         assert envelope["processing_attempts"][-1]["state"] == "failed"
         assert restarted.snapshot_objects(envelope["snapshot_id"]) == []
     receipt = _ingest_boom(restarted, accounts, **kwargs)

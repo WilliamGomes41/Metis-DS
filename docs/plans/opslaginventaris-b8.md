@@ -67,15 +67,13 @@ in deze momentopname. Ook dan blijven onderstaande controles verplicht.
 
 ## Bewijs voor een volgend besluit
 
-1. Controleer per actieve app en worker de werkelijk gebruikte instellingen.
-   [Nieuwe compacte ontvangst](../../src/workflows/operational_document_inputs_v1.py)
-   gebruikt met `METIS_DOCUMENT_INPUT_STORAGE=v1` altijd taakopslag.
-   Laat `METIS_FORMATION_TASK_STORAGE=v1` staan zolang oudere versies of
-   terugval naar de oude documentroute mogelijk zijn. In deze versie mag de
-   tweede instelling bij compacte ontvangst ontbreken. Een expliciete andere
-   waarde blokkeert die ontvangst. Een lege documentinstelling of `legacy`
-   laat de oude documentroute toe. Vergelijk met echte nieuwe
-   ontvangsten en herhaal de telling na een representatieve werkperiode.
+1. Controleer de uitgerolde versie per actieve app en worker.
+   [Nieuwe documenten](../../src/ingest/document_registration_v1.py)
+   gebruiken altijd documentopslag 1 en taakopslag 1. De instellingen
+   `METIS_DOCUMENT_INPUT_STORAGE` en `METIS_FORMATION_TASK_STORAGE`
+   hebben in deze versie geen effect. Laat ze op `v1` staan zolang
+   oudere versies nog kunnen draaien. Controleer de opslagversies van
+   nieuwe ontvangsten en herhaal de telling na een representatieve werkperiode.
 2. Vergelijk elke nog herstelbare back-upgeneratie met de telling op het
    bijbehorende back-upmoment. Test per aanwezige combinatie oud en recent
    werk, inclusief publicaties, taakherstel, bronnen en revisies. Leg

@@ -29,11 +29,6 @@ LEGACY_JSON_HASHES = {
      "digest(json.dumps(attempt['processing_configuration'], sort_keys=True))"),
     ("src/vorming/blockage_diagnostics_v1.py", "revision_context",
      "digest(json.dumps(configuration, sort_keys=True))"),
-    # Transient before/after envelope comparison, never a canonical object ID.
-    ("src/vorming/processing_evidence_export_v1.py", "collect_blockage",
-     "digest(json.dumps(envelope, sort_keys=True))"),
-    ("src/vorming/processing_evidence_export_v1.py", "collect_blockage",
-     "digest(json.dumps(after, sort_keys=True))"),
 }
 PROTECTED_MODULES = (
     "src/integrity_kernel.py",

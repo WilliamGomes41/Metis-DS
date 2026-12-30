@@ -1,9 +1,8 @@
 """Route direct document uploads through receipt before any permitted processing."""
 from src.console_error import ConsoleError
 from src.ingest.document_registration_v1 import (
-    PendingFormation, ValidatedUpload, command_snapshot_id, document_receipt, register_source,
+    ValidatedUpload, document_receipt, register_source,
 )
-from src.ingest.initial_formation_v1 import process_initial_source
 from src.ingest.source_validation_v1 import (
     ISO_DATE_RE, SOURCE_VERSION_RE, STORE_DIGEST_RE, normalize_ingest_source_date,
     resolve_source, safe_path_token, validate_ingest_source_version,
@@ -11,60 +10,48 @@ from src.ingest.source_validation_v1 import (
 from src.integrity_kernel import sha256_bytes
 from src.review.beslisboom_path_v1 import CLOSED_KLASSEN, review_path_for_klasse
 from src.review.ingest_review_v1 import resolve_ingest_review
-from src.settings.quality_evidence_v1 import instant as quality_instant
 
 
 def receive_document(
     console, *, receive_only, boundary, guard, store_source, clock, console_version,
-    admission_requested, task_store, prepare_cards, **command,
+    **command,
 ):
     """Tree formation requires an explicit annotation command, including on direct upload."""
     console._require_role(command["actor_id"], "researcher")
-    operational = admission_requested()
-    receive_only = receive_only or command["class_"] == "beslisboom"
-    if operational and not receive_only:
-        return _ingest_operational(console, command, boundary=boundary, guard=guard)
-
-    upload, review_path = _prepare_upload(console, **command)
-    registration = register_source(
-        console, upload, receive_only=receive_only, operational_admission=operational,
-        boundary=boundary, guard=guard, store_source=store_source,
-        clock=clock, console_version=console_version,
-    )
-    if not isinstance(registration, PendingFormation):
-        return registration
-    return process_initial_source(
-        console, registration, data=upload.data, review_path=review_path,
-        review_policy=upload.review_policy, clock=quality_instant,
-        task_store=task_store, prepare_cards=prepare_cards,
-    )
-
-
-def _ingest_operational(console, command, *, boundary, guard):
-    """Replay a prior receipt without reserving or executing another attempt."""
-    try:
-        store = console.workflow_document_store
-    except AttributeError as exc:
-        raise ConsoleError("document_inputs_postgres_required") from exc
+    store = getattr(console, "workflow_document_store", None)
     if store is None:
         raise ConsoleError("document_inputs_postgres_required")
-    actor_id = command["actor_id"]
-    existed = False
-    if command["command_id"]:
-        sid = command_snapshot_id(actor_id, command["command_id"])
-        existed = store.document_exists(sid)
-    receipt = console.ingest(
-        **command, _receive_only=True, _registration_boundary=boundary, _registration_guard=guard,
+    upload = _prepare_upload(console, **command)
+    start_processing = not receive_only and upload.class_ != "beslisboom"
+    receipt, created = register_source(
+        console, upload, boundary=boundary, guard=guard, store_source=store_source,
+        clock=clock, console_version=console_version, start_processing=start_processing,
     )
-    if existed:
+    if not start_processing:
         return receipt
     sid = receipt["snapshot_id"]
+    if not created:
+        # The document header can still say "not started" after a failed task.
+        current = console._processing_command_envelope(sid)
+        latest = next(reversed(current.get("processing_attempts") or []), {})
+        if latest.get("state") == "failed" and latest.get("error_code"):
+            return {**receipt, "processing_blocker": latest["error_code"]}
+        return receipt
+    actor_id = upload.actor_id
     attempt, fresh = console.reserve_source_selection(
         actor_id=actor_id, snapshot_id=sid, command_id="ingest-" + sid,
         expected_revision=store.revision_for_rows([]),
     )
     if fresh:
-        console.execute_source_selection(actor_id=actor_id, snapshot_id=sid, attempt=attempt)
+        try:
+            console.execute_source_selection(actor_id=actor_id, snapshot_id=sid, attempt=attempt)
+        except ConsoleError as error:
+            # Synchronous upload returns the durable receipt on provider failure.
+            if not error.code.startswith(("pre_review_llm_", "docling_")):
+                raise
+            if console.processing_status(sid)["state"] != "failed":
+                raise
+            return document_receipt({**console._envelope(sid), "processing_blocker": error.code})
     return document_receipt(console._envelope(sid))
 
 
@@ -72,7 +59,7 @@ def _prepare_upload(
     console, *, actor_id, ingest_kind, title, version, date, live_url, class_, family,
     named_reviewers, filename, data, content_type, url, replaces_snapshot_id,
     review_policy, review_choice, source_status, command_id, revision_reason,
-) -> tuple[ValidatedUpload, str]:
+) -> ValidatedUpload:
     if source_status not in {"unknown", "established", "draft"}:
         raise ConsoleError("invalid_source_status")
     if ingest_kind not in {"new", "new_version"}:
@@ -112,4 +99,4 @@ def _prepare_upload(
         live_url=live_url or url or "", ingest_kind=ingest_kind, replaces_snapshot_id=replaces_snapshot_id,
         revision_reason=revision_reason,
     )
-    return upload, review_path
+    return upload

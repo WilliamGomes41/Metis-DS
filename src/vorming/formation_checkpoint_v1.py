@@ -129,6 +129,8 @@ class TaskCheckpointWriter:
             if self.staged_extraction is not None:
                 from src.vorming.source_extraction_record_v1 import KEY
                 envelope = {**envelope, KEY:self.staged_extraction}
+            elif '_document_inputs' in envelope:
+                envelope = self.store.documents.source_input(envelope)
             with self._locked() as (con, active):
                 reference = self.store.retain_input(con, envelope=envelope,
                     validator_input=values.pop("validator_input"), semantic_identity=values["semantic_identity"],
@@ -474,6 +476,8 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
                 return False
             if enclosing_transaction:
                 raise ConsoleError("formation_checkpoint_requires_independent_transaction")
+            if store.documents._release_history_locked(con, snapshot_id) is not None:
+                raise ConsoleError("published_working_revision_immutable")
             row = store.lock_attempt(con, snapshot_id, attempt_id)
             active = row["payload"]
             if active["state"] != "running" or (active.get("dispatch") or {}).get("token") != claim_token:

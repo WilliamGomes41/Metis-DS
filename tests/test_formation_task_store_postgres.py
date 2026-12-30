@@ -17,10 +17,13 @@ from src.vorming.semantic_replay_v1 import stable_json_hash
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from tests.test_d5_4_review_interaction_evidence import _system
+from tests.historical_receipt_support import historical_receipt
 
 
 def prepared(tmp_path, production_console):
-    console, users, sid, _ = _system(tmp_path, production_console=production_console)
+    with pytest.MonkeyPatch.context() as patch:
+        historical_receipt(patch, tasks=False)
+        console, users, sid, _ = _system(tmp_path, production_console=production_console)
     envelope = console._envelope(sid)
     return console,envelope,validator_data(envelope)
 
@@ -111,6 +114,7 @@ def test_new_checkpoint_does_not_reload_archive_or_take_global_write_lock(tmp_pa
     from tests.test_console_read_architecture import _received
     from src.vorming.source_processing_dispatch_v1 import claim
     console, users, _, _ = _system(tmp_path, production_console=production_console)
+    historical_receipt(monkeypatch, tasks=True)
     sid = _received(console, users, title="Task checkpoint isolation")
     monkeypatch.setenv("METIS_FORMATION_TASK_STORAGE", "v1")
     attempt, _ = console.reserve_source_selection(actor_id=users["researcher"]["account_id"], snapshot_id=sid,
@@ -146,6 +150,7 @@ def test_resume_uses_committed_tasks_without_partial_activation(tmp_path, produc
     from tests.production_support import restart_production
     console, users, _, _ = _system(tmp_path, production_console=production_console)
     actor = users["researcher"]["account_id"]
+    historical_receipt(monkeypatch, tasks=True)
     sid = console.receive_source(actor_id=actor,filename="three-tasks.html",content_type="text/html",
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p><h1>Drie</h1><p>Was dagelijks de handen.</p></body></html>',
         ingest_kind="new",title="Drie taken",version="1",date="2026-10-24",live_url="",class_="richtlijn",family="test",
@@ -265,6 +270,7 @@ def test_process_kill_then_new_process_reuses_committed_work(tmp_path,production
     from src.vorming.source_bound_fields_v3 import MODE
     console,users,_,_ = _system(tmp_path,production_console=production_console)
     actor = users["researcher"]["account_id"]
+    historical_receipt(monkeypatch, tasks=True)
     sid = console.receive_source(actor_id=actor,filename="crash.html",content_type="text/html",
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p></body></html>',
         ingest_kind="new",title="Procesherstart",version="1",date="2026-10-24",live_url="",class_="richtlijn",family="test",
@@ -419,6 +425,7 @@ def test_live_checkpoint_keeps_overview_and_document_readable(tmp_path,productio
     import psycopg
     from src.request_diagnostics_v1 import current_request_id
     from tests.test_insight_v1 import _login
+    historical_receipt(monkeypatch, tasks=False)
     console,users,sid,_ = _system(tmp_path,production_console=production_console)
     envelope = console._envelope(sid)
     data = validator_data(envelope)
@@ -467,6 +474,7 @@ def test_budget_stop_without_new_progress_consumes_retry_budget(tmp_path,product
     from tests.test_recommendation_context_v3 import response_for
     console,users,_,_ = _system(tmp_path,production_console=production_console)
     actor = users["researcher"]["account_id"]
+    historical_receipt(monkeypatch, tasks=True)
     sid = console.receive_source(actor_id=actor,filename="budget.html",content_type="text/html",
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p></body></html>',
         ingest_kind="new",title="Budget",version="1",date="2026-10-24",live_url="",class_="richtlijn",family="test",
@@ -586,6 +594,7 @@ def test_migrated_partial_work_can_resume_across_more_than_one_new_attempt(tmp_p
     from tests.test_recommendation_context_v3 import response_for
     console,users,_,_ = _system(tmp_path,production_console=production_console)
     actor = users['researcher']['account_id']
+    historical_receipt(monkeypatch, tasks=False)
     sid = console.receive_source(actor_id=actor,filename='legacy-partial.html',content_type='text/html',
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p><h1>Drie</h1><p>Was dagelijks de handen.</p></body></html>',
         ingest_kind='new',title='Legacy partial cutover',version='1',date='2026-10-24',live_url='',class_='richtlijn',family='test',
@@ -630,6 +639,7 @@ def test_task_storage_keeps_non_bounded_v1_retry_available(tmp_path,production_c
     from tests.test_console_read_architecture import _received
     console,users,_,_ = _system(tmp_path,production_console=production_console)
     actor=users['researcher']['account_id']
+    historical_receipt(monkeypatch, tasks=True)
     sid=_received(console,users,title='Legacy semantic mode retry')
     bind_pre_review_semantic_processing(console,environ={'METIS_PASSAGE_FORMATION_MODE':'semantic-source-bound-v1',
         'METIS_LLM_API_KEY':'fixture','METIS_LLM_MODEL':'test'},post_json=lambda *_:'invalid response')

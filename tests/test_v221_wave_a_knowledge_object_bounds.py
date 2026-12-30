@@ -389,11 +389,28 @@ def test_unpublished_reextract_allowed_hiding_without_extract_forbidden(tmp_path
     accounts = _accounts(console)
     freeze = CONTINENTIE_FIXTURE.read_bytes()
     receipt = _ingest(console, accounts, data=freeze)
+    sid = receipt["snapshot_id"]
+    revision = console.objects_revision(sid)
+    assert len(revision.encode()) > 2704
     again = console.reextract_unpublished(
         actor_id=accounts["researcher"]["account_id"],
         snapshot_id=receipt["snapshot_id"],
     )
     assert again["sha256"] == receipt["sha256"]
+    # Only the indexed context copy is bounded. The input and activation
+    # retain the exact object set used to authorize the re-extraction.
+    from src.vorming.semantic_replay_v1 import stable_json_hash
+    attempt = console._processing_history_envelope(sid)["processing_attempts"][-1]
+    diagnostic = attempt["diagnostic"]
+    assert attempt["expected_revision"] == diagnostic["final_validation"]["activation_revision"] == revision
+    with console.workflow_document_store._connect() as con:
+        context = con.execute(
+            "SELECT c.expected_revision, i.payload->>'expected_revision' AS original "
+            "FROM workflow.formation_contexts c JOIN workflow.formation_inputs i USING (artifact_id) "
+            "WHERE c.context_id=%s", (diagnostic["validator_input_ref"]["context_id"],)
+        ).fetchone()
+    assert context["original"] == revision
+    assert context["expected_revision"] == "sha256:" + stable_json_hash(revision)
     rows = console._load_objects(receipt["snapshot_id"])
     seed = next(row for row in rows if row.get("object_type") != "document")
     planted = {

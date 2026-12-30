@@ -7,6 +7,7 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+from tests.historical_receipt_support import historical_receipt
 from tests.test_review_render_source_reuse import review_client  # noqa: F401
 import pytest
 
@@ -44,7 +45,7 @@ def test_incomplete_passage_observes_without_evaluating_complete_document(tmp_pa
     obj = next(o for o in objects if (o.get('metadata') or {}).get('semantic_passage', {}).get('spans'))
     before = (deepcopy(objects), deepcopy(console._envelope(sid)),
               console.workflow_review_store.read_events(), console.workflow_review_store.read_bindings([sid]))
-    full_source = stored_extraction(before[1])
+    full_source = stored_extraction(console.workflow_document_store.source_input(before[1]))
     expected_status = console.processing_status(sid)
     assert expected_status['formation_incomplete']
     original_status = console.processing_status
@@ -93,6 +94,7 @@ def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_close
     from tests.test_review_formation_problems import received, execute
     from tests.test_availability_repair import login
 
+    historical_receipt(monkeypatch, tasks=True)
     console, sid, author, _, _, _, _ = received(tmp_path, production_console, monkeypatch)
     execute_legacy_receipt(console, sid, author, 'passage-fail-closed', monkeypatch)
     store = console.workflow_document_store
@@ -184,6 +186,7 @@ def test_passage_notice_does_not_mix_a_new_document_generation_into_captured_inp
     from src.vorming.source_preparation_context_v1 import KEY
     from tests.test_review_formation_problems import received, execute
 
+    historical_receipt(monkeypatch, tasks=True)
     console, sid, author, reviewer, _, _, _ = received(tmp_path, production_console, monkeypatch)
     execute_legacy_receipt(console, sid, author, 'passage-changed-extraction', monkeypatch)
     store = console.workflow_document_store

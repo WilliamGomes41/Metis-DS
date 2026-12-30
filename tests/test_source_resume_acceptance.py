@@ -34,7 +34,7 @@ def partial(request, tmp_path, *, production_console):
 @pytest.mark.parametrize("entry", ["http", "legacy"])
 def test_incompatible_resume_rejected_before_work(partial, changed_mode, changed_model, entry):
     first, sid, actor, _, calls, _, make, _ = partial
-    before = deepcopy(first._envelope(sid))
+    before = deepcopy(first._processing_history_envelope(sid))
     objects = deepcopy(first.snapshot_objects(sid))
     assert first.processing_status(sid)["resume_allowed"]
     restarted = make()
@@ -71,7 +71,7 @@ def test_incompatible_resume_rejected_before_work(partial, changed_mode, changed
         with pytest.raises(ConsoleError, match="processing_resume_configuration_incompatible"):
             restarted.resume_formation(**command)
     assert extraction_calls == [] and len(calls) == previous_calls
-    assert restarted._envelope(sid) == before
+    assert restarted._processing_history_envelope(sid) == before
     assert restarted.snapshot_objects(sid) == objects
     assert restarted._verified_source_bytes(before)[1]
     assert not restarted.publication_readiness(sid)["publish_allowed"]
@@ -81,7 +81,7 @@ def test_compatible_kernel_resume_preserves_checkpoint_and_only_sends_open_range
     console, sid, actor, _, calls, mode, make, bind = partial
     before = deepcopy(console.snapshot_objects(sid))
     retained = next(o for o in before if o["content"]["clean_text"] == FIRST)
-    prior_attempts = deepcopy(console._envelope(sid)["processing_attempts"])
+    prior_attempts = deepcopy(console._processing_history_envelope(sid)["processing_attempts"])
     mode["broken"] = False
     restarted = make()
     bind(restarted)
@@ -103,8 +103,8 @@ def test_compatible_kernel_resume_preserves_checkpoint_and_only_sends_open_range
     payload = json.loads(calls[-1]["input"][1]["content"])
     assert [b["text"] for b in payload["source_blocks"]] == [SECOND]
     final = make()
-    assert final._envelope(sid)["processing_attempts"][:-1] == prior_attempts
-    assert final._envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
+    assert final._processing_history_envelope(sid)["processing_attempts"][:-1] == prior_attempts
+    assert final._processing_history_envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
     assert next(o for o in final.snapshot_objects(sid) if o["object_id"] == retained["object_id"]) == retained
     assert not final.processing_status(sid)["formation_incomplete"]
     assert not final.publication_readiness(sid)["publish_allowed"]
@@ -113,7 +113,7 @@ def test_compatible_kernel_resume_preserves_checkpoint_and_only_sends_open_range
 def test_configuration_change_after_resume_reservation_cannot_activate(partial):
     console, sid, actor, _, calls, _, _, _ = partial
     objects = deepcopy(console.snapshot_objects(sid))
-    evidence = deepcopy(console._envelope(sid)["semantic_replay"])
+    evidence = deepcopy(console._processing_history_envelope(sid)["semantic_replay"])
     attempt, fresh = console.reserve_source_selection(actor_id=actor, snapshot_id=sid,
         command_id="accepted-resume", expected_revision=console.objects_revision(sid))
     assert fresh and attempt["kind"] == "resume"
@@ -123,5 +123,5 @@ def test_configuration_change_after_resume_reservation_cannot_activate(partial):
         console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
     assert len(calls) == prior_calls
     assert console.snapshot_objects(sid) == objects
-    assert console._envelope(sid)["semantic_replay"] == evidence
-    assert console._envelope(sid)["processing_attempts"][-1]["state"] == "failed"
+    assert console._processing_history_envelope(sid)["semantic_replay"] == evidence
+    assert console._processing_history_envelope(sid)["processing_attempts"][-1]["state"] == "failed"

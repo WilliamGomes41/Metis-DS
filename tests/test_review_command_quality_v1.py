@@ -16,6 +16,8 @@ from tests.test_review_formation_problems import FIRST, execute, received
 def test_bounded_http_quality_audit_matches_full_authoritative_envelope(
     tmp_path, production_console, production_app, monkeypatch,
 ):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     console, sid, author, _reviewer, _calls, mode, _provider = received(
         tmp_path, production_console, monkeypatch)
     mode['broken'] = False

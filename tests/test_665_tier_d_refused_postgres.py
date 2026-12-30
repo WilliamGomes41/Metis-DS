@@ -729,6 +729,7 @@ def _aggregate(config) -> dict[str, tuple[int, int]]:
 def _insert_version(config, sid, object_id, version):
     import psycopg
     with psycopg.connect(config.dsn) as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         payload = con.execute(
             "SELECT payload FROM workflow.document_objects WHERE snapshot_id=%s AND object_id=%s "
             "ORDER BY object_version LIMIT 1", (sid, object_id)).fetchone()[0]

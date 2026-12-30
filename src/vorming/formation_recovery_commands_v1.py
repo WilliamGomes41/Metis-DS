@@ -65,7 +65,7 @@ def _duplicate_result(console, envelope, attempt, kind, revision):
     if kind == "resume" and (attempt["kind"] != kind or attempt["expected_revision"] != revision):
         raise ConsoleError("processing_command_conflict")
     if attempt["state"] in {"succeeded", "incomplete_budget"}:
-        return console._receipt(envelope)
+        return console._receipt(console._envelope(envelope["snapshot_id"]))
     if attempt["state"] == "running":
         raise ConsoleError("processing_attempt_in_progress")
     if kind == "resume":

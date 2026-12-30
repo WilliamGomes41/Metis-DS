@@ -10,6 +10,7 @@
 # release-control-evidence: releasebewijs
 """
 
+from tests.historical_receipt_support import historical_receipt
 from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 import json
@@ -100,9 +101,12 @@ def split_system(tmp_path, *, recovery=False, postgres=None, production_console)
     html = f"<html><body><h1>Aanbevelingen</h1><p>{combined}</p>"
     if recovery:
         html += f"<p>{extra}</p>"
-    receipt = state.ingest(actor_id=author, filename="a03.html", data=(html+"</body></html>").encode(),
-        content_type="text/html", ingest_kind="new", title="A03", version="1.0", date="2026-10-11",
-        live_url="", class_="richtlijn", family="test", named_reviewers=[reviewer])
+    # These cases deliberately mutate unsealed replay evidence from old documents.
+    with pytest.MonkeyPatch.context() as patch:
+        historical_receipt(patch, tasks=False)
+        receipt = state.ingest(actor_id=author, filename="a03.html", data=(html+"</body></html>").encode(),
+            content_type="text/html", ingest_kind="new", title="A03", version="1.0", date="2026-10-11",
+            live_url="", class_="richtlijn", family="test", named_reviewers=[reviewer])
     return state, receipt["snapshot_id"], author, reviewer, calls, mode, make, bind
 
 

@@ -219,6 +219,7 @@ c.execute_source_selection(actor_id=p['actor'],snapshot_id=p['sid'],attempt=p['a
         'actor':actor['account_id'], 'sid':sid, 'attempt':attempt}), text=True, capture_output=True, timeout=30)
     assert process.returncode == 23, process.stderr[-1000:]
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         active = con.execute('SELECT payload FROM workflow.processing_attempts WHERE attempt_id=%s',
                              (attempt['attempt_id'],)).fetchone()['payload']
         reference = active['diagnostic']['staged_extraction_hash']
@@ -473,6 +474,7 @@ def test_missing_extraction_checkpoint_fails_without_silent_reconversion(product
         with pytest.raises(ConsoleError, match='fixture_pin_failure'):
             console.execute_source_selection(actor_id=actor['account_id'], snapshot_id=sid, attempt=attempt)
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,"
                     "'{diagnostic,staged_extraction_hash}',to_jsonb(%s::text)) WHERE attempt_id=%s",
                     ('0'*64,attempt['attempt_id']))
@@ -534,7 +536,9 @@ def test_formed_replay_keeps_existing_card_and_rejects_direct_prepare(production
     from src.operations_console_v1 import ConsoleError
     from src.vorming.human_annotation_source_v1 import reserve
 
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', storage)
+    if storage != 'v1':
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=True)
     console, sid, author, _, _, _, _ = received_for_formation(tmp_path, production_console, monkeypatch)
     execute(console, sid, author, 'existing-formation')
     envelope = console.workflow_document_store.get_envelope(sid)

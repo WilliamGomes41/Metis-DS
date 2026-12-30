@@ -248,7 +248,10 @@ def test_zip_report_matches_recorded_state_and_never_runs_current_checks(console
         raise AssertionError('ZIP export reran a gate or processing')
     monkeypatch.setattr(state,'processing_status',forbidden)
     monkeypatch.setattr(state,'publication_readiness',forbidden)
-    payload = processing_evidence_zip(snapshot_id=sid,revision=revision,envelope=state._envelope(sid),objects=objects)
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    store = FormationTaskStore(state.workflow_document_store)
+    payload = processing_evidence_zip(snapshot_id=sid,revision=revision,envelope=state._processing_history_envelope(sid),objects=objects,
+                                      input_resolver=store.resolve_input, diagnostic_reader=store.diagnostic)
     path=tmp_path/'recorded.zip'; path.write_bytes(payload)
     report=blockage_report(read_blockage_zip(path))
     assert report['next_blocking_stage'] == 'source_formation'
@@ -279,6 +282,23 @@ def test_actual_recovery_moves_diagnosis_to_review_and_keeps_old_findings_histor
     assert any(a['action'] == 'review_obligations' for a in after['follow_up'])
     assert next(o for o in fresh.snapshot_objects(sid) if o['object_id']==complete['object_id']) == complete
     assert len(calls) == 3
+
+
+def test_access_revoked_before_history_read_blocks_export(console, monkeypatch, *, production_console):
+    from src.operations_console_v1 import ConsoleError
+    state, sid, _, reviewer, *_ = partial(console, production_console=production_console)
+    read = state._processing_history_envelope
+
+    def revoke(snapshot_id):
+        with state._reprocessing_transaction(snapshot_id):
+            current = deepcopy(state._envelope(snapshot_id))
+            current['named_reviewers'].remove(reviewer)
+            state._commit_prepared_store(envelopes={snapshot_id: current}, snapshot_id=snapshot_id)
+        return read(snapshot_id)
+
+    monkeypatch.setattr(state, '_processing_history_envelope', revoke)
+    with pytest.raises(ConsoleError, match='reviewer_not_named_on_snapshot'):
+        collect_blockage(state, actor_id=reviewer, snapshot_id=sid)
 
 
 def test_access_revoked_during_current_checks_is_denied_not_exported(console, monkeypatch, *, production_console):
@@ -318,6 +338,8 @@ def test_current_readiness_does_not_fall_back_to_native_extraction(console, monk
 
 
 def test_current_checks_stay_retained_only_if_source_metadata_changes_during_check(console, monkeypatch, *, production_console):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     state, sid, actor, reviewer, calls, mode, make, bind = partial(console, production_console=production_console)
     original=state.publication_readiness
     invoked=[]

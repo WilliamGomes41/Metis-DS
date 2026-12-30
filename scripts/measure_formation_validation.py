@@ -45,28 +45,26 @@ def main():
         actor=console.create_account(username='validation-fixture',password='fixture-password',roles=('researcher',))['account_id']
         reviewer=console.create_account(username='validation-reviewer',password='fixture-password',roles=('reviewer',))['account_id']
         for count in (10,50,100,130):
-            for storage in ('legacy','task-v1'):
-                if storage=='task-v1': os.environ['METIS_FORMATION_TASK_STORAGE']='v1'
-                else: os.environ.pop('METIS_FORMATION_TASK_STORAGE',None)
-                html='<html><body>'+''.join(f'<h1>Stap {i}</h1><p>Controleer dagelijks de huid.</p>' for i in range(count))+'</body></html>'
-                sid=console.receive_source(actor_id=actor,filename=f'validation-{storage}-{count}.html',
-                    content_type='text/html',data=html.encode(),ingest_kind='new',title=f'Validation {storage} {count}',
-                    version='1',date='2026-10-24',live_url='',class_='richtlijn',family='test',named_reviewers=[reviewer])['snapshot_id']
-                attempt,_=console.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id=f'{storage}-{count}',
-                    expected_revision=console.objects_revision(sid))
-                observed.clear()
-                started=time.perf_counter()
-                console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=attempt)
-                assert console._envelope(sid)['processing_attempts'][-1]['state']=='succeeded'
-                joint=[row['objects'] for row in observed if row['objects']>1]
-                if storage=='task-v1': assert joint==[count],joint
-                result={'task_count':count,'storage':storage,'total_seconds':time.perf_counter()-started,
-                        'selection_validation_seconds':sum(row['seconds'] for row in observed),
-                        'selection_validation_calls':len(observed),'objects_examined':sum(row['objects'] for row in observed),
-                        'joint_calls':len(joint)}
-                report.append(result)
-                print(json.dumps(result),flush=True)
-                args.output.write_text(json.dumps(report,indent=2))
+            storage = 'task-v1'
+            html='<html><body>'+''.join(f'<h1>Stap {i}</h1><p>Controleer dagelijks de huid.</p>' for i in range(count))+'</body></html>'
+            sid=console.receive_source(actor_id=actor,filename=f'validation-{storage}-{count}.html',
+                content_type='text/html',data=html.encode(),ingest_kind='new',title=f'Validation {storage} {count}',
+                version='1',date='2026-10-24',live_url='',class_='richtlijn',family='test',named_reviewers=[reviewer])['snapshot_id']
+            attempt,_=console.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id=f'{storage}-{count}',
+                expected_revision=console.objects_revision(sid))
+            observed.clear()
+            started=time.perf_counter()
+            console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=attempt)
+            assert console._processing_history_envelope(sid)['processing_attempts'][-1]['state']=='succeeded'
+            joint=[row['objects'] for row in observed if row['objects']>1]
+            assert joint==[count],joint
+            result={'task_count':count,'storage':storage,'total_seconds':time.perf_counter()-started,
+                    'selection_validation_seconds':sum(row['seconds'] for row in observed),
+                    'selection_validation_calls':len(observed),'objects_examined':sum(row['objects'] for row in observed),
+                    'joint_calls':len(joint)}
+            report.append(result)
+            print(json.dumps(result),flush=True)
+            args.output.write_text(json.dumps(report,indent=2))
 
 
 if __name__ == "__main__":

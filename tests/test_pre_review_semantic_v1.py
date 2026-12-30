@@ -432,7 +432,9 @@ def test_missing_provider_persists_blocked_capture_and_recovers_same_snapshot(tm
         pytest.fail("Recovery must reuse extraction of the same immutable source")
     restarted._extract = unexpected_extraction
     recovered = restarted.reextract_unpublished(actor_id=researcher["account_id"], snapshot_id=snapshot_id)
-    assert recovered["processing_attempts"][-1]["state"] == "succeeded"
+    assert recovered["snapshot_id"] == snapshot_id
+    history = restarted._processing_history_envelope(snapshot_id)
+    assert history["processing_attempts"][-1]["state"] == "succeeded"
     assert restarted._envelope(snapshot_id)["sha256"] == durable["sha256"]
     assert restarted.snapshot_objects(snapshot_id)
 

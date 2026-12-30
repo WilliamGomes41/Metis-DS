@@ -58,11 +58,6 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
         raise ConsoleError("processing_command_id_invalid")
     from src.vorming.bounded_model_call_v1 import ModelCallLimits
     limits = limits or ModelCallLimits()
-    # Explicit staged admission for new contexts only; historical attempts are
-    # migrated by the operator, never incidentally by a read or retry.
-    import os
-    if not envelope.get(KEY) and os.environ.get("METIS_FORMATION_TASK_STORAGE") == "v1":
-        envelope["processing_storage"] = "task-v1"
     attempts = envelope.setdefault(KEY, [])
     from src.vorming.prose_transition_contract_v1 import assert_execution
     assert_execution(envelope, kind=kind)
@@ -89,6 +84,11 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
         raise ConsoleError("processing_retry_cooldown")
     if attempts and attempts[-1].get("error_code") in {"pre_review_llm_input_limit_exceeded", "pre_review_llm_output_limit_exceeded"}:
         raise ConsoleError("processing_structural_limit")
+    # PostgreSQL orders attempts by start time, then an opaque random ID.
+    if attempts and attempts[-1].get("started_at") and envelope.get("processing_storage") == "task-v1":
+        previous = datetime.fromisoformat(attempts[-1]["started_at"])
+        if clock <= previous:
+            clock = previous + timedelta(microseconds=1)
     attempt = {"version": VERSION, "attempt_id": "pa_" + uuid.uuid4().hex,
                "command_id": command_id, "actor_id": actor_id, "source_hash": envelope["sha256"],
                "expected_revision": revision, "source_version": envelope["version"], "kind":kind,

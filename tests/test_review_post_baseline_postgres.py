@@ -38,6 +38,9 @@ def completion_probe(tmp_path, monkeypatch, name, *args):
 
 @pytest.mark.parametrize('profile', ['initial', 'history', 'history_incomplete'])
 def test_native_post_baseline(tmp_path, production_console, production_app, monkeypatch, profile):
+    # This benchmark mutates inline replay to construct its historical baseline.
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     # Keep one scenario owner: the opt-in multi-size harness also serves CI.
     harness = Path(__file__).resolve().parents[1] / 'evidence/review-integrated-888/benchmark.py'
     namespace = runpy.run_path(str(harness))
@@ -80,6 +83,9 @@ def test_native_task_v1_dependencies(tmp_path, production_console, production_ap
 
 @pytest.mark.parametrize('storage', ['legacy', 'task-v1'])
 def test_native_binding_only(tmp_path, production_console, production_app, monkeypatch, storage):
+    if storage == "legacy":
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=False)
     completion_probe(tmp_path, monkeypatch, 'binding_only',
         tmp_path, production_console, production_app, monkeypatch, storage)
 

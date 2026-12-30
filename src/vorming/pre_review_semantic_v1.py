@@ -21,6 +21,7 @@ import time
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
+from src.vorming.source_preparation_context_v1 import prose_export_fragments
 from typing import Any, Callable, Mapping
 from src.deployment_identity_v1 import read_deployed_commit
 from src.integrity_kernel import stable_hash
@@ -604,12 +605,12 @@ def _semantic_execution_before_review(
                        "evidence_fragments": evidence_fragments,
                        "allowed_candidate_block_ids": sorted(allowed_candidate_block_ids),
                        "field_contract_v2": field_contract_v2, "field_contract_v3": field_contract_v3}
-    if checkpoint:
+    if checkpoint and blocks:
         from src.vorming.attempt_diagnostics_v1 import validator_identity
         checkpoint("source_reconstructed", {"validator_input": validator_input,
             "validator_input_hash": stable_hash(validator_input),
             "validator_identity": validator_identity(), "semantic_identity": identity})
-    if hasattr(checkpoint,"retain_source_views"):
+    if blocks and hasattr(checkpoint,"retain_source_views"):
         checkpoint.retain_source_views(fragments.root.payload)
     if field_contract_v3 and blocks and (proposal is None or (formation_context or {}).get("resume_formation")):
         if ((formation_context or {}).get("resume_formation") and proposal is None
@@ -900,7 +901,7 @@ def bind_pre_review_semantic_processing(
             raise ConsoleError(RETIRED)
         if (formation_context or {}).get("resume_formation"):
             from src.vorming.source_selection_v1 import assert_resume_configuration
-            assert_resume_configuration(console, console._processing_command_envelope(formation_context["snapshot_id"]))
+            assert_resume_configuration(console, console._processing_envelope(formation_context["snapshot_id"]))
 
         # Validated before any route, so a retired or unknown mode also stops decision trees.
         mode = active_passage_formation_mode()
@@ -930,9 +931,7 @@ def bind_pre_review_semantic_processing(
                                          accounted_pages=(formation_context or {}).get("page_accountings"),
                                          **extraction_kwargs)
         if kind == "boom":
-            # Outside the decision-tree class an export is read as source text:
-            # its node kinds are not candidate types.
-            fragments = [{k: v for k, v in f.items() if k != "boom_kind"} for f in fragments]
+            fragments = prose_export_fragments(fragments)
         from src.vorming.docling_pdf_v1 import release_conversion_capacity
         release_conversion_capacity()
         if checkpoint:

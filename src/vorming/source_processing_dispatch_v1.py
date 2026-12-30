@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from threading import Event
 
 from src.console_error import ConsoleError
+from src.vorming.source_selection_authorization_v1 import authorize
 from src.vorming.processing_trace_v1 import ProcessingLoopHealth
 from src.vorming.processing_retry_v1 import assert_active, expire_running, now
 
@@ -17,7 +18,13 @@ WORKER_SECONDS = 240
 def claim(console, *, snapshot_id, attempt_id, actor_id=None, stop_event=None):
     """One short SQL row transaction chooses the only executing worker."""
     from src.vorming.worker_handover_v1 import native_attempt, claim_native
-    if native_attempt(console, snapshot_id, attempt_id) is not None:
+    native = native_attempt(console, snapshot_id, attempt_id)
+    if native is not None:
+        # Reject denied callers before a worker can change the pending command.
+        # The worker independently checks live authority under its row lock.
+        # On handover the existing worker owns the durable stop on revocation.
+        if actor_id is not None and (actor_id != native["actor_id"] or not native["dispatch"].get("claim_number")):
+            authorize(console, actor_id, console._envelope(snapshot_id))
         result = claim_native(console, snapshot_id, attempt_id, actor_id=actor_id, stop_event=stop_event, worker_seconds=WORKER_SECONDS)
         if result is not None:
             from src.vorming.processing_trace_v1 import observe
@@ -26,7 +33,6 @@ def claim(console, *, snapshot_id, attempt_id, actor_id=None, stop_event=None):
     with console._reprocessing_transaction(snapshot_id):
         envelope = console._processing_command_envelope(snapshot_id,attempt_id=attempt_id)
         attempt = assert_active(envelope, attempt_id, now())
-        from src.vorming.source_selection_authorization_v1 import authorize
         authorize(console, actor_id or attempt["actor_id"], envelope)
         if actor_id is not None and attempt["actor_id"] != actor_id:
             raise ConsoleError("processing_command_conflict")

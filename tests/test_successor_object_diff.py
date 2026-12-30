@@ -4,7 +4,7 @@
 """
 import pytest
 
-from src.ingest import initial_formation_v1
+from src.vorming import reextraction_v1
 from tests.test_operations_console_mvp import HTML_FIXTURE, _accounts, _console, _ingest_html
 
 
@@ -18,7 +18,7 @@ def test_failed_comparison_preserves_previous_document_after_restart(tmp_path, p
         assert previous == original
         raise RuntimeError("comparison failed")
 
-    monkeypatch.setattr(initial_formation_v1, "diff_objects", fail_comparison)
+    monkeypatch.setattr(reextraction_v1, "diff_objects", fail_comparison)
     with pytest.raises(RuntimeError, match="comparison failed"):
         console.ingest(
             actor_id=accounts["researcher"]["account_id"], filename="continentie-v2.html",

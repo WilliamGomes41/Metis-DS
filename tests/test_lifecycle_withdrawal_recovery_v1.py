@@ -60,7 +60,7 @@ def _client(console, username="publisher.carla"):
     return client
 
 
-def _ingest(console, accounts, title, version, prior=None):
+def _ingest(console, accounts, title, version, prior=None, *, process=True):
     bind_fixture_selections(console)
     import uuid
     with TestClient(application_for(console, trusted_origin="https://testserver"),
@@ -81,10 +81,12 @@ def _ingest(console, accounts, title, version, prior=None):
         from urllib.parse import urlparse, parse_qs
         sid = parse_qs(urlparse(response.headers["location"]).query)["document"][0]
         assert console.snapshot_objects(sid) == []
-        assert not console._envelope(sid).get("processing_attempts")
+        assert not console._processing_history_envelope(sid).get("processing_attempts")
+        if not process:
+            return console._envelope(sid)
         from tests.test_review_formation_problems import execute
         execute(console, sid, accounts['researcher']['account_id'], 'start-' + uuid.uuid4().hex)
-        assert console._envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
+        assert console._processing_history_envelope(sid)["processing_attempts"][-1]["state"] == "succeeded"
     receipt = {"snapshot_id": sid}
     return console._envelope(receipt["snapshot_id"])
 
@@ -233,17 +235,13 @@ def test_http_withdrawal_complete_recovery_and_open_work_resume(recovery_postgre
     assert console.document_release_serving_status(v1["snapshot_id"])["serving_status"] == "active"
     r2 = _publish_http(console, client, accounts, v2)
     _as_historical_document(console.canonical_publication_store, r2)
-    v3 = _ingest(console, accounts, "document-a", "3.0", v2["snapshot_id"])
+    v3 = _ingest(console, accounts, "document-a", "3.0", v2["snapshot_id"], process=False)
     other = _ingest(console, accounts, "document-b", "1.0")
     other_release = _publish_http(console, client, accounts, other)
     assert r1["logical_document_id"] == r2["logical_document_id"] == v3["logical_document_id"]
     pending = deepcopy(console._envelope(v3["snapshot_id"]))
-    pending["publication_eligibility"] = PRE_REVIEW_BLOCKED
-    pending["processing_blocker"] = {"code": "empty_test_extract"}
-    from tests.semantic_fixture_support import install_fixture_history
-    install_fixture_history(console, v3["snapshot_id"], [])
-    console.workflow_document_store.write_bundle(envelope=pending)
-    console.refresh_workflow_documents()
+    assert pending["publication_eligibility"] == PRE_REVIEW_BLOCKED
+    assert pending["_document_inputs"]["layout"] == 1
     stale = dict(snapshot_id=v1["snapshot_id"], expected_release_id=r1["release_id"], reason="Source withdrawn", withdraw_confirmed="yes")
     assert client.post("/publish/document-release/withdraw", data=stale).status_code == 409
     assert console.document_release_serving_status(v2["snapshot_id"])["serving_status"] == "active"

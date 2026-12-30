@@ -112,7 +112,8 @@ def test_change_during_blob_read_is_not_overwritten(tmp_path, monkeypatch, actio
         winner["objects"] = other.snapshot_objects(sid, include_blocked=True)
         return data
     monkeypatch.setattr(source, "load_verified", load)
-    with pytest.raises(ConsoleError, match="published_|snapshot_object_write_conflict"):
+    expected = 'processing_command_conflict' if (race, action) == ('objects', 'extract') else 'published_|snapshot_object_write_conflict'
+    with pytest.raises(ConsoleError, match=expected):
         _act(console, accounts, sid, action)
     assert _without_attempts(console._envelope(sid)) == _without_attempts(winner["envelope"])
     assert console.snapshot_objects(sid, include_blocked=True) == winner["objects"]

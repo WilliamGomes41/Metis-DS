@@ -5,10 +5,11 @@ import re
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from src.console_error import ConsoleError
+from src.vorming.processing_retry_v1 import admission_closed
+from src.vorming.source_processing_configuration_v1 import active_configuration
 from src.integrity_kernel import stable_hash
 from src.request_diagnostics_v1 import diagnostic_phase
 from src.vorming.decision_tree_contract_v1 import ANNOTATION_ROUTE
@@ -16,6 +17,7 @@ from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 
 
 CAPTURED = "captured_not_published"
+PROCESSING_IN_PROGRESS = "pre_review_llm_processing_in_progress"
 PROCESSING_NOT_STARTED = "source_selection_not_started"
 
 
@@ -24,15 +26,6 @@ def document_receipt(envelope: dict[str, Any]) -> dict[str, Any]:
     """Return a detached receipt without the internal semantic replay payload."""
     with diagnostic_phase("payload_copy"):
         return deepcopy({key: value for key, value in envelope.items() if key != "semantic_replay"})
-
-
-@dataclass(frozen=True)
-class PendingFormation:
-    """Direct ingest still owns the first processing attempt and its final write."""
-
-    envelope: dict[str, Any]
-    stored_path: Path
-    previous: dict[str, Any] | None
 
 
 def command_snapshot_id(actor_id: str, command_id: str) -> str:
@@ -60,14 +53,14 @@ def existing_registration(console, envelope):
     return prior
 
 
-def create_registration(console, envelope, *, document_storage_admission=False):
+def create_registration(console, envelope):
     """Create only if absent. Recover a racing or unacknowledged identical commit."""
     sid = envelope["snapshot_id"]
     command = envelope.get("ingest_command")
     try:
         console._commit_prepared_store(
             envelopes={sid: envelope}, objects=(sid, []), expected_revision="",
-            snapshot_id=sid, document_storage_admission=document_storage_admission,
+            snapshot_id=sid, document_storage_admission=True,
         )
     except ConsoleError:
         prior = _reload_existing(console, sid)
@@ -77,10 +70,9 @@ def create_registration(console, envelope, *, document_storage_admission=False):
     return None
 
 
-def _register_receipt(console, envelope, *, filename, size, operational_admission, boundary, guard):
+def _register_receipt(console, envelope, *, filename, size, boundary, guard):
     """Receiving bytes alone never authorizes processing."""
-    if operational_admission:
-        envelope["processing_storage"] = "task-v1"
+    envelope["processing_storage"] = "task-v1"
     envelope["received_source"] = {"filename": filename, "bytes": size}
     if envelope["class"] == "beslisboom":
         envelope["received_source"]["formation_route"] = ANNOTATION_ROUTE
@@ -89,14 +81,14 @@ def _register_receipt(console, envelope, *, filename, size, operational_admissio
     with boundary():
         prior = existing_registration(console, envelope)
         if prior is not None:
-            return console._durable_receipt(prior)
+            return console._durable_receipt(prior), False
         console._require_role(envelope["uploader_account_id"], "researcher")
         if guard is not None:
             guard(envelope)
-        prior = create_registration(console, envelope, document_storage_admission=operational_admission)
+        prior = create_registration(console, envelope)
         if prior is not None:
-            return console._durable_receipt(prior)
-    return console._durable_receipt(console._envelope(envelope["snapshot_id"]))
+            return console._durable_receipt(prior), False
+    return console._durable_receipt(console._envelope(envelope["snapshot_id"])), True
 
 
 @dataclass(frozen=True, kw_only=True, repr=False)
@@ -139,10 +131,10 @@ class ValidatedUpload:
 
 
 def register_source(
-    console, upload: ValidatedUpload, *, receive_only, operational_admission,
-    boundary, guard, store_source, clock, console_version,
-) -> PendingFormation | dict[str, Any]:
-    """Return a receipt on replay or receipt-only upload, else hand off to formation."""
+    console, upload: ValidatedUpload, *,
+    boundary, guard, store_source, clock, console_version, start_processing,
+) -> tuple[dict[str, Any], bool]:
+    """Only the creator of this receipt may start automatic processing."""
     ingest_command = upload.command()
     if ingest_command is not None:
         snapshot_id = command_snapshot_id(upload.actor_id, ingest_command["id"])
@@ -155,7 +147,12 @@ def register_source(
         if prior is not None:
             if prior.get("ingest_command") != ingest_command:
                 raise ConsoleError("ingest_command_conflict")
-            return console._durable_receipt(prior) if receive_only else document_receipt(prior)
+            return console._durable_receipt(prior), False
+
+    if start_processing:
+        if admission_closed():
+            raise ConsoleError("processing_admission_closed")
+        configuration = active_configuration(console)
 
     immutable_locator, stored_path = store_source(upload)
     locator = immutable_locator or f"g0-local:sources/private/{upload.digest}/{upload.filename}"
@@ -163,7 +160,6 @@ def register_source(
         snapshot_id = f"snap-{upload.digest[:16]}-{uuid.uuid4().hex[:8]}"
     document_id = f"console-{_slug(upload.family_hook)}-{_slug(upload.title)}-{_slug(upload.source_version)}-{upload.digest[:8]}"
     source_id = f"src-{upload.digest[:16]}"
-    previous = None
     if upload.ingest_kind == "new_version":
         if not upload.replaces_snapshot_id:
             raise ConsoleError("replaces_snapshot_id_required")
@@ -204,6 +200,8 @@ def register_source(
         "console_version": console_version,
     }
 
+    if start_processing:
+        envelope["processing_configuration"] = configuration
     if ingest_command:
         envelope["ingest_command"] = ingest_command
     if upload.review_policy is not None:
@@ -213,10 +211,7 @@ def register_source(
     elif upload.review_policy is not None:
         # Preserve the origin of a policy supplied without an explicit review choice.
         envelope["configuration_source"] = "legacy_policy_mapping"
-    if receive_only:
-        return _register_receipt(
-            console, envelope, filename=upload.filename, size=len(upload.data),
-            operational_admission=operational_admission, boundary=boundary or console._store_write_lock,
-            guard=guard,
-        )
-    return PendingFormation(envelope, stored_path, previous)
+    return _register_receipt(
+        console, envelope, filename=upload.filename, size=len(upload.data),
+        boundary=boundary or console._store_write_lock, guard=guard,
+    )

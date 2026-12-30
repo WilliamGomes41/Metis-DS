@@ -186,6 +186,7 @@ def test_bon_excludes_later_noncanonical_admission_and_governance(tmp_path, prod
     before = read_saved_review(console, console._account(reviewer), sid, obj['object_id'], data['interaction_id'])
     assert before is not None
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload, '{metadata,admission}', %s::jsonb) "
             "WHERE snapshot_id=%s AND object_id=%s", (json.dumps({'context_scan': {'required_context': [
                 {'role': 'condition', 'text': 'Deze latere aanname is geen oorspronkelijk reviewbewijs.'}]}}), sid, obj['object_id']))

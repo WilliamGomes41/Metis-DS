@@ -40,8 +40,11 @@ def receive(console, actor, reviewer, name, *, pdf=False):
 
 
 def reserve(console, actor, sid):
-    return console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id="start-" + sid,
+    reserved = console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id="start-" + sid,
         expected_revision=console.objects_revision(sid))[0]
+    stored, = console._processing_history_envelope(sid)["processing_attempts"]
+    assert {k: v for k, v in stored.items() if k != "_record_version"} == reserved
+    return stored
 
 
 def test_removed_tree_routes_never_reserve_or_execute(console, monkeypatch):
@@ -60,7 +63,7 @@ def test_removed_tree_routes_never_reserve_or_execute(console, monkeypatch):
             response = client.post(route, data={"snapshot_id": sid, "command_id": "old",
                 "expected_revision": "old"}, follow_redirects=False)
             assert response.status_code == 404
-        assert console._envelope(sid).get("processing_attempts", []) == []
+        assert console._processing_history_envelope(sid).get("processing_attempts", []) == []
         assert console.snapshot_objects(sid) == []
         page = client.get("/inzicht/document", params={"document": sid}).text
         assert "Naar Vorming voor Starten of Hervatten" not in page
@@ -98,7 +101,7 @@ def test_notify_and_scan_bound_handles_shutdown_keeps_unstarted_work(console):
             await asyncio.wait_for(dispatcher.stop(), timeout=1)
             assert len(dispatcher.workers) == 2  # grace did not pretend threads stopped
             for sid, attempt in zip(ids[2:], attempts[2:]):
-                stored = console._envelope(sid)["processing_attempts"][-1]
+                stored = console._processing_history_envelope(sid)["processing_attempts"][-1]
                 assert stored == attempt and stored["dispatch"]["state"] == "pending"
             assert not dispatcher.notify(ids[-1], attempts[-1])
         finally:
@@ -111,7 +114,7 @@ def test_notify_and_scan_bound_handles_shutdown_keeps_unstarted_work(console):
         await recovered.stop()
     asyncio.run(scenario())
     assert len(calls) == 6
-    assert all(console._envelope(sid)["processing_attempts"][-1]["state"] == "succeeded" for sid in ids)
+    assert all(console._processing_history_envelope(sid)["processing_attempts"][-1]["state"] == "succeeded" for sid in ids)
 
 
 def test_shutdown_before_scheduled_thread_claim_leaves_pending(console):
@@ -127,25 +130,26 @@ def test_shutdown_before_scheduled_thread_claim_leaves_pending(console):
         assert not dispatcher.workers
     asyncio.run(scenario())
     assert calls == []
-    assert console._envelope(sid)["processing_attempts"][-1] == attempt
+    assert console._processing_history_envelope(sid)["processing_attempts"][-1] == attempt
 
 
-def test_stop_event_checked_inside_claim_transaction(console):
+def test_stop_event_checked_inside_claim_transaction(console, monkeypatch):
     from contextlib import contextmanager
     actor, reviewer = accounts(console)
     bind(console, provider)
     sid = receive(console, actor, reviewer, "claim-stop")
     attempt = reserve(console, actor, sid)
     stop = Event()
-    original = console._reprocessing_transaction
+    from src.vorming import worker_handover_v1
+    original = worker_handover_v1.locked
     @contextmanager
-    def stopping_transaction(snapshot):
-        with original(snapshot):
+    def stopping_transaction(*args):
+        with original(*args) as locked:
             stop.set()
-            yield
-    console._reprocessing_transaction = stopping_transaction
+            yield locked
+    monkeypatch.setattr(worker_handover_v1, "locked", stopping_transaction)
     assert claim(console, snapshot_id=sid, attempt_id=attempt["attempt_id"], stop_event=stop) is None
-    assert console._envelope(sid)["processing_attempts"][-1] == attempt
+    assert console._processing_history_envelope(sid)["processing_attempts"][-1] == attempt
 
 
 def _hold_conversion_slot(path, entered, release):
@@ -187,7 +191,7 @@ def test_pdf_capacity_other_process_keeps_durable_command_pending_then_recovers(
                 await delivery.stop()
         asyncio.run(blocked())
         for sid, attempt in zip(ids, attempts):
-            assert console._envelope(sid)["processing_attempts"][-1] == attempt
+            assert console._processing_history_envelope(sid)["processing_attempts"][-1] == attempt
         assert calls == []
         app = installed_app(console)
         with TestClient(app, base_url="https://testserver") as client:
@@ -195,7 +199,7 @@ def test_pdf_capacity_other_process_keeps_durable_command_pending_then_recovers(
             drain(client, app)
             screen = client.get("/source-selection", params={"document": ids[0]}).text
             assert 'lopende verwerking' in screen and 'data-source-poll' not in screen
-            assert console._envelope(ids[0])['processing_attempts'][-1]['dispatch']['state'] == 'pending'
+            assert console._processing_history_envelope(ids[0])['processing_attempts'][-1]['dispatch']['state'] == 'pending'
             assert 'window.location.reload' not in screen
             assert ">Hervatten</button>" not in screen
 
@@ -204,7 +208,7 @@ def test_pdf_capacity_other_process_keeps_durable_command_pending_then_recovers(
             assert response.json()["rows"] == []
             assert calls == []
             for sid, attempt in zip(ids, attempts):
-                assert console._envelope(sid)["processing_attempts"] == [attempt]
+                assert console._processing_history_envelope(sid)["processing_attempts"] == [attempt]
     finally:
         release.set()
         process.join(5)
@@ -221,7 +225,7 @@ def test_pdf_capacity_other_process_keeps_durable_command_pending_then_recovers(
     asyncio.run(recovered())
     assert calls == [1, 1]
     for sid in ids:
-        stored = console._envelope(sid)["processing_attempts"]
+        stored = console._processing_history_envelope(sid)["processing_attempts"]
         assert len(stored) == 1 and stored[-1]["state"] == "succeeded"
 
 
@@ -265,10 +269,12 @@ def test_waiting_keeps_original_expiry_and_retry_budget(console, monkeypatch):
     attempt = reserve(console, actor, sid)
     future = datetime.fromisoformat(attempt["expires_at"]) + timedelta(seconds=1)
     monkeypatch.setattr("src.vorming.source_processing_dispatch_v1.now", lambda: future)
+    monkeypatch.setattr("src.vorming.worker_handover_v1.now", lambda: future)
     assert pending(console) == []
-    stored = console._envelope(sid)["processing_attempts"][-1]
+    stored = console._processing_history_envelope(sid)["processing_attempts"][-1]
     assert stored["expires_at"] == attempt["expires_at"]
-    assert stored["state"] == "interrupted" and stored["dispatch"]["state"] == "pending"
+    assert stored["state"] == "failed" and stored["dispatch"]["state"] == "blocked"
+    assert stored["dispatch"]["blocked_reason"] == "processing_attempt_expired"
     result = console.processing_status(sid, actor_id=actor)
     assert result["retry_attempts_used"] == 1
 
@@ -293,8 +299,8 @@ def test_busy_pdf_prefix_does_not_starve_unrelated_html(console, tmp_path, monke
             for _ in range(2):
                 await dispatcher.scan()
                 await asyncio.gather(*tuple(dispatcher.workers))
-            assert console._envelope(html)["processing_attempts"][-1]["state"] == "succeeded"
-            assert all(console._envelope(sid)["processing_attempts"][-1]["dispatch"]["state"] == "pending" for sid in pdfs)
+            assert console._processing_history_envelope(html)["processing_attempts"][-1]["state"] == "succeeded"
+            assert all(console._processing_history_envelope(sid)["processing_attempts"][-1]["dispatch"]["state"] == "pending" for sid in pdfs)
         await dispatcher.stop()
     asyncio.run(scenario())
     assert calls == [1]
@@ -356,7 +362,7 @@ def test_scan_outage_skips_full_capacity_and_recovers_pending_command(console, m
         asyncio.run(scenario())
     assert waits == [1] * 5 and scans == [1, 3, 4, 5]
     assert calls == [1]
-    stored = console._envelope(sid)["processing_attempts"]
+    stored = console._processing_history_envelope(sid)["processing_attempts"]
     assert len(stored) == 1 and stored[0]["attempt_id"] == attempt["attempt_id"]
     assert stored[0]["state"] == "succeeded"
     messages = [m for m in caplog.messages if m.startswith("source_dispatch_scan_")]

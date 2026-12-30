@@ -264,7 +264,7 @@ def test_exact_replay_survives_restart_and_makes_zero_provider_calls(tmp_path: P
     assert "semantic_replay" not in receipt
     snapshot_id = receipt["snapshot_id"]
     first = console.snapshot_objects(snapshot_id)
-    inference_record = console._envelope(snapshot_id)["semantic_replay"]
+    inference_record = console._processing_history_envelope(snapshot_id)["semantic_replay"]
     assert inference_record["formation_method"] == "semantic"
     assert inference_record["semantic_execution"] == EXECUTION_INFERENCE
     assert inference_record["origin_execution"] == EXECUTION_INFERENCE
@@ -311,7 +311,7 @@ def test_exact_replay_survives_restart_and_makes_zero_provider_calls(tmp_path: P
     )
     assert replay_candidate["provenance"]["source_fragments"] == first_candidate["provenance"]["source_fragments"]
     assert replay_candidate["source"]["source_checksum"] == first_candidate["source"]["source_checksum"]
-    replay_record = restarted._envelope(snapshot_id)["semantic_replay"]
+    replay_record = restarted._processing_history_envelope(snapshot_id)["semantic_replay"]
     assert replay_record["semantic_execution"] == EXECUTION_REPLAY
     assert replay_record["origin_execution"] == EXECUTION_INFERENCE
     assert replay_record["replay_from_proposal_hash"] == replay_record["proposal_hash"]
@@ -355,7 +355,7 @@ def test_model_identity_change_forces_inference_not_replay(tmp_path: Path, *, pr
     )
 
     assert calls == 2
-    record = restarted._envelope(receipt["snapshot_id"])["semantic_replay"]
+    record = restarted._processing_history_envelope(receipt["snapshot_id"])["semantic_replay"]
     assert record["semantic_execution"] == EXECUTION_INFERENCE
     assert record["identity"]["components"]["model_id"] == "changed-model"
 
@@ -374,7 +374,9 @@ def _persist_corrupt_but_hash_consistent_replay(
     return record
 
 
-def test_corrupt_replay_is_revalidated_then_replaced_by_inference(tmp_path: Path, *, production_console) -> None:
+def test_corrupt_replay_is_revalidated_then_replaced_by_inference(tmp_path: Path, monkeypatch, *, production_console) -> None:
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     fragments = [_fragment("p1")]
     env = {
         PASSAGE_FORMATION_MODE_ENV: SEMANTIC_MODE,
@@ -406,12 +408,14 @@ def test_corrupt_replay_is_revalidated_then_replaced_by_inference(tmp_path: Path
     )
 
     assert calls == 2
-    repaired = restarted._envelope(receipt["snapshot_id"])["semantic_replay"]
+    repaired = restarted._processing_history_envelope(receipt["snapshot_id"])["semantic_replay"]
     assert repaired["semantic_execution"] == EXECUTION_INFERENCE
     assert repaired["replay_rejection_reason"] == "semantic_span_unknown_block"
 
 
-def test_corrupt_replay_plus_provider_failure_remains_fail_closed(tmp_path: Path, *, production_console) -> None:
+def test_corrupt_replay_plus_provider_failure_remains_fail_closed(tmp_path: Path, monkeypatch, *, production_console) -> None:
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     fragments = [_fragment("p1")]
     env = {
         PASSAGE_FORMATION_MODE_ENV: SEMANTIC_MODE,
@@ -448,7 +452,7 @@ def test_corrupt_replay_plus_provider_failure_remains_fail_closed(tmp_path: Path
 
     assert error.value.code == "pre_review_llm_provider_unavailable"
     assert restarted.snapshot_objects(snapshot_id) == before_objects
-    assert restarted._envelope(snapshot_id)["semantic_replay"] == corrupt_record
+    assert restarted._processing_history_envelope(snapshot_id)["semantic_replay"] == corrupt_record
 
 
 def test_abstention_never_creates_a_replay_artifact(tmp_path: Path, *, production_console) -> None:
@@ -478,5 +482,5 @@ def test_abstention_never_creates_a_replay_artifact(tmp_path: Path, *, productio
 
     assert receipt["publication_eligibility"] == PRE_REVIEW_BLOCKED
     assert receipt["processing_blocker"] == "pre_review_llm_abstained"
-    assert "semantic_replay" not in console._envelope(receipt["snapshot_id"])
+    assert "semantic_replay" not in console._processing_history_envelope(receipt["snapshot_id"])
     assert console.snapshot_objects(receipt["snapshot_id"]) == []

@@ -51,8 +51,8 @@ def test_initial_activation_after_restart(production_console, tmp_path, monkeypa
     else:
         receipt = console.ingest(**upload)
         assert "semantic_replay" not in receipt
-        receipt["processing_attempts"].clear()
-        assert console.ingest(**upload)["processing_attempts"]
+        receipt["received_source"].clear()
+        assert console.ingest(**upload)["received_source"]
     assert calls
     count = len(calls)
     restarted = start("second")

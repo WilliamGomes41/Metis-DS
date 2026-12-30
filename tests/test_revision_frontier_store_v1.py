@@ -147,6 +147,7 @@ def test_corrupt_predecessor_cannot_acquire_a_new_frontier(tmp_path, production_
     store = console.workflow_document_store
     assert store.review_command_window(sid, [focal['object_id']])
     with store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{content,clean_text}',"
             "'\"Corrupt predecessor\"'::jsonb) WHERE snapshot_id=%s AND object_id=%s AND object_version=%s",
             (sid, focal['object_id'], focal['object_version']))

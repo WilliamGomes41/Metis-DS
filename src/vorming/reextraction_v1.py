@@ -230,6 +230,8 @@ def _activate(console, source: _SourceRevision, prepared_envelope, objects, revi
         if envelope.get("successor_guard"):
             assert_parent_current(console, envelope)
         console._verified_source_bytes(envelope)
+        if attempt and attempt.get("command_id") == "ingest-" + snapshot_id:
+            console._require_role(actor_id, "researcher")
         authorize(console, actor_id, console._envelope(snapshot_id))
         if attempt_id is not None:
             if attempt.get("processing_configuration") and attempt["processing_configuration"] != configuration(console):
@@ -257,4 +259,6 @@ def _activate(console, source: _SourceRevision, prepared_envelope, objects, revi
         )
     if attempt_id is not None:
         observe('processing_finished', snapshot_id, stored)
+    if '_document_inputs' in prepared_envelope:
+        return console._receipt(console._envelope(snapshot_id))
     return console._receipt(prepared_envelope)

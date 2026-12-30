@@ -19,6 +19,11 @@ from src.vorming.source_extraction_record_v1 import (
     stored_extraction,
 )
 
+def prose_export_fragments(fragments):
+    """Graph node roles are not candidate types in a prose document."""
+    return [{k: v for k, v in row.items() if k != "boom_kind"} for row in fragments]
+
+
 def _error(code):
     return ConsoleError(code)
 
@@ -88,7 +93,7 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
         'page_accountings': deepcopy(envelope.get('source_page_accountings') or []),
     }
     # Dedicated decision-tree construction retains its existing extraction path.
-    if source.content_kind not in {'html', 'pdf'} or envelope['class'] == 'beslisboom':
+    if source.content_kind not in {'html', 'pdf', 'boom'} or envelope['class'] == 'beslisboom':
         return context
     contract = processing_configuration.extractor_contract(source.content_kind)
     fresh_extraction = not attempt or attempt.get('kind') == 'reextract'
@@ -120,6 +125,8 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
                 return context
 
     def retain(fragments):
+        if source.content_kind == "boom":
+            fragments = prose_export_fragments(fragments)
         record = extraction_record(envelope, fragments, contract)
         summary = {key: record[key] for key in ('record_hash', 'fragments_hash')}
         if hasattr(checkpoint_writer, 'stage_extraction') and checkpoint_writer.stage_extraction(record):

@@ -454,7 +454,9 @@ def test_source_bound_repair_reopens_only_changed_candidate_and_survives_restart
     assert repaired_object_id not in restarted_bindings
 
 
-def test_legacy_generic_correction_keeps_document_scoped_rereview_default(tmp_path: Path, *, production_console) -> None:
+def test_legacy_generic_correction_keeps_document_scoped_rereview_default(tmp_path: Path, monkeypatch, *, production_console) -> None:
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     console, researcher, reviewer = _console(tmp_path, production_console=production_console)
     source = (
         "<html><body><h1>Richtlijn</h1>"

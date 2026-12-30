@@ -22,7 +22,6 @@ SECOND = 'Controleer dagelijks de huid.'
 
 
 def received(tmp_path, production_console, monkeypatch, *, source_html=None, all_blocks=False):
-    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
     console = production_console(root=tmp_path, processing_binder=lambda console: None)
     author, reviewer = accounts(console)
     calls, mode = [], {'broken': True}
@@ -213,7 +212,7 @@ def test_exact_human_source_disposition_closes_only_its_problem(tmp_path, produc
     assert not [r for r in report['problems'] if r['code'] == 'semantic_evidence_literal_not_found']
     assert not console.processing_status(sid)['formation_incomplete']
     assert not console.publication_readiness(sid)['publish_allowed']  # A still needs review.
-    assert console._envelope(sid)['semantic_replay']['provider_evidence']['pending_rejections']
+    assert console._processing_history_envelope(sid)['semantic_replay']['provider_evidence']['pending_rejections']
     assert len(calls) == 3
 
 

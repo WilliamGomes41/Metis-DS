@@ -439,7 +439,7 @@ def test_native_task_v1_review(tmp_path, production_console, production_app, mon
     rows = console.workflow_document_store.list_document_objects(sid)
     current = {o['object_id']: o for o in console.snapshot_objects(sid)}
     bindings = console.workflow_review_store.read_bindings([sid]).get(sid, [])
-    env = console.workflow_document_store.get_envelope(sid)
+    env = console.workflow_document_store.source_input(console._envelope(sid))
     from src.vorming.source_preparation_context_v1 import stored_extraction
     from src.vorming.prepared_source_views_v1 import contract as prepared_contract
     result['configuration'] = {'route': '/review', 'task': 'default passage form',

@@ -281,6 +281,8 @@ def test_retained_docling_mapping_and_record_survive_selective_native_read(
         pdf.new_page(width=600,height=800).insert_text((10,40),'een advies')
         binary = pdf.tobytes()
     actor = envelope['uploader_account_id']
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     sid = console.receive_source(actor_id=actor, filename='mapping.pdf', content_type='application/pdf',
         data=binary, ingest_kind='new',title='Mapping',version='1',date='2026-10-25',live_url='',
         class_='richtlijn',family='fixture',named_reviewers=envelope['named_reviewers'])['snapshot_id']

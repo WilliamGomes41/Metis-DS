@@ -370,6 +370,8 @@ def test_csv_preserves_quotes_newlines_unicode_and_neutralizes_formulas():
 
 
 def test_processing_evidence_download_preserves_recorded_and_missing_evidence(tmp_path, monkeypatch, *, production_app, production_console):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
     from zipfile import ZipFile
     from src.vorming.processing_evidence_export_v1 import SCHEMAS
 
