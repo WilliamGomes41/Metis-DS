@@ -94,6 +94,8 @@ def test_semantic_trace_skips_proposal(tmp_path, production_console, monkeypatch
     console, sid, *_ = system(tmp_path, production_console=production_console)
     header = console._envelope(sid)
     assert header['_document_inputs']['formation_variant'] == 'semantic'
+    assessment = console.workflow_document_store.formation_input(header)
+    assert 'proposal' in assessment['semantic_replay']
     read = FormationTaskStore.read_archive_inputs
 
     def metadata_only(store, reference, **options):
