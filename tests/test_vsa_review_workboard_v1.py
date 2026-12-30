@@ -373,7 +373,9 @@ def test_binding_failure_cannot_reopen_approved_work(monkeypatch):
     args = dict(account=_account(), envelope=_envelope())
     assert review_work_item(console, **args)["actionable_review_duties"] == 0
 
-    def broken_reader(sid):
+    def broken_reader(sid, *, objects):
+        assert sid == args["envelope"]["snapshot_id"]
+        assert objects == console.snapshot_objects(sid)
         raise AttributeError("broken binding projection")
 
     monkeypatch.setattr(console, "object_review_bindings", broken_reader)

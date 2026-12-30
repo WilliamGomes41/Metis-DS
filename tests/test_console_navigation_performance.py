@@ -101,7 +101,7 @@ class NavigationProbe(_PostgresBadgeCountsMixin, ProportionateReviewConsole):
         self.calls["bindings"] += 1
         return {sid: deepcopy(self.bindings[sid]) for sid in snapshot_ids}
 
-    def snapshot_objects(self, sid):
+    def snapshot_objects(self, sid, *, envelope=None):
         self.calls["legacy_objects"] += 1
         return deepcopy(self.objects[sid])
 
