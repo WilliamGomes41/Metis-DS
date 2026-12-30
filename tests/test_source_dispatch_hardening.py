@@ -394,3 +394,46 @@ def test_dispatch_scans_only_task_storage(tmp_path, production_console, monkeypa
     # A stale expiry candidate must never dispatch an inline attempt under lock.
     monkeypatch.setattr(store, 'dispatched_snapshot_ids', lambda **kwargs: [old])
     assert pending(console) == []
+
+
+def test_inline_attempt_rejects_both_writers(tmp_path, production_console, monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+
+    console = production_console(root=tmp_path, processing_binder=bind_fixture_selections)
+    actor, reviewer = accounts(console)
+    bind(console, provider)
+    with monkeypatch.context() as setup:
+        historical_receipt(setup, tasks=False)
+        sid = receive(console, actor, reviewer, 'historical')
+        aid = reserve(console, actor, sid)['attempt_id']
+    before = console._processing_history_envelope(sid)
+    with pytest.raises(ConsoleError, match='processing_storage_compatible_writer_required'):
+        console._diagnostic_writer(sid, aid)
+    with pytest.raises(ConsoleError, match='processing_storage_compatible_writer_required'):
+        console._record_processing_failure(sid, aid, ConsoleError('processing_old_worker'))
+    assert console._processing_history_envelope(sid) == before
+
+
+@pytest.mark.parametrize('operation', ['reserve', 'claim', 'execute', 'retry'])
+def test_inline_attempt_rejected_before_mutation(tmp_path, production_console, monkeypatch, operation):
+    from tests.historical_receipt_support import historical_receipt
+
+    console = production_console(root=tmp_path, processing_binder=bind_fixture_selections)
+    actor, reviewer = accounts(console)
+    bind(console, provider)
+    with monkeypatch.context() as setup:
+        historical_receipt(setup, tasks=False)
+        sid = receive(console, actor, reviewer, 'pre-cutover')
+        if operation in {'claim', 'execute'}:
+            attempt = reserve(console, actor, sid)
+    before = console._processing_history_envelope(sid)
+    with pytest.raises(ConsoleError, match='processing_storage_compatible_writer_required'):
+        if operation == 'reserve':
+            reserve(console, actor, sid)
+        elif operation == 'claim':
+            claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id'])
+        elif operation == 'retry':
+            console.retry_pre_review(actor_id=actor, snapshot_id=sid, command_id='retry')
+        else:
+            console.execute_source_selection(snapshot_id=sid, attempt=attempt, actor_id=actor)
+    assert console._processing_history_envelope(sid) == before

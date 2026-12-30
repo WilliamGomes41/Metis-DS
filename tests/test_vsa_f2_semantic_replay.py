@@ -370,6 +370,8 @@ def _persist_corrupt_but_hash_consistent_replay(
     record["proposal_hash"] = stable_json_hash(record["proposal"])
     envelope["semantic_replay"] = record
     console.workflow_document_store.write_bundle(envelope=envelope)
+    from tests.historical_receipt_support import cutover_attempts
+    cutover_attempts(console, snapshot_id)
     console.refresh_workflow_documents()
     return record
 

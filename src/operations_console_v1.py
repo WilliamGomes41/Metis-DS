@@ -888,26 +888,7 @@ class OperationsConsole:
         if not attempt_id:
             return None
         from src.vorming.formation_checkpoint_v1 import task_checkpoint_writer
-        targeted = task_checkpoint_writer(self, snapshot_id, attempt_id)
-        if targeted is not None:
-            return targeted
-        def write(phase, values):
-            from src.vorming.processing_retry_v1 import assert_active, now
-            from src.vorming.attempt_diagnostics_v1 import checkpoint
-            from src.vorming.source_selection_authorization_v1 import authorize
-            with self._reprocessing_transaction(snapshot_id):
-                # Command reads already own detached decoded JSON.
-                current = self._processing_command_envelope(snapshot_id)
-                active = assert_active(current, attempt_id, now())
-                authorize(self, active["actor_id"], current)
-                checkpoint(active, phase, values)
-                try:
-                    self._commit_prepared_store(envelopes={snapshot_id: current}, snapshot_id=snapshot_id)
-                except Exception as error:
-                    raise ConsoleError("processing_diagnostic_write_failed") from error
-            from src.vorming.processing_trace_v1 import observe
-            observe('processing_checkpoint', snapshot_id, active, phase=phase)
-        return write
+        return task_checkpoint_writer(self, snapshot_id, attempt_id)
 
     def authorize_processing_recovery(self, *, actor_id, snapshot_id, reason, build_attempt_id=None):
         """One grant per blocked snapshot; consumption belongs to reservation."""
@@ -920,25 +901,8 @@ class OperationsConsole:
     account_source_page = source_accounting_v1.account_source_page
 
     def _record_processing_failure(self, snapshot_id, attempt_id, error, *, claim_token=None):
-        from src.vorming.processing_retry_v1 import KEY, finish
         from src.vorming.formation_checkpoint_v1 import record_task_failure
-        handled = record_task_failure(self,snapshot_id,attempt_id,error,claim_token=claim_token)
-        if handled:
-            return handled
-        with self._reprocessing_transaction(snapshot_id):
-            current = deepcopy(self._processing_command_envelope(snapshot_id))
-            active = next(a for a in current[KEY] if a["attempt_id"] == attempt_id)
-            if active["state"] == "running":
-                finish(current, attempt_id, state="failed", error=error)
-                if active.get("kind") == "ingest" and (current.get("processing_blocker") == "pre_review_llm_processing_in_progress"
-                        or current.get("received_source")) and not self.snapshot_objects(snapshot_id):
-                    current["processing_blocker"] = active["error_code"]
-                    record_processing(current, [], fragments=[], replay=None, started_at=active["started_at"],
-                                      outcome="blocked", reason=active["error_code"])
-                self._commit_prepared_store(envelopes={snapshot_id:current}, snapshot_id=snapshot_id)
-
-        from src.vorming.processing_trace_v1 import observe
-        observe('processing_finished', snapshot_id, active)
+        return record_task_failure(self, snapshot_id, attempt_id, error, claim_token=claim_token)
 
     @contextmanager
     def _source_attempt_failure(self, snapshot_id, attempt_id, *, claim_token=None):
@@ -954,7 +918,7 @@ class OperationsConsole:
             raise
 
     def _execute_source_attempt(self, *, actor_id, snapshot_id, attempt, deadline):
-        from src.vorming.processing_retry_v1 import assert_active, now
+        from src.vorming.processing_retry_v1 import assert_active, now, require_task_storage
         from src.vorming.source_selection_authorization_v1 import authorize
         # Denial precedes the failure recorder: a forged or revoked caller must
         # not claim/fail another actor's accepted attempt.
@@ -962,8 +926,8 @@ class OperationsConsole:
             current = self._processing_command_envelope(snapshot_id)
             authorize(self, actor_id, current)
             stored = assert_active(current, attempt["attempt_id"], now())
-            if (current.get("processing_storage") == "task-v1"
-                    and (stored.get("dispatch") or {}).get("token") != (attempt.get("dispatch") or {}).get("token")):
+            require_task_storage(current)
+            if (stored.get("dispatch") or {}).get("token") != (attempt.get("dispatch") or {}).get("token"):
                 raise ConsoleError("processing_command_conflict")
             if stored["actor_id"] != actor_id or any(
                 attempt.get(key) != stored.get(key) for key in

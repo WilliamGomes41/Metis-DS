@@ -53,6 +53,11 @@ def admission_closed(environ=None) -> bool:
     return value not in {"", "open"}
 
 
+def require_task_storage(envelope):
+    if envelope.get("processing_storage") != "task-v1":
+        raise ConsoleError("processing_storage_compatible_writer_required")
+
+
 def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, clock: datetime, limits=None, kind="retry", annotation_seal_id=None) -> tuple[dict, bool]:
     if not command_id or len(command_id) > 128 or not re.fullmatch(r"[A-Za-z0-9_-]+", command_id):
         raise ConsoleError("processing_command_id_invalid")

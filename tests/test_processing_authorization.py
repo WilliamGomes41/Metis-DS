@@ -305,7 +305,8 @@ def test_native_revocation_is_ordered_with_short_admission(workflow_postgres, tm
         historical_receipt(monkeypatch, tasks=False)
     sid = receive(first, author, reviewer, "native-order")
     if boundary == "standalone_activation":
-        first.retry_pre_review(actor_id=reviewer, snapshot_id=sid, command_id="initial")
+        from tests.test_review_formation_problems import execute
+        execute(first, sid, reviewer, "initial")
         # The explicit deterministic reextract path has no reserved attempt.
         first._pre_review_semantic_bound = False
     other = restart(first)

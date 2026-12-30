@@ -285,6 +285,8 @@ def test_older_occurrence_replay_requires_fresh_inference(tmp_path, monkeypatch,
     before = state.snapshot_objects(sid, include_blocked=True)
     restored = make(); bind(restored)
     assert restored.snapshot_objects(sid, include_blocked=True) == before
+    from tests.historical_receipt_support import cutover_attempts
+    cutover_attempts(restored, sid)
     count = len(calls)
     restored.reextract_unpublished(actor_id=actor, snapshot_id=sid)
     assert len(calls) > count

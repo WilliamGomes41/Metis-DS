@@ -9,7 +9,7 @@ from threading import Event
 from src.console_error import ConsoleError
 from src.vorming.source_selection_authorization_v1 import authorize
 from src.vorming.processing_trace_v1 import ProcessingLoopHealth
-from src.vorming.processing_retry_v1 import assert_active, expire_running, now
+from src.vorming.processing_retry_v1 import assert_active, expire_running, now, require_task_storage
 
 LOG = logging.getLogger(__name__)
 WORKER_SECONDS = 240
@@ -36,6 +36,7 @@ def claim(console, *, snapshot_id, attempt_id, actor_id=None, stop_event=None):
         authorize(console, actor_id or attempt["actor_id"], envelope)
         if actor_id is not None and attempt["actor_id"] != actor_id:
             raise ConsoleError("processing_command_conflict")
+        require_task_storage(envelope)
         dispatch = attempt.get("dispatch") or {}
         if dispatch.get("version") != "source-dispatch-v1" or dispatch.get("state") != "pending":
             return None
