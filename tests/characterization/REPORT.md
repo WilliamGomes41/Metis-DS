@@ -1,5 +1,13 @@
 # Karakterisering ingest en reviewruimte
 
+## Bronherstel bij compacte opslag (MET-456)
+
+Alle 35 scenario’s slaagden met Python 3.12 en PostgreSQL. Alleen de AST-hash van
+`source_selection_ui_v1.py` veranderde. De 145 uitgevoerde regels en 30 uitgevoerde
+vertakkingen bleven gelijk. De overige twaalf modules zijn ongewijzigd.
+De herstelproef in `tests/test_source_recovery_workplace.py` controleert de
+paginaverantwoording met compacte opslag, een onbevoegde gebruiker en herstart.
+
 ## Standaardweergave van Nox (MET-360)
 
 De 35 karakteriseringsproeven slaagden op PostgreSQL na herstel van de

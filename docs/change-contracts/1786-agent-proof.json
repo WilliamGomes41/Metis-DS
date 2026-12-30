@@ -1,0 +1,16 @@
+{
+  "linear": "MET-456",
+  "github": 1786,
+  "tests": {
+    "AC1": "tests/test_browser_knowledge_context.py::test_desktop_mobile_review_context_exact_revision_and_separate_paths[tests.browser_source_recovery_fixture-browser_source_recovery_check.cjs]",
+    "AC2": "tests/test_browser_view_check.py::test_browser_inzicht_investigation",
+    "AC3": "tests/test_source_recovery_workplace.py::test_page_accounting_owner_errors_and_native_restart"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "13b5589c1c5295c85e0bdc72546573bc308cd18e6a286c00e964d5e636879756",
+    "AC2": "234a93381c34392cca8c0a806c349a047df7ff7baf739b49d28b4a719bc5c114",
+    "AC3": "543665608d3ff5cfc6fde905e19c6b737453d9739db3214d98a68063b58fb75a"
+  }
+}
