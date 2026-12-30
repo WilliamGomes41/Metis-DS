@@ -83,3 +83,26 @@ def test_compact_trace_rechecks_assignment(production_console, production_app, m
         assert denied.status_code in {400, 403}
         assert 'reviewer_not_named_on_snapshot' in denied.text
         assert attempt_id not in denied.text
+
+
+def test_semantic_trace_skips_proposal(tmp_path, production_console, monkeypatch):
+    from tests.test_recoverable_formation_v1 import system
+
+    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'v1')
+    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+    console, sid, *_ = system(tmp_path, production_console=production_console)
+    header = console._envelope(sid)
+    assert header['_document_inputs']['formation_variant'] == 'semantic'
+    read = FormationTaskStore.read_archive_inputs
+
+    def metadata_only(store, reference, **options):
+        assert set(options['roles']) == {'identity', 'meta', 'provider'}
+        return read(store, reference, **options)
+
+    monkeypatch.setattr(FormationTaskStore, 'read_archive_inputs', metadata_only)
+    data = console.workflow_document_store.processing_trace_input(header, attempts=64, checkpoints=128)
+    artifacts = processing_trace_v1.processing_trace(data)['artifacts']
+    assert artifacts['formation_incomplete'] is True
+    assert artifacts['semantic_validation'] == 'passed'
+    assert artifacts['semantic_identity_hash']
+    assert 'proposal' not in data['semantic_replay']

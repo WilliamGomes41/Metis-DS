@@ -200,7 +200,20 @@ class PostgresWorkflowDocumentStore:
         """Read the export window without loading provider calls, raw pages or quality archives."""
         if '_document_inputs' not in header:
             return header
-        result = self.formation_input(header)
+        result = dict(header)
+        pins = header['_document_inputs']
+        if pins.get('formation_variant') == 'semantic':
+            from src.workflows.formation_task_store_v1 import FormationTaskStore
+            members = FormationTaskStore(self).read_archive_inputs(
+                pins['replay'], envelope=header, roles=('meta', 'identity', 'provider'),
+                proof_id=pins.get('proof_id'))
+            parts = {role: value for role, _, value in members}
+            result['semantic_replay'] = {
+                'identity': {'hash': parts['identity'].get('hash')},
+                'validation': parts['meta'].get('validation'),
+                'provider_evidence': {key: parts['provider'].get(key)
+                                      for key in ('formation_incomplete', 'formation_progress')},
+            }
         with self._connect() as con:
             rows = con.execute("""
                 WITH recent AS (
