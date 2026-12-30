@@ -1,5 +1,6 @@
 """Reconcile PR evidence using only trusted main code and read-only source data."""
 import base64
+from collections import Counter
 from datetime import datetime
 import os
 from pathlib import Path
@@ -68,7 +69,7 @@ def passed_at(checks, head, *, api=None, number=None):
     return (None if waiting else max(times)), waiting
 
 
-def decision(comments, head, green, risk, nodes):
+def decision(comments, head, green, risk, nodes, *, shared=frozenset()):
     # A GitHub user id authenticates the shared account, not the person operating it.
     reviews, decisions, edits = [], [], []
     for row in comments:
@@ -87,8 +88,14 @@ def decision(comments, head, green, risk, nodes):
         if lines and lines[0] == f"REVIEW {head}":
             accepted = (not edited and len(lines) == 4 and lines[1] == "PASS" and lines[2] in nodes
                         and len(lines[3].strip()) >= 12)
-            reviews.append((when, row["id"], accepted))
+            reviews.append((when, row["id"], accepted, lines[2] if accepted else None))
     last_edit = max(edits, default=None)
+    if shared:
+        # A failed review or an edit invalidates all earlier shared proofs.
+        cutoff = max([*edits, *(r[0] for r in reviews if not r[2])], default=None)
+        checked = {r[3] for r in reviews if r[2] and (cutoff is None or r[0] > cutoff)}
+        if not shared.issubset(checked):
+            return "pending", "Onafhankelijke tegenproef per gedeelde test ontbreekt"
     if risk or reviews:
         if not reviews or not max(reviews)[2] or (last_edit and max(reviews)[0] <= last_edit):
             return "pending", "Onafhankelijke tegenproef ontbreekt of afgekeurd"
@@ -140,7 +147,10 @@ def evaluate(api, pr, github, files):
             or fields["Touches lifecycle invariants"].lower() == "yes"
             or any(f.get(k, "").startswith(SENSITIVE) for f in files for k in ("filename", "previous_filename")))
     comments = github.pages(f"issues/{number}/comments?")
-    return decision(comments, head, green, risk, set(tests.values()))
+    # A shared pass cannot by itself establish the meaning of each assertion.
+    nodes = Counter(tests.values())
+    shared = {node for node, count in nodes.items() if count > 1}
+    return decision(comments, head, green, risk, set(nodes), shared=shared)
 
 
 def reconcile(api, number, publish):
