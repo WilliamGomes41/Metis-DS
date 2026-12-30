@@ -1,0 +1,94 @@
+"""Local fixture selection and its boundary with CI.
+
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale recovery
+# release-control-evidence: toegang
+# release-control-evidence: beschikbaarheid
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
+"""
+from copy import deepcopy
+
+from scripts import check_move_tests as move
+
+
+MATRIX = "tests/test_browser_launch.py"
+FIXTURE = "tests/browser_one_fixture.py"
+SOURCE = b"""
+@pytest.mark.parametrize('fixture,script', [
+    ('tests.browser_one_fixture', 'first.cjs'),
+    ('tests.browser_other_fixture', 'other.cjs'),
+    ('tests.browser_one_fixture', 'second.cjs'),
+])
+def test_launch(fixture, script):
+    launch(fixture + ':app', script)
+"""
+EXPECTED = [MATRIX + "::test_launch[tests.browser_one_fixture-" + s + ".cjs]" for s in ("first", "second")]
+
+
+def test_matrix_selects_every_matching_script():
+    assert move.browser_nodes(MATRIX, SOURCE, SOURCE, {FIXTURE}, {}, [FIXTURE], {}) == EXPECTED
+
+
+def test_uncertain_dependencies_keep_full_selection():
+    for src, reasons in (
+        (SOURCE, {FIXTURE, "tests/helper.py"}),
+        (SOURCE, {"tests/browser_unknown_fixture.py"}),
+        (SOURCE + b"import tests.browser_one_fixture", {FIXTURE}),
+        (SOURCE.replace(b"fixture + ':app'", b"resolve(fixture)"), {FIXTURE}),
+    ):
+        assert move.browser_nodes(MATRIX, src, src, reasons, {}, list(reasons), {}) == [MATRIX]
+    for override in ({"risk": " "}, {"mapped": []}, {"extra": ""}, {"extra": CASE + "_missing"},
+                     {"required": {FIXTURE, "src.writer.other"}}):
+        assert move.contract_plan(**dict(scope(), **override)) is None
+    data = scope()
+    data["tests"][HELPER] += b"\ndef unseen(): pass"
+    assert move.contract_plan(**data) is None
+
+
+HELPER = "tests/support.py"
+NEW = "tests/test_new.py"
+CLIENT = "tests/test_client.py"
+CASE = CLIENT + "::test_call"
+ROOT = "tests/conftest.py"
+
+
+def scope():
+    tests = {MATRIX: SOURCE, FIXTURE: b"app = create()", HELPER: b"def seed(): pass",
+             CLIENT: b"from tests.support import seed\ndef test_call(): seed()",
+             NEW: b"from src.writer import save\ndef test_new(): save(1)"}
+    tests.update({f"tests/test_indirect_{i}.py": b"def test_indirect(): pass" for i in range(301)})
+    paths = [p for p in tests if p.startswith("tests/test_")]
+    selected = {p: {ROOT} for p in paths}
+    selected[ROOT] = {HELPER}
+    selected[MATRIX].add(FIXTURE)
+    selected[CLIENT].add(HELPER)
+    selected[NEW].add("src.writer.save")
+    previous = {MATRIX: SOURCE, FIXTURE: b"app = old()", HELPER: b"def seed(): return 1"}
+    return dict(paths=paths, tests=tests, selected=selected, changed=[FIXTURE, HELPER, NEW, "src/writer.py"],
+                changes={"src/writer.py": ("def save(): pass", "def save(arg): pass")},
+                previous=previous.get, required={FIXTURE, "src.writer.save"}, mapped=[NEW + "::test_new"],
+                risk="Indirect callers covered in CI", browser={}, extra=CASE)
+
+
+def test_combined_contract_evidence():
+    data = scope()
+    assert move.contract_plan(**data) == [NEW, CASE, *EXPECTED]
+    data["selected"][NEW].clear()
+    data["selected"][ROOT].add("src.writer.save")
+    assert move.contract_plan(**data) is None
+
+
+def test_local_plan_does_not_change_ci(monkeypatch):
+    data = scope()
+    original = deepcopy(data)
+    assert move.contract_plan(**data)
+    assert data["selected"] == original["selected"]
+    assert data["paths"] == original["paths"]
+    args = ({}, data["tests"], [FIXTURE])
+    baseline = move.select(*args)
+    monkeypatch.setenv("METIS_LOCAL_CONTRACT_CASES", CASE)
+    monkeypatch.setenv("METIS_LOCAL_RISK", "local only")
+    assert move.select(*args) == baseline
+    assert MATRIX in baseline

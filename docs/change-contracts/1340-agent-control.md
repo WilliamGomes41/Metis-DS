@@ -45,6 +45,10 @@ De lokale proef behoudt de toetslijst, nieuwe testbestanden, gewijzigde testfunc
 
 ### Parallelle lokale controle
 
+Bij een ongewijzigde browsermatrix draait lokaal elk script dat de gewijzigde fixture letterlijk start. Een onbekende afhankelijkheid houdt het volledige bestand in de selectie.
+
+Voor de combinatie van een gewijzigde browserfixture en indirecte selectie via de hoofdfixture van meer dan 300 testbestanden bestaat een afzonderlijke steekproef. Geef naast de toetslijst en `METIS_LOCAL_RISK` in `METIS_LOCAL_CONTRACT_CASES` extra testfuncties op, gescheiden door spaties, in de vorm `tests/test_bestand.py::test_functie`. Controleer met `--list --mapped` of alle contracten aan bod komen. De proef behoudt de gekoppelde criteria, nieuwe bestanden, directe contracttests, gebruikers van gewijzigde hulpfuncties en geraakte browserscenario’s. Overige gewijzigde tests draaien in CI. Zonder aantoonbare dekking vervalt de steekproef.
+
 Bij ten minste drie onafhankelijke, volledige Python-testbestanden kun je voor voorbereiding en push `METIS_LOCAL_WORKERS=3` instellen. Gebruik de standaard seriële route als tests onderling afhankelijk zijn of dezelfde externe resources wijzigen. Ook browserproeven, losse test-ID’s, routebewijs en de afzonderlijke overlapmeting blijven serieel.
 
 De voorbereiding controleert eerst de volledige verzameling en de risico-onderbouwing. De drie groepen krijgen samen de resterende tijd van de oorspronkelijke vijf minuten. De lokale controle gebruikt de bestandsverdeling van CI en toetst elk rapport aan de vooraf verzamelde test-ID’s, commit, basis en testomgeving. Bij een tijdelijke PostgreSQL-server controleert de proef de door pytest ingestelde verbinding en vergelijkt ze de oorspronkelijke verbindingsinstelling tussen groepen. Een fout, ontbrekend of dubbel resultaat, ongeldige skip of time-out blokkeert het bewijs. Een strikte verwachte fout kan geen acceptatiecriterium afvinken.

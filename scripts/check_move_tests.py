@@ -555,7 +555,8 @@ def browser_nodes(path, old, source, reasons, browser, changed, changes):
     """Only specialize the repository's literal fixture/Chromium matrix."""
     if not old or any(r != "changed" and not r.startswith(("route ", "tests/")) for r in reasons):
         return [path]
-    functions = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)]
+    tree = ast.parse(source)
+    functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
     if len(functions) != 1 or not functions[0].name.startswith("test_"):
         return [path]
     fn = functions[0]
@@ -573,6 +574,17 @@ def browser_nodes(path, old, source, reasons, browser, changed, changes):
         return [path]
     if len(set(rows)) != len(rows):
         return [path]
+    fixtures = {module(p): p for p in reasons & set(changed)
+                if re.fullmatch(r"tests/browser_\w+_fixture\.py", p)}
+    if fixtures:
+        fn.decorator_list.remove(marks[0])
+        body = ast.unparse(tree)
+        launches = [n for n in ast.walk(fn) if isinstance(n, ast.BinOp)
+                    and ast.unparse(n) == "fixture + ':app'"]
+        if (old != source or len(launches) != 1 or fn.decorator_list
+                or any(name.split(".")[-1] in body for name in fixtures)):
+            return [path]
+    matched = set()
     probes = {}
     modified = set()
     for fixture, script in rows:
@@ -581,6 +593,9 @@ def browser_nodes(path, old, source, reasons, browser, changed, changes):
         if before is None or after is None:
             return [path]
         node = f"{path}::{fn.name}[{fixture}-{script}]"
+        if fixture in fixtures:
+            matched.add(fixtures[fixture])
+            modified.add(node)
         if ast.dump(before) != ast.dump(after):
             modified.add(node)
         # Keep calls to subsidiary scripts in their guarded case. Literal
@@ -597,7 +612,7 @@ def browser_nodes(path, old, source, reasons, browser, changed, changes):
                     counts.keys, counts.values = [], []
         probes[node + ".py"] = ast.unparse(after) + "\n" + repr(script)
     links = browser_links(changes, changed, probes, browser, None)
-    if not reasons - {"changed"} <= set().union(*(links.get(k, set()) for k in probes)):
+    if not reasons - {"changed"} - matched <= set().union(*(links.get(k, set()) for k in probes)):
         return [path]
     return [k[:-3] for k in probes if k in links or k[:-3] in modified] or [path]
 
@@ -861,6 +876,119 @@ def unchanged_helpers(path, before, after):
         if callers <= affected_names:
             return {f"{module(path)}.{name}" for name in new.keys() - affected_names}
         affected_names.update(callers)
+
+
+def helper_witnesses(path, before, after, candidates, tests):
+    """Require a direct caller for every changed top-level function."""
+    def split(source):
+        functions, rest = {}, []
+        for node in ast.parse(source or "").body:
+            if isinstance(node, ast.FunctionDef):
+                if node.name in functions:
+                    return {}, None
+                functions[node.name] = ast.dump(node)
+            elif not before and (isinstance(node, (ast.Import, ast.ImportFrom))
+                                 or isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)):
+                continue
+            else:
+                rest.append(ast.dump(node))
+        return functions, rest
+
+    old, prior = split(before)
+    new, current = split(after)
+    if current is None or prior != current or old.keys() - new.keys():
+        return None
+    needed = {name for name in new if old.get(name) != new[name]}
+    if not needed:
+        return None
+    witnesses = []
+    for case in candidates:
+        file, name = case.split("::")
+        tree = ast.parse(tests[file])
+        for fn in tree.body:
+            if not isinstance(fn, ast.FunctionDef) or fn.name != name:
+                continue
+            imports = {a.name for n in [*tree.body, *ast.walk(fn)]
+                       if isinstance(n, ast.ImportFrom) and n.module == module(path)
+                       for a in n.names if not a.asname}
+            calls = {n.func.id for n in ast.walk(fn) if isinstance(n, ast.Call)
+                     and isinstance(n.func, ast.Name)}
+            hit = needed & imports & calls
+            if (set(new) == {"run"} and ast.unparse(ast.parse(after)).endswith("if __name__ == '__main__':\n    run()")
+                    and any(isinstance(n, ast.List) and len(n.elts) >= 3
+                            and ast.unparse(n.elts[0]) == "sys.executable"
+                            and all(isinstance(e, ast.Constant) for e in n.elts[1:3])
+                            and [e.value for e in n.elts[1:3]] == ["-m", module(path)]
+                            for n in ast.walk(fn))):
+                hit |= needed
+            if hit:
+                witnesses.append(case)
+                needed -= hit
+                if not needed:
+                    return witnesses
+    return None
+
+
+def contract_plan(paths, tests, selected, changed, changes, previous, required, mapped, risk, browser, extra):
+    """Local only. Require explicit helper cases and independent signature evidence."""
+    root = "tests/conftest.py"
+    if (not extra.strip() or not mapped or not risk.strip() or len(paths) <= LOCAL_SECONDS
+            or not changes or root not in selected or CONSOLE_STARTUP.intersection(changed)
+            or any(root not in selected[p] for p in paths)
+            or any(changed_routes(*pair) for pair in changes.values())):
+        return None
+    fixtures = {p for p in changed if re.fullmatch(r"tests/browser_\w+_fixture\.py", p)}
+    if not fixtures or not fixtures <= required or not required - fixtures:
+        return None
+    new = []
+    helpers = set()
+    for p in changed:
+        if p in changes or p in (BASELINE, "tests/characterization/REPORT.md"):
+            continue
+        if p not in tests or Path(p).name.startswith(("conftest", "test_browser")):
+            return None
+        if p in fixtures:
+            if not previous(p):
+                return None
+        elif Path(p).name.startswith("browser_"):
+            return None
+        elif p in paths:
+            if not previous(p):
+                new.append(p)
+        else:
+            helpers.add(p)
+    if not new or not helpers & selected[root]:
+        return None
+    cases = list(dict.fromkeys([n.split("[")[0] for n in mapped] + extra.split()))
+    if any(not re.fullmatch(r"tests/[\w/]+\.py::test_\w+", n) or n.split(":")[0] not in paths
+           for n in cases):
+        return None
+    nodes = include_mapped(sorted(new), extra.split())
+    for helper in sorted(helpers):
+        hits = helper_witnesses(helper, previous(helper), tests[helper], cases, tests)
+        if not hits:
+            return None
+        nodes = include_mapped(nodes, hits)
+    for p, reasons in selected.items():
+        direct = reasons & fixtures
+        if direct:
+            if p not in paths or not p.startswith("tests/test_browser_"):
+                return None
+            matrix = browser_nodes(p, previous(p), tests[p], direct, browser, changed, changes)
+            if matrix == [p]:
+                return None
+            nodes.extend(matrix)
+        if p in paths and reasons & (required - fixtures):
+            refs = set(references(p, tests[p], set(), {r.split(".")[-1] for r in required}, local_helpers=True))
+            if any(ref == target or ref.startswith(target + ".") for ref in refs for target in required):
+                nodes = [n for n in nodes if not n.startswith(p + "::")]
+                if p not in nodes:
+                    nodes.append(p)
+    evidence = {p: reasons - {root} for p, reasons in selected.items()}
+    files = {n.split(":")[0] for n in nodes + list(mapped)}
+    if missing_evidence(evidence, files, tests, required | helpers):
+        return None
+    return nodes
 
 
 def shared_fixture_plan(paths, tests, selected, changed, changes, previous, required, mapped, risk):
@@ -1261,8 +1389,14 @@ def main():
         selected = {path: reasons - {f"route {url}" for _, url in routes}
                     for path, reasons in selected.items()}
         paths = [p for p in paths if selected[p]]
-    focused = shared_fixture_plan(paths, tests, selected, changed, changes, previous, required,
-                                  args.mapped, os.environ.get("METIS_LOCAL_RISK", ""))
+    risk = os.environ.get("METIS_LOCAL_RISK", "")
+    focused = contract_plan(paths, tests, selected, changed, changes, previous, required,
+                            args.mapped, risk, browser, os.environ.get("METIS_LOCAL_CONTRACT_CASES", ""))
+    if focused:
+        print("Local contract sample only, full selection in CI:", risk)
+    else:
+        focused = shared_fixture_plan(paths, tests, selected, changed, changes, previous, required,
+                                      args.mapped, risk)
     if focused:
         local = focused
         print(f"Shared fixture: {len(local)} changed targets, {len(paths)} files in CI")
