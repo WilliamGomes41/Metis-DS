@@ -14,6 +14,7 @@ from src.vorming.processing_retry_v1 import assert_active
 from src.vorming import processing_retry_v1 as retry_clock
 from src.vorming.source_selection_authorization_v1 import authorize_account
 from src.vorming import source_processing_configuration_v1 as processing_configuration
+from src.workflows import formation_evidence_v1
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import json_text, WorkflowDocumentStoreError
 from src.workflows.workflow_transaction_v1 import workflow_transaction_active
@@ -29,9 +30,8 @@ class TaskCheckpointWriter:
         self.store = FormationTaskStore(console.workflow_document_store)
         self.attempt_id = attempt["attempt_id"]
         self.expected_revision = attempt['expected_revision']
-        from src.workflows.formation_evidence_v1 import available
         with self.store.documents._connect() as con:
-            if not available(con):
+            if not formation_evidence_v1.available(con):
                 raise ConsoleError('formation_evidence_storage_required')
             self.source_envelope = con.execute('SELECT snapshot_id,source_id,document_id,source_sha256 AS sha256,'
                 'source_version AS version,content_kind,logical_document_id,working_revision_id '
@@ -346,13 +346,12 @@ class TaskCheckpointWriter:
         return self.store.retain_processing_archive(prepared)
 
     def begin_formation_calls(self, evidence, *, resuming):
-        from src.workflows.formation_evidence_v1 import call_sequence
         from src.workflows.processing_archives_v1 import encoded
         prior = self.store.active_replay_input(self.console._envelope(self.snapshot_id))
-        expected = call_sequence(prior.get('provider_evidence') or {}) if resuming else []
+        expected = formation_evidence_v1.call_sequence(prior.get('provider_evidence') or {}) if resuming else []
         expected += [row['evidence'] for row in self.task_results()]
         expected += [row['evidence'] for row in self.task_failures()]
-        actual = call_sequence(evidence)
+        actual = formation_evidence_v1.call_sequence(evidence)
         if encoded(expected) != encoded(actual):
             raise ConsoleError('formation_evidence_call_basis_changed')
         reference = self._archive_calls(actual, 'basis')
@@ -384,7 +383,6 @@ class TaskCheckpointWriter:
 
     def seal_formation(self, replay):
         """Producer hook after complete accounting, before object activation."""
-        from src.workflows.formation_evidence_v1 import capture
         from src.vorming.semantic_replay_v1 import stable_json_hash
         if not self.input_reference:
             raise ConsoleError('formation_input_required')
@@ -403,7 +401,7 @@ class TaskCheckpointWriter:
         sealed = self.store.publish_formation_evidence(envelope, prepared)
         expected = json.loads(prepared.header_text)['capture']
         with self._locked() as (con, active):
-            current, _, _, _, _, _ = capture(con, self.input_reference['context_id'], self.attempt_id)
+            current, _, _, _, _, _ = formation_evidence_v1.capture(con, self.input_reference['context_id'], self.attempt_id)
             if current != expected:
                 raise ConsoleError('formation_evidence_activation_changed')
             gate = {**active['diagnostic']['final_validation'], 'stage': 'sealed', 'formation_evidence_ref': sealed}
