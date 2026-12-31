@@ -245,7 +245,7 @@ def test_resume_checkpoint_without_storage_marker(tmp_path, *, production_consol
     assert len(calls) == before
 
 
-@pytest.mark.parametrize('fault', ['missing', 'changed', 'writer_missing', 'empty', 'wrong_source'])
+@pytest.mark.parametrize('fault', ['missing', 'changed', 'writer_missing', 'empty', 'wrong_source', 'unknown_context'])
 def test_resume_checkpoint_refuses_missing_or_changed_input(tmp_path, monkeypatch, fault, *, production_console):
     console, sid, actor, _, calls, *_ = system(tmp_path, production_console=production_console)
     envelope = console._processing_history_envelope(sid)
@@ -256,7 +256,12 @@ def test_resume_checkpoint_refuses_missing_or_changed_input(tmp_path, monkeypatc
     if fault == 'missing':
         envelope.pop('semantic_replay', None)
         attempt['diagnostic'].pop('validator_input_ref')
+        attempt['diagnostic'].pop('staged_extraction_hash', None)
         writer.input_reference = None
+        writer.staged_extraction = None
+    elif fault == 'unknown_context':
+        attempt['diagnostic']['validator_input_ref']['context_id'] = '0' * 64
+        writer.input_reference = deepcopy(attempt['diagnostic']['validator_input_ref'])
     elif fault == 'empty':
         attempt['diagnostic']['validator_input_ref'] = {}
         writer.input_reference = {}
@@ -270,7 +275,7 @@ def test_resume_checkpoint_refuses_missing_or_changed_input(tmp_path, monkeypatc
     monkeypatch.setattr(console, '_diagnostic_writer', lambda *_: writer)
     before = len(calls)
     code = {'missing': 'source_preparation_checkpoint_required', 'empty': 'source_preparation_checkpoint_required',
-            'wrong_source': 'formation_input_source_mismatch'}.get(fault, 'processing_command_conflict')
+            'unknown_context': 'formation_input_missing', 'wrong_source': 'formation_input_source_mismatch'}.get(fault, 'processing_command_conflict')
     with pytest.raises(ConsoleError, match=code):
         build_formation_context(console, envelope=envelope, actor_id=actor,
             expected_revision=attempt['expected_revision'], attempt=attempt, deadline=10**12)

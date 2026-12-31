@@ -117,10 +117,12 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
             raise WorkflowDocumentStoreError("formation_input_source_mismatch")
         with self.documents._connect() as con:
             row = con.execute("SELECT i.payload,e.payload AS extraction FROM workflow.formation_inputs i "
+                              "JOIN workflow.formation_contexts c ON c.artifact_id=i.artifact_id "
+                              "AND c.snapshot_id=i.snapshot_id AND c.context_id=%s "
                               "JOIN workflow.prepared_extraction_versions e ON e.record_hash=i.extraction_hash "
                               "AND e.snapshot_id=i.snapshot_id AND e.record_hash=e.payload->>'record_hash' "
                               "WHERE i.artifact_id=%s AND i.snapshot_id=%s",
-                              (reference["artifact_id"], reference.get("snapshot_id"))).fetchone()
+                              (reference.get("context_id"), reference["artifact_id"], reference.get("snapshot_id"))).fetchone()
         if not row:
             raise WorkflowDocumentStoreError("formation_input_missing")
         payload = integrity(row["payload"], reference["artifact_id"])

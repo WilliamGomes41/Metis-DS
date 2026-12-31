@@ -76,21 +76,20 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
     reference = diagnostic.get('validator_input_ref')
     resume = bool(attempt and (attempt.get('kind') == 'resume'
                                or (leased(attempt) and 'validator_input_ref' in diagnostic)))
+    checkpoint_writer = console._diagnostic_writer(source.snapshot_id, attempt['attempt_id'] if attempt else None)
+    if hasattr(checkpoint_writer,'claim_token') and checkpoint_writer.claim_token != (attempt.get('dispatch') or {}).get('token'):
+        raise _error('processing_command_conflict')
+    staged_extraction = getattr(checkpoint_writer, 'staged_extraction', None)
     if resume:
+        if reference != getattr(checkpoint_writer, 'input_reference', None):
+            raise _error('processing_command_conflict')
         if 'validator_input_ref' in diagnostic:
             if not isinstance(reference, dict) or not all(reference.get(key) for key in
                     ('artifact_id', 'context_id', 'validator_input_hash')):
                 raise _error('source_preparation_checkpoint_required')
-        elif not envelope.get('semantic_replay'):
-            raise _error('source_preparation_checkpoint_required')
-    checkpoint_writer = console._diagnostic_writer(source.snapshot_id, attempt['attempt_id'] if attempt else None)
-    if hasattr(checkpoint_writer,'claim_token') and checkpoint_writer.claim_token != (attempt.get('dispatch') or {}).get('token'):
-        raise _error('processing_command_conflict')
-    if resume:
-        if reference != getattr(checkpoint_writer, 'input_reference', None):
-            raise _error('processing_command_conflict')
-        if reference:
             checkpoint_writer.validate_resume_input()
+        elif staged_extraction is None and not envelope.get('semantic_replay'):
+            raise _error('source_preparation_checkpoint_required')
     context: FormationContext = {
         'snapshot_id': source.snapshot_id, 'source_sha256': source.sha256,
         'semantic_replay': deepcopy(envelope.get('semantic_replay')),
@@ -115,7 +114,6 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
         context['retained_fragments']=retained
         context['extraction_reuse_summary']=summary
         return context
-    staged_extraction = getattr(checkpoint_writer, 'staged_extraction', None)
     if staged_extraction is not None:
         context['retained_fragments'] = stored_extraction({**envelope, KEY:staged_extraction}, required_contract=contract)
     if not fresh_extraction and staged_extraction is None:
