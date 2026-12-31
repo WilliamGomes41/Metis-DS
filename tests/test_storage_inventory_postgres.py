@@ -143,22 +143,25 @@ def test_cards_and_summary_reject_inconsistent_reviewers(tmp_path, production_co
             read()
 
 
-@pytest.mark.parametrize("layout", ["inline", "tasks", "compact"])
-def test_read_projections_share_one_envelope(tmp_path, production_console, monkeypatch, layout):
-    from tests.historical_receipt_support import historical_receipt
-    if layout != "compact":
-        historical_receipt(monkeypatch, tasks=layout == "tasks")
-    monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", "v1" if layout == "compact" else "legacy")
-    console, sid, actor, reviewer, *_ = received(tmp_path, production_console, monkeypatch)
-    store = console.workflow_document_store
-    if layout != "compact":
-        historical_receipt(monkeypatch, tasks=layout == "tasks")
+def receive_other(console, actor, reviewer):
     console.receive_source(
         actor_id=actor, filename='other.html', content_type='text/html', ingest_kind='new',
         data=b'<html><body><p>Another document outside the requested page.</p></body></html>',
         title='Other', version='1', date='2026-10-25', live_url='', class_='richtlijn',
         family='fixture', named_reviewers=[reviewer],
     )
+
+
+@pytest.mark.parametrize("layout", ["inline", "tasks", "compact"])
+def test_read_projections_share_one_envelope(tmp_path, production_console, monkeypatch, layout):
+    from tests.historical_receipt_support import historical_receipt
+    if layout != "compact":
+        historical_receipt(monkeypatch, tasks=layout == "tasks")
+    console, sid, actor, reviewer, *_ = received(tmp_path, production_console, monkeypatch)
+    store = console.workflow_document_store
+    if layout != "compact":
+        historical_receipt(monkeypatch, tasks=layout == "tasks")
+    receive_other(console, actor, reviewer)
     first, outside = store.list_document_summaries()
     other = store.get_envelope(outside["snapshot_id"])
     store.write_bundle(envelope=dict(other, title="Unreadable", named_reviewers=[], publication_eligibility="blocked_pending_review"))
@@ -196,7 +199,7 @@ def test_read_projections_share_one_envelope(tmp_path, production_console, monke
         cards = count()
         summary = store.list_document_summaries(limit=1)[0]
         summaries = count() - cards
-        status = store.document_processing_inputs([sid])[sid]
+        status = store.document_processing_inputs([sid])
         statuses = count() - cards - summaries
         monkeypatch.setattr(console, 'review_card_read_mode', 'legacy', raising=False)
         assert console.review_workboard_summaries(reviewer) == {}
@@ -204,9 +207,83 @@ def test_read_projections_share_one_envelope(tmp_path, production_console, monke
         with pytest.raises(psycopg.errors.RaiseException, match="document_inputs_required"):
             con.execute("SELECT workflow.current_document_envelope(d) FROM workflow.documents d WHERE snapshot_id=%s",
                         (outside["snapshot_id"],))
+    if layout == "inline":
+        assert status == {}
+        assert statuses == 0
+        assert card["named_reviewers"] == summary["named_reviewers"] == [reviewer]
+        assert summary["latest_processing_state"] == "running"
+        assert summary["latest_processing_expires_at"] == attempt["expires_at"]
+        assert (cards, summaries) == (1, 1)
+        return
+    status = status[sid]
     assert card["named_reviewers"] == summary["named_reviewers"] == status["named_reviewers"] == [reviewer]
     assert summary["latest_processing_state"] == status["processing_attempts"][-1]["state"] == "running"
     assert summary["latest_processing_expires_at"] == attempt["expires_at"]
     assert status["processing_attempts"][-1]["attempt_id"] == attempt["attempt_id"]
     assert "diagnostic" not in status["processing_attempts"][-1]
     assert (cards, summaries, statuses) == (1, 1, 1)
+
+
+def test_bundle_rejects_implicit_attempt_migration(tmp_path, production_console, monkeypatch):
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+    from tests.historical_receipt_support import historical_receipt, cutover_attempts
+
+    historical_receipt(monkeypatch, tasks=False)
+    console, sid, *_ = received(tmp_path, production_console, monkeypatch)
+    store = console.workflow_document_store
+    original = store.get_envelope(sid)
+    with pytest.raises(WorkflowDocumentStoreError, match="processing_storage_compatible_writer_required"):
+        store.write_bundle(envelope=dict(original, processing_storage="task-v1"))
+    assert store.get_envelope(sid) == original
+    cutover_attempts(console, sid)
+    assert store.document_processing_inputs([sid])[sid]["processing_attempts"] == []
+    with pytest.raises(WorkflowDocumentStoreError, match="processing_storage_compatible_writer_required"):
+        store.write_bundle(envelope=original)
+    assert store.get_envelope(sid)["processing_storage"] == "task-v1"
+
+
+def test_overview_marks_only_inline_history_missing(tmp_path, production_console, monkeypatch):
+    from src.console_read_operations_v1 import DocumentOverviewInputs
+    from tests.historical_receipt_support import historical_receipt
+
+    historical_receipt(monkeypatch, tasks=False)
+    console, sid, actor, reviewer, *_ = received(tmp_path, production_console, monkeypatch)
+    receive_other(console, actor, reviewer)
+    page = DocumentOverviewInputs(console.workflow_document_store.list_document_summaries(), console)
+    page.select([row["snapshot_id"] for row in page.documents])
+    assert page.metadata_partial and page.missing_snapshots == {sid}
+    current, = page.processing.values()
+    assert current["snapshot_id"] != sid and current["processing_attempts"] == []
+
+
+@pytest.mark.parametrize("operation", ["source", "build"])
+def test_annotation_command_requires_explicit_cutover(tmp_path, production_console, monkeypatch, operation):
+    from src.console_error import ConsoleError
+    from src.vorming import human_annotation_build_v1 as build, human_annotation_source_v1 as source
+    from tests.historical_receipt_support import historical_receipt, cutover_attempts
+    from tests.test_annotation_source_background_postgres import received as annotation_receipt
+    from tests.test_human_annotation_build_postgres import saved_source, closing
+
+    historical_receipt(monkeypatch, tasks=False)
+    if operation == "source":
+        console, account, _, sid = annotation_receipt(production_console, tmp_path)
+        actor = account["account_id"]
+        command = dict(snapshot_id=sid, command_id="annotation-source", expected_revision=console.objects_revision(sid))
+        issue = source.reserve
+    else:
+        console, actor, sid, _ = saved_source(production_console, tmp_path)
+        command = closing(build.overview(console, actor_id=actor, snapshot_id=sid))
+        issue = build.finalize
+
+    store = console.workflow_document_store
+    original = store.get_envelope(sid)
+    with pytest.raises(ConsoleError, match="processing_storage_compatible_writer_required"):
+        issue(console, actor_id=actor, **command)
+    assert store.get_envelope(sid) == original
+    with store._connect() as con:
+        for table in ("processing_attempts", "annotation_seals", "annotation_build_commands"):
+            assert not con.execute(f"SELECT 1 FROM workflow.{table} WHERE snapshot_id=%s", (sid,)).fetchone()
+    cutover_attempts(console, sid)
+    issue(console, actor_id=actor, **command)
+    attempt, = store.get_envelope(sid)["processing_attempts"]
+    assert attempt["command_id"] == command["command_id"]

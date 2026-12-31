@@ -6,7 +6,7 @@ import re
 from src.console_error import ConsoleError
 from src.vorming import human_annotation_v1 as annotations
 from src.vorming.annotation_source_configuration_v1 import configuration, require_storage, validate_configuration
-from src.vorming.processing_retry_v1 import admission_closed, reserve as reserve_attempt, now, assert_active, finish, status
+from src.vorming.processing_retry_v1 import admission_closed, require_task_storage, reserve as reserve_attempt, now, assert_active, finish, status
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import json_text
 
@@ -37,6 +37,7 @@ def reserve(console, *, actor_id, snapshot_id, command_id, expected_revision):
                     or (envelope.get('_document_inputs') or {}).get('replay')):
                 raise ConsoleError('annotation_existing_work_requires_takeover')
             envelope = deepcopy(console._processing_command_envelope(snapshot_id, command_id=command_id))
+            require_task_storage(envelope)
             attempts = envelope.get('processing_attempts') or []
             for prior in attempts:
                 if prior['command_id'] == command_id:
@@ -49,8 +50,6 @@ def reserve(console, *, actor_id, snapshot_id, command_id, expected_revision):
                     if prior.get('kind') == KIND:
                         return deepcopy(prior), False
                     raise ConsoleError('annotation_processing_in_progress')
-            FormationTaskStore.save_attempts(con, snapshot_id, attempts)
-            envelope['processing_storage'] = 'task-v1'
             attempt, fresh = reserve_attempt(envelope, command_id=command_id, actor_id=actor_id,
                 revision=expected_revision, clock=now(), limits=console._processing_limits(), kind=KIND)
             attempt['processing_configuration'] = configuration(console, envelope)

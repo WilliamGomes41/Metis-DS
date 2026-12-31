@@ -17,7 +17,7 @@ from src.vorming.semantic_replay_v1 import stable_json_hash
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from tests.test_d5_4_review_interaction_evidence import _system
-from tests.historical_receipt_support import historical_receipt
+from tests.historical_receipt_support import historical_receipt, cutover_attempts
 
 
 def prepared(tmp_path, production_console):
@@ -45,7 +45,9 @@ def checkpoint_context(console,envelope,data):
     from src.vorming.source_selection_v1 import configuration
     from src.vorming.attempt_diagnostics_v1 import validator_identity
     sid = envelope["snapshot_id"]
-    envelope["processing_storage"] = "task-v1"
+    if envelope.get("processing_storage") != "task-v1":
+        cutover_attempts(console, sid)
+        envelope.update(console.workflow_document_store.get_envelope(sid))
     attempt,_ = reserve(envelope,command_id="storage-proof",actor_id=envelope["uploader_account_id"],
         revision=console.objects_revision(sid),clock=now(),limits=console._processing_limits(),kind="reextract")
     attempt["processing_configuration"] = configuration(console)
