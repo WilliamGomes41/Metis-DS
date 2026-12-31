@@ -45,6 +45,18 @@ CURRENT_DOCUMENT = """CROSS JOIN LATERAL (
     SELECT workflow.current_document_envelope(d::workflow.documents) AS payload OFFSET 0
 ) doc"""
 
+# Keep replay and processing history out of the review source read.
+REVIEW_SOURCE_ROW = f"""
+SELECT d.snapshot_id,d.topic_id,t.display_name,
+       (SELECT jsonb_object_agg(k,doc.payload->k)
+        FROM unnest(ARRAY['snapshot_id','source_id','document_id','version','sha256','content_kind',
+                          'named_reviewers','prepared_source_extraction','_document_inputs']) k
+        WHERE doc.payload ? k) AS envelope_payload
+FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
+{CURRENT_DOCUMENT}
+WHERE d.snapshot_id=%s AND doc.payload#>>'{{prepared_source_extraction,record_hash}}'=%s
+"""
+
 STATUS_COLUMNS = """d.snapshot_id,d.title,d.source_version AS version,d.class,d.state,
     d.publication_eligibility,doc.payload->>'processing_blocker' AS processing_blocker"""
 

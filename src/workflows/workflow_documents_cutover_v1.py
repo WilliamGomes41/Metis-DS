@@ -25,7 +25,7 @@ from src.operations_console_v1 import (
 )
 from src.workflows.workflow_documents_postgres_v1 import (
     CURRENT_DOCUMENT, DOCUMENT_CARD_COLUMNS, NAMED_REVIEWERS, document_card_rows, document_summary_rows,
-    STATUS_COLUMNS, document_cards_from_rows,
+    REVIEW_SOURCE_ROW, STATUS_COLUMNS, document_cards_from_rows,
     PostgresWorkflowDocumentStore,
     WorkflowDocumentStoreError,
     json_text,
@@ -136,16 +136,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         """Bind the extraction to the current source without fetching replay or attempt history."""
         try:
             with self._connect() as con:
-                row = con.execute(f"""
-                    SELECT d.snapshot_id,d.topic_id,t.display_name,
-                           (SELECT jsonb_object_agg(k,doc.payload->k)
-                            FROM unnest(ARRAY['snapshot_id','source_id','document_id','version','sha256','content_kind',
-                                              'named_reviewers','prepared_source_extraction','_document_inputs']) k
-                            WHERE doc.payload ? k) AS envelope_payload
-                    FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
-                    {CURRENT_DOCUMENT}
-                    WHERE d.snapshot_id=%s AND doc.payload#>>'{{prepared_source_extraction,record_hash}}'=%s
-                    """, (snapshot_id, record_hash)).fetchone()
+                row = con.execute(REVIEW_SOURCE_ROW, (snapshot_id, record_hash)).fetchone()
                 if row is None:
                     raise WorkflowDocumentStoreError('source_extraction_identity_mismatch')
                 envelope = self._envelope_from_row(con, row, include_processing=False)
