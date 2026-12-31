@@ -1426,6 +1426,18 @@ def check_characterization():
     return 0
 
 
+INVENTORY = "docs/change-contracts/met40-formation-evidence-context.md"
+
+
+def inventory_tests(changed):
+    """The inventory references source lines without importing the modules."""
+    contract = Path(INVENTORY)
+    text = contract.read_text(encoding="utf-8") if contract.is_file() else ""
+    if INVENTORY in changed or any(f"`{path}" in text for path in changed if path.startswith("src/")):
+        return ["tests/test_met40_formation_evidence_contract.py"]
+    return []
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
@@ -1442,7 +1454,7 @@ def main():
     print(f"Checking {head} against {base}", flush=True)
     if git("rev-parse", "--show-prefix"):
         parser.error("Run from the repository root.")
-    scope = ("src", "tests", "assets")
+    scope = ("src", "tests", "assets", INVENTORY)
     if git("status", "--porcelain", "--", *scope):
         parser.error("Commit src, tests and assets first so the tested tree matches the push.")
     changed = git("diff", "--no-renames", "--name-only", base, "HEAD", "--", *scope).splitlines()
@@ -1456,6 +1468,8 @@ def main():
     production = {p: Path(p).read_bytes() for p in git("ls-files", "src/*.py").splitlines()} if changes else {}
     selected = select(changes, tests, changed, browser=browser, production=production, required=required,
                       local_helpers=True)
+    for path in inventory_tests(changed):
+        selected.setdefault(path, set()).add("source inventory")
     baseline = git("show", f"{base}:{BASELINE}") if git("ls-tree", "--name-only", base, BASELINE) else None
     coverage = characterization(changed, baseline)
     if coverage:
