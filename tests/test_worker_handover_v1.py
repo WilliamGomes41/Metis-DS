@@ -654,3 +654,71 @@ def test_checkpoint_requires_evidence_storage(tmp_path, production_console, monk
         console._diagnostic_writer(sid, attempt['attempt_id'])
     assert stored_attempts(console, sid) == before
     assert not calls
+
+
+@pytest.mark.parametrize("storage", ["legacy", "v1"])
+def test_partial_task_write_preserves_ingest_observations(tmp_path, production_console, monkeypatch, storage):
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+
+    console, _, sid, *_ = setup_command(tmp_path, production_console, monkeypatch, storage=storage, reserve=False)
+    store = console.workflow_document_store
+    times = {"started_at": "2026-10-25T10:00:00Z", "finished_at": "2026-10-25T10:01:00Z"}
+    first = dict(times, attempt_id="first", command_id="ingest", kind="ingest", state="succeeded")
+    later = dict(first, attempt_id="later", command_id="retry", kind="retry",
+                 started_at="2026-10-25T10:02:00Z", state="running", finished_at=None)
+    with store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        FormationTaskStore.save_attempts(con, sid, [first])
+        FormationTaskStore.save_attempts(con, sid, [later])
+        summary = con.execute("SELECT payload FROM workflow.processing_document_summaries WHERE snapshot_id=%s",
+                              (sid,)).fetchone()["payload"]
+    assert summary["processing_attempts"][0]["attempt_id"] == "later"
+    assert summary["ingest_observations"] == [times]
+
+
+@pytest.mark.parametrize("storage", ["legacy", "v1"])
+def test_worker_reads_compact_attempt_except_at_checkpoint(tmp_path, production_console, monkeypatch, storage):
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+
+    console, _, sid, attempt, *_ = setup_command(tmp_path, production_console, monkeypatch, storage=storage)
+    store = console.workflow_document_store
+    tasks = FormationTaskStore(store)
+    aid = attempt["attempt_id"]
+    with store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        con.execute("""UPDATE workflow.processing_attempts
+                       SET payload=jsonb_set(payload,'{diagnostic,archive_only}','true')
+                       WHERE attempt_id=%s""", (aid,))
+    for selected in (None, aid):
+        compact = tasks.native_attempt(sid, selected)
+        assert compact["attempt_id"] == aid and compact["dispatch"] == attempt["dispatch"]
+        assert "archive_only" not in compact["diagnostic"]
+    assert tasks.native_attempt(sid, aid, for_checkpoint=True)["diagnostic"]["archive_only"] is True
+
+
+@pytest.mark.parametrize("damage", ["missing", "stale"])
+def test_invalid_compact_attempt_never_falls_back_to_archive(tmp_path, production_console, monkeypatch, damage):
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    console, _, sid, attempt, *_ = setup_command(tmp_path, production_console, monkeypatch)
+    store = console.workflow_document_store
+    aid = attempt["attempt_id"]
+    with store._connect() as con:
+        # Simulate a pre-index row or interrupted backfill in this disposable database.
+        con.execute("ALTER TABLE workflow.processing_attempt_inputs DISABLE TRIGGER guard_processing_attempt_input")
+        if damage == "missing":
+            con.execute("DELETE FROM workflow.processing_attempt_inputs WHERE attempt_id=%s", (aid,))
+        else:
+            con.execute("UPDATE workflow.processing_attempt_inputs SET record_version=record_version+1 WHERE attempt_id=%s", (aid,))
+        con.execute("ALTER TABLE workflow.processing_attempt_inputs ENABLE TRIGGER guard_processing_attempt_input")
+    tasks = FormationTaskStore(store)
+    with pytest.raises(ConsoleError, match="document_inputs_attempt_index_incomplete"):
+        tasks.native_attempt(sid, aid)
+    assert tasks.native_attempt(sid, aid, for_checkpoint=True)["attempt_id"] == aid
+
+    later = dict(attempt, attempt_id="other", command_id="other", kind="retry")
+    with pytest.raises(WorkflowDocumentStoreError, match="document_inputs_attempt_index_incomplete"):
+        with store._connect() as con:
+            FormationTaskStore.save_attempts(con, sid, [later])
+    assert tasks.native_attempt(sid, "other") is None
