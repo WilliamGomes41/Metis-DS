@@ -38,10 +38,8 @@ def pending(console, *, limit=None, after_snapshot=None):
         # Expired documents consume discovery capacity, not the returned task limit.
         clock=now(), limit=max(50, limit) if limit is not None else None, after_snapshot=after_snapshot)
     from src.vorming.worker_handover_v1 import discover
-    from src.workflows.formation_task_store_v1 import FormationTaskStore
-    tasks = FormationTaskStore(console.workflow_document_store)
     for sid in rows:
-        available = discover(console, sid, tasks.native_attempt(sid, None))
+        available = discover(console, sid)
         if available is not None:
             found.append((sid, available))
             if limit is not None and len(found) >= limit:

@@ -197,6 +197,14 @@ class PostgresWorkflowDocumentStore:
     document_context = annotation_document_context_postgres_v1
     annotation_sharing = annotation_sharing_postgres_v1
 
+    @staticmethod
+    def worker_authority(con, snapshot_id, actor_id):
+        """Use the document lock's transaction for both identity and assignment."""
+        return con.execute(
+            "SELECT account_id,roles,retirement,ARRAY(SELECT r.account_id FROM workflow.document_reviewers r "
+            "WHERE r.snapshot_id=%s) AS named_reviewers FROM workflow.accounts WHERE account_id=%s FOR SHARE",
+            (snapshot_id, actor_id)).fetchone()
+
     def dispatched_snapshot_ids(self, *, clock, limit=None, after_snapshot=None) -> list[str]:
         """Bound discovery to pending work and expiry candidates, never claimed live work."""
         if limit is not None and limit <= 0:

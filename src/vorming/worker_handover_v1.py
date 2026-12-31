@@ -91,19 +91,16 @@ def validate(console, con, document, row, active):
         validate_configuration(console, document, active)
     elif active.get('processing_configuration') != processing_configuration.configuration(console):
         raise ConsoleError('processing_configuration_changed')
-    _authorize_worker(con, document, active)
+    _authorize_worker(console, con, document, active)
     if console.workflow_document_store._release_history_locked(con, document['snapshot_id'], include_objects=True):
         raise ConsoleError('published_objects_must_not_be_rewritten')
 
 
-def _authorize_worker(con, document, active):
-    account = con.execute('SELECT account_id,roles,retirement FROM workflow.accounts WHERE account_id=%s FOR SHARE',
-        (active['actor_id'],)).fetchone()
+def _authorize_worker(console, con, document, active):
+    account = console.workflow_document_store.worker_authority(con, document['snapshot_id'], active['actor_id'])
     if not account:
         raise ConsoleError('not_authenticated')
-    document['named_reviewers'] = [r['account_id'] for r in con.execute(
-        'SELECT account_id FROM workflow.document_reviewers WHERE snapshot_id=%s', (document['snapshot_id'],)).fetchall()]
-    authorize_account(account, document)
+    authorize_account(account, {'named_reviewers': account['named_reviewers']})
 
 
 def block(con, snapshot_id, active, error):
@@ -118,10 +115,12 @@ def native_attempt(console, sid, attempt_id=None):
     return attempt if attempt and leased(attempt) else None
 
 
-def discover(console, sid, attempt):
+def discover(console, sid, attempt=None):
     """Recheck a scan candidate against the locked task before recovery."""
     if attempt is None:
-        return None
+        attempt = FormationTaskStore(console.workflow_document_store).native_attempt(sid, None)
+        if attempt is None:
+            return None
     with locked(console, sid, attempt['attempt_id']) as (con, document, row, active):
         if active['state'] != 'running':
             return None
@@ -152,7 +151,7 @@ def claim_native(console, sid, attempt_id, *, actor_id=None, stop_event=None, wo
         with_lease = leased(active)
         if not with_lease:
             retry_clock.assert_active({retry_clock.KEY: [active]}, attempt_id, now())
-            _authorize_worker(con, document, active)
+            _authorize_worker(console, con, document, active)
             if dispatch.get('version') != 'source-dispatch-v1':
                 return None
         if active['state'] != 'running' or dispatch.get('state') != 'pending':
