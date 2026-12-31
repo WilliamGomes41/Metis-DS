@@ -36,6 +36,7 @@ class _SourceRevision:
     expected_revision: str
     attempt_id: str | None
     attempt: dict | None
+    claim_token: str | None
     deadline: float | None
 
 
@@ -104,6 +105,14 @@ def _completion_evidence(original, prepared):
     }}
 
 
+def _active_attempt(envelope, attempt_id, claim_token):
+    attempt = retry.assert_active(envelope, attempt_id, retry.now())
+    dispatch = attempt.get("dispatch") or {}
+    if dispatch.get("token") != claim_token or (dispatch and (dispatch.get("state") != "claimed" or not claim_token)):
+        raise ConsoleError("processing_command_conflict")
+    return attempt
+
+
 def reextract_unpublished(console, *, actor_id, snapshot_id, attempt_id, deadline, claim_token,
                           clock, task_store, prepare_cards):
     with console._reprocessing_transaction(snapshot_id):
@@ -122,10 +131,7 @@ def reextract_unpublished(console, *, actor_id, snapshot_id, attempt_id, deadlin
     _, expected_revision = console.snapshot_objects_and_revision(snapshot_id, include_blocked=True)
     attempt = None
     if attempt_id is not None:
-        attempt = retry.assert_active(envelope, attempt_id, retry.now())
-        if (envelope.get("processing_storage") == "task-v1"
-                and (attempt.get("dispatch") or {}).get("token") != claim_token):
-            raise ConsoleError("processing_command_conflict")
+        attempt = _active_attempt(envelope, attempt_id, claim_token)
         if attempt["actor_id"] != actor_id or attempt["source_hash"] != envelope["sha256"]:
             raise ConsoleError("processing_command_conflict")
         if attempt["expected_revision"] != expected_revision:
@@ -143,7 +149,7 @@ def reextract_unpublished(console, *, actor_id, snapshot_id, attempt_id, deadlin
 
     source = _SourceRevision(
         actor_id=actor_id, snapshot_id=snapshot_id, envelope=envelope, expected_revision=expected_revision,
-        attempt_id=attempt_id, attempt=attempt, deadline=deadline,
+        attempt_id=attempt_id, attempt=attempt, claim_token=claim_token, deadline=deadline,
     )
     freeze_path, freeze_bytes = console._verified_source_bytes(envelope)
     fragments, spec = console._fragments_and_spec(
@@ -219,10 +225,8 @@ def _activate(console, source: _SourceRevision, prepared_envelope, objects, revi
     with console._reprocessing_transaction(snapshot_id):
         console._reload_store_locked()
         if attempt_id is not None:
-            active = retry.assert_active(console._processing_command_envelope(snapshot_id, attempt_id=attempt_id), attempt_id, retry.now())
-            if (envelope.get("processing_storage") == "task-v1"
-                    and (active.get("dispatch") or {}).get("token") != (attempt.get("dispatch") or {}).get("token")):
-                raise ConsoleError("processing_command_conflict")
+            current = console._processing_command_envelope(snapshot_id, attempt_id=attempt_id)
+            active = _active_attempt(current, attempt_id, source.claim_token)
             if active["actor_id"] != actor_id or active["source_hash"] != envelope["sha256"] or active.get("source_version", envelope["version"]) != envelope["version"]:
                 raise ConsoleError("processing_command_conflict")
             if deadline is not None and time.monotonic() >= deadline:
@@ -237,10 +241,11 @@ def _activate(console, source: _SourceRevision, prepared_envelope, objects, revi
         if attempt_id is not None:
             if attempt.get("processing_configuration") and attempt["processing_configuration"] != configuration(console):
                 raise ConsoleError("processing_configuration_changed")
-            retry.assert_active(console._processing_command_envelope(snapshot_id, attempt_id=attempt_id), attempt_id, retry.now())
+            current = console._processing_command_envelope(snapshot_id, attempt_id=attempt_id)
+            _active_attempt(current, attempt_id, source.claim_token)
             if deadline is not None and time.monotonic() >= deadline:
                 raise ConsoleError("processing_attempt_expired")
-            merge_diagnostics(prepared_envelope, console._processing_command_envelope(snapshot_id, attempt_id=attempt_id))
+            merge_diagnostics(prepared_envelope, current)
             retry.finish(prepared_envelope, attempt_id, state="succeeded", budget_aware=True, formation_input=stop_input)
             stored = next(a for a in prepared_envelope["processing_attempts"] if a["attempt_id"] == attempt_id)
             if stored.get("kind") == "resume":

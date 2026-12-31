@@ -321,8 +321,43 @@ def test_sigkill_then_new_worker_reclaims_same_command_without_human_start(tmp_p
             (first['result_hash'],)).fetchone() == first
 
 
-def test_old_worker_cannot_activate_after_claim_changes_after_final_validation(tmp_path, production_console, monkeypatch):
+@pytest.mark.parametrize("claimed", [False, True])
+def test_reextraction_requires_current_claim_before_source_read(tmp_path, production_console, monkeypatch, claimed):
+    console, actor, sid, attempt, calls, _ = setup_command(tmp_path, production_console, monkeypatch, storage="v1")
+    aid = attempt["attempt_id"]
+    if claimed:
+        claim(console, snapshot_id=sid, attempt_id=aid)
+    before = stored_attempts(console, sid)
+    store = console.workflow_document_store
+    original = store.processing_execution_input
+
+    def without_marker(envelope):
+        result = original(envelope)
+        result.pop("processing_storage", None)
+        return result
+
+    monkeypatch.setattr(store, "processing_execution_input", without_marker)
+    monkeypatch.setattr(console, "_verified_source_bytes", lambda *_: pytest.fail("unowned source read"))
+    with pytest.raises(ConsoleError, match="processing_command_conflict"):
+        console.reextract_unpublished(actor_id=actor, snapshot_id=sid, _attempt_id=aid,
+                                      _claim_token="obsolete" if claimed else None)
+    assert not calls
+    assert stored_attempts(console, sid) == before
+
+
+@pytest.mark.parametrize("without_marker", [pytest.param(False, id=pytest.HIDDEN_PARAM), True])
+def test_old_worker_cannot_activate_after_claim_changes_after_final_validation(
+        tmp_path, production_console, monkeypatch, without_marker):
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
+    if without_marker:
+        from src.vorming import reextraction_v1
+        activate = reextraction_v1._activate
+
+        def activate_without_marker(console, source, *args, **kwargs):
+            source.envelope.pop("processing_storage", None)
+            return activate(console, source, *args, **kwargs)
+
+        monkeypatch.setattr(reextraction_v1, "_activate", activate_without_marker)
     original = console._fragments_and_spec
     stolen = []
     def prepared(*args, **kwargs):
