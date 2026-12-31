@@ -19,9 +19,10 @@ from src.review.review_risk_fields_v1 import HIGH_RISK_FIELDS
 from src.review.knowledge_object_state_v1 import FINAL_VALIDATION_STATUSES
 from src.operations_console_v1 import CAPTURED, PRE_REVIEW_BLOCKED, ConsoleError
 from src.workflows.workflow_documents_cutover_v1 import _PostgresWorkflowDocumentsMixin
+from src.workflows.document_assignment_v1 import CURRENT_DOCUMENT
 from src.workflows.workflow_documents_postgres_v1 import (
     WorkflowDocumentStoreError,
-    CURRENT_DOCUMENT, DOCUMENT_CARD_COLUMNS, document_cards_from_rows,
+    DOCUMENT_CARD_COLUMNS, document_cards_from_rows,
 )
 from src.workflows.task_counts_v1 import visible_counts
 from src.workflows.workflow_review_postgres_v1 import WorkflowReviewStoreError

@@ -1,7 +1,7 @@
 """Filters and current document access for Inzicht measurements."""
 from datetime import date
 
-from src.workflows.workflow_documents_postgres_v1 import CURRENT_DOCUMENT, REVIEWERS_CONSISTENT
+from src.workflows.document_assignment_v1 import ASSIGNED_DOCUMENT, CURRENT_DOCUMENT, VALID_ASSIGNMENT
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 
 
@@ -25,12 +25,6 @@ def validate_filters(query) -> dict:
     except ValueError as exc:
         raise QualityViewError(400, "Ongeldige periode") from exc
     return filters
-
-
-# Authorize against the current document, never a cached review card.
-ASSIGNED_DOCUMENT = """(d.uploader_account_id = %(actor)s OR EXISTS (
-    SELECT 1 FROM workflow.document_reviewers rr WHERE rr.snapshot_id=d.snapshot_id AND rr.account_id=%(actor)s))"""
-VALID_ASSIGNMENT = REVIEWERS_CONSISTENT.format(envelope="doc.payload")
 
 
 def quality_documents(cards, account_id):

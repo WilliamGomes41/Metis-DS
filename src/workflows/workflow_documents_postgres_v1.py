@@ -23,6 +23,7 @@ from src.azure_postgres_credential_v1 import (
 from src.publication.canonical_publication_postgres_v1 import AZURE_POSTGRES_SCOPE, PostgresCanonicalConfig
 from src.documents.topic_identity_v1 import topic_identity
 from src.workflows import annotation_document_context_postgres_v1, annotation_sharing_postgres_v1
+from src.workflows.document_assignment_v1 import CURRENT_DOCUMENT, REVIEWERS_CONSISTENT
 from src.workflows.workflow_transaction_v1 import workflow_store_connection
 
 REQUIRED_WORKFLOW_DOCUMENT_TABLES = frozenset(
@@ -33,17 +34,6 @@ REQUIRED_WORKFLOW_DOCUMENT_TABLES = frozenset(
 class WorkflowDocumentStoreError(RuntimeError):
     """Fail-closed workflow document persistence error."""
 
-
-REVIEWERS_CONSISTENT = """(SELECT COALESCE(jsonb_agg(v ORDER BY v),'[]'::jsonb)
-    FROM jsonb_array_elements(COALESCE({envelope}->'named_reviewers','[]'::jsonb)) v)
-    = (SELECT COALESCE(jsonb_agg(r.account_id ORDER BY r.account_id),'[]'::jsonb)
-       FROM workflow.document_reviewers r WHERE r.snapshot_id=d.snapshot_id)"""
-
-# Keep the stable function behind a per-row projection. OFFSET 0 prevents
-# PostgreSQL from inlining it into each field and each metadata-key lookup.
-CURRENT_DOCUMENT = """CROSS JOIN LATERAL (
-    SELECT workflow.current_document_envelope(d::workflow.documents) AS payload OFFSET 0
-) doc"""
 
 # Keep replay and processing history out of the review source read.
 REVIEW_SOURCE_ROW = f"""
