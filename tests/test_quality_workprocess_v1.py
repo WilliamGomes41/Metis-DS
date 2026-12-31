@@ -347,16 +347,27 @@ def test_quality_access_rejects_inconsistent_assignment(production_console, tmp_
     from src.settings.quality_workprocess_v1 import _cohort
     from tests.test_human_annotation_postgres import source
 
-    monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", storage)
-    monkeypatch.setenv("METIS_FORMATION_TASK_STORAGE", "v1")
+    if storage == "legacy":
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=True)
     console, actor, _, sid, *_ = source(production_console, tmp_path)
     account = {"account_id": actor}
     store = console.workflow_document_store
     assert current_quality_scope(console, account) == {sid}
     with store._connect() as con:
         assert [row["snapshot_id"] for row in _cohort(con, actor, {})] == [sid]
+        version = con.execute("SELECT document_storage_version FROM workflow.documents WHERE snapshot_id=%s",
+                              (sid,)).fetchone()
+        assert version["document_storage_version"] == (1 if storage == "v1" else 0)
         # The uploader still qualifies, so only the assignment check can deny access.
         assert con.execute("DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s", (sid,)).rowcount == 1
+        if storage == "legacy":
+            # Simulate a restored card agreeing with the missing assignment but not the document.
+            con.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            con.execute("ALTER TABLE workflow.documents DISABLE TRIGGER zzzz_refresh_review_card_envelope")
+            con.execute("UPDATE workflow.documents SET review_card_envelope=jsonb_set("
+                        "review_card_envelope,'{named_reviewers}','[]') WHERE snapshot_id=%s", (sid,))
+            con.execute("ALTER TABLE workflow.documents ENABLE TRIGGER zzzz_refresh_review_card_envelope")
     assert current_quality_scope(console, account) == set()
     with store._connect() as con, pytest.raises(QualityViewError) as failure:
         _cohort(con, actor, {})
