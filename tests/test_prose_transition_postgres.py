@@ -25,10 +25,9 @@ from tests.production_support import application_for, restart_production
 from tests.test_recommendation_context_v3 import response_for
 
 
-def setup_command(tmp_path, production_console, monkeypatch, request_hook=None, *, task_storage='v1', source_class='richtlijn'):
+def setup_command(tmp_path, production_console, monkeypatch, request_hook=None, *, source_class='richtlijn'):
     from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
     from src.vorming.source_bound_fields_v3 import MODE
-    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', task_storage)
     console = production_console(root=tmp_path, processing_binder=lambda console: None)
     actor = console.create_account(username='researcher.d54', password='d54-secret',
                                    roles=('researcher', 'reviewer'))['account_id']
@@ -65,11 +64,10 @@ def request(console, actor, sid, attempt):
 
 @pytest.mark.parametrize(('layout', 'task_storage'), [('legacy', 'legacy'), ('legacy', 'v1'), ('v1', 'v1')])
 def test_http_stop_is_durable_idempotent_and_does_not_resume_old_work(tmp_path, production_console, monkeypatch, layout, task_storage):
-    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
     if layout == 'legacy':
         from tests.historical_receipt_support import historical_receipt
         historical_receipt(monkeypatch, tasks=task_storage == 'v1')
-    console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch, task_storage=task_storage)
+    console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
     before = deepcopy(console._envelope(sid))
     client = TestClient(application_for(console))  # No startup delivery before the explicit stop.
     assert client.post('/login', data={'username': 'researcher.d54', 'password': 'd54-secret'}).status_code == 200
@@ -95,8 +93,10 @@ def test_http_stop_is_durable_idempotent_and_does_not_resume_old_work(tmp_path, 
         resumed.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id='new-ai-job',
                                          expected_revision=resumed.objects_revision(sid))
     if task_storage == 'legacy':
-        with pytest.raises(ConsoleError, match='processing_attempt_not_active'):
+        stopped_history = deepcopy(resumed._processing_history_envelope(sid))
+        with pytest.raises(ConsoleError, match='processing_storage_compatible_writer_required'):
             resumed.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
+        assert resumed._processing_history_envelope(sid) == stopped_history
     else:
         resumed.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
     assert resumed._processing_command_envelope(sid)['processing_attempts'][-1]['state'] == 'failed'
@@ -126,7 +126,6 @@ def test_unauthorized_stale_and_missing_guards_leave_work_unchanged(tmp_path, pr
 
 @pytest.mark.parametrize('layout', ['legacy', 'v1'])
 def test_native_guards_reject_rollback_writer_and_old_attempt_resurrection(tmp_path, production_console, monkeypatch, layout):
-    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
     if layout == 'legacy':
         from tests.historical_receipt_support import historical_receipt
         historical_receipt(monkeypatch, tasks=True)
@@ -177,8 +176,11 @@ def test_restore_retains_stop_and_requires_capable_storage(tmp_path, production_
     from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter, _upgrade_workflow_state, WORKFLOW_RECOVERY_VERSION
     from tests.postgres_support import database, install_schema
     from tests.production_support import production_application
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', layout)
+    if layout == 'legacy':
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=True)
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
+    assert ('_document_inputs' in console._envelope(sid)) == (layout == 'v1')
     source = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(console.workflow_document_store.config))
     legacy = source.export_state()
     legacy['workflow_recovery_version'] = 12

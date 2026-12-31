@@ -1,6 +1,11 @@
 """One delivery authority under backlog, capacity contention and shutdown.
-# release-control-evidence: scope/belofte opslag concurrent stale interrupt retry version-compat
-# release-control-evidence: toegang beschikbaarheid kwaliteit slop releasebewijs
+# release-control-evidence: scope/belofte
+# release-control-evidence: opslag concurrent stale interrupt retry version-compat
+# release-control-evidence: toegang
+# release-control-evidence: beschikbaarheid
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 from tests.semantic_fixture_support import bind_fixture_selections
 import asyncio
@@ -374,6 +379,71 @@ def test_scan_outage_skips_full_capacity_and_recovers_pending_command(console, m
     assert "consecutive_failures=2" in messages[1]
     assert "consecutive_failures=1" in messages[3] and "seconds_since_success=1" in messages[3]
     assert "private connection details" not in caplog.text
+
+
+@pytest.mark.parametrize("stale_scan", [False, True])
+def test_expired_inline_command_is_not_rewritten(tmp_path, production_console, monkeypatch, stale_scan):
+    from tests.historical_receipt_support import historical_receipt
+
+    console = production_console(root=tmp_path, processing_binder=bind_fixture_selections)
+    actor, reviewer = accounts(console)
+    bind(console, provider)
+    historical_receipt(monkeypatch, tasks=False)
+    sid = receive(console, actor, reviewer, "expired-inline")
+    attempt = reserve(console, actor, sid)
+    before = console._processing_history_envelope(sid)
+    future = datetime.fromisoformat(attempt["expires_at"]) + timedelta(seconds=1)
+    monkeypatch.setattr("src.vorming.source_processing_dispatch_v1.now", lambda: future)
+    store = console.workflow_document_store
+    if stale_scan:
+        monkeypatch.setattr(store, "dispatched_snapshot_ids", lambda **kwargs: [sid])
+    else:
+        assert store.dispatched_snapshot_ids(clock=future) == []
+    assert pending(console) == []
+    assert console._processing_history_envelope(sid) == before
+
+
+@pytest.mark.parametrize("operation", ["claim", "expire"])
+def test_unleased_task_uses_attempt_row_only(tmp_path, production_console, monkeypatch, operation):
+    from tests.test_processing_document_budget_v1 import document
+
+    console, actor, sid, attempt, calls, *_ = document(
+        tmp_path, production_console, monkeypatch, mode="semantic-source-bound-v1")
+    assert attempt["dispatch"]["version"] == "source-dispatch-v1"
+    aid = attempt["attempt_id"]
+    def forbidden(*args, **kwargs):
+        pytest.fail("dispatcher used document envelope for a task")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(console, "_processing_command_envelope", forbidden)
+        guard.setattr(console, "_commit_prepared_store", forbidden)
+        if operation == "expire":
+            future = datetime.fromisoformat(attempt["expires_at"]) + timedelta(seconds=1)
+            guard.setattr("src.vorming.source_processing_dispatch_v1.now", lambda: future)
+            guard.setattr("src.vorming.worker_handover_v1.now", lambda: future)
+            assert pending(console) == []
+        else:
+            assert [(s, a["attempt_id"]) for s, a in pending(console)] == [(sid, aid)]
+            from concurrent.futures import ThreadPoolExecutor
+            from threading import Barrier
+
+            ready = Barrier(2)
+
+            def compete():
+                ready.wait(timeout=10)
+                return claim(console, snapshot_id=sid, attempt_id=aid, actor_id=actor)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = [pool.submit(compete) for _ in range(2)]
+            owned, = [result for future in results if (result := future.result()) is not None]
+            assert owned["dispatch"]["token"] and "lease_expires_at" not in owned["dispatch"]
+            assert claim(console, snapshot_id=sid, attempt_id=aid) is None
+    stored = console._processing_history_envelope(sid)["processing_attempts"][-1]
+    if operation == "expire":
+        assert stored["state"] == "interrupted" and stored["error_code"] == "processing_attempt_expired"
+    else:
+        assert stored["dispatch"] == owned["dispatch"]
+    assert calls == []
 
 
 def test_dispatch_scans_only_task_storage(tmp_path, production_console, monkeypatch):
