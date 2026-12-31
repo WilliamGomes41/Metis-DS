@@ -10,6 +10,7 @@ from src.vorming.annotation_storage_guards_v1 import require_revision_storage, r
 from src.vorming.human_annotation_contract_v1 import MODE
 from src.vorming.human_annotation_records_v1 import latest_build
 from src.vorming.human_annotation_preview_v1 import inspect_for_overview
+from src.vorming.processing_retry_v1 import require_task_storage
 from src.vorming.source_extraction_record_v1 import stored_extraction
 from src.workflows.processing_archives_v1 import encoded
 from src.workflows.workflow_transaction_v1 import workflow_transaction
@@ -192,6 +193,8 @@ def finalize(console, *, actor_id, snapshot_id, command_id, overview_hash,
                 or row['objects_revision'] != expected_revision
                 or console.workflow_document_store.objects_revision(snapshot_id) != expected_revision):
             annotations.fail('annotation_overview_stale')
+        envelope = deepcopy(console._processing_command_envelope(snapshot_id, command_id=command_id))
+        require_task_storage(envelope)
         seal_id = stable_hash(basis)
         con.execute('INSERT INTO workflow.annotation_seals(seal_id,snapshot_id,extraction_hash,generation,'
             'overview_hash,payload,payload_text,created_by) VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s,%s) '
@@ -199,12 +202,6 @@ def finalize(console, *, actor_id, snapshot_id, command_id, overview_hash,
                 overview_hash, encoded(basis), encoded(basis), actor_id))
         if row['current_seal_id'] != seal_id:
             con.execute('UPDATE workflow.annotation_sets SET current_seal_id=%s WHERE snapshot_id=%s', (seal_id, snapshot_id))
-        envelope = deepcopy(console._processing_command_envelope(snapshot_id, command_id=command_id))
-        from src.workflows.formation_task_store_v1 import FormationTaskStore
-        # Preserve exact terminal inline history before its representation is
-        # moved by the existing document writer, never reopen old model work.
-        FormationTaskStore.save_attempts(con, snapshot_id, envelope.get('processing_attempts') or [])
-        envelope['processing_storage'] = 'task-v1'
         from src.vorming.processing_retry_v1 import reserve, now
         attempt, fresh = reserve(envelope, command_id=command_id, actor_id=actor_id, revision=expected_revision,
             clock=now(), limits=console._processing_limits(), kind='human_annotation_build', annotation_seal_id=seal_id)

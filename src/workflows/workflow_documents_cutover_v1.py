@@ -402,7 +402,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             raise WorkflowDocumentStoreError("workflow_document_summaries_read_failed") from exc
 
     def document_processing_inputs(self, snapshot_ids: list[str]) -> dict[str, dict[str, Any]]:
-        """Stored retry/status fields only for the selected authorized page."""
+        """NULL means no task storage. An empty list means no attempts yet."""
         if not snapshot_ids:
             return {}
         try:
@@ -415,16 +415,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                            CASE WHEN d.processing_storage_version=1 THEN
                                COALESCE((SELECT jsonb_agg(p.payload-'diagnostic' ORDER BY p.started_at,p.attempt_id)
                                    FROM workflow.processing_attempts p WHERE p.snapshot_id=d.snapshot_id),'[]'::jsonb)
-                           ELSE COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                               'state', a->'state', 'kind', a->'kind',
-                               'attempt_id', a->'attempt_id', 'expires_at', a->'expires_at',
-                               'error_code', a->'error_code', 'retry_not_before', a->'retry_not_before',
-                               'formation_progress_made', a->'formation_progress_made',
-                               'limits', jsonb_strip_nulls(jsonb_build_object('max_attempts', a->'limits'->'max_attempts')),
-                               'transport', jsonb_build_object('external_cancellation', a->'transport'->'external_cancellation')
-                           ) ORDER BY n)
-                             FROM jsonb_array_elements(COALESCE(doc.payload->'processing_attempts', '[]'::jsonb))
-                                  WITH ORDINALITY AS attempts(a,n)), '[]'::jsonb) END AS processing_attempts,
+                           END AS processing_attempts,
                            {NAMED_REVIEWERS}
                     FROM workflow.documents d {CURRENT_DOCUMENT}
                     WHERE d.snapshot_id=ANY(%s) ORDER BY d.acquired_at,d.snapshot_id
@@ -693,6 +684,8 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
         stored_envelope["topic_id"] = topic["topic_id"]
         stored_envelope["family"] = topic["display_name"]
         task_storage = stored_envelope.get("processing_storage") == "task-v1"
+        if existing is not None and task_storage != (existing["processing_storage_version"] == 1):
+            raise WorkflowDocumentStoreError("processing_storage_compatible_writer_required")
         attempts = stored_envelope.pop("processing_attempts", []) if task_storage else []
         if task_storage:
             if isinstance(stored_envelope.get('semantic_replay'), dict):
@@ -728,8 +721,6 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             self._replace_reviewers_locked(con, snapshot_id, reviewers, new=existing is None)
         if task_storage:
             from src.workflows.formation_task_store_v1 import FormationTaskStore
-            if existing is not None and existing["processing_storage_version"] != 1:
-                con.execute("UPDATE workflow.documents SET processing_storage_version=1 WHERE snapshot_id=%s", (snapshot_id,))
             FormationTaskStore.save_attempts(con, snapshot_id, attempts)
         if document_storage_admission:
             self.admit_new_document_locked(con,snapshot_id)
