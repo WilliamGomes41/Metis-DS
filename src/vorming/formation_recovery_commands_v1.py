@@ -13,23 +13,23 @@ from src.vorming.recoverable_formation_v1 import VERSION, incomplete
 from src.vorming.reextraction_v1 import has_review_work
 from src.vorming.source_processing_configuration_v1 import active_configuration
 from src.vorming.source_selection_authorization_v1 import authorize
-from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED, assert_resume_configuration
+from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED, assert_resume_configuration, resume_components
 
 
 def can_resume_formation(console, snapshot_id, *, envelope=None):
     envelope = console._processing_envelope(snapshot_id) if envelope is None else envelope
     if current(envelope) is not None:
         return False
-    if envelope.get("processing_storage") == "task-v1" and any(
-            (a.get("diagnostic") or {}).get("validator_input_ref") for a in envelope.get("processing_attempts") or []):
-        latest = next(reversed(envelope.get("processing_attempts") or []), {})
-        contract = ((latest.get("diagnostic") or {}).get("semantic_identity") or {}).get("components", {}).get("semantic_contract_version", "")
-        pending = bool((latest.get("diagnostic") or {}).get("validator_input_ref")
-            and (latest.get("state") != "succeeded" or incomplete(envelope))
-            and VERSION in contract and TASK_VERSION in contract)
+    contract = resume_components(envelope).get("semantic_contract_version", "")
+    if VERSION not in contract or TASK_VERSION not in contract:
+        return False
+    history = envelope.get("processing_attempts") or []
+    latest = history[-1] if history else {}
+    if (latest.get("diagnostic") or {}).get("validator_input_ref"):
+        pending = latest.get("state") != "succeeded" or incomplete(envelope)
     else:
-        contract = ((envelope.get("semantic_replay") or {}).get("identity") or {}).get("components", {}).get("semantic_contract_version", "")
-        pending = incomplete(envelope) and VERSION in contract and TASK_VERSION in contract
+        # Never resume an older task through the replay of a later attempt.
+        pending = not any((a.get("diagnostic") or {}).get("validator_input_ref") for a in history) and incomplete(envelope)
     # Legacy partial activation may have left unreviewed objects before
     # cutover. Preserve the existing human-work guard for both formats.
     return bool(pending

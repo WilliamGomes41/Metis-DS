@@ -2,7 +2,11 @@
 
 # release-control-evidence: scope/belofte
 # release-control-evidence: opslag concurrent stale interrupt retry version-compat
-# release-control-evidence: toegang beschikbaarheid kwaliteit slop releasebewijs
+# release-control-evidence: toegang
+# release-control-evidence: beschikbaarheid
+# release-control-evidence: kwaliteit
+# release-control-evidence: slop
+# release-control-evidence: releasebewijs
 """
 from copy import deepcopy
 from datetime import timedelta
@@ -319,3 +323,56 @@ def test_task_attempts_keep_reservation_order_with_a_frozen_clock():
         finish(envelope, attempt["attempt_id"], state="failed", error=ConsoleError("pre_review_llm_connection_failed"))
     first, second, third = envelope[KEY]
     assert first["started_at"] < second["started_at"] < third["started_at"]
+
+
+@pytest.mark.parametrize("kind", ["retry", "resume", "reextract"])
+def test_inherited_references_follow_command_without_storage_marker(kind):
+    from src.vorming.processing_retry_v1 import reserve
+
+    clock = now()
+    sources = {"source_views_ref": {"id": "raw"}, "review_source_ref": {"id": "review"},
+               "staged_extraction_hash": "source"}
+    context = {"validator_input_ref": {"context_id": "input"}, "validator_input_hash": "hash",
+               "validator_identity": {"version": "validator"}, "semantic_identity": {"version": "model"},
+               "task_plan_ref": {"plan_hash": "plan"}}
+    previous = {"attempt_id": "first", "command_id": "first", "started_at": clock.isoformat(),
+                "state": "failed", "diagnostic": {**sources, **context, "validator_input": {"old": True}}}
+    envelope = {"sha256": "a" * 64, "version": "1", KEY: [previous]}
+    before = deepcopy(previous)
+    attempt, fresh = reserve(envelope, command_id="next", actor_id="actor", revision="r",
+                             clock=clock, kind=kind)
+    assert fresh
+    expected = {**sources, **context} if kind == "resume" else sources if kind == "retry" else {}
+    diagnostic = attempt["diagnostic"]
+    assert {key: diagnostic[key] for key in previous["diagnostic"] if key in diagnostic} == expected
+    assert attempt["started_at"] > previous["started_at"]
+    if expected:
+        diagnostic["source_views_ref"]["id"] = "changed"
+    assert previous == before
+
+
+def test_checkpoint_identity_wins_over_replay_without_storage_marker():
+    from types import SimpleNamespace
+    from src.vorming.formation_recovery_commands_v1 import can_resume_formation
+    from src.vorming.semantic_proposal_contract_v1 import semantic_contract_version
+    from src.vorming.source_selection_v1 import resume_contract_current
+
+    current = {"components": {"semantic_contract_version": semantic_contract_version(field_contract_v3=True)}}
+    obsolete = {"components": {"semantic_contract_version": "obsolete"}}
+    diagnostic = {"validator_input_ref": {"context_id": "input"}, "semantic_identity": current}
+    envelope = {KEY: [{"state": "failed", "diagnostic": diagnostic}], "semantic_replay": {"identity": obsolete}}
+    console = SimpleNamespace(snapshot_is_published=lambda sid: False, object_review_bindings=lambda sid: [],
+                              _read_current_objects=lambda sid: [])
+    assert can_resume_formation(console, "sid", envelope=envelope)
+    assert resume_contract_current(envelope)
+    diagnostic["semantic_identity"] = obsolete
+    envelope["semantic_replay"]["identity"] = current
+    assert not resume_contract_current(envelope)
+    assert not can_resume_formation(console, "sid", envelope=envelope)
+    diagnostic.pop("semantic_identity")
+    assert not resume_contract_current(envelope)
+    envelope["semantic_replay"]["provider_evidence"] = {"formation_incomplete": True}
+    envelope[KEY].append({"state": "failed"})
+    assert not can_resume_formation(console, "sid", envelope=envelope)
+    envelope[KEY].pop(0)
+    assert can_resume_formation(console, "sid", envelope=envelope)
