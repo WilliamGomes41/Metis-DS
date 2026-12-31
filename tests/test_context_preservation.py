@@ -227,3 +227,56 @@ def test_docling_adapter_keeps_complete_record_and_isolated_return_values():
     assert loaded == fragments and loaded.extraction_record == fragments.extraction_record
     loaded[0]['raw_text'] = 'caller mutation'
     assert stored_extraction(envelope) == fragments
+
+
+def test_resume_checkpoint_without_storage_marker(tmp_path, *, production_console):
+    console, sid, actor, _, calls, *_ = system(tmp_path, production_console=production_console)
+    envelope = console._processing_history_envelope(sid)
+    attempt = envelope['processing_attempts'][-1]
+    assert attempt['diagnostic']['validator_input_ref']
+    attempt['kind'] = 'resume'
+    envelope.pop('processing_storage', None)
+    envelope.pop('semantic_replay', None)
+    before = len(calls)
+    context = build_formation_context(console, envelope=envelope, actor_id=actor,
+        expected_revision=attempt['expected_revision'], attempt=attempt, deadline=10**12)
+    assert context['resume_formation'] and context['retained_fragments']
+    assert context['extraction_reuse_summary']['record_hash'] == attempt['diagnostic']['staged_extraction_hash']
+    assert len(calls) == before
+
+
+@pytest.mark.parametrize('fault', ['missing', 'changed', 'writer_missing', 'empty', 'wrong_source', 'unknown_context'])
+def test_resume_checkpoint_refuses_missing_or_changed_input(tmp_path, monkeypatch, fault, *, production_console):
+    console, sid, actor, _, calls, *_ = system(tmp_path, production_console=production_console)
+    envelope = console._processing_history_envelope(sid)
+    attempt = envelope['processing_attempts'][-1]
+    attempt['kind'] = 'resume'
+    writer = console._diagnostic_writer(sid, attempt['attempt_id'])
+    assert writer.input_reference == attempt['diagnostic']['validator_input_ref']
+    if fault == 'missing':
+        envelope.pop('semantic_replay', None)
+        attempt['diagnostic'].pop('validator_input_ref')
+        attempt['diagnostic'].pop('staged_extraction_hash', None)
+        writer.input_reference = None
+        writer.staged_extraction = None
+    elif fault == 'unknown_context':
+        attempt['diagnostic']['validator_input_ref']['context_id'] = '0' * 64
+        writer.input_reference = deepcopy(attempt['diagnostic']['validator_input_ref'])
+    elif fault == 'empty':
+        attempt['diagnostic']['validator_input_ref'] = {}
+        writer.input_reference = {}
+    elif fault == 'wrong_source':
+        attempt['diagnostic']['validator_input_ref']['snapshot_id'] = 'another-source'
+        writer.input_reference = deepcopy(attempt['diagnostic']['validator_input_ref'])
+    elif fault == 'changed':
+        attempt['diagnostic']['validator_input_ref']['context_id'] = 'other'
+    else:
+        writer.input_reference = None
+    monkeypatch.setattr(console, '_diagnostic_writer', lambda *_: writer)
+    before = len(calls)
+    code = {'missing': 'source_preparation_checkpoint_required', 'empty': 'source_preparation_checkpoint_required',
+            'unknown_context': 'formation_input_missing', 'wrong_source': 'formation_input_source_mismatch'}.get(fault, 'processing_command_conflict')
+    with pytest.raises(ConsoleError, match=code):
+        build_formation_context(console, envelope=envelope, actor_id=actor,
+            expected_revision=attempt['expected_revision'], attempt=attempt, deadline=10**12)
+    assert len(calls) == before

@@ -72,14 +72,24 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
                 or (attempt['expected_revision'] != expected_revision and not initial_registration)
                 or deadline is None):
             raise _error('processing_command_conflict')
-    resume = bool(attempt and (attempt.get('kind') == 'resume' or (leased(attempt) and (attempt.get('diagnostic') or {}).get('validator_input_ref'))))
-    if resume and not envelope.get('semantic_replay') and envelope.get('processing_storage') != 'task-v1':
-        raise _error('source_preparation_checkpoint_required')
+    diagnostic = (attempt or {}).get('diagnostic') or {}
+    reference = diagnostic.get('validator_input_ref')
+    resume = bool(attempt and (attempt.get('kind') == 'resume'
+                               or (leased(attempt) and 'validator_input_ref' in diagnostic)))
     checkpoint_writer = console._diagnostic_writer(source.snapshot_id, attempt['attempt_id'] if attempt else None)
     if hasattr(checkpoint_writer,'claim_token') and checkpoint_writer.claim_token != (attempt.get('dispatch') or {}).get('token'):
         raise _error('processing_command_conflict')
-    if resume and hasattr(checkpoint_writer,'validate_resume_input'):
-        checkpoint_writer.validate_resume_input()
+    staged_extraction = getattr(checkpoint_writer, 'staged_extraction', None)
+    if resume:
+        if reference != getattr(checkpoint_writer, 'input_reference', None):
+            raise _error('processing_command_conflict')
+        if 'validator_input_ref' in diagnostic:
+            if not isinstance(reference, dict) or not all(reference.get(key) for key in
+                    ('artifact_id', 'context_id', 'validator_input_hash')):
+                raise _error('source_preparation_checkpoint_required')
+            checkpoint_writer.validate_resume_input()
+        elif staged_extraction is None and not envelope.get('semantic_replay'):
+            raise _error('source_preparation_checkpoint_required')
     context: FormationContext = {
         'snapshot_id': source.snapshot_id, 'source_sha256': source.sha256,
         'semantic_replay': deepcopy(envelope.get('semantic_replay')),
@@ -97,16 +107,15 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
         return context
     contract = processing_configuration.extractor_contract(source.content_kind)
     fresh_extraction = not attempt or attempt.get('kind') == 'reextract'
-    staged_extraction = getattr(checkpoint_writer, 'staged_extraction', None)
-    if staged_extraction is not None:
-        context['retained_fragments'] = stored_extraction({**envelope, KEY:staged_extraction}, required_contract=contract)
-    if resume and hasattr(checkpoint_writer,'retained_source') and checkpoint_writer.input_reference is not None:
+    if resume and reference:
         retained,retained_identity,summary=checkpoint_writer.retained_source(contract)
         if retained_identity!=asdict(source):
             raise _error('source_extraction_identity_mismatch')
         context['retained_fragments']=retained
         context['extraction_reuse_summary']=summary
         return context
+    if staged_extraction is not None:
+        context['retained_fragments'] = stored_extraction({**envelope, KEY:staged_extraction}, required_contract=contract)
     if not fresh_extraction and staged_extraction is None:
         retained = stored_extraction(envelope, required_contract=contract)
         if retained is None and source.content_kind == 'pdf':
