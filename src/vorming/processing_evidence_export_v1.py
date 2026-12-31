@@ -213,14 +213,14 @@ def processing_evidence_tables(
             source_inputs = "invalid"
     tables: dict[str, list[dict[str, Any]]] = {name: [] for name in SCHEMAS}
     common = {"snapshot_id": snapshot_id, "objects_revision": revision}
-    if envelope.get("processing_storage") == "task-v1":
-        from copy import deepcopy
+    if envelope.get("processing_attempts"):
         from src.vorming.attempt_diagnostics_v1 import resolve_validator_input
-        envelope = deepcopy(envelope)
+        attempts = envelope["processing_attempts"]
+        if diagnostic_reader is not None:
+            attempts = [{**attempt, "diagnostic": diagnostic_reader(attempt)} for attempt in attempts]
+            envelope = {**envelope, "processing_attempts": attempts}
         seen_inputs = set()
-        for attempt in envelope.get("processing_attempts") or []:
-            if diagnostic_reader is not None:
-                attempt["diagnostic"] = diagnostic_reader(attempt)
+        for attempt in attempts:
             diagnostic = attempt.get("diagnostic") or {}
             reference = diagnostic.get("validator_input_ref")
             if reference and reference["artifact_id"] not in seen_inputs:

@@ -543,6 +543,47 @@ def test_existing_confirmed_unpublished_delete_also_removes_owned_task_records(t
             assert con.execute(f"SELECT COUNT(*) AS n FROM workflow.{table} WHERE snapshot_id=%s",(writer.snapshot_id,)).fetchone()["n"] == 0
 
 
+def test_progress_without_storage_marker(tmp_path, production_console, monkeypatch):
+    console, envelope, data = prepared(tmp_path, production_console)
+    writer = checkpoint_context(console, envelope, data)
+    sid = writer.snapshot_id
+    current = console._processing_envelope(sid)
+    current.pop("processing_storage", None)
+    monkeypatch.setattr(console, "_processing_envelope", lambda snapshot_id: current)
+    attempt = current["processing_attempts"][-1]
+    reference = attempt["diagnostic"]["validator_input_ref"]
+    expected = writer.store.progress(reference["context_id"], attempt=attempt)
+    assert expected
+    assert console.processing_status(sid)["formation_progress"] == expected
+
+
+def test_export_without_storage_marker_does_not_invent_diagnostics(tmp_path, production_console):
+    from src.vorming.processing_evidence_export_v1 import processing_evidence_inputs, processing_evidence_tables
+    console, envelope, _ = prepared(tmp_path, production_console)
+    sid = envelope["snapshot_id"]
+    inputs = processing_evidence_inputs(console, sid, task_store=FormationTaskStore)
+    history = inputs["envelope"]
+    history.pop("processing_storage", None)
+    attempt = history["processing_attempts"][-1]
+    attempt.pop("diagnostic", None)
+    tables, _ = processing_evidence_tables(snapshot_id=sid, revision="test", objects=[], **inputs)
+    assert not any(row["attempt_id"] == attempt["attempt_id"] for row in tables["attempt_diagnostics"])
+    assert "diagnostic" not in attempt
+
+
+def test_checkpoint_export_without_storage_marker(tmp_path, production_console):
+    from src.vorming.processing_evidence_export_v1 import processing_evidence_inputs, processing_evidence_tables
+    console, envelope, data = prepared(tmp_path, production_console)
+    writer = checkpoint_context(console, envelope, data)
+    sid = writer.snapshot_id
+    inputs = processing_evidence_inputs(console, sid, task_store=FormationTaskStore)
+    inputs["envelope"].pop("processing_storage", None)
+    before = deepcopy(inputs["envelope"])
+    tables, _ = processing_evidence_tables(snapshot_id=sid, revision="test", objects=[], **inputs)
+    assert [row["validator_input"] for row in tables["validator_inputs"]] == [data]
+    assert inputs["envelope"] == before
+
+
 def test_diagnostic_keeps_every_rejected_call_in_recorded_order(tmp_path,production_console):
     console,envelope,data = prepared(tmp_path,production_console)
     writer = checkpoint_context(console,envelope,data)

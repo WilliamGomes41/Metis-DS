@@ -44,24 +44,22 @@ def processing_status(self, snapshot_id: str, *, task_store, actor_id: str | Non
             fragments=formation_fragments)
         result["formation_checked"] = True
     evidence = (envelope.get("semantic_replay") or {}).get("provider_evidence") or {}
-    result["formation_state"] = "pending" if result["formation_incomplete"] else "complete"
-    if evidence.get("task_policy"):
+    latest = next(reversed(envelope.get("processing_attempts") or []), {})
+    reference = (latest.get("diagnostic") or {}).get("validator_input_ref")
+    if reference:
+        result["formation_progress"] = task_store(self.workflow_document_store).progress(reference["context_id"], attempt=latest)
+        # A successful activation can contain independent review work
+        # and unresolved source findings. Attempt success is not closure.
+        activated = bool(envelope.get("semantic_replay")) and latest.get("state") in {"succeeded", "incomplete_budget"}
+        result["formation_incomplete"] = result["formation_incomplete"] or not activated
+        result["formation_checked"] = bool(envelope.get("semantic_replay")) or not result["formation_incomplete"]
+    elif evidence.get("task_policy"):
         result["formation_progress"] = deepcopy(
             evidence.get("formation_progress") or project_formation_progress(evidence)
         )
     else:
         result["formation_progress"] = {}
-    if envelope.get("processing_storage") == "task-v1":
-        latest = next(reversed(envelope.get("processing_attempts") or []), {})
-        reference = (latest.get("diagnostic") or {}).get("validator_input_ref")
-        if reference:
-            result["formation_progress"] = task_store(self.workflow_document_store).progress(reference["context_id"], attempt=latest)
-            # A successful activation can contain independent review work
-            # and unresolved source findings. Attempt success is not closure.
-            activated = bool(envelope.get("semantic_replay")) and latest.get("state") in {"succeeded", "incomplete_budget"}
-            result["formation_incomplete"] = result["formation_incomplete"] or not activated
-            result["formation_state"] = "pending" if result["formation_incomplete"] else "complete"
-            result["formation_checked"] = bool(envelope.get("semantic_replay")) or not result["formation_incomplete"]
+    result["formation_state"] = "pending" if result["formation_incomplete"] else "complete"
     result["resume_allowed"] = bool(self._can_resume_formation(snapshot_id, envelope=envelope)
         and resume_contract_current(envelope) and result["state"] != "running"
         and (result["retry_attempts_used"] < result["max_attempts"] or result["recovery_available"])
