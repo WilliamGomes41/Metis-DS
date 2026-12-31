@@ -3,6 +3,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.console_read_snapshot_v1 import detached_document_reads
 from src.deployment_identity_v1 import read_deployed_commit
 from src.operations_console_v1 import ConsoleError, UNPUBLISHED_DELETE_EVENT
 from src.vorming.processing_evidence_export_v1 import processing_evidence_inputs, processing_evidence_tables, SCHEMAS
@@ -102,12 +103,18 @@ class McpQueries:
                     'remote_source': project(status, output.REMOTE), 'integrity': 'not_checked',
                     'note': 'Existence is not checksum verification. No source is downloaded, restored or deleted.'}
         objects, revision = self.console.snapshot_objects_and_revision(sid, include_blocked=True)
-        # Include the history read in the existing authorization recheck.
+        # Recheck access after all reads, including deferred task diagnostics.
         evidence = None
         if name == 'get_processing_evidence':
             from src.workflows.formation_task_store_v1 import FormationTaskStore
-            evidence = processing_evidence_inputs(self.console, sid, task_store=FormationTaskStore)
-        latest = self.document(account, sid)
+            inputs = processing_evidence_inputs(self.console, sid, task_store=FormationTaskStore)
+            current_objects = list({row['object_id']: row for row in objects}.values())
+            evidence = processing_evidence_tables(
+                snapshot_id=sid, revision=revision, objects=current_objects, **inputs)
+            with detached_document_reads():
+                latest = self.document(account, sid)
+        else:
+            latest = self.document(account, sid)
         if latest != envelope:
             raise McpQueryError('Document gewijzigd tijdens het lezen. Vraag de gegevens opnieuw op.')
         result['objects_revision'] = revision
@@ -116,9 +123,7 @@ class McpQueries:
             rows = [project(r, output.PASSAGE) for r in selected if not args.get('object_id') or r['object_id'] == args['object_id']]
             return {**result, **page(rows, args)}
         if evidence is not None:
-            current_objects = list({row['object_id']: row for row in objects}.values())
-            tables, coverage = processing_evidence_tables(
-                snapshot_id=sid, revision=revision, objects=current_objects, **evidence)
+            tables, coverage = evidence
             table = args.get('table', 'runs')
             rows = tables[table]
             if args.get('object_id'):
