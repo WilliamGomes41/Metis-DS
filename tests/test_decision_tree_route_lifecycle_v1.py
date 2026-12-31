@@ -193,7 +193,7 @@ def _legacy_fixture(console, sid):
 
 def test_retired_route_work_stays_readable_but_is_never_re_formed(tmp_path, monkeypatch, *, production_console):
     from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
+    historical_receipt(monkeypatch, tasks=True)
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     sid = ingest(console, accounts)["snapshot_id"]
