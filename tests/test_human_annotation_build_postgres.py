@@ -438,6 +438,8 @@ def test_multiple_core_ranges_across_paragraphs_build_one_claim_with_essential_c
     # #1060 deel 2: the built context carries no essential flag any more.
     context, = metadata['source_bound_context']['entries']
     assert 'required_for_meaning' not in context
+    assert context['annotation_role'] == condition['role']
+    assert context['span'] == fields['condition_span']['span']
     assert context['text'] == condition['quote']
     resumed = restart_production(console)
     from src.workflows.formation_task_store_v1 import FormationTaskStore
