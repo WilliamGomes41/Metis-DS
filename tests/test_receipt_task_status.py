@@ -54,18 +54,21 @@ def test_task_failure_replaces_receipt_status(tmp_path, production_console, prod
     assert restarted._processing_history_envelope(sid) == before
 
 
-@pytest.mark.parametrize("leased, expected", [(True, "failed"), (False, "interrupted")])
-def test_expired_receipt_uses_latest_attempt_after_restart(tmp_path, production_console, monkeypatch, leased, expected):
+@pytest.mark.parametrize("layout", ["v1", "legacy", "unleased"])
+def test_expired_receipt_uses_latest_attempt_after_restart(tmp_path, production_console, monkeypatch, layout):
     from datetime import datetime, timedelta
 
     from src.vorming.source_processing_dispatch_v1 import pending
     from tests.test_azure_source_processing import reserve
     from tests.test_source_dispatch_hardening import receive
 
+    if layout == "legacy":
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=True)
     console = state(tmp_path, production_console=production_console)
     calls = []
     author, reviewer = accounts(console)
-    if leased:
+    if layout == "v1":
         bind(console, lambda *args: calls.append(args))
     else:
         from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
@@ -75,12 +78,13 @@ def test_expired_receipt_uses_latest_attempt_after_restart(tmp_path, production_
             post_json=lambda *args: pytest.fail("unexpected provider call"))
     sid = receive(console, author, reviewer, "expiry-restart")
     attempt, _ = reserve(console, author, sid)
-    assert (attempt["dispatch"]["version"] == "source-dispatch-v1") is not leased
+    assert (attempt["dispatch"]["version"] == "source-dispatch-v1") == (layout != "v1")
     future = datetime.fromisoformat(attempt["expires_at"]) + timedelta(seconds=1)
     monkeypatch.setattr("src.vorming.source_processing_dispatch_v1.now", lambda: future)
     monkeypatch.setattr("src.vorming.processing_retry_v1.now", lambda: future)
     assert pending(console) == []
     restarted = state(tmp_path, production_console=production_console)
+    expected = "failed" if layout == "v1" else "interrupted"
     store = restarted.workflow_document_store
     assert store.list_document_summaries()[0]["latest_processing_state"] == expected
     card, = store.list_document_cards([sid])
