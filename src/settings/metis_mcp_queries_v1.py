@@ -5,8 +5,7 @@ from pathlib import Path
 
 from src.deployment_identity_v1 import read_deployed_commit
 from src.operations_console_v1 import ConsoleError, UNPUBLISHED_DELETE_EVENT
-from src.vorming.processing_evidence_export_v1 import processing_evidence_tables, SCHEMAS
-from src.vorming.processing_evidence_store_v1 import processing_evidence_inputs
+from src.vorming.processing_evidence_export_v1 import processing_evidence_inputs, processing_evidence_tables, SCHEMAS
 from src.review.review_ledger import read_events
 from src.output_fields import project
 from src.settings import metis_mcp_fields_v1 as output
@@ -104,7 +103,10 @@ class McpQueries:
                     'note': 'Existence is not checksum verification. No source is downloaded, restored or deleted.'}
         objects, revision = self.console.snapshot_objects_and_revision(sid, include_blocked=True)
         # Include the history read in the existing authorization recheck.
-        evidence = processing_evidence_inputs(self.console, sid) if name == 'get_processing_evidence' else None
+        evidence = None
+        if name == 'get_processing_evidence':
+            from src.workflows.formation_task_store_v1 import FormationTaskStore
+            evidence = processing_evidence_inputs(self.console, sid, task_store=FormationTaskStore)
         latest = self.document(account, sid)
         if latest != envelope:
             raise McpQueryError('Document gewijzigd tijdens het lezen. Vraag de gegevens opnieuw op.')

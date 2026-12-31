@@ -6,7 +6,7 @@ import logging
 
 from src.operations_console_v1 import OperationsConsole
 from src.publication import publication_refusal_store_v1 as refusal_store
-from src.vorming.processing_evidence_export_v1 import processing_evidence_zip
+from src.vorming.processing_evidence_export_v1 import processing_evidence_inputs, processing_evidence_zip
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 
 
@@ -34,20 +34,8 @@ def _refusal_records(state, snapshot_id, issues=None):
         return None
 
 
-def processing_evidence_inputs(state: OperationsConsole, snapshot_id: str):
-    """Use the same stored history and snapshot-bound readers for MCP and ZIP."""
-    envelope = state._processing_history_envelope(snapshot_id)
-    tasks = FormationTaskStore(state.workflow_document_store)
-    return dict(
-        envelope=envelope,
-        input_resolver=lambda ref: tasks.resolve_input(ref, expected_snapshot_id=snapshot_id),
-        diagnostic_reader=tasks.diagnostic,
-        source_reader=state._prepared_review_source if envelope.get("human_formation_ref") else None,
-    )
-
-
 def read_processing_evidence(state: OperationsConsole, snapshot_id: str) -> bytes:
-    inputs = processing_evidence_inputs(state, snapshot_id)
+    inputs = processing_evidence_inputs(state, snapshot_id, task_store=FormationTaskStore)
     objects, revision = state.snapshot_objects_and_revision(snapshot_id)
     refusal_issues: list[str] = []
     return processing_evidence_zip(

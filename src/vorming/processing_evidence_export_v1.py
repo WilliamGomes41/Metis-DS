@@ -181,6 +181,18 @@ def _refusal_status(refusals, issues):
     return ("recorded", base)
 
 
+def processing_evidence_inputs(state, snapshot_id: str, *, task_store):
+    """Use the same stored history and snapshot-bound readers for MCP and ZIP."""
+    envelope = state._processing_history_envelope(snapshot_id)
+    tasks = task_store(state.workflow_document_store)
+    return dict(
+        envelope=envelope,
+        input_resolver=lambda ref: tasks.resolve_input(ref, expected_snapshot_id=snapshot_id),
+        diagnostic_reader=tasks.diagnostic,
+        source_reader=state._prepared_review_source if envelope.get("human_formation_ref") else None,
+    )
+
+
 def processing_evidence_tables(
     *, snapshot_id: str, revision: str, envelope: dict[str, Any],
     objects: list[dict[str, Any]], bindings=None, fragments=None, refusals=None, refusal_issues=None,
