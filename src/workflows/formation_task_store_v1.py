@@ -418,15 +418,19 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
                         "ON CONFLICT(attempt_id) DO UPDATE SET payload=EXCLUDED.payload,record_version=workflow.processing_attempts.record_version+1",
                         (attempt["attempt_id"],attempt["command_id"],attempt["started_at"],json_text(attempt),snapshot_id))
         if attempts and changed:
-            latest = con.execute("SELECT payload FROM workflow.processing_attempts WHERE snapshot_id=%s "
+            # A partial write still summarizes all committed ingests, independent of document layout.
+            rows = con.execute(
+                "SELECT i.attempt_id, i.payload->>'started_at' AS started_at, i.payload->>'finished_at' AS finished_at "
+                "FROM workflow.processing_attempts a LEFT JOIN workflow.processing_attempt_inputs i "
+                "ON i.attempt_id=a.attempt_id AND i.snapshot_id=a.snapshot_id AND i.record_version=a.record_version "
+                "WHERE a.snapshot_id=%s AND (i.attempt_id IS NULL OR (i.state='succeeded' AND i.kind='ingest')) "
+                "ORDER BY a.started_at,a.attempt_id", (snapshot_id,)).fetchall()
+            if any(row["attempt_id"] is None for row in rows):
+                raise WorkflowDocumentStoreError("document_inputs_attempt_index_incomplete")
+            latest = con.execute("SELECT payload FROM workflow.processing_attempt_inputs WHERE snapshot_id=%s "
                 "ORDER BY started_at DESC,attempt_id DESC LIMIT 1",(snapshot_id,)).fetchone()['payload']
             summary = {"processing_attempts": [{k: deepcopy(v) for k,v in latest.items() if k != "diagnostic"}],
-                       "ingest_observations": [{k: a.get(k) for k in ("started_at","finished_at")}
-                           for a in attempts if a.get("state") == "succeeded" and a.get("kind") == "ingest"]}
-            if con.execute('SELECT document_storage_version FROM workflow.documents WHERE snapshot_id=%s',(snapshot_id,)).fetchone()['document_storage_version']==1:
-                summary['ingest_observations']=[{'started_at':r['payload'].get('started_at'),'finished_at':r['payload'].get('finished_at')}
-                    for r in con.execute("SELECT payload FROM workflow.processing_attempt_inputs WHERE snapshot_id=%s "
-                        "AND state='succeeded' AND kind='ingest' ORDER BY started_at,attempt_id",(snapshot_id,)).fetchall()]
+                       "ingest_observations": [{k: row[k] for k in ("started_at", "finished_at")} for row in rows]}
             summary["processing_attempts"][0]["diagnostic"] = {"phase": (latest.get("diagnostic") or {}).get("phase")}
             reference = (latest.get("diagnostic") or {}).get("validator_input_ref")
             if reference:
@@ -442,13 +446,14 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
         targeted = for_checkpoint or bool(attempt_id)
         with self.documents._connect() as con:
             row = con.execute(
-                'SELECT a.attempt_id, CASE WHEN d.document_storage_version=1 AND NOT %s '
-                'THEN i.payload ELSE a.payload END AS payload FROM workflow.documents d '
+                'SELECT a.attempt_id, CASE WHEN %s THEN a.payload ELSE i.payload END AS payload '
+                'FROM workflow.documents d '
                 'LEFT JOIN workflow.processing_attempts a ON a.snapshot_id=d.snapshot_id '
                 + ('AND a.attempt_id=%s ' if targeted else '') +
                 'LEFT JOIN workflow.processing_attempt_inputs i ON i.attempt_id=a.attempt_id '
+                'AND i.snapshot_id=a.snapshot_id AND i.record_version=a.record_version '
                 'WHERE d.snapshot_id=%s AND d.processing_storage_version=1 '
-                'ORDER BY a.started_at DESC LIMIT 1',
+                'ORDER BY a.started_at DESC,a.attempt_id DESC LIMIT 1',
                 (for_checkpoint, attempt_id, snapshot_id) if targeted else (False, snapshot_id)).fetchone()
         if row is None:
             return None
@@ -589,11 +594,9 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
     @staticmethod
     def _pin_source(con, snapshot_id, reference, *, checkpoint):
         pinned = con.execute(
-            "UPDATE workflow.documents SET review_source_ref=%s::jsonb, review_read_envelope=NULL "
-            "WHERE snapshot_id=%s AND CASE WHEN document_storage_version=1 THEN "
-            "(SELECT refs->>'extraction_hash' FROM workflow.document_inputs i "
-            "WHERE i.snapshot_id=workflow.documents.snapshot_id) "
-            "ELSE envelope_payload#>>'{prepared_source_extraction,record_hash}' END=%s"
+            "UPDATE workflow.documents d SET review_source_ref=%s::jsonb, review_read_envelope=NULL "
+            "WHERE d.snapshot_id=%s AND workflow.current_document_envelope(d)"
+            "#>>'{prepared_source_extraction,record_hash}'=%s"
             + (" AND formation_evidence_id IS NULL" if checkpoint else ""),
             (json_text(reference), snapshot_id, reference['extraction_hash']),
         )
