@@ -34,22 +34,25 @@ def _refusal_records(state, snapshot_id, issues=None):
         return None
 
 
-def read_processing_evidence(state: OperationsConsole, snapshot_id: str) -> bytes:
+def processing_evidence_inputs(state: OperationsConsole, snapshot_id: str):
+    """Use the same stored history and snapshot-bound readers for MCP and ZIP."""
     envelope = state._processing_history_envelope(snapshot_id)
+    tasks = FormationTaskStore(state.workflow_document_store)
+    return dict(
+        envelope=envelope,
+        input_resolver=lambda ref: tasks.resolve_input(ref, expected_snapshot_id=snapshot_id),
+        diagnostic_reader=tasks.diagnostic,
+        source_reader=state._prepared_review_source if envelope.get("human_formation_ref") else None,
+    )
+
+
+def read_processing_evidence(state: OperationsConsole, snapshot_id: str) -> bytes:
+    inputs = processing_evidence_inputs(state, snapshot_id)
     objects, revision = state.snapshot_objects_and_revision(snapshot_id)
     refusal_issues: list[str] = []
-    task_evidence = {}
-    if envelope.get("processing_storage") == "task-v1":
-        task_store = FormationTaskStore(state.workflow_document_store)
-        task_evidence = {
-            "input_resolver": lambda ref: task_store.resolve_input(ref, expected_snapshot_id=snapshot_id),
-            "diagnostic_reader": task_store.diagnostic,
-        }
-    if envelope.get("human_formation_ref"):
-        task_evidence["source_reader"] = state._prepared_review_source
     return processing_evidence_zip(
-        snapshot_id=snapshot_id, revision=revision, envelope=envelope, objects=objects,
+        snapshot_id=snapshot_id, revision=revision, objects=objects,
         bindings=state.object_review_bindings(snapshot_id, objects=objects),
         refusals=_refusal_records(state, snapshot_id, issues=refusal_issues),
-        refusal_issues=refusal_issues, **task_evidence,
+        refusal_issues=refusal_issues, **inputs,
     )

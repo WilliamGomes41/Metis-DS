@@ -6,6 +6,7 @@ from pathlib import Path
 from src.deployment_identity_v1 import read_deployed_commit
 from src.operations_console_v1 import ConsoleError, UNPUBLISHED_DELETE_EVENT
 from src.vorming.processing_evidence_export_v1 import processing_evidence_tables, SCHEMAS
+from src.vorming.processing_evidence_store_v1 import processing_evidence_inputs
 from src.review.review_ledger import read_events
 from src.output_fields import project
 from src.settings import metis_mcp_fields_v1 as output
@@ -102,7 +103,8 @@ class McpQueries:
                     'remote_source': project(status, output.REMOTE), 'integrity': 'not_checked',
                     'note': 'Existence is not checksum verification. No source is downloaded, restored or deleted.'}
         objects, revision = self.console.snapshot_objects_and_revision(sid, include_blocked=True)
-        # Detect concurrent permission/source changes around the object read.
+        # Include the history read in the existing authorization recheck.
+        evidence = processing_evidence_inputs(self.console, sid) if name == 'get_processing_evidence' else None
         latest = self.document(account, sid)
         if latest != envelope:
             raise McpQueryError('Document gewijzigd tijdens het lezen. Vraag de gegevens opnieuw op.')
@@ -111,20 +113,10 @@ class McpQueries:
             selected = objects if args.get('include_history', False) else list({r['object_id']: r for r in objects}.values())
             rows = [project(r, output.PASSAGE) for r in selected if not args.get('object_id') or r['object_id'] == args['object_id']]
             return {**result, **page(rows, args)}
-        if name == 'get_processing_evidence':
-            if '_document_inputs' in envelope:
-                envelope=self.console._processing_history_envelope(sid)
+        if evidence is not None:
             current_objects = list({row['object_id']: row for row in objects}.values())
-            task_evidence = {}
-            if envelope.get('processing_storage') == 'task-v1':
-                from src.workflows.formation_task_store_v1 import FormationTaskStore
-                store = FormationTaskStore(self.console.workflow_document_store)
-                task_evidence = {'input_resolver':lambda ref:store.resolve_input(ref,expected_snapshot_id=sid),
-                                 'diagnostic_reader':store.diagnostic}
-            if envelope.get('human_formation_ref'):
-                task_evidence['source_reader'] = self.console._prepared_review_source
             tables, coverage = processing_evidence_tables(
-                snapshot_id=sid, revision=revision, envelope=envelope, objects=current_objects,**task_evidence)
+                snapshot_id=sid, revision=revision, objects=current_objects, **evidence)
             table = args.get('table', 'runs')
             rows = tables[table]
             if args.get('object_id'):
