@@ -10,7 +10,7 @@
 # release-control-evidence: releasebewijs
 """
 
-from tests.historical_receipt_support import historical_receipt
+from tests.historical_receipt_support import cutover_attempts, historical_receipt
 from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 import json
@@ -283,6 +283,7 @@ def test_new_selections_cannot_recover_stale_replay(tmp_path, field, *, producti
     state._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
     count = len(calls)
     mode["broken"] = False
+    cutover_attempts(state, sid)
     with pytest.raises(ConsoleError, match="semantic_replay_policy_mismatch"):
         state.resume_formation(actor_id=author, snapshot_id=sid, command_id="stale",
                                expected_revision=state.objects_revision(sid))
@@ -352,6 +353,7 @@ def publication_story(tmp_path, monkeypatch, *, recovery=False, postgres=None, p
         history = deepcopy(state._envelope(sid)["semantic_replay"]["provider_evidence"])
         assert history["formation_incomplete"]
         mode["broken"] = False
+        cutover_attempts(state, sid)
         state.resume_formation(actor_id=author, snapshot_id=sid, command_id="a03-recover",
                                expected_revision=state.objects_revision(sid))
         current = state._envelope(sid)["semantic_replay"]["provider_evidence"]

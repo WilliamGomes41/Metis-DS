@@ -7,7 +7,7 @@ from statistics import median
 from urllib.parse import urlencode
 
 from src.console_error import ConsoleError, SNAPSHOT_OBJECT_WRITE_CONFLICT
-from src.vorming.processing_retry_v1 import reserve, now, status
+from src.vorming.processing_retry_v1 import reserve, now, status, require_task_storage
 from src.vorming import source_processing_configuration_v1 as processing_configuration
 from src.vorming.source_processing_configuration_v1 import active_configuration, configuration
 from src.vorming.processing_document_budget_v1 import projection as document_budget_projection
@@ -91,6 +91,7 @@ def reserve_selection(console, *, actor_id, snapshot_id, command_id, expected_re
         objects, revision = console.snapshot_objects_and_revision(snapshot_id, include_blocked=True)
         if revision != expected_revision:
             raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT, current_revision=revision)
+        require_task_storage(envelope)
         if console._can_resume_formation(snapshot_id):
             kind = "resume"
         else:
@@ -117,12 +118,9 @@ def reserve_selection(console, *, actor_id, snapshot_id, command_id, expected_re
             from src.vorming.source_bound_fields_v3 import MODE
             supported_document_policy = (attempt["processing_configuration"].get("mode") == MODE
                 and envelope["content_kind"] in {"html", "pdf"} and envelope["class"] != "beslisboom")
-            durable_tasks = envelope.get("processing_storage") == "task-v1" and supported_document_policy
-            attempt["dispatch"] = {"version": "source-dispatch-v2" if durable_tasks else "source-dispatch-v1", "state": "pending"}
+            attempt["dispatch"] = {"version": "source-dispatch-v2" if supported_document_policy else "source-dispatch-v1", "state": "pending"}
             from src.vorming.processing_document_budget_v1 import enabled, authorize as authorize_document_budget
             if enabled() and supported_document_policy:
-                if not durable_tasks:
-                    raise ConsoleError("processing_document_budget_requires_task_storage")
                 authorize_document_budget(attempt)
         console._commit_prepared_store(envelopes={snapshot_id: envelope}, snapshot_id=snapshot_id)
         return deepcopy(attempt), fresh

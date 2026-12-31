@@ -254,7 +254,7 @@ def _replacement_story(tmp_path, production_console, *, historical):
     from src.vorming.llm_provider_v1 import LLM_API_KEY_ENV, LLM_MODEL_ENV
     from src.vorming.source_bound_fields_v3 import MODE
     from tests.test_recommendation_context_v3 import response_for
-    mode = ['valid']
+    mode = ['borrowed' if historical else 'valid']
     calls = []
     def post(url, headers, payload, timeout):
         calls.append(payload)
@@ -284,17 +284,17 @@ def _replacement_story(tmp_path, production_console, *, historical):
         content_type='text/html', ingest_kind='new', title='A07 synthetic', version='1', date='2026-10-11',
         live_url='', class_='richtlijn', family='a07', named_reviewers=[reviewer['account_id']])
     sid = receipt['snapshot_id']
-    stored = c.snapshot_objects(sid, include_blocked=True)
-    b = next(o for o in stored if (o.get('metadata') or {}).get('source_bound_fields'))
-    assert b['metadata']['admission']['gate_result'] == 'allowed'
-    assert b['proposed_recommendation_semantics']['strength_status'] == 'not_stated'
-    c = reopen()
-    assert c.snapshot_objects(sid, include_blocked=True) == stored
-    count = len(calls)
-    c.reextract_unpublished(actor_id=author['account_id'], snapshot_id=sid)
-    assert len(calls) == count  # exact replay, no new provider request
-    mode[0] = 'borrowed'; env[LLM_MODEL_ENV] = 'a07-borrowed'
     if not historical:
+        stored = c.snapshot_objects(sid, include_blocked=True)
+        b = next(o for o in stored if (o.get('metadata') or {}).get('source_bound_fields'))
+        assert b['metadata']['admission']['gate_result'] == 'allowed'
+        assert b['proposed_recommendation_semantics']['strength_status'] == 'not_stated'
+        c = reopen()
+        assert c.snapshot_objects(sid, include_blocked=True) == stored
+        count = len(calls)
+        c.reextract_unpublished(actor_id=author['account_id'], snapshot_id=sid)
+        assert len(calls) == count  # exact replay, no new provider request
+        mode[0] = 'borrowed'; env[LLM_MODEL_ENV] = 'a07-borrowed'
         # A task with no admissible candidate fails before replacing valid work.
         active = c.snapshot_objects(sid, include_blocked=True)
         proof = c._envelope(sid)['_document_inputs']['proof_id']
@@ -306,7 +306,6 @@ def _replacement_story(tmp_path, production_console, *, historical):
         assert restarted._envelope(sid)['_document_inputs']['proof_id'] == proof
         assert restarted._processing_command_envelope(sid)['processing_attempts'][-1]['state'] == 'failed'
         return
-    c.reextract_unpublished(actor_id=author['account_id'], snapshot_id=sid)
     quarantined = c.snapshot_objects(sid, include_blocked=True)
     from src.review.revision_workflow import current_revisions
     current = current_revisions(quarantined, snapshot_id=sid)
@@ -320,13 +319,16 @@ def _replacement_story(tmp_path, production_console, *, historical):
     findings = [r['finding']['strength_applicability'] for r in tables['formation_findings']
                 if r['reason_code'] == 'recommendation_strength_evidence_not_applicable']
     assert findings and all(f['outcome'] == 'absent' and f['reference_applicable'] is False for f in findings)
-    before_replay = deepcopy(c._envelope(sid)['semantic_replay'])
+    from tests.historical_receipt_support import cutover_attempts
+    cutover_attempts(c, sid)
+    from src.workflows.formation_evidence_contract_v1 import activation_replay
+    before_replay = activation_replay(c._processing_history_envelope(sid)['semantic_replay'])
     mode[0] = 'fatal'; env[LLM_MODEL_ENV] = 'a07-fatal'
     with pytest.raises(ConsoleError):
         c.reextract_unpublished(actor_id=author['account_id'], snapshot_id=sid)
     c = reopen()
     assert c.snapshot_objects(sid, include_blocked=True) == quarantined
-    assert c._envelope(sid)['semantic_replay'] == before_replay
+    assert activation_replay(c._processing_history_envelope(sid)['semantic_replay']) == before_replay
 
 
 def test_plain_label_with_matching_section_is_not_a_group_heading():

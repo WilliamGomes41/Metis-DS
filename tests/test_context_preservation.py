@@ -115,6 +115,8 @@ def test_corrupt_or_incompatible_extraction_cannot_fallback_or_replace_work(fact
             record['extractor_contract'] = 'incompatible-parser'
         record['record_hash'] = stable_hash({k: v for k, v in record.items() if k != 'record_hash'})
     first._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
+    from tests.historical_receipt_support import cutover_attempts
+    cutover_attempts(first, sid)
     restarted = make(); attach(restarted); mode['broken'] = False
     def forbidden(*a, **kw):
         raise AssertionError('CORRUPTION_TRIGGERED_EXTRACTION_FALLBACK')
@@ -193,6 +195,8 @@ def test_explicit_reextraction_is_fresh_and_legacy_native_read_still_extracts(tm
     from tests.historical_receipt_support import historical_receipt
     historical_receipt(monkeypatch, tasks=False)
     console, sid, actor, _, _, _, _, _ = system(tmp_path, broken=False, production_console=production_console)
+    from tests.historical_receipt_support import cutover_attempts
+    cutover_attempts(console, sid)
     original = console._extract
     calls = []
     def counted(*a, **kw):

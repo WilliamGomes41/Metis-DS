@@ -59,6 +59,7 @@ def _reserve_reextraction(console, actor_id, snapshot_id, envelope, expected_rev
         authorize(console, actor_id, console._envelope(snapshot_id))
         console._assert_source_work_unchanged(envelope, expected_revision, "published_objects_must_not_be_rewritten")
         reserved = deepcopy(console._processing_command_envelope(snapshot_id))
+        retry.require_task_storage(reserved)
         active = active_configuration(console)
         # #630 reconcile: retry.reserve() reads the active configuration; the envelope keeps its own.
         had, previous = "processing_configuration" in reserved, reserved.get("processing_configuration")

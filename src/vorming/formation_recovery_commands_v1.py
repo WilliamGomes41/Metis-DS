@@ -97,6 +97,7 @@ def recover(console, *, actor_id, snapshot_id, command_id, kind, expected_revisi
             revision = _resume_revision(console, snapshot_id, envelope, duplicate, expected_revision)
         else:
             revision = _retry_revision(console, snapshot_id, envelope, command_id)
+        attempts.require_task_storage(envelope)
         attempt, fresh = attempts.reserve(
             envelope, command_id=command_id, actor_id=actor_id, revision=revision,
             clock=attempts.now(), limits=limits, kind=kind,

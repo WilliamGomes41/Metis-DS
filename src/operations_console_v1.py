@@ -23,6 +23,7 @@ from src.ingest.unpublished_deletion_v1 import (
     UNPUBLISHED_DELETE_EVENT as UNPUBLISHED_DELETE_EVENT,
     unpublished_delete_permitted as unpublished_delete_permitted,
 )
+from src.vorming.processing_retry_v1 import require_task_storage
 from src.vorming.source_selection_v1 import PRE_REVIEW_BLOCKED
 from src.request_diagnostics_v1 import diagnostic_clock, diagnostic_phase, diagnostic_since
 from src.utc_clock import utc_now
@@ -74,7 +75,7 @@ from src.review.review_command_state_v1 import active_review_command, review_bin
 from src.review import first_review_v1, object_correction_v1, second_review_v1, source_continuation_v1
 from src.review.revision_workflow import (revise_object, current_revisions,
                                    with_current_revision)
-from src.settings.quality_evidence_v1 import record_processing, instant as quality_instant
+from src.settings.quality_evidence_v1 import instant as quality_instant
 from src.vorming import formation_recovery_commands_v1, reextraction_v1
 
 
@@ -888,26 +889,7 @@ class OperationsConsole:
         if not attempt_id:
             return None
         from src.vorming.formation_checkpoint_v1 import task_checkpoint_writer
-        targeted = task_checkpoint_writer(self, snapshot_id, attempt_id)
-        if targeted is not None:
-            return targeted
-        def write(phase, values):
-            from src.vorming.processing_retry_v1 import assert_active, now
-            from src.vorming.attempt_diagnostics_v1 import checkpoint
-            from src.vorming.source_selection_authorization_v1 import authorize
-            with self._reprocessing_transaction(snapshot_id):
-                # Command reads already own detached decoded JSON.
-                current = self._processing_command_envelope(snapshot_id)
-                active = assert_active(current, attempt_id, now())
-                authorize(self, active["actor_id"], current)
-                checkpoint(active, phase, values)
-                try:
-                    self._commit_prepared_store(envelopes={snapshot_id: current}, snapshot_id=snapshot_id)
-                except Exception as error:
-                    raise ConsoleError("processing_diagnostic_write_failed") from error
-            from src.vorming.processing_trace_v1 import observe
-            observe('processing_checkpoint', snapshot_id, active, phase=phase)
-        return write
+        return task_checkpoint_writer(self, snapshot_id, attempt_id)
 
     def authorize_processing_recovery(self, *, actor_id, snapshot_id, reason, build_attempt_id=None):
         """One grant per blocked snapshot; consumption belongs to reservation."""
@@ -920,25 +902,8 @@ class OperationsConsole:
     account_source_page = source_accounting_v1.account_source_page
 
     def _record_processing_failure(self, snapshot_id, attempt_id, error, *, claim_token=None):
-        from src.vorming.processing_retry_v1 import KEY, finish
         from src.vorming.formation_checkpoint_v1 import record_task_failure
-        handled = record_task_failure(self,snapshot_id,attempt_id,error,claim_token=claim_token)
-        if handled:
-            return handled
-        with self._reprocessing_transaction(snapshot_id):
-            current = deepcopy(self._processing_command_envelope(snapshot_id))
-            active = next(a for a in current[KEY] if a["attempt_id"] == attempt_id)
-            if active["state"] == "running":
-                finish(current, attempt_id, state="failed", error=error)
-                if active.get("kind") == "ingest" and (current.get("processing_blocker") == "pre_review_llm_processing_in_progress"
-                        or current.get("received_source")) and not self.snapshot_objects(snapshot_id):
-                    current["processing_blocker"] = active["error_code"]
-                    record_processing(current, [], fragments=[], replay=None, started_at=active["started_at"],
-                                      outcome="blocked", reason=active["error_code"])
-                self._commit_prepared_store(envelopes={snapshot_id:current}, snapshot_id=snapshot_id)
-
-        from src.vorming.processing_trace_v1 import observe
-        observe('processing_finished', snapshot_id, active)
+        return record_task_failure(self, snapshot_id, attempt_id, error, claim_token=claim_token)
 
     @contextmanager
     def _source_attempt_failure(self, snapshot_id, attempt_id, *, claim_token=None):
@@ -962,8 +927,11 @@ class OperationsConsole:
             current = self._processing_command_envelope(snapshot_id)
             authorize(self, actor_id, current)
             stored = assert_active(current, attempt["attempt_id"], now())
-            if (current.get("processing_storage") == "task-v1"
-                    and (stored.get("dispatch") or {}).get("token") != (attempt.get("dispatch") or {}).get("token")):
+            require_task_storage(current)
+            dispatch = stored.get("dispatch") or {}
+            if dispatch and (dispatch.get("state") != "claimed" or not dispatch.get("token")):
+                raise ConsoleError("processing_command_conflict")
+            if dispatch.get("token") != (attempt.get("dispatch") or {}).get("token"):
                 raise ConsoleError("processing_command_conflict")
             if stored["actor_id"] != actor_id or any(
                 attempt.get(key) != stored.get(key) for key in

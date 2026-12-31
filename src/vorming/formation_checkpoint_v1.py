@@ -435,10 +435,12 @@ class TaskCheckpointWriter:
 
 
 def task_checkpoint_writer(console, snapshot_id, attempt_id):
-    """Explicit legacy/new-format dispatch; no envelope or archive read."""
+    """Require a task-owned attempt before any processing starts."""
     store = FormationTaskStore(console.workflow_document_store)
     attempt = store.native_attempt(snapshot_id, attempt_id, for_checkpoint=True)
-    return TaskCheckpointWriter(console, snapshot_id, attempt) if attempt is not None else None
+    if attempt is None:
+        raise ConsoleError("processing_storage_compatible_writer_required")
+    return TaskCheckpointWriter(console, snapshot_id, attempt)
 
 
 from src.vorming.human_annotation_recovery_v1 import finish_task_failure
@@ -457,7 +459,7 @@ def record_task_failure(console,snapshot_id,attempt_id,error,*,claim_token):
         with con.transaction():
             con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             if not store.lock_task_document(con, snapshot_id):
-                return False
+                raise ConsoleError("processing_storage_compatible_writer_required")
             if enclosing_transaction:
                 raise ConsoleError("formation_checkpoint_requires_independent_transaction")
             if store.documents._release_history_locked(con, snapshot_id) is not None:
