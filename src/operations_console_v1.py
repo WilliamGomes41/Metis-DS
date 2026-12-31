@@ -75,7 +75,7 @@ from src.review.review_command_state_v1 import active_review_command, review_bin
 from src.review import first_review_v1, object_correction_v1, second_review_v1, source_continuation_v1
 from src.review.revision_workflow import (revise_object, current_revisions,
                                    with_current_revision)
-from src.settings.quality_evidence_v1 import record_processing, instant as quality_instant
+from src.settings.quality_evidence_v1 import instant as quality_instant
 from src.vorming import formation_recovery_commands_v1, reextraction_v1
 
 
