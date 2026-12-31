@@ -55,10 +55,16 @@ def _seed_first_attempt(monkeypatch, console, sid):
             if command['attempt']['attempt_id'] != attempt['attempt_id']:
                 return execute(**command)
             monkeypatch.setattr(console, 'execute_source_selection', execute)
+            # Model the historical worker taking ownership before executing.
+            claimed = deepcopy(console._envelope(sid))
+            dispatch = claimed["processing_attempts"][-1]["dispatch"]
+            dispatch.update(state="claimed", token=attempt["attempt_id"], claimed_at=now().isoformat())
+            console.workflow_document_store.write_bundle(envelope=claimed)
             with monkeypatch.context() as setup:
                 setup.setattr(console, '_diagnostic_writer', lambda *_: None)
                 return console.reextract_unpublished(actor_id=actor_id, snapshot_id=sid,
                                                       _attempt_id=attempt['attempt_id'],
+                                                      _claim_token=dispatch['token'],
                                                       _attempt_deadline=time.monotonic() + console._processing_limits().attempt)
 
         monkeypatch.setattr(console, 'execute_source_selection', initial)
