@@ -532,11 +532,10 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
         with self.documents._connect() as con:
             rows = con.execute("SELECT phase,payload,recorded_at FROM workflow.processing_checkpoints "
                                "WHERE attempt_id=%s ORDER BY checkpoint_id",(attempt["attempt_id"],)).fetchall()
-        diagnostic.setdefault("checkpoints", [])
         rejected_tasks = []
         for row in rows:
             diagnostic.update(row["payload"])
-            diagnostic["checkpoints"].append({"phase":row["phase"],"at":row["recorded_at"].isoformat()})
+            diagnostic.setdefault("checkpoints", []).append({"phase":row["phase"],"at":row["recorded_at"].isoformat()})
             if row["phase"] == "task_rejected" and isinstance(row["payload"].get("evidence"),dict):
                 rejected_tasks.append(row["payload"])
         reference = diagnostic.get("validator_input_ref")

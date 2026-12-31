@@ -557,6 +557,20 @@ def test_progress_without_storage_marker(tmp_path, production_console, monkeypat
     assert console.processing_status(sid)["formation_progress"] == expected
 
 
+def test_export_without_storage_marker_does_not_invent_diagnostics(tmp_path, production_console):
+    from src.vorming.processing_evidence_export_v1 import processing_evidence_inputs, processing_evidence_tables
+    console, envelope, _ = prepared(tmp_path, production_console)
+    sid = envelope["snapshot_id"]
+    inputs = processing_evidence_inputs(console, sid, task_store=FormationTaskStore)
+    history = inputs["envelope"]
+    history.pop("processing_storage", None)
+    attempt = history["processing_attempts"][-1]
+    attempt.pop("diagnostic", None)
+    tables, _ = processing_evidence_tables(snapshot_id=sid, revision="test", objects=[], **inputs)
+    assert not any(row["attempt_id"] == attempt["attempt_id"] for row in tables["attempt_diagnostics"])
+    assert "diagnostic" not in attempt
+
+
 def test_checkpoint_export_without_storage_marker(tmp_path, production_console):
     from src.vorming.processing_evidence_export_v1 import processing_evidence_inputs, processing_evidence_tables
     console, envelope, data = prepared(tmp_path, production_console)
