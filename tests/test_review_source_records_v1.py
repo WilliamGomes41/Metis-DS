@@ -403,3 +403,21 @@ def test_unprepared_compact_review_keeps_replay_status(tmp_path, production_cons
         con.execute('UPDATE workflow.documents SET review_read_envelope=NULL WHERE snapshot_id=%s', (sid,))
         con.execute('ALTER TABLE workflow.documents ENABLE TRIGGER USER')
     assert store.review_document_input(sid) == expected
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_review_extraction_reads_only_bound_source(tmp_path, production_console, monkeypatch, compact):
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+    from tests.test_d5_4_review_interaction_evidence import _system
+
+    if compact:
+        console, _, sid, _ = _system(tmp_path, production_console=production_console)
+    else:
+        console, envelope, _ = prepared(tmp_path, production_console)
+        sid = envelope["snapshot_id"]
+    store = console.workflow_document_store
+    expected = store.source_input(store.get_envelope(sid))["prepared_source_extraction"]
+    monkeypatch.setattr(store, "get_envelope", lambda *_: pytest.fail("full history loaded"))
+    assert store.review_source_extraction(sid, expected["record_hash"]) == expected
+    with pytest.raises(WorkflowDocumentStoreError, match="source_extraction_identity_mismatch"):
+        store.review_source_extraction(sid, "0" * 64)

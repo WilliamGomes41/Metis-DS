@@ -174,3 +174,44 @@ def test_withdrawn_projection_is_not_forced_back_to_published() -> None:
 def isolated_postgres(complete_postgres):
     """All store connections in this test target its own cloned database."""
     return complete_postgres
+
+
+@pytest.mark.parametrize("layout", ["inline", "tasks", "compact"])
+def test_release_projection_checks_reviewers_and_preserves_owned_rows(
+        tmp_path, production_console, monkeypatch, layout):
+    from tests.historical_receipt_support import historical_receipt, cutover_attempts
+    from tests.test_d5_4_review_interaction_evidence import _system
+
+    if layout != "compact":
+        historical_receipt(monkeypatch, tasks=False)
+    console, _, sid, _ = _system(tmp_path, production_console=production_console)
+    if layout == "tasks":
+        archived = console.workflow_document_store.get_envelope(sid)
+        archived["semantic_replay"].setdefault("provider_evidence", {})["formation_progress"] = {"done": 1}
+        console.workflow_document_store.write_bundle(envelope=archived)
+        cutover_attempts(console, sid)
+    store = console.workflow_document_store
+    original = store.get_envelope(sid)
+    release = dict(status="withdrawn", release_id="release-history", release_version="1",
+                   release_owner="publisher", published_at="2026-09-16T11:30:00+00:00")
+    monkeypatch.setattr(store, "_release_history_locked", lambda con, snapshot_id: release)
+    submitted = dict(original, state="withdrawn", published=False, release_id=release["release_id"],
+                     release_version="1", published_by="publisher", published_at=release["published_at"])
+
+    def rows():
+        with store._connect() as con:
+            return [con.execute(f"SELECT xmin::text, to_jsonb(t) AS row FROM workflow.{table} t WHERE snapshot_id=%s ORDER BY 2",
+                                (sid,)).fetchall() for table in
+                    ("document_reviewers", "processing_attempts", "document_objects")]
+
+    before = rows()
+    assert before[0] and before[2]
+    assert bool(before[1]) == (layout != "inline")
+    store.write_bundle(envelope=submitted)
+    assert rows() == before
+    assert store.get_envelope(sid) == submitted
+
+    with store._connect() as con:
+        con.execute("DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s", (sid,))
+    with pytest.raises(WorkflowDocumentStoreError, match="workflow_document_reviewers_authority_mismatch"):
+        store.write_bundle(envelope=submitted)

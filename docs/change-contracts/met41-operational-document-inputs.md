@@ -79,7 +79,7 @@ We accepteren de expliciete extra record-/migratiegrens in ruil voor gepubliceer
 | Grens | Huidige uitvoering | Vereiste overgang |
 |---|---|---|
 | Constructor/list/get/reload | workflow_documents_cutover `_envelope_from_row`, `list_envelopes`, `get_envelope`; full attempt hydration | Compact gekozen layout; geen historie uit native attemptrows |
-| Metadata/object/releasewrite | `_write_envelope_locked`, production `PostgresConcurrentWorkflowDocumentStore.write_bundle`, `_write_release_projection_locked` | Bestaande doclock/scalars; compacte metadata/refs; gepubliceerde working input immutable |
+| Metadata/object/releasewrite | `_write_envelope_locked`, production `PostgresConcurrentWorkflowDocumentStore.write_bundle`, `_assert_release_projection_reconciliation` | Bestaande doclock/scalars; compacte metadata/refs; gepubliceerde working input immutable |
 | Ingest/reextract/checkpoint | OperationsConsole + TaskCheckpointWriter + FormationTaskStore | Grote retain/validatie vóór outer transactie; refs/claim/revisie/proof opnieuw controleren bij commit |
 | Retry/resume/status | processing_retry, source_selection, dispatcher/handover | Current attempt + gerichte command lookup + exacte cap/running/recoverygegevens; geen historische diagnostiek voor gewone status |
 | Closure/problems/readiness | processing_status, formation_problems, recoverable_formation | Expliciet intrinsiek vormingsinput; dezelfde actuele regel, complete oorspronkelijke onbekende bevindingen |
