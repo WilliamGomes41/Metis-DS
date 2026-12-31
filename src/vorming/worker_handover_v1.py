@@ -91,6 +91,12 @@ def validate(console, con, document, row, active):
         validate_configuration(console, document, active)
     elif active.get('processing_configuration') != processing_configuration.configuration(console):
         raise ConsoleError('processing_configuration_changed')
+    _authorize_worker(con, document, active)
+    if console.workflow_document_store._release_history_locked(con, document['snapshot_id'], include_objects=True):
+        raise ConsoleError('published_objects_must_not_be_rewritten')
+
+
+def _authorize_worker(con, document, active):
     account = con.execute('SELECT account_id,roles,retirement FROM workflow.accounts WHERE account_id=%s FOR SHARE',
         (active['actor_id'],)).fetchone()
     if not account:
@@ -98,8 +104,6 @@ def validate(console, con, document, row, active):
     document['named_reviewers'] = [r['account_id'] for r in con.execute(
         'SELECT account_id FROM workflow.document_reviewers WHERE snapshot_id=%s', (document['snapshot_id'],)).fetchall()]
     authorize_account(account, document)
-    if console.workflow_document_store._release_history_locked(con, document['snapshot_id'], include_objects=True):
-        raise ConsoleError('published_objects_must_not_be_rewritten')
 
 
 def block(con, snapshot_id, active, error):
@@ -115,10 +119,18 @@ def native_attempt(console, sid, attempt_id=None):
 
 
 def discover(console, sid, attempt):
-    """Return a pending v2 command, or persist an explicit real-boundary stop."""
+    """Recheck a scan candidate against the locked task before recovery."""
+    if attempt is None:
+        return None
     with locked(console, sid, attempt['attempt_id']) as (con, document, row, active):
         if active['state'] != 'running':
             return None
+        if not leased(active):
+            dispatch = active.get('dispatch') or {}
+            if dispatch.get('version') != 'source-dispatch-v1':
+                return None
+            retry_clock.expire_running({retry_clock.KEY: [active]}, now())
+            return deepcopy(active) if active['state'] == 'running' and dispatch.get('state') == 'pending' else None
         try:
             validate(console, con, document, row, active)
         except ConsoleError as error:
@@ -136,30 +148,38 @@ def claim_native(console, sid, attempt_id, *, actor_id=None, stop_event=None, wo
     with locked(console, sid, attempt_id) as (con, document, row, active):
         if actor_id is not None and active['actor_id'] != actor_id:
             raise ConsoleError('processing_command_conflict')
-        if active['state'] != 'running' or active['dispatch']['state'] != 'pending':
+        dispatch = active.get('dispatch') or {}
+        with_lease = leased(active)
+        if not with_lease:
+            retry_clock.assert_active({retry_clock.KEY: [active]}, attempt_id, now())
+            _authorize_worker(con, document, active)
+            if dispatch.get('version') != 'source-dispatch-v1':
+                return None
+        if active['state'] != 'running' or dispatch.get('state') != 'pending':
             return None
         if stop_event is not None and stop_event.is_set():
             return None
         try:
-            validate(console, con, document, row, active)
+            if with_lease:
+                validate(console, con, document, row, active)
         except ConsoleError as error:
             block(con, sid, active, error)
             denied = error
         else:
             clock = now()
-            expires = datetime.fromisoformat(active['expires_at'])
-            dispatch = active['dispatch']
-            if document_scoped(active):
-                dispatch['worker_expires_at'] = min(expires, clock+timedelta(seconds=min(active['limits']['attempt'],active['document_budget']['max_worker_seconds']))).isoformat()
-                expires = datetime.fromisoformat(dispatch['worker_expires_at'])
-            dispatch.update(state='claimed', token=uuid.uuid4().hex, claimed_at=clock.isoformat(),
-                claim_number=dispatch.get('claim_number', 0)+1,
-                worker_until=(clock+timedelta(seconds=worker_seconds)).isoformat(),
-                lease_expires_at=min(expires, clock+timedelta(seconds=worker_seconds+180)).isoformat())
+            dispatch.update(state='claimed', token=uuid.uuid4().hex, claimed_at=clock.isoformat())
             from src.vorming.processing_trace_v1 import runtime_identity
             active.setdefault('diagnostic', {})['execution_runtime'] = runtime_identity()
-            FormationTaskStore.checkpoint(con, attempt_id, 'worker_claimed', {
-                'worker_claim': {k:dispatch[k] for k in ('claim_number','claimed_at','lease_expires_at','worker_until','worker_expires_at') if k in dispatch}})
+            if with_lease:
+                expires = datetime.fromisoformat(active['expires_at'])
+                if document_scoped(active):
+                    dispatch['worker_expires_at'] = min(expires, clock+timedelta(seconds=min(active['limits']['attempt'],active['document_budget']['max_worker_seconds']))).isoformat()
+                    expires = datetime.fromisoformat(dispatch['worker_expires_at'])
+                dispatch.update(claim_number=dispatch.get('claim_number', 0)+1,
+                    worker_until=(clock+timedelta(seconds=worker_seconds)).isoformat(),
+                    lease_expires_at=min(expires, clock+timedelta(seconds=worker_seconds+180)).isoformat())
+                FormationTaskStore.checkpoint(con, attempt_id, 'worker_claimed', {
+                    'worker_claim': {k:dispatch[k] for k in ('claim_number','claimed_at','lease_expires_at','worker_until','worker_expires_at') if k in dispatch}})
             result = deepcopy(active)
     if denied:
         raise denied

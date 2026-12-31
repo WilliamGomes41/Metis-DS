@@ -1,15 +1,13 @@
 """Kernel delivery over existing durable attempts; memory is only a wake hint."""
 import asyncio
 import logging
-import uuid
-from copy import deepcopy
 from contextlib import nullcontext
 from threading import Event
 
 from src.console_error import ConsoleError
 from src.vorming.source_selection_authorization_v1 import authorize
 from src.vorming.processing_trace_v1 import ProcessingLoopHealth
-from src.vorming.processing_retry_v1 import assert_active, expire_running, now, require_task_storage
+from src.vorming.processing_retry_v1 import now
 
 LOG = logging.getLogger(__name__)
 WORKER_SECONDS = 240
@@ -18,38 +16,16 @@ WORKER_SECONDS = 240
 def claim(console, *, snapshot_id, attempt_id, actor_id=None, stop_event=None):
     """One short SQL row transaction chooses the only executing worker."""
     from src.vorming.worker_handover_v1 import native_attempt, claim_native
-    native = native_attempt(console, snapshot_id, attempt_id)
-    if native is not None:
-        # Reject denied callers before a worker can change the pending command.
-        # The worker independently checks live authority under its row lock.
-        # On handover the existing worker owns the durable stop on revocation.
-        if actor_id is not None and (actor_id != native["actor_id"] or not native["dispatch"].get("claim_number")):
+    if actor_id is not None:
+        native = native_attempt(console, snapshot_id, attempt_id)
+        # A denied first caller must not block an authorized worker's command.
+        if native and (actor_id != native["actor_id"] or not native["dispatch"].get("claim_number")):
             authorize(console, actor_id, console._envelope(snapshot_id))
-        result = claim_native(console, snapshot_id, attempt_id, actor_id=actor_id, stop_event=stop_event, worker_seconds=WORKER_SECONDS)
-        if result is not None:
-            from src.vorming.processing_trace_v1 import observe
-            observe("processing_claimed", snapshot_id, result)
-        return result
-    with console._reprocessing_transaction(snapshot_id):
-        envelope = console._processing_command_envelope(snapshot_id,attempt_id=attempt_id)
-        attempt = assert_active(envelope, attempt_id, now())
-        authorize(console, actor_id or attempt["actor_id"], envelope)
-        if actor_id is not None and attempt["actor_id"] != actor_id:
-            raise ConsoleError("processing_command_conflict")
-        require_task_storage(envelope)
-        dispatch = attempt.get("dispatch") or {}
-        if dispatch.get("version") != "source-dispatch-v1" or dispatch.get("state") != "pending":
-            return None
-        if stop_event is not None and stop_event.is_set():
-            return None
-        dispatch.update(state="claimed", token=uuid.uuid4().hex, claimed_at=now().isoformat())
-        from src.vorming.processing_trace_v1 import runtime_identity
-        attempt.setdefault('diagnostic', {})['execution_runtime'] = runtime_identity()
-        console._commit_prepared_store(envelopes={snapshot_id: envelope}, snapshot_id=snapshot_id)
-        result = deepcopy(attempt)
-    # Configuration and authorization are checked again by preparation/activation.
-    from src.vorming.processing_trace_v1 import observe
-    observe('processing_claimed', snapshot_id, result)
+    result = claim_native(console, snapshot_id, attempt_id, actor_id=actor_id,
+                          stop_event=stop_event, worker_seconds=WORKER_SECONDS)
+    if result is not None:
+        from src.vorming.processing_trace_v1 import observe
+        observe("processing_claimed", snapshot_id, result)
     return result
 
 
@@ -61,30 +37,15 @@ def pending(console, *, limit=None, after_snapshot=None):
     rows = console.workflow_document_store.dispatched_snapshot_ids(
         # Expired documents consume discovery capacity, not the returned task limit.
         clock=now(), limit=max(50, limit) if limit is not None else None, after_snapshot=after_snapshot)
+    from src.vorming.worker_handover_v1 import discover
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    tasks = FormationTaskStore(console.workflow_document_store)
     for sid in rows:
-        from src.vorming.worker_handover_v1 import native_attempt, discover
-        native = native_attempt(console, sid)
-        if native is not None:
-            available = discover(console, sid, native)
-            if available is not None:
-                found.append((sid, available))
-                if limit is not None and len(found) >= limit:
-                    return found
-            continue
-        with console._reprocessing_transaction(sid):
-            envelope = console._processing_command_envelope(sid)
-            before = deepcopy(envelope.get("processing_attempts"))
-            expire_running(envelope, now())
-            if envelope.get("processing_attempts") != before:
-                console._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
-            if envelope.get("processing_storage") != "task-v1":
-                continue  # Historical attempts can expire but cannot be dispatched.
-            for attempt in envelope.get("processing_attempts") or []:
-                if (attempt["state"] == "running"
-                        and (attempt.get("dispatch") or {}).get("state") == "pending"):
-                    found.append((sid, deepcopy(attempt)))
-                    if limit is not None and len(found) >= limit:
-                        return found
+        available = discover(console, sid, tasks.native_attempt(sid, None))
+        if available is not None:
+            found.append((sid, available))
+            if limit is not None and len(found) >= limit:
+                break
     return found
 
 

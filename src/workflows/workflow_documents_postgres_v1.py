@@ -212,10 +212,6 @@ class PostgresWorkflowDocumentStore:
                             OR (a.payload->'dispatch'->>'version' IN ('source-dispatch-v2','source-dispatch-v3') AND
                                 ((a.payload->'dispatch'->>'lease_expires_at')::timestamptz<=%(clock)s
                                  OR (a.payload->'dispatch'->>'budget_expires_at')::timestamptz<=%(clock)s)))))
-                    OR (d.processing_storage_version IS NULL AND EXISTS (
-                        SELECT 1 FROM jsonb_array_elements(NULLIF(d.envelope_payload->'processing_attempts','null'::jsonb)) a
-                        WHERE a->>'state'='running' AND a->'dispatch' IS NOT NULL
-                          AND (a->>'expires_at')::timestamptz<=%(clock)s))
                     ORDER BY CASE WHEN (d.acquired_at,d.snapshot_id) <=
                         (SELECT p.acquired_at,p.snapshot_id FROM workflow.documents p WHERE p.snapshot_id=%(after)s)
                         THEN 1 ELSE 0 END, d.acquired_at,d.snapshot_id
