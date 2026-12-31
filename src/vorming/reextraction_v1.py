@@ -108,7 +108,8 @@ def _completion_evidence(original, prepared):
 def _active_attempt(envelope, attempt_id, claim_token):
     attempt = retry.assert_active(envelope, attempt_id, retry.now())
     dispatch = attempt.get("dispatch") or {}
-    if dispatch.get("token") != claim_token or (dispatch and (dispatch.get("state") != "claimed" or not claim_token)):
+    if dispatch.get("token") != claim_token or (
+            dispatch and (dispatch.get("state") != "claimed" or not claim_token)):
         raise ConsoleError("processing_command_conflict")
     return attempt
 
@@ -120,6 +121,10 @@ def reextract_unpublished(console, *, actor_id, snapshot_id, attempt_id, deadlin
         account = authorize(console, actor_id, envelope)
         require_annotation_command(envelope)
     if '_document_inputs' in envelope:
+        # Check ownership before loading source data. The execution read refreshes
+        # the attempt, so its claim is checked again before processing.
+        if attempt_id is not None:
+            _active_attempt(envelope, attempt_id, claim_token)
         envelope = console.workflow_document_store.processing_execution_input(envelope)
     if attempt_id is None and envelope.get("publication_eligibility") == PRE_REVIEW_BLOCKED:
         return console.retry_pre_review(actor_id=actor_id, snapshot_id=snapshot_id, command_id=uuid.uuid4().hex)

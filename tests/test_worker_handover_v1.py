@@ -329,14 +329,15 @@ def test_reextraction_requires_current_claim_before_source_read(tmp_path, produc
         claim(console, snapshot_id=sid, attempt_id=aid)
     before = stored_attempts(console, sid)
     store = console.workflow_document_store
-    original = store.processing_execution_input
+    original = console._processing_command_envelope
 
-    def without_marker(envelope):
-        result = original(envelope)
+    def without_marker(*args, **kwargs):
+        result = original(*args, **kwargs)
         result.pop("processing_storage", None)
         return result
 
-    monkeypatch.setattr(store, "processing_execution_input", without_marker)
+    monkeypatch.setattr(console, "_processing_command_envelope", without_marker)
+    monkeypatch.setattr(store, "source_input", lambda *_: pytest.fail("unowned stored source read"))
     monkeypatch.setattr(console, "_verified_source_bytes", lambda *_: pytest.fail("unowned source read"))
     with pytest.raises(ConsoleError, match="processing_command_conflict"):
         console.reextract_unpublished(actor_id=actor, snapshot_id=sid, _attempt_id=aid,
