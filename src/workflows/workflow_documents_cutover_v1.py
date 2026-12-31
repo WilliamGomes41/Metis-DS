@@ -402,7 +402,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             raise WorkflowDocumentStoreError("workflow_document_summaries_read_failed") from exc
 
     def document_processing_inputs(self, snapshot_ids: list[str]) -> dict[str, dict[str, Any]]:
-        """Omit unmigrated rows so the overview reports partial data, never an empty retry history."""
+        """NULL means no task storage. An empty list means no attempts yet."""
         if not snapshot_ids:
             return {}
         try:
@@ -412,11 +412,13 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                            jsonb_strip_nulls(jsonb_build_object('consumed_by', doc.payload->'processing_recovery'->'consumed_by',
                                'source_hash', doc.payload->'processing_recovery'->'source_hash',
                                'source_version', doc.payload->'processing_recovery'->'source_version')) AS processing_recovery,
-                           COALESCE((SELECT jsonb_agg(p.payload-'diagnostic' ORDER BY p.started_at,p.attempt_id)
-                               FROM workflow.processing_attempts p WHERE p.snapshot_id=d.snapshot_id),'[]'::jsonb) AS processing_attempts,
+                           CASE WHEN d.processing_storage_version=1 THEN
+                               COALESCE((SELECT jsonb_agg(p.payload-'diagnostic' ORDER BY p.started_at,p.attempt_id)
+                                   FROM workflow.processing_attempts p WHERE p.snapshot_id=d.snapshot_id),'[]'::jsonb)
+                           END AS processing_attempts,
                            {NAMED_REVIEWERS}
                     FROM workflow.documents d {CURRENT_DOCUMENT}
-                    WHERE d.processing_storage_version=1 AND d.snapshot_id=ANY(%s) ORDER BY d.acquired_at,d.snapshot_id
+                    WHERE d.snapshot_id=ANY(%s) ORDER BY d.acquired_at,d.snapshot_id
                 """, (snapshot_ids,)).fetchall()
             return {str(row["snapshot_id"]): dict(row) for row in rows}
         except Exception as exc:

@@ -199,7 +199,7 @@ def test_read_projections_share_one_envelope(tmp_path, production_console, monke
         cards = count()
         summary = store.list_document_summaries(limit=1)[0]
         summaries = count() - cards
-        status = store.document_processing_inputs([sid])
+        status = store.document_processing_inputs([sid])[sid]
         statuses = count() - cards - summaries
         monkeypatch.setattr(console, 'review_card_read_mode', 'legacy', raising=False)
         assert console.review_workboard_summaries(reviewer) == {}
@@ -207,21 +207,16 @@ def test_read_projections_share_one_envelope(tmp_path, production_console, monke
         with pytest.raises(psycopg.errors.RaiseException, match="document_inputs_required"):
             con.execute("SELECT workflow.current_document_envelope(d) FROM workflow.documents d WHERE snapshot_id=%s",
                         (outside["snapshot_id"],))
-    if layout == "inline":
-        assert status == {}
-        assert statuses == 0
-        assert card["named_reviewers"] == summary["named_reviewers"] == [reviewer]
-        assert summary["latest_processing_state"] == "running"
-        assert summary["latest_processing_expires_at"] == attempt["expires_at"]
-        assert (cards, summaries) == (1, 1)
-        return
-    status = status[sid]
     assert card["named_reviewers"] == summary["named_reviewers"] == status["named_reviewers"] == [reviewer]
-    assert summary["latest_processing_state"] == status["processing_attempts"][-1]["state"] == "running"
+    assert summary["latest_processing_state"] == "running"
     assert summary["latest_processing_expires_at"] == attempt["expires_at"]
-    assert status["processing_attempts"][-1]["attempt_id"] == attempt["attempt_id"]
-    assert "diagnostic" not in status["processing_attempts"][-1]
     assert (cards, summaries, statuses) == (1, 1, 1)
+    if layout == "inline":
+        assert status["processing_attempts"] is None
+    else:
+        latest = status["processing_attempts"][-1]
+        assert latest["state"] == "running" and latest["attempt_id"] == attempt["attempt_id"]
+        assert "diagnostic" not in latest
 
 
 def test_bundle_rejects_implicit_attempt_migration(tmp_path, production_console, monkeypatch):
@@ -242,7 +237,7 @@ def test_bundle_rejects_implicit_attempt_migration(tmp_path, production_console,
     assert store.get_envelope(sid)["processing_storage"] == "task-v1"
 
 
-def test_overview_marks_only_inline_history_missing(tmp_path, production_console, monkeypatch):
+def test_overview_keeps_both_documents_but_only_task_storage_can_retry(tmp_path, production_console, monkeypatch):
     from src.console_read_operations_v1 import DocumentOverviewInputs
     from tests.historical_receipt_support import historical_receipt
 
@@ -251,9 +246,11 @@ def test_overview_marks_only_inline_history_missing(tmp_path, production_console
     receive_other(console, actor, reviewer)
     page = DocumentOverviewInputs(console.workflow_document_store.list_document_summaries(), console)
     page.select([row["snapshot_id"] for row in page.documents])
-    assert page.metadata_partial and page.missing_snapshots == {sid}
-    current, = page.processing.values()
-    assert current["snapshot_id"] != sid and current["processing_attempts"] == []
+    assert not page.metadata_partial and not page.missing_snapshots
+    assert len(page.processing) == 2
+    for row in page.documents:
+        status, _ = page.status_and_diagnostics(row)
+        assert status["retry_allowed"] is (row["snapshot_id"] != sid)
 
 
 @pytest.mark.parametrize("operation", ["source", "build"])

@@ -10,6 +10,7 @@ from src.vorming.annotation_storage_guards_v1 import require_revision_storage, r
 from src.vorming.human_annotation_contract_v1 import MODE
 from src.vorming.human_annotation_records_v1 import latest_build
 from src.vorming.human_annotation_preview_v1 import inspect_for_overview
+from src.vorming.processing_retry_v1 import reserve, now, require_task_storage
 from src.vorming.source_extraction_record_v1 import stored_extraction
 from src.workflows.processing_archives_v1 import encoded
 from src.workflows.workflow_transaction_v1 import workflow_transaction
@@ -192,7 +193,6 @@ def finalize(console, *, actor_id, snapshot_id, command_id, overview_hash,
                 or row['objects_revision'] != expected_revision
                 or console.workflow_document_store.objects_revision(snapshot_id) != expected_revision):
             annotations.fail('annotation_overview_stale')
-        from src.vorming.processing_retry_v1 import reserve, now, require_task_storage
         envelope = deepcopy(console._processing_command_envelope(snapshot_id, command_id=command_id))
         require_task_storage(envelope)
         seal_id = stable_hash(basis)

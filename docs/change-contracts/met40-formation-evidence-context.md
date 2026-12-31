@@ -480,7 +480,7 @@ blijven gelden.
 - `src/review/review_passage_read_v1.py:33,133`; `src/console_presentation_v1.py:1132`; `src/vorming/processing_status_v1.py:16` (`processing_status`).
 - `src/vorming/recoverable_formation_v1.py:225`; `semantic_replay_v1.py:119`; `pre_review_semantic_v1.py` en `formation_checkpoint_v1.py:294`.
 - `src/workflows/formation_task_store_v1.py:25,248`; `review_source_records_v1.py`; migraties `021_formation_task_records.sql`, `026_review_source_records.sql`, `027_review_card_facts.sql`.
-- `src/workflows/workflow_documents_cutover_v1.py:105,328,536,664`; `workflow_document_concurrency_v1.py`; `workflow_review_cutover_v1.py`; `workflow_transaction_v1.py`.
+- `src/workflows/workflow_documents_cutover_v1.py:105,328,538,666`; `workflow_document_concurrency_v1.py`; `workflow_review_cutover_v1.py`; `workflow_transaction_v1.py`.
 - `src/review/review_command_v1.py`; `src/console_asgi.py`; `src/publication/durable_publication_console_v1.py`; `canonical_publication_postgres_v1.py`.
 - Bestaande bronview-/kaartontwerpen `docs/architecture/review-source-904.md`, `review-cards-905.md`; MET-36-contract en bestaande review-readperformancecontracten.
 
@@ -508,7 +508,7 @@ vormings- en command/publicatie-inspecties hebben de grenzen hieronder getoetst.
 | Gezamenlijke gate / materialisatie | `src/vorming/pre_review_semantic_v1.py:459,879`; `src/vorming/knowledge_materialisation_v1.py:235` | Alleen bestaande deterministic materialisation maakt kandidaten |
 | Receipt en definitieve findingassemblage | `src/vorming/formation_checkpoint_v1.py:294`; `src/vorming/bounded_formation_v1.py:418`; `src/vorming/pre_review_semantic_v1.py:943` | Bounded formation kent al findings; definitieve replay-/checkpointassemblage volgt na receipt, die de complete findings/bronbasis niet bindt |
 | Eindafwijzing | `src/vorming/formation_checkpoint_v1.py:317` | Exact gelokaliseerde taak afwijzen; onbekende globale scope niet zelf lokaliseren |
-| Activatiechecks | `src/workflows/formation_task_store_v1.py:248`; `src/workflows/workflow_documents_cutover_v1.py:719`; `src/workflows/workflow_document_concurrency_v1.py:553` | Base én override controleren activatie; beslisboom zonder validator_input_ref heeft expliciet eigen contract |
+| Activatiechecks | `src/workflows/formation_task_store_v1.py:248`; `src/workflows/workflow_documents_cutover_v1.py:721`; `src/workflows/workflow_document_concurrency_v1.py:553` | Base én override controleren activatie; beslisboom zonder validator_input_ref heeft expliciet eigen contract |
 | Herverwerking/commit | `src/operations_console_v1.py:971` (`reextract_unpublished`); `src/vorming/reextraction_v1.py:108,225` (`_activate`) | Actuele claim/bron/revisie/config/actor onder beschermde commit; human-workguard behouden |
 | Resume en bewaarde input | `src/operations_console_v1.py:895,898` (`_can_resume_formation`, `resume_formation`); `src/vorming/formation_checkpoint_v1.py:173,190` | Compatibiliteits- en human-workguard; retained broninput is geen algemene GET-herbouw |
 | Dispatcher/workerwissel | `src/vorming/source_processing_dispatch_v1.py:16,32,50`; `src/vorming/worker_handover_v1.py:69,99,118,144,188,217` | Claim/lease/config/actor en harde budgetten blijven geldig na restart |

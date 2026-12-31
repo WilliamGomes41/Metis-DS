@@ -123,7 +123,8 @@ class DocumentOverviewInputs:
         # Capture is explicit and complete before leaving the SQL boundary.
         inputs = self.diagnostics[sid]
         processing = self.processing[sid]
-        result = status(processing, policy=self.state._processing_limits())
+        result = status(processing, policy=self.state._processing_limits(),
+                        retry_supported=processing.get("processing_attempts") is not None)
         if (sid in self.published or inputs['objects'] or inputs['has_bindings']):
             result['retry_allowed'] = False
         return result, processing_diagnostics(inputs['objects'])
