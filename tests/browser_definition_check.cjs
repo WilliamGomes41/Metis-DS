@@ -215,6 +215,7 @@ async function exercise(page, width) {
   assert.deepEqual((await extend()).ranges, combined.ranges);
   await save(term);
   const [saved] = await read();
+  assert.equal(saved.annotation_id, draft.annotation_id);
   assert.equal(saved.status, 'ready');
   assert.equal(saved.object_type, 'definition');
   assert.deepEqual(saved.ranges, combined.ranges);
@@ -322,9 +323,10 @@ async function exercise(page, width) {
   assert.deepEqual(errors, []);
 }
 
-withBrowserEvidence(chromium, {base, output, label:'definition',
+const widths = process.argv[2] ? [Number(process.argv[2])] : [1440, 390];
+withBrowserEvidence(chromium, {base, output, label:'definition-' + widths[0],
   launchOptions:{executablePath:process.env.METIS_BROWSER_EXECUTABLE, headless:true}}, async ({newContext}) => {
-  for (const width of [1440, 390]) {
+  for (const width of widths) {
     const context = await newContext({viewport:{width, height:width === 390 ? 844 : 1200}}, true);
     const page = await context.newPage();
     try { await exercise(page, width); }

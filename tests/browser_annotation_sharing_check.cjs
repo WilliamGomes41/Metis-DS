@@ -263,9 +263,10 @@ async function check(page,width) {
     linked(first,A,'condition').block_id===linked(first,B,'condition').block_id;
   require('node:fs').writeFileSync(output+'/sharing-'+width+'.json',JSON.stringify(results));
 }
-withBrowserEvidence(chromium, {base, output, label:'sharing',
+const widths = outage ? [1440] : process.argv[2] ? [Number(process.argv[2])] : [1440, 390];
+withBrowserEvidence(chromium, {base, output, label:'sharing-' + widths[0],
   launchOptions:{executablePath:process.env.METIS_BROWSER_EXECUTABLE, headless:true}}, async ({newContext}) => {
-  for (const width of outage ? [1440] : [1440, 390]) {
+  for (const width of widths) {
     const context = await newContext({viewport:{width, height:width === 390 ? 844 : 1000}}, true);
     const page = await context.newPage();
     try { await check(page, width); }

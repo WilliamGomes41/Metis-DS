@@ -179,6 +179,8 @@ async function check(page,width) {
   const cards=await read();
   const card=text=>cards.find(item=>item.ranges.some(span=>span.role==='core' && span.quote===text));
   assert.equal(cards.length,5);
+  assert.notEqual(card(pain).annotation_id,card(sleep).annotation_id);
+  assert.equal(card(instrument).annotation_id,card(score).annotation_id);
   await checkFinding(card(pain),[pain],[[gradePain,'K12'],[study,'K10'],[judgement,'K13']]);
   await checkFinding(card(sleep),[sleep],[[gradeSleep,'K12']]);
   await checkFinding(card(score),[instrument,score],[]);
@@ -203,9 +205,10 @@ async function check(page,width) {
   assert.deepEqual(errors,[]);
 }
 
-withBrowserEvidence(chromium, {base, output, label:'finding',
+const widths = process.argv[2] ? [Number(process.argv[2])] : [1440, 390];
+withBrowserEvidence(chromium, {base, output, label:'finding-' + widths[0],
   launchOptions:{executablePath:process.env.METIS_BROWSER_EXECUTABLE, headless:true}}, async ({newContext}) => {
-  for (const width of [1440, 390]) {
+  for (const width of widths) {
     const context = await newContext({viewport:{width, height:width === 390 ? 844 : 1000}}, true);
     const page = await context.newPage();
     try { await check(page, width); }
