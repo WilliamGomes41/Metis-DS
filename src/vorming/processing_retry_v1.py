@@ -91,7 +91,7 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
     if attempts and attempts[-1].get("error_code") in {"pre_review_llm_input_limit_exceeded", "pre_review_llm_output_limit_exceeded"}:
         raise ConsoleError("processing_structural_limit")
     # PostgreSQL orders attempts by start time, then an opaque random ID.
-    if attempts and attempts[-1].get("started_at") and envelope.get("processing_storage") == "task-v1":
+    if attempts and attempts[-1].get("started_at"):
         previous = datetime.fromisoformat(attempts[-1]["started_at"])
         if clock <= previous:
             clock = previous + timedelta(microseconds=1)
@@ -130,17 +130,16 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
     checkpoint(attempt, "reserved", {"source_hash": envelope["sha256"], "source_version": envelope["version"],
                "expected_revision": revision, "actor_id": actor_id, "deployed_commit": deployment_identity(),
                "processing_reference": attempt["processing_reference"]})
-    if envelope.get("processing_storage") == "task-v1" and kind == "resume" and attempts:
+    if attempts and kind in {"retry", "resume"}:
         previous_context = attempts[-1].get("diagnostic") or {}
-        for key in ("validator_input_ref", "validator_input_hash", "validator_identity", "semantic_identity", "task_plan_ref", "source_views_ref", "review_source_ref", "staged_extraction_hash"):
-            if key in previous_context:
+        # Retry can reuse raw views. Only resume continues the semantic task.
+        keys = ("source_views_ref", "review_source_ref", "staged_extraction_hash")
+        if kind == "resume":
+            keys += ("validator_input_ref", "validator_input_hash", "validator_identity",
+                     "semantic_identity", "task_plan_ref")
+        for key in keys:
+            if key in previous_context and (kind == "resume" or previous_context[key] is not None):
                 attempt["diagnostic"][key] = deepcopy(previous_context[key])
-    if envelope.get("processing_storage")=="task-v1" and kind=="retry" and attempts:
-        # Raw source views are independent of the semantic retry contract.
-        for key in ("source_views_ref", "review_source_ref", "staged_extraction_hash"):
-            previous_views=(attempts[-1].get("diagnostic") or {}).get(key)
-            if previous_views is not None:
-                attempt["diagnostic"][key]=deepcopy(previous_views)
     from src.request_diagnostics_v1 import current_request_id
     from src.vorming.processing_trace_v1 import runtime_identity
     attempt['diagnostic']['origin_request_id'] = current_request_id()

@@ -27,16 +27,16 @@ def progress_attempt_key(attempt):
 def resume_contract_current(envelope):
     """A resume MAG NIET continue a checkpoint formed under another full contract identifier."""
     from src.vorming.semantic_proposal_contract_v1 import semantic_contract_version
-    components = _resume_components(envelope)
+    components = resume_components(envelope)
     return components.get("semantic_contract_version") == semantic_contract_version(field_contract_v3=True)
 
 
-def _resume_components(envelope):
-    if envelope.get("processing_storage") == "task-v1":
-        latest = next(reversed(envelope.get("processing_attempts") or []), {})
-        diagnostic = latest.get("diagnostic") or {}
-        if diagnostic.get("validator_input_ref"):
-            return (diagnostic.get("semantic_identity") or {}).get("components") or {}
+def resume_components(envelope):
+    """A referenced attempt owns its contract even when its identity is missing."""
+    latest = next(reversed(envelope.get("processing_attempts") or []), {})
+    diagnostic = latest.get("diagnostic") or {}
+    if diagnostic.get("validator_input_ref"):
+        return (diagnostic.get("semantic_identity") or {}).get("components") or {}
     return ((envelope.get("semantic_replay") or {}).get("identity") or {}).get("components") or {}
 
 
@@ -51,7 +51,7 @@ def assert_resume_configuration(console, envelope):
     """
     from src.vorming.source_bound_fields_v3 import MODE
     current = processing_configuration.configuration(console)
-    components = _resume_components(envelope)
+    components = resume_components(envelope)
     if (current.get("mode") != MODE
             or str(current.get("model") or "").strip() != components.get("model_id")
             or "source-bound-fields-v3" not in components.get("semantic_contract_version", "")):
