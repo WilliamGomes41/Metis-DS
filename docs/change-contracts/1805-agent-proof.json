@@ -1,0 +1,18 @@
+{
+  "linear": "MET-466",
+  "github": 1805,
+  "tests": {
+    "AC1": "tests/test_browser_knowledge_context.py::test_desktop_mobile_review_context_exact_revision_and_separate_paths[tests.browser_annotation_suggestions_fixture-browser_card_application_check.cjs]",
+    "AC2": "tests/test_browser_knowledge_context.py::test_desktop_mobile_review_context_exact_revision_and_separate_paths[tests.browser_annotation_suggestions_fixture-browser_card_discard_check.cjs]",
+    "AC3": "tests/test_annotation_task_bindings.py::test_one_passage_retains_two_roles_and_independent_labels_after_build",
+    "AC4": "tests/test_human_annotation_build_postgres.py::test_multiple_core_ranges_across_paragraphs_build_one_claim_with_essential_context[C]"
+  },
+  "after_deploy": {},
+  "project": "df56a58c-0d5b-440e-bbd5-c4cff3b9a83c",
+  "criteria": {
+    "AC1": "2859bece3542d6730cd1bbd517b5a708e12c38707ea7383532dc3462d37e7330",
+    "AC2": "54b84ea50bc234d455cb09dc06d10b938077e1ad77259bf1b82e5c6447311639",
+    "AC3": "dff6cdeff0750537f4633c5170643dc1ec528d0cddb44a399574a7d5e75fd90a",
+    "AC4": "cef2d91cbde8f6a74c8ff8cdb83331993b45ebb3533cb162d5ad5ec9164a88af"
+  }
+}

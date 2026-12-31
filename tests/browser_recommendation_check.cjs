@@ -187,11 +187,14 @@ async function check(page, width) {
   await row('core').getByText(first, {exact:true}).waitFor({state:'detached'});
   await ready.waitFor();
   const [reduced] = await read();
+  assert.equal(reduced.annotation_id, initial.annotation_id);
   assert.deepEqual(reduced.ranges, combined.ranges.filter(r => r.quote !== first));
   assert.equal(reduced.recommendation_semantics.direction, 'for');
   assert.deepEqual((await extend(first)).ranges, combined.ranges);
   await save(first);
   const [saved] = await read();
+  assert.equal(saved.annotation_id, initial.annotation_id);
+  assert.deepEqual(saved.ranges, combined.ranges);
   assert.equal(saved.recommendation_semantics.direction, 'for');
   assert.equal(saved.object_type, 'recommendation');
   assert.equal(saved.status, 'ready');
@@ -302,9 +305,10 @@ async function check(page, width) {
   assert.deepEqual(errors, []);
 }
 
-withBrowserEvidence(chromium, {base, output, label:'recommendation',
+const widths = process.argv[2] ? [Number(process.argv[2])] : [1440, 390];
+withBrowserEvidence(chromium, {base, output, label:'recommendation-' + widths[0],
   launchOptions:{executablePath:process.env.METIS_BROWSER_EXECUTABLE, headless:true}}, async ({newContext}) => {
-  for (const width of [1440, 390]) {
+  for (const width of widths) {
     const context = await newContext({viewport:{width, height:width === 390 ? 844 : 1000}}, true);
     const page = await context.newPage();
     try { await check(page, width); }

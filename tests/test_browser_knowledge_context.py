@@ -124,13 +124,17 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
             assert len(list(tmp_path.glob('*.png'))) == expected_screenshots
             if script == 'browser_card_discard_check.cjs':
                 # Each route gets a fresh browser, source and output on the same live fixture.
-                for folder, check in [('findings', 'browser_finding_check.cjs'),
-                                      ('sharing', 'browser_annotation_sharing_check.cjs')]:
+                for folder, check, prefix, steps in [
+                    ('findings', 'browser_finding_check.cjs', 'finding', ('question', 'selection', 'score')),
+                    ('sharing', 'browser_annotation_sharing_check.cjs', 'sharing', ('saved', 'replace', 'unlink')),
+                ]:
                     output = tmp_path / folder
                     output.mkdir()
                     env['METIS_BROWSER_OUTPUT'] = str(output)
-                    run_browser_check(check)
-                    assert len(list(output.glob('*.png'))) == 6
+                    for width in (1440, 390):
+                        run_browser_check(check, str(width))
+                    assert {p.name for p in output.glob('*.png')} == {
+                        f'{prefix}-{width}-{step}.png' for width in (1440, 390) for step in steps}
             if script == 'browser_card_actions_check.cjs':
                 # Separate browser, document and output on the same live fixture.
                 output = tmp_path / 'fields'
@@ -147,14 +151,13 @@ def test_desktop_mobile_review_context_exact_revision_and_separate_paths(tmp_pat
                 run_browser_check('browser_annotation_document_context_check.cjs')
                 assert {p.name for p in tmp_path.glob('document-*.png')} == {
                     'document-independent.png', 'document-mobile.png', 'document-card.png'}
-                run_browser_check('browser_recommendation_check.cjs')
-                assert {p.name for p in tmp_path.glob('recommendation-*.png')} == {
-                    f'recommendation-{width}-{step}.png' for width in (1440, 390)
-                    for step in ('question', 'selection', 'reopened')}
-                run_browser_check('browser_definition_check.cjs')
-                assert {p.name for p in tmp_path.glob('definition-*.png')} == {
-                    f'definition-{width}-{step}.png' for width in (1440, 390)
-                    for step in ('question', 'selection', 'reopened')}
+                for prefix, check in [('recommendation', 'browser_recommendation_check.cjs'),
+                                      ('definition', 'browser_definition_check.cjs')]:
+                    for width in (1440, 390):
+                        run_browser_check(check, str(width))
+                    assert {p.name for p in tmp_path.glob(f'{prefix}-*.png')} == {
+                        f'{prefix}-{width}-{step}.png' for width in (1440, 390)
+                        for step in ('question', 'selection', 'reopened')}
         finally:
             server.terminate()
             server.wait(timeout=15)
