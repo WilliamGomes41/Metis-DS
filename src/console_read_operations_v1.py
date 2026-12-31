@@ -123,8 +123,13 @@ class DocumentOverviewInputs:
         # Capture is explicit and complete before leaving the SQL boundary.
         inputs = self.diagnostics[sid]
         processing = self.processing[sid]
-        result = status(processing, policy=self.state._processing_limits(),
-                        retry_supported=processing.get("processing_attempts") is not None)
+        can_retry = processing.get("processing_attempts") is not None
+        if not can_retry and envelope.get("latest_processing_state"):
+            # Display the recorded status without reading or resuming archived commands.
+            latest = {"state": envelope["latest_processing_state"],
+                      "expires_at": envelope.get("latest_processing_expires_at")}
+            processing = dict(processing, processing_attempts=[latest])
+        result = status(processing, policy=self.state._processing_limits(), retry_supported=can_retry)
         if (sid in self.published or inputs['objects'] or inputs['has_bindings']):
             result['retry_allowed'] = False
         return result, processing_diagnostics(inputs['objects'])

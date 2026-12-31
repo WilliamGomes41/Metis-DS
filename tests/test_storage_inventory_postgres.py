@@ -237,13 +237,20 @@ def test_bundle_rejects_implicit_attempt_migration(tmp_path, production_console,
     assert store.get_envelope(sid)["processing_storage"] == "task-v1"
 
 
-def test_overview_keeps_both_documents_but_only_task_storage_can_retry(tmp_path, production_console, monkeypatch):
+@pytest.mark.parametrize("running", [False, True])
+def test_overview_keeps_both_documents_but_only_task_storage_can_retry(tmp_path, production_console, monkeypatch, running):
+    from datetime import datetime, timedelta
+    from tests.production_support import restart_production
     from src.console_read_operations_v1 import DocumentOverviewInputs
     from tests.historical_receipt_support import historical_receipt
 
     historical_receipt(monkeypatch, tasks=False)
     console, sid, actor, reviewer, *_ = received(tmp_path, production_console, monkeypatch)
+    if running:
+        attempt, _ = console.reserve_source_selection(actor_id=actor, snapshot_id=sid,
+            command_id="history", expected_revision=console.objects_revision(sid))
     receive_other(console, actor, reviewer)
+    console = restart_production(console)
     page = DocumentOverviewInputs(console.workflow_document_store.list_document_summaries(), console)
     page.select([row["snapshot_id"] for row in page.documents])
     assert not page.metadata_partial and not page.missing_snapshots
@@ -251,6 +258,12 @@ def test_overview_keeps_both_documents_but_only_task_storage_can_retry(tmp_path,
     for row in page.documents:
         status, _ = page.status_and_diagnostics(row)
         assert status["retry_allowed"] is (row["snapshot_id"] != sid)
+        if running and row["snapshot_id"] == sid:
+            assert status["state"] == "running"
+            future = datetime.fromisoformat(attempt["expires_at"]) + timedelta(seconds=1)
+            monkeypatch.setattr("src.vorming.processing_retry_v1.now", lambda: future)
+            expired, _ = page.status_and_diagnostics(row)
+            assert expired["state"] == "expired" and not expired["retry_allowed"]
 
 
 @pytest.mark.parametrize("operation", ["source", "build"])
