@@ -623,37 +623,6 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
         if _instant(submitted.get("published_at")) != _instant(release["published_at"]):
             raise WorkflowDocumentStoreError(PUBLISHED_WORKING_REVISION_IMMUTABLE)
 
-    def _write_release_projection_locked(
-        self,
-        con: Any,
-        *,
-        snapshot_id: str,
-        envelope: Mapping[str, Any],
-        current_payload: Mapping[str, Any],
-    ) -> None:
-        """Update only rebuildable release projection fields after sealing.
-
-        Reviewer rows and working-object rows are deliberately untouched. The
-        workflow state is copied from the already-validated historical projection
-        instead of being hard-coded back to ``published``.
-        """
-        if '_document_inputs' in current_payload:
-            self._write_envelope_locked(con,envelope)
-            return
-        stored = dict(envelope)
-        if stored.get("processing_storage") == "task-v1":
-            stored.pop("processing_attempts",None)
-        for field in _DATABASE_MANAGED_LIFECYCLE_PROJECTION_FIELDS:
-            if field not in stored and field in current_payload:
-                stored[field] = current_payload[field]
-        con.execute(
-            "UPDATE workflow.documents SET "
-            "state=%s,envelope_payload=%s::jsonb,"
-            "revision=revision+1,updated_at=CURRENT_TIMESTAMP "
-            "WHERE snapshot_id=%s",
-            (str(envelope.get("state") or ""), json_text(stored), snapshot_id),
-        )
-
     def write_bundle(
         self,
         *,
@@ -690,26 +659,15 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                         if release_history is not None:
                             if objects is not None:
                                 raise WorkflowDocumentStoreError(PUBLISHED_WORKING_REVISION_IMMUTABLE)
-                            current_payload = self._payload(existing["envelope_payload"])
-                            if current_payload.get("processing_storage") == "task-v1":
-                                current_payload = self._envelope_from_row(con,existing)
-                            topic_id = str(existing.get("topic_id") or "")
-                            display_name = str(existing.get("display_name") or "")
-                            if not topic_id or not display_name:
-                                raise WorkflowDocumentStoreError("workflow_topic_identity_not_prepared")
-                            current_payload["topic_id"] = topic_id
-                            current_payload["family"] = display_name
+                            current_payload = self._envelope_from_row(con, existing)
                             self._assert_release_projection_reconciliation(
                                 current_payload=current_payload,
                                 submitted=envelope,
                                 release=release_history,
                             )
-                            self._write_release_projection_locked(
-                                con,
-                                snapshot_id=snapshot_id,
-                                envelope=envelope,
-                                current_payload=current_payload,
-                            )
+                            # Keep database-owned identity and all sealed content from the locked row.
+                            projection = {key: envelope[key] for key in _PUBLICATION_PROJECTION_FIELDS if key in envelope}
+                            self._write_envelope_locked(con, {**self._working_payload(current_payload), **projection})
                             return self._revision_token(current_objects)
                     elif expected_revision not in (None, ""):
                         raise WorkflowDocumentStoreError(SNAPSHOT_OBJECT_WRITE_CONFLICT)

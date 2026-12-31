@@ -480,7 +480,7 @@ blijven gelden.
 - `src/review/review_passage_read_v1.py:33,133`; `src/console_presentation_v1.py:1132`; `src/vorming/processing_status_v1.py:16` (`processing_status`).
 - `src/vorming/recoverable_formation_v1.py:225`; `semantic_replay_v1.py:119`; `pre_review_semantic_v1.py` en `formation_checkpoint_v1.py:294`.
 - `src/workflows/formation_task_store_v1.py:25,248`; `review_source_records_v1.py`; migraties `021_formation_task_records.sql`, `026_review_source_records.sql`, `027_review_card_facts.sql`.
-- `src/workflows/workflow_documents_cutover_v1.py:105,328,538,666`; `workflow_document_concurrency_v1.py`; `workflow_review_cutover_v1.py`; `workflow_transaction_v1.py`.
+- `src/workflows/workflow_documents_cutover_v1.py:87,323,544,662`; `workflow_document_concurrency_v1.py`; `workflow_review_cutover_v1.py`; `workflow_transaction_v1.py`.
 - `src/review/review_command_v1.py`; `src/console_asgi.py`; `src/publication/durable_publication_console_v1.py`; `canonical_publication_postgres_v1.py`.
 - Bestaande bronview-/kaartontwerpen `docs/architecture/review-source-904.md`, `review-cards-905.md`; MET-36-contract en bestaande review-readperformancecontracten.
 
@@ -508,7 +508,7 @@ vormings- en command/publicatie-inspecties hebben de grenzen hieronder getoetst.
 | Gezamenlijke gate / materialisatie | `src/vorming/pre_review_semantic_v1.py:459,879`; `src/vorming/knowledge_materialisation_v1.py:235` | Alleen bestaande deterministic materialisation maakt kandidaten |
 | Receipt en definitieve findingassemblage | `src/vorming/formation_checkpoint_v1.py:294`; `src/vorming/bounded_formation_v1.py:418`; `src/vorming/pre_review_semantic_v1.py:943` | Bounded formation kent al findings; definitieve replay-/checkpointassemblage volgt na receipt, die de complete findings/bronbasis niet bindt |
 | Eindafwijzing | `src/vorming/formation_checkpoint_v1.py:317` | Exact gelokaliseerde taak afwijzen; onbekende globale scope niet zelf lokaliseren |
-| Activatiechecks | `src/workflows/formation_task_store_v1.py:248`; `src/workflows/workflow_documents_cutover_v1.py:721`; `src/workflows/workflow_document_concurrency_v1.py:553` | Base én override controleren activatie; beslisboom zonder validator_input_ref heeft expliciet eigen contract |
+| Activatiechecks | `src/workflows/formation_task_store_v1.py:248`; `src/workflows/workflow_documents_cutover_v1.py:755`; `src/workflows/workflow_document_concurrency_v1.py:677` | Base én override controleren activatie; beslisboom zonder validator_input_ref heeft expliciet eigen contract |
 | Herverwerking/commit | `src/operations_console_v1.py:971` (`reextract_unpublished`); `src/vorming/reextraction_v1.py:108,225` (`_activate`) | Actuele claim/bron/revisie/config/actor onder beschermde commit; human-workguard behouden |
 | Resume en bewaarde input | `src/operations_console_v1.py:895,898` (`_can_resume_formation`, `resume_formation`); `src/vorming/formation_checkpoint_v1.py:173,190` | Compatibiliteits- en human-workguard; retained broninput is geen algemene GET-herbouw |
 | Dispatcher/workerwissel | `src/vorming/source_processing_dispatch_v1.py:16,32,50`; `src/vorming/worker_handover_v1.py:69,99,118,144,188,217` | Claim/lease/config/actor en harde budgetten blijven geldig na restart |
@@ -523,7 +523,7 @@ vormings- en command/publicatie-inspecties hebben de grenzen hieronder getoetst.
 | Document-/passagecapture | `src/review/review_passage_read_v1.py:33,133`; `src/review/review_workboard_v1.py:685` | Verschillende capturepaden; vijfseconden-SQL-grens komt uit workflow_read_transaction |
 | Detailstatus | `src/console_presentation_v1.py:1132`; `src/vorming/processing_status_v1.py:16` (`processing_status`) | Full-envelopeherlezing voor notice; status berekent ook retry/resume en volledige bronafhandeling |
 | Gewone/tweede review | `src/review/review_closure_v1.py:57`; `src/review/review_command_v1.py:103` | Gerichte command; bronvoorbereiding vóór lock, actuele actor/source/precondition/dependencies bij commit |
-| Delta/historycommit | `src/workflows/workflow_document_concurrency_v1.py:183` | apply_review_changes bewaakt exacte histories, appendvolgorde, revisionchain en canonieke immutability |
+| Delta/historycommit | `src/workflows/workflow_document_concurrency_v1.py:266` | apply_review_changes bewaakt exacte histories, appendvolgorde, revisionchain en canonieke immutability |
 | Broncontext/reset en groep | `src/review/source_context_commands_v1.py:270,432,469` | _source_batch en _confirm_source_context hebben eigen idempotentie, autorisatie-, document- en sourceregels |
 | Correctie/batch/koppen | `src/review/review_closure_v1.py:39`; `src/review/closed_review_loop_v1.py:80`; `src/review/heading_batch_v1.py:18`; `src/workflows/review_mutation_v1.py:15` | Niet alle commands gaan via de gewone reviewwrapper |
 | Structured repair | `src/review/deterministic_review_repair_v1.py:720,777` | Prepare buiten lock; preflight/source/revision opnieuw binnen beschermde mutatie |
@@ -534,7 +534,7 @@ vormings- en command/publicatie-inspecties hebben de grenzen hieronder getoetst.
 | Lifecycle/readiness | `src/publication/publication_readiness_v1.py`; `src/review/closed_review_loop_v1.py:470` (`technical_publication_readiness`) en `src/publication/technical_readiness_v1.py:48` (`evaluate`) | Bestaande gates/context-suppliedregels; één recoverable-formationoracle |
 | Publicatie en canonieke opslag | `src/operations_console_v1.py:1292` (`publish`); `src/publication/document_publication_v1.py:39` (`publish_document`); `src/publication/durable_publication_console_v1.py:219`; `src/publication/canonical_publication_postgres_v1.py:202,235,239` | Workflowdocumentbarrière en afzonderlijke canonieke verbinding/commit met logical-documentlock |
 | Withdrawal/reconcile | `src/publication/durable_publication_console_v1.py:75,185,190,272`; `src/publication/canonical_publication_postgres_v1.py:529` | Canonieke commit leidend; projectiesynchronisatie kan pending blijven |
-| Gepubliceerde immutability | `src/operations_console_v1.py:451,477` (`_require_mutable_working_revision`, `_guard_prepared_working_revision_mutation`); `src/workflows/workflow_document_concurrency_v1.py:401,433,495` | Ook na canonical-success/projection-failure geen nieuwe mutatie aan de verzegelde revisie |
+| Gepubliceerde immutability | `src/operations_console_v1.py:451,477` (`_require_mutable_working_revision`, `_guard_prepared_working_revision_mutation`); `src/workflows/workflow_document_concurrency_v1.py:569,592,626` | Ook na canonical-success/projection-failure geen nieuwe mutatie aan de verzegelde revisie |
 | CLI/MCP/export | `src/cli.py:117,124`; `src/settings/metis_mcp_queries_v1.py:110,112,115`; `src/vorming/processing_evidence_store_v1.py:38,41`; `src/vorming/processing_evidence_export_v1.py:184,196,421` | CLI leest de status. MCP en ZIP gebruiken dezelfde opgeslagen historie en controleren na het lezen de documenttoewijzing. Export start geen herstel en neemt geen klinische besluiten. |
 
 De volledige generatie-/freshnessdekking van deze ingangen is **niet** bewezen
