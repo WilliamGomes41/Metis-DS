@@ -146,11 +146,19 @@ const {selectText} = require('./browser_annotation_tasks.cjs');
         '/annotations/coverage'].includes(new URL(req.url()).pathname)) navWrites.push(req.url());
     });
     try {
-      await back.click();
+      // Observe the document commit before the editor can change the fragment.
+      // The enabled editor and focused section below establish readiness.
+      await Promise.all([
+        page.waitForURL(url => url.pathname === '/annotations' &&
+          url.searchParams.get('document') === manifest.snapshot_id &&
+          url.searchParams.get('block') === section &&
+          !url.searchParams.has('overview') && !url.searchParams.has('annotation'),
+          {waitUntil:'commit'}),
+        back.click(),
+      ]);
     } finally {
       release();
     }
-    await page.waitForURL(url=>!url.searchParams.has('overview') && !url.searchParams.has('annotation'));
     await page.locator('#annotation-editor-inputs:enabled').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('block'), section);
     assert.equal(await page.locator('.ko-route [aria-current=step]').textContent(),'Annoteren');

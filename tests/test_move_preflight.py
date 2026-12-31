@@ -201,3 +201,12 @@ def test_subtest_proof(tmp_path, monkeypatch, inner, after, accepted):
         f"    {after}\n"
     )
     assert guard.run_tests([str(path)]) == (0 if accepted else 1)
+
+
+def test_local_source_inventory_follows_referenced_files_and_contract():
+    contract = 'docs/change-contracts/met40-formation-evidence-context.md'
+    test = 'tests/test_met40_formation_evidence_contract.py'
+    reader = 'src/vorming/processing_evidence_store_v1.py'
+    for changed in ([reader], [contract], [contract, reader]):
+        assert guard.inventory_tests(changed) == [test]
+    assert guard.inventory_tests(['src/unrelated.py']) == []

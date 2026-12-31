@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from src.console_error import ConsoleError
+from src.console_read_snapshot_v1 import detached_document_reads
 from src.console_presentation_v1 import ERROR_COPY
 from src.operations_console_v1 import OperationsConsole, PRE_REVIEW_BLOCKED
 from src.vorming.processing_diagnostics_v1 import (
@@ -24,15 +25,21 @@ def install_document_insight_routes(
     require: Callable[[Request], dict[str, Any]],
     read_evidence: Callable[[OperationsConsole, str], bytes],
 ) -> None:
-    @app.get("/inzicht/document/passages")
-    def review_passages_export(request: Request, document: str = "", format: str = "json") -> Response:
+    def assigned_document(request: Request, document: str):
         account = require(request)
         if "reviewer" not in set(account.get("roles") or []):
             raise ConsoleError("reviewer_role_required")
         snapshot_id = document.strip()
+        if not snapshot_id:
+            raise ConsoleError("unknown_snapshot")
         envelope = state._envelope(snapshot_id)
         if account["account_id"] not in (envelope.get("named_reviewers") or []):
             raise ConsoleError("reviewer_not_named_on_snapshot")
+        return snapshot_id, envelope, account
+
+    @app.get("/inzicht/document/passages")
+    def review_passages_export(request: Request, document: str = "", format: str = "json") -> Response:
+        snapshot_id, envelope, _ = assigned_document(request, document)
         if format not in {"json", "csv"}:
             return JSONResponse({"error": "unsupported_export_format"}, status_code=400)
         objects, revision = state.snapshot_objects_and_revision(snapshot_id)
@@ -57,14 +64,10 @@ def install_document_insight_routes(
 
     @app.get("/inzicht/document/verwerkingsbewijs")
     def review_processing_evidence_export(request: Request, document: str = "") -> Response:
-        account = require(request)
-        if "reviewer" not in set(account.get("roles") or []):
-            raise ConsoleError("reviewer_role_required")
-        snapshot_id = document.strip()
-        envelope = state._envelope(snapshot_id)
-        if account["account_id"] not in (envelope.get("named_reviewers") or []):
-            raise ConsoleError("reviewer_not_named_on_snapshot")
+        snapshot_id, _, _ = assigned_document(request, document)
         payload = read_evidence(state, snapshot_id)
+        with detached_document_reads():
+            assigned_document(request, snapshot_id)
         filename = re.sub(r"[^A-Za-z0-9_-]", "_", snapshot_id)
         return Response(payload, media_type="application/zip", headers={
             "Content-Disposition": f'attachment; filename="{filename}-processing-evidence.zip"',
@@ -73,15 +76,7 @@ def install_document_insight_routes(
 
     @app.get("/inzicht/document/diagnostiek", response_class=JSONResponse)
     def review_processing_diagnostics(request: Request, document: str = "") -> JSONResponse:
-        account = require(request)
-        if "reviewer" not in set(account.get("roles") or []):
-            raise ConsoleError("reviewer_role_required")
-        snapshot_id = document.strip()
-        if not snapshot_id:
-            raise ConsoleError("unknown_snapshot")
-        envelope = state._envelope(snapshot_id)
-        if account["account_id"] not in (envelope.get("named_reviewers") or []):
-            raise ConsoleError("reviewer_not_named_on_snapshot")
+        snapshot_id, _, account = assigned_document(request, document)
         envelope = state._processing_history_envelope(snapshot_id)
         objects = state.snapshot_objects(snapshot_id)
         pre_review_blocked = envelope.get("publication_eligibility") == PRE_REVIEW_BLOCKED
@@ -112,15 +107,7 @@ def install_document_insight_routes(
 
     @app.get("/inzicht/document/detaildiagnostiek", response_class=JSONResponse)
     def review_processing_diagnostics_detail(request: Request, document: str = "") -> JSONResponse:
-        account = require(request)
-        if "reviewer" not in set(account.get("roles") or []):
-            raise ConsoleError("reviewer_role_required")
-        snapshot_id = document.strip()
-        if not snapshot_id:
-            raise ConsoleError("unknown_snapshot")
-        envelope = state._envelope(snapshot_id)
-        if account["account_id"] not in (envelope.get("named_reviewers") or []):
-            raise ConsoleError("reviewer_not_named_on_snapshot")
+        snapshot_id, envelope, _ = assigned_document(request, document)
         objects = state.snapshot_objects(snapshot_id)
         payload = {
             "snapshot_id": snapshot_id,

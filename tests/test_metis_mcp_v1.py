@@ -340,6 +340,12 @@ def test_processing_evidence_uses_only_current_object_versions(monkeypatch):
     }
 
     class Console:
+        workflow_document_store = object()
+
+        def _processing_history_envelope(self, snapshot_id):
+            assert snapshot_id == "snap-1"
+            return dict(envelope, processing_attempts=[{"attempt_id": "stored"}])
+
         def _envelope(self, snapshot_id):
             assert snapshot_id == "snap-1"
             return envelope
@@ -351,7 +357,8 @@ def test_processing_evidence_uses_only_current_object_versions(monkeypatch):
 
     captured = {}
 
-    def fake_processing_evidence_tables(*, snapshot_id, revision, envelope, objects):
+    def fake_processing_evidence_tables(*, snapshot_id, revision, envelope, objects, **readers):
+        assert envelope["processing_attempts"] == [{"attempt_id": "stored"}]
         captured["objects"] = objects
         return {"forensic_trace": []}, []
 
