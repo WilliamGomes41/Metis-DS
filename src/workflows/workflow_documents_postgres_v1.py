@@ -71,25 +71,36 @@ DOCUMENT_CARD_COLUMNS = """d.snapshot_id,d.document_id,d.logical_document_id,d.s
                            {envelope}->'named_reviewers' AS named_reviewers,
                            """ + REVIEWERS_CONSISTENT + """ AS reviewers_consistent"""
 
-# Task summaries keep the latest attempt first. Embedded histories append it.
+# Both summaries expose the latest attempt first. A document with task storage
+# can legitimately have no task summary until its first reservation.
 LATEST_ATTEMPT = """
         LEFT JOIN workflow.processing_document_summaries p ON p.snapshot_id=d.snapshot_id
-        CROSS JOIN LATERAL (VALUES (CASE WHEN d.processing_storage_version=1
-            THEN p.payload->'processing_attempts'->0
-            ELSE doc.payload->'processing_attempts'->-1 END)) latest(attempt)
+        CROSS JOIN LATERAL (VALUES (
+            (CASE WHEN d.processing_storage_version=1 THEN COALESCE(p.payload, '{"processing_attempts":[]}'::jsonb)
+                  ELSE d.source_selection_summary END)->'processing_attempts'
+        )) latest(attempts)
 """
 
 
+def _status_rows(cursor):
+    rows = cursor.fetchall()
+    for row in rows:
+        if not row.pop("summary_ready"):
+            raise WorkflowDocumentStoreError("workflow_source_summary_backfill_required")
+    return rows
+
+
 def document_card_rows(con, snapshot_ids):
-    return con.execute(f"""
+    return _status_rows(con.execute(f"""
         SELECT {DOCUMENT_CARD_COLUMNS.format(envelope='doc.payload')},
-               latest.attempt->>'state' AS receipt_attempt_state
+               jsonb_typeof(latest.attempts)='array' AS summary_ready,
+               latest.attempts->0->>'state' AS receipt_attempt_state
         FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
         {CURRENT_DOCUMENT}
         {LATEST_ATTEMPT}
     """ + (" WHERE d.snapshot_id=ANY(%s)" if snapshot_ids is not None else "")
         + " ORDER BY d.acquired_at,d.snapshot_id",
-        ((snapshot_ids,) if snapshot_ids is not None else ())).fetchall()
+        ((snapshot_ids,) if snapshot_ids is not None else ())))
 
 
 def document_summary_rows(con, limit):
@@ -97,17 +108,18 @@ def document_summary_rows(con, limit):
     documents = "workflow.documents" if limit is None else """
         (SELECT * FROM workflow.documents ORDER BY acquired_at,snapshot_id LIMIT %s)
     """
-    return con.execute(f"""
+    return _status_rows(con.execute(f"""
         SELECT {STATUS_COLUMNS},
-               latest.attempt->>'state' AS latest_processing_state,
-               latest.attempt->>'expires_at' AS latest_processing_expires_at,
+               jsonb_typeof(latest.attempts)='array' AS summary_ready,
+               latest.attempts->0->>'state' AS latest_processing_state,
+               latest.attempts->0->>'expires_at' AS latest_processing_expires_at,
                {NAMED_REVIEWERS},
                {REVIEWERS_CONSISTENT.format(envelope="doc.payload")} AS reviewers_consistent
         FROM {documents} d
         {CURRENT_DOCUMENT}
         {LATEST_ATTEMPT}
         ORDER BY d.acquired_at,d.snapshot_id
-    """, ((limit,) if limit is not None else ())).fetchall()
+    """, ((limit,) if limit is not None else ())))
 
 
 def document_cards_from_rows(rows):

@@ -141,3 +141,53 @@ def test_current_workboard_requires_source_bytes_even_with_retained_extraction(t
         assert after['review_duties'] == 0
     finally:
         source.write_bytes(original)
+
+
+@pytest.mark.parametrize('archived', [False, True])
+@pytest.mark.parametrize('mode', ['legacy', 'compact'])
+def test_review_projection_reads_current_document_once_when_missing(tmp_path, production_console, monkeypatch, archived, mode):
+    from src.workflows.review_card_inputs_postgres_v1 import _document
+    if archived:
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=False)
+    console, users, sid, _ = _system(tmp_path, production_console=production_console)
+    store = console.workflow_document_store
+    monkeypatch.setattr(console, 'review_card_read_mode', mode, raising=False)
+    actor = users['reviewer_a']['account_id']
+    expected = console.review_workboard_summaries(actor, metadata_only=True)
+    assert sid in expected
+    with store._connect() as con:
+        card = _document(con, sid)
+        con.execute("""
+            CREATE SEQUENCE workflow.review_reads MINVALUE 0 START 0;
+            ALTER FUNCTION workflow.current_document_envelope(workflow.documents) RENAME TO measured_document;
+            CREATE FUNCTION workflow.current_document_envelope(d workflow.documents)
+            RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+            BEGIN
+                PERFORM nextval('workflow.review_reads');
+                RETURN workflow.measured_document(d);
+            END $$;
+        """)
+        con.execute("SELECT nextval('workflow.review_reads')")
+        assert _document(con, sid, preparation=True) == card
+        con.execute("ALTER TABLE workflow.documents DISABLE TRIGGER USER")
+        con.execute("UPDATE workflow.documents SET review_card_envelope=NULL,review_read_envelope=NULL WHERE snapshot_id=%s", (sid,))
+        con.execute("ALTER TABLE workflow.documents ENABLE TRIGGER USER")
+        assert _document(con, sid) is None
+        assert con.execute("SELECT last_value FROM workflow.review_reads").fetchone()['last_value'] == 0
+        restored = _document(con, sid, preparation=True)
+        assert restored['_source_identity'] == card['_source_identity']
+        assert restored['named_reviewers'] == card['named_reviewers']
+        prepared = con.execute("SELECT last_value FROM workflow.review_reads").fetchone()['last_value']
+    assert console.review_workboard_summaries(actor, metadata_only=True) == expected
+    with store._connect() as con:
+        total = con.execute("SELECT last_value FROM workflow.review_reads").fetchone()['last_value']
+        assert _document(con, sid) is None
+    assert (prepared, total - prepared) == (1, 1)
+    with store._connect() as con:
+        assert con.execute("DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s AND account_id=%s",
+                           (sid, actor)).rowcount == 1
+        before = con.execute("SELECT last_value FROM workflow.review_reads").fetchone()['last_value']
+    assert console.review_workboard_summaries(actor, metadata_only=True) == {}
+    with store._connect() as con:
+        assert con.execute("SELECT last_value FROM workflow.review_reads").fetchone()['last_value'] == before

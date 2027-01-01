@@ -344,3 +344,48 @@ def test_registration_cannot_create_inline_receipt(tmp_path, production_console,
     monkeypatch.setattr(document_registration_v1, "create_registration", reject)
     console, sid, *_ = received(tmp_path, production_console, monkeypatch)
     assert console._envelope(sid)["_document_inputs"]["layout"] == 1
+
+
+def test_archived_status_does_not_read_inline_attempts(tmp_path, production_console, monkeypatch):
+    from tests.historical_receipt_support import historical_receipt, seed_archive_fields
+    historical_receipt(monkeypatch, tasks=False)
+    console, sid, _, *_ = received(tmp_path, production_console, monkeypatch)
+    store = console.workflow_document_store
+    seed_archive_fields(store, sid, processing_attempts=[
+        {"state": "running", "expires_at": "2026-10-25T10:00:00Z"},
+        {"state": "failed", "expires_at": "2026-10-26T10:00:00Z"},
+    ])
+    expected, = store.list_document_cards([sid])
+    assert "processing_blocker" not in expected
+    # Keep the trigger-built summary, hide archived history from metadata reads.
+    with store._connect() as con:
+        con.execute("""
+            ALTER FUNCTION workflow.current_document_envelope(workflow.documents) RENAME TO complete_document;
+            CREATE FUNCTION workflow.current_document_envelope(d workflow.documents)
+            RETURNS jsonb LANGUAGE SQL STABLE AS $$
+                SELECT workflow.complete_document(d) - 'processing_attempts'
+            $$;
+        """)
+    summary, = store.list_document_summaries(limit=1)
+    assert summary["latest_processing_state"] == "failed"
+    assert summary["latest_processing_expires_at"] == "2026-10-26T10:00:00Z"
+    assert store.list_document_cards([sid]) == [expected]
+
+
+def test_missing_archive_summary_cannot_hide_work(tmp_path, production_console, monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    historical_receipt(monkeypatch, tasks=False)
+    console, sid, actor, *_ = received(tmp_path, production_console, monkeypatch)
+    store = console.workflow_document_store
+    console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id="archive",
+                                     expected_revision=console.objects_revision(sid))
+    with store._connect() as con:
+        con.execute("ALTER TABLE workflow.documents DISABLE TRIGGER refresh_source_selection_summary")
+        con.execute("UPDATE workflow.documents SET source_selection_summary=NULL WHERE snapshot_id=%s", (sid,))
+        con.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        con.execute("ALTER TABLE workflow.documents ENABLE TRIGGER refresh_source_selection_summary")
+    for read in (store.list_document_cards, store.list_document_summaries):
+        with pytest.raises(WorkflowDocumentStoreError, match="workflow_source_summary_backfill_required"):
+            read()
