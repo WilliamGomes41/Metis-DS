@@ -2,6 +2,7 @@
 
 # release-control-evidence: scope/belofte kwaliteit toegang releasebewijs
 """
+from tests.historical_document_inputs import seed_compact_history
 from tests.test_operational_document_inputs_postgres import incomplete_document  # noqa: F401
 
 
@@ -98,7 +99,7 @@ def test_compact_document_assessment_uses_captured_immutable_inputs_without_full
     console, sid, _, reviewer = incomplete_document
     store = console.workflow_document_store
     expected = console.processing_status(sid)
-    store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+    seed_compact_history(store, sid)
     with console.document_read_operation(), monkeypatch.context() as forbidden:
         def no_archive_reload(*args, **kwargs):
             raise AssertionError('Prepared document scope reads its captured immutable inputs')
@@ -118,7 +119,7 @@ def test_complete_document_attempts_remain_bound_to_captured_snapshot(incomplete
     from src.console_presentation_v1 import _review_formation_notice
     console, sid, author, reviewer = incomplete_document
     store = console.workflow_document_store
-    store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+    seed_compact_history(store, sid)
     expected = console.processing_status(sid)
     native = store.formation_input
     changed = []

@@ -8,6 +8,7 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+from tests.historical_document_inputs import seed_compact_history
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from uuid import uuid4
@@ -373,7 +374,7 @@ def test_annotation_backup_restores_history_pending_commands_and_ownership(tmp_p
         assert original['workflow_tables']['review_events']
         history = original['formation_recovery']['tables']
         assert len(history['processing_attempts']) == 1
-        store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+        seed_compact_history(store, sid)
         assert layout() == (1, 1)
     state=adapter.export_state()
     if storage == 'cutover':

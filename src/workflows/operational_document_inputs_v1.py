@@ -1,11 +1,9 @@
 """The existing document aggregate's compact representation and explicit inputs.
 
-Preparation is independent; admission is a representation-only CAS on the same
-row/identity/lock as every other document command. Reads never migrate data.
+Only new receipts enter compact storage here. Reads never migrate data.
 """
 from copy import deepcopy
-from dataclasses import dataclass
-from src.workflows.formation_evidence_contract_v1 import PreparedOperationalWrite, replay_reference
+from src.workflows.formation_evidence_contract_v1 import PreparedOperationalWrite
 import json
 
 from src.workflows.processing_archives_v1 import encoded, digest, TREE_FIELDS
@@ -50,10 +48,10 @@ def _initial_refs(envelope):
     }
 
 
-def _archive_input(tasks, envelope, revision, kind, payload, *, ordinal=None, historical=False):
+def _archive_input(tasks, envelope, revision, kind, payload, *, ordinal=None):
     # Live quality runs use their ordinal alone. Preserve the existing archive keys.
     prefix = 'operation-tree-' if kind == 'tree_formation' else 'operation-'
-    if ordinal is None or historical:
+    if ordinal is None:
         prefix += digest(revision)[:16] + '-'
     if ordinal is not None:
         prefix += str(ordinal) + '-'
@@ -83,12 +81,6 @@ def metadata(envelope):
     return {k:deepcopy(v) for k,v in envelope.items() if k not in SCALARS.keys() | HEAVY | EPHEMERAL}
 
 
-@dataclass(frozen=True)
-class PreparedOperationalInputs:
-    snapshot_id: str
-    capture_text: str
-
-
 class OperationalDocumentInputs:
     def admit_new_document_locked(self,con,snapshot_id):
         """Atomic new, unformed receipt only; never migrate an existing row."""
@@ -104,135 +96,6 @@ class OperationalDocumentInputs:
             (snapshot_id,encoded(metadata(envelope)),encoded(refs),encoded(capture)))
         con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute('UPDATE workflow.documents SET document_storage_version=1,revision=revision+1 WHERE snapshot_id=%s',(snapshot_id,))
-
-    def prepare_operational_inputs(self, snapshot_id):
-        if workflow_transaction_active():
-            fail('requires_independent_transaction')
-        from src.workflows.formation_task_store_v1 import FormationTaskStore
-        tasks = FormationTaskStore(self)
-        with self._connect() as con:
-            con.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
-            capture = con.execute(CAPTURE,(snapshot_id,)).fetchone()
-            if capture is None:
-                fail('document_missing')
-            if capture['document_storage_version'] != 0:
-                fail('already_admitted')
-            envelope = self.get_envelope(snapshot_id, connection=con)
-            if envelope is None:
-                fail("document_missing")
-        attempts=envelope.get('processing_attempts') or []
-        if any(a.get('state')=='running' for a in attempts):
-            fail('processing_in_progress')
-        if envelope.get('processing_storage')!='task-v1' and attempts:
-            from datetime import datetime
-            try:
-                ordered=sorted(attempts,key=lambda a:(datetime.fromisoformat(a['started_at'].replace('Z','+00:00')),a['attempt_id']))
-            except (KeyError,TypeError,ValueError) as error:
-                raise WorkflowDocumentStoreError('document_inputs_legacy_attempt_incompatible') from error
-            if [a['attempt_id'] for a in ordered]!=[a['attempt_id'] for a in attempts]:
-                fail('legacy_attempt_order_incompatible')
-            # Inactive, exact copies. The old inline owner stays authoritative
-            # until the same row CAS selects format v1; no old attempt is run.
-            with self._connect() as con:
-                conflict=con.execute("SELECT 1 FROM workflow.documents d CROSS JOIN LATERAL jsonb_array_elements(COALESCE(d.envelope_payload->'processing_attempts','[]'::jsonb)) a JOIN workflow.processing_attempts existing ON existing.attempt_id=a->>'attempt_id' WHERE d.snapshot_id=%s AND (existing.snapshot_id<>d.snapshot_id OR existing.command_id IS DISTINCT FROM a->>'command_id') LIMIT 1",(snapshot_id,)).fetchone()
-                if conflict:
-                    fail('legacy_attempt_owner_conflict')
-                con.execute("INSERT INTO workflow.processing_attempts(attempt_id,snapshot_id,command_id,started_at,object_generation,payload) "
-                    "SELECT a->>'attempt_id',d.snapshot_id,a->>'command_id',(a->>'started_at')::timestamptz,d.object_generation,a "
-                    "FROM workflow.documents d CROSS JOIN LATERAL jsonb_array_elements(COALESCE(d.envelope_payload->'processing_attempts','[]'::jsonb)) a "
-                    "WHERE d.snapshot_id=%s AND COALESCE(d.processing_storage_version,0)=0 "
-                    "ON CONFLICT(attempt_id) DO UPDATE SET payload=EXCLUDED.payload,record_version="
-                    "workflow.processing_attempts.record_version+CASE WHEN workflow.processing_attempts.payload=EXCLUDED.payload THEN 0 ELSE 1 END WHERE workflow.processing_attempts.snapshot_id=EXCLUDED.snapshot_id AND workflow.processing_attempts.command_id=EXCLUDED.command_id",
-                    (snapshot_id,))
-                after=con.execute(CAPTURE,(snapshot_id,)).fetchone()
-            if {k:v for k,v in after.items() if k!='attempts_token'}!={k:v for k,v in capture.items() if k!='attempts_token'}:
-                fail('stale_preparation')
-            capture=after
-        with self._connect() as con:
-            con.execute('INSERT INTO workflow.processing_attempt_inputs '
-                '(attempt_id,snapshot_id,command_id,started_at,record_version,state,kind,progress_made,payload) '
-                "SELECT attempt_id,snapshot_id,command_id,started_at,record_version,payload->>'state',payload->>'kind',"
-                "payload->'formation_progress_made'='true'::jsonb,workflow.processing_attempt_input_for(payload) "
-                'FROM workflow.processing_attempts WHERE snapshot_id=%s ON CONFLICT(attempt_id) DO NOTHING',(snapshot_id,))
-        latest=next(reversed(envelope.get('processing_attempts') or []),{})
-        if (capture['formation_evidence_id'] is None and (latest.get('diagnostic') or {}).get('validator_input_ref')
-                and envelope.get('semantic_replay')):
-            fail('legacy_formation_preparation_required')
-        refs = _initial_refs(envelope)
-        revision = encoded(capture)
-        if envelope.get('semantic_replay'):
-            refs['formation_variant'] = 'semantic'
-        elif envelope.get('decision_graph'):
-            refs['formation_variant'] = 'tree'
-        if envelope.get('human_formation_ref'):
-            refs.update(formation_variant='human', human=deepcopy(envelope['human_formation_ref']))
-        records=[]
-        replay=envelope.get('semantic_replay')
-        if replay is not None and not isinstance(replay,dict):
-            fail('replay_invalid')
-        if replay:
-            refs['replay'] = _archive_input(tasks, envelope, revision, 'semantic_replay', replay)
-            records.append(('semantic_replay',0,refs['replay']))
-        for ordinal,run in enumerate(envelope.get('quality_processing_runs') or []):
-            ref = _archive_input(tasks, envelope, revision, 'quality_processing_run', run,
-                                 ordinal=ordinal, historical=True)
-            records.append(('quality_processing_run',ordinal,ref))
-            refs['quality']=ref
-        has_tree = _retain_tree(tasks, envelope, revision, refs)
-        if has_tree:
-            records.append(('tree_formation', 0, refs['tree']))
-        extraction=envelope.get('prepared_source_extraction')
-        extraction_header=None
-        if 'prepared_source_extraction' in envelope:
-            from src.vorming.source_extraction_record_v1 import stored_extraction
-            if stored_extraction(envelope) is None:
-                fail('extraction_incompatible')
-            with self._connect() as con:
-                tasks._immutable(con,'prepared_extraction_versions','record_hash',extraction['record_hash'],
-                    ['snapshot_id'],[snapshot_id],extraction)
-            refs['extraction_hash']=extraction['record_hash']
-            extraction_header={k:deepcopy(v) for k,v in extraction.items() if k not in {'fragments','docling_record'}}
-        notice=({'provider_evidence':{'formation_incomplete':
-            (replay.get('provider_evidence') or {}).get('formation_incomplete')}} if replay else {})
-        # Persist only owner-verified metadata/indexes before taking the
-        # document command lock. An altered carrier can never replace this plan.
-        with self._connect() as con:
-            con.execute('DELETE FROM workflow.document_processing_records WHERE snapshot_id=%s',(snapshot_id,))
-            for kind,ordinal,ref in records:
-                con.execute('INSERT INTO workflow.document_processing_records(snapshot_id,kind,ordinal,archive_id,reference) '
-                    'VALUES(%s,%s,%s,%s,%s::jsonb)',(snapshot_id,kind,ordinal,ref['archive_id'],encoded(ref)))
-        with self._connect() as con:
-            con.execute('INSERT INTO workflow.document_inputs(snapshot_id,metadata,refs,extraction_header,notice,'
-                'prepared_capture,prepared_quality_count,prepared_has_replay,prepared_has_tree) '
-                'VALUES(%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s,%s) '
-                'ON CONFLICT(snapshot_id) DO UPDATE SET metadata=EXCLUDED.metadata,refs=EXCLUDED.refs,'
-                'extraction_header=EXCLUDED.extraction_header,notice=EXCLUDED.notice,prepared_capture=EXCLUDED.prepared_capture,'
-                'prepared_quality_count=EXCLUDED.prepared_quality_count,prepared_has_replay=EXCLUDED.prepared_has_replay,prepared_has_tree=EXCLUDED.prepared_has_tree',
-                (snapshot_id,encoded(metadata(envelope)),encoded(refs),encoded(extraction_header),encoded(notice),revision,
-                 len(envelope.get('quality_processing_runs') or []),bool(replay),has_tree))
-        return PreparedOperationalInputs(snapshot_id,revision)
-
-    def activate_operational_inputs(self, prepared):
-        if not isinstance(prepared,PreparedOperationalInputs):
-            fail('preparation_invalid')
-        with self._connect() as con:
-            with con.transaction():
-                con.execute('SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE',
-                            (prepared.snapshot_id,)).fetchone()
-                row=con.execute(CAPTURE,(prepared.snapshot_id,)).fetchone()
-                if row is None or encoded(row)!=prepared.capture_text:
-                    fail('stale_preparation')
-                stored=con.execute('SELECT metadata,refs,extraction_header,notice,prepared_capture,prepared_quality_count,prepared_has_replay,prepared_has_tree '
-                    'FROM workflow.document_inputs WHERE snapshot_id=%s',(prepared.snapshot_id,)).fetchone()
-                if stored is None or encoded(stored['prepared_capture'])!=prepared.capture_text:
-                    fail('preparation_changed')
-                counts=con.execute("SELECT count(*) FILTER(WHERE kind='quality_processing_run') AS quality,"
-                    "count(*) FILTER(WHERE kind='semantic_replay') AS replay,count(*) FILTER(WHERE kind='tree_formation') AS tree FROM workflow.document_processing_records "
-                    "WHERE snapshot_id=%s",(prepared.snapshot_id,)).fetchone()
-                if counts['quality']!=stored['prepared_quality_count'] or counts['replay']!=int(stored['prepared_has_replay']) or counts['tree']!=int(stored['prepared_has_tree']):
-                    fail('membership_incomplete')
-                con.execute('UPDATE workflow.documents SET document_storage_version=1,processing_storage_version=1,revision=revision+1,'
-                    'formation_evidence_id=formation_evidence_id WHERE snapshot_id=%s',(prepared.snapshot_id,))
 
     def formation_input(self, envelope, *, trace_only=False):
         """Explicit current intrinsic inputs, never historical provider bodies."""

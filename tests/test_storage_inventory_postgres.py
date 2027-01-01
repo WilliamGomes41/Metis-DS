@@ -5,6 +5,7 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+from tests.historical_document_inputs import seed_compact_history
 import json
 
 import psycopg
@@ -37,7 +38,7 @@ def test_new_writer_and_explicit_cutover(tmp_path, production_console, complete_
             con.execute("DELETE FROM workflow.documents WHERE false")
         con.rollback()
         if layout == "legacy":
-            store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+            seed_compact_history(store, sid)
         after = inventory(con)
         assert after["total"] == before["total"] == 1
         assert after["documents"]["1"]["1"] == 1

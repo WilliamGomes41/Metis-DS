@@ -9,6 +9,7 @@
 # release-control-evidence: releasebewijs
 """
 
+from tests.historical_document_inputs import seed_compact_history
 from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 from dataclasses import replace
@@ -458,7 +459,7 @@ def test_new_source_context_is_staged_and_switches_only_with_activation(tmp_path
     console.reextract_unpublished(actor_id=actor, snapshot_id=sid)
     store = console.workflow_document_store
     if compact:
-        store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+        seed_compact_history(store, sid)
     def active():
         with store._connect() as con:
             return con.execute('SELECT formation_evidence_id,review_source_ref,'
