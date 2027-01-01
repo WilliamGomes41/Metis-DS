@@ -367,7 +367,7 @@ class _PostgresBadgeCountsMixin:
                              FROM unnest(ARRAY['content_kind','binary_path','immutable_storage_locator',
                                'prepared_source_extraction','decision_tree_formation','decision_unit_contract',
                                'decision_graph','decision_graph_evidence','decision_graph_reviews',
-                               '_document_inputs','logical_document_id','working_revision_id']) k
+                               '_document_inputs','processing_storage','logical_document_id','working_revision_id']) k
                              WHERE doc.payload ? k), '{{}}'::jsonb)
                            || jsonb_build_object('quality_processing_runs', COALESCE((
                                SELECT jsonb_agg((SELECT jsonb_object_agg(k,a->k)
