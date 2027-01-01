@@ -7,7 +7,9 @@ from copy import deepcopy
 
 from src.console_error import ConsoleError
 from src.vorming.semantic_replay_v1 import stable_json_hash
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
+from src.workflows.workflow_documents_postgres_v1 import (
+    WorkflowDocumentStoreError, insert_restored_documents, json_text, restore_document_pins,
+)
 from src.workflows.review_source_records_v1 import ReviewSourceRecords
 from src.workflows.processing_archives_v1 import ProcessingArchives
 from src.workflows.processing_archive_inputs_v1 import ProcessingArchiveInputs
@@ -23,6 +25,9 @@ def integrity(value, expected, code="formation_record_integrity_failed"):
 
 
 class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, ProcessingArchives, formation_evidence_v1.FormationEvidence):
+    insert_restored_documents = staticmethod(insert_restored_documents)
+    restore_document_pins = staticmethod(restore_document_pins)
+
     def __init__(self, document_store):
         self.documents = document_store
 

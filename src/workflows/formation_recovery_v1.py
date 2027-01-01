@@ -5,9 +5,6 @@ uses existing immutable root seal guards and validates the retained proof again.
 """
 import json
 from contextlib import contextmanager
-from src.workflows.workflow_documents_postgres_v1 import (
-    WorkflowDocumentStoreError, insert_restored_documents, restore_document_pins,
-)
 from copy import deepcopy
 
 from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError, _json_safe
@@ -329,7 +326,9 @@ def _validate_annotations(con, contexts):
 def restore(con, state, store):
     """Insert native documents and their dependencies before restoring the sealed inputs."""
     section = validate(state)
-    yield insert_restored_documents
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+    yield FormationTaskStore.insert_restored_documents
     if section is None:
         return
     if not available(con):
@@ -347,9 +346,17 @@ def restore(con, state, store):
     # require their annotation seals to exist before the proof root is inserted.
     human_refs = {}
     before_seal = tuple(table for table in TABLES if table not in AFTER_SEAL)
-    for group in (before_seal, AFTER_SEAL):
+    # Terminal automated attempts predate annotation ownership. Running and
+    # human attempts must pass the ownership and seal guards after restoration.
+    for early, group in ((True, ('processing_attempts',)), (False, before_seal), (False, AFTER_SEAL)):
         for table in group:
             for row in section['tables'][table]:
+                if table == 'processing_attempts':
+                    attempt = row['payload']
+                    prior = (attempt.get('kind') not in ('human_annotation_source', 'human_annotation_build')
+                             and attempt.get('state') in ('failed', 'succeeded', 'interrupted', 'incomplete_budget'))
+                    if prior != early:
+                        continue
                 if table == 'document_inputs' and row['refs'].get('human'):
                     refs = row['refs']
                     human_refs[row['snapshot_id']] = refs
@@ -365,10 +372,9 @@ def restore(con, state, store):
                     if not root['sealed']:
                         fail('unsealed_root')
                     con.execute(f'UPDATE workflow.{table} SET sealed=true WHERE {key}=%s', (root[key],))
-    from src.workflows.formation_task_store_v1 import FormationTaskStore
     originals = {row['snapshot_id']: row for row in state['workflow_tables']['documents']}
     try:
-        restore_document_pins(con, section['documents'], originals, DOCUMENT_PINS, human_refs)
+        FormationTaskStore.restore_document_pins(con, section['documents'], originals, DOCUMENT_PINS, human_refs)
     except WorkflowDocumentStoreError as error:
         raise PublicationChainRecoveryError(str(error)) from error
     for table in reversed(FACT_TABLES):

@@ -237,22 +237,25 @@ def test_new_binding_is_rechecked_at_transform_and_admission(ancillary_metadata)
     assert (target['metadata'].get('admission') or {}).get('gate_result') != 'allowed'
 
 
-def test_console_persists_independence_quarantine_and_failed_replacement(tmp_path, monkeypatch, *, production_console):
-    _replacement_story(tmp_path, production_console, historical=True)
+def test_console_persists_independence_quarantine_and_failed_replacement(tmp_path, *, production_console):
+    _replacement_story(tmp_path, production_console, partial=True)
 
 
 def test_empty_quarantine_does_not_replace_active_evidence(tmp_path, production_console):
-    _replacement_story(tmp_path, production_console, historical=False)
+    _replacement_story(tmp_path, production_console, partial=False)
 
 
-def _replacement_story(tmp_path, production_console, *, historical):
+def _replacement_story(tmp_path, production_console, *, partial):
     import json
     from src.operations_console_v1 import ConsoleError
     from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing, PASSAGE_FORMATION_MODE_ENV
     from src.vorming.llm_provider_v1 import LLM_API_KEY_ENV, LLM_MODEL_ENV
     from src.vorming.source_bound_fields_v3 import MODE
     from tests.test_recommendation_context_v3 import response_for
-    mode = ['borrowed' if historical else 'valid']
+    mode = ['borrowed' if partial else 'valid']
+    # Preserve independent work so the first rejected candidate can be quarantined.
+    independent = 'Bespreek de voorkeuren.'
+    extra = f'<p>{independent}</p>' if partial else ''
     calls = []
     def post(url, headers, payload, timeout):
         calls.append(payload)
@@ -267,6 +270,8 @@ def _replacement_story(tmp_path, production_console, *, historical):
                 p['objects'][0]['recommendation_semantics'].update(
                     strength='strong', strength_status='explicit', strength_evidence={
                         'block_id': owner['block_id'], 'literal': 'Sterk – tegen', 'occurrence': None})
+                if partial:
+                    p['objects'] += response_for(payload, independent)['objects']
         return {'status': 'completed', 'output': [{'type': 'message', 'content': [
             {'type': 'output_text', 'text': json.dumps(p)}]}]}
     env = {PASSAGE_FORMATION_MODE_ENV: MODE, LLM_API_KEY_ENV: 'test', LLM_MODEL_ENV: 'a07-test'}
@@ -278,11 +283,11 @@ def _replacement_story(tmp_path, production_console, *, historical):
     author = c.create_account(username='author', password='test-password-strong', roles=('researcher',))
     reviewer = c.create_account(username='reviewer', password='test-password-strong', roles=('reviewer',))
     receipt = c.ingest(actor_id=author['account_id'], filename='a07.html',
-        data=f'<html><body><h1>Aanbevelingen</h1><p>Vermijd behandeling A. Sterk – tegen</p><p>{CORE}</p></body></html>'.encode(),
+        data=f'<html><body><h1>Aanbevelingen</h1><p>Vermijd behandeling A. Sterk – tegen</p><p>{CORE}</p>{extra}</body></html>'.encode(),
         content_type='text/html', ingest_kind='new', title='A07 synthetic', version='1', date='2026-10-11',
         live_url='', class_='richtlijn', family='a07', named_reviewers=[reviewer['account_id']])
     sid = receipt['snapshot_id']
-    if not historical:
+    if not partial:
         stored = c.snapshot_objects(sid, include_blocked=True)
         b = next(o for o in stored if (o.get('metadata') or {}).get('source_bound_fields'))
         assert b['metadata']['admission']['gate_result'] == 'allowed'
@@ -310,15 +315,19 @@ def _replacement_story(tmp_path, production_console, *, historical):
     assert not any((o.get('metadata') or {}).get('admission', {}).get('gate_result') == 'allowed' and CORE in (o.get('content') or {}).get('clean_text', '') and (o.get('governance') or {}).get('validation_status') != 'superseded' for o in current)
     from src.vorming.source_accountability_v1 import evidence_of
     assert any(CORE in (evidence_of(o).get('text') or '') for o in quarantined)
-    assert 'recommendation_strength_evidence_not_applicable' in json.dumps(c._processing_history_envelope(sid))
-    from src.vorming.processing_evidence_export_v1 import processing_evidence_tables
-    tables, _ = processing_evidence_tables(snapshot_id=sid, revision='test',
-        envelope=c._processing_history_envelope(sid), objects=quarantined)
+    assert any(independent in (o.get('content') or {}).get('clean_text', '') and
+               (o.get('metadata') or {}).get('admission', {}).get('gate_result') == 'allowed'
+               for o in current)
+    from src.vorming.processing_evidence_export_v1 import processing_evidence_inputs, processing_evidence_tables
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    inputs = processing_evidence_inputs(c, sid, task_store=FormationTaskStore)
+    assert 'recommendation_strength_evidence_not_applicable' in json.dumps(inputs['envelope'])
+    tables, _ = processing_evidence_tables(snapshot_id=sid, revision='test', objects=quarantined, **inputs)
     findings = [r['finding']['strength_applicability'] for r in tables['formation_findings']
                 if r['reason_code'] == 'recommendation_strength_evidence_not_applicable']
     assert findings and all(f['outcome'] == 'absent' and f['reference_applicable'] is False for f in findings)
     from src.workflows.formation_evidence_contract_v1 import activation_replay
-    before_replay = activation_replay(c._processing_history_envelope(sid)['semantic_replay'])
+    before_replay = activation_replay(inputs['envelope']['semantic_replay'])
     mode[0] = 'fatal'; env[LLM_MODEL_ENV] = 'a07-fatal'
     with pytest.raises(ConsoleError):
         c.reextract_unpublished(actor_id=author['account_id'], snapshot_id=sid)

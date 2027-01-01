@@ -87,6 +87,7 @@ def test_withdrawn_projection_is_not_forced_back_to_published() -> None:
         "clinical_rereview_required": False,
         "acquired_at": "2026-09-16T11:00:00Z",
         "console_version": "repair2b-test",
+        "processing_storage": "task-v1",
     }
     objects = [{
         "object_id": f"{document_id}-object",
@@ -102,7 +103,7 @@ def test_withdrawn_projection_is_not_forced_back_to_published() -> None:
                 "VALUES(%s,%s,%s,%s,%s,%s,CURRENT_TIMESTAMP)",
                 (account_id, f"repair2b-{token}", "Repair 2b", ["researcher"], "salt", "hash"),
             )
-        store.write_bundle(envelope=envelope, objects=objects)
+        store.write_bundle(envelope=envelope, objects=objects, document_storage_admission=True)
 
         enriched = store.get_envelope(snapshot_id)
         assert enriched is not None
@@ -126,6 +127,7 @@ def test_withdrawn_projection_is_not_forced_back_to_published() -> None:
         # Intentionally reconcile from the stale pre-trigger envelope. PostgreSQL
         # owns the lifecycle identity projection and may enrich it independently.
         withdrawn = deepcopy(envelope)
+        withdrawn["_document_inputs"] = deepcopy(enriched["_document_inputs"])
         withdrawn.update({
             "state": "withdrawn",
             "published": False,
