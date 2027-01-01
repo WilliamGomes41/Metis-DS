@@ -1,5 +1,15 @@
 # Karakterisering ingest en reviewruimte
 
+## Document- en taakopslag op 1/1 (MET-265)
+
+Op `b68830df` slaagden de 35 scenario’s met Python 3.12 en PostgreSQL.
+In `operations_console_v1.py` vervielen vier terugvalkeuzes en een dubbele
+documentopvraag. De meting ging van 495 naar 490 uitgevoerde regels en van
+276 naar 272 niet-uitgevoerde regels. De aantallen vertakkingen gingen van
+86 naar 82 uitgevoerd en van 144 naar 140 gemist. Alle ongewijzigde regels
+behielden hun dekkingsstatus. De twee vereenvoudigde boomkeuzes werden
+beide uitgevoerd. De overige twaalf modules en alle schermreferenties bleven gelijk.
+
 ## Bronherstel bij compacte opslag (MET-456)
 
 Alle 35 scenario’s slaagden met Python 3.12 en PostgreSQL. Alleen de AST-hash van

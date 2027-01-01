@@ -37,6 +37,12 @@ def resume_components(envelope):
     diagnostic = latest.get("diagnostic") or {}
     if diagnostic.get("validator_input_ref"):
         return (diagnostic.get("semantic_identity") or {}).get("components") or {}
+    # A worker may have persisted the extraction before the first validator
+    # input. Only its running resume can use the task's reserved contract.
+    if (latest.get("kind") == "resume" and latest.get("state") == "running"
+            and diagnostic.get("staged_extraction_hash") and not diagnostic.get("semantic_identity")):
+        return {"semantic_contract_version": latest.get("reserved_semantic_contract_version") or "",
+                "model_id": (latest.get("processing_configuration") or {}).get("model")}
     return {}
 
 

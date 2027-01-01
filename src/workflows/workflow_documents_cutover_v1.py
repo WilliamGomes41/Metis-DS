@@ -428,7 +428,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             with self._connect() as con:
                 rows = con.execute(f"""
                     SELECT d.snapshot_id,d.title,d.source_version AS version,d.class,d.content_kind,
-                           d.publication_eligibility,((d.source_selection_summary - 'processing_attempts') || COALESCE(p.payload,'{{"processing_attempts":[]}}'::jsonb)) AS summary,
+                           d.publication_eligibility,d.source_selection_summary AS summary,p.payload AS task_summary,
                            (a.snapshot_id IS NOT NULL) AS annotation_source_prepared,
                            (a.snapshot_id IS NOT NULL AND a.current_seal_id IS NULL) AS annotation_unsealed,
                            EXISTS(SELECT 1 FROM workflow.document_objects o WHERE o.snapshot_id=d.snapshot_id)
@@ -451,6 +451,10 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 raise WorkflowDocumentStoreError('workflow_source_summary_backfill_required')
             if any(not row['reviewers_consistent'] for row in rows):
                 raise WorkflowDocumentStoreError('workflow_document_reviewers_authority_mismatch')
+            for row in rows:
+                # The document projection can outlive a removed task summary.
+                row['summary'].update(processing_attempts=[], ingest_observations=[])
+                row['summary'].update(row.pop('task_summary') or {})
             documents = [{**{k: v for k, v in row.items() if k not in {'summary', 'reviewers_consistent'}},
                           **{k: v for k, v in row['summary'].items() if k != 'schema_version' and k not in row}}
                          for row in rows]
