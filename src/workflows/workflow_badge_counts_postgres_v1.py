@@ -332,15 +332,13 @@ class _PostgresBadgeCountsMixin:
         try:
             with self.workflow_document_store._connect() as con:
                 if metadata_only:
-                    # The WP7 trigger derives this exact metadata in the same
-                    # document write. Old unprepared rows keep explicit lazy
-                    # compatibility; prepared rows never inspect their archive.
-                    envelope_column = ('COALESCE(d.review_card_envelope,d.review_read_envelope,workflow.current_document_envelope(d))'
-                        if getattr(self, 'review_card_read_mode', 'legacy') == 'compact' else
-                        'COALESCE(d.review_read_envelope,workflow.current_document_envelope(d))')
-                    columns = DOCUMENT_CARD_COLUMNS.format(envelope=envelope_column)
+                    # Evaluate the chosen projection once per assigned document, including a cache miss.
+                    card = "d.review_card_envelope," if getattr(self, 'review_card_read_mode', 'legacy') == 'compact' else ""
+                    columns = DOCUMENT_CARD_COLUMNS.format(envelope="doc.payload")
                     rows = con.execute(
                         f"SELECT {columns} FROM workflow.documents d "
+                        f"CROSS JOIN LATERAL (SELECT COALESCE({card}d.review_read_envelope,"
+                        "workflow.current_document_envelope(d)) AS payload OFFSET 0) doc "
                         "LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id WHERE EXISTS ("
                         "SELECT 1 FROM workflow.document_reviewers r WHERE r.snapshot_id=d.snapshot_id "
                         "AND r.account_id=%s) AND d.snapshot_id=COALESCE(%s,d.snapshot_id) "
