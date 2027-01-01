@@ -30,6 +30,7 @@ class TaskCheckpointWriter:
         self.store = FormationTaskStore(console.workflow_document_store)
         self.attempt_id = attempt["attempt_id"]
         self.expected_revision = attempt['expected_revision']
+        self.actor_id = attempt["actor_id"]
         with self.store.documents._connect() as con:
             if not formation_evidence_v1.available(con):
                 raise ConsoleError('formation_evidence_storage_required')
@@ -81,6 +82,8 @@ class TaskCheckpointWriter:
                 row = self.store.lock_attempt(con, self.snapshot_id, self.attempt_id)
                 active = assert_active({"processing_attempts": [row["payload"]]}, self.attempt_id, now())
                 if (active["source_hash"] != document["sha256"]
+                        or active["expected_revision"] != self.expected_revision
+                        or active["actor_id"] != self.actor_id
                         or active["source_version"] != document["version"]
                         or row["object_generation"] != document["object_generation"]
                         or active.get("processing_configuration") != self.configuration
@@ -246,11 +249,11 @@ class TaskCheckpointWriter:
                 raise ConsoleError("source_views_reference_invalid")
             active.setdefault("diagnostic",{})["source_views_ref"]=reference
             if not self.store.pin_checkpoint_source(con, self.snapshot_id, read_reference):
-                active_proof = con.execute('SELECT formation_evidence_id,document_storage_version FROM workflow.documents WHERE snapshot_id=%s',
-                    (self.snapshot_id,)).fetchone()
-                staged=(active.get('diagnostic') or {}).get('staged_extraction_hash')
-                if not active_proof or (active_proof['formation_evidence_id'] is None and not (
-                        active_proof['document_storage_version']==1 and staged==read_reference['extraction_hash'])):
+                # A staged successor is bound to the attempt until activation.
+                staged = active['diagnostic'].get('staged_extraction_hash')
+                if staged != read_reference['extraction_hash'] and not con.execute(
+                        'SELECT 1 FROM workflow.documents WHERE snapshot_id=%s AND formation_evidence_id IS NOT NULL',
+                        (self.snapshot_id,)).fetchone():
                     raise ConsoleError('processing_command_conflict')
             active['diagnostic']['review_source_ref'] = read_reference
             self.store.checkpoint(con,self.attempt_id,"source_views_pinned",{"source_views_ref":reference})
@@ -261,11 +264,6 @@ class TaskCheckpointWriter:
     def stage_extraction(self, record):
         """Keep active Review input intact while preparing a successor result."""
         from src.vorming.source_extraction_record_v1 import KEY, stored_extraction
-        with self.store.documents._connect() as con:
-            current = con.execute('SELECT formation_evidence_id,document_storage_version FROM workflow.documents WHERE snapshot_id=%s',
-                                  (self.snapshot_id,)).fetchone()
-        if not current or (current['formation_evidence_id'] is None and current['document_storage_version']==0):
-            return False
         stored_extraction({**self.source_envelope, KEY:record})
         if workflow_transaction_active():
             raise ConsoleError('formation_checkpoint_requires_independent_transaction')

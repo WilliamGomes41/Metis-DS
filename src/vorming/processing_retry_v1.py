@@ -130,7 +130,9 @@ def reserve(envelope: dict, *, command_id: str, actor_id: str, revision: str, cl
     checkpoint(attempt, "reserved", {"source_hash": envelope["sha256"], "source_version": envelope["version"],
                "expected_revision": revision, "actor_id": actor_id, "deployed_commit": deployment_identity(),
                "processing_reference": attempt["processing_reference"]})
-    if attempts and kind in {"retry", "resume"}:
+    # A received source retries as ingest until its first activation.
+    repeated_ingest = kind == "ingest" and bool(attempts) and attempts[-1].get("kind") == "ingest"
+    if repeated_ingest or (attempts and kind in {"retry", "resume"}):
         previous_context = attempts[-1].get("diagnostic") or {}
         # Retry can reuse raw views. Only resume continues the semantic task.
         keys = ("source_views_ref", "review_source_ref", "staged_extraction_hash")

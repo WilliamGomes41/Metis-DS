@@ -48,7 +48,7 @@ from src.vorming.source_processing_configuration_v1 import extractor_contract
 
 
 def build_formation_context(console, *, envelope, actor_id, expected_revision,
-                            attempt=None, deadline=None, expected_envelope=None) -> FormationContext:
+                            attempt=None, deadline=None) -> FormationContext:
     """One handoff for initial processing, retry and resume; no optional identity."""
     source = SourceIdentity.from_envelope(envelope)
     if attempt is not None:
@@ -60,16 +60,9 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
         from src.vorming.source_processing_configuration_v1 import active_configuration
         if pinned != active_configuration(console):
             raise _error('processing_configuration_changed')
-    if attempt is not None:
-        # Legacy synchronous ingest reserves an absent object's revision before
-        # registration, then fences the actual empty-set revision for activation.
-        # Only that caller supplies its separate registration baseline.
-        initial_registration = (expected_envelope is not None
-                                and attempt.get('kind') == 'ingest'
-                                and attempt['expected_revision'] == '')
         if (attempt['actor_id'] != actor_id or attempt['source_hash'] != source.sha256
                 or attempt.get('source_version', source.version) != source.version
-                or (attempt['expected_revision'] != expected_revision and not initial_registration)
+                or attempt['expected_revision'] != expected_revision
                 or deadline is None):
             raise _error('processing_command_conflict')
     diagnostic = (attempt or {}).get('diagnostic') or {}
@@ -77,7 +70,9 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
     resume = bool(attempt and (attempt.get('kind') == 'resume'
                                or (leased(attempt) and 'validator_input_ref' in diagnostic)))
     checkpoint_writer = console._diagnostic_writer(source.snapshot_id, attempt['attempt_id'] if attempt else None)
-    if hasattr(checkpoint_writer,'claim_token') and checkpoint_writer.claim_token != (attempt.get('dispatch') or {}).get('token'):
+    if attempt is not None and checkpoint_writer is None:
+        raise _error('processing_storage_compatible_writer_required')
+    if checkpoint_writer is not None and checkpoint_writer.claim_token != (attempt.get('dispatch') or {}).get('token'):
         raise _error('processing_command_conflict')
     staged_extraction = getattr(checkpoint_writer, 'staged_extraction', None)
     if resume:
@@ -114,66 +109,47 @@ def build_formation_context(console, *, envelope, actor_id, expected_revision,
         context['retained_fragments']=retained
         context['extraction_reuse_summary']=summary
         return context
-    if staged_extraction is not None:
-        context['retained_fragments'] = stored_extraction({**envelope, KEY:staged_extraction}, required_contract=contract)
-    if not fresh_extraction and staged_extraction is None:
-        retained = stored_extraction(envelope, required_contract=contract)
+    if not fresh_extraction:
+        prepared = envelope if staged_extraction is None else {**envelope, KEY: staged_extraction}
+        retained = stored_extraction(prepared, required_contract=contract)
         if retained is None and source.content_kind == 'pdf':
             from src.vorming.docling_contract_v1 import stored_fragments
             retained = stored_fragments(envelope)
         if retained is not None:
             context['retained_fragments'] = retained
-            # Verified committed extraction needs no second full reconstruction
-            # of the extraction checkpoint. Explicit reextract stays below.
-            if KEY in envelope:
-                context['extraction_reuse_summary']={k:envelope[KEY][k] for k in ('record_hash','fragments_hash')}
-                if hasattr(checkpoint_writer,'source_from_extraction'):
-                    views=checkpoint_writer.source_from_extraction(envelope[KEY])
-                    if views is not None:
-                        context['retained_fragments']=views
+            if KEY in prepared:
+                record = prepared[KEY]
+                context['extraction_reuse_summary'] = {k: record[k] for k in ('record_hash', 'fragments_hash')}
+                views = checkpoint_writer.source_from_extraction(record)
+                if views is not None:
+                    context['retained_fragments'] = views
                 return context
 
     def retain(fragments):
         if source.content_kind == "boom":
             fragments = prose_export_fragments(fragments)
         record = extraction_record(envelope, fragments, contract)
-        summary = {key: record[key] for key in ('record_hash', 'fragments_hash')}
-        if hasattr(checkpoint_writer, 'stage_extraction') and checkpoint_writer.stage_extraction(record):
+        if checkpoint_writer is not None:
+            if not checkpoint_writer.stage_extraction(record):
+                raise _error('formation_extraction_required')
             return
+        # Only synchronous work without a processing attempt writes the document.
         if envelope.get(KEY) == record:
-            if context['diagnostic_checkpoint']:
-                context['diagnostic_checkpoint']('extraction_reused', {'extraction_checkpoint': summary})
             return
-        if attempt is not None or expected_revision is not None:
-            from src.vorming.processing_retry_v1 import assert_active, now
+        if expected_revision is not None:
             from src.vorming.source_selection_authorization_v1 import authorize
-            from src.vorming.source_processing_configuration_v1 import configuration
             import time
             with console._reprocessing_transaction(source.snapshot_id):
-                console._assert_source_work_unchanged(expected_envelope or envelope, expected_revision,
+                console._assert_source_work_unchanged(envelope, expected_revision,
                                                       'published_objects_must_not_be_rewritten')
                 current = deepcopy(console._envelope(source.snapshot_id))
-                active = assert_active(current, attempt['attempt_id'], now()) if attempt else None
                 authorize(console, actor_id, current)
-                if active is not None and (active['actor_id'] != actor_id or active['source_hash'] != source.sha256
-                        or active['expected_revision'] != attempt['expected_revision']
-                        or (leased(active)
-                            and (active.get('dispatch') or {}).get('token') != (attempt.get('dispatch') or {}).get('token'))):
-                    raise _error('processing_command_conflict')
-                # #628 F3: a deploy between reserve and execute MOET give processing_configuration_changed.
-                if active is not None and active.get('processing_configuration') and active['processing_configuration'] != configuration(console):
-                    raise _error('processing_configuration_changed')
                 if deadline is not None and time.monotonic() >= deadline:
                     raise _error('processing_attempt_expired')
                 current[KEY] = record
-                if active is not None:
-                    from src.vorming.attempt_diagnostics_v1 import checkpoint
-                    checkpoint(active, 'extraction_checkpoint', {'extraction_checkpoint': summary})
                 console._commit_prepared_store(envelopes={source.snapshot_id: current}, snapshot_id=source.snapshot_id)
         # Update only the producing prepared value after a successful checkpoint.
         # Activation compares this value with the same existing durable envelope.
         envelope[KEY] = deepcopy(record)
-        if expected_envelope is not None:
-            expected_envelope[KEY] = deepcopy(record)
     context['extraction_checkpoint'] = retain
     return context
