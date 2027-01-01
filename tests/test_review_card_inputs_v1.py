@@ -184,3 +184,10 @@ def test_review_projection_reads_current_document_once_when_missing(tmp_path, pr
         total = con.execute("SELECT last_value FROM workflow.review_reads").fetchone()['last_value']
         assert _document(con, sid) is None
     assert (prepared, total - prepared) == (1, 1)
+    with store._connect() as con:
+        assert con.execute("DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s AND account_id=%s",
+                           (sid, actor)).rowcount == 1
+        before = con.execute("SELECT last_value FROM workflow.review_reads").fetchone()['last_value']
+    assert console.review_workboard_summaries(actor, metadata_only=True) == {}
+    with store._connect() as con:
+        assert con.execute("SELECT last_value FROM workflow.review_reads").fetchone()['last_value'] == before

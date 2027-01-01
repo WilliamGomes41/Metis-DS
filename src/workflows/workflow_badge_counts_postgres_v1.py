@@ -331,18 +331,31 @@ class _PostgresBadgeCountsMixin:
             return summaries
         try:
             with self.workflow_document_store._connect() as con:
+                # Filter before either projection. OFFSET 0 prevents the planner
+                # from evaluating the document for an unassigned reviewer.
+                assigned = """
+                    FROM (
+                        SELECT d.* FROM workflow.documents d
+                        JOIN workflow.document_reviewers r ON r.snapshot_id=d.snapshot_id
+                        WHERE r.account_id=%s
+                          AND d.snapshot_id=COALESCE(%s,d.snapshot_id)
+                          AND d.publication_eligibility<>%s
+                        OFFSET 0
+                    ) d
+                    LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
+                """
                 if metadata_only:
-                    # Evaluate the chosen projection once per assigned document, including a cache miss.
                     card = "d.review_card_envelope," if getattr(self, 'review_card_read_mode', 'legacy') == 'compact' else ""
-                    columns = DOCUMENT_CARD_COLUMNS.format(envelope="doc.payload")
                     rows = con.execute(
-                        f"SELECT {columns} FROM workflow.documents d "
-                        f"CROSS JOIN LATERAL (SELECT COALESCE({card}d.review_read_envelope,"
-                        "workflow.current_document_envelope(d)) AS payload OFFSET 0) doc "
-                        "LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id WHERE EXISTS ("
-                        "SELECT 1 FROM workflow.document_reviewers r WHERE r.snapshot_id=d.snapshot_id "
-                        "AND r.account_id=%s) AND d.snapshot_id=COALESCE(%s,d.snapshot_id) "
-                        "AND d.publication_eligibility<>%s ORDER BY d.snapshot_id",
+                        f"""
+                        SELECT {DOCUMENT_CARD_COLUMNS.format(envelope='doc.payload')}
+                        {assigned}
+                        CROSS JOIN LATERAL (
+                            SELECT COALESCE({card}d.review_read_envelope,workflow.current_document_envelope(d::workflow.documents))
+                                AS payload OFFSET 0
+                        ) doc
+                        ORDER BY d.snapshot_id
+                        """,
                         (account_id, snapshot_id or None, PRE_REVIEW_BLOCKED),
                     ).fetchall()
                     return {row['snapshot_id']: {'envelope': row, '_metadata_only': True}
@@ -362,15 +375,7 @@ class _PostgresBadgeCountsMixin:
                                    WHERE a ? k) ORDER BY n)
                                FROM jsonb_array_elements(COALESCE(NULLIF(doc.payload->'quality_processing_runs','null'::jsonb),'[]'::jsonb))
                                  WITH ORDINALITY AS runs(a,n)), '[]'::jsonb)) AS review_inputs
-                    FROM (
-                        SELECT d.* FROM workflow.documents d
-                        JOIN workflow.document_reviewers r ON r.snapshot_id=d.snapshot_id
-                        WHERE r.account_id=%s
-                          AND d.snapshot_id=COALESCE(%s,d.snapshot_id)
-                          AND d.publication_eligibility<>%s
-                        OFFSET 0
-                    ) d
-                    LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
+                    {assigned}
                     {CURRENT_DOCUMENT}
                     ORDER BY d.snapshot_id
                     """,
