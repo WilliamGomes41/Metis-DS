@@ -6,6 +6,7 @@
 # release-control-evidence: beschikbaarheid
 # release-control-evidence: releasebewijs
 """
+from tests.historical_document_inputs import seed_compact_history
 from copy import deepcopy
 import hashlib
 import json
@@ -254,7 +255,7 @@ def test_received_source_reads_only_compact_inputs_in_both_layouts(
 
     for layout in (0, 1):
         if layout == 1:
-            store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+            seed_compact_history(store, sid)
         with monkeypatch.context() as spy:
             spy.setattr(psycopg.Connection, 'execute', observed)
             row, = store.list_source_selection_summaries(snapshot_ids=[sid])

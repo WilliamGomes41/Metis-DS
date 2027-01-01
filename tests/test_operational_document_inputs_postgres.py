@@ -9,6 +9,7 @@
 # release-control-evidence: releasebewijs
 """
 
+from tests.historical_document_inputs import publish_history, seed_compact_history, stage_history
 from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 import json
@@ -37,8 +38,7 @@ def test_explicit_cutover_keeps_formation_and_original_bytes_with_small_metadata
     with store._connect() as con:
         original = con.execute('SELECT envelope_payload::text AS body FROM workflow.documents WHERE snapshot_id=%s',
                                (sid,)).fetchone()['body']
-    prepared = store.prepare_operational_inputs(sid)
-    store.activate_operational_inputs(prepared)
+    seed_compact_history(store, sid)
     header = store.get_envelope(sid)
     assert header['_document_inputs']['layout'] == 1
     assert not {'semantic_replay','quality_processing_runs','processing_attempts'} & set(header)
@@ -62,7 +62,7 @@ def test_review_reads_commands_and_readiness_after_compact_cutover(incomplete_do
     console,sid,_,reviewer=incomplete_document
     store=console.workflow_document_store
     before=store.get_envelope(sid)
-    store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+    seed_compact_history(store, sid)
     candidate=next(o for o in console.snapshot_objects(sid) if o.get('proposed_object_type')=='recommendation')
     expected=[{**r,'candidates':[c for c in r.get('candidates',[]) if c.get('object_id')==candidate['object_id']]}
               for r in before['quality_processing_runs'][-1:]]
@@ -94,7 +94,7 @@ def test_native_resume_keeps_compact_storage_across_restart(tmp_path,production_
     console,sid,author,_,calls,mode,provider=received(tmp_path,factory,monkeypatch)
     execute(console,sid,author,'before-cutover')
     store=console.workflow_document_store
-    store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+    seed_compact_history(store, sid)
     restarted=restart_production(console)
     bind(restarted,provider)
     mode['broken']=False
@@ -135,16 +135,16 @@ def test_new_receipt_admission_then_native_formation_and_flag_rollback(tmp_path,
 
 def test_preparation_is_cas_and_typed_attempt_projection_cannot_be_forged(incomplete_document):
     import psycopg
-    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
     console,sid,_,_=incomplete_document
     store=console.workflow_document_store
-    prepared=store.prepare_operational_inputs(sid)
+    stage_history(store, sid)
     changed=deepcopy(store.get_envelope(sid))
     changed['title']='Concurrent winner'
     store.write_bundle(envelope=changed)
-    with pytest.raises(WorkflowDocumentStoreError,match='stale_preparation'):
-        store.activate_operational_inputs(prepared)
-    store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+    with pytest.raises(psycopg.Error,match='stale_preparation'):
+        publish_history(store, sid)
+    assert store.get_envelope(sid)['title'] == 'Concurrent winner'
+    seed_compact_history(store, sid)
     with pytest.raises(psycopg.Error):
         with store._connect() as con:
             con.execute("UPDATE workflow.processing_attempt_inputs SET state='forged-state' WHERE snapshot_id=%s",(sid,))
@@ -163,7 +163,7 @@ def test_converted_workflow_backup_preserves_current_metadata_and_exact_history(
     from tests.test_workflow_chain_recovery_v1 import _install_schema
     console,sid,_,_=incomplete_document
     store=console.workflow_document_store
-    store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+    seed_compact_history(store, sid)
     changed=store.get_envelope(sid)
     changed['title']='Current title differs from frozen original'
     store.write_bundle(envelope=changed)
@@ -198,7 +198,7 @@ def test_tree_cutover_preserves_original_evidence_and_mutable_graph_commands(tmp
     store=console.workflow_document_store
     original=store.get_envelope(sid)
     graph=complete_graph(console,sid)
-    store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+    seed_compact_history(store, sid)
     header=store.get_envelope(sid)
     assert not TREE_FIELDS & set(header)
     assert header['tree_source_route']
@@ -254,7 +254,7 @@ def test_operational_bytes_and_writes_stay_bounded_as_history_grows(incomplete_d
     envelope['quality_processing_runs'] += [dict(run_id=f'growth-{i}',raw_provider='synthetic evidence '*65536)
         for i in range(runs)]
     store.write_bundle(envelope=envelope)
-    store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+    seed_compact_history(store, sid)
     with store._connect() as con:
         original=con.execute('SELECT md5(envelope_payload::text) AS hash,octet_length(envelope_payload::text) AS bytes FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone()
         physical=con.execute('SELECT pg_column_size(metadata)+pg_column_size(refs) AS bytes FROM workflow.document_inputs WHERE snapshot_id=%s',(sid,)).fetchone()['bytes']
@@ -324,18 +324,18 @@ def test_real_sql_failure_rolls_back_layout_pin_and_allows_same_preparation(inco
     console,sid,_,_=incomplete_document
     store=console.workflow_document_store
     before=store.get_envelope(sid)
-    prepared=store.prepare_operational_inputs(sid)
+    stage_history(store, sid)
     with store._connect() as con:
         con.execute("CREATE FUNCTION workflow.test_refuse_cutover() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected_cutover_failure'; END $$")
         con.execute(f"CREATE TRIGGER test_refuse_cutover {phase} UPDATE OF document_storage_version ON workflow.documents FOR EACH ROW WHEN(NEW.document_storage_version=1) EXECUTE FUNCTION workflow.test_refuse_cutover()")
     with pytest.raises(psycopg.Error,match='injected_cutover_failure'):
-        store.activate_operational_inputs(prepared)
+        publish_history(store, sid)
     assert store.get_envelope(sid)==before
     with store._connect() as con:
         assert con.execute('SELECT document_storage_version FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone()['document_storage_version']==0
         con.execute('DROP TRIGGER test_refuse_cutover ON workflow.documents')
         con.execute('DROP FUNCTION workflow.test_refuse_cutover()')
-    store.activate_operational_inputs(prepared)
+    publish_history(store, sid)
     assert store.processing_history_input(sid)==before
 
 
@@ -343,11 +343,11 @@ def test_prepared_shapes_are_bound_to_original_history(incomplete_document):
     import psycopg
     console,sid,_,_=incomplete_document
     store=console.workflow_document_store
-    prepared=store.prepare_operational_inputs(sid)
+    stage_history(store, sid)
     with pytest.raises(psycopg.Error,match='preparation_shape_changed'):
         with store._connect() as con:
             con.execute("UPDATE workflow.document_inputs SET refs=jsonb_set(refs,'{shapes,quality_processing_runs}','\"absent\"') WHERE snapshot_id=%s",(sid,))
-    store.activate_operational_inputs(prepared)
+    publish_history(store, sid)
     with pytest.raises(psycopg.Error,match='reference_kind_invalid'):
         with store._connect() as con:
             con.execute("UPDATE workflow.document_inputs SET refs=jsonb_set(refs,'{quality}',refs->'replay') WHERE snapshot_id=%s",(sid,))
@@ -394,7 +394,7 @@ def test_explicit_legacy_source_input_keeps_latest_accepted_extraction(tmp_path,
     record_processing(envelope,[],fragments=[],replay=None,started_at='failed',outcome='blocked',reason='docling_timeout')
     original=stored_fragments(envelope)
     store.write_bundle(envelope=envelope)
-    store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+    seed_compact_history(store, sid)
     source=store.source_input(store.get_envelope(sid))
     assert stored_fragments(source)==original==fragments
     assert len(source['quality_processing_runs'])==1
@@ -419,7 +419,7 @@ def test_cutover_refuses_corrupt_present_source_without_get_reconstruction(tmp_p
     envelope['prepared_source_extraction']=record
     store.write_bundle(envelope=envelope)
     with pytest.raises(ConsoleError,match='source_extraction_integrity_failed'):
-        store.prepare_operational_inputs(sid)
+        stage_history(store, sid)
     assert '_document_inputs' not in store.get_envelope(sid)
     assert store.get_envelope(sid)['prepared_source_extraction']==record
 
@@ -433,7 +433,7 @@ def test_absent_formation_keeps_original_empty_replay_shape_in_history(tmp_path,
     envelope=store.get_envelope(sid)
     envelope['semantic_replay']={}
     store.write_bundle(envelope=envelope)
-    store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+    seed_compact_history(store, sid)
     assert store.get_envelope(sid)['_document_inputs']['formation_variant']=='absent'
     assert store.processing_history_input(sid)==envelope
     # Preparation metadata remains editable after activation. It cannot change history.
@@ -540,11 +540,11 @@ def test_archive_keys_survive_cutover_and_new_quality_runs(incomplete_document):
     from src.workflows.processing_archives_v1 import digest, encoded
     console, sid, *_ = incomplete_document
     store = console.workflow_document_store
-    prepared = store.prepare_operational_inputs(sid)
-    store.activate_operational_inputs(prepared)
+    prepared = stage_history(store, sid)
+    publish_history(store, sid)
     header = store.get_envelope(sid)
     refs = header['_document_inputs']
-    prefix = 'operation-' + digest(prepared.capture_text)[:16] + '-'
+    prefix = 'operation-' + digest(prepared)[:16] + '-'
     assert refs['replay']['record_key'] == prefix + refs['replay']['payload_hash']
     with store._connect() as con:
         runs = con.execute(
