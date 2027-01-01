@@ -215,7 +215,11 @@ def test_restore_retains_stop_and_requires_capable_storage(tmp_path, production_
         assert calls == [] and restored.snapshot_objects(sid) == []
 
 
-def test_failed_commit_rolls_back_stop_and_concurrent_duplicate_has_one_receipt(tmp_path, production_console, monkeypatch):
+@pytest.mark.parametrize("archived", [False, True])
+def test_failed_commit_rolls_back_stop_and_concurrent_duplicate_has_one_receipt(tmp_path, production_console, monkeypatch, archived):
+    if archived:
+        from tests.historical_receipt_support import historical_receipt
+        historical_receipt(monkeypatch, tasks=False)
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
     command = request(console, actor, sid, attempt)
     with monkeypatch.context() as patch:
