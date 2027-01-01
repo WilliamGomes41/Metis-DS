@@ -43,11 +43,12 @@ def test_window_changes_only_current_rows_and_preserves_first_object_order(compl
 
 
 @pytest.mark.parametrize('kind', ['head', 'historical', 'identity', 'delete', 'truncate'])
-def test_every_native_legacy_change_invalidates_the_frontier(complete_postgres, kind):
+def test_every_direct_object_change_invalidates_the_frontier(complete_postgres, kind):
     store, _, sid, _ = seed(complete_postgres)
     before = store.review_command_window(sid, ['delta-a'])
     counters = document_counters(store, sid)
     with store._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         if kind in {'head', 'historical'}:
             version = '1.1' if kind == 'head' else '1.0'
             assert con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{text}',"
@@ -61,7 +62,9 @@ def test_every_native_legacy_change_invalidates_the_frontier(complete_postgres, 
                         "AND object_version='1.0'", (sid,))
         else:
             con.execute('TRUNCATE workflow.document_objects')
-    assert document_counters(store, sid) == counters  # legacy021 does not cover these writes
+    if kind != "truncate":
+        counters["object_generation"] += 1
+    assert document_counters(store, sid) == counters
     assert store.review_command_window(sid, ['delta-a']) is None
     winner = object_storage(store, sid), certificates(store, sid)
     env = store.get_envelope(sid)
@@ -127,6 +130,7 @@ def test_preparation_refuses_an_independent_change_after_capture(complete_postgr
     def stale(*args, **kwargs):
         if not written:
             with store._connect() as con:
+                con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
                 con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{text}',"
                     "'\"Preparation winner\"'::jsonb) WHERE snapshot_id=%s AND object_id='delta-a' "
                     "AND object_version='1.1'", (sid,))
@@ -184,6 +188,7 @@ def test_preparation_refuses_physical_payload_identity_disagreement(complete_pos
     from psycopg import sql
     store, _, sid, _ = seed(complete_postgres)
     with store._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         con.execute(sql.SQL("UPDATE workflow.document_objects SET {}=%s WHERE snapshot_id=%s "
                             "AND object_id='delta-a' AND object_version='1.0'").format(sql.Identifier(column)),
                     (value, sid))
@@ -201,6 +206,7 @@ def test_hidden_history_retains_knowledge_protection_but_ignores_publication_mir
     # Explicit retained legacy state; ordinary writers correctly forbid this
     # historical edit. Preparation must preserve the full validator's inputs.
     with store._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         con.execute("UPDATE workflow.document_objects SET payload=%s WHERE snapshot_id=%s "
                     "AND object_id='delta-a' AND object_version='1.0'", (Jsonb(rows[0]), sid))
     frontiers.prepare(store, sid)
@@ -245,6 +251,7 @@ def test_final_transition_requires_exact_json_not_python_numeric_equality(comple
         'measurement': 1,
     }
     with store._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         assert con.execute('UPDATE workflow.document_objects SET payload=%s '
             'WHERE snapshot_id=%s AND object_id=%s AND object_version=%s',
             (Jsonb(rows[-1]), sid, rows[-1]['object_id'], rows[-1]['object_version'])).rowcount == 1
@@ -324,14 +331,14 @@ def test_before_trigger_cannot_change_or_skip_the_former_head_in_a_successor_del
     assert (object_storage(store, sid), document_counters(store, sid), certificates(store, sid)) == durable
 
 
-def test_native0_unselected_raw_writer_uses_existing_document_serialization(complete_postgres):
+def test_operational_unselected_raw_writer_uses_existing_document_serialization(complete_postgres):
     """An unselected paragraph cannot move while its admission view is protected."""
     import psycopg
 
     store, _, sid, _ = seed(complete_postgres)
     with store._connect() as con:
         assert con.execute('SELECT processing_storage_version FROM workflow.documents '
-            'WHERE snapshot_id=%s', (sid,)).fetchone()['processing_storage_version'] in (None, 0)
+            'WHERE snapshot_id=%s', (sid,)).fetchone()['processing_storage_version'] == 1
     before = object_storage(store, sid), document_counters(store, sid), certificates(store, sid)
     with store._connect() as owner:
         with owner.transaction():
@@ -345,6 +352,7 @@ def test_native0_unselected_raw_writer_uses_existing_document_serialization(comp
                 with pytest.raises(psycopg.errors.LockNotAvailable) as blocked:
                     with writer.transaction():
                         writer.execute("SET LOCAL lock_timeout='200ms'")
+                        writer.execute("SET LOCAL metis.document_storage_writer = 'v1'")
                         writer.execute("UPDATE workflow.document_objects SET payload=jsonb_set("
                             "payload,'{structure}','{\"sequence\":-1}'::jsonb) "
                             "WHERE snapshot_id=%s AND object_id='delta-b'", (sid,))
@@ -354,13 +362,14 @@ def test_native0_unselected_raw_writer_uses_existing_document_serialization(comp
     # Once the same existing document boundary is released, the identical raw
     # edit commits and invalidates the derived index before it can be reused.
     with store._connect() as writer:
+        writer.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         assert writer.execute("UPDATE workflow.document_objects SET payload=jsonb_set("
             "payload,'{structure}','{\"sequence\":-1}'::jsonb) "
             "WHERE snapshot_id=%s AND object_id='delta-b'", (sid,)).rowcount == 1
     assert store.review_command_window(sid, ['delta-b']) is None
     with store._connect() as reader:
         assert frontiers.admission_neighbors(store, reader, sid, ['delta-a']) is None
-    assert document_counters(store, sid) == before[1]
+    assert document_counters(store, sid) == dict(before[1], object_generation=before[1]["object_generation"] + 1)
     after = object_storage(store, sid)
     assert [row for row in after if row['object_id'] == 'delta-a'] == [
         row for row in before[0] if row['object_id'] == 'delta-a']

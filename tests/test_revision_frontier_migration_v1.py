@@ -58,13 +58,14 @@ def test_derived_entry_deletion_cannot_delete_or_hide_authoritative_history(comp
     assert store.review_command_window(sid, ['delta-a']) is not None
 
 
-def test_expand_is_idempotent_and_old_object_writer_receives_only_trigger_privileges(complete_postgres):
+def test_expand_is_idempotent_and_operational_object_writer_receives_only_trigger_privileges(complete_postgres):
     role = 'met36_writer_' + uuid4().hex
     with psycopg.connect(complete_postgres.dsn, row_factory=dict_row, autocommit=True) as con:
         con.execute(sql.SQL('CREATE ROLE {} NOLOGIN').format(sql.Identifier(role)))
         try:
             con.execute(sql.SQL('GRANT USAGE ON SCHEMA workflow TO {}').format(sql.Identifier(role)))
             con.execute(sql.SQL('GRANT SELECT,UPDATE ON workflow.documents TO {}').format(sql.Identifier(role)))
+            con.execute(sql.SQL("GRANT SELECT ON workflow.document_inputs TO {}").format(sql.Identifier(role)))
             con.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON workflow.document_objects TO {}').format(sql.Identifier(role)))
             con.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON workflow.review_fact_state,workflow.review_object_facts TO {}').format(sql.Identifier(role)))
             for _ in range(2):
@@ -74,6 +75,7 @@ def test_expand_is_idempotent_and_old_object_writer_receives_only_trigger_privil
             assert {row['privilege_type'] for row in privileges} == {'SELECT', 'INSERT', 'UPDATE'}
             store, _, sid, _ = seed(complete_postgres)
             con.execute(sql.SQL('SET ROLE {}').format(sql.Identifier(role)))
+            con.execute("SET metis.document_storage_writer = 'v1'")
             assert con.execute("UPDATE workflow.document_objects SET payload=payload "
                 "WHERE snapshot_id=%s AND object_id='delta-a' AND object_version='1.0'", (sid,)).rowcount == 1
             con.execute('RESET ROLE')
