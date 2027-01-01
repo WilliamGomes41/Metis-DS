@@ -8,9 +8,9 @@ from src.settings import workprocess_publication_v1 as publication
 
 from src.integrity_kernel import stable_hash
 from src.settings.quality_metrics_store_v1 import calculation_key, quality_store
-from src.settings.quality_scope_v1 import (ASSIGNED_DOCUMENT, DOCUMENT_INPUT_JOIN, REVIEWERS_CONSISTENT,
-                                           QualityViewError, current_quality_scope)
+from src.settings.quality_scope_v1 import QualityViewError, current_quality_scope
 from src.workflows.revision_frontiers_postgres_v1 import OBJECT_EPOCH_DIGEST_SQL
+from src.workflows.document_assignment_v1 import ASSIGNED_DOCUMENT, CURRENT_DOCUMENT, VALID_ASSIGNMENT
 from src.workflows.workflow_transaction_v1 import workflow_read_transaction
 
 VERSION = 'annotation-workprocess-v1'
@@ -33,9 +33,9 @@ def _cohort(con, actor, filters):
                d.source_sha256, d.revision, s.generation, s.extraction_hash,
                s.working_revision_id AS annotation_working_revision, s.created_at::text AS prepared_at,
                {OBJECT_EPOCH_DIGEST_SQL} AS object_basis,
-               {REVIEWERS_CONSISTENT} AS valid_access
+               {VALID_ASSIGNMENT} AS valid_access
           FROM workflow.documents d JOIN workflow.annotation_sets s USING (snapshot_id)
-          {DOCUMENT_INPUT_JOIN}
+          {CURRENT_DOCUMENT}
          WHERE """ + ' AND '.join(clauses) + " ORDER BY d.snapshot_id", {**filters, 'actor': actor}).fetchall()
     if any(not row['valid_access'] or row['working_revision_id'] != row['annotation_working_revision'] for row in rows):
         raise QualityViewError(409, 'De bron of toegang is gewijzigd. Vernieuw het overzicht.')

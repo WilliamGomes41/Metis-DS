@@ -23,13 +23,13 @@ from src.operations_console_v1 import (
     SNAPSHOT_OBJECT_WRITE_CONFLICT,
     _objects_jsonl_bytes,
 )
+from src.workflows.document_assignment_v1 import CURRENT_DOCUMENT
 from src.workflows.workflow_documents_postgres_v1 import (
-    CURRENT_DOCUMENT, DOCUMENT_CARD_COLUMNS, NAMED_REVIEWERS, document_card_rows, document_summary_rows,
+    DOCUMENT_CARD_COLUMNS, NAMED_REVIEWERS, document_card_rows, document_summary_rows,
     REVIEW_SOURCE_ROW, STATUS_COLUMNS, document_cards_from_rows,
     PostgresWorkflowDocumentStore,
     WorkflowDocumentStoreError,
-    json_text,
-    _read_legacy_runtime,
+    json_text, _read_legacy_runtime,
 )
 from src.workflows.workflow_review_cutover_v1 import (
     REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE, _PostgresWorkflowReviewMixin,

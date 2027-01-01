@@ -66,65 +66,40 @@ def available(con):
     return con.execute("SELECT to_regclass('workflow.formation_evidence_roots') AS name").fetchone()['name'] is not None
 
 
-def upgrade_legacy(state):
-    """Add only absent storage capabilities to an original v8 backup.
+# First section version containing each capability. Version 5 only changed the reader.
+TABLES_ADDED = {
+    2: NEW_TABLES, 3: ANNOTATION_TABLES, 4: BUILD_TABLES,
+    6: (STRUCTURE_TABLE,), 7: (COVERAGE_TABLE,), 8: (ROUND_TABLE,), 9: (CONTEXT_TABLE,),
+}
 
-    No proof, task, source input or lifecycle decision is reconstructed.
-    The disposable attempt index is rebuilt by its normal row trigger.
-    """
-    result=deepcopy(state)
-    result.setdefault('formation_recovery',None)
-    section=result.get('formation_recovery')
-    before_context = set(TABLES + FACT_TABLES) - {CONTEXT_TABLE}
-    if section is not None and section.get('version')==1:
-        if set(section.get('tables') or {}) != before_context-set(NEW_TABLES)-set(ANNOTATION_TABLES)-set(BUILD_TABLES)-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
-            fail('shape_invalid')
-        section['version']=2
-        for table in NEW_TABLES:
-            section['tables'][table]=[]
-        for document in section['documents']:
-            document['document_storage_version']=0
-    if section is not None and section.get('version')==2:
-        if set(section.get('tables') or {}) != before_context-set(ANNOTATION_TABLES)-set(BUILD_TABLES)-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
-            fail('shape_invalid')
-        section['version']=3
-        for table in ANNOTATION_TABLES:
-            section['tables'][table]=[]
-    if section is not None and section.get('version')==3:
-        if set(section.get('tables') or {}) != before_context-set(BUILD_TABLES)-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
-            fail('shape_invalid')
-        section['version']=4
-        for table in BUILD_TABLES:
-            section['tables'][table]=[]
-        for row in section['tables']['annotation_sets']:
-            row['current_seal_id']=None
-        for row in section['tables']['formation_evidence_roots']:
-            row['annotation_seal_id']=None
-    if section is not None and section.get('version')==4:
-        # Only the reader capability changes. No fabricated correction basis,
-        # annotation-to-object binding, receipt or review decision is added.
-        section['version']=5
-    if section is not None and section.get('version')==5:
-        if set(section.get('tables') or {}) != before_context-{STRUCTURE_TABLE, COVERAGE_TABLE, ROUND_TABLE}:
-            fail('shape_invalid')
-        section['tables'][STRUCTURE_TABLE]=[]
-        section['version']=6
-    if section is not None and section.get('version')==6:
-        if set(section.get('tables') or {}) != before_context-{COVERAGE_TABLE, ROUND_TABLE}:
-            fail('shape_invalid')
-        section['tables'][COVERAGE_TABLE]=[]
-        section['version']=7
-    if section is not None and section.get('version')==7:
-        if set(section.get('tables') or {}) != before_context-{ROUND_TABLE}:
-            fail('shape_invalid')
-        section['tables'][ROUND_TABLE]=[]
-        section['version']=8
-    if section is not None and section.get('version') == 8:
-        if set(section.get('tables') or {}) != before_context:
-            fail('shape_invalid')
-        section['tables'][CONTEXT_TABLE] = []
-        section['document_context_count'] = 0
-        section['version'] = 9
+
+def upgrade_legacy(state):
+    """Expand a supported backup directly to the current shape without inventing evidence."""
+    result = deepcopy(state)
+    section = result.setdefault("formation_recovery", None)
+    if section is None:
+        return result
+    version = section.get("version") if isinstance(section, dict) else None
+    if type(version) is not int or not 1 <= version <= 9:
+        fail("shape_invalid")
+    if version == 9:
+        return result
+
+    tables = section.get("tables")
+    absent = [name for added, names in TABLES_ADDED.items() if added > version for name in names]
+    if not isinstance(tables, dict) or set(tables) != set(TABLES + FACT_TABLES) - set(absent):
+        fail("shape_invalid")
+    tables.update({name: [] for name in absent})
+    if version == 1:
+        for document in section["documents"]:
+            document["document_storage_version"] = 0
+    if version < 4:
+        for row in tables["annotation_sets"]:
+            row["current_seal_id"] = None
+        for row in tables["formation_evidence_roots"]:
+            row["annotation_seal_id"] = None
+    section["document_context_count"] = 0
+    section["version"] = 9
     return result
 
 
@@ -135,7 +110,7 @@ def validate(state):
                for d in (state.get('workflow_tables') or {}).get('documents', [])):
             fail('missing_reexport_required')
         return None
-    if (not isinstance(section, dict) or section.get('version') != 9
+    if (not isinstance(section, dict) or type(section.get('version')) is not int or section['version'] != 9
             or set(section.get('tables') or {}) != set(TABLES + FACT_TABLES)
             or not isinstance(section.get('documents'), list)):
         fail('shape_invalid')

@@ -492,3 +492,36 @@ def test_editor_reads_recheck_access_when_a_signed_in_reviewer_loses_the_role(pr
             response = client.get(path, params={'document': sid, **params}, follow_redirects=False)
             assert response.status_code == 403
             assert 'Controleer' not in response.text
+
+
+@pytest.mark.parametrize("version", range(1, 9))
+def test_backup_table_contract_rejects_mislabelled_history(version):
+    from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError
+    from src.workflows import formation_recovery_v1 as recovery
+
+    tables = {name: [] for name in recovery.TABLES + recovery.FACT_TABLES}
+    additions = (recovery.NEW_TABLES, recovery.ANNOTATION_TABLES, recovery.BUILD_TABLES, (),
+                 (recovery.STRUCTURE_TABLE,), (recovery.COVERAGE_TABLE,), (recovery.ROUND_TABLE,),
+                 (recovery.CONTEXT_TABLE,))
+    old = deepcopy(tables)
+    for group in additions[version - 1:]:
+        for name in group:
+            del old[name]
+    root = {"proof_id": "original", "annotation_seal_id": "retained" if version >= 4 else None}
+    old["formation_evidence_roots"].append(root.copy() if version >= 4 else {"proof_id": "original"})
+    tables["formation_evidence_roots"].append(root)
+    state = {"formation_recovery": {"version": version, "tables": old, "documents": []}}
+    original = deepcopy(state)
+    upgraded = recovery.upgrade_legacy(state)["formation_recovery"]
+    assert state == original
+    assert upgraded["version"] == 9
+    assert upgraded["document_context_count"] == 0
+    assert upgraded["tables"] == tables
+
+    for invalid in (dict(old, annotation_document_context=[]),
+                    {key: value for key, value in old.items() if key != "processing_attempts"}):
+        with pytest.raises(PublicationChainRecoveryError, match="shape_invalid"):
+            recovery.upgrade_legacy({"formation_recovery": dict(state["formation_recovery"], tables=invalid)})
+    state["formation_recovery"]["version"] = float(version)
+    with pytest.raises(PublicationChainRecoveryError, match="shape_invalid"):
+        recovery.upgrade_legacy(state)
