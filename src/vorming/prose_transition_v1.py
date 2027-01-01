@@ -4,7 +4,6 @@ import re
 
 from src.integrity_kernel import stable_hash
 from src.console_error import ConsoleError
-from src.workflows.workflow_documents_postgres_v1 import json_text
 from src.vorming.source_selection_authorization_v1 import authorize
 from src.vorming.prose_transition_contract_v1 import KEY, STOPPED, VERSION, assert_execution, current
 
@@ -89,15 +88,7 @@ def stop(console, *, actor_id, snapshot_id, attempt_id, command_id, expected_rev
         with console.workflow_document_store._connect() as con:
             require_storage(con)
             if archived:
-                for index, before, stopped in stops:
-                    result = con.execute(
-                        "UPDATE workflow.documents SET envelope_payload=jsonb_set(envelope_payload,"
-                        "ARRAY['processing_attempts',%s],%s::jsonb,false) WHERE snapshot_id=%s "
-                        "AND document_storage_version=0 AND processing_storage_version IS NULL "
-                        "AND envelope_payload->'processing_attempts'->%s::int=%s::jsonb",
-                        (index, json_text(stopped), snapshot_id, index, json_text(before)))
-                    if result.rowcount != 1:
-                        raise ConsoleError('prose_transition_attempt_stale')
+                console.workflow_document_store._stop_archived_attempts_locked(con, snapshot_id, stops)
             else:
                 con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
                 from src.workflows.formation_task_store_v1 import FormationTaskStore
