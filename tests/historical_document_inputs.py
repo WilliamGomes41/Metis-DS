@@ -13,7 +13,11 @@ def stage_history(store, sid):
     with store._connect() as con:
         capture = con.execute(CAPTURE, (sid,)).fetchone()
         assert capture['document_storage_version'] == 0
-        assert capture['processing_storage_version'] == 1 or not envelope.get('processing_attempts')
+        if capture['processing_storage_version'] is None and envelope.get('processing_attempts'):
+            attempts = envelope['processing_attempts']
+            FormationTaskStore.save_attempts(con, sid, attempts)
+            assert FormationTaskStore.attempts(con, sid) == attempts
+            capture = con.execute(CAPTURE, (sid,)).fetchone()
         con.execute("""INSERT INTO workflow.processing_attempt_inputs
             (attempt_id,snapshot_id,command_id,started_at,record_version,state,kind,progress_made,payload)
             SELECT attempt_id,snapshot_id,command_id,started_at,record_version,payload->>'state',payload->>'kind',

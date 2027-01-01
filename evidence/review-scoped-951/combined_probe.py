@@ -9,6 +9,8 @@ import time
 
 import pytest
 
+from tests.historical_document_inputs import seed_compact_history
+from tests.historical_receipt_support import historical_receipt
 from tests.ko_review_fixture_support import affirmative_assessment
 
 
@@ -19,6 +21,7 @@ def test_partial_formation_history_existing_decision_and_http_command_together(t
     from src.review.revision_workflow import revise_object
     from tests.test_review_formation_problems import received, execute, FIRST, SECOND
     from tests.test_availability_repair import login
+    historical_receipt(monkeypatch, tasks=False)
     source = ('<html><body>' + ''.join(
         f'<h1>Onderdeel {i}</h1><p>{FIRST if i < 2 else SECOND}</p>'
         for i in range(11)) + '</body></html>').encode()
@@ -51,7 +54,7 @@ def test_partial_formation_history_existing_decision_and_http_command_together(t
     assert shape['bytes'] > 25000000
     assert len(store.list_document_objects(sid)) == 1100
     if layout == 'compact':
-        store.activate_operational_inputs(store.prepare_operational_inputs(sid))
+        seed_compact_history(store, sid)
     before = deepcopy(console.snapshot_objects(sid))
     other_before = next(o for o in before if o['object_id'] == other['object_id'])
     bindings_before = console.object_review_bindings(sid)
