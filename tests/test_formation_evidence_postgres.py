@@ -25,7 +25,7 @@ from threading import Event
 
 import psycopg
 import pytest
-from tests.historical_receipt_support import historical_receipt
+from tests.historical_receipt_support import cutover_attempts, historical_receipt
 
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
@@ -159,9 +159,7 @@ print(json.dumps(proof['header']['capture']['replay_ref']))
 def test_actual_reextract_producer_seals_and_activates_without_manual_proof_calls(tmp_path, production_console, monkeypatch):
     historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
-    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
-    from scripts.migrate_processing_attempts import migrate
-    migrate(console.workflow_document_store, sid, apply=True)
+    cutover_attempts(console, sid)
     console.reextract_unpublished(actor_id=users['researcher']['account_id'], snapshot_id=sid)
     store = FormationTaskStore(console.workflow_document_store)
     envelope = console._processing_history_envelope(sid)
@@ -448,14 +446,12 @@ def test_new_source_context_is_staged_and_switches_only_with_activation(tmp_path
     from src.operations_console_v1 import ConsoleError
     from src.vorming.formation_checkpoint_v1 import TaskCheckpointWriter
     import src.vorming.extract_html_v1 as extractor
-    from scripts.migrate_processing_attempts import migrate
     def factory(**kwargs):
         return production_console(azure=azure, **kwargs)
     historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=factory)
     actor = users['researcher']['account_id']
-    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
-    migrate(console.workflow_document_store, sid, apply=True)
+    cutover_attempts(console, sid)
     console.reextract_unpublished(actor_id=actor, snapshot_id=sid)
     store = console.workflow_document_store
     if compact:

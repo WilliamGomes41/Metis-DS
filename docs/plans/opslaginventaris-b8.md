@@ -78,9 +78,8 @@ in deze momentopname. Ook dan blijven onderstaande controles verplicht.
    bijbehorende back-upmoment. Test per aanwezige combinatie oud en recent
    werk, inclusief publicaties, taakherstel, bronnen en revisies. Leg
    afwijkingen uit, ook wanneer een lease tijdens herstel is verstreken.
-3. Beproef migratie en terugval afzonderlijk in MET-264. Het bestaande
-   [migratiescript](../../scripts/migrate_processing_attempts.py) weigert
-   vergrendelde publicatiehistorie en lopende pogingen. Herschrijf die nooit
+3. Het migratieprogramma voor verwerkingspogingen is verwijderd.
+   Herschrijf vergrendelde publicatiehistorie of lopende pogingen nooit
    om een nulstand te halen. Behoud compatibele lezers zolang herstel ze vereist.
    Bij afwijkingen stopt de proef. Herstel de uitgangskopie met een compatibele
    applicatieversie en vergelijk opnieuw. Een vlag terugzetten converteert

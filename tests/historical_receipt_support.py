@@ -25,9 +25,23 @@ def historical_receipt(monkeypatch, *, tasks):
 
 
 def cutover_attempts(console, sid):
-    """Continue an archived test document with the task writer."""
-    from scripts.migrate_processing_attempts import migrate
-    assert migrate(console.workflow_document_store, sid, apply=True)["applied"]
+    """Seed the second historical layout in a disposable PostgreSQL fixture."""
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+
+    store = console.workflow_document_store
+    with store._connect() as con:
+        row = con.execute("""SELECT envelope_payload FROM workflow.documents
+            WHERE snapshot_id=%s AND document_storage_version=0 AND processing_storage_version IS NULL
+            FOR UPDATE""", (sid,)).fetchone()
+        assert row and not store._release_history_locked(con, sid)
+        attempts = row["envelope_payload"].get("processing_attempts") or []
+        assert all(a["state"] != "running" for a in attempts)
+        FormationTaskStore.save_attempts(con, sid, attempts)
+        assert FormationTaskStore.attempts(con, sid) == attempts
+        con.execute("""UPDATE workflow.documents SET processing_storage_version=1,
+            envelope_payload=(envelope_payload - 'processing_attempts') ||
+                jsonb_build_object('processing_storage', 'task-v1')
+            WHERE snapshot_id=%s""", (sid,))
 
 
 def _seed_first_attempt(monkeypatch, console, sid):
