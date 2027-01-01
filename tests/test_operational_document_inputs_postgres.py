@@ -452,3 +452,24 @@ def test_archive_keys_survive_new_quality_runs(incomplete_document):
     change = store.prepare_producer_inputs(dict(header, quality_processing_runs=[run]))
     records = json.loads(change['_prepared_document_write'].records_text)
     assert records[0][2]['record_key'] == 'operation-' + str(len(runs)) + '-' + digest(encoded(run))
+
+
+def test_admission_rejects_embedded_attempt_before_capture():
+    from src.workflows.operational_document_inputs_v1 import OperationalDocumentInputs
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    with pytest.raises(WorkflowDocumentStoreError, match="document_inputs_new_document_must_be_unformed"):
+        OperationalDocumentInputs().admit_new_document_locked(
+            None, {"snapshot_id": "unregistered", "processing_attempts": [{"state": "running"}]})
+
+
+@pytest.mark.parametrize("pins", [{}, {"_document_inputs": {"layout": 1}}, {"processing_storage": "task-v1"}])
+def test_read_requires_document_and_processing_pins(pins):
+    from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDocumentRuntimeStore
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    store = object.__new__(PostgresWorkflowDocumentRuntimeStore)
+    row = {"snapshot_id": "s", "topic_id": "topic", "display_name": "topic", "reviewers": [],
+           "envelope_payload": {"snapshot_id": "s", "named_reviewers": [], **pins}}
+    with pytest.raises(WorkflowDocumentStoreError, match="document_inputs_incompatible_layout"):
+        store._envelope_from_row(None, row)
