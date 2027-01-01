@@ -26,9 +26,8 @@ from src.console_performance_v1 import performance_scope
 from src.vorming.processing_retry_v1 import reserve,now
 from src.vorming.source_selection_v1 import configuration
 from src.vorming.source_preparation_context_v1 import extraction_record
-from src.workflows.formation_task_store_v1 import FormationTaskStore
+from src.ingest.document_registration_v1 import create_registration
 from src.vorming.attempt_diagnostics_v1 import validator_identity
-from scripts.migrate_processing_attempts import migrate
 from src.vorming.semantic_replay_v1 import stable_json_hash
 
 def main():
@@ -47,9 +46,11 @@ def main():
     original=diagnostics[0]
     data=original['validator_input']
     tasks=original['provider_evidence']['tasks']
-    report={'source':'user-supplied Smetten processing-evidence export','fragments':len(data['fragments']),
+    if len(tasks) < 130:
+        raise ValueError('Checkpoint replay requires at least 130 recorded tasks')
+    report={'source':'recorded processing-evidence export','fragments':len(data['fragments']),
             'evidence_fragments':len(data['evidence_fragments']),'planned_tasks':len(tasks),
-            'scope':'storage checkpoint replay; no provider or clinical-acceptance claim','legacy':[],'task_store':[]}
+            'scope':'storage checkpoint replay; no provider or clinical-acceptance claim','task_store':[]}
 
     def sample(writer,task):
         with performance_scope() as metrics:
@@ -69,11 +70,14 @@ def main():
             version='1',date='2026-10-24',live_url='',class_='richtlijn',family='test',named_reviewers=[reviewer])
         seed=console._envelope(receipt['snapshot_id'])
         envelope={k:v for k,v in seed.items() if k not in {'logical_document_id','working_revision_id',
-            'working_revision_number','source_snapshot_id','source_version','processing_attempts'}}
+            'working_revision_number','source_snapshot_id','source_version','processing_attempts','_document_inputs','tree_source_route'}}
         sid=original['semantic_identity']['components']['snapshot_id']
         fragments=data['evidence_fragments']
         envelope.update(snapshot_id=sid,document_id=data['document_id'],source_id=fragments[0]['source_id'],
-            sha256=original['source_hash'],version=original['source_version'],content_kind='pdf',title='Recorded Smetten checkpoint fixture')
+            sha256=original['source_hash'],version=original['source_version'],content_kind='pdf',title='Recorded checkpoint fixture')
+        create_registration(console, envelope)
+        store = console.workflow_document_store
+        envelope = store.get_envelope(sid)
         envelope['prepared_source_extraction']=extraction_record(envelope,fragments,'recorded-incident-extraction')
         envelope['processing_configuration']=configuration(console)
         revision=console.workflow_document_store.revision_for_rows([])
@@ -85,43 +89,29 @@ def main():
                 'expires_at':f'2026-10-24T18:{i:02}:01+00:00','kind':'retry','diagnostic':deepcopy(diagnostic)})
         envelope['processing_attempts']=history
         report['historical_attempts']=len(history)
-        active,_=reserve(envelope,command_id='recorded-old-checkpoint',actor_id=actor,revision=revision,
+        active,_=reserve(envelope,command_id='recorded-new-checkpoint',actor_id=actor,revision=revision,
             clock=now(),limits=console._processing_limits())
         active['processing_configuration']=configuration(console)
-        active['diagnostic']=deepcopy(original)
-        console.workflow_document_store.write_bundle(envelope=envelope)
-        legacy=console._diagnostic_writer(sid,active['attempt_id'])
-        calls=[original['provider_evidence'],*original['provider_evidence'].get('supplementary_calls',[])]
-        for count in (10,50,100,130):
-            active['diagnostic']['provider_evidence']={**calls[0],'tasks':tasks[:count],'supplementary_calls':calls[1:count]}
-            console.workflow_document_store.write_bundle(envelope=envelope)
-            values=[sample(legacy,{**tasks[count-1],'status':'running'}) for _ in range(3)]
-            report['legacy'].append({'task_count':count,'median_seconds':median(v['seconds'] for v in values),
-                'json_bytes':values[0]['json_bytes'],'queries':values[0]['queries']})
-        current=console._envelope(sid)
-        current['processing_attempts'][-1].update(state='interrupted',finished_at=now().isoformat())
-        console.workflow_document_store.write_bundle(envelope=current)
-        migrate(console.workflow_document_store,sid,apply=True)
-        current=console._envelope(sid)
-        active,_=reserve(current,command_id='recorded-new-checkpoint',actor_id=actor,revision=revision,
-            clock=now(),limits=console._processing_limits())
-        active['processing_configuration']=configuration(console)
-        console.workflow_document_store.write_bundle(envelope=current)
+        store.write_bundle(envelope=store.prepare_producer_inputs(envelope))
         targeted=console._diagnostic_writer(sid,active['attempt_id'])
         targeted('source_reconstructed',{'validator_input':data,'validator_input_hash':stable_json_hash(data),
             'validator_identity':validator_identity(),'semantic_identity':original['semantic_identity']})
         assert targeted.store.resolve_input(targeted.input_reference)==data
         targeted.plan_tasks(len(tasks))
         for count,task in enumerate(tasks,1):
-            measured=sample(targeted,{**task,'status':'running'})
+            sample(targeted,{**task,'status':'running'})
             if count in (10,50,100,130):
                 values=[sample(targeted,{**task,'status':'running'}) for _ in range(3)]
                 report['task_store'].append({'task_count':count,'median_seconds':median(v['seconds'] for v in values),
                     'json_bytes':values[0]['json_bytes'],'queries':values[0]['queries']})
         assert len({v['json_bytes'] for v in report['task_store']})==1
-        with console.workflow_document_store._connect() as con:
-            raw=con.execute('SELECT envelope_payload FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone()['envelope_payload']
-        assert 'processing_attempts' not in raw
+        with store._connect() as con:
+            row=con.execute('SELECT document_storage_version,processing_storage_version,envelope_payload '
+                            'FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone()
+        assert (row['document_storage_version'], row['processing_storage_version']) == (1, 1)
+        assert 'processing_attempts' not in row['envelope_payload']
+        saved = store.processing_history_input(sid)['processing_attempts']
+        assert [item['attempt_id'] for item in saved] == [item['attempt_id'] for item in history]
     report['exact_validator_input_hash']=stable_json_hash(data)
     args.output.write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2))

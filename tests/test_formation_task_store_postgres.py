@@ -241,21 +241,21 @@ def test_resume_uses_committed_tasks_without_partial_activation(tmp_path, produc
 
 def test_explicit_migration_preserves_history_and_blocks_old_writers(tmp_path,production_console):
     import psycopg
-    from scripts.migrate_processing_attempts import migrate
     console,envelope,_ = prepared(tmp_path,production_console)
     store = console.workflow_document_store
     sid = envelope["snapshot_id"]
     before = store.get_envelope(sid)
-    assert not migrate(store,sid)["applied"]
-    assert store.get_envelope(sid) == before
-    result = migrate(store,sid,apply=True)
-    assert result["applied"]
+    assert before["processing_attempts"]
+    cutover_attempts(console, sid)
     after = store.get_envelope(sid)
     for attempt in after["processing_attempts"]:
         attempt.pop("_record_version")  # storage CAS metadata, not historical evidence
     assert after["processing_attempts"] == before["processing_attempts"]
     assert {k:v for k,v in after.items() if k != "processing_storage"} == before
-    assert migrate(store,sid,apply=True)["status"] == "already_migrated"
+    with store._connect() as con:
+        raw = con.execute("SELECT envelope_payload FROM workflow.documents WHERE snapshot_id=%s",
+                          (sid,)).fetchone()["envelope_payload"]
+    assert raw["processing_storage"] == "task-v1" and "processing_attempts" not in raw
     for change in ("envelope_payload=envelope_payload || '{\"processing_attempts\":[]}'::jsonb",
                    "envelope_payload=envelope_payload-'processing_storage'", "processing_storage_version=NULL"):
         with pytest.raises(psycopg.Error,match="processing_storage_compatible_writer_required"):
@@ -616,7 +616,6 @@ def test_migrated_partial_work_can_resume_across_more_than_one_new_attempt(tmp_p
     from src.operations_console_v1 import ConsoleError
     from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
     from src.vorming.source_bound_fields_v3 import MODE
-    from scripts.migrate_processing_attempts import migrate
     from tests.test_recommendation_context_v3 import response_for
     console,users,_,_ = _system(tmp_path,production_console=production_console)
     actor = users['researcher']['account_id']
@@ -644,7 +643,7 @@ def test_migrated_partial_work_can_resume_across_more_than_one_new_attempt(tmp_p
     console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=first)
     assert console._envelope(sid)['processing_attempts'][-1]['state']=='incomplete_budget'
     assert console.snapshot_objects(sid)  # the pre-cutover slice is already active
-    migrate(console.workflow_document_store,sid,apply=True)
+    cutover_attempts(console, sid)
     elapsed[0]=0
     second,_=console.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id='new-budget',expected_revision=console.objects_revision(sid))
     console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=second)

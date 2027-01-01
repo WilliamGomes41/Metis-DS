@@ -53,32 +53,22 @@ Status bij start: Ground en Sketch vastgesteld in contract; Agree voltooid.
 Implementatie, verificatie en verwijderen van oude nieuwe-contextwrites lopen.
 Nog geen acceptatie- of performanceclaim.
 
-## Migratie- en releasebediening
+## Actuele opslag na MET-265 en de eerdere migratieproef
 
-Migration 021 breidt uitsluitend uit. Zet nieuwe contexten pas na schema- en
-acceptatiecontrole aan met `METIS_FORMATION_TASK_STORAGE=v1`. Het ontbreken van
-die instelling laat legacy-admission intact; bestaande `task-v1`-contexten blijven
-door hun versie naar de gerichte store gaan. Geen impliciete historische cutover.
-
-`python scripts/migrate_processing_attempts.py --snapshot-id SNAPSHOT` is een
-dry-run voor één document. `--apply` verplaatst de pogingen atomair naar eigen
-records, vergelijkt de volledige kopie vóór het verwijderen van de inline
-projectie en blokkeert lopende/gepubliceerde revisies. Historische inline-input
-blijft herkenbaar als legacy in het aparte pogingrecord; zij wordt niet als een
-nieuw herbruikbaar taakresultaat gepromoveerd. Dit bewaart exact replaybewijs als
-de toenmalige extractieversie niet beschikbaar is. Nieuwe pogingen slaan hun
-input uitsluitend via de nieuwe geverifieerde verwijzing op.
+Nieuwe ontvangsten gebruiken documentversie 1 en verwerkingsversie 1.
+Het opdrachtregelprogramma voor het verplaatsen van inline pogingen is
+verwijderd. De applicatie zet bestaande rijen niet automatisch om.
+Historische invoer blijft bewijs voor de oorspronkelijke poging. Nieuwe
+pogingen verwijzen naar de geverifieerde invoer.
 
 Export v16 voegt `validator_inputs.csv` toe: eenmaal de exacte invoer per
 artefact, terwijl de pogingen hun verwijzing behouden. De bestaande datasets en
 privacygrenzen blijven behouden. v15-exports met inline-input blijven replaybaar.
 De online replay, export en het offline replay-script gebruiken dezelfde resolver.
 
-Rollback van admission: instelling verwijderen en deze compatibele binary blijven
-gebruiken; bestaande nieuwe contexten behouden hun taakrecords. Een binary van
-vóór #836 mag nieuwe contexten niet verwerken: een databaseguard weigert het
-terugschrijven van een inline attempts-array of het terugzetten van de versie.
-Geen destructieve down-migratie. Productiebackfill en deployment zijn niet uitgevoerd.
+Gebruik voor herstel een versie die de opgeslagen taakrecords ondersteunt.
+De database weigert een inline poginglijst en het terugzetten van de
+verwerkingsversie bij documenten met taakopslag.
 
 De bestaande expliciet bevestigde verwijdering van een ongepubliceerd snapshot
 verwijdert ook zijn eigen taak-/inputrecords via foreign keys. Dit voegt geen
@@ -106,9 +96,11 @@ De archiefproef gebruikt 1/10/100 overige envelopes van circa 1 MB en meet
 Tijden zijn lokale waarnemingen, geen productie-SLA.
 
 De volledige opgenomen Smetten-validatorinput (867 inhoudsfragmenten en 1.040
-bewijsfragmenten) is daarnaast exact gereconstrueerd op inputhash. De vergelijking
-met 130 opgenomen taakidentiteiten is reproduceerbaar met een eigen tijdelijke
-PostgreSQL-testdatabase via:
+bewijsfragmenten) is daarnaast exact gereconstrueerd op inputhash. De huidige proef
+meet uitsluitend de 1/1-opslag in een tijdelijke PostgreSQL-database.
+Gebruik een export met minimaal 130 taken en inline validatorinvoer in de
+eerste diagnose. Het resultaat bevat de meetpunten in `task_store`. De
+historische vergelijkingsreeks `legacy` is vervallen.
 
 `python scripts/measure_recorded_checkpoints.py --evidence-zip EXPORT.zip --output RESULT.json`
 
