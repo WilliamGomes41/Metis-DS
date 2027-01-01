@@ -125,21 +125,38 @@ def _functions(source):
                     yield f'{item.name}.{method.name}', method
 
 
+def _signature(node):
+    node.name = '_'
+    return ast.dump(node)
+
+
 def _removals(base, head):
-    # Inspect committed Python syntax, never import candidate application code.
+    # Only direct definitions can justify a claim. Look for retained names
+    # and identical code at every depth, including conditional definitions.
     paths = git('diff', '--no-renames', '--name-only', '-z', base, head, '--', 'src').split('\0')
-    before, after = {}, {}
-    for revision, index in ((base, before), (head, after)):
+    before, bindings, retained = {}, set(), set()
+    for revision in (base, head):
         files = set(git('ls-tree', '-r', '-z', '--name-only', revision, '--', 'src').split('\0'))
         for path in paths:
-            if path.endswith('.py') and path in files:
-                for name, node in _functions(git('show', f'{revision}:{path}')):
-                    key = f'{path}::{name}'
-                    node.name = '_'
-                    index[key] = ast.dump(node)
-    # A moved definition or a simple rename does not retire behavior.
-    retained = set(after.values())
-    return {key for key, body in before.items() if key not in after and body not in retained}
+            if not path.endswith('.py') or path not in files:
+                continue
+            source = git('show', f'{revision}:{path}')
+            if revision == base:
+                for name, node in _functions(source):
+                    before[path, name] = _signature(node)
+                continue
+            for node in ast.walk(ast.parse(source)):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    bindings.add((path, node.name))
+                    retained.add(_signature(node))
+                elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                    bindings.add((path, node.id))
+                elif isinstance(node, ast.alias):
+                    bindings.add((path, node.asname or node.name.split('.')[0]))
+                elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
+                    bindings.add((path, node.attr))
+    return {f'{path}::{name}' for (path, name), body in before.items()
+            if (path, name.split('.')[-1]) not in bindings and body not in retained}
 
 
 def _retirements(base, head):

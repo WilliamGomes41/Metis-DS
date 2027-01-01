@@ -177,6 +177,10 @@ def test_retirement_invalid(retirement):
         with pytest.raises(ValueError):
             evaluate(end=commit())
     Path(CLAIM).write_text(json.dumps([ROW]))
+    for body in ('if True:\n        def inline(self): return 3', 'inline = lambda self: 3'):
+        Path('src/demo.py').write_text('class Writer:\n    ' + body + '\n')
+        with pytest.raises(ValueError):
+            evaluate(end=commit())
     Path('src/demo.py').write_text('class Writer:\n    def renamed(self): return self.write_old()\n')
     with pytest.raises(ValueError):
         evaluate(end=commit())
