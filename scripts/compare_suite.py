@@ -108,6 +108,82 @@ def verified_renames(base, head):
     return mapping
 
 
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('Duplicate Test-retire field')
+    return result
+
+
+def _functions(source):
+    for item in ast.parse(source).body:
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield item.name, item
+        elif isinstance(item, ast.ClassDef):
+            for method in item.body:
+                if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    yield f'{item.name}.{method.name}', method
+
+
+def _removals(base, head):
+    # Inspect committed Python syntax, never import candidate application code.
+    paths = git('diff', '--no-renames', '--name-only', '-z', base, head, '--', 'src').split('\0')
+    before, after = {}, {}
+    for revision, index in ((base, before), (head, after)):
+        files = set(git('ls-tree', '-r', '-z', '--name-only', revision, '--', 'src').split('\0'))
+        for path in paths:
+            if path.endswith('.py') and path in files:
+                for name, node in _functions(git('show', f'{revision}:{path}')):
+                    key = f'{path}::{name}'
+                    node.name = '_'
+                    index[key] = ast.dump(node)
+    # A moved definition or a simple rename does not retire behavior.
+    retained = set(after.values())
+    return {key for key, body in before.items() if key not in after and body not in retained}
+
+
+def _retirements(base, head):
+    changes = git('diff', '--no-renames', '--name-status', '-z', base, head,
+                  '--', 'config/test-retire').split('\0')[:-1]
+    if not changes:
+        return []
+    if len(changes) != 2 or changes[0] != 'A' or not re.fullmatch(
+            r'config/test-retire/MET-[1-9][0-9]*\.json', changes[1]):
+        raise ValueError('Expected one new immutable Test-retire file')
+    rows = json.loads(git('show', f'{head}:{changes[1]}'), object_pairs_hook=_unique)
+    if not isinstance(rows, list) or not rows:
+        raise ValueError('Empty Test-retire evidence')
+    removed = _removals(base, head)
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {'test', 'guard', 'removed', 'reason'}
+                or not all(isinstance(v, str) and v.strip() for v in row.values())
+                or not re.fullmatch(r'tests/(?:[\w-]+/)*test_[\w-]+\.py::.+', row['guard'])
+                or row['removed'] not in removed):
+            raise ValueError(f'Invalid Test-retire evidence or retained function: {row}')
+    return rows
+
+
+def assess(base, head, before, after, excluded, *, local=False):
+    """One decision for CI evidence and the local pytest collection."""
+    renames = verified_renames(base, head)
+    losses = compare(before, after, excluded, renames)
+    missing = set(losses['missing'])
+    rows = _retirements(base, head)
+    guards = {}
+    for row in rows:
+        old, guard = row['test'], row['guard']
+        if (old not in missing or guard in excluded or guard in renames.values()
+                or after.get(guard) != ('collected' if local else 'passed')):
+            raise ValueError(f'Unproven Test-retire: {old} -> {guard}')
+        missing.remove(old)
+        guards[old] = guard
+    if local and guards:
+        from scripts.agent_proof import verify_mapped
+        verify_mapped(guards)
+    losses['missing'] = sorted(missing)
+    return losses, rows, renames
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('base')
@@ -119,9 +195,8 @@ def main():
     after = read_suite(args.candidate, head)
     if before.runtime != after.runtime:
         raise ValueError(f'Runtime mismatch: {before.runtime} vs {after.runtime}')
-    mapping = verified_renames(args.base, head)
-    losses = compare(before.status, after.status, after.excluded, mapping)
-    print(json.dumps(dict(base=args.base, candidate=head, renames=mapping, **losses), indent=2))
+    losses, retired, mapping = assess(args.base, head, before.status, after.status, after.excluded)
+    print(json.dumps(dict(base=args.base, candidate=head, renames=mapping, retired=retired, **losses), indent=2))
     return int(any(losses.values()))
 
 

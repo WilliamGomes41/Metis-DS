@@ -127,3 +127,106 @@ def test_rename_requires_preserved_assertion(monkeypatch):
     source['head'] = 'def test_new(): assert True'
     with pytest.raises(ValueError, match='Unproven'):
         compare_suite.verified_renames('base', 'head')
+
+
+OLD = 'tests/test_demo.py::test_old[legacy]'
+GUARD = 'tests/test_demo.py::test_reject_old'
+CLAIM = 'config/test-retire/MET-123.json'
+ROW = dict(test=OLD, removed='src/demo.py::Writer.inline', guard=GUARD,
+           reason='The inline writer was removed. The guard checks rejection before any write.')
+
+
+@pytest.fixture
+def retirement(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def commit():
+        subprocess.run(['git', 'add', '-A'], check=True)
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        'commit', '-qm', 'sample'], check=True)
+        return compare_suite.git('rev-parse', 'HEAD').strip()
+
+    subprocess.run(['git', 'init', '-q'], check=True)
+    Path('src').mkdir()
+    source = Path('src/demo.py')
+    source.write_text('class Writer:\n    def inline(self): return self.write_old()\n')
+    base = commit()
+    source.write_text('class Writer: pass\n')
+    Path(CLAIM).parent.mkdir(parents=True)
+    Path(CLAIM).write_text(json.dumps([ROW]))
+    head = commit()
+
+    def evaluate(*, start=base, end=head, before=None, after=None, excluded=(), local=False):
+        return compare_suite.assess(start, end, {OLD: 'passed'} if before is None else before,
+                                    {GUARD: 'passed'} if after is None else after, set(excluded), local=local)
+    return evaluate, commit
+
+
+def test_retirement_evidence(retirement):
+    evaluate, _ = retirement
+    losses, evidence, _ = evaluate()
+    assert not any(losses.values())
+    assert evidence == [ROW]
+
+
+def test_retirement_invalid(retirement):
+    evaluate, commit = retirement
+    for data in ([ROW, ROW], [dict(ROW, reason='')], [dict(ROW, test='typo')],
+                 [dict(ROW, removed='src/demo.py::Writer.typo')], [dict(ROW, extra=True)], []):
+        Path(CLAIM).write_text(json.dumps(data))
+        with pytest.raises(ValueError):
+            evaluate(end=commit())
+    Path(CLAIM).write_text(json.dumps([ROW]))
+    Path('src/demo.py').write_text('class Writer:\n    def renamed(self): return self.write_old()\n')
+    with pytest.raises(ValueError):
+        evaluate(end=commit())
+    Path('src/demo.py').write_text('class Writer:\n    def inline(self): return 2\n')
+    restored = commit()
+    with pytest.raises(ValueError):
+        evaluate(end=restored)
+    Path(CLAIM).write_text(json.dumps([dict(ROW, reason='Changed after acceptance')]))
+    with pytest.raises(ValueError):
+        evaluate(start=restored, end=commit())
+
+
+def test_retirement_losses(retirement):
+    evaluate, _ = retirement
+    for after in ({}, {GUARD: 'skipped'}, {GUARD: 'collected'}, {GUARD: 'passed', OLD: 'passed'}):
+        with pytest.raises(ValueError):
+            evaluate(after=after)
+    with pytest.raises(ValueError):
+        evaluate(excluded=[OLD])
+    losses, _, _ = evaluate(before={OLD: 'passed', 'other': 'passed'}, after={GUARD: 'passed', 'x': 'skipped'})
+    assert losses == dict(missing=['other'], excluded=[], new_skips=['x'])
+
+
+def test_retirement_local(retirement, monkeypatch):
+    from scripts import agent_proof
+    evaluate, _ = retirement
+    called = []
+    monkeypatch.setattr(agent_proof, 'verify_mapped', lambda tests: called.extend(tests.values()))
+    assert evaluate(local=True, after={GUARD: 'collected'}) == evaluate()
+    assert called == [GUARD]
+
+    def fail(tests):
+        raise ValueError('guard failed')
+    monkeypatch.setattr(agent_proof, 'verify_mapped', fail)
+    with pytest.raises(ValueError, match='guard failed'):
+        evaluate(local=True, after={GUARD: 'collected'})
+
+
+def test_retirement_review():
+    from scripts import agent_control
+    assert CLAIM.startswith(agent_control.SENSITIVE)
+    assert agent_control.decision([], 'a'*40, None, True, {GUARD})[0] == 'pending'
+
+
+def test_retirement_executes_exact_guard(retirement):
+    evaluate, _ = retirement
+    Path('tests').mkdir()
+    guard = Path('tests/test_demo.py')
+    guard.write_text('import pytest\ndef test_reject_old(): pytest.skip("missing proof")\n')
+    with pytest.raises(ValueError):
+        evaluate(local=True, after={GUARD: 'collected'})
+    guard.write_text('from src.demo import Writer\ndef test_reject_old(): assert not hasattr(Writer, "inline")\n')
+    assert evaluate(local=True, after={GUARD: 'collected'}) == evaluate()
