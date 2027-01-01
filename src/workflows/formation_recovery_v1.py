@@ -34,7 +34,8 @@ OPERATIONAL_TABLES=('document_processing_records','document_inputs')
 BUILD_TABLES=('annotation_seals','annotation_build_commands')
 # Both the annotation seal and the prose stop guard require restored inputs.
 # Checkpoints and result rows have immediate foreign keys to the attempt.
-AFTER_SEAL = (*OPERATIONAL_TABLES, *BUILD_TABLES, 'processing_attempts', 'processing_document_summaries',
+AFTER_SEAL = (*OPERATIONAL_TABLES, *BUILD_TABLES, 'formation_evidence_roots', 'formation_evidence_members',
+              'processing_attempts', 'processing_document_summaries',
               'processing_checkpoints', 'formation_task_results', 'formation_task_result_history')
 NEW_TABLES=('processing_archive_inputs','processing_archive_input_members',*OPERATIONAL_TABLES)
 ANNOTATION_TABLES=('annotation_sets','annotation_versions','annotation_heads','annotation_commands')
@@ -342,33 +343,28 @@ def restore(con, state, store):
         rows = section['tables'][table]
         if any(set(row) != columns for row in rows):
             fail('columns_invalid:' + table)
-        if table in FACT_TABLES or table in AFTER_SEAL:
-            # Existing document/object triggers create disposable dirty facts.
-            # Restore exact committed facts after all document pin updates below.
-            continue
-        for row in rows:
-            value = {**row, 'sealed':False} if table in ROOTS else row
-            con.execute(f'INSERT INTO workflow.{table} OVERRIDING SYSTEM VALUE '
-                        f'SELECT * FROM jsonb_populate_record(NULL::workflow.{table},%s::jsonb)',
-                        (json.dumps(value, ensure_ascii=False),))
-    for table, key in ROOTS.items():
-        for root in section['tables'][table]:
-            if not root['sealed']:
-                fail('unsealed_root')
-            con.execute(f'UPDATE workflow.{table} SET sealed=true WHERE {key}=%s', (root[key],))
+    # Seal source/archive inputs before document inputs. Human revision proofs
+    # require their annotation seals to exist before the proof root is inserted.
     human_refs = {}
-    for table in AFTER_SEAL:
-        for row in section['tables'][table]:
-            # The seal checks the current input context. Its proof can only be
-            # bound after that same seal exists. Keep both writes transactional.
-            if table == 'document_inputs' and row['refs'].get('human'):
-                refs = row['refs']
-                human_refs[row['snapshot_id']] = refs
-                variant = 'tree' if refs.get('tree') or row['metadata'].get('decision_graph') else 'absent'
-                row = dict(row, refs=dict(refs, human=None, formation_variant=variant))
-            con.execute(f'INSERT INTO workflow.{table} OVERRIDING SYSTEM VALUE '
-                        f'SELECT * FROM jsonb_populate_record(NULL::workflow.{table},%s::jsonb)',
-                        (json.dumps(row,ensure_ascii=False),))
+    before_seal = tuple(table for table in TABLES if table not in AFTER_SEAL)
+    for group in (before_seal, AFTER_SEAL):
+        for table in group:
+            for row in section['tables'][table]:
+                if table == 'document_inputs' and row['refs'].get('human'):
+                    refs = row['refs']
+                    human_refs[row['snapshot_id']] = refs
+                    variant = 'tree' if refs.get('tree') or row['metadata'].get('decision_graph') else 'absent'
+                    row = dict(row, refs=dict(refs, human=None, formation_variant=variant))
+                value = dict(row, sealed=False) if table in ROOTS else row
+                con.execute(f'INSERT INTO workflow.{table} OVERRIDING SYSTEM VALUE '
+                            f'SELECT * FROM jsonb_populate_record(NULL::workflow.{table},%s::jsonb)',
+                            (json.dumps(value, ensure_ascii=False),))
+        for table, key in ROOTS.items():
+            if table in group:
+                for root in section['tables'][table]:
+                    if not root['sealed']:
+                        fail('unsealed_root')
+                    con.execute(f'UPDATE workflow.{table} SET sealed=true WHERE {key}=%s', (root[key],))
     from src.workflows.formation_task_store_v1 import FormationTaskStore
     originals = {row['snapshot_id']: row for row in state['workflow_tables']['documents']}
     try:
