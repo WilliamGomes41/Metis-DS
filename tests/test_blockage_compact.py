@@ -13,9 +13,7 @@ from copy import deepcopy
 import pytest
 from fastapi.testclient import TestClient
 
-from src.console_error import ConsoleError
 from src.settings.metis_mcp_queries_v1 import McpQueries, McpQueryError
-from src.vorming.processing_evidence_export_v1 import collect_blockage
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from tests.production_support import restart_production
 from tests.source_recovery_workplace_support import blocked_source
@@ -69,10 +67,15 @@ def revoke_during_history_read(production_console, monkeypatch, request):
     return console, sid, reviewer
 
 
-def test_revoked_during_history_read(revoke_during_history_read):
+def test_revoked_during_history_read(revoke_during_history_read, production_app):
     console, sid, reviewer = revoke_during_history_read
-    with pytest.raises(ConsoleError, match='reviewer_not_named_on_snapshot'):
-        collect_blockage(console, actor_id=reviewer, snapshot_id=sid)
+    with TestClient(production_app(console), base_url='https://testserver') as client:
+        login(client, 'reviewer')
+        response = client.get('/inzicht/document/blokkade', params={'document': sid, 'download': 1})
+    assert reviewer not in console._envelope(sid)['named_reviewers']
+    assert response.status_code == 400
+    assert 'reviewer_not_named_on_snapshot' in response.text
+    assert 'content-disposition' not in response.headers
 
 
 @pytest.mark.parametrize('revoke_during_history_read', ['history', 'diagnostic'], indirect=True)

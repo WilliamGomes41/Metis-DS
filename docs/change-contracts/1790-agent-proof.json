@@ -1,0 +1,16 @@
+{
+  "linear": "MET-458",
+  "github": 1790,
+  "tests": {
+    "AC1": "tests/test_blockage_compact.py::test_compact_blockage_after_restart",
+    "AC2": "tests/test_blockage_compact.py::test_revoked_during_history_read",
+    "AC3": "tests/test_browser_knowledge_context.py::test_desktop_mobile_review_context_exact_revision_and_separate_paths[tests.browser_source_recovery_fixture-browser_source_recovery_check.cjs]"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "efe21a7e176ee0280f4e3ccc6029fb0fbb368bf1fb69f7fe9210b4f6e91d12a6",
+    "AC2": "c2629c3126a226a23cd8c377480a6c18235b9f43a3bfaebaeb360e1ac6a59138",
+    "AC3": "8174dc65128bea1a3e089813cc69c510225de0b6b8b4a913918434b8138b8006"
+  }
+}

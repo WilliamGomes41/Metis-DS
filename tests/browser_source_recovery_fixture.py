@@ -11,7 +11,16 @@ state = app.state.operations_kernel
 author, reviewer = accounts(state)
 documents = [dict(pages=blocked_source(state, author, reviewer, f'pages-{i}', pages=True),
                   recovery=blocked_source(state, author, reviewer, f'grant-{i}')) for i in range(2)]
-initial = {sid: deepcopy(state._processing_history_envelope(sid)) for d in documents for sid in d.values()}
+
+
+def failed_history(sid):
+    assert '_document_inputs' in state._envelope(sid), 'expected compact document'
+    history = state._processing_history_envelope(sid)
+    assert history['processing_attempts'][-1]['state'] == 'failed'
+    return deepcopy(history)
+
+
+initial = {sid: failed_history(sid) for d in documents for sid in d.values()}
 
 
 @app.get('/browser-manifest')
