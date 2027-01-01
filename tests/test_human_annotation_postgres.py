@@ -8,7 +8,6 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
-from tests.historical_document_inputs import seed_compact_history
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from uuid import uuid4
@@ -272,15 +271,15 @@ def test_current_authorization_and_source_version_checked_on_every_save(tmp_path
     assert annotation.save(console,actor_id=actor,**request)['generation']==1
 
 
-def test_rollback_writer_cannot_activate_or_reserve_over_human_input(tmp_path, production_console, monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
+def test_rollback_writer_cannot_activate_or_reserve_over_human_input(tmp_path, production_console):
     console, actor, _, sid, view, _ = source(production_console,tmp_path)
     with pytest.raises(psycopg.errors.RaiseException,match='annotation_activation_not_available'):
         with console.workflow_document_store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("INSERT INTO workflow.document_objects(snapshot_id,object_id,object_version,payload,position) VALUES(%s,'bypass','1','{}',0)",(sid,))
     with pytest.raises(psycopg.errors.RaiseException,match='annotation_source_owned'):
         with console.workflow_document_store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("INSERT INTO workflow.processing_attempts(attempt_id,snapshot_id,command_id,started_at,object_generation,payload) VALUES('bypass',%s,'old-worker',CURRENT_TIMESTAMP,0,'{}')",(sid,))
     assert console.snapshot_objects(sid,include_blocked=True)==[]
     assert annotation.overview(console,actor_id=actor,snapshot_id=sid)['generation']==0
@@ -297,6 +296,7 @@ def test_rollback_writer_cannot_activate_or_reserve_over_human_input(tmp_path, p
             con.execute(sql.SQL('GRANT SELECT,INSERT,UPDATE ON workflow.document_objects,workflow.object_revision_frontiers,'
                 'workflow.review_fact_state,workflow.review_object_facts TO {}').format(sql.Identifier(role)))
             con.execute(sql.SQL('SET ROLE {}').format(sql.Identifier(role)))
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',false)")
             with pytest.raises(psycopg.errors.RaiseException,match='annotation_activation_not_available'):
                 con.execute("INSERT INTO workflow.document_objects(snapshot_id,object_id,object_version,payload,position) VALUES(%s,'old-role-bypass','1','{}',0)",(sid,))
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -335,19 +335,12 @@ def test_existing_unpublished_delete_cleans_annotation_input_atomically(tmp_path
             assert con.execute(f'SELECT count(*) AS n FROM workflow.{table} WHERE snapshot_id=%s',(sid,)).fetchone()['n']==0
 
 
-@pytest.mark.parametrize('storage',['legacy','v1','cutover'])
-def test_annotation_backup_restores_history_pending_commands_and_ownership(tmp_path, production_console, monkeypatch, storage):
-    from tests.historical_receipt_support import historical_receipt
-    if storage != 'v1':
-        historical_receipt(monkeypatch, tasks=storage == 'cutover')
+def test_annotation_backup_restores_history_pending_commands_and_ownership(tmp_path, production_console):
     from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
     from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter
     from tests.postgres_support import database, install_schema
     from tests.production_support import production_application
-    monkeypatch.setenv('METIS_DOCUMENT_INPUT_STORAGE', 'legacy' if storage=='cutover' else storage)
-    if storage in ('v1','cutover'):
-        monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE','v1')
-    console, actor, _, sid, view, _ = source(production_console, tmp_path, background=storage=='cutover')
+    console, actor, _, sid, view, _ = source(production_console, tmp_path, background=True)
     request=command(view,ranges=[anchor(view,'Controleer'),anchor(view,'Alleen',role='condition')])
     first=annotation.save(console,actor_id=actor,**request)
     second={**request,'command_id':str(uuid4()),'expected_revision':1,'expected_generation':1,
@@ -358,30 +351,15 @@ def test_annotation_backup_restores_history_pending_commands_and_ownership(tmp_p
     annotation.save(console,actor_id=actor,**command(latest,status='withdrawn'))
     expected=annotation.overview(console,actor_id=actor,snapshot_id=sid)
     adapter=PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(console.workflow_document_store.config))
-    if storage == 'cutover':
-        from src.review.review_ledger import append_event
-        store = console.workflow_document_store
-        with console._reprocessing_transaction(sid):
-            append_event(console._ledger_path, event_type="cutover_probe", object_id=sid,
-                         object_version="1.0", actor="annotator", details={"snapshot_id": sid})
-
-        def layout():
-            with psycopg.connect(store.config.dsn) as con:
-                return con.execute('SELECT document_storage_version, processing_storage_version '
-                                   'FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()
-        assert layout() == (0, 1)
-        original = adapter.export_state()
-        assert original['workflow_tables']['review_events']
-        history = original['formation_recovery']['tables']
-        assert len(history['processing_attempts']) == 1
-        seed_compact_history(store, sid)
-        assert layout() == (1, 1)
+    from src.review.review_ledger import append_event
+    with console._reprocessing_transaction(sid):
+        append_event(console._ledger_path, event_type="recovery_probe", object_id=sid,
+                     object_version="1.0", actor="annotator", details={"snapshot_id": sid})
     state=adapter.export_state()
-    if storage == 'cutover':
-        assert state['workflow_tables']['review_events'] == original['workflow_tables']['review_events']
-        for name, rows in history.items():
-            if name.startswith('annotation_') or name == 'processing_attempts':
-                assert state['formation_recovery']['tables'][name] == rows
+    assert state['workflow_tables']['review_events']
+    document, = state['formation_recovery']['documents']
+    assert (document['document_storage_version'], document['processing_storage_version']) == (1, 1)
+    assert len(state['formation_recovery']['tables']['processing_attempts']) == 1
     assert len(state['formation_recovery']['tables']['annotation_versions'])==3
     reordered=deepcopy(state)
     for rows in reordered['formation_recovery']['tables'].values():

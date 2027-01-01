@@ -55,35 +55,14 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             envelope,_ = self.review_document_input(snapshot_id)
         if envelope.get('snapshot_id') != snapshot_id:
             raise WorkflowDocumentStoreError('workflow_document_metadata_incomplete')
-        if envelope is not None and '_document_inputs' in envelope:
-            ref=envelope['_document_inputs']['quality']
-            if ref is None:
-                return []
-            from src.workflows.formation_task_store_v1 import FormationTaskStore
-            parts=FormationTaskStore(self).read_archive_inputs(ref,envelope=envelope,roles=('meta','candidate'),object_ids=object_ids)
-            meta=next(v for r,_,v in parts if r=='meta')
-            return [{'run_id':meta.get('run_id'),'candidates':[v for r,_,v in parts if r=='candidate']}]
-        try:
-            with self._connect() as con:
-                row = con.execute("""
-                    WITH latest AS (
-                      SELECT workflow.current_document_envelope(d)->'quality_processing_runs'->-1 AS run
-                      FROM workflow.documents d WHERE d.snapshot_id=%s
-                    ) SELECT CASE WHEN run IS NULL OR run='null'::jsonb THEN '[]'::jsonb
-                      ELSE jsonb_build_array(jsonb_build_object('run_id',run->'run_id',
-                        'candidates',COALESCE((SELECT jsonb_agg(candidate ORDER BY ordinal)
-                          FROM jsonb_array_elements(COALESCE(NULLIF(run->'candidates','null'::jsonb),
-                            '[]'::jsonb)) WITH ORDINALITY AS candidates(candidate,ordinal)
-                          WHERE candidate->>'object_id'=ANY(%s)), '[]'::jsonb))) END AS runs
-                    FROM latest
-                    """, (snapshot_id, object_ids)).fetchone()
-            if row is None:
-                raise WorkflowDocumentStoreError('unknown_snapshot')
-            return row['runs']
-        except WorkflowDocumentStoreError:
-            raise
-        except Exception as exc:
-            raise WorkflowDocumentStoreError('workflow_document_read_failed') from exc
+        self._require_operational_inputs(envelope)
+        ref=envelope['_document_inputs']['quality']
+        if ref is None:
+            return []
+        from src.workflows.formation_task_store_v1 import FormationTaskStore
+        parts=FormationTaskStore(self).read_archive_inputs(ref,envelope=envelope,roles=('meta','candidate'),object_ids=object_ids)
+        meta=next(v for r,_,v in parts if r=='meta')
+        return [{'run_id':meta.get('run_id'),'candidates':[v for r,_,v in parts if r=='candidate']}]
 
     def review_document_input(self, snapshot_id: str) -> tuple[dict[str, Any], str]:
         """Source/authorization inputs without replay and historical attempts."""
@@ -99,11 +78,10 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                     "WITH selected AS MATERIALIZED ("
                     f"SELECT {selected}, COALESCE(d.review_read_envelope, "
                     # Match refresh_review_read_envelope without opening a replay archive.
-                    "CASE WHEN d.document_storage_version=1 THEN ("
-                    "SELECT workflow.current_document_envelope(d) || jsonb_build_object("
+                    "(SELECT workflow.current_document_envelope(d) || jsonb_build_object("
                     "'_review_formation_notice',i.notice,'_review_has_replay',i.refs->'replay'<>'null'::jsonb) "
                     "FROM workflow.document_inputs i WHERE i.snapshot_id=d.snapshot_id) "
-                    "ELSE workflow.review_read_envelope_for(workflow.current_document_envelope(d)) END) AS review_envelope "
+                    ") AS review_envelope "
                     "FROM workflow.documents d WHERE snapshot_id=%s) "
                     f"SELECT {columns}, d.object_generation, d.revision, d.review_envelope, d.review_source_ref, "
                     "(SELECT p.payload->'processing_attempts'->0->>'state' "
@@ -113,6 +91,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             if row is None:
                 raise WorkflowDocumentStoreError('unknown_snapshot')
             envelope = dict(row['review_envelope'])
+            self._require_operational_inputs(envelope)
             notice = envelope.pop('_review_formation_notice')
             has_replay = envelope.pop('_review_has_replay')
             if row['review_source_ref'] is not None:
@@ -121,8 +100,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             # A negative prefilter only: uncertain/open formation still runs
             # the existing complete check, including current source closure.
             envelope['_review_check_formation'] = incomplete({'semantic_replay': notice}) or (
-                envelope.get('processing_storage') == 'task-v1' and (
-                    not has_replay or row['latest_processing_state'] not in {'succeeded', 'incomplete_budget'}))
+                not has_replay or row['latest_processing_state'] not in {'succeeded', 'incomplete_budget'})
             card = document_cards_from_rows([row])[0]
             envelope.update({k: v for k, v in card.items()
                              if k not in {'review_envelope', 'object_generation', 'revision',
@@ -140,12 +118,12 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 row = con.execute(REVIEW_SOURCE_ROW, (snapshot_id, record_hash)).fetchone()
                 if row is None:
                     raise WorkflowDocumentStoreError('source_extraction_identity_mismatch')
-                envelope = self._envelope_from_row(con, row, include_processing=False)
+                envelope = self._envelope_from_row(con, row)
         except WorkflowDocumentStoreError:
             raise
         except Exception as exc:
             raise WorkflowDocumentStoreError('workflow_document_read_failed') from exc
-        if '_document_inputs' in envelope and envelope['_document_inputs']['extraction_hash'] != record_hash:
+        if envelope['_document_inputs']['extraction_hash'] != record_hash:
             raise WorkflowDocumentStoreError('source_extraction_identity_mismatch')
         return self.source_input(envelope)['prepared_source_extraction']
 
@@ -321,7 +299,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             ).fetchall()
         ]
 
-    def _envelope_from_row(self, con: Any, row: Mapping[str, Any], *, include_processing=True) -> dict[str, Any]:
+    def _envelope_from_row(self, con: Any, row: Mapping[str, Any]) -> dict[str, Any]:
         if row.get("envelope_payload") is None:
             raise WorkflowDocumentStoreError("workflow_document_cutover_not_prepared")
         topic_id = str(row.get("topic_id") or "")
@@ -338,32 +316,17 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             raise WorkflowDocumentStoreError("workflow_document_reviewers_authority_mismatch")
         envelope["topic_id"] = topic_id
         envelope["family"] = display_name
-        if include_processing and envelope.get("processing_storage") == "task-v1" and "_document_inputs" not in envelope:
-            from src.workflows.formation_task_store_v1 import FormationTaskStore
-            envelope["processing_attempts"] = FormationTaskStore.attempts(con, snapshot_id,include_versions=True)
+        self._require_operational_inputs(envelope)
         return envelope
 
     @diagnostic_phase('document_store_read')
     def list_envelopes(self):
         """Only stored metadata, including during constructor and map refresh."""
         with self._connect() as con:
-            rows=con.execute('SELECT d.snapshot_id,d.topic_id,CASE WHEN d.document_storage_version=1 THEN workflow.current_document_envelope(d) '
-                "ELSE COALESCE(CASE WHEN d.class<>'beslisboom' THEN d.review_read_envelope END,workflow.document_scalar_envelope(d)||jsonb_build_object("
-                "'named_reviewers',ARRAY(SELECT account_id FROM workflow.document_reviewers WHERE snapshot_id=d.snapshot_id ORDER BY account_id),"
-                "'_metadata_header_unprepared',true)) END AS envelope_payload,t.display_name "
+            rows=con.execute('SELECT d.snapshot_id,d.topic_id,workflow.current_document_envelope(d) AS envelope_payload,t.display_name '
                 'FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id '
                 'ORDER BY d.acquired_at,d.snapshot_id').fetchall()
-            result=[]
-            for row in rows:
-                if row['envelope_payload'] is None:
-                    raise WorkflowDocumentStoreError('workflow_document_header_unprepared')
-                envelope=self._envelope_from_row(con,row,include_processing=False)
-                envelope.pop('_review_formation_notice',None)
-                envelope.pop('_review_has_replay',None)
-                if '_document_inputs' not in envelope:
-                    envelope['_document_header_only']=True
-                result.append(envelope)
-            return result
+            return [self._envelope_from_row(con, row) for row in rows]
 
     def list_document_cards(self, snapshot_ids: list[str] | None = None) -> list[dict[str, Any]]:
         """List/chooser data, without replay, extraction, attempts or object rows."""
@@ -396,7 +359,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             raise WorkflowDocumentStoreError("workflow_document_summaries_read_failed") from exc
 
     def document_processing_inputs(self, snapshot_ids: list[str]) -> dict[str, dict[str, Any]]:
-        """NULL means no task storage. An empty list means no attempts yet."""
+        """An empty list means no attempts yet."""
         if not snapshot_ids:
             return {}
         try:
@@ -406,10 +369,8 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                            jsonb_strip_nulls(jsonb_build_object('consumed_by', doc.payload->'processing_recovery'->'consumed_by',
                                'source_hash', doc.payload->'processing_recovery'->'source_hash',
                                'source_version', doc.payload->'processing_recovery'->'source_version')) AS processing_recovery,
-                           CASE WHEN d.processing_storage_version=1 THEN
-                               COALESCE((SELECT jsonb_agg(p.payload-'diagnostic' ORDER BY p.started_at,p.attempt_id)
-                                   FROM workflow.processing_attempts p WHERE p.snapshot_id=d.snapshot_id),'[]'::jsonb)
-                           END AS processing_attempts,
+                           COALESCE((SELECT jsonb_agg(p.payload-'diagnostic' ORDER BY p.started_at,p.attempt_id)
+                               FROM workflow.processing_attempts p WHERE p.snapshot_id=d.snapshot_id),'[]'::jsonb) AS processing_attempts,
                            {NAMED_REVIEWERS}
                     FROM workflow.documents d {CURRENT_DOCUMENT}
                     WHERE d.snapshot_id=ANY(%s) ORDER BY d.acquired_at,d.snapshot_id
@@ -467,7 +428,7 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             with self._connect() as con:
                 rows = con.execute(f"""
                     SELECT d.snapshot_id,d.title,d.source_version AS version,d.class,d.content_kind,
-                           d.publication_eligibility,(d.source_selection_summary || COALESCE(p.payload,'{{}}'::jsonb)) AS summary,
+                           d.publication_eligibility,((d.source_selection_summary - 'processing_attempts') || COALESCE(p.payload,'{{"processing_attempts":[]}}'::jsonb)) AS summary,
                            (a.snapshot_id IS NOT NULL) AS annotation_source_prepared,
                            (a.snapshot_id IS NOT NULL AND a.current_seal_id IS NULL) AS annotation_unsealed,
                            EXISTS(SELECT 1 FROM workflow.document_objects o WHERE o.snapshot_id=d.snapshot_id)
@@ -529,17 +490,10 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
                 WHERE d.snapshot_id=ANY(%s)
             """, (snapshot_ids,)).fetchall()
-            envelopes = {row["snapshot_id"]: self._envelope_from_row(con, row, include_processing=False)
+            envelopes = {row["snapshot_id"]: self._envelope_from_row(con, row)
                          for row in rows}
             if envelopes.keys() != set(snapshot_ids):
                 raise WorkflowDocumentStoreError("workflow_document_unavailable")
-            native = [sid for sid, env in envelopes.items()
-                      if env.get("processing_storage") == "task-v1" and "_document_inputs" not in env]
-            if native:
-                from src.workflows.formation_task_store_v1 import FormationTaskStore
-                attempts = FormationTaskStore.attempts_batch(con, native, include_versions=True)
-                for sid in native:
-                    envelopes[sid]["processing_attempts"] = attempts[sid]
         return [envelopes[sid] for sid in snapshot_ids]
 
     def get_envelope(self, snapshot_id: str, *, connection: Any = None) -> dict[str, Any] | None:
@@ -662,62 +616,29 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
     def _write_envelope_locked(self, con: Any, envelope: Mapping[str, Any], *, document_storage_admission=False) -> None:
         snapshot_id = str(envelope["snapshot_id"])
         existing = con.execute(
-            "SELECT document_storage_version,processing_storage_version,"
-            "CASE WHEN document_storage_version=0 THEN envelope_payload END AS envelope_payload "
+            "SELECT document_storage_version,processing_storage_version "
             "FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
             (snapshot_id,),
         ).fetchone()
         if document_storage_admission and (existing is not None or "_document_inputs" in envelope):
             raise WorkflowDocumentStoreError("document_inputs_existing_document_requires_explicit_preparation")
-        if existing is not None and existing["document_storage_version"] == 1:
+        if existing is not None:
+            if existing["document_storage_version"] != 1 or existing["processing_storage_version"] != 1:
+                raise WorkflowDocumentStoreError("document_inputs_compatible_writer_required")
             self._write_operational_envelope_locked(con, envelope)
             return
-        topic = self._resolve_topic_locked(con, str(envelope.get("family") or ""))
-        stored_envelope = dict(envelope)
-        stored_envelope["topic_id"] = topic["topic_id"]
-        stored_envelope["family"] = topic["display_name"]
-        task_storage = stored_envelope.get("processing_storage") == "task-v1"
-        if existing is not None and task_storage != (existing["processing_storage_version"] == 1):
+        if envelope.get("processing_storage") != "task-v1":
             raise WorkflowDocumentStoreError("processing_storage_compatible_writer_required")
-        previous = self._payload(existing["envelope_payload"]) if existing is not None else {}
-        if document_storage_admission and not task_storage:
-            raise WorkflowDocumentStoreError("processing_storage_compatible_writer_required")
-        if not document_storage_admission and "received_source" in envelope and "received_source" not in previous:
+        if not document_storage_admission:
             raise WorkflowDocumentStoreError("document_inputs_admission_required")
-        # A metadata write cannot create, replace or erase archived attempts.
-        attempts = stored_envelope.pop("processing_attempts", [])
-        if not task_storage and "processing_attempts" in envelope:
-            if json_text(attempts) != json_text(previous.get("processing_attempts", [])):
-                raise WorkflowDocumentStoreError("processing_storage_compatible_writer_required")
-        replay = stored_envelope.get("semantic_replay")
-        # A metadata write must preserve archived progress on migrated documents.
-        if task_storage and isinstance(replay, dict) and replay != previous.get("semantic_replay"):
-            from src.workflows.formation_evidence_v1 import activation_replay
-            stored_envelope["semantic_replay"] = activation_replay(replay)
-        values = self._document_values(stored_envelope)
-        reviewers = sorted(set(str(x) for x in stored_envelope.get("named_reviewers") or []))
-        reviewers_changed = existing is None or self._reviewers(con, snapshot_id) != reviewers
-        unchanged = bool(task_storage and not reviewers_changed
-                         and previous == stored_envelope)
-        if existing is None:
-            con.execute(
-                "INSERT INTO workflow.documents("
-                "snapshot_id,source_id,document_id,title,family,topic_id,class,state,publication_eligibility,content_kind,"
-                "ingest_kind,source_version,source_date,source_sha256,source_locator,immutable_storage_locator,"
-                "live_url,uploader_account_id,replaces_snapshot_id,object_diff,clinical_rereview_required,"
-                "acquired_at,console_version,envelope_payload,processing_storage_version) VALUES("
-                "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s::jsonb,%s)",
-                (*values[:5], topic["topic_id"], *values[5:], json_text(stored_envelope), 1 if task_storage else None),
-            )
-        elif not unchanged:
-            self._update_document_locked(con, values, topic["topic_id"], archive_metadata=json_text(stored_envelope))
-        if reviewers_changed:
-            self._replace_reviewers_locked(con, snapshot_id, reviewers, new=existing is None)
-        if task_storage:
-            from src.workflows.formation_task_store_v1 import FormationTaskStore
-            FormationTaskStore.save_attempts(con, snapshot_id, attempts)
-        if document_storage_admission:
-            self.admit_new_document_locked(con,snapshot_id)
+        topic = self._resolve_topic_locked(con, str(envelope.get("family") or ""))
+        receipt = dict(envelope, topic_id=topic["topic_id"], family=topic["display_name"])
+        values = self._document_values(receipt)
+        identity = self._insert_document_locked(con, values, topic["topic_id"])
+        receipt.update(identity)
+        reviewers = sorted(set(str(x) for x in receipt.get("named_reviewers") or []))
+        self._replace_reviewers_locked(con, snapshot_id, reviewers, new=True)
+        self.admit_new_document_locked(con, receipt)
 
     def write_bundle(
         self,
@@ -874,8 +795,7 @@ class _PostgresWorkflowDocumentsMixin:
         if reads is not None:
             return [self._receipt(row) for row in self._scoped_envelopes(reads).values()]
         try:
-            return [self._receipt(self.workflow_document_store.get_envelope(row['snapshot_id'])
-                if row.get('_metadata_header_unprepared') else row)
+            return [self._receipt(row)
                 for row in self.workflow_document_store.list_envelopes()]
         except WorkflowDocumentStoreError as exc:
             raise ConsoleError("workflow_document_unavailable", str(exc)) from exc
@@ -943,7 +863,7 @@ class _PostgresWorkflowDocumentsMixin:
         if command is not None:
             return deepcopy(command.envelope)
         reads = self._document_reads()
-        if reads is not None and snapshot_id in reads.envelopes and not reads.envelopes[snapshot_id].get('_document_header_only'):
+        if reads is not None and snapshot_id in reads.envelopes:
             from src.request_diagnostics_v1 import diagnostic_count
             diagnostic_count("document_snapshot_reused")
             return reads.envelopes[snapshot_id]
@@ -1084,12 +1004,6 @@ class _PostgresWorkflowDocumentsMixin:
             for envelope in source.values():
                 if envelope==headers.get(envelope['snapshot_id']):
                     continue
-                if envelope.get('_document_header_only'):
-                    current=self.workflow_document_store.get_envelope(envelope['snapshot_id'])
-                    if current is None:
-                        raise WorkflowDocumentStoreError('unknown_snapshot')
-                    current.update({k:v for k,v in envelope.items() if k!='_document_header_only'})
-                    envelope=current
                 self.workflow_document_store.write_bundle(envelope=envelope)
         except WorkflowDocumentStoreError as exc:
             raise ConsoleError("workflow_document_write_failed", str(exc)) from exc

@@ -338,8 +338,6 @@ def test_current_readiness_does_not_fall_back_to_native_extraction(console, monk
 
 
 def test_current_checks_stay_retained_only_if_source_metadata_changes_during_check(console, monkeypatch, *, production_console):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     state, sid, actor, reviewer, calls, mode, make, bind = partial(console, production_console=production_console)
     original=state.publication_readiness
     invoked=[]
@@ -350,7 +348,7 @@ def test_current_checks_stay_retained_only_if_source_metadata_changes_during_che
     def remove_then_check(snapshot_id):
         with state._reprocessing_transaction(snapshot_id):
             current=deepcopy(state._envelope(snapshot_id))
-            del current['prepared_source_extraction']
+            current['processing_configuration'] = dict(current.get('processing_configuration') or {}, model='changed')
             state._commit_prepared_store(envelopes={snapshot_id:current},snapshot_id=snapshot_id)
         return original(snapshot_id)
     monkeypatch.setattr(state,'publication_readiness',remove_then_check)

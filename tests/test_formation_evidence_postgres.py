@@ -9,12 +9,10 @@
 # release-control-evidence: releasebewijs
 """
 
-from tests.historical_document_inputs import seed_compact_history
 from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 from dataclasses import replace
 import json
-from pathlib import Path
 import subprocess
 import sys
 import time
@@ -25,7 +23,6 @@ from threading import Event
 
 import psycopg
 import pytest
-from tests.historical_receipt_support import cutover_attempts, historical_receipt
 
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
@@ -38,9 +35,8 @@ from tests.test_formation_task_store_postgres import validator_data, checkpoint_
 def pending_proof(tmp_path, production_console, request, monkeypatch):
     def factory(**kwargs):
         return production_console(azure=request.param, **kwargs)
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=factory)
-    envelope = console._envelope(sid)
+    envelope = console._processing_history_envelope(sid)
     data = validator_data(envelope)
     # The fixture is semantic v1. Preserve its original validator contract.
     data['field_contract_v3'] = False
@@ -52,7 +48,9 @@ def pending_proof(tmp_path, production_console, request, monkeypatch):
     writer.final_validation(replay['proposal'])
     writer.seal_formation(replay)
     envelope = console.workflow_document_store.get_envelope(sid)
+    envelope = console.workflow_document_store.processing_command_input(envelope)
     ref = envelope['processing_attempts'][-1]['diagnostic']['formation_evidence_ref']
+    envelope = console.workflow_document_store.prepare_producer_inputs(envelope)
     return console, users, writer, envelope, ref
 
 
@@ -60,10 +58,11 @@ def test_complete_proof_is_sealed_before_activation_and_pin_is_atomic(pending_pr
     console, _, writer, envelope, ref = pending_proof
     store = writer.store
     sid = envelope['snapshot_id']
+    assert envelope['_document_inputs']['proof_id'] != ref['proof_id']
     proof = store.read_formation_evidence(ref, envelope=envelope)
-    assert next(value for role, _, value in proof['members'] if role == 'replay') == envelope['semantic_replay']
+    assert next(value for role, _, value in proof['members'] if role == 'replay') == console._processing_history_envelope(sid)['semantic_replay']
     with store.documents._connect() as con:
-        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()['formation_evidence_id'] is None
+        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()['formation_evidence_id'] == envelope['_document_inputs']['proof_id']
     objects = console.snapshot_objects(sid)
     store.documents.write_bundle(envelope=envelope, objects=objects, expected_revision=console.objects_revision(sid), formation_activation_ref=envelope['processing_attempts'][-1]['diagnostic']['formation_evidence_ref'])
     with store.documents._connect() as con:
@@ -104,7 +103,8 @@ def test_changed_proposal_or_current_result_capture_cannot_activate(pending_proo
     objects = console.snapshot_objects(envelope['snapshot_id'])
     revision = console.objects_revision(envelope['snapshot_id'])
     changed = deepcopy(envelope)
-    changed['semantic_replay']['provider_evidence']['extra_unknown_finding'] = True
+    changed.pop('_prepared_document_write')
+    changed['_document_inputs']['replay']['payload_hash'] = '0' * 64
     with pytest.raises(WorkflowDocumentStoreError, match='formation_evidence_replay_changed'):
         writer.store.documents.write_bundle(envelope=changed, objects=objects, expected_revision=revision, formation_activation_ref=envelope['processing_attempts'][-1]['diagnostic']['formation_evidence_ref'])
     with writer.store.documents._connect() as con:
@@ -112,30 +112,30 @@ def test_changed_proposal_or_current_result_capture_cannot_activate(pending_proo
     with pytest.raises(WorkflowDocumentStoreError, match='formation_evidence_finalized_capture_required'):
         writer.store.documents.write_bundle(envelope=envelope, objects=objects, expected_revision=revision, formation_activation_ref=envelope['processing_attempts'][-1]['diagnostic']['formation_evidence_ref'])
     with writer.store.documents._connect() as con:
-        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (envelope['snapshot_id'],)).fetchone()['formation_evidence_id'] is None
+        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (envelope['snapshot_id'],)).fetchone()['formation_evidence_id'] == envelope['_document_inputs']['proof_id']
     assert writer.store.read_formation_evidence(ref, envelope=envelope)
 
 
 def test_real_failure_after_pin_rolls_back_pin_and_objects(pending_proof, monkeypatch):
-    console, _, writer, envelope, _ = pending_proof
+    console, _, writer, envelope, ref = pending_proof
     store = writer.store.documents
     sid = envelope['snapshot_id']
     before = console.snapshot_objects(sid)
     def failure(con, *args, **kwargs):
-        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()['formation_evidence_id'] is not None
+        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()['formation_evidence_id'] == ref['proof_id']
         con.execute('SELECT 1/0')
     monkeypatch.setattr(store, '_write_objects_locked', failure)
     with pytest.raises(WorkflowDocumentStoreError, match='workflow_document_bundle_write_failed'):
         store.write_bundle(envelope=envelope, objects=before, expected_revision=console.objects_revision(sid), formation_activation_ref=envelope['processing_attempts'][-1]['diagnostic']['formation_evidence_ref'])
     with store._connect() as con:
-        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()['formation_evidence_id'] is None
+        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()['formation_evidence_id'] == envelope['_document_inputs']['proof_id']
     assert console.snapshot_objects(sid) == before
 
 
 def test_proof_survives_independent_process_and_cascade_is_allowed(pending_proof, tmp_path):
     _, _, writer, envelope, ref = pending_proof
     handoff = tmp_path/'proof.json'
-    handoff.write_text(json.dumps({'envelope':envelope,'reference':ref}))
+    handoff.write_text(json.dumps({'envelope':writer.store.documents.get_envelope(envelope['snapshot_id']),'reference':ref}))
     code = '''
 import json,sys
 from pathlib import Path
@@ -157,9 +157,7 @@ print(json.dumps(proof['header']['capture']['replay_ref']))
 
 
 def test_actual_reextract_producer_seals_and_activates_without_manual_proof_calls(tmp_path, production_console, monkeypatch):
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
-    cutover_attempts(console, sid)
     console.reextract_unpublished(actor_id=users['researcher']['account_id'], snapshot_id=sid)
     store = FormationTaskStore(console.workflow_document_store)
     envelope = console._processing_history_envelope(sid)
@@ -233,15 +231,16 @@ def test_metadata_write_cannot_detach_or_change_pinned_producer_evidence(pending
     sid = envelope['snapshot_id']
     store.write_bundle(envelope=envelope, objects=console.snapshot_objects(sid), expected_revision=console.objects_revision(sid), formation_activation_ref=envelope['processing_attempts'][-1]['diagnostic']['formation_evidence_ref'])
     for field in ('semantic_replay', 'prepared_source_extraction'):
-        changed = deepcopy(envelope)
+        changed = store.get_envelope(sid)
         if field == 'semantic_replay':
-            changed[field]['provider_evidence'] = {}
+            changed[field] = dict(console._processing_history_envelope(sid)[field], provider_evidence={})
         else:
             changed.pop(field)
-        with pytest.raises(WorkflowDocumentStoreError, match='workflow_document_bundle_write_failed'):
+        with pytest.raises(WorkflowDocumentStoreError, match='document_inputs_(producer|source)_preparation_required'):
             store.write_bundle(envelope=changed)
     with pytest.raises(psycopg.Error, match='formation_evidence_pin_required'):
         with store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute('UPDATE workflow.documents SET formation_evidence_id=NULL WHERE snapshot_id=%s', (sid,))
 
 
@@ -249,7 +248,7 @@ def test_new_activation_cannot_overwrite_metadata_that_changed_after_preparation
     console, _, writer, envelope, _ = pending_proof
     store = writer.store.documents
     sid = envelope['snapshot_id']
-    fresh = deepcopy(envelope)
+    fresh = store.get_envelope(sid)
     fresh['title'] = 'Winning metadata'
     store.write_bundle(envelope=fresh)
     with pytest.raises(WorkflowDocumentStoreError, match='formation_evidence_activation_changed'):
@@ -263,11 +262,13 @@ def test_new_pin_rechecks_live_attempt_and_actor(pending_proof, mutation):
     attempt = envelope['processing_attempts'][-1]
     with writer.store.documents._connect() as con:
         if mutation == 'expired':
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{expires_at}',"
                 "to_jsonb((CURRENT_TIMESTAMP-interval '1 second')::text)) WHERE attempt_id=%s", (attempt['attempt_id'],))
         elif mutation == 'revoked':
             con.execute("UPDATE workflow.accounts SET roles=ARRAY['publisher']::text[] WHERE account_id=%s", (attempt['actor_id'],))
         else:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch}',"
                 "'{\"state\":\"claimed\",\"token\":\"new-owner\"}'::jsonb) WHERE attempt_id=%s", (attempt['attempt_id'],))
     with pytest.raises(WorkflowDocumentStoreError, match='formation_evidence_'):
@@ -275,7 +276,7 @@ def test_new_pin_rechecks_live_attempt_and_actor(pending_proof, mutation):
             expected_revision=console.objects_revision(envelope['snapshot_id']), formation_activation_ref=envelope['processing_attempts'][-1]['diagnostic']['formation_evidence_ref'])
     with writer.store.documents._connect() as con:
         assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s',
-                           (envelope['snapshot_id'],)).fetchone()['formation_evidence_id'] is None
+                           (envelope['snapshot_id'],)).fetchone()['formation_evidence_id'] == envelope['_document_inputs']['proof_id']
 
 
 def test_attempt_expiring_during_native_account_lock_wait_cannot_pin(pending_proof, monkeypatch):
@@ -318,7 +319,7 @@ def test_attempt_expiring_during_native_account_lock_wait_cannot_pin(pending_pro
             with pytest.raises(WorkflowDocumentStoreError, match='formation_evidence_activation_not_authorized'):
                 future.result(timeout=10)
     with original() as con:
-        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()['formation_evidence_id'] is None
+        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()['formation_evidence_id'] == envelope['_document_inputs']['proof_id']
 
 
 @pytest.mark.parametrize('route', ['bounded','pure_replay'])
@@ -427,10 +428,12 @@ def test_same_pin_explicit_producer_retry_requires_live_authorization(pending_pr
     attempt = envelope['processing_attempts'][-1]
     with store._connect() as con:
         if mutation == 'expired':
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{expires_at}',to_jsonb((CURRENT_TIMESTAMP-interval '1 second')::text)) WHERE attempt_id=%s", (attempt['attempt_id'],))
         elif mutation == 'revoked':
             con.execute("UPDATE workflow.accounts SET roles=ARRAY['publisher']::text[] WHERE account_id=%s", (attempt['actor_id'],))
         else:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch}','{\"state\":\"claimed\",\"token\":\"new-owner\"}'::jsonb) WHERE attempt_id=%s", (attempt['attempt_id'],))
     current = store.get_envelope(sid)
     # Normal curation retains the historical pin regardless of producer rights.
@@ -441,25 +444,20 @@ def test_same_pin_explicit_producer_retry_requires_live_authorization(pending_pr
 
 
 @pytest.mark.parametrize('azure', [False, True], ids=['local-source','azure-source'])
-@pytest.mark.parametrize('compact',[False,True],ids=['legacy-envelope','compact-envelope'])
-def test_new_source_context_is_staged_and_switches_only_with_activation(tmp_path, production_console, monkeypatch, azure, compact):
+def test_new_source_context_is_staged_and_switches_only_with_activation(tmp_path, production_console, monkeypatch, azure):
     from src.operations_console_v1 import ConsoleError
     from src.vorming.formation_checkpoint_v1 import TaskCheckpointWriter
     import src.vorming.extract_html_v1 as extractor
     def factory(**kwargs):
         return production_console(azure=azure, **kwargs)
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=factory)
     actor = users['researcher']['account_id']
-    cutover_attempts(console, sid)
     console.reextract_unpublished(actor_id=actor, snapshot_id=sid)
     store = console.workflow_document_store
-    if compact:
-        seed_compact_history(store, sid)
     def active():
         with store._connect() as con:
             return con.execute('SELECT formation_evidence_id,review_source_ref,'
-                "CASE WHEN document_storage_version=1 THEN (SELECT refs->>'extraction_hash' FROM workflow.document_inputs i WHERE i.snapshot_id=workflow.documents.snapshot_id) ELSE envelope_payload#>>'{prepared_source_extraction,record_hash}' END AS extraction "
+                "(SELECT refs->>'extraction_hash' FROM workflow.document_inputs i WHERE i.snapshot_id=workflow.documents.snapshot_id) AS extraction "
                 'FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()
     before = active()
     original = TaskCheckpointWriter.seal_formation

@@ -8,7 +8,6 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
-import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -62,11 +61,7 @@ def request(console, actor, sid, attempt):
                 reason='Overgang naar menselijke bronselectie')
 
 
-@pytest.mark.parametrize(('layout', 'task_storage'), [('legacy', 'legacy'), ('legacy', 'v1'), ('v1', 'v1')])
-def test_http_stop_is_durable_idempotent_and_does_not_resume_old_work(tmp_path, production_console, monkeypatch, layout, task_storage):
-    if layout == 'legacy':
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=task_storage == 'v1')
+def test_http_stop_is_durable_idempotent_and_does_not_resume_old_work(tmp_path, production_console, monkeypatch):
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
     before = deepcopy(console._envelope(sid))
     client = TestClient(application_for(console))  # No startup delivery before the explicit stop.
@@ -92,13 +87,7 @@ def test_http_stop_is_durable_idempotent_and_does_not_resume_old_work(tmp_path, 
     with pytest.raises(ConsoleError, match=transition.STOPPED):
         resumed.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id='new-ai-job',
                                          expected_revision=resumed.objects_revision(sid))
-    if task_storage == 'legacy':
-        stopped_history = deepcopy(resumed._processing_history_envelope(sid))
-        with pytest.raises(ConsoleError, match='processing_storage_compatible_writer_required'):
-            resumed.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
-        assert resumed._processing_history_envelope(sid) == stopped_history
-    else:
-        resumed.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
+    resumed.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
     assert resumed._processing_command_envelope(sid)['processing_attempts'][-1]['state'] == 'failed'
     assert calls == []
 
@@ -124,20 +113,13 @@ def test_unauthorized_stale_and_missing_guards_leave_work_unchanged(tmp_path, pr
     assert calls == []
 
 
-@pytest.mark.parametrize('layout', ['legacy', 'v1'])
-def test_native_guards_reject_rollback_writer_and_old_attempt_resurrection(tmp_path, production_console, monkeypatch, layout):
-    if layout == 'legacy':
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=True)
+def test_native_guards_reject_rollback_writer_and_old_attempt_resurrection(tmp_path, production_console, monkeypatch):
     console, actor, sid, attempt, calls, _ = setup_command(tmp_path, production_console, monkeypatch)
     receipt = transition.stop(console, **request(console, actor, sid, attempt))
     with console.workflow_document_store._connect() as con:
         with pytest.raises(psycopg.Error, match='prose_transition_history_immutable'):
             with con.transaction():
-                if layout == 'v1':
-                    con.execute("UPDATE workflow.document_inputs SET metadata=metadata-'prose_transitions' WHERE snapshot_id=%s", (sid,))
-                else:
-                    con.execute("UPDATE workflow.documents SET envelope_payload=envelope_payload-'prose_transitions' WHERE snapshot_id=%s", (sid,))
+                con.execute("UPDATE workflow.document_inputs SET metadata=metadata-'prose_transitions' WHERE snapshot_id=%s", (sid,))
         with pytest.raises(psycopg.Error, match=transition.STOPPED):
             with con.transaction():
                 con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{state}','\"running\"') WHERE attempt_id=%s", (attempt['attempt_id'],))
@@ -169,23 +151,19 @@ def test_stop_wins_against_provider_in_flight_and_retains_preparation(tmp_path, 
         assert con.execute('SELECT count(*) AS n FROM workflow.prepared_extraction_versions WHERE snapshot_id=%s', (sid,)).fetchone()['n'] > 0
 
 
-@pytest.mark.parametrize('layout', ['legacy', 'v1'])
-def test_restore_retains_stop_and_requires_capable_storage(tmp_path, production_console, monkeypatch, layout):
+def test_restore_retains_stop_and_requires_capable_storage(tmp_path, production_console, monkeypatch):
     from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
     from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError
     from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter, _upgrade_workflow_state, WORKFLOW_RECOVERY_VERSION
     from tests.postgres_support import database, install_schema
     from tests.production_support import production_application
-    if layout == 'legacy':
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=True)
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
-    assert ('_document_inputs' in console._envelope(sid)) == (layout == 'v1')
+    assert '_document_inputs' in console._envelope(sid)
     source = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(console.workflow_document_store.config))
     legacy = source.export_state()
     legacy['workflow_recovery_version'] = 12
     legacy['archived_diagnostic'] = {'prose_transitions': ['unrelated diagnostic key']}
-    legacy['workflow_tables']['documents'][0]['envelope_payload']['audit_payload'] = {
+    legacy['formation_recovery']['tables']['document_inputs'][0]['metadata']['audit_payload'] = {
         'prose_transitions': ['unrelated audit key']}
     assert _upgrade_workflow_state(legacy) == {**legacy, 'workflow_recovery_version': WORKFLOW_RECOVERY_VERSION}
     receipt = transition.stop(console, **request(console, actor, sid, attempt))
@@ -216,16 +194,6 @@ def test_restore_retains_stop_and_requires_capable_storage(tmp_path, production_
 
 
 def test_failed_commit_rolls_back_stop_and_concurrent_duplicate_has_one_receipt(tmp_path, production_console, monkeypatch):
-    _check_stop_rollback_and_duplicate(tmp_path, production_console, monkeypatch)
-
-
-def test_archived_stop_rolls_back_and_concurrent_duplicate_has_one_receipt(tmp_path, production_console, monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
-    _check_stop_rollback_and_duplicate(tmp_path, production_console, monkeypatch)
-
-
-def _check_stop_rollback_and_duplicate(tmp_path, production_console, monkeypatch):
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
     command = request(console, actor, sid, attempt)
     with monkeypatch.context() as patch:

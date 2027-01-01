@@ -36,16 +36,10 @@ UNCHECKED = "volledigheid nog niet gecontroleerd"
 N_DOCUMENTS = 3
 
 
-def _documents(tmp_path: Path, count: int=N_DOCUMENTS, *, production_console, inline=None):
-    from tests.historical_receipt_support import historical_receipt
-    if inline is not None:
-        historical_receipt(inline, tasks=False)
+def _documents(tmp_path: Path, count: int=N_DOCUMENTS, *, production_console):
     console, accounts, receipt, source = publish_fixture._console_with_document(tmp_path, production_console=production_console)
     receipts = [receipt]
     for index in range(1, count):
-        if inline is not None:
-            historical_receipt(inline, tasks=False)
-
         receipts.append(console.ingest(
             actor_id=accounts["researcher"]["account_id"],
             filename=f"continentie-{index}.html",
@@ -91,10 +85,18 @@ def helper_calls(monkeypatch: pytest.MonkeyPatch) -> Counter:
 
 
 def _mark_formation_incomplete(console, snapshot_ids):
-    for sid in snapshot_ids:
-        envelope = console._envelope(sid)
-        envelope.setdefault("semantic_replay", {}).setdefault("provider_evidence", {})["formation_incomplete"] = True
-        console._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
+    # Inject a partial formation into the stored overview projection only.
+    with console.workflow_document_store._connect() as con:
+        con.execute("ALTER TABLE workflow.documents DISABLE TRIGGER refresh_source_selection_summary")
+        result = con.execute("""
+            UPDATE workflow.documents SET source_selection_summary=jsonb_set(
+                source_selection_summary,'{semantic_replay,provider_evidence,formation_incomplete}','true')
+            WHERE snapshot_id=ANY(%s)
+            RETURNING source_selection_summary#>>'{semantic_replay,provider_evidence,formation_incomplete}' AS flag
+        """, (snapshot_ids,)).fetchall()
+        assert len(result) == len(snapshot_ids) and all(row["flag"] == "true" for row in result)
+        con.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        con.execute("ALTER TABLE workflow.documents ENABLE TRIGGER refresh_source_selection_summary")
 
 
 # --- /publish -----------------------------------------------------------------
@@ -169,8 +171,8 @@ def test_invalid_publish_is_still_refused_at_post(tmp_path, helper_calls, *, pro
 
 # --- Bronselectie ----------------------------------------------------------------
 
-def test_source_selection_overview_makes_zero_helper_calls_for_n_documents(tmp_path, helper_calls, monkeypatch, *, production_app, production_console):
-    console, _accounts, receipts, _source = _documents(tmp_path, inline=monkeypatch, production_console=production_console)
+def test_source_selection_overview_makes_zero_helper_calls_for_n_documents(tmp_path, helper_calls, *, production_app, production_console):
+    console, _accounts, receipts, _source = _documents(tmp_path, production_console=production_console)
     _mark_formation_incomplete(console, [r["snapshot_id"] for r in receipts])
     client = publish_fixture._client(console, production_app=production_app)
     publish_fixture._login(client, "researcher.anne")
@@ -186,8 +188,8 @@ def test_source_selection_overview_makes_zero_helper_calls_for_n_documents(tmp_p
     assert helper_calls["snapshot_objects_deepcopy"] == 0
 
 
-def test_source_selection_never_shows_unchecked_formation_as_complete(tmp_path, helper_calls, monkeypatch, *, production_app, production_console):
-    console, _accounts, receipts, _source = _documents(tmp_path, inline=monkeypatch, production_console=production_console)
+def test_source_selection_never_shows_unchecked_formation_as_complete(tmp_path, helper_calls, *, production_app, production_console):
+    console, _accounts, receipts, _source = _documents(tmp_path, production_console=production_console)
     _mark_formation_incomplete(console, [r["snapshot_id"] for r in receipts])
     client = publish_fixture._client(console, production_app=production_app)
     publish_fixture._login(client, "researcher.anne")
@@ -199,8 +201,8 @@ def test_source_selection_never_shows_unchecked_formation_as_complete(tmp_path, 
     assert page.text.count("Bekijk status bouwopdrachten") == N_DOCUMENTS
 
 
-def test_selected_guideline_does_not_run_automatic_formation_checks(tmp_path, helper_calls, monkeypatch, *, production_app, production_console):
-    console, _accounts, receipts, _source = _documents(tmp_path, inline=monkeypatch, production_console=production_console)
+def test_selected_guideline_does_not_run_automatic_formation_checks(tmp_path, helper_calls, *, production_app, production_console):
+    console, _accounts, receipts, _source = _documents(tmp_path, production_console=production_console)
     _mark_formation_incomplete(console, [r["snapshot_id"] for r in receipts])
     client = publish_fixture._client(console, production_app=production_app)
     publish_fixture._login(client, "researcher.anne")
@@ -217,8 +219,8 @@ def test_selected_guideline_does_not_run_automatic_formation_checks(tmp_path, he
 
 # --- timing/telling op representatieve fixture ------------------------------------
 
-def test_overview_cost_is_independent_of_document_count(tmp_path, helper_calls, monkeypatch, *, production_app, production_console):
-    console, _accounts, receipts, _source = _documents(tmp_path, inline=monkeypatch, count=6, production_console=production_console)
+def test_overview_cost_is_independent_of_document_count(tmp_path, helper_calls, *, production_app, production_console):
+    console, _accounts, receipts, _source = _documents(tmp_path, count=6, production_console=production_console)
     _mark_formation_incomplete(console, [r["snapshot_id"] for r in receipts[::2]])
     publisher = publish_fixture._client(console, production_app=production_app)
     publish_fixture._login(publisher, "publisher.carla")

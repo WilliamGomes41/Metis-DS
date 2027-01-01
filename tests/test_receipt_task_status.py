@@ -16,11 +16,7 @@ from tests.test_availability_repair import accounts, bind, login, state, upload
 from tests.test_review_formation_problems import execute
 
 
-@pytest.mark.parametrize("layout", ["v1", "legacy"])
-def test_task_failure_replaces_receipt_status(tmp_path, production_console, production_app, monkeypatch, layout):
-    from tests.historical_receipt_support import historical_receipt
-    if layout == "legacy":
-        historical_receipt(monkeypatch, tasks=True)
+def test_task_failure_replaces_receipt_status(tmp_path, production_console, production_app):
     console = state(tmp_path, production_console=production_console)
     author, reviewer = accounts(console)
 
@@ -41,7 +37,7 @@ def test_task_failure_replaces_receipt_status(tmp_path, production_console, prod
     store = restarted.workflow_document_store
     summary, = store.list_document_summaries()
     assert summary["latest_processing_state"] == "failed"
-    assert ("_document_inputs" in store.get_envelope(sid)) == (layout == "v1")
+    assert "_document_inputs" in store.get_envelope(sid)
     before = restarted._processing_history_envelope(sid)
     assert before["processing_attempts"][-1]["error_code"] == "pre_review_llm_provider_unavailable"
     with TestClient(production_app(restarted), base_url="https://testserver") as client:
@@ -54,7 +50,7 @@ def test_task_failure_replaces_receipt_status(tmp_path, production_console, prod
     assert restarted._processing_history_envelope(sid) == before
 
 
-@pytest.mark.parametrize("layout", ["v1", "legacy", "unleased"])
+@pytest.mark.parametrize("layout", ["v1", "unleased"])
 def test_expired_receipt_uses_latest_attempt_after_restart(tmp_path, production_console, monkeypatch, layout):
     from datetime import datetime, timedelta
 
@@ -62,9 +58,6 @@ def test_expired_receipt_uses_latest_attempt_after_restart(tmp_path, production_
     from tests.test_azure_source_processing import reserve
     from tests.test_source_dispatch_hardening import receive
 
-    if layout == "legacy":
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=True)
     console = state(tmp_path, production_console=production_console)
     calls = []
     author, reviewer = accounts(console)

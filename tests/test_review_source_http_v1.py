@@ -139,11 +139,8 @@ def test_partial_formation_reads_complete_prepared_evidence_without_rebuild(
 
 
 def test_cold_source_cache_is_verified_without_get_writes(tmp_path, production_console, production_app, monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     from tests.test_azure_blob_publication_authority_v1 import _SourceStore
     from src.g2_source_store import build_g2_locator
-    from src.workflows.workflow_documents_postgres_v1 import json_text
     console, sid, author, _, _, mode, _ = received(tmp_path, production_console, monkeypatch)
     mode['broken'] = False
     execute(console, sid, author, 'cold-source-proof')
@@ -153,10 +150,7 @@ def test_cold_source_cache_is_verified_without_get_writes(tmp_path, production_c
     source = _SourceStore(path.read_bytes())
     console.immutable_source_store = source
     locator = build_g2_locator(sha256=envelope['sha256'], filename=path.name)
-    with console.workflow_document_store._connect() as con:
-        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
-        con.execute("UPDATE workflow.documents SET envelope_payload=jsonb_set(envelope_payload,"
-                    "'{immutable_storage_locator}',%s::jsonb) WHERE snapshot_id=%s", (json_text(locator),sid))
+    console.workflow_document_store.write_bundle(envelope=dict(envelope, immutable_storage_locator=locator))
     before = physical_state(console, sid)
     with TestClient(production_app(console), base_url='https://testserver') as client:
         assert client.post('/login', data={'username':'reviewer','password':'fixture-only'},

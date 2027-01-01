@@ -261,8 +261,7 @@ def execute(console, *, actor_id, snapshot_id, attempt, deadline):
         active['diagnostic'].update(formation_evidence_ref=proof_ref,
             final_validation={'version': 3, 'stage': 'sealed', 'formation_evidence_ref': proof_ref})
     prepared_envelope = deepcopy(console._processing_command_envelope(snapshot_id, attempt_id=attempt['attempt_id']))
-    if '_document_inputs' in prepared_envelope:
-        prepared_envelope.pop('quality_processing_runs', None)
+    prepared_envelope.pop('quality_processing_runs', None)
     prepared_envelope.update(prepared_source_extraction=extraction, human_formation_ref=proof_ref,
         state='captured_not_published', publication_eligibility='eligible_for_transform_and_review'
             if envelope.get('immutable_storage_locator') else 'blocked_pending_immutable_storage')
@@ -285,8 +284,7 @@ def execute(console, *, actor_id, snapshot_id, attempt, deadline):
     from src.workflows.review_card_inputs_postgres_v1 import prepare_activation
     with build_step(4):
         review_preparation = prepare_activation(console.workflow_document_store, prepared_envelope, objects, fragments)
-        if '_document_inputs' in prepared_envelope:
-            prepared_envelope = console.workflow_document_store.prepare_producer_inputs(prepared_envelope)
+        prepared_envelope = console.workflow_document_store.prepare_producer_inputs(prepared_envelope)
     with build_step(4), console._reprocessing_transaction(snapshot_id):
         annotations.authorize(console, actor_id, console._envelope(snapshot_id))
         console._assert_source_work_unchanged(envelope, seal['objects_revision'], 'published_objects_must_not_be_rewritten')

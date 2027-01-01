@@ -370,20 +370,17 @@ def test_csv_preserves_quotes_newlines_unicode_and_neutralizes_formulas():
 
 
 def test_processing_evidence_download_preserves_recorded_and_missing_evidence(tmp_path, monkeypatch, *, production_app, production_console):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     from zipfile import ZipFile
     from src.vorming.processing_evidence_export_v1 import SCHEMAS
 
     console, _, _, _, snapshot_id = _system(tmp_path, production_console=production_console)
     envelope = console._envelope(snapshot_id)
-    envelope["semantic_replay"] = {
+    replay = {
         "proposal_hash": "proposal-1", "validation": "passed",
         "semantic_execution": "replay", "origin_execution": "inference",
         "identity": {"components": {"model_id": "recorded-model", "prompt_hash": "original-prompt"}},
         "proposal": {"objects": [{"spans": [{"block_id": "block-1", "start": 0, "end": 8}]}]},
     }
-    console.workflow_document_store.write_bundle(envelope=envelope, objects=None)
     objects = console.snapshot_objects(snapshot_id)
     target = next(o for o in objects if o.get("proposed_object_type") == "recommendation")
     target["metadata"]["semantic_passage"] = {
@@ -397,6 +394,12 @@ def test_processing_evidence_download_preserves_recorded_and_missing_evidence(tm
     stamp_canonical_hashes(target)
     from tests.semantic_fixture_support import install_fixture_history
     install_fixture_history(console, snapshot_id, objects)
+    history = console.workflow_document_store.processing_history_input
+
+    def missing_evidence(sid):
+        return dict(history(sid), semantic_replay=replay, processing_attempts=[])
+
+    monkeypatch.setattr(console.workflow_document_store, "processing_history_input", missing_evidence)
     envelope["private_configuration"] = "must-not-be-exported"
     console.workflow_document_store.write_bundle(envelope=envelope, objects=None)
     before = deepcopy((console.snapshot_objects(snapshot_id), envelope, console.object_review_bindings(snapshot_id)))
@@ -419,7 +422,7 @@ def test_processing_evidence_download_preserves_recorded_and_missing_evidence(tm
         assert manifest["object_events.csv"]["availability"] == "not_exported"
         assert rows("model_calls") == []
         proposal = rows("semantic_proposals")[0]
-        assert json.loads(proposal["proposal"]) == envelope["semantic_replay"]["proposal"]
+        assert json.loads(proposal["proposal"]) == replay["proposal"]
         assert "not_raw_response" in proposal["evidence_kind"]
         selected = next(r for r in rows("coverage") if r["object_id"] == target["object_id"])
         assert selected["start"] == "0"

@@ -794,19 +794,17 @@ class OperationsConsole:
 
     def _formation_envelope(self, snapshot_id, *, envelope=None):
         header = self._envelope(snapshot_id) if envelope is None else envelope
-        if '_document_inputs' not in header:
-            return header
         return self.workflow_document_store.formation_input(header)
 
     def _tree_envelope(self,snapshot_id, *, envelope=None, prepared=None):
         header=self._envelope(snapshot_id) if envelope is None else envelope
-        if prepared is not None and '_document_inputs' in header:
+        if prepared is not None:
             from src.workflows.processing_archives_v1 import source_binding
             if (header['_document_inputs'].get('tree')!=(prepared.get('_document_inputs') or {}).get('tree')
                     or source_binding(header)!=source_binding(prepared)):
                 raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
             return {**header,'decision_graph_evidence':prepared['decision_graph_evidence']}
-        if '_document_inputs' not in header or 'decision_graph_evidence' in header:
+        if 'decision_graph_evidence' in header:
             return header
         try:
             if (header['_document_inputs'].get('formation_variant') == 'human'
@@ -818,14 +816,9 @@ class OperationsConsole:
 
     def _processing_command_envelope(self, snapshot_id, *, command_id=None, attempt_id=None):
         header=self._envelope(snapshot_id)
-        if '_document_inputs' not in header:
-            return header
         return self.workflow_document_store.processing_command_input(header,command_id=command_id,attempt_id=attempt_id)
 
     def _processing_history_envelope(self, snapshot_id):
-        header=self._envelope(snapshot_id)
-        if '_document_inputs' not in header:
-            return header
         return self.workflow_document_store.processing_history_input(snapshot_id)
 
     def _processing_envelope(self, snapshot_id, *, command_id=None, attempt_id=None):
@@ -834,8 +827,6 @@ class OperationsConsole:
                 and snapshot_id in reads.processing_inputs):
             return reads.processing_inputs[snapshot_id]
         header = self._formation_envelope(snapshot_id)
-        if '_document_inputs' not in header:
-            return header
         return self.workflow_document_store.processing_command_input(header,command_id=command_id,attempt_id=attempt_id)
 
     @diagnostic_phase("processing_status")

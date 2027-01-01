@@ -176,20 +176,11 @@ def isolated_postgres(complete_postgres):
     return complete_postgres
 
 
-@pytest.mark.parametrize("layout", ["inline", "tasks", "compact"])
 def test_release_projection_checks_reviewers_and_preserves_owned_rows(
-        tmp_path, production_console, monkeypatch, layout):
-    from tests.historical_receipt_support import historical_receipt, cutover_attempts
+        tmp_path, production_console, monkeypatch):
     from tests.test_d5_4_review_interaction_evidence import _system
 
-    if layout != "compact":
-        historical_receipt(monkeypatch, tasks=False)
     console, _, sid, _ = _system(tmp_path, production_console=production_console)
-    if layout == "tasks":
-        archived = console.workflow_document_store.get_envelope(sid)
-        archived["semantic_replay"].setdefault("provider_evidence", {})["formation_progress"] = {"done": 1}
-        console.workflow_document_store.write_bundle(envelope=archived)
-        cutover_attempts(console, sid)
     store = console.workflow_document_store
     original = store.get_envelope(sid)
     release = dict(status="withdrawn", release_id="release-history", release_version="1",
@@ -206,7 +197,7 @@ def test_release_projection_checks_reviewers_and_preserves_owned_rows(
 
     before = rows()
     assert before[0] and before[2]
-    assert bool(before[1]) == (layout != "inline")
+    assert before[1]
     store.write_bundle(envelope=submitted)
     assert rows() == before
     assert store.get_envelope(sid) == submitted

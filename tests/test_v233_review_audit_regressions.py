@@ -63,9 +63,6 @@ class Page(HTMLParser):
 
 @pytest.fixture
 def review_system(tmp_path, request, monkeypatch, *, production_app, production_console):
-    if getattr(request, 'param', None) == 'inline':
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=False)
     console = production_console(processing_binder=bind_fixture_selections, root=tmp_path, source_store=tmp_path / "sources", runtime=tmp_path / "runtime")
     researcher = console.create_account(username="anne", password="anne-secret", roles=("researcher",))
     reviewer = console.create_account(username="bert", password="bert-secret", roles=("reviewer",))

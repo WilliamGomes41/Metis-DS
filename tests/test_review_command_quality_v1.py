@@ -16,8 +16,6 @@ from tests.test_review_formation_problems import FIRST, execute, received
 def test_bounded_http_quality_audit_matches_full_authoritative_envelope(
     tmp_path, production_console, production_app, monkeypatch,
 ):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     console, sid, author, _reviewer, _calls, mode, _provider = received(
         tmp_path, production_console, monkeypatch)
     mode['broken'] = False
@@ -27,7 +25,7 @@ def test_bounded_http_quality_audit_matches_full_authoritative_envelope(
                  if obj.get('proposed_object_type') == 'recommendation'
                  and obj['content']['clean_text'] == FIRST)
     envelope = documents.get_envelope(sid)
-    latest = deepcopy(envelope[RUNS][-1])
+    latest = deepcopy(documents.processing_history_input(sid)[RUNS][-1])
     first = next(row for row in latest['candidates'] if row['object_id'] == focal['object_id'])
     assert first['origin']['route'] != 'unknown'
     # The established oracle uses the latest run and first matching candidate.
@@ -39,8 +37,8 @@ def test_bounded_http_quality_audit_matches_full_authoritative_envelope(
     old = deepcopy(latest)
     old['run_id'] = 'obsolete-run-must-not-be-used'
     envelope[RUNS] = [old, latest]
-    documents.write_bundle(envelope=envelope, objects=documents.list_document_objects(sid))
-    authoritative = documents.get_envelope(sid)
+    documents.write_bundle(envelope=documents.prepare_producer_inputs(envelope), objects=documents.list_document_objects(sid))
+    authoritative = documents.processing_history_input(sid)
 
     def no_full_envelope(*args, **kwargs):
         raise AssertionError('quality projection loaded full replay/source/runs envelope')
@@ -74,5 +72,5 @@ def test_bounded_http_quality_audit_matches_full_authoritative_envelope(
                 and (event.get('details') or {}).get('quality_evidence')]
 
     assert quality_events(console) == [expected]
-    assert documents.get_envelope(sid)[RUNS] == authoritative[RUNS]
+    assert documents.processing_history_input(sid)[RUNS] == authoritative[RUNS]
     assert quality_events(restart_production(console)) == [expected]

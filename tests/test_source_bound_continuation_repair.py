@@ -455,8 +455,6 @@ def test_source_bound_repair_reopens_only_changed_candidate_and_survives_restart
 
 
 def test_legacy_generic_correction_keeps_document_scoped_rereview_default(tmp_path: Path, monkeypatch, *, production_console) -> None:
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     console, researcher, reviewer = _console(tmp_path, production_console=production_console)
     source = (
         "<html><body><h1>Richtlijn</h1>"
@@ -516,5 +514,7 @@ def test_legacy_generic_correction_keeps_document_scoped_rereview_default(tmp_pa
 
     # Stored mirrors are inert; the correction opens current review work.
     assert console._envelope(snapshot_id)["review_passes"] == envelope["review_passes"]
-    assert console._envelope(snapshot_id)["clinical_rereview_required"] is False
+    with console.workflow_document_store._connect() as con:
+        assert con.execute("SELECT clinical_rereview_required FROM workflow.documents WHERE snapshot_id=%s",
+                           (snapshot_id,)).fetchone()["clinical_rereview_required"] is False
     assert console._current_object(snapshot_id, target["object_id"])["governance"]["validation_status"] == "needs_review"

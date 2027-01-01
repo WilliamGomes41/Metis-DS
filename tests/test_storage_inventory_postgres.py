@@ -5,7 +5,6 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
-from tests.historical_document_inputs import seed_compact_history
 import json
 
 import psycopg
@@ -16,29 +15,17 @@ from tests.postgres_support import database
 from tests.test_review_formation_problems import received, execute
 
 
-@pytest.mark.parametrize("layout", ["legacy", "v1"])
-def test_new_writer_and_explicit_cutover(tmp_path, production_console, complete_postgres, monkeypatch, layout):
-    from tests.historical_receipt_support import historical_receipt
-    if layout == "legacy":
-        historical_receipt(monkeypatch, tasks=True)
-    monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", layout)
+def test_native_writer_inventory(tmp_path, production_console, complete_postgres, monkeypatch):
     console, sid, author, *_ = received(tmp_path, production_console, monkeypatch)
     execute(console, sid, author, "operational-inputs")
-    store = console.workflow_document_store
     with psycopg.connect(complete_postgres.dsn) as con:
         before = inventory(con)
-        if layout == "legacy":
-            assert before["documents"]["0"]["1"] == 1
-            assert before["blockers"] == ["outside_target"]
-        else:
-            assert before["documents"]["1"]["1"] == 1
-            assert not before["blockers"]
+        assert before["documents"]["1"]["1"] == 1
+        assert not before["blockers"]
         assert con.execute("SHOW transaction_read_only").fetchone() == ("on",)
         with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
             con.execute("DELETE FROM workflow.documents WHERE false")
         con.rollback()
-        if layout == "legacy":
-            seed_compact_history(store, sid)
         after = inventory(con)
         assert after["total"] == before["total"] == 1
         assert after["documents"]["1"]["1"] == 1
@@ -89,10 +76,7 @@ def test_missing_or_inconsistent_population_blocks_retirement():
     assert summarize(2, [(1, 1, 1, 0, 0, 0)])["blockers"] == ["count_mismatch"]
 
 
-@pytest.mark.parametrize("native", [False, True])
-def test_summary_attempt_selection(tmp_path, production_console, monkeypatch, native):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=native)
+def test_summary_attempt_selection(tmp_path, production_console, monkeypatch):
     console, sid, actor, *_ = received(tmp_path, production_console, monkeypatch)
     store = console.workflow_document_store
 
@@ -106,14 +90,8 @@ def test_summary_attempt_selection(tmp_path, production_console, monkeypatch, na
     with psycopg.connect(store.config.dsn) as con:
         version = con.execute("SELECT processing_storage_version FROM workflow.documents "
                               "WHERE snapshot_id=%s", (sid,)).fetchone()[0]
-    assert version == (1 if native else None)
+    assert version == 1
     assert summary() == ("running", attempt["expires_at"])
-    if not native:
-        envelope = store.get_envelope(sid)
-        envelope["processing_attempts"].insert(0, {"state": "failed", "attempt_id": "previous"})
-        from tests.historical_receipt_support import seed_archive_fields
-        seed_archive_fields(store, sid, processing_attempts=envelope["processing_attempts"])
-        assert summary() == ("running", attempt["expires_at"])
 
 
 def test_stored_processing_blocked_uses_summary_only():
@@ -154,15 +132,9 @@ def receive_other(console, actor, reviewer):
     )
 
 
-@pytest.mark.parametrize("layout", ["inline", "tasks", "compact"])
-def test_read_projections_share_one_envelope(tmp_path, production_console, monkeypatch, layout):
-    from tests.historical_receipt_support import historical_receipt
-    if layout != "compact":
-        historical_receipt(monkeypatch, tasks=layout == "tasks")
+def test_read_projections_share_one_envelope(tmp_path, production_console, monkeypatch):
     console, sid, actor, reviewer, *_ = received(tmp_path, production_console, monkeypatch)
     store = console.workflow_document_store
-    if layout != "compact":
-        historical_receipt(monkeypatch, tasks=layout == "tasks")
     receive_other(console, actor, reviewer)
     first, outside = store.list_document_summaries()
     other = store.get_envelope(outside["snapshot_id"])
@@ -178,7 +150,7 @@ def test_read_projections_share_one_envelope(tmp_path, production_console, monke
             "SELECT document_storage_version, processing_storage_version FROM workflow.documents WHERE snapshot_id=%s",
             (sid,),
         ).fetchone()
-        assert versions == {"inline": (0, None), "tasks": (0, 1), "compact": (1, 1)}[layout]
+        assert versions == (1, 1)
         con.execute("""
             CREATE SEQUENCE workflow.envelope_reads MINVALUE 0 START 0;
             ALTER FUNCTION workflow.current_document_envelope(workflow.documents) RENAME TO measured_envelope;
@@ -213,117 +185,9 @@ def test_read_projections_share_one_envelope(tmp_path, production_console, monke
     assert summary["latest_processing_state"] == "running"
     assert summary["latest_processing_expires_at"] == attempt["expires_at"]
     assert (cards, summaries, statuses) == (1, 1, 1)
-    if layout == "inline":
-        assert status["processing_attempts"] is None
-    else:
-        latest = status["processing_attempts"][-1]
-        assert latest["state"] == "running" and latest["attempt_id"] == attempt["attempt_id"]
-        assert "diagnostic" not in latest
-
-
-def test_bundle_rejects_implicit_attempt_migration(tmp_path, production_console, monkeypatch):
-    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
-    from tests.historical_receipt_support import historical_receipt, cutover_attempts
-
-    historical_receipt(monkeypatch, tasks=False)
-    console, sid, *_ = received(tmp_path, production_console, monkeypatch)
-    store = console.workflow_document_store
-    original = store.get_envelope(sid)
-    with pytest.raises(WorkflowDocumentStoreError, match="processing_storage_compatible_writer_required"):
-        store.write_bundle(envelope=dict(original, processing_storage="task-v1"))
-    assert store.get_envelope(sid) == original
-    cutover_attempts(console, sid)
-    assert store.document_processing_inputs([sid])[sid]["processing_attempts"] == []
-    with pytest.raises(WorkflowDocumentStoreError, match="processing_storage_compatible_writer_required"):
-        store.write_bundle(envelope=original)
-    assert store.get_envelope(sid)["processing_storage"] == "task-v1"
-
-
-@pytest.mark.parametrize("running", [False, True])
-def test_overview_keeps_both_documents_but_only_task_storage_can_retry(tmp_path, production_console, monkeypatch, running):
-    from datetime import datetime, timedelta
-    from tests.production_support import restart_production
-    from src.console_read_operations_v1 import DocumentOverviewInputs
-    from tests.historical_receipt_support import historical_receipt
-
-    historical_receipt(monkeypatch, tasks=False)
-    console, sid, actor, reviewer, *_ = received(tmp_path, production_console, monkeypatch)
-    if running:
-        attempt, _ = console.reserve_source_selection(actor_id=actor, snapshot_id=sid,
-            command_id="history", expected_revision=console.objects_revision(sid))
-    receive_other(console, actor, reviewer)
-    console = restart_production(console)
-    page = DocumentOverviewInputs(console.workflow_document_store.list_document_summaries(), console)
-    page.select([row["snapshot_id"] for row in page.documents])
-    assert not page.metadata_partial and not page.missing_snapshots
-    assert len(page.processing) == 2
-    for row in page.documents:
-        status, _ = page.status_and_diagnostics(row)
-        assert status["retry_allowed"] is (row["snapshot_id"] != sid)
-        if running and row["snapshot_id"] == sid:
-            assert status["state"] == "running"
-            future = datetime.fromisoformat(attempt["expires_at"]) + timedelta(seconds=1)
-            monkeypatch.setattr("src.vorming.processing_retry_v1.now", lambda: future)
-            expired, _ = page.status_and_diagnostics(row)
-            assert expired["state"] == "expired" and not expired["retry_allowed"]
-
-
-@pytest.mark.parametrize("operation", ["source", "build"])
-def test_annotation_command_requires_explicit_cutover(tmp_path, production_console, monkeypatch, operation):
-    from src.console_error import ConsoleError
-    from src.vorming import human_annotation_build_v1 as build, human_annotation_source_v1 as source
-    from tests.historical_receipt_support import historical_receipt, cutover_attempts
-    from tests.test_annotation_source_background_postgres import received as annotation_receipt
-    from tests.test_human_annotation_build_postgres import saved_source, closing
-
-    historical_receipt(monkeypatch, tasks=False)
-    if operation == "source":
-        console, account, _, sid = annotation_receipt(production_console, tmp_path)
-        actor = account["account_id"]
-        command = dict(snapshot_id=sid, command_id="annotation-source", expected_revision=console.objects_revision(sid))
-        issue = source.reserve
-    else:
-        console, actor, sid, _ = saved_source(production_console, tmp_path)
-        command = closing(build.overview(console, actor_id=actor, snapshot_id=sid))
-        issue = build.finalize
-
-    store = console.workflow_document_store
-    original = store.get_envelope(sid)
-    with pytest.raises(ConsoleError, match="processing_storage_compatible_writer_required"):
-        issue(console, actor_id=actor, **command)
-    assert store.get_envelope(sid) == original
-    with store._connect() as con:
-        for table in ("processing_attempts", "annotation_seals", "annotation_build_commands"):
-            assert not con.execute(f"SELECT 1 FROM workflow.{table} WHERE snapshot_id=%s", (sid,)).fetchone()
-    cutover_attempts(console, sid)
-    issue(console, actor_id=actor, **command)
-    attempt, = store.get_envelope(sid)["processing_attempts"]
-    assert attempt["command_id"] == command["command_id"]
-
-
-def test_archived_attempts_are_read_only(tmp_path, production_console, monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
-
-    historical_receipt(monkeypatch, tasks=False)
-    console, sid, actor, *_ = received(tmp_path, production_console, monkeypatch)
-    store = console.workflow_document_store
-    original = store.get_envelope(sid)
-    with pytest.raises(WorkflowDocumentStoreError, match="processing_storage_compatible_writer_required"):
-        store.write_bundle(envelope=dict(original, processing_attempts=[{"state": "running"}]))
-    assert store.get_envelope(sid) == original
-    console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id="archive",
-                                     expected_revision=console.objects_revision(sid))
-    before = store.get_envelope(sid)
-    assert before["processing_attempts"]
-    with pytest.raises(WorkflowDocumentStoreError, match="processing_storage_compatible_writer_required"):
-        store.write_bundle(envelope=dict(before, title="Rejected", processing_attempts=[]))
-    assert store.get_envelope(sid) == before
-    metadata = dict(before, title="Renamed")
-    del metadata["processing_attempts"]
-    store.write_bundle(envelope=metadata)
-    assert store.get_envelope(sid) == dict(before, title="Renamed")
-
+    latest = status["processing_attempts"][-1]
+    assert latest["state"] == "running" and latest["attempt_id"] == attempt["attempt_id"]
+    assert "diagnostic" not in latest
 
 def test_registration_cannot_create_inline_receipt(tmp_path, production_console, monkeypatch):
     from src.ingest import document_registration_v1
@@ -346,46 +210,10 @@ def test_registration_cannot_create_inline_receipt(tmp_path, production_console,
     assert console._envelope(sid)["_document_inputs"]["layout"] == 1
 
 
-def test_archived_status_does_not_read_inline_attempts(tmp_path, production_console, monkeypatch):
-    from tests.historical_receipt_support import historical_receipt, seed_archive_fields
-    historical_receipt(monkeypatch, tasks=False)
-    console, sid, _, *_ = received(tmp_path, production_console, monkeypatch)
-    store = console.workflow_document_store
-    seed_archive_fields(store, sid, processing_attempts=[
-        {"state": "running", "expires_at": "2026-10-25T10:00:00Z"},
-        {"state": "failed", "expires_at": "2026-10-26T10:00:00Z"},
-    ])
-    expected, = store.list_document_cards([sid])
-    assert "processing_blocker" not in expected
-    # Keep the trigger-built summary, hide archived history from metadata reads.
-    with store._connect() as con:
-        con.execute("""
-            ALTER FUNCTION workflow.current_document_envelope(workflow.documents) RENAME TO complete_document;
-            CREATE FUNCTION workflow.current_document_envelope(d workflow.documents)
-            RETURNS jsonb LANGUAGE SQL STABLE AS $$
-                SELECT workflow.complete_document(d) - 'processing_attempts'
-            $$;
-        """)
-    summary, = store.list_document_summaries(limit=1)
-    assert summary["latest_processing_state"] == "failed"
-    assert summary["latest_processing_expires_at"] == "2026-10-26T10:00:00Z"
-    assert store.list_document_cards([sid]) == [expected]
-
-
-def test_missing_archive_summary_cannot_hide_work(tmp_path, production_console, monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
-
-    historical_receipt(monkeypatch, tasks=False)
-    console, sid, actor, *_ = received(tmp_path, production_console, monkeypatch)
-    store = console.workflow_document_store
-    console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id="archive",
-                                     expected_revision=console.objects_revision(sid))
-    with store._connect() as con:
-        con.execute("ALTER TABLE workflow.documents DISABLE TRIGGER refresh_source_selection_summary")
-        con.execute("UPDATE workflow.documents SET source_selection_summary=NULL WHERE snapshot_id=%s", (sid,))
-        con.execute("SET CONSTRAINTS ALL IMMEDIATE")
-        con.execute("ALTER TABLE workflow.documents ENABLE TRIGGER refresh_source_selection_summary")
-    for read in (store.list_document_cards, store.list_document_summaries):
-        with pytest.raises(WorkflowDocumentStoreError, match="workflow_source_summary_backfill_required"):
-            read()
+@pytest.mark.parametrize("versions", [(0, None), (0, 1), (1, None), (1, 0), (None, 1)])
+def test_envelope_refuses_non_native_layout(complete_postgres, versions):
+    with psycopg.connect(complete_postgres.dsn) as con:
+        with pytest.raises(psycopg.errors.RaiseException, match="document_inputs_incompatible_layout"):
+            con.execute("""SELECT workflow.current_document_envelope(jsonb_populate_record(
+                NULL::workflow.documents, jsonb_build_object('document_storage_version',%s::int,
+                'processing_storage_version',%s::int,'envelope_payload','{}'::jsonb)))""", versions)

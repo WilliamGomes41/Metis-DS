@@ -1,4 +1,4 @@
-"""Explicit full-chain release probe. Known legacy POST budget failure is retained.
+"""Explicit full-chain release probe for native document and task storage.
 
 Run via the command in README.md; this is not production acceptance.
 """
@@ -9,24 +9,35 @@ import time
 
 import pytest
 
-from tests.historical_document_inputs import seed_compact_history
-from tests.historical_receipt_support import historical_receipt
 from tests.ko_review_fixture_support import affirmative_assessment
 
 
-@pytest.mark.parametrize("layout", ["legacy", "compact"])
+@pytest.mark.parametrize("layout", ["compact"])
 def test_partial_formation_history_existing_decision_and_http_command_together(tmp_path, production_console, monkeypatch, layout):
     """Combined retained-history workload through the native HTTP and write owners."""
     from fastapi.testclient import TestClient
     from src.review.revision_workflow import revise_object
     from tests.test_review_formation_problems import received, execute, FIRST, SECOND
     from tests.test_availability_repair import login
-    historical_receipt(monkeypatch, tasks=False)
+    assert layout == "compact"
     source = ('<html><body>' + ''.join(
         f'<h1>Onderdeel {i}</h1><p>{FIRST if i < 2 else SECOND}</p>'
         for i in range(11)) + '</body></html>').encode()
     console, sid, author, reviewer, *_ = received(tmp_path, production_console, monkeypatch, source_html=source)
-    execute(console, sid, author, 'combined-formation')
+    store = console.workflow_document_store
+    prepare = store.prepare_producer_inputs
+
+    def retain_history(envelope):
+        # Insert the older run before sealing the current one. The real run
+        # remains the latest authoritative quality input for the HTTP command.
+        runs = envelope['quality_processing_runs']
+        retained = {**deepcopy(runs[0]), 'run_id': 'retained-history',
+                    'raw_processing_evidence': 'synthetic retained evidence ' * 1000000}
+        return prepare(dict(envelope, quality_processing_runs=[retained, *runs]))
+
+    with monkeypatch.context() as setup:
+        setup.setattr(store, 'prepare_producer_inputs', retain_history)
+        execute(console, sid, author, 'combined-formation')
     candidates = [o for o in console.snapshot_objects(sid) if o.get('proposed_object_type') == 'recommendation']
     assert len(candidates) == 2
     focal, other = candidates
@@ -43,18 +54,20 @@ def test_partial_formation_history_existing_decision_and_http_command_together(t
             reason='Retained synthetic review history', actor=reviewer, force=True)
         rows.append(previous)
     console._save_objects(sid, rows, expected_revision=console.objects_revision(sid))
-    store = console.workflow_document_store
-    envelope = store.get_envelope(sid)
-    real_runs = envelope['quality_processing_runs']
-    envelope['quality_processing_runs'] = [{**deepcopy(real_runs[0]), 'run_id': 'retained-history',
-        'raw_processing_evidence': 'synthetic retained evidence ' * 1000000}, *real_runs]
-    store.write_bundle(envelope=envelope)
     with store._connect() as con:
-        shape = con.execute('SELECT octet_length(envelope_payload::text) AS bytes FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()
-    assert shape['bytes'] > 25000000
+        shape = con.execute("""
+            SELECT octet_length(a.payload_text) AS bytes,
+                   d.document_storage_version, d.processing_storage_version
+            FROM workflow.documents d
+            JOIN workflow.document_processing_records r USING (snapshot_id)
+            JOIN workflow.processing_archives a USING (snapshot_id,archive_id,kind)
+            WHERE d.snapshot_id=%s AND r.kind='quality_processing_run' AND r.ordinal=0
+              AND a.payload_text::jsonb->>'run_id'='retained-history'
+              AND r.archive_id<>(SELECT refs#>>'{quality,archive_id}' FROM workflow.document_inputs WHERE snapshot_id=d.snapshot_id)
+        """, (sid,)).fetchone()
+    assert shape and shape['bytes'] > 25000000
+    assert (shape['document_storage_version'], shape['processing_storage_version']) == (1, 1)
     assert len(store.list_document_objects(sid)) == 1100
-    if layout == 'compact':
-        seed_compact_history(store, sid)
     before = deepcopy(console.snapshot_objects(sid))
     other_before = next(o for o in before if o['object_id'] == other['object_id'])
     bindings_before = console.object_review_bindings(sid)

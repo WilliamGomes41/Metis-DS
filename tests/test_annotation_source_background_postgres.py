@@ -530,22 +530,15 @@ def test_guard_removed_after_admission_blocks_worker_before_extraction(productio
     assert not state['ready']
 
 
-@pytest.mark.parametrize('storage', ['legacy', 'v1'])
-def test_formed_replay_keeps_existing_card_and_rejects_direct_prepare(production_console, tmp_path, monkeypatch, storage):
+def test_formed_replay_keeps_existing_card_and_rejects_direct_prepare(production_console, tmp_path, monkeypatch):
     from tests.test_review_formation_problems import execute, received as received_for_formation
     from src.operations_console_v1 import ConsoleError
     from src.vorming.human_annotation_source_v1 import reserve
 
-    if storage != 'v1':
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=True)
     console, sid, author, _, _, _, _ = received_for_formation(tmp_path, production_console, monkeypatch)
     execute(console, sid, author, 'existing-formation')
     envelope = console.workflow_document_store.get_envelope(sid)
-    if storage == 'v1':
-        assert envelope['_document_inputs']['replay']
-    else:
-        assert envelope['semantic_replay']
+    assert envelope['_document_inputs']['replay']
     assert console.snapshot_objects(sid)
     revision = console.objects_revision(sid)
     with TestClient(application_for(console)) as client:

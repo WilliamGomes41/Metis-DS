@@ -7,22 +7,8 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
-from tests.historical_receipt_support import historical_receipt
 from tests.test_review_render_source_reuse import review_client  # noqa: F401
 import pytest
-
-
-def execute_legacy_receipt(console, sid, author, command):
-    """Use an inline historical receipt without disabling current evidence checks.
-
-    These tests deliberately inject invalid legacy inline data. Current sealed
-    proof/source immutability is covered by test_formation_evidence_postgres.
-    """
-    from tests.test_review_formation_problems import execute
-    execute(console, sid, author, command)
-    with console.workflow_document_store._connect() as con:
-        assert con.execute('SELECT formation_evidence_id FROM workflow.documents WHERE snapshot_id=%s',
-                           (sid,)).fetchone()['formation_evidence_id'] is None
 
 
 def test_incomplete_passage_observes_without_evaluating_complete_document(tmp_path, production_console, monkeypatch):
@@ -80,10 +66,9 @@ def test_incomplete_passage_observes_without_evaluating_complete_document(tmp_pa
             console.workflow_review_store.read_events(), console.workflow_review_store.read_bindings([sid])) == before
 
 
-@pytest.mark.parametrize('layout', ['legacy', 'prepared'])
 @pytest.mark.parametrize('case', ['missing_extraction', 'corrupt_extraction', 'corrupt_replay',
                                 'missing_source', 'partial_window', 'carrier_error'])
-def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_closed_owner(tmp_path, production_console, monkeypatch, case, layout):
+def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_closed_owner(tmp_path, production_console, monkeypatch, case):
     from copy import deepcopy
     from fastapi.testclient import TestClient
     from src.operations_console_v1 import ConsoleError
@@ -92,14 +77,9 @@ def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_close
     from tests.test_review_formation_problems import received, execute
     from tests.test_availability_repair import login
 
-    historical_receipt(monkeypatch, tasks=False)
     console, sid, author, _, _, _, _ = received(tmp_path, production_console, monkeypatch)
-    execute_legacy_receipt(console, sid, author, 'passage-fail-closed')
+    execute(console, sid, author, 'passage-fail-closed')
     store = console.workflow_document_store
-    if layout == 'legacy':
-        with store._connect() as con:
-            con.execute('TRUNCATE workflow.source_read_roots CASCADE')
-            con.execute('UPDATE workflow.documents SET review_source_ref=NULL')
     if case not in {'missing_source', 'partial_window', 'carrier_error'}:
         envelope = store.get_envelope(sid)
         if case == 'missing_extraction':
@@ -107,13 +87,15 @@ def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_close
         elif case == 'corrupt_extraction':
             envelope[KEY]['fragments_hash'] = 'corrupt'
         else:
-            envelope['semantic_replay']['identity']['hash'] = 'corrupt'
-        store.write_bundle(envelope=envelope)
+            envelope['semantic_replay'] = {'identity': {'hash': 'corrupt'}}
+        from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+        with pytest.raises(WorkflowDocumentStoreError, match='preparation_required'):
+            store.write_bundle(envelope=envelope)
     objects = console.snapshot_objects(sid)
     obj = next(o for o in objects if (o.get('metadata') or {}).get('semantic_passage', {}).get('spans'))
     if case in {'partial_window', 'carrier_error'}:
         import src.vorming.source_reconstruction_v1 as reconstruction
-        full_source = stored_extraction(store.get_envelope(sid))
+        full_source = stored_extraction(store.source_input(store.get_envelope(sid)))
         real_window = reconstruction.review_source_window
         window = real_window(full_source, [obj])
         assert 0 < len(window) < len(full_source)
@@ -137,26 +119,22 @@ def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_close
 
     def prepare(raw):
         calls.append(1)
-        # The first call is the passage view; fail only the optional full view.
-        if layout == 'legacy' and case == 'carrier_error' and len(calls) == 2:
-            raise ConsoleError('source_views_integrity_failed')
         return original_prepare(raw)
 
     with TestClient(console._metis_test_application) as client:
         login(client, 'reviewer')
         monkeypatch.setattr(console, 'processing_status', status)
         monkeypatch.setattr(prepared, 'prepare', prepare)
-        if layout == 'prepared':
-            def no_rebuild(*args, **kwargs):
-                raise AssertionError('Prepared partial formation may not reconstruct source')
-            monkeypatch.setattr('src.vorming.source_reconstruction_v1._with_status', no_rebuild)
-            if case == 'carrier_error':
-                original_reader = console._prepared_review_source
-                def unavailable_full(envelope, *, objects=None, display_target=None):
-                    if objects is None:
-                        raise ConsoleError('source_views_integrity_failed')
-                    return original_reader(envelope, objects=objects, display_target=display_target)
-                monkeypatch.setattr(console, '_prepared_review_source', unavailable_full)
+        def no_rebuild(*args, **kwargs):
+            raise AssertionError('Prepared partial formation may not reconstruct source')
+        monkeypatch.setattr('src.vorming.source_reconstruction_v1._with_status', no_rebuild)
+        if case == 'carrier_error':
+            original_reader = console._prepared_review_source
+            def unavailable_full(envelope, *, objects=None, display_target=None):
+                if objects is None:
+                    raise ConsoleError('source_views_integrity_failed')
+                return original_reader(envelope, objects=objects, display_target=display_target)
+            monkeypatch.setattr(console, '_prepared_review_source', unavailable_full)
         if case == 'missing_source':
             def missing(*args, **kwargs):
                 raise ConsoleError('source_integrity_failed')
@@ -173,9 +151,8 @@ def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_close
             console.workflow_review_store.read_events(), console.workflow_review_store.read_bindings([sid])) == before
 
 
-@pytest.mark.parametrize('layout', ['legacy', 'prepared'])
 @pytest.mark.parametrize('change', ['extraction', 'source_identity'])
-def test_passage_notice_does_not_mix_a_new_document_generation_into_captured_input(tmp_path, production_console, monkeypatch, change, layout):
+def test_passage_notice_does_not_mix_a_new_document_generation_into_captured_input(tmp_path, production_console, monkeypatch, change):
     from copy import deepcopy
     from dataclasses import replace
     from src.integrity_kernel import stable_hash
@@ -184,18 +161,13 @@ def test_passage_notice_does_not_mix_a_new_document_generation_into_captured_inp
     from src.vorming.source_preparation_context_v1 import KEY
     from tests.test_review_formation_problems import received, execute
 
-    historical_receipt(monkeypatch, tasks=False)
     console, sid, author, reviewer, _, _, _ = received(tmp_path, production_console, monkeypatch)
-    execute_legacy_receipt(console, sid, author, 'passage-changed-extraction')
+    execute(console, sid, author, 'passage-changed-extraction')
     store = console.workflow_document_store
-    if layout == 'legacy':
-        with store._connect() as con:
-            con.execute('TRUNCATE workflow.source_read_roots CASCADE')
-            con.execute('UPDATE workflow.documents SET review_source_ref=NULL')
     obj = next(o for o in console.snapshot_objects(sid)
                if (o.get('metadata') or {}).get('semantic_passage', {}).get('spans'))
     before = deepcopy(store.get_envelope(sid))
-    changed = deepcopy(before)
+    changed = store.source_input(before)
     record = changed[KEY]
     if change == 'extraction':
         record['fragments'][-1]['test_new_extraction_marker'] = 'changed'
@@ -345,7 +317,7 @@ def test_passage_revision_is_rejected_after_another_object_changes(review_client
 
 
 @pytest.mark.parametrize('index', [0, 10, 19])
-@pytest.mark.parametrize('review_client', [None, 'raw'], indirect=True)
+@pytest.mark.parametrize('review_client', [None], indirect=True)
 def test_isolated_source_window_keeps_exact_candidate_evidence(review_client, index):
     from src.vorming.source_reconstruction_v1 import review_source_window
     from src.vorming.knowledge_materialisation_v1 import validate_materialised_candidate
@@ -353,9 +325,7 @@ def test_isolated_source_window_keeps_exact_candidate_evidence(review_client, in
     obj = [o for o in console.snapshot_objects(sid)
            if (o.get('metadata') or {}).get('semantic_passage', {}).get('spans')][index]
     fragments = console.review_source_fragments(sid)
-    # Indexed source windows are selected by the existing store owner; raw
-    # legacy sources use the independently closed-block selector. A full
-    # immutable carrier deliberately retains its originally requested scope.
+    # A full immutable carrier retains its originally requested scope.
     selected = console.review_source_fragments(sid, objects=[obj])
     window = review_source_window(selected, [obj])
     assert len(window) == 1

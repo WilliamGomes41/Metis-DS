@@ -24,7 +24,7 @@ SCALARS = {
 }
 HEAVY = {'semantic_replay','quality_processing_runs','processing_attempts','prepared_source_extraction'} | TREE_FIELDS
 EPHEMERAL = {'human_formation_ref','_document_inputs','_review_source_ref','_review_check_formation',
-             '_review_formation_notice','_review_has_replay','_processing_counts','_prepared_document_write','_document_header_only','_metadata_header_unprepared','tree_source_route'}
+             '_review_formation_notice','_review_has_replay','_processing_counts','_prepared_document_write','tree_source_route'}
 CAPTURE = '''SELECT revision,object_generation,source_sha256,source_version,review_source_ref,
     formation_evidence_id,document_storage_version,processing_storage_version,
     (SELECT md5(COALESCE(string_agg(attempt_id||':'||record_version,',' ORDER BY attempt_id),''))
@@ -82,25 +82,27 @@ def metadata(envelope):
 
 
 class OperationalDocumentInputs:
-    def admit_new_document_locked(self,con,snapshot_id):
-        """Atomic new, unformed receipt only; never migrate an existing row."""
-        envelope = self.get_envelope(snapshot_id, connection=con)
-        if envelope is None:
-            fail("document_missing")
+    @staticmethod
+    def _require_operational_inputs(envelope):
+        refs = envelope.get("_document_inputs")
+        if not isinstance(refs, dict) or refs.get("layout") != 1 or envelope.get("processing_storage") != "task-v1":
+            fail("incompatible_layout")
+
+    def admit_new_document_locked(self, con, envelope):
+        """Store only the unformed receipt and the database-assigned identity."""
+        snapshot_id = envelope["snapshot_id"]
         if any(envelope.get(key) for key in HEAVY):
             fail('new_document_must_be_unformed')
         capture=con.execute(CAPTURE,(snapshot_id,)).fetchone()
         refs = _initial_refs(envelope)
+        refs["shapes"]["processing_attempts"] = "value"
         con.execute('INSERT INTO workflow.document_inputs(snapshot_id,metadata,refs,extraction_header,notice,'
             "prepared_capture,prepared_quality_count,prepared_has_replay) VALUES(%s,%s::jsonb,%s::jsonb,'null'::jsonb,'{}'::jsonb,%s::jsonb,0,false)",
             (snapshot_id,encoded(metadata(envelope)),encoded(refs),encoded(capture)))
-        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
-        con.execute('UPDATE workflow.documents SET document_storage_version=1,revision=revision+1 WHERE snapshot_id=%s',(snapshot_id,))
 
     def formation_input(self, envelope, *, trace_only=False):
         """Explicit current intrinsic inputs, never historical provider bodies."""
-        if '_document_inputs' not in envelope:
-            return envelope
+        self._require_operational_inputs(envelope)
         from src.workflows.formation_task_store_v1 import FormationTaskStore
         result=deepcopy(envelope)
         pins=envelope['_document_inputs']
@@ -126,8 +128,7 @@ class OperationalDocumentInputs:
         return result
 
     def tree_input(self,envelope, *, fields=('decision_graph_evidence',)):
-        if '_document_inputs' not in envelope:
-            return envelope
+        self._require_operational_inputs(envelope)
         ref=envelope['_document_inputs'].get('tree')
         if ref is None:
             if envelope.get('decision_graph'):
@@ -140,8 +141,7 @@ class OperationalDocumentInputs:
         return result
 
     def source_input(self, envelope):
-        if '_document_inputs' not in envelope:
-            return envelope
+        self._require_operational_inputs(envelope)
         from src.workflows.formation_task_store_v1 import FormationTaskStore
         tasks=FormationTaskStore(self)
         result=deepcopy(envelope)
@@ -172,8 +172,7 @@ class OperationalDocumentInputs:
     def processing_execution_input(self, envelope):
         if workflow_transaction_active():
             fail('requires_independent_transaction')
-        if '_document_inputs' not in envelope:
-            return envelope
+        self._require_operational_inputs(envelope)
         from src.workflows.formation_task_store_v1 import FormationTaskStore
         result=self.source_input(self.processing_command_input(envelope))
         if envelope['_document_inputs']['replay'] is not None:
@@ -182,8 +181,7 @@ class OperationalDocumentInputs:
         return result
 
     def prepare_producer_inputs(self, envelope):
-        if '_document_inputs' not in envelope:
-            return envelope
+        self._require_operational_inputs(envelope)
         if workflow_transaction_active():
             fail('requires_independent_transaction')
         from src.workflows.formation_task_store_v1 import FormationTaskStore
@@ -239,8 +237,7 @@ class OperationalDocumentInputs:
 
     def processing_command_input(self, envelope, *, command_id=None, attempt_id=None):
         """Latest/running/requested command plus scalar cap counts, never history."""
-        if '_document_inputs' not in envelope:
-            return envelope
+        self._require_operational_inputs(envelope)
         snapshot_id=envelope['snapshot_id']
         with self._connect() as con:
             missing=con.execute('SELECT 1 FROM workflow.processing_attempts a LEFT JOIN workflow.processing_attempt_inputs i '
@@ -266,7 +263,7 @@ class OperationalDocumentInputs:
 
     def processing_history_input(self, snapshot_id):
         envelope=self.get_envelope(snapshot_id)
-        if envelope is None or '_document_inputs' not in envelope:
+        if envelope is None:
             return envelope
         from src.workflows.formation_task_store_v1 import FormationTaskStore
         tasks=FormationTaskStore(self)
@@ -274,20 +271,16 @@ class OperationalDocumentInputs:
         if refs.get('human'):
             envelope['human_formation_ref'] = deepcopy(refs['human'])
         with self._connect() as con:
-            # The frozen original owns the history format even after a restore.
             history=con.execute('''
-                SELECT d.envelope_payload->>'processing_storage' AS storage,
-                       ARRAY(SELECT r.reference FROM workflow.document_processing_records r
+                SELECT ARRAY(SELECT r.reference FROM workflow.document_processing_records r
                              WHERE r.snapshot_id=d.snapshot_id AND r.kind='quality_processing_run'
                              ORDER BY r.ordinal) AS quality_records
                 FROM workflow.documents d WHERE d.snapshot_id=%s
             ''',(snapshot_id,)).fetchone()
             if history is None:
                 fail('document_missing')
-            attempts=tasks.attempts(con,snapshot_id,include_versions=history['storage']=='task-v1')
+            attempts=tasks.attempts(con,snapshot_id,include_versions=True)
         envelope.pop('tree_source_route',None)
-        if history['storage'] is None:
-            envelope.pop('processing_storage',None)
         for key,shape in refs['shapes'].items():
             if shape=='null':
                 envelope[key]=None
@@ -349,6 +342,9 @@ class OperationalDocumentInputs:
             self._replace_reviewers_locked(con, envelope['snapshot_id'], reviewers)
         topic=self._resolve_topic_locked(con,envelope['family'])
         next_metadata=metadata(envelope)
+        # Keep the projection in sync when a later review first sets this flag.
+        if "clinical_rereview_required" in envelope and "clinical_rereview_required" not in refs["fields"]:
+            refs["fields"] = sorted([*refs["fields"], "clinical_rereview_required"])
         con.execute('UPDATE workflow.document_inputs SET metadata=%s::jsonb,refs=%s::jsonb,extraction_header=%s::jsonb,notice=%s::jsonb '
             'WHERE snapshot_id=%s AND (metadata,refs,extraction_header,notice) IS DISTINCT FROM (%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb)',
             (encoded(next_metadata),encoded(refs),encoded(extraction),encoded(notice),envelope['snapshot_id'],
@@ -357,25 +353,3 @@ class OperationalDocumentInputs:
         if 'processing_attempts' in envelope:
             from src.workflows.formation_task_store_v1 import FormationTaskStore
             FormationTaskStore.save_attempts(con,envelope['snapshot_id'],envelope['processing_attempts'])
-
-    @staticmethod
-    def _update_document_locked(con, values, topic_id, *, archive_metadata=None):
-        """One scalar projection for both layouts. Inline history belongs to the locked row."""
-        archive_sql = ""
-        params = (*values[1:], topic_id)
-        if archive_metadata is not None:
-            archive_sql = (
-                "envelope_payload=%s::jsonb || CASE WHEN envelope_payload ? 'processing_attempts' "
-                "THEN jsonb_build_object('processing_attempts',envelope_payload->'processing_attempts') "
-                "ELSE '{}'::jsonb END,"
-            )
-            params += (archive_metadata,)
-        con.execute(
-            "UPDATE workflow.documents SET "
-            "source_id=%s,document_id=%s,title=%s,family=%s,class=%s,state=%s,publication_eligibility=%s,"
-            "content_kind=%s,ingest_kind=%s,source_version=%s,source_date=%s,source_sha256=%s,source_locator=%s,"
-            "immutable_storage_locator=%s,live_url=%s,uploader_account_id=%s,replaces_snapshot_id=%s,"
-            "object_diff=%s::jsonb,clinical_rereview_required=%s,acquired_at=%s,console_version=%s,topic_id=%s,"
-            + archive_sql + "revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE snapshot_id=%s",
-            (*params, values[0]),
-        )

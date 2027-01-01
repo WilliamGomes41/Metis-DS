@@ -31,6 +31,23 @@ def durable(console, sid):
     return out
 
 
+def change_review_input(con, sid, change):
+    """Commit a competing change to the authoritative input of the prepared command."""
+    if change == 'source':
+        con.execute("UPDATE workflow.documents SET source_locator='source://changed',revision=revision+1 "
+                    "WHERE snapshot_id=%s", (sid,))
+    elif change == 'quality':
+        result = con.execute("UPDATE workflow.document_inputs SET refs=jsonb_set(refs,'{quality}','null') "
+                             "WHERE snapshot_id=%s AND refs->'quality'<>'null'::jsonb", (sid,))
+        assert result.rowcount == 1
+    else:
+        key, value = {'roster': ('named_reviewers', []), 'policy': ('review_policy', {'contract': 'changed'})}[change]
+        con.execute('UPDATE workflow.document_inputs SET metadata=jsonb_set(metadata,%s,%s::jsonb,true) '
+                    'WHERE snapshot_id=%s', ([key], json.dumps(value), sid))
+        if change == 'roster':
+            con.execute('DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s', (sid,))
+
+
 def before_commit(console, monkeypatch, mutation):
     lock=console._store_write_lock
     entered=[]
@@ -54,8 +71,8 @@ def execute(system):
                     object_ids=ids,expected_revision=_revision(sid,generation), assessment=affirmative_assessment(), evidence_not_applicable=True)
 
 
-@pytest.mark.parametrize('change, review_system', [(key, 'inline' if key in {'roster','policy','source','quality'} else 'current')
-    for key in ('role','identity','roster','policy','source','quality','native0','binding','new_inbound')], indirect=['review_system'], ids=['role','identity','roster','policy','source','quality','native0','binding','new_inbound'])
+@pytest.mark.parametrize('change', ['role', 'identity', 'roster', 'policy', 'source', 'quality',
+                                    'native0', 'binding', 'new_inbound'])
 def test_changed_preparation_inputs_refuse_without_overwriting_winner(review_system, monkeypatch, change):
     console,_client,sid,actor,ids=review_system
     command=execute(review_system)
@@ -80,10 +97,7 @@ def test_changed_preparation_inputs_refuse_without_overwriting_winner(review_sys
                          'reviewer':actor_name,'decision':'approve','valid':True}
                 console.workflow_review_store.apply_review_binding_delta(sid,[],[binding])
             else:
-                key,value={'roster':('named_reviewers',[]),'policy':('review_policy',{'contract':'changed'}),
-                           'source':('sha256','0'*64),'quality':('quality_processing_runs',[{'run_id':'changed','candidates':[]}])}[change]
-                con.execute('UPDATE workflow.documents SET envelope_payload=jsonb_set(envelope_payload,%s,%s::jsonb,true),review_read_envelope=NULL WHERE snapshot_id=%s',([key],json.dumps(value),sid))
-                if change=='source':con.execute('UPDATE workflow.documents SET source_sha256=%s WHERE snapshot_id=%s',('0'*64,sid))
+                change_review_input(con, sid, change)
         winner.append(durable(console,sid))
     entered=before_commit(console,monkeypatch,mutation)
     with pytest.raises(ConsoleError) as refused:command()

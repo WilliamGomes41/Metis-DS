@@ -23,15 +23,8 @@ def can_resume_formation(console, snapshot_id, *, envelope=None):
     contract = resume_components(envelope).get("semantic_contract_version", "")
     if VERSION not in contract or TASK_VERSION not in contract:
         return False
-    history = envelope.get("processing_attempts") or []
-    latest = history[-1] if history else {}
-    if (latest.get("diagnostic") or {}).get("validator_input_ref"):
-        pending = latest.get("state") != "succeeded" or incomplete(envelope)
-    else:
-        # Never resume an older task through the replay of a later attempt.
-        pending = not any((a.get("diagnostic") or {}).get("validator_input_ref") for a in history) and incomplete(envelope)
-    # Legacy partial activation may have left unreviewed objects before
-    # cutover. Preserve the existing human-work guard for both formats.
+    latest = envelope["processing_attempts"][-1]
+    pending = latest.get("state") != "succeeded" or incomplete(envelope)
     return bool(pending
         and not console.snapshot_is_published(snapshot_id)
         and not console.object_review_bindings(snapshot_id)

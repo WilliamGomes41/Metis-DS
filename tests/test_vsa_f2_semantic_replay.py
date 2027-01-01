@@ -360,25 +360,23 @@ def test_model_identity_change_forces_inference_not_replay(tmp_path: Path, *, pr
     assert record["identity"]["components"]["model_id"] == "changed-model"
 
 
-def _persist_corrupt_but_hash_consistent_replay(
-    console: OperationsConsole,
-    snapshot_id: str,
-) -> dict:
-    envelope = deepcopy(console._envelope(snapshot_id))
-    record = deepcopy(envelope["semantic_replay"])
-    record["proposal"]["objects"][0]["spans"][0]["block_id"] = "semblock-does-not-exist"
-    record["proposal_hash"] = stable_json_hash(record["proposal"])
-    envelope["semantic_replay"] = record
-    console.workflow_document_store.write_bundle(envelope=envelope)
-    from tests.historical_receipt_support import cutover_attempts
-    cutover_attempts(console, snapshot_id)
-    console.refresh_workflow_documents()
-    return record
+def _inject_corrupt_but_hash_consistent_replay(monkeypatch, console, snapshot_id):
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+
+    original = FormationTaskStore.read_processing_archive
+    archive = console._envelope(snapshot_id)["_document_inputs"]["replay"]["archive_id"]
+
+    def read(store, ref, *, envelope):
+        record = original(store, ref, envelope=envelope)
+        if ref["archive_id"] == archive:
+            record["proposal"]["objects"][0]["spans"][0]["block_id"] = "semblock-does-not-exist"
+            record["proposal_hash"] = stable_json_hash(record["proposal"])
+        return record
+
+    monkeypatch.setattr(FormationTaskStore, "read_processing_archive", read)
 
 
 def test_corrupt_replay_is_revalidated_then_replaced_by_inference(tmp_path: Path, monkeypatch, *, production_console) -> None:
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     fragments = [_fragment("p1")]
     env = {
         PASSAGE_FORMATION_MODE_ENV: SEMANTIC_MODE,
@@ -400,7 +398,7 @@ def test_corrupt_replay_is_revalidated_then_replaced_by_inference(tmp_path: Path
         researcher_id=researcher["account_id"],
         reviewer_id=reviewer["account_id"],
     )
-    _persist_corrupt_but_hash_consistent_replay(console, receipt["snapshot_id"])
+    _inject_corrupt_but_hash_consistent_replay(monkeypatch, console, receipt["snapshot_id"])
 
     restarted = _new_console(tmp_path, production_console=production_console)
     _bind(restarted, env=env, post_json=provider, fragments=fragments)
@@ -416,8 +414,6 @@ def test_corrupt_replay_is_revalidated_then_replaced_by_inference(tmp_path: Path
 
 
 def test_corrupt_replay_plus_provider_failure_remains_fail_closed(tmp_path: Path, monkeypatch, *, production_console) -> None:
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     fragments = [_fragment("p1")]
     env = {
         PASSAGE_FORMATION_MODE_ENV: SEMANTIC_MODE,
@@ -437,7 +433,8 @@ def test_corrupt_replay_plus_provider_failure_remains_fail_closed(tmp_path: Path
         reviewer_id=reviewer["account_id"],
     )
     snapshot_id = receipt["snapshot_id"]
-    corrupt_record = _persist_corrupt_but_hash_consistent_replay(console, snapshot_id)
+    original_record = console._processing_history_envelope(snapshot_id)["semantic_replay"]
+    _inject_corrupt_but_hash_consistent_replay(monkeypatch, console, snapshot_id)
     before_objects = console.snapshot_objects(snapshot_id)
 
     restarted = _new_console(tmp_path, production_console=production_console)
@@ -454,7 +451,8 @@ def test_corrupt_replay_plus_provider_failure_remains_fail_closed(tmp_path: Path
 
     assert error.value.code == "pre_review_llm_provider_unavailable"
     assert restarted.snapshot_objects(snapshot_id) == before_objects
-    assert restarted._processing_history_envelope(snapshot_id)["semantic_replay"] == corrupt_record
+    monkeypatch.undo()
+    assert restarted._processing_history_envelope(snapshot_id)["semantic_replay"] == original_record
 
 
 def test_abstention_never_creates_a_replay_artifact(tmp_path: Path, *, production_console) -> None:

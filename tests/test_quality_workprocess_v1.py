@@ -341,15 +341,12 @@ def test_canonical_lineage_does_not_rescan_audit_per_selected_document(tmp_path,
     assert [s for s in snapshots if before[s] != after[s]] == [snapshots[0]]
 
 
-@pytest.mark.parametrize("storage", ["legacy", "v1"])
-def test_quality_access_rejects_inconsistent_assignment(production_console, tmp_path, monkeypatch, storage):
+@pytest.mark.parametrize("stale_card", [pytest.param(False, id="v1"), pytest.param(True, id="stale-card")])
+def test_quality_access_rejects_inconsistent_assignment(production_console, tmp_path, stale_card):
     from src.settings.quality_scope_v1 import QualityViewError, current_quality_scope
     from src.settings.quality_workprocess_v1 import _cohort
     from tests.test_human_annotation_postgres import source
 
-    if storage == "legacy":
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=True)
     console, actor, _, sid, *_ = source(production_console, tmp_path)
     account = {"account_id": actor}
     store = console.workflow_document_store
@@ -358,10 +355,10 @@ def test_quality_access_rejects_inconsistent_assignment(production_console, tmp_
         assert [row["snapshot_id"] for row in _cohort(con, actor, {})] == [sid]
         version = con.execute("SELECT document_storage_version FROM workflow.documents WHERE snapshot_id=%s",
                               (sid,)).fetchone()
-        assert version["document_storage_version"] == (1 if storage == "v1" else 0)
+        assert version["document_storage_version"] == 1
         # The uploader still qualifies, so only the assignment check can deny access.
         assert con.execute("DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s", (sid,)).rowcount == 1
-        if storage == "legacy":
+        if stale_card:
             # Simulate a restored card agreeing with the missing assignment but not the document.
             con.execute("SET CONSTRAINTS ALL IMMEDIATE")
             con.execute("ALTER TABLE workflow.documents DISABLE TRIGGER zzzz_refresh_review_card_envelope")

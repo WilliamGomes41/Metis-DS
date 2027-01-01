@@ -668,12 +668,15 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                             tables[table] = [_json_safe(dict(row)) for row in rows]
                         workflow_tables: dict[str, list[dict[str, Any]]] = {}
                         for table in WORKFLOW_TABLES:
-                            select_columns = [
-                                "source_date::text AS source_date" if table == "documents" and column == "source_date" else column
-                                for column in _WORKFLOW_COLUMNS[table]
-                            ]
+                            columns = _WORKFLOW_COLUMNS[table]
+                            if table == "documents":
+                                projection = {
+                                    "source_date": "source_date::text AS source_date",
+                                    "envelope_payload": "workflow.current_document_envelope(d) AS envelope_payload",
+                                }
+                                columns = tuple(projection.get(column, column) for column in columns)
                             rows = con.execute(
-                                f"SELECT {','.join(select_columns)} FROM workflow.{table} ORDER BY {_WORKFLOW_ORDER_BY[table]}"
+                                f"SELECT {','.join(columns)} FROM workflow.{table} d ORDER BY {_WORKFLOW_ORDER_BY[table]}"
                             ).fetchall()
                             workflow_tables[table] = [_json_safe(dict(row)) for row in rows]
                         entra_rows = []
@@ -804,19 +807,18 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                     # PostgreSQL checks every session before we retain only revocations.
                     con.execute("DELETE FROM workflow.sessions WHERE revoked_at IS NULL")
 
-                    _insert_rows(
-                        con, schema="workflow", table="documents", rows=_ordered_documents(state),
-                        columns=_WORKFLOW_COLUMNS["documents"], json_columns=_WORKFLOW_JSON_COLUMNS["documents"],
-                    )
-
-                    for table in (
-                        "document_reviewers", "document_objects", "review_events",
-                        "publish_authorizations", "audit_records", "audit_secrets", "publication_refusals",
-                    ):
-                        _insert_rows(
-                            con, schema="workflow", table=table, rows=workflow_rows[table],
-                            columns=_WORKFLOW_COLUMNS[table], json_columns=_WORKFLOW_JSON_COLUMNS.get(table, set()),
-                        )
+                    from src.workflows.formation_recovery_v1 import restore
+                    with restore(con, state, self.store) as insert_documents:
+                        insert_documents(con, _ordered_documents(state), _WORKFLOW_COLUMNS["documents"],
+                                         _WORKFLOW_JSON_COLUMNS["documents"], _insert_rows)
+                        for table in (
+                            "document_reviewers", "document_objects", "review_events",
+                            "publish_authorizations", "audit_records", "audit_secrets", "publication_refusals",
+                        ):
+                            _insert_rows(
+                                con, schema="workflow", table=table, rows=workflow_rows[table],
+                                columns=_WORKFLOW_COLUMNS[table], json_columns=_WORKFLOW_JSON_COLUMNS.get(table, set()),
+                            )
 
                     for table in DB_TABLES:
                         _insert_rows(
@@ -843,8 +845,6 @@ class PostgresWorkflowRecoveryAdapter(PostgresPublicationBackupAdapter):
                                 "SELECT setval(pg_get_serial_sequence(%s,%s), %s, true)",
                                 (table, column, int(row["n"])),
                             )
-                    from src.workflows.formation_recovery_v1 import restore
-                    restore(con, state, self.store)
                     archived_access = state["api_access_tables"]
                     access = PostgresApiAccessStore(self.store.config, connection_factory=lambda: nullcontext(con))
                     close_archived_access(access, archived_access)

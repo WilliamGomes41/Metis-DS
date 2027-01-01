@@ -82,10 +82,7 @@ def state(console, sid):
         "revision": console.objects_revision(sid), "events": read_events(console._ledger_path)})
 
 
-def seed(root, backend, route, patch, *, historical=False):
-    if historical or route in {"legacy-html", "legacy-pdf", "docling-historical-pdf"}:
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(patch, tasks=False)
+def seed(root, backend, route, patch):
     patch.setenv("METIS_PDF_EXTRACTOR", "legacy-comparison")
     app, console = installed(root, root / "cache-old", backend, patch)
     author = console.create_account(username="author", password="fixture-only", roles=("researcher",))
@@ -143,24 +140,30 @@ def seed(root, backend, route, patch, *, historical=False):
             stamp_canonical_hashes(row)
         install_fixture_history(console, sid, rows)
     if route in {"legacy-html", "legacy-pdf", "docling-historical-pdf"}:
-        envelope = deepcopy(console._envelope(sid))
-        envelope.pop(KEY)
-        replace_envelope(console, sid, envelope)
+        replace_extraction(console, sid, None)
     target = console._current_object(sid, target["object_id"])
     return app, console, reviewer, sid, target, data
 
 
-def replace_envelope(console, sid, envelope):
-    """Deliberate historical/corruption setup in isolated storage, not a product writer."""
-    store = getattr(console, "workflow_document_store", None)
-    if store:
-        with store._connect() as connection:
-            connection.execute("UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s",
-                               (json.dumps(envelope), sid))
-        console.refresh_workflow_documents()
-    else:
-        console._envelopes[sid] = deepcopy(envelope)
-        console._save_envelopes()
+def replace_extraction(console, sid, record):
+    """Model a source predating evidence pins in the isolated PostgreSQL fixture."""
+    from psycopg.types.json import Jsonb
+    with console.workflow_document_store._connect() as con:
+        con.execute("ALTER TABLE workflow.documents DISABLE TRIGGER guard_active_formation_evidence")
+        con.execute("UPDATE workflow.documents SET review_source_ref=NULL, formation_evidence_id=NULL "
+                    "WHERE snapshot_id=%s", (sid,))
+        con.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        con.execute("ALTER TABLE workflow.documents ENABLE TRIGGER guard_active_formation_evidence")
+        header = None
+        if record:
+            con.execute("INSERT INTO workflow.prepared_extraction_versions VALUES (%s,%s,%s)",
+                        (record["record_hash"], sid, Jsonb(record)))
+            header = {k: v for k, v in record.items() if k not in {"fragments", "docling_record"}}
+        con.execute("UPDATE workflow.document_inputs SET extraction_header=%s, "
+                    "refs=jsonb_set(jsonb_set(refs,'{extraction_hash}',%s),'{shapes,prepared_source_extraction}',%s) "
+                    "WHERE snapshot_id=%s",
+                    (Jsonb(header), Jsonb(record and record["record_hash"]), Jsonb("value" if record else "absent"), sid))
+    console.refresh_workflow_documents()
 
 
 def client_for(app):
@@ -347,7 +350,7 @@ with pytest.MonkeyPatch.context() as patch:
 def test_mapping_change_during_preparation_preserves_winner(backend, tmp_path, monkeypatch):
     from contextlib import contextmanager
     from src.review.review_command_state_v1 import active_review_command
-    _, initial, _, sid, target, _ = seed(tmp_path, backend, "selected-html", monkeypatch, historical=True)
+    _, initial, _, sid, target, _ = seed(tmp_path, backend, "selected-html", monkeypatch)
     units = initial.source_units(snapshot_id=sid, object_id=target["object_id"])
     shutil.rmtree(tmp_path / "cache-old")
     app, console = installed(tmp_path, tmp_path / "cache-new", backend, monkeypatch)
@@ -358,14 +361,13 @@ def test_mapping_change_during_preparation_preserves_winner(backend, tmp_path, m
         # Native mutation after preparation, before the real outer commit lock.
         # The preparation kernel itself deliberately refuses workflow SQL.
         if active_review_command(console) is None and not winner:
-            envelope = deepcopy(console._envelope(sid))
-            record = envelope[KEY]
+            record = console._processing_history_envelope(sid)[KEY]
             ref_id = target["provenance"]["source_fragments"][0]["raw_object_id"]
             fragment = next(row for row in record["fragments"] if row["fragment_id"] == ref_id)
             fragment["source_locator"]["locator_value"] = "lines:1-1"
             record["fragments_hash"] = stable_hash(record["fragments"])
             record["record_hash"] = stable_hash({key: value for key, value in record.items() if key != "record_hash"})
-            replace_envelope(console, sid, envelope)
+            replace_extraction(console, sid, record)
             winner.append(state(console, sid))
         with original():
             yield

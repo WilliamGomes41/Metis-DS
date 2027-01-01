@@ -191,21 +191,14 @@ def read_review_document(console, account, snapshot_id, *, current_only=False, p
             if ('reviewer' not in account.get('roles', [])
                     or account['account_id'] not in envelope.get('named_reviewers', [])):
                 raise ConsoleError('reviewer_not_named_on_snapshot')
-            if envelope['_review_check_formation'] and '_document_inputs' not in envelope:
-                # Uncertain/open formation needs its complete captured evidence,
-                # not another envelope generation fetched during rendering.
-                envelope = store.formation_input(store.get_envelope(snapshot_id))
-                if envelope is None:
-                    raise WorkflowDocumentStoreError('unknown_snapshot')
-                envelope['_review_check_formation'] = True
-            if envelope['_review_check_formation'] and '_document_inputs' in envelope:
+            if envelope['_review_check_formation']:
                 envelope = store.processing_command_input(envelope)
             rows = store.review_document_window(snapshot_id) if current_only else None
             if rows is None:
                 rows = store.list_document_objects(snapshot_id)
             bindings = console.workflow_review_store.read_bindings([snapshot_id]).get(snapshot_id, [])
             pending_ids = store.pending_annotation_review_objects([snapshot_id])[snapshot_id]
-        if envelope['_review_check_formation'] and '_document_inputs' in envelope:
+        if envelope['_review_check_formation']:
             # Immutable references were captured with objects/bindings. Read and
             # validate exactly those members outside the bounded SQL capture.
             envelope = store.formation_input(envelope)

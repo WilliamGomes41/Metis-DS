@@ -70,28 +70,20 @@ def stop(console, *, actor_id, snapshot_id, attempt_id, command_id, expected_rev
             'actor_id': actor_id, 'attempt_id': attempt_id, 'reason': reason.strip(),
             'objects_revision': expected_revision, 'recorded_at': now().isoformat(),
             'external_cancellation': 'not_guaranteed', 'stopped_attempt_ids': []}
-        archived = envelope.get('processing_storage') != 'task-v1'
-        stops = []
-        for index, attempt in enumerate(attempts):
+        for attempt in attempts:
             if attempt['state'] == 'running':
                 if attempt.get('kind') == 'human_annotation_build':
                     raise ConsoleError('prose_transition_prose_required')
-                if archived:
-                    stops.append((str(index), deepcopy(attempt), attempt))
                 finish(envelope, attempt['attempt_id'], state='failed', error=ConsoleError(STOPPED))
                 if attempt.get('dispatch'):
                     attempt['dispatch'].update(state='blocked', token=None, blocked_reason=STOPPED)
                 record['stopped_attempt_ids'].append(attempt['attempt_id'])
         envelope.setdefault(KEY, []).append(record)
-        # Save native attempt stops before the metadata fence in the same
-        # transaction. Only this authorized command may stop an archived run.
+        # Commit task stops and the transition record atomically.
         with console.workflow_document_store._connect() as con:
             require_storage(con)
-            if archived:
-                console.workflow_document_store._stop_archived_attempts_locked(con, snapshot_id, stops)
-            else:
-                con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
-                from src.workflows.formation_task_store_v1 import FormationTaskStore
-                FormationTaskStore.save_attempts(con, snapshot_id, attempts)
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+            from src.workflows.formation_task_store_v1 import FormationTaskStore
+            FormationTaskStore.save_attempts(con, snapshot_id, attempts)
             console._commit_prepared_store(envelopes={snapshot_id: envelope}, snapshot_id=snapshot_id)
         return deepcopy(record)

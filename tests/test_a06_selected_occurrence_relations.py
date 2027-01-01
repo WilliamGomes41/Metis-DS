@@ -17,7 +17,6 @@ import subprocess
 import sys
 
 import pytest
-from tests.historical_receipt_support import historical_receipt
 
 from src.review.knowledge_path_v1 import content_reviewable, source_lineage_resolves
 from src.operations_console_v1 import ConsoleError
@@ -275,22 +274,20 @@ def test_exact_relation_validation_still_rejects_invalid_endpoints(fault):
 def test_older_occurrence_replay_requires_fresh_inference(tmp_path, monkeypatch, *, production_console):
     from src.vorming.semantic_replay_v1 import stable_json_hash
     from src.vorming.source_occurrence_authority_v1 import SOURCE_OCCURRENCE_AUTHORITY_VERSION
-    historical_receipt(monkeypatch, tasks=False)
     state, sid, actor, _, calls, _, _, _, make, bind = system(tmp_path, production_console=production_console)
-    envelope = deepcopy(state._envelope(sid))
+    envelope = deepcopy(state._formation_envelope(sid))
     identity = envelope['semantic_replay']['identity']
     identity['components']['semantic_contract_version'] = identity['components']['semantic_contract_version'].removesuffix('/' + SOURCE_OCCURRENCE_AUTHORITY_VERSION)
     identity['hash'] = stable_json_hash(identity['components'])
-    state._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
+    from tests.formation_input_fault import inject_assessment
+    inject_assessment(monkeypatch, envelope)
     before = state.snapshot_objects(sid, include_blocked=True)
     restored = make(); bind(restored)
     assert restored.snapshot_objects(sid, include_blocked=True) == before
-    from tests.historical_receipt_support import cutover_attempts
-    cutover_attempts(restored, sid)
     count = len(calls)
     restored.reextract_unpublished(actor_id=actor, snapshot_id=sid)
     assert len(calls) > count
-    assert restored._envelope(sid)['semantic_replay']['identity']['components']['semantic_contract_version'].endswith('/' + SOURCE_OCCURRENCE_AUTHORITY_VERSION)
+    assert restored._formation_envelope(sid)['semantic_replay']['identity']['components']['semantic_contract_version'].endswith('/' + SOURCE_OCCURRENCE_AUTHORITY_VERSION)
     assert_bundle(restored, sid)
 
 
@@ -298,13 +295,16 @@ def test_older_occurrence_checkpoint_cannot_resume_silently(tmp_path, monkeypatc
     from tests.test_recoverable_formation_v1 import system as partial_system
     from src.vorming.semantic_replay_v1 import stable_json_hash
     from src.vorming.source_occurrence_authority_v1 import SOURCE_OCCURRENCE_AUTHORITY_VERSION
-    historical_receipt(monkeypatch, tasks=False)
     state, sid, actor, _, calls, _, make, bind = partial_system(tmp_path, production_console=production_console)
-    envelope = deepcopy(state._envelope(sid))
-    identity = envelope['semantic_replay']['identity']
-    identity['components']['semantic_contract_version'] = identity['components']['semantic_contract_version'].removesuffix('/' + SOURCE_OCCURRENCE_AUTHORITY_VERSION)
-    identity['hash'] = stable_json_hash(identity['components'])
-    state._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
+    from tests.formation_input_fault import change_checkpoint
+
+    def stale_contract(diagnostic):
+        identity = diagnostic['semantic_identity']
+        components = identity['components']
+        components['semantic_contract_version'] = components['semantic_contract_version'].removesuffix('/' + SOURCE_OCCURRENCE_AUTHORITY_VERSION)
+        identity['hash'] = stable_json_hash(components)
+
+    change_checkpoint(monkeypatch, state, sid, stale_contract)
     before = state.snapshot_objects(sid, include_blocked=True)
     restored = make(); bind(restored)
     count = len(calls)

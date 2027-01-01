@@ -18,16 +18,26 @@ from tests.test_d5_4_review_interaction_evidence import _system
 from tests.test_insight_v1 import _login
 
 
+def _retain_large_diagnostics(store, sid, count):
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    with store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        attempt = FormationTaskStore.attempts(con, sid, include_versions=True)[-1]
+        attempt['diagnostic']['large_fixture'] = [
+            {'index': i, 'spans': [{'start': i, 'end': i + 20}], 'text': 'synthetic evidence'}
+            for i in range(count)
+        ]
+        FormationTaskStore.save_attempts(con, sid, [attempt])
+        assert con.execute("SELECT jsonb_array_length(payload#>'{diagnostic,large_fixture}') AS n "
+                           "FROM workflow.processing_attempts WHERE attempt_id=%s",
+                           (attempt['attempt_id'],)).fetchone()['n'] == count
+
+
 @pytest.mark.parametrize("evidence_records", [4000, 40000])
 def test_insight_overview_never_loads_full_documents_or_objects(tmp_path, production_console, production_app, monkeypatch, evidence_records):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
-    env = store.get_envelope(sid)
-    env.setdefault('semantic_replay', {}).setdefault('provider_evidence', {})['large_fixture'] = [
-        {'index': i, 'spans': [{'start': i, 'end': i+20}], 'text': 'synthetic evidence'} for i in range(evidence_records)]
-    store.write_bundle(envelope=env)
+    _retain_large_diagnostics(store, sid, evidence_records)
     calls = Counter()
     for name in ('get_envelope', 'list_envelopes', 'list_document_objects'):
         original = getattr(store, name)
@@ -666,15 +676,10 @@ def test_deleted_document_between_summary_and_capture_is_partial(tmp_path, produ
 
 
 def test_review_overview_does_not_decode_unrelated_envelope_replay(tmp_path, production_console, production_app, monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     import src.request_diagnostics_v1 as diagnostics
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
-    env = store.get_envelope(sid)
-    env.setdefault('semantic_replay', {}).setdefault('provider_evidence', {})['large_fixture'] = [
-        {'index': i, 'text': 'synthetic review replay payload', 'spans':[{'start':i,'end':i+20}]} for i in range(4000)]
-    store.write_bundle(envelope=env)
+    _retain_large_diagnostics(store, sid, 4000)
     metrics = []
     original = diagnostics.note_request_metrics
     def capture(**kw):

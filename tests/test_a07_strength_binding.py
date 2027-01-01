@@ -238,8 +238,6 @@ def test_new_binding_is_rechecked_at_transform_and_admission(ancillary_metadata)
 
 
 def test_console_persists_independence_quarantine_and_failed_replacement(tmp_path, monkeypatch, *, production_console):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     _replacement_story(tmp_path, production_console, historical=True)
 
 
@@ -312,15 +310,13 @@ def _replacement_story(tmp_path, production_console, *, historical):
     assert not any((o.get('metadata') or {}).get('admission', {}).get('gate_result') == 'allowed' and CORE in (o.get('content') or {}).get('clean_text', '') and (o.get('governance') or {}).get('validation_status') != 'superseded' for o in current)
     from src.vorming.source_accountability_v1 import evidence_of
     assert any(CORE in (evidence_of(o).get('text') or '') for o in quarantined)
-    assert 'recommendation_strength_evidence_not_applicable' in json.dumps(c._envelope(sid))
+    assert 'recommendation_strength_evidence_not_applicable' in json.dumps(c._processing_history_envelope(sid))
     from src.vorming.processing_evidence_export_v1 import processing_evidence_tables
     tables, _ = processing_evidence_tables(snapshot_id=sid, revision='test',
-        envelope=c._envelope(sid), objects=quarantined)
+        envelope=c._processing_history_envelope(sid), objects=quarantined)
     findings = [r['finding']['strength_applicability'] for r in tables['formation_findings']
                 if r['reason_code'] == 'recommendation_strength_evidence_not_applicable']
     assert findings and all(f['outcome'] == 'absent' and f['reference_applicable'] is False for f in findings)
-    from tests.historical_receipt_support import cutover_attempts
-    cutover_attempts(c, sid)
     from src.workflows.formation_evidence_contract_v1 import activation_replay
     before_replay = activation_replay(c._processing_history_envelope(sid)['semantic_replay'])
     mode[0] = 'fatal'; env[LLM_MODEL_ENV] = 'a07-fatal'

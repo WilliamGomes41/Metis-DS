@@ -8,8 +8,6 @@ from __future__ import annotations
 
 from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
 from src.publication.release_scope_postgres_v1 import snapshot_history
-from src.console_error import ConsoleError
-from src.vorming.prose_transition_contract_v1 import STOPPED
 from src.console_performance_v1 import connect_postgres
 from src.vorming.processing_trace_v1 import MAX_TASK_TIMINGS
 
@@ -37,12 +35,47 @@ class WorkflowDocumentStoreError(RuntimeError):
     """Fail-closed workflow document persistence error."""
 
 
+def insert_restored_documents(con, documents, columns, json_columns, insert_rows):
+    """Keep archived projections out of the physical document row."""
+    con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+    versions = {"document_storage_version": 1, "processing_storage_version": 1}
+    columns = tuple(c for c in columns if c != "envelope_payload")
+    insert_rows(con, schema="workflow", table="documents",
+                rows=[dict(row, **versions) for row in documents],
+                columns=columns + tuple(versions), json_columns=json_columns)
+
+
+def restore_document_pins(con, documents, originals, pins, human_refs):
+    """Restore proof pins and compare the resulting projection before commit."""
+    for sid, refs in human_refs.items():
+        con.execute('UPDATE workflow.document_inputs SET refs=%s::jsonb WHERE snapshot_id=%s',
+                    (json.dumps(refs, ensure_ascii=False), sid))
+    for document in documents:
+        # Generation was advanced by the ordinary object insertion triggers.
+        # Restore the captured allocator/pins, never derive a fresh identity.
+        assignments = [c+'=%s'+('::jsonb' if c in {'review_source_ref','review_read_envelope','review_card_envelope'} else '')
+                       for c in pins]
+        values = [json.dumps(document[c]) if c in {'review_source_ref','review_read_envelope','review_card_envelope'}
+                  and document[c] is not None else document[c] for c in pins]
+        # Inserting document_inputs advances the revision and modification time.
+        original = originals[document['snapshot_id']]
+        assignments.extend(['revision=%s', 'updated_at=%s'])
+        values.extend([original['revision'], original['updated_at']])
+        con.execute('UPDATE workflow.documents SET '+','.join(assignments)+' WHERE snapshot_id=%s',
+                    (*values, document['snapshot_id']))
+    con.execute("SET CONSTRAINTS workflow.guard_active_formation_evidence IMMEDIATE")
+    for row in con.execute("SELECT snapshot_id, workflow.current_document_envelope(d) AS envelope "
+                           "FROM workflow.documents d"):
+        if row["envelope"] != originals[row["snapshot_id"]]["envelope_payload"]:
+            raise WorkflowDocumentStoreError("workflow_document_projection_mismatch")
+
+
 # Keep replay and processing history out of the review source read.
 REVIEW_SOURCE_ROW = f"""
 SELECT d.snapshot_id,d.topic_id,t.display_name,
        (SELECT jsonb_object_agg(k,doc.payload->k)
         FROM unnest(ARRAY['snapshot_id','source_id','document_id','version','sha256','content_kind',
-                          'named_reviewers','prepared_source_extraction','_document_inputs']) k
+                          'named_reviewers','processing_storage','prepared_source_extraction','_document_inputs']) k
         WHERE doc.payload ? k) AS envelope_payload
 FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id
 {CURRENT_DOCUMENT}
@@ -71,13 +104,11 @@ DOCUMENT_CARD_COLUMNS = """d.snapshot_id,d.document_id,d.logical_document_id,d.s
                            {envelope}->'named_reviewers' AS named_reviewers,
                            """ + REVIEWERS_CONSISTENT + """ AS reviewers_consistent"""
 
-# Both summaries expose the latest attempt first. A document with task storage
-# can legitimately have no task summary until its first reservation.
+# A new receipt has no task summary until its first reservation.
 LATEST_ATTEMPT = """
         LEFT JOIN workflow.processing_document_summaries p ON p.snapshot_id=d.snapshot_id
         CROSS JOIN LATERAL (VALUES (
-            (CASE WHEN d.processing_storage_version=1 THEN COALESCE(p.payload, '{"processing_attempts":[]}'::jsonb)
-                  ELSE d.source_selection_summary END)->'processing_attempts'
+            COALESCE(p.payload, '{"processing_attempts":[]}'::jsonb)->'processing_attempts'
         )) latest(attempts)
 """
 
@@ -229,7 +260,7 @@ class PostgresWorkflowDocumentStore:
             with self._connect() as con:
                 rows = con.execute("""
                     SELECT d.snapshot_id FROM workflow.documents d
-                    WHERE (d.processing_storage_version=1 AND EXISTS (
+                    WHERE (d.document_storage_version=1 AND d.processing_storage_version=1 AND EXISTS (
                         SELECT 1 FROM workflow.processing_attempts a WHERE a.snapshot_id=d.snapshot_id
                         AND a.payload->>'state'='running' AND a.payload->'dispatch' IS NOT NULL
                         AND (a.payload->'dispatch'->>'state'='pending' OR (a.payload->>'expires_at')::timestamptz<=%(clock)s
@@ -247,8 +278,6 @@ class PostgresWorkflowDocumentStore:
 
     def processing_trace_input(self, header, *, attempts, checkpoints):
         """Read the export window without loading provider calls, raw pages or quality archives."""
-        if '_document_inputs' not in header:
-            return header
         result = self.formation_input(header, trace_only=True)
         with self._connect() as con:
             rows = con.execute("""
@@ -342,6 +371,33 @@ class PostgresWorkflowDocumentStore:
             return snapshot_history(con, snapshot_id, include_objects=include_objects)
         except CanonicalPublicationStoreError as exc:
             raise WorkflowDocumentStoreError(str(exc)) from exc
+
+    @staticmethod
+    def _insert_document_locked(con, values, topic_id):
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        return con.execute(
+            "INSERT INTO workflow.documents("
+            "snapshot_id,source_id,document_id,title,family,topic_id,class,state,publication_eligibility,content_kind,"
+            "ingest_kind,source_version,source_date,source_sha256,source_locator,immutable_storage_locator,"
+            "live_url,uploader_account_id,replaces_snapshot_id,object_diff,clinical_rereview_required,"
+            "acquired_at,console_version,document_storage_version,processing_storage_version) VALUES("
+            "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,1,1) "
+            "RETURNING logical_document_id,snapshot_id AS source_snapshot_id,source_version,"
+            "working_revision_id,working_revision_number",
+            (*values[:5], topic_id, *values[5:]),
+        ).fetchone()
+
+    @staticmethod
+    def _update_document_locked(con, values, topic_id):
+        con.execute(
+            "UPDATE workflow.documents SET "
+            "source_id=%s,document_id=%s,title=%s,family=%s,class=%s,state=%s,publication_eligibility=%s,"
+            "content_kind=%s,ingest_kind=%s,source_version=%s,source_date=%s,source_sha256=%s,source_locator=%s,"
+            "immutable_storage_locator=%s,live_url=%s,uploader_account_id=%s,replaces_snapshot_id=%s,"
+            "object_diff=%s::jsonb,clinical_rereview_required=%s,acquired_at=%s,console_version=%s,topic_id=%s,"
+            "revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE snapshot_id=%s",
+            (*values[1:], topic_id, values[0]),
+        )
 
     @staticmethod
     def _replace_reviewers_locked(con, snapshot_id, reviewers, *, new=False):
@@ -511,22 +567,6 @@ class PostgresWorkflowDocumentStore:
             raise
         except Exception as exc:
             raise WorkflowDocumentStoreError("workflow_topic_identity_backfill_failed") from exc
-
-    @staticmethod
-    def _stop_archived_attempts_locked(con, snapshot_id, stops):
-        """Compare and stop only the runs selected by the authorized transition."""
-        for index, before, stopped in stops:
-            if (before["state"] != "running" or stopped["state"] != "failed"
-                    or before["attempt_id"] != stopped["attempt_id"] or stopped.get("error_code") != STOPPED):
-                raise ConsoleError('prose_transition_attempt_stale')
-            result = con.execute(
-                "UPDATE workflow.documents SET envelope_payload=jsonb_set(envelope_payload,"
-                "ARRAY['processing_attempts',%s],%s::jsonb,false) WHERE snapshot_id=%s "
-                "AND document_storage_version=0 AND processing_storage_version IS NULL "
-                "AND envelope_payload->'processing_attempts'->%s::int=%s::jsonb",
-                (index, json_text(stopped), snapshot_id, index, json_text(before)))
-            if result.rowcount != 1:
-                raise ConsoleError('prose_transition_attempt_stale')
 
     @staticmethod
     def _document_values(envelope: Mapping[str, Any]) -> tuple[Any, ...]:

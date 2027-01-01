@@ -6,7 +6,6 @@
 # release-control-evidence: beschikbaarheid
 # release-control-evidence: releasebewijs
 """
-from tests.historical_document_inputs import seed_compact_history
 from copy import deepcopy
 import hashlib
 import json
@@ -16,8 +15,8 @@ import time
 import psycopg
 import pytest
 
-from tests.historical_receipt_support import historical_receipt, seed_archive_fields
 from tests.test_d5_4_review_interaction_evidence import _system
+from src.workflows.formation_task_store_v1 import FormationTaskStore
 from tests.test_insight_v1 import _login
 
 
@@ -28,10 +27,9 @@ def test_selected_source_survives_slow_document_decode(
     import src.workflows.workflow_transaction_v1 as transactions
     from src.request_diagnostics_v1 import _LOGGER
 
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     client = _login(console, users['researcher']['username'], production_app=production_app)
-    envelope = console.workflow_document_store.get_envelope(sid)
+    envelope = console._processing_history_envelope(sid)
     fragments = [{'index': i, 'text': hashlib.sha256(str(i).encode()).hexdigest() * 5}
                  for i in range(12000)]
     original_attempt = envelope['processing_attempts'][-1]
@@ -41,7 +39,9 @@ def test_selected_source_survives_slow_document_decode(
         attempt.update(attempt_id=f'pa_{index:032x}', command_id=f'decode-history-{index}')
         attempt['diagnostic']['validator_input'] = fragments
         envelope['processing_attempts'].append(attempt)
-    seed_archive_fields(console.workflow_document_store, sid, processing_attempts=envelope["processing_attempts"])
+    with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        FormationTaskStore.save_attempts(con, sid, envelope["processing_attempts"])
     original_transaction = transactions.workflow_read_transaction
     original_decode = console.workflow_document_store._envelope_from_row
     events = []
@@ -93,12 +93,11 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
 
     console, users, _, _ = _system(tmp_path, production_console=production_console)
     # Large formation checkpoints belong to a running prose attempt; a tree has no model formation.
-    historical_receipt(monkeypatch, tasks=True)
     sid = _received(console, users, 'Concurrent checkpoint availability')
     attempt, _ = console.reserve_source_selection(
         actor_id=users['researcher']['account_id'], snapshot_id=sid,
         command_id='checkpoint-read-proof', expected_revision=console.objects_revision(sid))
-    envelope = console.workflow_document_store.get_envelope(sid)
+    envelope = console._processing_history_envelope(sid)
     fragments = [{'index': i, 'text': hashlib.sha256(str(i).encode()).hexdigest() * 5}
                  for i in range(12000)]
     history = []
@@ -111,7 +110,9 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
         history.append(previous)
     envelope['processing_attempts'][-1]['diagnostic']['validator_input'] = fragments
     envelope['processing_attempts'] = history + envelope['processing_attempts']
-    console.workflow_document_store.write_bundle(envelope=envelope)
+    with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        FormationTaskStore.save_attempts(con, sid, envelope["processing_attempts"])
     writer = restart_production(console)
     claimed = claim(writer, snapshot_id=sid, attempt_id=attempt['attempt_id'])
     assert claimed is not None
@@ -162,7 +163,7 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
             future.result(timeout=15)
     print('CONCURRENT_SOURCE_CHECKPOINT_READS', durations)
     assert not get_mutations
-    stored = writer.workflow_document_store.get_envelope(sid)
+    stored = writer._processing_history_envelope(sid)
     with writer.workflow_document_store._connect() as con:
         latest = con.execute("SELECT payload FROM workflow.processing_checkpoints WHERE attempt_id=%s "
                              "AND phase='model_request'", (attempt['attempt_id'],)).fetchall()
@@ -173,7 +174,6 @@ def test_source_pages_stay_available_during_real_large_checkpoints(
 def test_source_summary_does_not_reread_toasted_diagnostics(
     tmp_path, production_console, production_app, monkeypatch
 ):
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
     client = _login(console, users['researcher']['username'], production_app=production_app)
@@ -183,12 +183,12 @@ def test_source_summary_does_not_reread_toasted_diagnostics(
         {"index": i, "text": hashlib.sha256(str(i).encode()).hexdigest() * 4}
         for i in range(10000)
     ]
-    envelope = store.get_envelope(sid)
-    for attempt in envelope['processing_attempts']:
-        attempt['diagnostic'] = {"phase": "proposal_received", "validator_input": fragments}
-    while len(envelope['processing_attempts']) < 5:
-        envelope['processing_attempts'].append(deepcopy(envelope['processing_attempts'][0]))
-    seed_archive_fields(store, sid, processing_attempts=envelope["processing_attempts"])
+    with store._connect() as con:
+        template = FormationTaskStore.attempts(con, sid)[-1]
+        attempts = [dict(template, attempt_id=f'pa_{index:032x}', command_id=f'toast-{index}',
+                         diagnostic={**template['diagnostic'], 'phase': 'proposal_received', 'validator_input': fragments}) for index in range(5)]
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        FormationTaskStore.save_attempts(con, sid, attempts)
     queries = []
     original = psycopg.Connection.execute
 
@@ -206,7 +206,7 @@ def test_source_summary_does_not_reread_toasted_diagnostics(
     assert 'processing_attempts' not in summary_query
     with store._connect() as con:
         size = con.execute(
-            'SELECT pg_column_size(envelope_payload) AS n FROM workflow.documents WHERE snapshot_id=%s', (sid,)
+            'SELECT sum(pg_column_size(payload)) AS n FROM workflow.processing_attempts WHERE snapshot_id=%s', (sid,)
         ).fetchone()['n']
         plan = con.execute('EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) ' + summary_query).fetchone()['QUERY PLAN'][0]
     blocks = plan['Plan'].get('Shared Hit Blocks', 0) + plan['Plan'].get('Shared Read Blocks', 0)
@@ -216,7 +216,7 @@ def test_source_summary_does_not_reread_toasted_diagnostics(
     assert blocks <= budget, 'Compact output repeatedly reads the full TOASTed envelope'
     with store._connect() as con:
         before = con.execute(
-            'SELECT md5(envelope_payload::text) AS digest FROM workflow.documents WHERE snapshot_id=%s', (sid,)
+            "SELECT md5(string_agg(md5(payload::text), '-' ORDER BY attempt_id)) AS digest FROM workflow.processing_attempts WHERE snapshot_id=%s", (sid,)
         ).fetchone()['digest']
     started = time.perf_counter()
     response = client.get('/source-selection')
@@ -225,7 +225,7 @@ def test_source_summary_does_not_reread_toasted_diagnostics(
     assert 'validator_input' not in response.text
     with store._connect() as con:
         assert con.execute(
-            'SELECT md5(envelope_payload::text) AS digest FROM workflow.documents WHERE snapshot_id=%s', (sid,)
+            "SELECT md5(string_agg(md5(payload::text), '-' ORDER BY attempt_id)) AS digest FROM workflow.processing_attempts WHERE snapshot_id=%s", (sid,)
         ).fetchone()['digest'] == before
 
 
@@ -237,14 +237,13 @@ def test_received_source_reads_only_compact_inputs_in_both_layouts(
     from src.vorming.source_selection_v1 import annotation_follow_up
     from tests.test_review_formation_problems import received
 
-    historical_receipt(monkeypatch, tasks=False)
     console, sid, *_ = received(tmp_path, production_console, monkeypatch)
     store = console.workflow_document_store
     envelope = store.get_envelope(sid)
     envelope['semantic_replay'] = validated_inference_record(
         identity={'snapshot_id': sid}, proposal={'objects': []}
     ) if has_replay else {}
-    store.write_bundle(envelope=envelope)
+    store.write_bundle(envelope=store.prepare_producer_inputs(envelope))
 
     queries = []
     original = psycopg.Connection.execute
@@ -253,14 +252,11 @@ def test_received_source_reads_only_compact_inputs_in_both_layouts(
         queries.append(str(query).lower())
         return original(connection, query, *args, **kwargs)
 
-    for layout in (0, 1):
-        if layout == 1:
-            seed_compact_history(store, sid)
-        with monkeypatch.context() as spy:
-            spy.setattr(psycopg.Connection, 'execute', observed)
-            row, = store.list_source_selection_summaries(snapshot_ids=[sid])
-        assert row['annotation_has_formed_work'] is has_replay
-        assert annotation_follow_up(row, [], None)[0] == ('new_version' if has_replay else 'fresh')
+    with monkeypatch.context() as spy:
+        spy.setattr(psycopg.Connection, 'execute', observed)
+        row, = store.list_source_selection_summaries(snapshot_ids=[sid])
+    assert row['annotation_has_formed_work'] is has_replay
+    assert annotation_follow_up(row, [], None)[0] == ('new_version' if has_replay else 'fresh')
 
     assert queries
     for sql in queries:
@@ -275,12 +271,11 @@ def test_summary_still_rejects_invalid_reviewer_authority(
 ):
     from src.operations_console_v1 import ConsoleError
     from psycopg.types.json import Jsonb
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
     # Bypass the writer only to model corrupt durable data, not a valid command.
     with store._connect() as con:
-        con.execute("UPDATE workflow.documents SET envelope_payload=jsonb_set(envelope_payload,"
+        con.execute("UPDATE workflow.document_inputs SET metadata=jsonb_set(metadata,"
                     "'{named_reviewers}',%s) WHERE snapshot_id=%s", (Jsonb(reviewers), sid))
     with pytest.raises(ConsoleError, match='workflow_document_unavailable'):
         console.source_selection_documents(actor_id=users['researcher']['account_id'])
@@ -319,33 +314,29 @@ def test_source_summary_database_failure_keeps_cause_and_request_id(
 def test_summary_trigger_covers_raw_writes_and_ignores_forged_projection(
     tmp_path, production_console, monkeypatch
 ):
-    from psycopg.types.json import Jsonb
     from src.vorming.source_selection_v1 import comparable_observations
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
-    envelope = store.get_envelope(sid)
+    envelope = console._processing_history_envelope(sid)
     template = envelope['processing_attempts'][-1]
     attempts = []
-    for index, seconds in enumerate([10, 20, 30]):
+    for index, seconds in enumerate([10, 20, 30, 40]):
         attempt = deepcopy(template)
-        attempt.update(attempt_id=f'pa_{index:032x}', kind='ingest', state='succeeded',
-                       started_at='2026-10-24T10:00:00+00:00',
-                       finished_at=f'2026-10-24T10:00:{seconds:02d}+00:00')
+        attempt.update(attempt_id=f'pa_{index:032x}', command_id=f'history-{index}',
+                       kind='ingest' if index < 3 else 'resume', state='succeeded' if index < 3 else 'failed',
+                       started_at=f'2030-10-24T10:0{index}:00+00:00',
+                       finished_at=f'2030-10-24T10:0{index}:{seconds:02d}+00:00')
         attempts.append(attempt)
-    attempts.append({**template, 'state': 'failed', 'kind': 'resume'})
-    envelope['processing_attempts'] = attempts
-    envelope.setdefault('semantic_replay', {}).setdefault('provider_evidence', {})['formation_incomplete'] = False
-    # Same raw table write used by old binaries/importers: no application cache writer.
+    envelope['processing_attempts'].extend(attempts)
     with store._connect() as con:
-        con.execute('UPDATE workflow.documents SET envelope_payload=%s WHERE snapshot_id=%s',
-                    (Jsonb(envelope), sid))
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        FormationTaskStore.save_attempts(con, sid, attempts)
     summaries = console.source_selection_documents(actor_id=users['researcher']['account_id'])
     row = next(row for row in summaries if row['snapshot_id'] == sid)
     assert len(row['processing_attempts']) == 1
     assert len(json.dumps(row)) < 4096
     assert row['processing_attempts'][0]['state'] == 'failed'
-    assert len(row['ingest_observations']) == 3
+    assert len(row['ingest_observations']) == 4
     assert comparable_observations([row]) == comparable_observations([envelope])
     with store._connect() as con:
         con.execute("UPDATE workflow.documents SET source_selection_summary='{}'::jsonb WHERE snapshot_id=%s", (sid,))
@@ -368,7 +359,6 @@ print(hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest())
 
 def test_summary_write_rolls_back_with_envelope(tmp_path, production_console, monkeypatch):
     from src.workflows.workflow_transaction_v1 import workflow_transaction
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
     before = store.get_envelope(sid)
@@ -378,7 +368,10 @@ def test_summary_write_rolls_back_with_envelope(tmp_path, production_console, mo
     with pytest.raises(RuntimeError, match='injected rollback'):
         with workflow_transaction(store):
             store.write_bundle(envelope=changed)
-            seed_archive_fields(store, sid, processing_attempts=[dict(before['processing_attempts'][-1], state='failed')])
+            with store._connect() as con:
+                attempt = FormationTaskStore.attempts(con, sid, include_versions=True)[-1]
+                con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+                FormationTaskStore.save_attempts(con, sid, [dict(attempt, state='failed')])
             raise RuntimeError('injected rollback')
     assert store.get_envelope(sid) == before
     assert console.source_selection_documents(actor_id=users['researcher']['account_id']) == summaries

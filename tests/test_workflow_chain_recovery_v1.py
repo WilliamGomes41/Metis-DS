@@ -108,7 +108,9 @@ def _seed_workflow(config: PostgresCanonicalConfig) -> None:
         "console_version": "recovery-test",
     }
     topic_id, identity_key, display_name = topic_identity(envelope["family"])
-    with psycopg.connect(config.dsn, autocommit=True) as con:
+    from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDocumentRuntimeStore
+    store = PostgresWorkflowDocumentRuntimeStore(config)
+    with psycopg.connect(config.dsn, row_factory=psycopg.rows.dict_row) as con:
         con.execute(
             "INSERT INTO workflow.accounts VALUES(%s,%s,%s,%s,%s,%s,%s)",
             ("acc-uploader", "uploader", "Uploader", ["researcher", "publisher"], "salt", "hash", "2026-09-12T12:00:00Z"),
@@ -126,25 +128,8 @@ def _seed_workflow(config: PostgresCanonicalConfig) -> None:
             "INSERT INTO workflow.topics(topic_id,identity_key,display_name,created_at) VALUES(%s,%s,%s,%s)",
             (topic_id, identity_key, display_name, "2026-09-12T12:00:00Z"),
         )
-        envelope["topic_id"] = topic_id
-        con.execute(
-            """INSERT INTO workflow.documents(
-            snapshot_id,source_id,document_id,title,family,topic_id,class,state,publication_eligibility,
-            content_kind,ingest_kind,source_version,source_date,source_sha256,source_locator,
-            immutable_storage_locator,live_url,uploader_account_id,replaces_snapshot_id,object_diff,
-            clinical_rereview_required,acquired_at,console_version,revision,updated_at,envelope_payload)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NULL,NULL,%s,%s,%s,2,%s,%s::jsonb)""",
-            (
-                "snap-1", "source-1", "doc-1", "Recovery document", "test", topic_id, "richtlijn", "review", "eligible",
-                "pdf", "upload", "1.0", "2026-09-12", SOURCE_SHA, "source://snap-1", SOURCE_LOCATOR, "",
-                "acc-uploader", False, "2026-09-12T12:00:00Z", "recovery-test", "2026-09-12T12:01:00Z",
-                json.dumps(envelope, sort_keys=True),
-            ),
-        )
-        con.execute(
-            "INSERT INTO workflow.document_reviewers(snapshot_id,account_id,assigned_at) VALUES(%s,%s,%s)",
-            ("snap-1", "acc-reviewer", "2026-09-12T12:00:00Z"),
-        )
+        envelope["processing_storage"] = "task-v1"
+        store._write_envelope_locked(con, envelope, document_storage_admission=True)
         con.execute(
             "INSERT INTO workflow.document_objects(snapshot_id,object_id,object_version,payload,revision,updated_at,position) VALUES(%s,%s,%s,%s::jsonb,2,%s,0)",
             ("snap-1", "obj-1", "1.0", json.dumps({"object_id": "obj-1", "object_version": "1.0", "text": "A"}), "2026-09-12T12:01:00Z"),
@@ -218,6 +203,7 @@ def test_hash_audit_reports_drift_without_mutating_backup(recovery_postgres, tmp
                            sha256=SOURCE_SHA, version="1.0", content_kind="pdf")
     record = extraction_record(source_identity, fragments, "test")
     with psycopg.connect(recovery_postgres.dsn) as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.document_objects SET payload=%s", (Jsonb(payload),))
         con.execute("UPDATE workflow.publish_authorizations SET canonical_object_hash=%s",
                     (payload["provenance"]["canonical_object_hash"],))
@@ -235,6 +221,7 @@ def test_hash_audit_reports_drift_without_mutating_backup(recovery_postgres, tmp
     fragments[0]["fragment_hash"] = "0" * 64
     corrupt = extraction_record(source_identity, fragments, "test")
     with psycopg.connect(recovery_postgres.dsn) as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.document_objects SET payload=%s", (Jsonb(payload),))
         con.execute("INSERT INTO workflow.prepared_extraction_versions VALUES (%s, 'snap-1', %s)",
                     (corrupt["record_hash"], Jsonb(corrupt)))
@@ -257,7 +244,7 @@ def test_hash_audit_checks_drifted_envelope_copy_beside_intact_retained_copy(rec
     import psycopg
     from psycopg.types.json import Jsonb
     from src.vorming.extract_html_v1 import extract
-    from src.vorming.source_extraction_record_v1 import KEY, extraction_record
+    from src.vorming.source_extraction_record_v1 import extraction_record
 
     _seed_workflow(recovery_postgres)
     adapter = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(recovery_postgres))
@@ -272,8 +259,8 @@ def test_hash_audit_checks_drifted_envelope_copy_beside_intact_retained_copy(rec
     with psycopg.connect(recovery_postgres.dsn) as con:
         con.execute("INSERT INTO workflow.prepared_extraction_versions VALUES (%s, 'snap-1', %s)",
                     (record["record_hash"], Jsonb(record)))
-        con.execute("UPDATE workflow.documents SET envelope_payload = envelope_payload || %s WHERE snapshot_id='snap-1'",
-                    (Jsonb({KEY: drifted}),))
+        con.execute("UPDATE workflow.document_inputs SET extraction_header = %s WHERE snapshot_id='snap-1'",
+                    (Jsonb(drifted),))
 
     archive = tmp_path / "envelope-drift.zip"
     backup_workflow_chain(archive, database=adapter, source_store=blob)
@@ -288,13 +275,12 @@ def test_hash_audit_checks_drifted_envelope_copy_beside_intact_retained_copy(rec
 def test_hash_audit_reports_malformed_embedded_extraction(recovery_postgres, tmp_path):
     import psycopg
     from psycopg.types.json import Jsonb
-    from src.vorming.source_extraction_record_v1 import KEY
 
     _seed_workflow(recovery_postgres)
     adapter = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(recovery_postgres))
     with psycopg.connect(recovery_postgres.dsn) as con:
-        con.execute("UPDATE workflow.documents SET envelope_payload = envelope_payload || %s WHERE snapshot_id='snap-1'",
-                    (Jsonb({KEY: "corrupt"}),))
+        con.execute("UPDATE workflow.document_inputs SET extraction_header = %s WHERE snapshot_id='snap-1'",
+                    (Jsonb("corrupt"),))
 
     archive = tmp_path / "malformed.zip"
     backup_workflow_chain(archive, database=adapter, source_store=FakeBlobStore({SOURCE_LOCATOR: SOURCE_BYTES}))
@@ -398,18 +384,25 @@ def test_identity_migration_is_explicit_operator_command(
 def _successor(config: PostgresCanonicalConfig, sid: str, predecessor: str, *, number: int | None = None) -> None:
     import psycopg
 
-    with psycopg.connect(config.dsn, autocommit=True) as con:
-        con.execute(
+    from src.workflows.workflow_documents_cutover_v1 import PostgresWorkflowDocumentRuntimeStore
+    store = PostgresWorkflowDocumentRuntimeStore(config)
+    with psycopg.connect(config.dsn, row_factory=psycopg.rows.dict_row) as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        identity = con.execute(
             """INSERT INTO workflow.documents SELECT (jsonb_populate_record(
                 NULL::workflow.documents, to_jsonb(d) || jsonb_build_object(
                     'snapshot_id', %s::text, 'ingest_kind', 'new_version',
                     'replaces_snapshot_id', %s::text,
-                    'working_revision_id', %s::text, 'working_revision_number', %s::integer,
-                    'envelope_payload', d.envelope_payload || jsonb_build_object(
-                        'snapshot_id', %s::text, 'replaces_snapshot_id', %s::text)
-                ))).* FROM workflow.documents d WHERE snapshot_id=%s""",
-            (sid, predecessor, f"original-work-{sid}", number, sid, predecessor, predecessor),
-        )
+                    'working_revision_id', %s::text, 'working_revision_number', %s::integer
+                ))).* FROM workflow.documents d WHERE snapshot_id=%s
+                RETURNING logical_document_id, working_revision_id, working_revision_number""",
+            (sid, predecessor, f"original-work-{sid}", number, predecessor),
+        ).fetchone()
+        receipt = store.get_envelope(predecessor, connection=con)
+        receipt.pop("_document_inputs")
+        receipt.update(identity, snapshot_id=sid, source_snapshot_id=sid, ingest_kind="new_version",
+                       replaces_snapshot_id=predecessor, named_reviewers=[])
+        store.admit_new_document_locked(con, receipt)
 
 
 def _identity_trigger_enabled(config: PostgresCanonicalConfig) -> bool:
@@ -448,6 +441,18 @@ def test_restore_preserves_successors_custom_identity_and_revision_gaps(recovery
         _successor(recovery_postgres, "invalid-work", "snap-1", number=99)
     with pytest.raises(PublicationChainRecoveryError, match="target_not_empty"):
         adapter.restore_state(before)
+
+
+def test_restore_rejects_projection_drift_before_commit(recovery_postgres):
+    _seed_workflow(recovery_postgres)
+    adapter = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(recovery_postgres))
+    state = adapter.export_state()
+    state["workflow_tables"]["documents"][0]["envelope_payload"]["title"] = "Divergent title"
+    _install_schema(recovery_postgres.dsn)
+    with pytest.raises(PublicationChainRecoveryError, match="workflow_document_projection_mismatch"):
+        adapter.restore_state(state)
+    adapter.assert_empty()
+    assert _identity_trigger_enabled(recovery_postgres)
 
 
 def test_restore_rollback_restores_allocator_and_empty_target(recovery_postgres: PostgresCanonicalConfig, monkeypatch: pytest.MonkeyPatch) -> None:

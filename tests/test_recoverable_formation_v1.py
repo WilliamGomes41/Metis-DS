@@ -116,14 +116,22 @@ def partial_story(tmp_path, make_console=None, *, production_console):
 
 
 def test_review_points_to_problems_with_or_without_candidate(tmp_path, monkeypatch, *, production_app, production_console):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     from fastapi.testclient import TestClient
-    from src.operations_console_app import create_console_app, COOKIE
-    from src.vorming.source_accountability_v1 import is_source_record
-    state, sid, *_ = system(tmp_path, broken_first=True, production_console=production_console)
-    objects = state.snapshot_objects(sid)
-    assert objects and all(is_source_record(o) or o.get('object_type') in {'document', 'heading'} for o in objects)
+    from src.operations_console_app import COOKIE
+    # With no usable candidate the native writer records failure without activation.
+    empty = production_console(root=tmp_path / 'empty', processing_binder=lambda console: None, isolated=True)
+    with pytest.raises(ConsoleError, match='source_formation_incomplete'):
+        system(tmp_path, broken_first=True, production_console=production_console, make_console=lambda: empty)
+    row, = empty.list_envelopes()
+    failed_sid = row['snapshot_id']
+    assert empty.snapshot_objects(failed_sid) == []
+    attempt, = empty._processing_history_envelope(failed_sid)['processing_attempts']
+    assert attempt['state'] == 'failed'
+    assert attempt['error_code'] == 'source_formation_incomplete'
+    assert not empty.publication_readiness(failed_sid)['publish_allowed']
+
+    # An independent candidate still exposes the open formation problem in review.
+    state, sid, *_ = system(tmp_path / 'partial', production_console=production_console)
     assert incomplete(state._processing_history_envelope(sid))
     client = TestClient(production_app(state))
     client.cookies.set(COOKIE, state.authenticate('reviewer', 'strong-test-password')['token'])
@@ -137,27 +145,26 @@ def test_review_points_to_problems_with_or_without_candidate(tmp_path, monkeypat
         assert 'data-formation-incomplete' not in client.get('/review', params={'document': sid, 'task': 'contextual'}).text
     state.processing_status = real_status
 
-    # Independent candidates and problems are both reachable, even after
-    # review makes automated re-extraction unavailable.
-    partial, partial_sid, *_ = system(tmp_path / 'partial', production_console=production_console)
-    partial_client = TestClient(production_app(partial))
-    partial_client.cookies.set(COOKIE, partial.authenticate('reviewer', 'strong-test-password')['token'])
-    assert 'data-formation-incomplete' in partial_client.get('/review', params={'document': partial_sid, 'task': 'contextual'}).text
-
 
 def test_processing_status_projects_progress_for_pre_v10_bounded_evidence(tmp_path, monkeypatch, *, production_console):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     state, sid, _, _, _, _, make, bind = system(tmp_path, production_console=production_console)
-    envelope = deepcopy(state._processing_history_envelope(sid))
-    provider = envelope['semantic_replay']['provider_evidence']
-    provider.pop('formation_progress', None)
-    provider.pop('formation_state', None)
-    state._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
-
     restarted = make()
     bind(restarted)
+    # Omit derived progress at the read boundary without rewriting sealed evidence.
+    original = restarted._processing_envelope
+    checked = []
+
+    def without_progress(snapshot_id, **options):
+        envelope = deepcopy(original(snapshot_id, **options))
+        provider = envelope['semantic_replay']['provider_evidence']
+        provider.pop('formation_progress', None)
+        provider.pop('formation_state', None)
+        checked.append(snapshot_id)
+        return envelope
+
+    monkeypatch.setattr(restarted, '_processing_envelope', without_progress)
     processing = restarted.processing_status(sid)
+    assert checked == [sid]
     assert processing['formation_state'] == 'pending'
     assert processing['formation_progress']['planned_task_count'] > 0
     assert processing['formation_progress']['pending_task_count'] > 0
