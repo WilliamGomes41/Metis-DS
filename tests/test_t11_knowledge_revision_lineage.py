@@ -490,10 +490,13 @@ def test_scoped_commit_discards_stale_unrelated_published_maps(tmp_path, profile
     if profile == "closure":
         from src.review.review_closure_v1 import ReviewClosureConsole
         state = production_console(processing_binder=bind_fixture_selections, root=tmp_path, source_store=tmp_path / "sources", runtime=tmp_path / "runtime")
-    # Only envelope/binding state is relevant to this cross-snapshot race.
-    unrelated = "snap-unrelated-history"
-    state._envelopes[unrelated] = {**deepcopy(state._envelope(sid)), "snapshot_id": unrelated}
-    state._save_envelopes()
+    unrelated = state.receive_source(
+        actor_id=state._envelope(sid)["uploader_account_id"], filename="unrelated.html",
+        content_type="text/html", data=b"<html><body><p>Andere bron.</p></body></html>",
+        ingest_kind="new", title="Andere bron", version="1.0", date="2026-10-07", live_url="",
+        class_="richtlijn", family="test", named_reviewers=[reviewer["account_id"]],
+    )["snapshot_id"]
+    assert unrelated != sid
     stale_envelopes = deepcopy(state._envelopes)
     stale_bindings = deepcopy(state._bindings)
     stale_envelopes[sid]["title"] = "Updated open work"
