@@ -92,10 +92,9 @@ class PreparedOperationalInputs:
 class OperationalDocumentInputs:
     def admit_new_document_locked(self,con,snapshot_id):
         """Atomic new, unformed receipt only; never migrate an existing row."""
-        row=con.execute('SELECT d.snapshot_id,d.topic_id,d.envelope_payload,t.display_name '
-            'FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id '
-            'WHERE d.snapshot_id=%s',(snapshot_id,)).fetchone()
-        envelope=self._envelope_from_row(con,row)
+        envelope = self.get_envelope(snapshot_id, connection=con)
+        if envelope is None:
+            fail("document_missing")
         if any(envelope.get(key) for key in HEAVY):
             fail('new_document_must_be_unformed')
         capture=con.execute(CAPTURE,(snapshot_id,)).fetchone()
@@ -118,10 +117,9 @@ class OperationalDocumentInputs:
                 fail('document_missing')
             if capture['document_storage_version'] != 0:
                 fail('already_admitted')
-            row = con.execute('SELECT d.snapshot_id,d.topic_id,d.envelope_payload,t.display_name '
-                'FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id '
-                'WHERE snapshot_id=%s',(snapshot_id,)).fetchone()
-            envelope = self._envelope_from_row(con,row)
+            envelope = self.get_envelope(snapshot_id, connection=con)
+            if envelope is None:
+                fail("document_missing")
         attempts=envelope.get('processing_attempts') or []
         if any(a.get('state')=='running' for a in attempts):
             fail('processing_in_progress')
@@ -413,12 +411,19 @@ class OperationalDocumentInputs:
         if refs.get('human'):
             envelope['human_formation_ref'] = deepcopy(refs['human'])
         with self._connect() as con:
-            records=con.execute('SELECT kind,reference FROM workflow.document_processing_records '
-                'WHERE snapshot_id=%s ORDER BY kind,ordinal',(snapshot_id,)).fetchall()
-            original_storage=con.execute("SELECT envelope_payload->>'processing_storage' AS storage FROM workflow.documents WHERE snapshot_id=%s",(snapshot_id,)).fetchone()['storage']
-            attempts=tasks.attempts(con,snapshot_id,include_versions=original_storage=='task-v1')
+            # The frozen original owns the history format even after a restore.
+            history=con.execute('''
+                SELECT d.envelope_payload->>'processing_storage' AS storage,
+                       ARRAY(SELECT r.reference FROM workflow.document_processing_records r
+                             WHERE r.snapshot_id=d.snapshot_id AND r.kind='quality_processing_run'
+                             ORDER BY r.ordinal) AS quality_records
+                FROM workflow.documents d WHERE d.snapshot_id=%s
+            ''',(snapshot_id,)).fetchone()
+            if history is None:
+                fail('document_missing')
+            attempts=tasks.attempts(con,snapshot_id,include_versions=history['storage']=='task-v1')
         envelope.pop('tree_source_route',None)
-        if original_storage is None:
+        if history['storage'] is None:
             envelope.pop('processing_storage',None)
         for key,shape in refs['shapes'].items():
             if shape=='null':
@@ -430,8 +435,8 @@ class OperationalDocumentInputs:
         if refs['replay'] is not None:
             envelope['semantic_replay']=tasks.read_processing_archive(refs['replay'],envelope=envelope)
         if refs['shapes']['quality_processing_runs']=='value':
-            envelope['quality_processing_runs']=[tasks.read_processing_archive(r['reference'],envelope=envelope)
-                for r in records if r['kind']=='quality_processing_run']
+            envelope['quality_processing_runs']=[tasks.read_processing_archive(ref,envelope=envelope)
+                for ref in history['quality_records']]
         if refs['extraction_hash'] is not None:
             envelope['prepared_source_extraction']=tasks.retained_extraction(envelope,refs['extraction_hash'])
         if attempts or refs['shapes']['processing_attempts']=='value':
