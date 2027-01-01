@@ -84,6 +84,28 @@ def test_v4_0_snapshot_is_frozen_and_formation_frame_is_current() -> None:
     assert "Zij wijzigt nooit een vastgelegde of lopende route." in protocol
 
 
+@pytest.mark.parametrize(("version", "path", "approved"), [
+    pytest.param("2.15.0", "docs/PROTOCOL_V2_15_INGEST_DATE_VERSION_REVIEW_LANES_DELTA.md", "2026-09-01", id="2.15.0"),
+    pytest.param("2.16.0", "docs/PROTOCOL_V2_16_REVIEW_PAGE_RESEARCHER_BAR_DELTA.md", "2026-09-02", id="2.16.0"),
+    pytest.param("2.17.0", "docs/PROTOCOL_V2_17_REVIEW_PAGE_RESEARCHER_SURFACE_DELTA.md", "2026-09-02", id="2.17.0"),
+    pytest.param("2.18.0", "docs/PROTOCOL_V2_18_REVIEW_CARD_EXTRACT_DEDUP_DELTA.md", "2026-09-02", id="2.18.0"),
+    pytest.param("2.19.0", "docs/PROTOCOL_V2_19_REVIEW_DUTY_QUEUE_DELTA.md", "2026-09-02", id="2.19.0"),
+    pytest.param("2.20.0", "docs/PROTOCOL_V2_20_UNPUBLISHED_DOCUMENT_DELETE_DELTA.md", "2026-09-02", id="2.20.0"),
+    pytest.param("2.21.0", "docs/PROTOCOL_V2_21_CONTROLLED_USE_WAVES_DELTA.md", "2026-09-02", id="2.21.0"),
+    pytest.param("2.22.0", "docs/PROTOCOL_V2_22_WAVE_ORDER_C_D_BEFORE_B_DELTA.md", "2026-09-03", id="2.22.0"),
+])
+def test_archived_approval_record(version, path, approved):
+    """The owner decision is historical evidence. The archive test checks the linked bytes."""
+    number = version.replace(".", "_").removesuffix("_0")
+    manifest = json.loads(read(f"data/assurance/protocol_v{number}_approval.json"))
+    assert manifest["protocol_version"] == version
+    assert manifest["protocol_path"] == path
+    assert manifest["approval_date"] == approved
+    assert manifest["approval_authority"] == "project_owner"
+    assert manifest["commit_sha"] == "pending_after_merge"
+    assert manifest["conformance_effect"] == "does_not_override_gate_status"
+
+
 def test_previous_protocols_are_archived_without_breaking_approval_evidence() -> None:
     archive = ROOT / "docs/history/protocol-v2"
     protocols = sorted(archive.glob("PROTOCOL_V2_*.md"))

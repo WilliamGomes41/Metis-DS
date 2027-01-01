@@ -1,0 +1,18 @@
+{
+  "linear": "MET-485",
+  "github": 1816,
+  "tests": {
+    "AC1": "tests/test_governance_document_hierarchy.py::test_protocol_has_one_current_v4_norm_and_required_hierarchy",
+    "AC2": "tests/test_governance_document_hierarchy.py::test_v2_chain_is_preserved_in_history_not_current_protocol",
+    "AC3": "tests/test_protocol_v4_governance.py::test_previous_protocols_are_archived_without_breaking_approval_evidence",
+    "AC4": "tests/test_protocol_v4_governance.py::test_archived_approval_record[2.15.0]"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "2991baccea925c88ddd490e6914d635d67dc60366b95f46f5efefe930fd7289a",
+    "AC2": "0eb805bb587f2656876ab60b49143a13d2f8cc4fca02ba0810b3d70543525921",
+    "AC3": "f7fab0485efaeb2b71ed3e9dbcb079ad05884120e20c8f0af683675099fd7634",
+    "AC4": "68a624ea1f28a38c2ef67fb59b0c187b40bcad05c3ac41952f7e8ca53ef70ea1"
+  }
+}
