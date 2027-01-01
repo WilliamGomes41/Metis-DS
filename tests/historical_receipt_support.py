@@ -74,8 +74,18 @@ def _seed_first_attempt(monkeypatch, console, sid):
             dispatch = claimed["processing_attempts"][-1]["dispatch"]
             dispatch.update(state="claimed", token=attempt["attempt_id"], claimed_at=now().isoformat())
             console.workflow_document_store.write_bundle(envelope=claimed)
+            # The historical receipt predates task checkpoints. Build its source
+            # with synchronous extraction while retaining the real activation claim.
+            from src.vorming import reextraction_v1
+            build = reextraction_v1.build_formation_context
+
+            def historical_context(kernel, **inputs):
+                if kernel is console and inputs['envelope']['snapshot_id'] == sid:
+                    inputs['attempt'] = None
+                return build(kernel, **inputs)
+
             with monkeypatch.context() as setup:
-                setup.setattr(console, '_diagnostic_writer', lambda *_: None)
+                setup.setattr(reextraction_v1, 'build_formation_context', historical_context)
                 return console.reextract_unpublished(actor_id=actor_id, snapshot_id=sid,
                                                       _attempt_id=attempt['attempt_id'],
                                                       _claim_token=dispatch['token'],

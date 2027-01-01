@@ -49,9 +49,19 @@ def interrupted(tmp_path,production_console,monkeypatch):
     return console,actor,sid,calls,bind
 
 
+def _staged_source(console, sid):
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    envelope = console._processing_history_envelope(sid)
+    assert 'prepared_source_extraction' not in envelope
+    diagnostic = envelope['processing_attempts'][-1]['diagnostic']
+    return FormationTaskStore(console.workflow_document_store).retained_extraction(
+        envelope, diagnostic['staged_extraction_hash'])
+
+
 def test_new_worker_reuses_exact_sources_and_tasks_with_extractor_and_reconstructor_forbidden(tmp_path,production_console,monkeypatch):
     console,actor,sid,calls,bind=interrupted(tmp_path,production_console,monkeypatch)
     before=deepcopy(console._processing_history_envelope(sid))
+    source = _staged_source(console, sid)
     with console.workflow_document_store._connect() as con:
         first=con.execute('SELECT context_id,ranges_hash,result_hash,payload FROM workflow.formation_task_results').fetchone()
     restarted=restart_production(console);bind(restarted)
@@ -69,7 +79,7 @@ def test_new_worker_reuses_exact_sources_and_tasks_with_extractor_and_reconstruc
     assert same==first
     final=restarted._processing_history_envelope(sid)
     assert final['processing_attempts'][-1]['state']=='succeeded'
-    assert final['prepared_source_extraction']==before['prepared_source_extraction']
+    assert final['prepared_source_extraction']==source
     assert final['processing_attempts'][-1]['diagnostic']['source_views_ref']==before['processing_attempts'][-1]['diagnostic']['source_views_ref']
     assert final['processing_attempts'][-1]['diagnostic']['review_source_ref']==before['processing_attempts'][-1]['diagnostic']['review_source_ref']
 
@@ -83,7 +93,7 @@ def test_invalid_committed_evidence_stops_before_model_work(tmp_path,production_
     console,actor,sid,calls,bind=interrupted(tmp_path,production_console,monkeypatch)
     attempt=console._processing_history_envelope(sid)['processing_attempts'][-1]
     ref=attempt['diagnostic']['source_views_ref']
-    source=deepcopy(console._processing_history_envelope(sid)['prepared_source_extraction'])
+    source=_staged_source(console, sid)
     with console.workflow_document_store._connect() as con:
         if damage=='missing':
             con.execute('DELETE FROM workflow.formation_source_views WHERE views_id=%s',(ref['views_id'],))
@@ -102,7 +112,7 @@ def test_invalid_committed_evidence_stops_before_model_work(tmp_path,production_
     with pytest.raises((ConsoleError,WorkflowDocumentStoreError),match=expected):
         restarted.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=following)
     assert len(calls)==2
-    assert restarted._processing_history_envelope(sid)['prepared_source_extraction']==source
+    assert _staged_source(restarted, sid)==source
 
 
 def test_old_unmarked_context_is_prepared_once_without_reextracting_or_losing_work(tmp_path,production_console,monkeypatch):

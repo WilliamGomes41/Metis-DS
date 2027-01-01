@@ -52,6 +52,16 @@ def test_resume_after_restart_reuses_extraction_and_preserves_completed_object(t
 
 
 def test_http_extraction_checkpoint_survives_provider_failure_and_restart(factory, monkeypatch, *, production_console):
+    _check_failed_extraction_restart(factory, monkeypatch)
+
+
+def test_task_checkpoint_precedes_first_activation_on_existing_document(factory, monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=True)
+    _check_failed_extraction_restart(factory, monkeypatch)
+
+
+def _check_failed_extraction_restart(factory, monkeypatch):
     first = factory(); actor, reviewer = accounts(first)
     extracted = []
     original = first._extract
@@ -81,6 +91,7 @@ def test_http_extraction_checkpoint_survives_provider_failure_and_restart(factor
             execute(first, sid, actor, 'initial')
         assert failure.value.code == 'pre_review_llm_connection_failed'
     assert extracted == [1]
+    assert KEY not in first._envelope(sid)
     assert first.snapshot_objects(sid) == []
     assert first._processing_history_envelope(sid)['processing_attempts'][-1]['state'] == 'failed'
     restarted = factory(); bind(restarted, provider)
@@ -177,6 +188,19 @@ def test_revision_changed_during_extraction_rejects_checkpoint(factory, monkeypa
     final = factory()
     assert final._envelope(sid)['title'] == 'Concurrent winner'
     assert KEY not in final._envelope(sid) and final.snapshot_objects(sid) == []
+
+
+def test_missing_task_writer_cannot_fall_back_to_document_checkpoint(tmp_path, production_console, monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=True)
+    from tests.test_review_formation_problems import received, execute
+    console, sid, actor, _, calls, *_ = received(tmp_path, production_console, monkeypatch)
+    monkeypatch.setattr(console, '_diagnostic_writer', lambda *_: None)
+    with pytest.raises(ConsoleError, match='processing_storage_compatible_writer_required'):
+        execute(console, sid, actor, 'no-writer')
+    assert not calls
+    assert KEY not in console._envelope(sid)
+    assert not console.snapshot_objects(sid)
 
 
 def test_context_rejects_missing_identity_and_wrong_actor_before_work(tmp_path, *, production_console):
