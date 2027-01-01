@@ -436,6 +436,12 @@ def test_absent_formation_keeps_original_empty_replay_shape_in_history(tmp_path,
     store.activate_operational_inputs(store.prepare_operational_inputs(sid))
     assert store.get_envelope(sid)['_document_inputs']['formation_variant']=='absent'
     assert store.processing_history_input(sid)==envelope
+    # Preparation metadata remains editable after activation. It cannot change history.
+    with store._connect() as con:
+        con.execute("UPDATE workflow.document_inputs SET prepared_capture="
+                    "jsonb_set(prepared_capture,'{processing_storage_version}','null'::jsonb) "
+                    "WHERE snapshot_id=%s", (sid,))
+    assert store.processing_history_input(sid)==envelope
 
 
 def test_new_receipt_inserts_task_version_once(tmp_path, production_console, monkeypatch):

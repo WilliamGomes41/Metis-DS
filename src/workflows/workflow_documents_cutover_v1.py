@@ -14,6 +14,7 @@ from src.review.revision_workflow import current_revisions, validate_revision_wr
 import hashlib
 import json
 import re
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Mapping
@@ -541,13 +542,12 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                     envelopes[sid]["processing_attempts"] = attempts[sid]
         return [envelopes[sid] for sid in snapshot_ids]
 
-    def get_envelope(self, snapshot_id: str) -> dict[str, Any] | None:
+    def get_envelope(self, snapshot_id: str, *, connection: Any = None) -> dict[str, Any] | None:
         try:
-            with self._connect() as con:
+            with (self._connect() if connection is None else nullcontext(connection)) as con:
                 row = con.execute(
                     "SELECT d.snapshot_id,d.topic_id,workflow.current_document_envelope(d) AS envelope_payload,t.display_name "
-                    "FROM workflow.documents d "
-                    "LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id "
+                    "FROM workflow.documents d LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id "
                     "WHERE d.snapshot_id=%s",
                     (snapshot_id,),
                 ).fetchone()
