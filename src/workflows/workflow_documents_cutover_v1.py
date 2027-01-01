@@ -673,21 +673,28 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             self._write_operational_envelope_locked(con, envelope)
             return
         topic = self._resolve_topic_locked(con, str(envelope.get("family") or ""))
-        stored_envelope = deepcopy(dict(envelope))
+        stored_envelope = dict(envelope)
         stored_envelope["topic_id"] = topic["topic_id"]
         stored_envelope["family"] = topic["display_name"]
         task_storage = stored_envelope.get("processing_storage") == "task-v1"
         if existing is not None and task_storage != (existing["processing_storage_version"] == 1):
             raise WorkflowDocumentStoreError("processing_storage_compatible_writer_required")
-        attempts = stored_envelope.pop("processing_attempts", []) if task_storage else []
         previous = self._payload(existing["envelope_payload"]) if existing is not None else {}
+        if document_storage_admission and not task_storage:
+            raise WorkflowDocumentStoreError("processing_storage_compatible_writer_required")
+        if not document_storage_admission and "received_source" in envelope and "received_source" not in previous:
+            raise WorkflowDocumentStoreError("document_inputs_admission_required")
+        # A metadata write cannot create, replace or erase archived attempts.
+        attempts = stored_envelope.pop("processing_attempts", [])
+        if not task_storage and "processing_attempts" in envelope:
+            if json_text(attempts) != json_text(previous.get("processing_attempts", [])):
+                raise WorkflowDocumentStoreError("processing_storage_compatible_writer_required")
         replay = stored_envelope.get("semantic_replay")
         # A metadata write must preserve archived progress on migrated documents.
         if task_storage and isinstance(replay, dict) and replay != previous.get("semantic_replay"):
             from src.workflows.formation_evidence_v1 import activation_replay
             stored_envelope["semantic_replay"] = activation_replay(replay)
         values = self._document_values(stored_envelope)
-        topic_values = (*values[:5], topic["topic_id"], *values[5:])
         reviewers = sorted(set(str(x) for x in stored_envelope.get("named_reviewers") or []))
         reviewers_changed = existing is None or self._reviewers(con, snapshot_id) != reviewers
         unchanged = bool(task_storage and not reviewers_changed
@@ -700,18 +707,10 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 "live_url,uploader_account_id,replaces_snapshot_id,object_diff,clinical_rereview_required,"
                 "acquired_at,console_version,envelope_payload,processing_storage_version) VALUES("
                 "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s::jsonb,%s)",
-                (*topic_values, json_text(stored_envelope), 1 if task_storage else None),
+                (*values[:5], topic["topic_id"], *values[5:], json_text(stored_envelope), 1 if task_storage else None),
             )
         elif not unchanged:
-            con.execute(
-                "UPDATE workflow.documents SET "
-                "source_id=%s,document_id=%s,title=%s,family=%s,topic_id=%s,class=%s,state=%s,publication_eligibility=%s,"
-                "content_kind=%s,ingest_kind=%s,source_version=%s,source_date=%s,source_sha256=%s,source_locator=%s,"
-                "immutable_storage_locator=%s,live_url=%s,uploader_account_id=%s,replaces_snapshot_id=%s,"
-                "object_diff=%s::jsonb,clinical_rereview_required=%s,acquired_at=%s,console_version=%s,"
-                "envelope_payload=%s::jsonb,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE snapshot_id=%s",
-                (*topic_values[1:], json_text(stored_envelope), snapshot_id),
-            )
+            self._update_document_locked(con, values, topic["topic_id"], archive_metadata=json_text(stored_envelope))
         if reviewers_changed:
             self._replace_reviewers_locked(con, snapshot_id, reviewers, new=existing is None)
         if task_storage:

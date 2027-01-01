@@ -16,7 +16,7 @@ import time
 import psycopg
 import pytest
 
-from tests.historical_receipt_support import historical_receipt
+from tests.historical_receipt_support import historical_receipt, seed_archive_fields
 from tests.test_d5_4_review_interaction_evidence import _system
 from tests.test_insight_v1 import _login
 
@@ -41,7 +41,7 @@ def test_selected_source_survives_slow_document_decode(
         attempt.update(attempt_id=f'pa_{index:032x}', command_id=f'decode-history-{index}')
         attempt['diagnostic']['validator_input'] = fragments
         envelope['processing_attempts'].append(attempt)
-    console.workflow_document_store.write_bundle(envelope=envelope)
+    seed_archive_fields(console.workflow_document_store, sid, processing_attempts=envelope["processing_attempts"])
     original_transaction = transactions.workflow_read_transaction
     original_decode = console.workflow_document_store._envelope_from_row
     events = []
@@ -188,7 +188,7 @@ def test_source_summary_does_not_reread_toasted_diagnostics(
         attempt['diagnostic'] = {"phase": "proposal_received", "validator_input": fragments}
     while len(envelope['processing_attempts']) < 5:
         envelope['processing_attempts'].append(deepcopy(envelope['processing_attempts'][0]))
-    store.write_bundle(envelope=envelope)
+    seed_archive_fields(store, sid, processing_attempts=envelope["processing_attempts"])
     queries = []
     original = psycopg.Connection.execute
 
@@ -374,10 +374,11 @@ def test_summary_write_rolls_back_with_envelope(tmp_path, production_console, mo
     before = store.get_envelope(sid)
     summaries = console.source_selection_documents(actor_id=users['researcher']['account_id'])
     changed = deepcopy(before)
-    changed['processing_attempts'][-1]['state'] = 'failed'
+    changed['title'] = 'Rollback metadata'
     with pytest.raises(RuntimeError, match='injected rollback'):
         with workflow_transaction(store):
             store.write_bundle(envelope=changed)
+            seed_archive_fields(store, sid, processing_attempts=[dict(before['processing_attempts'][-1], state='failed')])
             raise RuntimeError('injected rollback')
     assert store.get_envelope(sid) == before
     assert console.source_selection_documents(actor_id=users['researcher']['account_id']) == summaries
