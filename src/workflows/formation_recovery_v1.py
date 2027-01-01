@@ -5,6 +5,9 @@ uses existing immutable root seal guards and validates the retained proof again.
 """
 import json
 from contextlib import contextmanager
+from src.workflows.workflow_documents_postgres_v1 import (
+    WorkflowDocumentStoreError, insert_restored_documents, restore_document_pins,
+)
 from copy import deepcopy
 
 from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError, _json_safe
@@ -325,9 +328,6 @@ def _validate_annotations(con, contexts):
 @contextmanager
 def restore(con, state, store):
     """Insert native documents and their dependencies before restoring the sealed inputs."""
-    from src.workflows.workflow_documents_postgres_v1 import (
-        WorkflowDocumentStoreError, insert_restored_documents, restore_document_pins,
-    )
     section = validate(state)
     yield insert_restored_documents
     if section is None:
