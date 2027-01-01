@@ -21,14 +21,15 @@ def test_browser_inzicht_investigation(tmp_path, complete_postgres):
         port = sock.getsockname()[1]
     env = {**os.environ, 'PYTHONPATH': str(root), 'METIS_BROWSER_BASE': f'http://127.0.0.1:{port}',
            'METIS_BROWSER_OUTPUT': str(tmp_path)}
-    env['METIS_DOCUMENT_INPUT_STORAGE'] = 'v1'
     with (tmp_path / 'server.log').open('w') as log:
         server = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'tests.browser_view_check_fixture:app',
                                    '--host', '127.0.0.1', '--port', str(port)], cwd=root, env=env, stdout=log, stderr=log)
         try:
             for _ in range(200):
                 try:
-                    with urllib.request.urlopen(env['METIS_BROWSER_BASE']+'/browser-manifest'):
+                    with urllib.request.urlopen(env['METIS_BROWSER_BASE']+'/browser-manifest') as response:
+                        manifest = json.load(response)
+                        assert manifest['compact_documents'] == 2
                         break
                 except OSError:
                     time.sleep(.1)

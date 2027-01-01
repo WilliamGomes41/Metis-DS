@@ -35,7 +35,13 @@ configure(app, console, None, console.runtime / 'private-test-evidence',
 
 @app.get('/browser-manifest')
 def manifest():
+    with app.state.view_checks.store.connect() as con, con.cursor(row_factory=tuple_row) as cursor:
+        count, = cursor.execute(
+            "SELECT count(*) FROM workflow.documents WHERE snapshot_id IN (%s, %s) "
+            "AND document_storage_version=1 AND processing_storage_version=1",
+            (receipt['snapshot_id'], command['snapshot_id'])).fetchone()
     return JSONResponse({'document': receipt['snapshot_id'], 'source_document': command['snapshot_id'],
+                         'compact_documents': count,
                          'source_reviewer': source_reviewer['username']})
 
 
