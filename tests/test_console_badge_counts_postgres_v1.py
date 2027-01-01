@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from tests.document_admission_support import admit_test_document
 import os
 import uuid
 from copy import deepcopy
@@ -193,7 +194,7 @@ def test_blocked_pre_review_capture_is_not_a_publish_badge() -> None:
 
     original_connect = store._connect
     try:
-        store.write_bundle(envelope=envelope, objects=None)
+        admit_test_document(store, envelope=envelope, objects=None)
         canonical = _CanonicalStore(set())
         subject = _BadgeSubject(store, canonical, account_id)
 
@@ -297,7 +298,7 @@ def test_badges_use_constant_round_trips_and_reflect_next_read(monkeypatch) -> N
 
     try:
         for envelope, objects in zip(envelopes, object_sets, strict=True):
-            store.write_bundle(envelope=envelope, objects=objects)
+            admit_test_document(store, envelope=envelope, objects=objects)
 
         def forbid_full_document_read(_snapshot_id):
             raise AssertionError("badge path must not materialize document objects")
@@ -324,7 +325,7 @@ def test_badges_use_constant_round_trips_and_reflect_next_read(monkeypatch) -> N
 
         changed = deepcopy(object_sets[0])
         changed[0]["governance"]["validation_status"] = "approved"
-        store.write_bundle(envelope=envelopes[0], objects=changed)
+        store.write_bundle(envelope=store.get_envelope(envelopes[0]["snapshot_id"]), objects=changed)
 
         canonical.execute_calls = 0
         with performance_scope() as metrics:

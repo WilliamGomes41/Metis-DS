@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from tests.document_admission_support import admit_test_document
 import os
 import uuid
 from pathlib import Path
@@ -241,7 +242,7 @@ def test_pre_review_blocked_list_status_uses_durable_eligibility_without_review_
             envelope = _envelope(snapshot_id, token, account_id)
             envelope["publication_eligibility"] = PRE_REVIEW_BLOCKED
             envelope["processing_blocker"] = "pre_review_llm_proposal_rejected"
-            store.write_bundle(envelope=envelope, objects=objects)
+            admit_test_document(store, envelope=envelope, objects=objects)
 
         subject = _ListReadSubject(store, account_id)
         rows = subject._workflow_list_status_rows(snapshots)
@@ -292,7 +293,7 @@ def test_list_status_and_workboard_are_set_based_at_pilot_scale(monkeypatch) -> 
 
     try:
         for envelope, objects in zip(envelopes, object_sets, strict=True):
-            store.write_bundle(envelope=envelope, objects=objects)
+            admit_test_document(store, envelope=envelope, objects=objects)
 
         def forbid_full_document_read(_snapshot_id):
             raise AssertionError("list path must not materialize document objects")
@@ -421,7 +422,7 @@ def test_review_workboard_summary_uses_exact_authorizations_for_four_eyes() -> N
     from src.integrity_kernel import stamp_canonical_hashes
     stamp_canonical_hashes(target)
     try:
-        store.write_bundle(envelope=envelope, objects=[document, target])
+        admit_test_document(store, envelope=envelope, objects=[document, target])
         with store._connect() as con:
             con.execute(
                 "INSERT INTO workflow.publish_authorizations("
@@ -523,7 +524,7 @@ def test_explicit_policy_review_uses_bounded_postgres_reads(document_count):
             envelope["review_policy"] = policy
             objects = [_object(sid, 0, object_type="recommendation", validation_status="needs_review")]
             project_policy(objects, policy)
-            store.write_bundle(envelope=envelope, objects=objects)
+            admit_test_document(store, envelope=envelope, objects=objects)
         with performance_scope() as metrics:
             summaries = subject.review_workboard_summaries(account_id)
         assert set(summaries) == set(snapshots)

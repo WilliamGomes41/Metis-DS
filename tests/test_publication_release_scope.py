@@ -8,6 +8,7 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+from tests.document_admission_support import admit_test_document
 from copy import deepcopy
 from itertools import product
 import json
@@ -167,7 +168,7 @@ def test_object_scope_restore_and_tampered_replay(production_console, postgres_t
         con.execute("""UPDATE audit_events SET details=jsonb_set(details,'{object_release}','{}'::jsonb)
                        WHERE entity_id=%s AND event_type='release_published'""", (first,))
     with pytest.raises(WorkflowDocumentStoreError, match=f"release_scope_invalid:{first}"):
-        workflow.write_bundle(envelope=envelope, objects=[])
+        admit_test_document(workflow, envelope=envelope, objects=[])
     assert workflow.list_document_objects(sid) == original
     with pytest.raises(CanonicalPublicationStoreError, match=f"release_scope_invalid:{first}"):
         store.release_for_snapshot(sid)

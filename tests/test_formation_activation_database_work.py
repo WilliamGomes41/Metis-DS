@@ -8,6 +8,7 @@
 # release-control-evidence: slop existing document owner and task authority, no parallel store
 # release-control-evidence: releasebewijs native database rollback and restart proofs
 """
+from tests.document_admission_support import admit_test_document
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,9 +28,8 @@ MIGRATION = Path(__file__).resolve().parents[1] / 'db/migrations/033_statement_o
 def task_document(config, sid='snap-w4'):
     uploader, reviewer = _seed_accounts(config)
     store = PostgresConcurrentWorkflowDocumentStore(config)
-    envelope = {**_envelope(sid, uploader, reviewer),
-                'processing_storage': 'task-v1', 'processing_attempts': []}
-    store.write_bundle(envelope=envelope, objects=[])
+    envelope = _envelope(sid, uploader, reviewer)
+    admit_test_document(store, envelope=envelope, objects=[])
     return store, sid
 
 
@@ -96,47 +96,50 @@ def test_fault_in_later_insert_group_rolls_back_every_participant(complete_postg
 
 def test_generation_counts_actual_rows_across_documents_and_dml(complete_postgres):
     store, first = task_document(complete_postgres)
-    second, legacy = 'snap-w4-second', 'snap-w4-native0'
-    for sid in (second, legacy):
+    second, third = 'snap-w4-second', 'snap-w4-third'
+    for sid in (second, third):
         envelope = _envelope(sid, 'acc-uploader', 'acc-reviewer')
-        if sid == second:
-            envelope.update(processing_storage='task-v1', processing_attempts=[])
-        store.write_bundle(envelope=envelope, objects=[])
+        admit_test_document(store, envelope=envelope, objects=[])
     def generations():
-        return [document_counters(store, sid)['object_generation'] for sid in (first, second, legacy)]
+        return [document_counters(store, sid)['object_generation'] for sid in (first, second, third)]
     assert generations() == [0, 0, 0]
     with store._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         con.execute("INSERT INTO workflow.document_objects(snapshot_id,object_id,object_version,position,payload) "
             "SELECT sid,oid,'1.0',pos,jsonb_build_object('object_id',oid,'object_version','1.0','text','A') "
             "FROM unnest(%s::text[]) AS sid CROSS JOIN (VALUES('a',0),('b',1)) AS v(oid,pos)",
-            ([first, second, legacy],))
-    assert generations() == [2, 2, 0]
+            ([first, second, third],))
+    assert generations() == [2, 2, 2]
     with store._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         con.execute('UPDATE workflow.document_objects SET payload=payload WHERE snapshot_id=ANY(%s)',
-                    ([first, second, legacy],))
-    assert generations() == [4, 4, 0]
+                    ([first, second, third],))
+    assert generations() == [4, 4, 4]
     with store._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         con.execute("INSERT INTO workflow.document_objects(snapshot_id,object_id,object_version,position,payload) "
             "SELECT %s,oid,'1.0',pos,jsonb_build_object('object_id',oid,'object_version','1.0','text','A') "
             "FROM (VALUES('a',0),('c',2)) AS v(oid,pos) "
             "ON CONFLICT(snapshot_id,object_id,object_version) DO UPDATE SET payload=EXCLUDED.payload", (first,))
-    assert generations() == [6, 4, 0]  # One real insert and one real update, no double count.
+    assert generations() == [6, 4, 4]  # One real insert and one real update, no double count.
     with store._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         con.execute("DELETE FROM workflow.document_objects WHERE snapshot_id=ANY(%s) AND object_id='b'",
-                    ([first, second, legacy],))
+                    ([first, second, third],))
         con.execute("UPDATE workflow.document_objects SET payload=payload WHERE object_id='absent'")
         con.execute("DELETE FROM workflow.document_objects WHERE object_id='absent'")
         con.execute('INSERT INTO workflow.document_objects(snapshot_id,object_id,object_version,position,payload) '
             'SELECT snapshot_id,object_id,object_version,position,payload FROM workflow.document_objects WHERE false')
-    assert generations() == [7, 5, 0]
+    assert generations() == [7, 5, 5]
     with pytest.raises(RuntimeError, match='rollback'):
         with store._connect() as con:
+            con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
             con.execute('UPDATE workflow.document_objects SET payload=payload WHERE snapshot_id=%s', (first,))
             raise RuntimeError('rollback')
-    assert generations() == [7, 5, 0]
+    assert generations() == [7, 5, 5]
 
 
-def test_migration_is_repeatable_and_old_trigger_and_writer_remain_compatible(complete_postgres):
+def test_migration_is_repeatable_and_old_trigger_and_operational_writer_remain_compatible(complete_postgres):
     store, sid = task_document(complete_postgres)
     initial = [{'object_id': 'kept', 'object_version': '1.0', 'text': 'Kept'}]
     store.write_bundle(envelope=store.get_envelope(sid), objects=initial)
@@ -159,7 +162,7 @@ def test_migration_is_repeatable_and_old_trigger_and_writer_remain_compatible(co
         con.execute(MIGRATION.read_text())
     assert durable(SimpleNamespace(workflow_document_store=store), sid) == before_upgrade
     with store._connect() as con:
-        # An old single-row SQL writer needs no new API or bypass setting.
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         con.execute('UPDATE workflow.document_objects SET payload=payload WHERE snapshot_id=%s AND object_id=%s',
                     (sid, 'kept'))
     assert document_counters(store, sid)['object_generation'] == len(rows) + 1
@@ -175,6 +178,7 @@ def test_concurrent_disjoint_sql_statements_keep_exact_generation(complete_postg
     barrier = Barrier(2)
     def change(ids):
         with psycopg.connect(complete_postgres.dsn) as con:
+            con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
             barrier.wait(timeout=5)
             return con.execute('UPDATE workflow.document_objects SET payload=payload '
                 'WHERE snapshot_id=%s AND object_id=ANY(%s)', (sid, ids)).rowcount
@@ -184,7 +188,7 @@ def test_concurrent_disjoint_sql_statements_keep_exact_generation(complete_postg
     assert store.list_document_objects(sid) == rows
 
 
-def test_restricted_old_writer_maintains_task_generation_without_new_grants(complete_postgres):
+def test_restricted_operational_writer_maintains_task_generation_without_new_grants(complete_postgres):
     from uuid import uuid4
     from psycopg import sql
     role = 'w4_writer_' + uuid4().hex
@@ -206,6 +210,7 @@ def test_restricted_old_writer_maintains_task_generation_without_new_grants(comp
             con.execute('CREATE TRIGGER advance_object_generation AFTER INSERT OR UPDATE OR DELETE '
                 'ON workflow.document_objects FOR EACH ROW EXECUTE FUNCTION workflow.advance_object_generation()')
             con.execute(sql.SQL('SET ROLE {}').format(sql.Identifier(role)))
+            con.execute("SET metis.document_storage_writer = 'v1'")
             assert con.execute("UPDATE workflow.document_objects SET payload=payload "
                 "WHERE snapshot_id=%s AND object_id='old-0'", (sid,)).rowcount == 1
             con.execute('RESET ROLE')
@@ -249,6 +254,7 @@ def test_bulk_object_change_invalidates_existing_formation_checkpoint(tmp_path, 
     console, envelope, data = prepared(tmp_path, production_console)
     writer = checkpoint_context(console, envelope, data)
     with console.workflow_document_store._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         before = con.execute('SELECT count(*) AS n FROM workflow.processing_checkpoints').fetchone()['n']
         changed = con.execute('UPDATE workflow.document_objects SET payload=payload WHERE snapshot_id=%s',
                               (writer.snapshot_id,)).rowcount

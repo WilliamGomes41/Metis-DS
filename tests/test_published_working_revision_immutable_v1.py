@@ -7,6 +7,7 @@
 # release-control-evidence: releasebewijs
 """
 from __future__ import annotations
+from tests.document_admission_support import admit_test_document
 from tests.semantic_fixture_support import bind_fixture_selections
 
 import json
@@ -213,7 +214,7 @@ def test_postgres_authority_blocks_object_write_in_canonical_commit_crash_window
     try:
         envelope = _workflow_envelope(snapshot_id=snapshot_id, token=token, account_id=account_id)
         objects = [_workflow_object(envelope["document_id"])]
-        store.write_bundle(envelope=envelope, objects=objects)
+        admit_test_document(store, envelope=envelope, objects=objects)
         before_envelope = store.get_envelope(snapshot_id)
         assert before_envelope is not None
         before_objects = store.list_document_objects(snapshot_id)

@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from tests.document_admission_support import admit_test_document
 import os
 import threading
 import uuid
@@ -116,7 +117,7 @@ def test_v1_v2_restart_preserves_explicit_lifecycle_identity() -> None:
     created: list[str] = []
     try:
         v1 = _envelope(snapshot_id=snap1, token=token1, account_id=account_id, version="1.0", ingest_kind="new")
-        store.write_bundle(envelope=v1, objects=[_object(v1["document_id"], "v1")])
+        admit_test_document(store, envelope=v1, objects=[_object(v1["document_id"], "v1")])
         created.append(snap1)
 
         v2 = _envelope(
@@ -127,7 +128,7 @@ def test_v1_v2_restart_preserves_explicit_lifecycle_identity() -> None:
             ingest_kind="new_version",
             replaces=snap1,
         )
-        store.write_bundle(envelope=v2, objects=[_object(v2["document_id"], "v2")])
+        admit_test_document(store, envelope=v2, objects=[_object(v2["document_id"], "v2")])
         created.append(snap2)
 
         # Restart/read: a fresh store must project the same durable identities.
@@ -166,7 +167,7 @@ def test_lifecycle_identity_is_immutable_after_capture() -> None:
     created: list[str] = []
     try:
         envelope = _envelope(snapshot_id=snap1, token=token1, account_id=account_id, version="1.0", ingest_kind="new")
-        store.write_bundle(envelope=envelope, objects=[_object(envelope["document_id"], "v1")])
+        admit_test_document(store, envelope=envelope, objects=[_object(envelope["document_id"], "v1")])
         created.append(snap1)
 
         with pytest.raises(Exception, match="lifecycle_identity_immutable"):
@@ -186,7 +187,7 @@ def test_concurrent_successors_receive_distinct_working_revision_numbers() -> No
     created: list[str] = []
     try:
         root = _envelope(snapshot_id=snap1, token=token1, account_id=account_id, version="1.0", ingest_kind="new")
-        store.write_bundle(envelope=root, objects=[_object(root["document_id"], "root")])
+        admit_test_document(store, envelope=root, objects=[_object(root["document_id"], "root")])
         created.append(snap1)
 
         successors: list[dict] = []
@@ -210,7 +211,7 @@ def test_concurrent_successors_receive_distinct_working_revision_numbers() -> No
         def write(envelope: dict) -> None:
             try:
                 barrier.wait(timeout=5)
-                store.write_bundle(envelope=envelope, objects=[_object(envelope["document_id"], envelope["version"])])
+                admit_test_document(store, envelope=envelope, objects=[_object(envelope["document_id"], envelope["version"])])
             except BaseException as exc:  # pragma: no cover - asserted below
                 errors.append(exc)
 

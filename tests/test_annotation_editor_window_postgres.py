@@ -7,6 +7,7 @@
 # release-control-evidence: kwaliteit
 # release-control-evidence: releasebewijs
 """
+from tests.document_admission_support import admit_test_document
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -202,14 +203,16 @@ def test_frontier_follows_object_move_and_removal_on_both_documents(complete_pos
     store, _, origin, reviewer = seed(complete_postgres)
     target = 'second-snapshot'
     source_doc = store.get_envelope(origin)
-    store.write_bundle(envelope=_envelope(target, source_doc['uploader_account_id'], reviewer), objects=[])
+    admit_test_document(store, envelope=_envelope(target, source_doc['uploader_account_id'], reviewer), objects=[])
     with store._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         first = object_witness(con, origin)
         empty_target = object_witness(con, target)
         assert first != empty_target
         assert con.execute("UPDATE workflow.document_objects SET snapshot_id=%s WHERE snapshot_id=%s "
                            "AND object_id='delta-b'", (target, origin)).rowcount == 1
     with store._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         moved_from, moved_to = object_witness(con, origin), object_witness(con, target)
         assert moved_from != first and moved_to != empty_target
         assert con.execute("DELETE FROM workflow.document_objects WHERE snapshot_id=%s AND object_id='delta-b'",
