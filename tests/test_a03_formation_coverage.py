@@ -18,8 +18,7 @@ import pytest
 
 from src.vorming.recoverable_formation_v1 import pending_rejections
 from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
-from src.vorming.semantic_passage_v1 import semantic_source_blocks
-from tests.test_recommendation_context_v3 import response_for, source
+from tests.test_recommendation_context_v3 import response_for
 from tests.test_recommendation_coverage_v1 import FIRST, SECOND
 from tests.test_workflow_transaction_v1 import workflow_postgres  # noqa: F401
 
@@ -230,6 +229,9 @@ def test_stale_or_invalid_context_cannot_close(tmp_path, invalid, monkeypatch, *
     fragments = state.review_source_fragments(sid)
     from src.vorming.recoverable_formation_v1 import incomplete
     assert incomplete(envelope, objects=objects, bindings=bindings[sid], fragments=fragments)
+    # Publication reloads the assessment from the pinned archive.
+    from tests.formation_input_fault import inject_assessment
+    inject_assessment(monkeypatch, envelope)
     technical = state.technical_publication_readiness(snapshot_id=sid, envelope=envelope,
         objects=objects, bindings=bindings[sid], fragments=fragments)
     assert "source_formation_incomplete" in technical["blockers"]
@@ -319,7 +321,7 @@ def test_status_without_retained_source_fails_closed_without_extraction(tmp_path
 
 def publication_story(tmp_path, monkeypatch, *, recovery=False, postgres=None, production_app, production_console):
     from fastapi.testclient import TestClient
-    from src.operations_console_app import create_console_app, COOKIE
+    from src.operations_console_app import COOKIE
     state, sid, author, reviewer, calls, mode, make, bind = split_system(tmp_path, recovery=recovery, postgres=postgres, production_console=production_console)
     if recovery == "source_disposition":
         from src.vorming.source_accountability_v1 import is_source_record
@@ -345,12 +347,13 @@ def publication_story(tmp_path, monkeypatch, *, recovery=False, postgres=None, p
         assert incomplete(stale, objects=state.snapshot_objects(sid),
             bindings=state.object_review_bindings(sid), fragments=state.review_source_fragments(sid))
     elif recovery:
-        history = deepcopy(state._formation_envelope(sid)["semantic_replay"]["provider_evidence"])
+        # The full rejection history is deliberately absent from the compact assessment.
+        history = state._processing_history_envelope(sid)["semantic_replay"]["provider_evidence"]
         assert history["formation_incomplete"]
         mode["broken"] = False
         state.resume_formation(actor_id=author, snapshot_id=sid, command_id="a03-recover",
                                expected_revision=state.objects_revision(sid))
-        current = state._formation_envelope(sid)["semantic_replay"]["provider_evidence"]
+        current = state._processing_history_envelope(sid)["semantic_replay"]["provider_evidence"]
         assert not current["formation_incomplete"]
         assert current["formation"]["rejections"] == history["formation"]["rejections"]
         assert not state.publication_readiness(sid)["publication_ready"]
