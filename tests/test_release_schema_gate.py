@@ -37,10 +37,11 @@ def test_catalog_detects_sequence_table_and_collation_drift():
                                  check=True, capture_output=True, text=True)
             return [line.split("|") for line in run.stdout.splitlines()]
         clean = audit()
-        assert len(clean) == 51
+        assert len(clean) == 52
         assert clean[48] == ['048', 'annotation_editor_lookup', '2', '0', 'KOMT OVEREEN', '0']
         assert clean[49] == ['049', 'source_summary_replay', '1', '0', 'KOMT OVEREEN', '0']
         assert clean[50] == ['050', 'annotation_document_context', '25', '0', 'KOMT OVEREEN', '0']
+        assert clean[51] == ['051', 'native_document_envelope', '1', '0', 'KOMT OVEREEN', '0']
         assert all(row[3:6] == ["0", "KOMT OVEREEN", "0"] for row in clean)
         # The built-in view rules already matched above. A separately defined
         # rule must be reported even when its firing mode is disabled.
@@ -59,11 +60,13 @@ def test_catalog_detects_sequence_table_and_collation_drift():
             connection.execute('DROP INDEX workflow.annotation_editor_object_lookup, workflow.annotation_editor_range_lookup')
             connection.execute('ALTER TABLE workflow.annotation_document_context '
                                'DISABLE TRIGGER guard_document_context_history')
+            connection.execute('ALTER FUNCTION workflow.current_document_envelope(workflow.documents) VOLATILE')
         drift = audit()
-        assert sum(int(row[3]) for row in drift) == 6
+        assert sum(int(row[3]) for row in drift) == 7
         assert next(row for row in drift if row[0] == "010")[3] == "1"
         assert drift[48][3:5] == ['2', 'ONDERZOEK']
         assert drift[50][3:5] == ['1', 'ONDERZOEK']
+        assert drift[51][3:5] == ['1', 'ONDERZOEK']
         assert all(row[5] != "0" for row in drift)
 
 
@@ -97,7 +100,7 @@ def test_release_script_accepts_current_migrations_and_rejects_wrong_collation(t
         clean = verify(digest)
         assert clean.returncode == 0, (clean.stderr, clean.stdout)
         assert clean.stdout.splitlines()[-1].startswith(f"schema_verified commit={sha} ")
-        assert 'migration_rows=50 differences=0' in clean.stdout.splitlines()[-1]
+        assert 'migration_rows=51 differences=0' in clean.stdout.splitlines()[-1]
         wrong = verify("0" * 32)
         assert wrong.returncode != 0
         assert "collation differs" in wrong.stderr

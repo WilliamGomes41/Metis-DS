@@ -1,4 +1,4 @@
--- Metis schema 001-050. Read-only catalog comparison; no application rows.
+-- Metis schema 001-051. Read-only catalog comparison; no application rows.
 \set ON_ERROR_STOP on
 \pset pager off
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -817,7 +817,7 @@ WITH rel AS (
 ('041','function/workflow/annotation_source_attempt_valid/text, jsonb','b88be55aac79629501daef6ec7981b21'),
 ('030','function/workflow/assign_lifecycle_identity/','177e484bb30901ffa279ed235db6306c'),
 ('041','function/workflow/check_prose_transition_payload/workflow.documents, jsonb, jsonb','14d902805c65f98ee488d15028dca115'),
-('030','function/workflow/current_document_envelope/workflow.documents','1a6d192c5e7ad8d3fc325926f2abfeed'),
+('051','function/workflow/current_document_envelope/workflow.documents','fd2180e809368ee4cc9fb151d284ccc4'),
 ('030','function/workflow/document_scalar_envelope/workflow.documents','43e432bbeb270a57dfd500f0fcc8434b'),
 ('030','function/workflow/exact_archive_json/json, json, boolean','e94a94214b7bcc61504c445fb9b40bab'),
 ('030','function/workflow/expected_archive_input_parts/text, json','78b362638072575f3bf51b898cc8c3f7'),
@@ -1292,7 +1292,8 @@ WITH rel AS (
 ('047','document_input_human_formation_pin'),
 ('048','annotation_editor_lookup'),
 ('049','source_summary_replay'),
-('050','annotation_document_context')),
+('050','annotation_document_context'),
+('051','native_document_envelope')),
  diff AS (
   SELECT e.n, e.k, a.digest IS DISTINCT FROM e.h AS differs
   FROM expected e LEFT JOIN actual a USING(k)
