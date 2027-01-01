@@ -347,6 +347,8 @@ def test_checkpoint_cost_is_independent_of_archive_and_task_number(tmp_path,prod
     other = {k:v for k,v in envelope.items() if k not in {
         "processing_storage","processing_attempts","logical_document_id","working_revision_id",
         "working_revision_number","source_snapshot_id","source_version"}}
+    # Unrelated archive rows are metadata, not new source registrations.
+    other.pop("received_source", None)
     other["archive_fixture"] = bulk
     total = 0
     for target in (1,10,100):

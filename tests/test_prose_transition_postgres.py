@@ -216,6 +216,16 @@ def test_restore_retains_stop_and_requires_capable_storage(tmp_path, production_
 
 
 def test_failed_commit_rolls_back_stop_and_concurrent_duplicate_has_one_receipt(tmp_path, production_console, monkeypatch):
+    _check_stop_rollback_and_duplicate(tmp_path, production_console, monkeypatch)
+
+
+def test_archived_stop_rolls_back_and_concurrent_duplicate_has_one_receipt(tmp_path, production_console, monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    historical_receipt(monkeypatch, tasks=False)
+    _check_stop_rollback_and_duplicate(tmp_path, production_console, monkeypatch)
+
+
+def _check_stop_rollback_and_duplicate(tmp_path, production_console, monkeypatch):
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
     command = request(console, actor, sid, attempt)
     with monkeypatch.context() as patch:

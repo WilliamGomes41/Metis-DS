@@ -111,7 +111,8 @@ def test_summary_attempt_selection(tmp_path, production_console, monkeypatch, na
     if not native:
         envelope = store.get_envelope(sid)
         envelope["processing_attempts"].insert(0, {"state": "failed", "attempt_id": "previous"})
-        store.write_bundle(envelope=envelope)
+        from tests.historical_receipt_support import seed_archive_fields
+        seed_archive_fields(store, sid, processing_attempts=envelope["processing_attempts"])
         assert summary() == ("running", attempt["expires_at"])
 
 
@@ -298,3 +299,48 @@ def test_annotation_command_requires_explicit_cutover(tmp_path, production_conso
     issue(console, actor_id=actor, **command)
     attempt, = store.get_envelope(sid)["processing_attempts"]
     assert attempt["command_id"] == command["command_id"]
+
+
+def test_archived_attempts_are_read_only(tmp_path, production_console, monkeypatch):
+    from tests.historical_receipt_support import historical_receipt
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    historical_receipt(monkeypatch, tasks=False)
+    console, sid, actor, *_ = received(tmp_path, production_console, monkeypatch)
+    store = console.workflow_document_store
+    original = store.get_envelope(sid)
+    with pytest.raises(WorkflowDocumentStoreError, match="processing_storage_compatible_writer_required"):
+        store.write_bundle(envelope=dict(original, processing_attempts=[{"state": "running"}]))
+    assert store.get_envelope(sid) == original
+    console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id="archive",
+                                     expected_revision=console.objects_revision(sid))
+    before = store.get_envelope(sid)
+    assert before["processing_attempts"]
+    with pytest.raises(WorkflowDocumentStoreError, match="processing_storage_compatible_writer_required"):
+        store.write_bundle(envelope=dict(before, title="Rejected", processing_attempts=[]))
+    assert store.get_envelope(sid) == before
+    metadata = dict(before, title="Renamed")
+    del metadata["processing_attempts"]
+    store.write_bundle(envelope=metadata)
+    assert store.get_envelope(sid) == dict(before, title="Renamed")
+
+
+def test_registration_cannot_create_inline_receipt(tmp_path, production_console, monkeypatch):
+    from src.ingest import document_registration_v1
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    def reject(console, envelope):
+        store = console.workflow_document_store
+        sid = envelope["snapshot_id"]
+        with pytest.raises(WorkflowDocumentStoreError, match="document_inputs_admission_required"):
+            store.write_bundle(envelope=envelope)
+        assert store.get_envelope(sid) is None
+        with pytest.raises(WorkflowDocumentStoreError, match="processing_storage_compatible_writer_required"):
+            store.write_bundle(envelope=dict(envelope, processing_storage=None), document_storage_admission=True)
+        assert store.get_envelope(sid) is None
+        return create(console, envelope)
+
+    create = document_registration_v1.create_registration
+    monkeypatch.setattr(document_registration_v1, "create_registration", reject)
+    console, sid, *_ = received(tmp_path, production_console, monkeypatch)
+    assert console._envelope(sid)["_document_inputs"]["layout"] == 1

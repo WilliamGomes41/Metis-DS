@@ -3,7 +3,20 @@ from copy import deepcopy
 from dataclasses import asdict
 import time
 
+from psycopg.types.json import Jsonb
+
 from src.ingest import document_registration_v1 as registration
+
+
+def seed_archive_fields(store, sid, **fields):
+    """Simulate a historical import without invoking a retired application writer."""
+    assert fields and fields.keys() <= {"processing_attempts", "received_source"}
+    with store._connect() as con:
+        result = con.execute("""UPDATE workflow.documents SET envelope_payload=envelope_payload || %s
+            WHERE snapshot_id=%s AND document_storage_version=0
+              AND (processing_storage_version IS NULL OR NOT %s)""",
+            (Jsonb(fields), sid, "processing_attempts" in fields))
+        assert result.rowcount == 1
 
 
 def historical_receipt(monkeypatch, *, tasks):
@@ -13,6 +26,7 @@ def historical_receipt(monkeypatch, *, tasks):
     def seed(console, envelope):
         monkeypatch.setattr(registration, "create_registration", current)
         row = dict(envelope)
+        source = row.pop("received_source")
         if not tasks:
             row.pop("processing_storage")
         sid = row["snapshot_id"]
@@ -21,6 +35,7 @@ def historical_receipt(monkeypatch, *, tasks):
         console._commit_prepared_store(
             envelopes={sid: row}, objects=(sid, []), expected_revision="", snapshot_id=sid,
         )
+        seed_archive_fields(console.workflow_document_store, sid, received_source=source)
 
     monkeypatch.setattr(registration, "create_registration", seed)
 
@@ -64,7 +79,9 @@ def _seed_first_attempt(monkeypatch, console, sid):
                                  clock=now(), limits=limits, kind='ingest')
         attempt['processing_configuration'] = deepcopy(row['processing_configuration'])
         attempt['dispatch'] = {'version': 'source-dispatch-v1', 'state': 'pending'}
-        console.workflow_document_store.write_bundle(envelope=row)
+        store = console.workflow_document_store
+        seed_archive_fields(store, sid, processing_attempts=row["processing_attempts"])
+        store.write_bundle(envelope=row)
         execute = console.execute_source_selection
 
         def initial(**command):
@@ -75,7 +92,7 @@ def _seed_first_attempt(monkeypatch, console, sid):
             claimed = deepcopy(console._envelope(sid))
             dispatch = claimed["processing_attempts"][-1]["dispatch"]
             dispatch.update(state="claimed", token=attempt["attempt_id"], claimed_at=now().isoformat())
-            console.workflow_document_store.write_bundle(envelope=claimed)
+            seed_archive_fields(store, sid, processing_attempts=claimed["processing_attempts"])
             # The historical receipt predates task checkpoints. Build its source
             # with synchronous extraction while retaining the real activation claim.
             from src.vorming import reextraction_v1
@@ -90,7 +107,15 @@ def _seed_first_attempt(monkeypatch, console, sid):
                     return context
                 return build(kernel, **inputs)
 
+            write = store._write_envelope_locked
+
+            def historical_write(con, envelope, **options):
+                if envelope["snapshot_id"] == sid and "processing_attempts" in envelope:
+                    seed_archive_fields(store, sid, processing_attempts=envelope["processing_attempts"])
+                return write(con, envelope, **options)
+
             with monkeypatch.context() as setup:
+                setup.setattr(store, "_write_envelope_locked", historical_write)
                 setup.setattr(reextraction_v1, 'build_formation_context', historical_context)
                 return console.reextract_unpublished(actor_id=actor_id, snapshot_id=sid,
                                                       _attempt_id=attempt['attempt_id'],

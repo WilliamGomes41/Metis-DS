@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from src.publication.publication_store_error_v1 import CanonicalPublicationStoreError
 from src.publication.release_scope_postgres_v1 import snapshot_history
+from src.console_error import ConsoleError
+from src.vorming.prose_transition_contract_v1 import STOPPED
 from src.console_performance_v1 import connect_postgres
 from src.vorming.processing_trace_v1 import MAX_TASK_TIMINGS
 
@@ -497,6 +499,22 @@ class PostgresWorkflowDocumentStore:
             raise
         except Exception as exc:
             raise WorkflowDocumentStoreError("workflow_topic_identity_backfill_failed") from exc
+
+    @staticmethod
+    def _stop_archived_attempts_locked(con, snapshot_id, stops):
+        """Compare and stop only the runs selected by the authorized transition."""
+        for index, before, stopped in stops:
+            if (before["state"] != "running" or stopped["state"] != "failed"
+                    or before["attempt_id"] != stopped["attempt_id"] or stopped.get("error_code") != STOPPED):
+                raise ConsoleError('prose_transition_attempt_stale')
+            result = con.execute(
+                "UPDATE workflow.documents SET envelope_payload=jsonb_set(envelope_payload,"
+                "ARRAY['processing_attempts',%s],%s::jsonb,false) WHERE snapshot_id=%s "
+                "AND document_storage_version=0 AND processing_storage_version IS NULL "
+                "AND envelope_payload->'processing_attempts'->%s::int=%s::jsonb",
+                (index, json_text(stopped), snapshot_id, index, json_text(before)))
+            if result.rowcount != 1:
+                raise ConsoleError('prose_transition_attempt_stale')
 
     @staticmethod
     def _document_values(envelope: Mapping[str, Any]) -> tuple[Any, ...]:

@@ -353,13 +353,29 @@ class OperationalDocumentInputs:
             'WHERE snapshot_id=%s AND (metadata,refs,extraction_header,notice) IS DISTINCT FROM (%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb)',
             (encoded(next_metadata),encoded(refs),encoded(extraction),encoded(notice),envelope['snapshot_id'],
              encoded(next_metadata),encoded(refs),encoded(extraction),encoded(notice)))
-        columns=['source_id','document_id','title','family','class','state','publication_eligibility','content_kind',
-            'ingest_kind','source_version','source_date','source_sha256','source_locator','immutable_storage_locator',
-            'live_url','uploader_account_id','replaces_snapshot_id','object_diff','clinical_rereview_required',
-            'acquired_at','console_version']
-        con.execute('UPDATE workflow.documents SET '+','.join(c+'=%s'+('::jsonb' if c=='object_diff' else '') for c in columns)
-            +',topic_id=%s,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE snapshot_id=%s',
-            (*values[1:],topic['topic_id'],envelope['snapshot_id']))
+        self._update_document_locked(con, values, topic['topic_id'])
         if 'processing_attempts' in envelope:
             from src.workflows.formation_task_store_v1 import FormationTaskStore
             FormationTaskStore.save_attempts(con,envelope['snapshot_id'],envelope['processing_attempts'])
+
+    @staticmethod
+    def _update_document_locked(con, values, topic_id, *, archive_metadata=None):
+        """One scalar projection for both layouts. Inline history belongs to the locked row."""
+        archive_sql = ""
+        params = (*values[1:], topic_id)
+        if archive_metadata is not None:
+            archive_sql = (
+                "envelope_payload=%s::jsonb || CASE WHEN envelope_payload ? 'processing_attempts' "
+                "THEN jsonb_build_object('processing_attempts',envelope_payload->'processing_attempts') "
+                "ELSE '{}'::jsonb END,"
+            )
+            params += (archive_metadata,)
+        con.execute(
+            "UPDATE workflow.documents SET "
+            "source_id=%s,document_id=%s,title=%s,family=%s,class=%s,state=%s,publication_eligibility=%s,"
+            "content_kind=%s,ingest_kind=%s,source_version=%s,source_date=%s,source_sha256=%s,source_locator=%s,"
+            "immutable_storage_locator=%s,live_url=%s,uploader_account_id=%s,replaces_snapshot_id=%s,"
+            "object_diff=%s::jsonb,clinical_rereview_required=%s,acquired_at=%s,console_version=%s,topic_id=%s,"
+            + archive_sql + "revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE snapshot_id=%s",
+            (*params, values[0]),
+        )

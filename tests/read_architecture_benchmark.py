@@ -168,6 +168,7 @@ def test_large_toasted_diagnostic_batches(tmp_path, production_console):
     snapshots = []
     for i in range(101):
         env = deepcopy(envelope)
+        env.pop('received_source', None)  # Synthetic batch, no new upload.
         env['snapshot_id'] = f'diagnostic-batch-{i:03}'
         store.write_bundle(envelope=env, objects=objects)
         snapshots.append(env['snapshot_id'])
