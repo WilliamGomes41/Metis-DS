@@ -472,4 +472,4 @@ def test_read_requires_document_and_processing_pins(pins):
     row = {"snapshot_id": "s", "topic_id": "topic", "display_name": "topic", "reviewers": [],
            "envelope_payload": {"snapshot_id": "s", "named_reviewers": [], **pins}}
     with pytest.raises(WorkflowDocumentStoreError, match="document_inputs_incompatible_layout"):
-        store._envelope_from_row(None, row)
+        PostgresWorkflowDocumentRuntimeStore._envelope_from_row(store, None, row)
