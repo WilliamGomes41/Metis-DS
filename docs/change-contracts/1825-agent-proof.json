@@ -1,0 +1,20 @@
+{
+  "linear": "MET-486",
+  "github": 1825,
+  "tests": {
+    "AC1": "tests/test_suite_comparison.py::test_retirement_evidence",
+    "AC2": "tests/test_suite_comparison.py::test_retirement_invalid",
+    "AC3": "tests/test_suite_comparison.py::test_retirement_losses",
+    "AC4": "tests/test_suite_comparison.py::test_retirement_local",
+    "AC5": "tests/test_suite_comparison.py::test_retirement_review"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "8c9de38120150668413a446a6ff75add411347ed8094287670c7b418edf25b49",
+    "AC2": "85e6ccc8ecc5268563ed2213f23fc8b4ce97cc13c05fb0d135c6bbfc1e065798",
+    "AC3": "de0814a4469e5592c10c97e1362b31ac66e20bdfa52a2fad052362a077642c89",
+    "AC4": "6ecbcf463cbd04da2364ffc5a8c2f8467db528d4c717a40aab8f04e9cdf48814",
+    "AC5": "4685c2571cc57ba9dd765ef8ce344a3764318bc2409093c51d4092288d4d19ed"
+  }
+}
