@@ -1,0 +1,20 @@
+{
+  "linear": "MET-489",
+  "github": 1831,
+  "tests": {
+    "AC1": "tests/test_storage_inventory_postgres.py::test_mixed_history_counts_each_snapshot_once",
+    "AC2": "tests/test_test_document_deletion_postgres.py::test_incompatible_storage_blocks_deletion",
+    "AC3": "tests/test_c3_processing_admission.py::test_precheck_rejects_missing_input",
+    "AC4": "tests/test_storage_inventory_postgres.py::test_checkpoint_measurement_requires_current_inputs",
+    "AC5": "tests/test_workflow_chain_recovery_v1.py::test_workflow_backup_restore_roundtrip_uses_one_database_authority"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "8fa1e71535d1469df8a0573a1490ca6f86a5705cde4d0a72bce1662a0ab65f7a",
+    "AC2": "f6da31a2051fa055b3e4552cdf61633b3a525e65bd098a54f18bdcb2ab13f968",
+    "AC3": "e6adab83366faa5992f9ff661921286998d15601997e8177da2d5e49f493892a",
+    "AC4": "d6a19adb687dfe06f674c485a4d58a894770da4ac019c6c7b387045148bb392f",
+    "AC5": "f3ae10e751bb8b9b20412ce786c8de72aef3493503ddde4462dd5347ee8fc60f"
+  }
+}

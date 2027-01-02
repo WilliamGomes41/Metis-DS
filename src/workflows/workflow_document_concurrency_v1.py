@@ -574,7 +574,7 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
     ) -> None:
         """Allow omission, but never alteration, of DB-managed identity projections.
 
-        Migration 008 enriches ``envelope_payload`` inside PostgreSQL with lifecycle
+        The current PostgreSQL projection includes database-managed lifecycle
         identity fields. A caller may legitimately hold a pre-enrichment envelope
         while reconciling release metadata. Missing database-managed projections are
         therefore filled from the locked current row for comparison. Supplying a

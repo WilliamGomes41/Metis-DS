@@ -6,26 +6,20 @@ import sys
 import psycopg
 
 BUCKETS = ("NULL", "0", "1", "other")
-KNOWN = {("0", "NULL"), ("0", "1"), ("1", "1")}
+TARGET = ("1", "1")
 
 # Aggregate attempts per snapshot before counting documents. Read the compact
 # payload from the same authority as worker_handover_v1.native_attempt.
 QUERY = """
 WITH attempts AS (
-    SELECT d.snapshot_id,
-           CASE WHEN d.document_storage_version = 1 THEN i.payload ELSE a.payload END AS payload
+    SELECT a.snapshot_id, i.payload
     FROM workflow.processing_attempts a
     JOIN workflow.documents d USING (snapshot_id)
     LEFT JOIN workflow.processing_attempt_inputs i
       ON i.attempt_id = a.attempt_id AND i.snapshot_id = a.snapshot_id
-    WHERE d.processing_storage_version = 1
-    UNION ALL
-    SELECT d.snapshot_id, item
-    FROM workflow.documents d
-    CROSS JOIN LATERAL jsonb_array_elements(
-        CASE WHEN d.processing_storage_version IS DISTINCT FROM 1
-             THEN NULLIF(d.envelope_payload->'processing_attempts', 'null'::jsonb) END
-    ) AS entries(item)
+     AND i.record_version = a.record_version AND i.state = i.payload->>'state'
+     AND i.state IN ('running','succeeded','failed','interrupted','incomplete_budget')
+    WHERE d.document_storage_version = 1 AND d.processing_storage_version = 1
 ), tasks AS (
     SELECT snapshot_id,
            count(*) FILTER (WHERE payload->>'state' = 'running' AND
@@ -52,22 +46,23 @@ def summarize(total, rows):
     documents = dict.fromkeys(BUCKETS, 0)
     processing = dict.fromkeys(BUCKETS, 0)
     matrix = {d: dict.fromkeys(BUCKETS, 0) for d in BUCKETS}
-    active = {d: dict.fromkeys(BUCKETS, 0) for d in BUCKETS}
+    active = {d: dict.fromkeys(BUCKETS) for d in BUCKETS}
+    active["1"]["1"] = 0
     stops = set()
     for doc, task, count, running, missing_tasks, missing_docs in rows:
         d, p = bucket(doc), bucket(task)
         documents[d] += count
         processing[p] += count
         matrix[d][p] += count
-        active[d][p] += running
-        if (d, p) not in KNOWN:
+        if (d, p) != TARGET:
+            stops.add("outside_target")
             stops.add("unverified_combination")
+        else:
+            active[d][p] += running
         if missing_tasks or missing_docs:
             stops.add("incomplete_inputs")
         if running:
             stops.add("active_attempts")
-        if (d, p) != ("1", "1"):
-            stops.add("outside_target")
     if not total:
         stops.add("empty_inventory")
     if not (total == sum(documents.values()) == sum(processing.values())

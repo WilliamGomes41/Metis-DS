@@ -1,73 +1,42 @@
 #!/usr/bin/env python3
-"""Read-only rollback pre-check for attempt states (C3, #639).
-
-Exit codes: 0 = no attempt is 'running' or 'incomplete_budget'; 2 = at least one is;
-1 = the store is unreadable (fail-closed). The script MAG NIET write: PostgreSQL runs in an
-read-only session (connection.read_only=True) and every transaction is rolled back; the file store is only read.
-
-Run it only after METIS_PROCESSING_ADMISSION=closed is active (see
-docs/change-contracts/a3-incomplete-budget-rollback.md).
-"""
-from __future__ import annotations
-
+"""Read-only attempt check after closing admission. Only a 1/1 target is supported."""
 import argparse
 import json
-import sys
 from pathlib import Path
-from typing import Any, Iterable
+import sys
 
-BLOCKING_STATES = ("running", "incomplete_budget")
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-
-def scan_envelopes(envelopes: Iterable[tuple[str, Any]]) -> dict[str, Any]:
-    counts = {state: 0 for state in BLOCKING_STATES}
-    findings = []
-    for snapshot_id, envelope in envelopes:
-        if isinstance(envelope, str):
-            envelope = json.loads(envelope)
-        if not isinstance(envelope, dict):
-            raise ValueError("envelope_payload_invalid")
-        for attempt in envelope.get("processing_attempts") or []:
-            state = attempt.get("state")
-            if state in counts:
-                counts[state] += 1
-                findings.append({"snapshot_id": snapshot_id, "attempt_id": attempt.get("attempt_id"), "state": state})
-    return {"precheck": "processing_rollback", "status": "clean" if not findings else "blocked",
-            "counts": counts, "findings": findings}
+from src.workflows.workflow_documents_postgres_v1 import checked_attempt_states
 
 
-def scan_file(path: Path) -> dict[str, Any]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError("envelopes_file_invalid")
-    return scan_envelopes(data.items())
-
-
-def scan_postgres(connection: Any) -> dict[str, Any]:
-    # The session MOET be read-only before the first statement; a write MOET fail in PostgreSQL itself.
+def scan_postgres(connection):
     connection.read_only = True
     try:
-        rows = connection.execute(
-            "SELECT snapshot_id, envelope_payload FROM workflow.documents ORDER BY snapshot_id").fetchall()
-        return scan_envelopes((str(row["snapshot_id"]), row["envelope_payload"]) for row in rows)
+        connection.execute("SET LOCAL row_security = off")
+        rows = checked_attempt_states(connection)
+        counts = {"running": 0, "incomplete_budget": 0}
+        findings = []
+        for row in rows:
+            state = row["state"]
+            if state in counts:
+                counts[state] += 1
+                findings.append({key: row[key] for key in ("snapshot_id", "attempt_id", "state")})
+        return {"precheck": "processing_rollback", "status": "blocked" if findings else "clean",
+                "counts": counts, "findings": findings}
     finally:
         connection.rollback()
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--envelopes-file", type=Path, help="file backend: runtime envelopes.json")
-    group.add_argument("--postgres", action="store_true", help="PostgreSQL backend via the workflow document store connection")
-    args = parser.parse_args(argv)
+    parser.add_argument("--postgres", action="store_true", required=True, help="Check workflow PostgreSQL storage")
+    parser.parse_args(argv)
     try:
-        if args.envelopes_file is not None:
-            report = scan_file(args.envelopes_file)
-        else:
-            # workflow.documents belongs to the workflow document store; NOOIT the canonical connection.
-            from src.workflows.workflow_documents_postgres_v1 import PostgresWorkflowDocumentStore
-            with PostgresWorkflowDocumentStore()._connect() as connection:
-                report = scan_postgres(connection)
+        from src.workflows.workflow_documents_postgres_v1 import PostgresWorkflowDocumentStore
+        with PostgresWorkflowDocumentStore()._connect() as connection:
+            report = scan_postgres(connection)
     except Exception as exc:
         print(json.dumps({"precheck": "processing_rollback", "status": "error", "error": type(exc).__name__}))
         return 1

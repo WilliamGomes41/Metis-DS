@@ -1,42 +1,12 @@
-# B8 · Welke opslag moet Metis nog kunnen lezen?
+# B8 · Controle van document- en taakopslag op 1/1
 
-**Besluit op 12 december 2026 — behoud beide leesroutes.** De projectlead
-beslist over uitfasering. De bevoegde databasebeheerder levert de telling
-en herstelproef. 31 maart 2027 blijft een voorgesteld beoordelingsmoment.
-Een verwijderdatum is nog niet verantwoord. Voor productie ontbreken een
-bevestigde omgeving en meettijd, de totalen, de actieve schrijvers en bewijs
-uit een teruggezette back-up. Onbekend betekent nergens nul.
-
-## Wat de versies betekenen
-
-Een document is hier één rij van `workflow.documents` (één snapshot).
-De telling omvat alle rijen, ook historische en vervangen versies.
-Ze telt geen unieke titels of dossiers. De eerste versie hieronder gaat
-over het document, de tweede over de verwerking.
-
-- [030](../../db/migrations/030_operational_document_inputs.sql) geeft
-  `document_storage_version` standaard 0 (envelop). Bij 1 gebruikt de
-  applicatie compacte invoer. NULL en andere waarden schenden het schema.
-- [021](../../db/migrations/021_formation_task_records.sql) introduceert
-  `processing_storage_version` zonder historische conversie. NULL betekent
-  inline pogingen, 1 betekent afzonderlijke taakrecords. Behandel 0 apart.
-  De voorbereiding gebruikt ook 0 via `COALESCE`, maar de
-  [taakselectie](../../src/workflows/workflow_documents_cutover_v1.py)
-  controleert expliciet op `IS NULL`. Bij 0 of een andere onverwachte
-  waarde moet de beheerder eerst de herkomst en leesbaarheid vaststellen.
-
-| Document / verwerking | Lezen en schrijven | Herstel en eventuele volgorde |
-| --- | --- | --- |
-| 0 / NULL | De documentstore bewaart de envelop inclusief pogingen. De oude route blijft nodig voor historie. | Herstel envelop en bron. Vergelijk volgorde en inhoud van pogingen. Onderzoek eerst conversie naar 0 / 1 op een kopie. |
-| 0 / 1 | De documentstore leest de envelop. FormationTaskStore schrijft losse pogingen. De worker leest processing_attempts.payload. | Herstel ook taken, checkpoints en archieven. Vergelijk revisie en taakstatus. Beproef daarna voorbereiding en activatie naar 1 / 1. |
-| 1 / 1 | De documentstore reconstrueert uit document_inputs. De worker leest processing_attempt_inputs via de poging. De compacte schrijver onderhoudt deze invoer. | Herstel ook invoerrijen, archiefleden, verwijzingen en bronbestanden. Bewijs hervatten zonder dubbel werk of verlies van historie. Geen conversie gepland. |
-| 1 / NULL, elke 0 in verwerking, NULL bij document of overige waarden | Geen bewezen combinatie van lezer en schrijver. 030 vereist verwerking 1 voor compact. | Stop. Bewaar origineel en back-up. Verklaar afwijkingen op een geïsoleerde kopie. |
-
-De beoogde eindversie is voor elk veld 1. Voor verwerking mogen de inline
-lezers pas weg als geen schrijver, oud dossier of herstelpunt ze nog vereist.
-Voor documenten geldt hetzelfde voor de envelop, inclusief toegankelijke
-archieven en identieke publicatie- en reviewhistorie. Alleen de namen van
-versies tellen is onvoldoende bewijs voor die gelijkheid.
+Sinds [schema 052](../../db/migrations/052_operational_document_triggers.sql) is 1/1
+de enige ondersteunde combinatie. De eerste versie hoort bij het document en
+de tweede bij de verwerking. De inventaris telt alle snapshots, inclusief
+historische versies. Afwijkende versies blijven zichtbaar en blokkeren de
+controle. Voor zulke documenten worden geen oude pogingen uitgelezen.
+Een waarde `null` in de matrix voor lopende pogingen betekent dat de stand
+onbekend is. Dat is geen bewijs dat alle taken zijn gestopt.
 
 ## Alleen-lezen meting door de beheerder
 
@@ -65,27 +35,14 @@ een lege populatie, afwijkende totalen, ontbrekende invoer, actieve pogingen
 of rijen buiten de doellayout. Exit 0 bevestigt alleen de geteste voorwaarden
 in deze momentopname. Ook dan blijven onderstaande controles verplicht.
 
-## Bewijs voor een volgend besluit
+## Herstel controleren
 
-1. Controleer de uitgerolde versie per actieve app en worker.
-   [Nieuwe documenten](../../src/ingest/document_registration_v1.py)
-   gebruiken altijd documentopslag 1 en taakopslag 1. De instellingen
-   `METIS_DOCUMENT_INPUT_STORAGE` en `METIS_FORMATION_TASK_STORAGE`
-   hebben in deze versie geen effect. Laat ze op `v1` staan zolang
-   oudere versies nog kunnen draaien. Controleer de opslagversies van
-   nieuwe ontvangsten en herhaal de telling na een representatieve werkperiode.
-2. Vergelijk elke nog herstelbare back-upgeneratie met de telling op het
-   bijbehorende back-upmoment. Test per aanwezige combinatie oud en recent
-   werk, inclusief publicaties, taakherstel, bronnen en revisies. Leg
-   afwijkingen uit, ook wanneer een lease tijdens herstel is verstreken.
-3. Het migratieprogramma voor verwerkingspogingen is verwijderd.
-   Herschrijf vergrendelde publicatiehistorie of lopende pogingen nooit
-   om een nulstand te halen. Behoud compatibele lezers zolang herstel ze vereist.
-   Bij afwijkingen stopt de proef. Herstel de uitgangskopie met een compatibele
-   applicatieversie en vergelijk opnieuw. Een vlag terugzetten converteert
-   bestaande compacte rijen niet terug.
-4. De projectlead beoordeelt het bewijs vóór verwijdering. Alleen de oude
-   vertakkingen en de tijdelijke voorbereidings- en activeringsfuncties
-   zijn kandidaten. Op main bij c996cd76 vond ik voor die twee functies
-   in src en scripts alleen de definities. Dat sluit extern gebruik niet uit.
-   Deze inventarisatie wijzigt geen schrijvers, opslag, back-ups of productie.
+1. Controleer of alle actieve instanties 1/1 ondersteunen.
+2. Vergelijk op een geïsoleerde kopie de aantallen en de herstelde invoer,
+   inclusief bronbestanden, archieven, annotaties en publicatiehistorie.
+3. Controleer dat een hervatte verwerking geen werk dubbel uitvoert.
+   Een verlopen lease telt niet als actief in de inventaris. De afzonderlijke
+   rollbackcontrole blokkeert elke opgeslagen status `running`, ook na verloop.
+4. Stop bij ontbrekende invoer of afwijkende versies. Gebruik voor herstel
+   een compatibele 1/1-kopie. Opnieuw uploaden van vervangbare testdata
+   herstelt geen reviewhistorie.

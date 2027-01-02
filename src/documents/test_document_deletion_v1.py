@@ -12,6 +12,7 @@ from psycopg.errors import LockNotAvailable
 from src.integrity_kernel import stable_hash
 from src.console_error import ConsoleError
 from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
+from src.workflows.workflow_documents_postgres_v1 import checked_attempt_states
 from src.workflows.workflow_transaction_v1 import (
     bind_workflow_stores, workflow_transaction, workflow_transaction_active,
 )
@@ -103,12 +104,11 @@ def _inventory(con, snapshot_id):
         "AND details->>'logical_document_id'<>%s) OR (COALESCE(details->>'snapshot_id','')<>'' "
         "AND NOT(details->>'snapshot_id'=ANY(%s)))) LIMIT 1", (releases, logical, snapshots)).fetchone():
         raise ConsoleError('test_document_deletion_shared_release')
-    attempts = con.execute('SELECT snapshot_id,attempt_id,payload FROM workflow.processing_attempts '
-                           'WHERE snapshot_id=ANY(%s) ORDER BY attempt_id', (snapshots,)).fetchall()
-    inline = con.execute("SELECT snapshot_id,envelope_payload->'processing_attempts' AS attempts FROM workflow.documents "
-                         'WHERE snapshot_id=ANY(%s)', (snapshots,)).fetchall()
-    running = sorted({r['snapshot_id'] for r in attempts if r['payload'].get('state') == 'running'} |
-        {r['snapshot_id'] for r in inline if any(a.get('state') == 'running' for a in r['attempts'] or [])})
+    try:
+        attempts = checked_attempt_states(con, snapshots)
+    except ValueError as exc:
+        raise ConsoleError('test_document_deletion_storage_not_ready') from exc
+    running = sorted({row['snapshot_id'] for row in attempts if row['state'] == 'running'})
     versions = []
     for document in documents:
         sid = document['snapshot_id']
@@ -175,8 +175,7 @@ def delete(console, *, actor_id, snapshot_id, command_id, expected_plan, confirm
                     raise ConsoleError('test_document_deletion_command_conflict')
                 return previous['result']
             console.workflow_review_store._lock_review_ledger(con)
-            # The document table excludes inline attempt starts. Operational
-            # attempts have their own writer boundary; their document row lock
+            # Attempts have their own writer boundary. Their document row lock
             # alone is compatible with the table lock above. NOWAIT refuses an
             # already-active writer instead of reversing its row-lock order.
             try:
