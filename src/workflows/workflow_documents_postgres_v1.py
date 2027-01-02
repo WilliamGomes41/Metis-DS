@@ -209,6 +209,11 @@ class PostgresWorkflowDocumentStore:
     annotation_sharing = annotation_sharing_postgres_v1
 
     @staticmethod
+    def running_snapshots(con, snapshot_ids):
+        attempts = checked_attempt_states(con, snapshot_ids)
+        return sorted({row["snapshot_id"] for row in attempts if row["state"] == "running"})
+
+    @staticmethod
     def worker_authority(con, snapshot_id, actor_id):
         """Use the document lock's transaction for both identity and assignment."""
         return con.execute(

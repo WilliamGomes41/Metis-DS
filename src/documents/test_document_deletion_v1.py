@@ -12,7 +12,6 @@ from psycopg.errors import LockNotAvailable
 from src.integrity_kernel import stable_hash
 from src.console_error import ConsoleError
 from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
-from src.workflows.workflow_documents_postgres_v1 import checked_attempt_states
 from src.workflows.workflow_transaction_v1 import (
     bind_workflow_stores, workflow_transaction, workflow_transaction_active,
 )
@@ -61,7 +60,7 @@ def _storage(con):
         raise ConsoleError('test_document_deletion_grants_required')
 
 
-def _inventory(con, snapshot_id):
+def _inventory(con, snapshot_id, running_snapshots):
     selected = con.execute('SELECT snapshot_id,title,logical_document_id FROM workflow.documents WHERE snapshot_id=%s',
                            (snapshot_id,)).fetchone()
     if selected is None:
@@ -105,10 +104,9 @@ def _inventory(con, snapshot_id):
         "AND NOT(details->>'snapshot_id'=ANY(%s)))) LIMIT 1", (releases, logical, snapshots)).fetchone():
         raise ConsoleError('test_document_deletion_shared_release')
     try:
-        attempts = checked_attempt_states(con, snapshots)
+        running = running_snapshots(con, snapshots)
     except ValueError as exc:
         raise ConsoleError('test_document_deletion_storage_not_ready') from exc
-    running = sorted({row['snapshot_id'] for row in attempts if row['state'] == 'running'})
     versions = []
     for document in documents:
         sid = document['snapshot_id']
@@ -134,7 +132,7 @@ def preview(console, *, actor_id, snapshot_id):
     with store._connect() as con:
         con.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         _storage(con)
-        return _inventory(con, snapshot_id)
+        return _inventory(con, snapshot_id, store.running_snapshots)
 
 
 def receipt(console, *, actor_id, command_id):
@@ -199,7 +197,7 @@ def delete(console, *, actor_id, snapshot_id, command_id, expected_plan, confirm
                     con.execute('LOCK TABLE public.'+table+' IN SHARE ROW EXCLUSIVE MODE NOWAIT')
             except LockNotAvailable as exc:
                 raise ConsoleError('test_document_deletion_busy') from exc
-            plan = _inventory(con, snapshot_id)
+            plan = _inventory(con, snapshot_id, store.running_snapshots)
             for sid in plan['snapshot_ids']:
                 if not con.execute('SELECT pg_try_advisory_xact_lock(%s,hashtext(%s)) AS locked',
                                    (SNAPSHOT_FENCE_LOCK,sid)).fetchone()['locked']:

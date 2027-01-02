@@ -220,8 +220,8 @@ def test_attempt_cannot_commit_running_after_deletion_inventory(production_conso
                 return 'document_absent'
     with ThreadPoolExecutor(1) as pool:
         pending = []
-        def inventory_with_late_start(con, selected):
-            plan = original(con,selected)
+        def inventory_with_late_start(con, selected, running_snapshots):
+            plan = original(con, selected, running_snapshots)
             pending.append(pool.submit(start_attempt))
             pid = pids.get(timeout=5)
             deadline = monotonic()+5
