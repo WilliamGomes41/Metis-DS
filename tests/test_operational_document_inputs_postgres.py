@@ -524,3 +524,17 @@ def test_real_sql_failure_rolls_back_layout_pin_and_allows_same_preparation(
     console, sid, *_ = received(tmp_path, lambda **kw: production_console(azure=azure, **kw), monkeypatch)
     assert attempted == [sid]
     assert console._envelope(sid)["_document_inputs"]["layout"] == 1
+
+
+@pytest.mark.parametrize("document,processing", [(0, 1), (1, 0), (1, None)])
+def test_operational_update_rejects_incompatible_locked_row_before_sql(document, processing):
+    from unittest.mock import Mock
+    from src.workflows.operational_document_inputs_v1 import OperationalDocumentInputs
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    connection = Mock()
+    locked = {"document_storage_version": document, "processing_storage_version": processing}
+    with pytest.raises(WorkflowDocumentStoreError, match="document_inputs_compatible_writer_required"):
+        OperationalDocumentInputs()._write_operational_envelope_locked(
+            connection, {"snapshot_id": "locked"}, locked, document_storage_admission=False)
+    connection.execute.assert_not_called()
