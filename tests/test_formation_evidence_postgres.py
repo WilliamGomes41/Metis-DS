@@ -444,13 +444,16 @@ def test_same_pin_explicit_producer_retry_requires_live_authorization(pending_pr
 
 
 @pytest.mark.parametrize('azure', [False, True], ids=['local-source','azure-source'])
-def test_new_source_context_is_staged_and_switches_only_with_activation(tmp_path, production_console, monkeypatch, azure):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="compact-envelope")])
+def test_new_source_context_is_staged_and_switches_only_with_activation(tmp_path, production_console, monkeypatch, azure, storage_pair):
     from src.operations_console_v1 import ConsoleError
     from src.vorming.formation_checkpoint_v1 import TaskCheckpointWriter
     import src.vorming.extract_html_v1 as extractor
     def factory(**kwargs):
         return production_console(azure=azure, **kwargs)
     console, users, sid, _ = _system(tmp_path, production_console=factory)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     actor = users['researcher']['account_id']
     console.reextract_unpublished(actor_id=actor, snapshot_id=sid)
     store = console.workflow_document_store

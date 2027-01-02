@@ -16,7 +16,8 @@ from tests.test_availability_repair import accounts, bind, login, state, upload
 from tests.test_review_formation_problems import execute
 
 
-def test_task_failure_replaces_receipt_status(tmp_path, production_console, production_app):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="v1")])
+def test_task_failure_replaces_receipt_status(tmp_path, production_console, production_app, storage_pair):
     console = state(tmp_path, production_console=production_console)
     author, reviewer = accounts(console)
 
@@ -35,6 +36,8 @@ def test_task_failure_replaces_receipt_status(tmp_path, production_console, prod
 
     restarted = state(tmp_path, production_console=production_console)
     store = restarted.workflow_document_store
+    header = restarted.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     summary, = store.list_document_summaries()
     assert summary["latest_processing_state"] == "failed"
     assert "_document_inputs" in store.get_envelope(sid)

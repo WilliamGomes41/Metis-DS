@@ -301,8 +301,12 @@ class OperationalDocumentInputs:
             envelope.update(tasks.read_processing_archive(refs['tree'],envelope=envelope))
         return envelope
 
-    def _write_operational_envelope_locked(self,con,envelope):
-        """The caller locked the document and verified its compact layout."""
+    def _write_operational_envelope_locked(self, con, envelope, locked, *, document_storage_admission):
+        """Validate both versions on the row already locked by the bundle."""
+        if document_storage_admission:
+            fail("existing_document_requires_explicit_preparation")
+        if locked["document_storage_version"] != 1 or locked["processing_storage_version"] != 1:
+            fail("compatible_writer_required")
         con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         current=con.execute('SELECT workflow.current_document_envelope(d) AS envelope FROM workflow.documents d '
                             'WHERE snapshot_id=%s',(envelope['snapshot_id'],)).fetchone()['envelope']

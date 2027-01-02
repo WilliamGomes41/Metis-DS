@@ -66,9 +66,10 @@ def test_incomplete_passage_observes_without_evaluating_complete_document(tmp_pa
             console.workflow_review_store.read_events(), console.workflow_review_store.read_bindings([sid])) == before
 
 
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="prepared")])
 @pytest.mark.parametrize('case', ['missing_extraction', 'corrupt_extraction', 'corrupt_replay',
                                 'missing_source', 'partial_window', 'carrier_error'])
-def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_closed_owner(tmp_path, production_console, monkeypatch, case):
+def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_closed_owner(tmp_path, production_console, monkeypatch, case, storage_pair):
     from copy import deepcopy
     from fastapi.testclient import TestClient
     from src.operations_console_v1 import ConsoleError
@@ -78,6 +79,8 @@ def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_close
     from tests.test_availability_repair import login
 
     console, sid, author, _, _, _, _ = received(tmp_path, production_console, monkeypatch)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     execute(console, sid, author, 'passage-fail-closed')
     store = console.workflow_document_store
     if case not in {'missing_source', 'partial_window', 'carrier_error'}:
@@ -151,8 +154,9 @@ def test_incomplete_passage_preserves_unknown_document_assessment_and_fail_close
             console.workflow_review_store.read_events(), console.workflow_review_store.read_bindings([sid])) == before
 
 
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="prepared")])
 @pytest.mark.parametrize('change', ['extraction', 'source_identity'])
-def test_passage_notice_does_not_mix_a_new_document_generation_into_captured_input(tmp_path, production_console, monkeypatch, change):
+def test_passage_notice_does_not_mix_a_new_document_generation_into_captured_input(tmp_path, production_console, monkeypatch, change, storage_pair):
     from copy import deepcopy
     from dataclasses import replace
     from src.integrity_kernel import stable_hash
@@ -162,6 +166,8 @@ def test_passage_notice_does_not_mix_a_new_document_generation_into_captured_inp
     from tests.test_review_formation_problems import received, execute
 
     console, sid, author, reviewer, _, _, _ = received(tmp_path, production_console, monkeypatch)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     execute(console, sid, author, 'passage-changed-extraction')
     store = console.workflow_document_store
     obj = next(o for o in console.snapshot_objects(sid)

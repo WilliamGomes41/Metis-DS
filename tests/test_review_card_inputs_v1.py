@@ -136,11 +136,13 @@ def test_current_workboard_requires_source_bytes_even_with_retained_extraction(t
         source.write_bytes(original)
 
 
+@pytest.mark.parametrize("archived", [False])
 @pytest.mark.parametrize('mode', ['legacy', 'compact'])
-def test_review_projection_reads_current_document_once_when_missing(tmp_path, production_console, monkeypatch, mode):
+def test_review_projection_reads_current_document_once_when_missing(tmp_path, production_console, monkeypatch, mode, archived):
     from src.workflows.review_card_inputs_postgres_v1 import _document
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
+    assert ("_document_inputs" not in store.get_envelope(sid)) is archived
     monkeypatch.setattr(console, 'review_card_read_mode', mode, raising=False)
     actor = users['reviewer_a']['account_id']
     expected = console.review_workboard_summaries(actor, metadata_only=True)

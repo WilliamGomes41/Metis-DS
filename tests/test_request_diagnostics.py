@@ -154,6 +154,7 @@ def test_actual_authenticated_routes_report_owner_phases(review_client,events):
     assert sid not in json.dumps(events)
 
 
+@pytest.mark.parametrize("review_client", [None], indirect=True)
 def test_review_document_reports_preparation_and_capture_without_mutation(review_client, events):
     console, client, sid = review_client
     before = json.dumps(console.snapshot_objects(sid), sort_keys=True)

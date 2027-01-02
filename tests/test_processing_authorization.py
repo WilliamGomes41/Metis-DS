@@ -292,7 +292,8 @@ def test_actual_resume_preserves_completed_work_and_denies_outsider(console, mon
     assert next(row for row in first.snapshot_objects(sid) if row["object_id"] == retained["object_id"]) == retained
 
 
-def test_native_revocation_is_ordered_with_short_admission(workflow_postgres, tmp_path, monkeypatch, *, production_console):
+@pytest.mark.parametrize("boundary", [pytest.param("_commit_prepared_store", id="admission")])
+def test_native_revocation_is_ordered_with_short_admission(workflow_postgres, tmp_path, monkeypatch, boundary, *, production_console):
     import psycopg
     from time import monotonic, sleep
     first = production_console(root=tmp_path, processing_binder=bind_fixture_selections)
@@ -307,7 +308,7 @@ def test_native_revocation_is_ordered_with_short_admission(workflow_postgres, tm
             admitted.set()
             assert release.wait(10)
         return commit(**kwargs)
-    monkeypatch.setattr(first, "_commit_prepared_store", paused_commit)
+    monkeypatch.setattr(first, boundary, paused_commit)
     def change_roles():
         update_started.set()
         other.assign_roles(actor_id=author, account_id=reviewer, roles=("publisher",))

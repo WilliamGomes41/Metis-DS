@@ -617,20 +617,11 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                 'AND o.object_version=wanted.object_version', (list(ids), list(versions), snapshot_id)).fetchall()
         return [self._payload(row['payload']) for row in rows]
 
-    def _write_envelope_locked(self, con: Any, envelope: Mapping[str, Any], *, document_storage_admission=False) -> None:
+    def _insert_receipt_locked(self, con, envelope, *, document_storage_admission):
+        """Only for a new snapshot, after the bundle's locked lookup."""
         snapshot_id = str(envelope["snapshot_id"])
-        existing = con.execute(
-            "SELECT document_storage_version,processing_storage_version "
-            "FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
-            (snapshot_id,),
-        ).fetchone()
-        if document_storage_admission and (existing is not None or "_document_inputs" in envelope):
+        if document_storage_admission and "_document_inputs" in envelope:
             raise WorkflowDocumentStoreError("document_inputs_existing_document_requires_explicit_preparation")
-        if existing is not None:
-            if existing["document_storage_version"] != 1 or existing["processing_storage_version"] != 1:
-                raise WorkflowDocumentStoreError("document_inputs_compatible_writer_required")
-            self._write_operational_envelope_locked(con, envelope)
-            return
         if envelope.get("processing_storage") != "task-v1":
             raise WorkflowDocumentStoreError("processing_storage_compatible_writer_required")
         if not document_storage_admission:
@@ -663,7 +654,8 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             with self._connect() as con:
                 with con.transaction():
                     exists = con.execute(
-                        "SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
+                        "SELECT snapshot_id,document_storage_version,processing_storage_version "
+                        "FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
                         (snapshot_id,),
                     ).fetchone()
                     current_objects: list[dict[str, Any]] = []
@@ -677,7 +669,11 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
                     if objects is not None:
                         from src.workflows.formation_task_store_v1 import FormationTaskStore
                         FormationTaskStore.assert_activation(con,envelope,formation_activation_ref, objects=objects)
-                    self._write_envelope_locked(con, envelope,document_storage_admission=document_storage_admission)
+                    if exists is None:
+                        self._insert_receipt_locked(con, envelope, document_storage_admission=document_storage_admission)
+                    else:
+                        self._write_operational_envelope_locked(
+                            con, envelope, exists, document_storage_admission=document_storage_admission)
                     from src.workflows.review_card_inputs_postgres_v1 import publish_preparation
                     publish_preparation(self, con, snapshot_id, review_card_preparation)
                     next_objects = current_objects if objects is None else objects

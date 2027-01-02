@@ -666,10 +666,13 @@ def test_checkpoint_requires_evidence_storage(tmp_path, production_console, monk
     assert not calls
 
 
-def test_partial_task_write_preserves_ingest_observations(tmp_path, production_console, monkeypatch):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="v1")])
+def test_partial_task_write_preserves_ingest_observations(tmp_path, production_console, monkeypatch, storage_pair):
     from src.workflows.formation_task_store_v1 import FormationTaskStore
 
     console, _, sid, *_ = setup_command(tmp_path, production_console, monkeypatch, reserve=False)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     store = console.workflow_document_store
     times = {"started_at": "2026-10-25T10:00:00Z", "finished_at": "2026-10-25T10:01:00Z"}
     first = dict(times, attempt_id="first", command_id="ingest", kind="ingest", state="succeeded")
@@ -685,10 +688,13 @@ def test_partial_task_write_preserves_ingest_observations(tmp_path, production_c
     assert summary["ingest_observations"] == [times]
 
 
-def test_worker_reads_compact_attempt_except_at_checkpoint(tmp_path, production_console, monkeypatch):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="v1")])
+def test_worker_reads_compact_attempt_except_at_checkpoint(tmp_path, production_console, monkeypatch, storage_pair):
     from src.workflows.formation_task_store_v1 import FormationTaskStore
 
     console, _, sid, attempt, *_ = setup_command(tmp_path, production_console, monkeypatch)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     store = console.workflow_document_store
     tasks = FormationTaskStore(store)
     aid = attempt["attempt_id"]

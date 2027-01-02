@@ -335,12 +335,15 @@ def test_existing_unpublished_delete_cleans_annotation_input_atomically(tmp_path
             assert con.execute(f'SELECT count(*) AS n FROM workflow.{table} WHERE snapshot_id=%s',(sid,)).fetchone()['n']==0
 
 
-def test_annotation_backup_restores_history_pending_commands_and_ownership(tmp_path, production_console):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="v1")])
+def test_annotation_backup_restores_history_pending_commands_and_ownership(tmp_path, production_console, storage_pair):
     from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
     from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter
     from tests.postgres_support import database, install_schema
     from tests.production_support import production_application
     console, actor, _, sid, view, _ = source(production_console, tmp_path, background=True)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     request=command(view,ranges=[anchor(view,'Controleer'),anchor(view,'Alleen',role='condition')])
     first=annotation.save(console,actor_id=actor,**request)
     second={**request,'command_id':str(uuid4()),'expected_revision':1,'expected_generation':1,

@@ -61,8 +61,11 @@ def request(console, actor, sid, attempt):
                 reason='Overgang naar menselijke bronselectie')
 
 
-def test_http_stop_is_durable_idempotent_and_does_not_resume_old_work(tmp_path, production_console, monkeypatch):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="v1-v1")])
+def test_http_stop_is_durable_idempotent_and_does_not_resume_old_work(tmp_path, production_console, monkeypatch, storage_pair):
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     before = deepcopy(console._envelope(sid))
     client = TestClient(application_for(console))  # No startup delivery before the explicit stop.
     assert client.post('/login', data={'username': 'researcher.d54', 'password': 'd54-secret'}).status_code == 200
@@ -113,8 +116,11 @@ def test_unauthorized_stale_and_missing_guards_leave_work_unchanged(tmp_path, pr
     assert calls == []
 
 
-def test_native_guards_reject_rollback_writer_and_old_attempt_resurrection(tmp_path, production_console, monkeypatch):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="v1")])
+def test_native_guards_reject_rollback_writer_and_old_attempt_resurrection(tmp_path, production_console, monkeypatch, storage_pair):
     console, actor, sid, attempt, calls, _ = setup_command(tmp_path, production_console, monkeypatch)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     receipt = transition.stop(console, **request(console, actor, sid, attempt))
     with console.workflow_document_store._connect() as con:
         with pytest.raises(psycopg.Error, match='prose_transition_history_immutable'):
@@ -151,13 +157,16 @@ def test_stop_wins_against_provider_in_flight_and_retains_preparation(tmp_path, 
         assert con.execute('SELECT count(*) AS n FROM workflow.prepared_extraction_versions WHERE snapshot_id=%s', (sid,)).fetchone()['n'] > 0
 
 
-def test_restore_retains_stop_and_requires_capable_storage(tmp_path, production_console, monkeypatch):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="v1")])
+def test_restore_retains_stop_and_requires_capable_storage(tmp_path, production_console, monkeypatch, storage_pair):
     from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
     from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError
     from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter, _upgrade_workflow_state, WORKFLOW_RECOVERY_VERSION
     from tests.postgres_support import database, install_schema
     from tests.production_support import production_application
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     assert '_document_inputs' in console._envelope(sid)
     source = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(console.workflow_document_store.config))
     legacy = source.export_state()

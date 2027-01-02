@@ -15,7 +15,9 @@ from tests.postgres_support import database
 from tests.test_review_formation_problems import received, execute
 
 
-def test_native_writer_inventory(tmp_path, production_console, complete_postgres, monkeypatch):
+@pytest.mark.parametrize("layout", ["v1"])
+def test_new_writer_and_explicit_cutover(tmp_path, production_console, complete_postgres, monkeypatch, layout):
+    monkeypatch.setenv("METIS_DOCUMENT_INPUT_STORAGE", layout)
     console, sid, author, *_ = received(tmp_path, production_console, monkeypatch)
     execute(console, sid, author, "operational-inputs")
     with psycopg.connect(complete_postgres.dsn) as con:
@@ -132,8 +134,11 @@ def receive_other(console, actor, reviewer):
     )
 
 
-def test_read_projections_share_one_envelope(tmp_path, production_console, monkeypatch):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="compact")])
+def test_read_projections_share_one_envelope(tmp_path, production_console, monkeypatch, storage_pair):
     console, sid, actor, reviewer, *_ = received(tmp_path, production_console, monkeypatch)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     store = console.workflow_document_store
     receive_other(console, actor, reviewer)
     first, outside = store.list_document_summaries()
@@ -217,3 +222,39 @@ def test_envelope_refuses_non_native_layout(complete_postgres, versions):
             con.execute("""SELECT workflow.current_document_envelope(jsonb_populate_record(
                 NULL::workflow.documents, jsonb_build_object('document_storage_version',%s::int,
                 'processing_storage_version',%s::int,'envelope_payload','{}'::jsonb)))""", versions)
+
+
+@pytest.mark.parametrize("processing,reason", [
+    pytest.param(None, "processing_storage_compatible_writer_required", id="inline"),
+    pytest.param("task-v1", "document_inputs_admission_required", id="tasks"),
+])
+def test_unadmitted_archive_writer_cannot_seed_document(
+        tmp_path, production_console, monkeypatch, processing, reason):
+    """Replay the former writer input before it attached the source to a version-zero row."""
+    from src.ingest import document_registration_v1
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+
+    register = document_registration_v1.create_registration
+    rejected = []
+
+    def attempt(console, envelope):
+        store = console.workflow_document_store
+        archived = dict(envelope)
+        sid = archived["snapshot_id"]
+        archived.pop("received_source")
+        if processing is None:
+            archived.pop("processing_storage")
+        else:
+            assert archived["processing_storage"] == processing
+        with pytest.raises(WorkflowDocumentStoreError, match=reason):
+            store.write_bundle(envelope=archived, objects=[], expected_revision="")
+        with store._connect() as con:
+            assert con.execute("SELECT 1 FROM workflow.documents WHERE snapshot_id=%s", (sid,)).fetchone() is None
+        rejected.append(sid)
+        return register(console, envelope)
+
+    monkeypatch.setattr(document_registration_v1, "create_registration", attempt)
+    console, sid, *_ = received(tmp_path, production_console, monkeypatch)
+    assert rejected == [sid]
+    header = console.workflow_document_store.get_envelope(sid)
+    assert header["_document_inputs"]["layout"] == 1 and header["processing_storage"] == "task-v1"

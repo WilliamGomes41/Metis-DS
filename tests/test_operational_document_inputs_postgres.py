@@ -361,7 +361,19 @@ def test_new_receipt_inserts_task_version_once(tmp_path, production_console, mon
             CREATE TRIGGER check_new_task_version BEFORE INSERT OR UPDATE OF processing_storage_version,document_storage_version
             ON workflow.documents FOR EACH ROW EXECUTE FUNCTION workflow.check_new_task_version();
         """)
+    import psycopg
+    locks = []
+    execute = psycopg.Connection.execute
+
+    def observe(connection, query, *args, **kwargs):
+        sql = " ".join(str(query).lower().split())
+        if "from workflow.documents " in sql and "for update" in sql:
+            locks.append(sql)
+        return execute(connection, query, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", observe)
     _, sid, *_ = received(tmp_path, lambda **options: console, monkeypatch)
+    assert len(locks) == 1, locks
     assert store.get_envelope(sid)['_document_inputs']['layout'] == 1
 
 
@@ -473,3 +485,42 @@ def test_read_requires_document_and_processing_pins(pins):
            "envelope_payload": {"snapshot_id": "s", "named_reviewers": [], **pins}}
     with pytest.raises(WorkflowDocumentStoreError, match="document_inputs_incompatible_layout"):
         PostgresWorkflowDocumentRuntimeStore._envelope_from_row(store, None, row)
+
+
+@pytest.mark.parametrize("phase", ["BEFORE", "AFTER"])
+@pytest.mark.parametrize("azure", [False, True], ids=["local-source", "azure-source"])
+def test_real_sql_failure_rolls_back_layout_pin_and_allows_same_preparation(
+        tmp_path, production_console, monkeypatch, azure, phase):
+    """The layout and inputs now commit together on admission, before processing."""
+    from src.ingest import document_registration_v1
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+    from tests.test_review_formation_problems import received
+
+    create = document_registration_v1.create_registration
+    attempted = []
+
+    def fail_once(console, envelope):
+        store = console.workflow_document_store
+        sid = envelope["snapshot_id"]
+        with store._connect() as con:
+            con.execute("""
+                CREATE FUNCTION workflow.reject_inputs() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'injected_admission_failure'; END $$;
+            """)
+            con.execute(f"CREATE TRIGGER reject_inputs {phase} INSERT ON workflow.document_inputs "
+                        "FOR EACH ROW EXECUTE FUNCTION workflow.reject_inputs()")
+        with pytest.raises(WorkflowDocumentStoreError) as error:
+            store.write_bundle(envelope=envelope, document_storage_admission=True)
+        assert "injected_admission_failure" in str(error.value.__cause__)
+        with store._connect() as con:
+            for table in ("documents", "document_inputs", "document_reviewers"):
+                assert not con.execute(f"SELECT 1 FROM workflow.{table} WHERE snapshot_id=%s", (sid,)).fetchone()
+            con.execute("DROP TRIGGER reject_inputs ON workflow.document_inputs")
+            con.execute("DROP FUNCTION workflow.reject_inputs()")
+        attempted.append(sid)
+        return create(console, envelope)
+
+    monkeypatch.setattr(document_registration_v1, "create_registration", fail_once)
+    console, sid, *_ = received(tmp_path, lambda **kw: production_console(azure=azure, **kw), monkeypatch)
+    assert attempted == [sid]
+    assert console._envelope(sid)["_document_inputs"]["layout"] == 1

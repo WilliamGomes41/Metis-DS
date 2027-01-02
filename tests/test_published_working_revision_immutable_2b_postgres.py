@@ -178,11 +178,14 @@ def isolated_postgres(complete_postgres):
     return complete_postgres
 
 
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="compact")])
 def test_release_projection_checks_reviewers_and_preserves_owned_rows(
-        tmp_path, production_console, monkeypatch):
+        tmp_path, production_console, monkeypatch, storage_pair):
     from tests.test_d5_4_review_interaction_evidence import _system
 
     console, _, sid, _ = _system(tmp_path, production_console=production_console)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     store = console.workflow_document_store
     original = store.get_envelope(sid)
     release = dict(status="withdrawn", release_id="release-history", release_version="1",

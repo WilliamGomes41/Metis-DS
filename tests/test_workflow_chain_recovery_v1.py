@@ -129,7 +129,7 @@ def _seed_workflow(config: PostgresCanonicalConfig) -> None:
             (topic_id, identity_key, display_name, "2026-09-12T12:00:00Z"),
         )
         envelope["processing_storage"] = "task-v1"
-        store._write_envelope_locked(con, envelope, document_storage_admission=True)
+        store._insert_receipt_locked(con, envelope, document_storage_admission=True)
         con.execute(
             "INSERT INTO workflow.document_objects(snapshot_id,object_id,object_version,payload,revision,updated_at,position) VALUES(%s,%s,%s,%s::jsonb,2,%s,0)",
             ("snap-1", "obj-1", "1.0", json.dumps({"object_id": "obj-1", "object_version": "1.0", "text": "A"}), "2026-09-12T12:01:00Z"),

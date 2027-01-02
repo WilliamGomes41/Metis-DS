@@ -269,6 +269,25 @@ def test_invalid_failure_location_remains_open(tmp_path, location, monkeypatch, 
     assert "source_formation_incomplete" in state.publication_readiness(sid)["blockers"]
 
 
+@pytest.mark.parametrize("field", ["snapshot_id", "source_sha256", "document_id", "source_blocks_hash"])
+def test_new_selections_cannot_recover_stale_replay(tmp_path, field, *, production_console):
+    from src.vorming.semantic_replay_v1 import (
+        exact_replay_lookup, LOOKUP_MISS, REASON_IDENTITY_MISMATCH, stable_json_hash,
+    )
+    state, sid, _, _, calls, _, _, _ = split_system(tmp_path, recovery=True, production_console=production_console)
+    before = state.snapshot_objects(sid)
+    count = len(calls)
+    record = state._formation_envelope(sid)["semantic_replay"]
+    expected = deepcopy(record["identity"])
+    expected["components"][field] = "other"
+    expected["hash"] = stable_json_hash(expected["components"])
+    lookup = exact_replay_lookup(record, expected_identity=expected)
+    assert lookup.status == LOOKUP_MISS and lookup.reason == REASON_IDENTITY_MISMATCH
+    assert lookup.proposal is None
+    assert state.snapshot_objects(sid) == before
+    assert len(calls) == count
+
+
 def test_replay_cannot_resume_without_a_checkpoint(tmp_path, monkeypatch, *, production_console):
     from src.operations_console_v1 import ConsoleError
     state, sid, author, _, calls, _, _, _ = split_system(tmp_path, recovery=True, production_console=production_console)
