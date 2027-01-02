@@ -60,7 +60,7 @@ def _storage(con):
         raise ConsoleError('test_document_deletion_grants_required')
 
 
-def _inventory(con, snapshot_id):
+def _inventory(con, snapshot_id, running_snapshots):
     selected = con.execute('SELECT snapshot_id,title,logical_document_id FROM workflow.documents WHERE snapshot_id=%s',
                            (snapshot_id,)).fetchone()
     if selected is None:
@@ -103,12 +103,10 @@ def _inventory(con, snapshot_id):
         "AND details->>'logical_document_id'<>%s) OR (COALESCE(details->>'snapshot_id','')<>'' "
         "AND NOT(details->>'snapshot_id'=ANY(%s)))) LIMIT 1", (releases, logical, snapshots)).fetchone():
         raise ConsoleError('test_document_deletion_shared_release')
-    attempts = con.execute('SELECT snapshot_id,attempt_id,payload FROM workflow.processing_attempts '
-                           'WHERE snapshot_id=ANY(%s) ORDER BY attempt_id', (snapshots,)).fetchall()
-    inline = con.execute("SELECT snapshot_id,envelope_payload->'processing_attempts' AS attempts FROM workflow.documents "
-                         'WHERE snapshot_id=ANY(%s)', (snapshots,)).fetchall()
-    running = sorted({r['snapshot_id'] for r in attempts if r['payload'].get('state') == 'running'} |
-        {r['snapshot_id'] for r in inline if any(a.get('state') == 'running' for a in r['attempts'] or [])})
+    try:
+        running = running_snapshots(con, snapshots)
+    except ValueError as exc:
+        raise ConsoleError('test_document_deletion_storage_not_ready') from exc
     versions = []
     for document in documents:
         sid = document['snapshot_id']
@@ -134,7 +132,7 @@ def preview(console, *, actor_id, snapshot_id):
     with store._connect() as con:
         con.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         _storage(con)
-        return _inventory(con, snapshot_id)
+        return _inventory(con, snapshot_id, store.running_snapshots)
 
 
 def receipt(console, *, actor_id, command_id):
@@ -175,8 +173,7 @@ def delete(console, *, actor_id, snapshot_id, command_id, expected_plan, confirm
                     raise ConsoleError('test_document_deletion_command_conflict')
                 return previous['result']
             console.workflow_review_store._lock_review_ledger(con)
-            # The document table excludes inline attempt starts. Operational
-            # attempts have their own writer boundary; their document row lock
+            # Attempts have their own writer boundary. Their document row lock
             # alone is compatible with the table lock above. NOWAIT refuses an
             # already-active writer instead of reversing its row-lock order.
             try:
@@ -200,7 +197,7 @@ def delete(console, *, actor_id, snapshot_id, command_id, expected_plan, confirm
                     con.execute('LOCK TABLE public.'+table+' IN SHARE ROW EXCLUSIVE MODE NOWAIT')
             except LockNotAvailable as exc:
                 raise ConsoleError('test_document_deletion_busy') from exc
-            plan = _inventory(con, snapshot_id)
+            plan = _inventory(con, snapshot_id, store.running_snapshots)
             for sid in plan['snapshot_ids']:
                 if not con.execute('SELECT pg_try_advisory_xact_lock(%s,hashtext(%s)) AS locked',
                                    (SNAPSHOT_FENCE_LOCK,sid)).fetchone()['locked']:

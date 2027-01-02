@@ -220,8 +220,8 @@ def test_attempt_cannot_commit_running_after_deletion_inventory(production_conso
                 return 'document_absent'
     with ThreadPoolExecutor(1) as pool:
         pending = []
-        def inventory_with_late_start(con, selected):
-            plan = original(con,selected)
+        def inventory_with_late_start(con, selected, running_snapshots):
+            plan = original(con, selected, running_snapshots)
             pending.append(pool.submit(start_attempt))
             pid = pids.get(timeout=5)
             deadline = monotonic()+5
@@ -653,3 +653,20 @@ def test_attempt_index_upgrade_preserves_history_guards_and_repairs_existing_cas
         assert con.execute('SELECT to_jsonb(i) AS record FROM workflow.processing_attempt_inputs i ORDER BY attempt_id').fetchall() == before
     assert deletion.delete(console, **request)['deleted']
     assert console.list_envelopes() == []
+
+
+def test_incompatible_storage_blocks_deletion(production_console, tmp_path, monkeypatch):
+    monkeypatch.setenv('CONSOLE_TEST_DOCUMENT_DELETION', 'on')
+    console, accounts, receipt, _ = _console_with_document(tmp_path, production_console=production_console)
+    sid = receipt['snapshot_id']
+    request = command(console, accounts, sid)
+    store = console.workflow_document_store
+    with store._connect() as con:
+        con.execute("ALTER TABLE workflow.documents DISABLE TRIGGER USER")
+        con.execute("UPDATE workflow.documents SET document_storage_version=0 WHERE snapshot_id=%s", (sid,))
+        con.execute("ALTER TABLE workflow.documents ENABLE TRIGGER USER")
+    with pytest.raises(ConsoleError, match='test_document_deletion_storage_not_ready'):
+        deletion.delete(console, **request)
+    with store._connect() as con:
+        assert con.execute("SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s", (sid,)).fetchone()
+        assert not con.execute("SELECT 1 FROM workflow.test_document_deletions").fetchall()

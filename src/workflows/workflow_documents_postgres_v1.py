@@ -32,6 +32,30 @@ class WorkflowDocumentStoreError(RuntimeError):
     """Fail-closed workflow document persistence error."""
 
 
+def checked_attempt_states(con, snapshot_ids=None):
+    """Keep documents without attempts visible so invalid storage cannot look idle."""
+    query = """
+        SELECT d.snapshot_id, a.attempt_id, i.state,
+               d.document_storage_version=1 AND d.processing_storage_version=1
+               AND inputs.snapshot_id IS NOT NULL AS ready
+        FROM workflow.documents d
+        LEFT JOIN workflow.document_inputs inputs USING (snapshot_id)
+        LEFT JOIN workflow.processing_attempts a ON a.snapshot_id=d.snapshot_id
+        LEFT JOIN workflow.processing_attempt_inputs i
+          ON i.snapshot_id=a.snapshot_id AND i.attempt_id=a.attempt_id
+         AND i.record_version=a.record_version AND i.state=i.payload->>'state'
+         AND i.state IN ('running','succeeded','failed','interrupted','incomplete_budget')
+    """
+    if snapshot_ids is not None:
+        query += " WHERE d.snapshot_id=ANY(%s)"
+    rows = con.execute(query + " ORDER BY d.snapshot_id,a.attempt_id",
+                       (snapshot_ids,) if snapshot_ids is not None else ()).fetchall()
+    for row in rows:
+        if not row["ready"] or (row["attempt_id"] is not None and not row["state"]):
+            raise ValueError("incomplete_processing_inputs")
+    return rows
+
+
 def insert_restored_documents(con, documents, columns, json_columns, insert_rows):
     """Keep archived projections out of the physical document row."""
     con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
@@ -183,6 +207,11 @@ class PostgresWorkflowDocumentStore:
 
     document_context = annotation_document_context_postgres_v1
     annotation_sharing = annotation_sharing_postgres_v1
+
+    @staticmethod
+    def running_snapshots(con, snapshot_ids):
+        attempts = checked_attempt_states(con, snapshot_ids)
+        return sorted({row["snapshot_id"] for row in attempts if row["state"] == "running"})
 
     @staticmethod
     def worker_authority(con, snapshot_id, actor_id):
@@ -533,14 +562,6 @@ class PostgresWorkflowDocumentStore:
             return con.execute(
                 "SELECT 1 FROM workflow.documents WHERE snapshot_id=%s", (snapshot_id,),
             ).fetchone() is not None
-
-    def get_document(self, snapshot_id: str) -> dict[str, Any] | None:
-        try:
-            with self._connect() as con:
-                row = con.execute("SELECT * FROM workflow.documents WHERE snapshot_id=%s", (snapshot_id,)).fetchone()
-            return dict(row) if row else None
-        except Exception as exc:
-            raise WorkflowDocumentStoreError("workflow_document_read_failed") from exc
 
     def list_document_objects(self, snapshot_id: str) -> list[dict[str, Any]]:
         try:

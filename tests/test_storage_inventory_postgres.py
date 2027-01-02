@@ -40,20 +40,20 @@ def test_mixed_history_counts_each_snapshot_once(postgres_template):
         con.execute("""
             CREATE SCHEMA workflow;
             CREATE TABLE workflow.documents(snapshot_id text, document_storage_version int,
-                processing_storage_version int, envelope_payload jsonb);
+                processing_storage_version int);
             CREATE TABLE workflow.document_inputs(snapshot_id text);
-            CREATE TABLE workflow.processing_attempts(attempt_id int, snapshot_id text, payload jsonb);
-            CREATE TABLE workflow.processing_attempt_inputs(attempt_id int, snapshot_id text, payload jsonb);
+            CREATE TABLE workflow.processing_attempts(attempt_id int, snapshot_id text, record_version int);
+            CREATE TABLE workflow.processing_attempt_inputs(
+                attempt_id int, snapshot_id text, record_version int, state text, payload jsonb);
             INSERT INTO workflow.documents VALUES
-                ('old',0,NULL,'{"processing_attempts":[{"state":"running"},
-                    {"state":"running","expires_at":"2000-01-01T00:00:00Z"}]}'),
-                ('task',0,1,'{}'),('compact',1,1,'{}'),('zero',0,0,'{}'),
-                ('odd',NULL,42,'{}'),('broken',1,1,'{}');
+                ('old',0,NULL),('task',0,1),('compact',1,1),('zero',0,0),('odd',NULL,42),('broken',1,1);
             INSERT INTO workflow.document_inputs VALUES ('compact');
             INSERT INTO workflow.processing_attempts VALUES
-                (1,'task','{"state":"running"}'), (2,'task','{"state":"running"}'),
-                (3,'compact','{"state":"done"}'), (4,'broken','{}');
-            INSERT INTO workflow.processing_attempt_inputs VALUES (3,'compact','{"state":"running"}');
+                (1,'task',1), (2,'compact',1), (3,'compact',2), (4,'broken',1);
+            INSERT INTO workflow.processing_attempt_inputs VALUES
+                (1,'task',1,'running','{"state":"running"}'),
+                (2,'compact',1,'running','{"state":"running","expires_at":"2000-01-01T00:00:00Z"}'),
+                (3,'compact',2,'running','{"state":"running"}'), (4,'broken',0,'running','{"state":"running"}');
         """)
         con.commit()
         result = inventory(con)
@@ -61,8 +61,8 @@ def test_mixed_history_counts_each_snapshot_once(postgres_template):
         assert result["document_storage_version"] == {"NULL": 1, "0": 3, "1": 2, "other": 0}
         assert result["processing_storage_version"] == {"NULL": 1, "0": 1, "1": 3, "other": 1}
         assert result["documents"]["NULL"]["other"] == 1
-        assert result["running_attempts"]["0"]["NULL"] == 1
-        assert result["running_attempts"]["0"]["1"] == 2
+        assert result["running_attempts"]["0"]["NULL"] is None
+        assert result["running_attempts"]["0"]["1"] is None
         assert result["running_attempts"]["1"]["1"] == 1
         assert set(result["blockers"]) == {
             "incomplete_inputs", "unverified_combination", "active_attempts", "outside_target"}
@@ -298,3 +298,20 @@ def test_legacy_insert_is_rejected(tmp_path, production_console, complete_postgr
                     FROM workflow.documents d WHERE snapshot_id=%s""", (layout, tasks, payload, sid))
             con.rollback()
             assert con.execute("SELECT snapshot_id FROM workflow.documents").fetchall() == [(sid,)]
+
+
+def test_checkpoint_measurement_requires_current_inputs(tmp_path, production_console, monkeypatch):
+    from scripts.measure_recorded_checkpoints import verify_checkpoint_storage
+
+    console, sid, actor, *_ = received(tmp_path, production_console, monkeypatch)
+    attempt, _ = console.reserve_source_selection(
+        actor_id=actor, snapshot_id=sid, command_id="measure", expected_revision=console.objects_revision(sid))
+    store = console.workflow_document_store
+    verify_checkpoint_storage(store, sid, [attempt])
+    with store._connect() as con:
+        # Simulate incomplete input after an out-of-band restore in this disposable database.
+        con.execute("ALTER TABLE workflow.processing_attempt_inputs DISABLE TRIGGER USER")
+        con.execute("DELETE FROM workflow.processing_attempt_inputs WHERE snapshot_id=%s", (sid,))
+        con.execute("ALTER TABLE workflow.processing_attempt_inputs ENABLE TRIGGER USER")
+    with pytest.raises(ValueError, match="incomplete_processing_inputs"):
+        verify_checkpoint_storage(store, sid, [attempt])

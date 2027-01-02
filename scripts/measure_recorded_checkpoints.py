@@ -23,12 +23,25 @@ from tests.postgres_support import database,install_schema
 from tests.production_support import production_application
 from tests.semantic_fixture_support import bind_fixture_selections
 from src.console_performance_v1 import performance_scope
+from src.workflows.workflow_documents_postgres_v1 import checked_attempt_states
 from src.vorming.processing_retry_v1 import reserve,now
 from src.vorming.source_selection_v1 import configuration
 from src.vorming.source_preparation_context_v1 import extraction_record
 from src.ingest.document_registration_v1 import create_registration
 from src.vorming.attempt_diagnostics_v1 import validator_identity
 from src.vorming.semantic_replay_v1 import stable_json_hash
+
+
+def verify_checkpoint_storage(store, sid, history):
+    with store._connect() as con:
+        rows = checked_attempt_states(con, [sid])
+    expected = [item['attempt_id'] for item in history]
+    if not rows or sorted(expected) != [row['attempt_id'] for row in rows if row['attempt_id'] is not None]:
+        raise ValueError("checkpoint_attempts_mismatch")
+    saved = store.processing_history_input(sid)['processing_attempts']
+    if [item['attempt_id'] for item in saved] != expected:
+        raise ValueError("checkpoint_history_mismatch")
+
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -105,13 +118,7 @@ def main():
                 report['task_store'].append({'task_count':count,'median_seconds':median(v['seconds'] for v in values),
                     'json_bytes':values[0]['json_bytes'],'queries':values[0]['queries']})
         assert len({v['json_bytes'] for v in report['task_store']})==1
-        with store._connect() as con:
-            row=con.execute('SELECT document_storage_version,processing_storage_version,envelope_payload '
-                            'FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone()
-        assert (row['document_storage_version'], row['processing_storage_version']) == (1, 1)
-        assert 'processing_attempts' not in row['envelope_payload']
-        saved = store.processing_history_input(sid)['processing_attempts']
-        assert [item['attempt_id'] for item in saved] == [item['attempt_id'] for item in history]
+        verify_checkpoint_storage(store, sid, history)
     report['exact_validator_input_hash']=stable_json_hash(data)
     args.output.write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2))

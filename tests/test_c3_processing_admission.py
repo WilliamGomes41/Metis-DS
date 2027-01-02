@@ -72,40 +72,53 @@ def test_ingest_reservation_refused_when_admission_closed(tmp_path, monkeypatch,
 
 # --- read-only pre-check script ---
 
-def _store(tmp_path, envelopes):
-    path = tmp_path / 'envelopes.json'
-    path.write_text(json.dumps(envelopes), encoding='utf-8')
-    return path
-
-
-def _with_states(*states):
-    return {f's{n}': {'processing_attempts': [{'attempt_id': f'pa_{n}', 'state': state}]}
-            for n, state in enumerate(states)}
-
-
 @pytest.mark.parametrize('states,code', [
     ((), 0),
     (('succeeded', 'failed', 'interrupted'), 0),
     (('succeeded', 'running'), 2),
     (('incomplete_budget',), 2),
     (('running', 'incomplete_budget'), 2),
+    (('unknown',), 1),
 ])
-def test_precheck_exit_code(tmp_path, capsys, states, code):
+def test_precheck_exit_code(tmp_path, capsys, states, code, production_console, monkeypatch):
     from scripts.processing_rollback_precheck import main
-    path = _store(tmp_path, _with_states(*states))
-    before = path.read_bytes()
-    assert main(['--envelopes-file', str(path)]) == code
+    from tests.test_review_formation_problems import received
+
+    console, sid, *_ = received(tmp_path, production_console, monkeypatch)
+    store = console.workflow_document_store
+    monkeypatch.setattr("src.workflows.workflow_documents_postgres_v1.PostgresWorkflowDocumentStore", lambda: store)
+    with store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        for index, state in enumerate(states):
+            con.execute("""INSERT INTO workflow.processing_attempts
+                (attempt_id,snapshot_id,command_id,started_at,object_generation,payload)
+                VALUES (%s,%s,%s,now(),0,%s::jsonb)""",
+                (f"attempt-{index}", sid, f"command-{index}", json.dumps({"kind": "source_selection", "state": state})))
+    assert main(["--postgres"]) == code
     report = json.loads(capsys.readouterr().out)
-    assert report['counts'] == {'running': states.count('running'),
-                                'incomplete_budget': states.count('incomplete_budget')}
-    assert path.read_bytes() == before, 'the pre-check MAG NIET write'
+    if code == 1:
+        assert report["status"] == "error"
+    else:
+        assert report["counts"] == {"running": states.count("running"),
+                                    "incomplete_budget": states.count("incomplete_budget")}
+    with store._connect() as con:
+        assert [r["state"] for r in con.execute(
+            "SELECT state FROM workflow.processing_attempt_inputs ORDER BY attempt_id").fetchall()] == list(states)
 
 
-def test_precheck_unreadable_store_exits_non_zero(tmp_path):
+def test_precheck_unreadable_store_exits_non_zero(tmp_path, monkeypatch):
     from scripts.processing_rollback_precheck import main
-    path = tmp_path / 'envelopes.json'
-    path.write_text('{not json', encoding='utf-8')
-    assert main(['--envelopes-file', str(path)]) != 0
+
+    def unavailable():
+        raise ConnectionError()
+
+    monkeypatch.setattr("src.workflows.workflow_documents_postgres_v1.PostgresWorkflowDocumentStore", unavailable)
+    assert main(["--postgres"]) == 1
+    path = tmp_path / "envelopes.json"
+    path.write_text("{}", encoding="utf-8")
+    with pytest.raises(SystemExit) as stopped:
+        main(["--envelopes-file", str(path)])
+    assert stopped.value.code != 0
 
 
 def test_precheck_postgres_uses_read_only_transaction():
@@ -114,7 +127,7 @@ def test_precheck_postgres_uses_read_only_transaction():
 
     class Rows:
         def fetchall(self):
-            return [{'snapshot_id': 's0', 'envelope_payload': {'processing_attempts': [{'attempt_id': 'pa', 'state': 'running'}]}}]
+            return [{'snapshot_id': 's0', 'attempt_id': 'pa', 'state': 'running', 'ready': True}]
 
     class Connection:
         read_only = False
@@ -243,3 +256,22 @@ def test_e2e_llm_ingest_extracts_once_when_admission_open(tmp_path, monkeypatch,
     sid, _, _ = ingest(console)
     assert (extracted['n'], provider['n']) == (1, 1)
     assert console._processing_history_envelope(sid)['processing_attempts'][-1]['state'] == 'succeeded'
+
+
+def test_precheck_rejects_missing_input(tmp_path, production_console, monkeypatch):
+    from scripts.processing_rollback_precheck import scan_postgres
+    from tests.test_review_formation_problems import received
+
+    console, sid, actor, *_ = received(tmp_path, production_console, monkeypatch)
+    console.reserve_source_selection(actor_id=actor, snapshot_id=sid, command_id="precheck",
+                                     expected_revision=console.objects_revision(sid))
+    store = console.workflow_document_store
+    with store._connect() as con:
+        assert scan_postgres(con)["counts"]["running"] == 1
+    with store._connect() as con:
+        # Simulate incomplete input after an out-of-band restore in this disposable database.
+        con.execute("ALTER TABLE workflow.processing_attempt_inputs DISABLE TRIGGER USER")
+        con.execute("DELETE FROM workflow.processing_attempt_inputs WHERE snapshot_id=%s", (sid,))
+        con.execute("ALTER TABLE workflow.processing_attempt_inputs ENABLE TRIGGER USER")
+    with store._connect() as con, pytest.raises(ValueError, match="incomplete_processing_inputs"):
+        scan_postgres(con)
