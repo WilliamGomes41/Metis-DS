@@ -22,7 +22,7 @@ Rewrite risk: high
 
 **B-D6b-4 Contractstap.** Code die alleen in de bestandsopstelling bereikbaar was, is verwijderd in plaats van uitgeschakeld (zie kaart). De PG-mixins blijven de eigenaar; het opsplitsen van de consoleklassen blijft een non-goal, zoals in D5.
 
-**B-D6b-5 Bestaande bestanden.** Er wordt niets op schijf verwijderd. Oude `accounts.json`, `envelopes.json`, `objects/*.jsonl`, ledger, projectie en manifests worden genegeerd. Lokale data gaat naar PostgreSQL met de bestaande expliciete scripts (`scripts/migrate_workflow_*_postgres.py`, `scripts/migrate_workflow_cutover_postgres.py`); die scripts lezen bestanden als eenmalige migratiebron en blijven bestaan.
+**B-D6b-5 Bestaande bestanden.** Er wordt niets op schijf verwijderd. Oude `accounts.json`, `envelopes.json`, `objects/*.jsonl`, ledger, projectie en manifests worden genegeerd. De documentimport en gecombineerde import zijn beëindigd. Zie [herstel van workflowgegevens](../RUNTIME_DATA_RECOVERY.md#herstel-van-workflowgegevens).
 
 ## Autoriteits-, schrijver- en lezerskaart
 

@@ -30,7 +30,7 @@ from src.workflows import workflow_review_cutover_v1 as rc
 from tests.complete_workflow_support import complete_postgres as workflow_postgres  # noqa: F401
 
 REVIEW_WRITES = ("append_event", "replace_snapshot_bindings", "replace_bindings", "apply_review_binding_delta")
-DOCUMENT_WRITES = ("write_bundle", "create_document_bundle", "apply_review_changes")
+DOCUMENT_WRITES = ("write_bundle", "apply_review_changes")
 # No exemption: on the review path neither the inherited compensating block in
 # documents_cutover (blind write_bundle, ledger truncation) nor anything else
 # MAG write workflow.* after the native rollback (Route 1).

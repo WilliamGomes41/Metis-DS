@@ -78,24 +78,21 @@ ze volledig kan verwerken. Bewaar onvolledige archieven en exporteer opnieuw
 vanuit de oorspronkelijke database. Volg ook de [controle van accounts en
 toegang](CONSOLE_AUTH_RECOVERY.md) vóór heropening.
 
-## Expliciete workflow-migratie
+## Herstel van workflowgegevens
 
-Startup importeert geen lokale authority-state meer stil in PostgreSQL. De migratievolgorde is expliciet:
+Azure Database for PostgreSQL is de beheerde database (managed database) voor workflowgegevens.
+Het beëindigen van de lokale import verplaatst geen gegevens en vereist geen grote databasemigratie.
+Dit geeft geen toestemming om meerdere App Service-instances te activeren. Daarvoor is een
+afzonderlijke controle op gelijktijdige toegang nodig.
 
-1. `002_workflow_schema.sql`;
-2. `003_workflow_document_envelope_payload.sql`;
-3. `004_workflow_review_authority.sql`;
-4. `005_workflow_remaining_authority.sql` en daarna de actuele workflowmigraties,
-   inclusief `011_workflow_audit_retention.sql` vóór remaining-cutover;
-5. `scripts/migrate_workflow_identity_postgres.py --runtime <runtime>` voor accounts/sessies;
-6. `scripts/migrate_workflow_documents_postgres.py --runtime <runtime>` en daarna document-cut-over voorbereiden;
-7. review ledger + publish authorizations expliciet migreren;
-8. `scripts/migrate_workflow_remaining_postgres.py` uitvoeren voor Auditstate, Audit-secretpayload en klassewijzigingshistorie;
-9. pas na verificatie de bijbehorende `METIS_WORKFLOW_*`-schakelaars activeren.
+Gebruik voor herstel een gecontroleerde PostgreSQL-database met document- en verwerkingsversie 1/1.
+Upload alleen vervangbare testdocumenten opnieuw. Een upload herstelt geen annotaties of reviewhistorie.
+Stop als te behouden gegevens alleen in lokale bestanden staan.
 
-Een ontbrekend klassehistoriebestand, afwijkende object-ID-volgorde of conflicterende bestaande PostgreSQL-state blokkeert de migratie fail-closed.
-
-De migratie verplaatst workflow-authority naar een **managed database**. Dit is bewust een reeks kleine, omkeerbare stappen en **geen grote databasemigratie**. Het doel hiervan is uiteindelijk meerdere App Service-instances veilig dezelfde gedeelde authority te laten gebruiken; het aanzetten van meerdere instances is echter een aparte topology-wijziging.
+De opdrachten `migrate_workflow_documents_postgres.py`, `prepare_workflow_document_cutover.py`
+en `migrate_workflow_cutover_postgres.py` stoppen met exitcode 2 en `legacy_document_import_retired`.
+Ook met `--execute` blijven accounts en sessies ongemoeid. De afzonderlijke beheeropdrachten
+voor accounts en reviews blijven beschikbaar.
 
 ## Lokale runtime-inventaris
 

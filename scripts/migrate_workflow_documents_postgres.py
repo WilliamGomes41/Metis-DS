@@ -1,28 +1,12 @@
-#!/usr/bin/env python3
-"""Explicit one-way copy of file-backed console documents into workflow PostgreSQL.
-
-This command does not switch console callers. Run only after the workflow schema
-and accounts are provisioned. Exact replays are harmless; mismatches fail closed.
-"""
-from __future__ import annotations
-
-import argparse
-import json
+"""Gestopte documentimport. Geef ook bij oude aanroepen de herstelroute."""
 from pathlib import Path
+import sys
 
-from src.workflows.workflow_documents_postgres_v1 import PostgresWorkflowDocumentStore
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--runtime", required=True, type=Path)
-    args = parser.parse_args()
-
-    store = PostgresWorkflowDocumentStore()
-    store.verify_schema()
-    result = store.migrate_legacy_runtime(args.runtime)
-    print(json.dumps(result, sort_keys=True))
-    return 0
+if __package__:
+    from .migrate_workflow_cutover_postgres import main
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from migrate_workflow_cutover_postgres import main
 
 
 if __name__ == "__main__":
