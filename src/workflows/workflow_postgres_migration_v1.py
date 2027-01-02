@@ -59,8 +59,11 @@ MIGRATION_NAMES = (
     "049_source_summary_replay.sql",
     "050_annotation_document_context.sql",
     "051_native_document_envelope.sql",
+    "052_operational_document_triggers.sql",
 )
 REQUIRED_TRIGGERS = frozenset({
+    ("documents", "guard_processing_storage"),
+    ("documents", "refuse_inline_document_insert"),
     ("annotation_document_context", "guard_document_context_insert"),
     ("annotation_document_context", "guard_document_context_history"),
     ("annotation_round_events", "guard_annotation_round_history"),

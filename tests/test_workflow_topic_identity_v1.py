@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 from tests.document_admission_support import admit_test_document
-import json
 import os
 import threading
 from copy import deepcopy
@@ -208,48 +207,18 @@ def test_backfill_merges_legacy_variants_without_rewriting_family(
         ("snap-a", "Delier", "a"),
         ("snap-b", "  DELIER  ", "b"),
     ]
-    with psycopg.connect(topic_postgres.dsn, autocommit=True) as con:
-        for snapshot_id, family, suffix in rows:
-            envelope = _envelope(snapshot_id, family=family, suffix=suffix)
-            con.execute(
-                """INSERT INTO workflow.documents(
-                    snapshot_id,source_id,document_id,title,family,class,state,publication_eligibility,
-                    content_kind,ingest_kind,source_version,source_date,source_sha256,source_locator,
-                    immutable_storage_locator,live_url,uploader_account_id,replaces_snapshot_id,object_diff,
-                    clinical_rereview_required,acquired_at,console_version,envelope_payload
-                ) VALUES(
-                    %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NULL,NULL,%s,%s,%s,%s::jsonb
-                )""",
-                (
-                    snapshot_id,
-                    envelope["source_id"],
-                    envelope["document_id"],
-                    envelope["title"],
-                    family,
-                    envelope["class"],
-                    envelope["state"],
-                    envelope["publication_eligibility"],
-                    envelope["content_kind"],
-                    envelope["ingest_kind"],
-                    envelope["version"],
-                    envelope["date"],
-                    envelope["sha256"],
-                    envelope["locator"],
-                    envelope["immutable_storage_locator"],
-                    envelope["live_url"],
-                    envelope["uploader_account_id"],
-                    envelope["clinical_rereview_required"],
-                    envelope["acquired_at"],
-                    envelope["console_version"],
-                    json.dumps(envelope, sort_keys=True),
-                ),
-            )
-            con.execute(
-                "INSERT INTO workflow.document_reviewers(snapshot_id,account_id) VALUES(%s,%s)",
-                (snapshot_id, "acc-reviewer"),
-            )
-
     runtime = PostgresWorkflowDocumentRuntimeStore(topic_postgres)
+    for snapshot_id, family, suffix in rows:
+        admit_test_document(runtime, envelope=_envelope(snapshot_id, family=family, suffix=suffix),
+                            objects=_objects(suffix), expected_revision="")
+
+    # Reproduce missing topic links independently of the retired storage format.
+    with psycopg.connect(topic_postgres.dsn) as con:
+        for snapshot_id, family, _ in rows:
+            con.execute("UPDATE workflow.documents SET family=%s,topic_id=NULL WHERE snapshot_id=%s",
+                        (family, snapshot_id))
+        con.execute("DELETE FROM workflow.topics")
+
     with pytest.raises(WorkflowDocumentStoreError, match="workflow_topic_identity_not_prepared"):
         runtime.verify_cutover_schema()
 
@@ -269,9 +238,16 @@ def test_backfill_merges_legacy_variants_without_rewriting_family(
     assert len({str(row[2]) for row in docs}) == 1
 
     runtime.verify_cutover_schema()
-    with pytest.raises(psycopg.errors.RaiseException, match="document_inputs_incompatible_layout"):
-        runtime.list_envelopes()
+    assert {doc["snapshot_id"] for doc in runtime.list_envelopes()} == {"snap-a", "snap-b"}
 
     second = store.backfill_topic_identity()
     assert second["linked"] == 0
     assert second["already_linked"] == 2
+
+    # Simulate an incompatible database restored outside the normal writer.
+    with psycopg.connect(topic_postgres.dsn) as con:
+        con.execute("ALTER TABLE workflow.documents DISABLE TRIGGER USER")
+        con.execute("UPDATE workflow.documents SET document_storage_version=0 WHERE snapshot_id='snap-a'")
+        con.execute("ALTER TABLE workflow.documents ENABLE TRIGGER USER")
+    with pytest.raises(psycopg.errors.RaiseException, match="document_inputs_incompatible_layout"):
+        runtime.list_envelopes()

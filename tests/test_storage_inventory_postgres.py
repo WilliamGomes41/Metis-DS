@@ -258,3 +258,43 @@ def test_unadmitted_archive_writer_cannot_seed_document(
     assert rejected == [sid]
     header = console.workflow_document_store.get_envelope(sid)
     assert header["_document_inputs"]["layout"] == 1 and header["processing_storage"] == "task-v1"
+
+
+def test_installed_triggers_use_only_operational_inputs(complete_postgres):
+    from pathlib import Path
+
+    migration = Path(__file__).resolve().parents[1] / "db/migrations/052_operational_document_triggers.sql"
+    with psycopg.connect(complete_postgres.dsn) as con:
+        def check_installed():
+            functions = dict(con.execute("""
+                SELECT DISTINCT p.proname, p.prosrc FROM pg_trigger t
+                JOIN pg_proc p ON p.oid=t.tgfoid
+                WHERE p.pronamespace='workflow'::regnamespace AND t.tgenabled <> 'D'
+            """).fetchall())
+            assert {"guard_processing_storage", "guard_active_formation_evidence",
+                    "guard_annotated_document", "refresh_review_read_envelope",
+                    "refresh_review_card_envelope", "refresh_source_selection_summary"} <= functions.keys()
+            assert not [name for name, body in functions.items() if "envelope_payload" in body.lower()]
+
+        check_installed()
+        con.execute(migration.read_text(encoding="utf-8"))
+        check_installed()
+
+
+def test_legacy_insert_is_rejected(tmp_path, production_console, complete_postgres, monkeypatch):
+    _, sid, *_ = received(tmp_path, production_console, monkeypatch)
+    with psycopg.connect(complete_postgres.dsn) as con:
+        for layout, tasks, payload, reason in (
+            (0, 1, "{}", "document_inputs_incompatible_layout"),
+            (1, None, None, "processing_storage_compatible_writer_required"),
+            (1, 1, "{}", "document_inputs_compatible_writer_required"),
+        ):
+            with pytest.raises(psycopg.errors.RaiseException, match=reason):
+                con.execute("""INSERT INTO workflow.documents SELECT (jsonb_populate_record(
+                    NULL::workflow.documents, to_jsonb(d) || jsonb_build_object(
+                        'snapshot_id','obsolete-copy','document_storage_version',%s::int,
+                        'logical_document_id',NULL,'working_revision_id',NULL,'working_revision_number',NULL,
+                        'processing_storage_version',%s::int,'envelope_payload',%s::jsonb))).*
+                    FROM workflow.documents d WHERE snapshot_id=%s""", (layout, tasks, payload, sid))
+            con.rollback()
+            assert con.execute("SELECT snapshot_id FROM workflow.documents").fetchall() == [(sid,)]

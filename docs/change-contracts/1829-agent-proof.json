@@ -1,0 +1,18 @@
+{
+  "linear": "MET-488",
+  "github": 1829,
+  "tests": {
+    "AC1": "tests/test_storage_inventory_postgres.py::test_installed_triggers_use_only_operational_inputs",
+    "AC2": "tests/test_storage_inventory_postgres.py::test_legacy_insert_is_rejected",
+    "AC3": "tests/test_single_document_writer.py::test_web_receipt_without_settings",
+    "AC4": "tests/test_workflow_topic_identity_v1.py::test_backfill_merges_legacy_variants_without_rewriting_family"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "6253433ac3dd478c3855b1cabd6856a0d036fee1f668df0f0040c5c56ef14213",
+    "AC2": "72585afba9dc3df95127e3a4a77e50e33b73d3ab9e56ef862b8f83f9bf2a3f33",
+    "AC3": "b85f31ec27990066b5af14316b7724cc6293d156544ccfd3c4256d7c411016d0",
+    "AC4": "e415c83bfc24e0cb4b6769189aba8c6673d7ded69d6be69acb659ceb8e0cd390"
+  }
+}
