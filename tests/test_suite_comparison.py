@@ -149,9 +149,10 @@ def retirement(tmp_path, monkeypatch):
     subprocess.run(['git', 'init', '-q'], check=True)
     Path('src').mkdir()
     source = Path('src/demo.py')
-    source.write_text('class Writer:\n    def inline(self): return self.write_old()\n')
+    reader = 'class Reader:\n    def inline(self): return self.read()\n'
+    source.write_text(reader + 'class Writer:\n    def inline(self): return self.write_old()\n')
     base = commit()
-    source.write_text('class Writer: pass\n')
+    source.write_text(reader + 'class Writer: pass\n')
     Path(CLAIM).parent.mkdir(parents=True)
     Path(CLAIM).write_text(json.dumps([ROW]))
     head = commit()
@@ -177,6 +178,9 @@ def test_retirement_invalid(retirement):
         with pytest.raises(ValueError):
             evaluate(end=commit())
     Path(CLAIM).write_text(json.dumps([ROW]))
+    Path('src/demo.py').write_text('class Writer: pass\nif True:\n    Writer.inline = replacement\n')
+    with pytest.raises(ValueError):
+        evaluate(end=commit())
     for body in ('if True:\n        def inline(self): return 3', 'inline = lambda self: 3'):
         Path('src/demo.py').write_text('class Writer:\n    ' + body + '\n')
         with pytest.raises(ValueError):

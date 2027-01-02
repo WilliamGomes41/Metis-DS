@@ -130,6 +130,22 @@ def _signature(node):
     return ast.dump(node)
 
 
+def _bindings(node, scope=''):
+    # Branches retain their enclosing scope. Function locals cannot bind methods.
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        yield scope + node.name
+        return
+    if isinstance(node, ast.ClassDef):
+        yield scope + node.name
+        scope += node.name + '.'
+    elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+        yield scope + node.id
+    elif isinstance(node, ast.alias):
+        yield scope + (node.asname or node.name.split('.')[0])
+    for child in ast.iter_child_nodes(node):
+        yield from _bindings(child, scope)
+
+
 def _removals(base, head):
     # Only direct definitions can justify a claim. Look for retained names
     # and identical code at every depth, including conditional definitions.
@@ -145,18 +161,18 @@ def _removals(base, head):
                 for name, node in _functions(source):
                     before[path, name] = _signature(node)
                 continue
-            for node in ast.walk(ast.parse(source)):
+            tree = ast.parse(source)
+            bindings.update((path, name) for name in _bindings(tree))
+            for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    bindings.add((path, node.name))
                     retained.add(_signature(node))
-                elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-                    bindings.add((path, node.id))
-                elif isinstance(node, ast.alias):
-                    bindings.add((path, node.asname or node.name.split('.')[0]))
                 elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
-                    bindings.add((path, node.attr))
+                    if isinstance(node.value, ast.Name):
+                        bindings.add((path, f'{node.value.id}.{node.attr}'))
+                    elif isinstance(node.value, ast.Attribute):
+                        bindings.add((path, f'{node.value.attr}.{node.attr}'))
     return {f'{path}::{name}' for (path, name), body in before.items()
-            if (path, name.split('.')[-1]) not in bindings and body not in retained}
+            if (path, name) not in bindings and body not in retained}
 
 
 def _retirements(base, head):
