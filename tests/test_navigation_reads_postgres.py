@@ -7,6 +7,7 @@
 # release-control-evidence: slop
 # release-control-evidence: releasebewijs
 """
+from tests.document_admission_support import admit_test_document
 from copy import deepcopy
 
 import pytest
@@ -39,7 +40,7 @@ def test_native_navigation_count_matches_workboard_with_six_connections(
         envelope["named_reviewers"] = [primary, secondary]
         envelope["review_policy"] = deepcopy(policy)
         project_policy(objects, policy)
-        documents.write_bundle(envelope=envelope, objects=objects)
+        admit_test_document(documents, envelope=envelope, objects=objects)
 
     console.review_source_fragments = fixture.review_source_fragments
     account = console._account(primary)

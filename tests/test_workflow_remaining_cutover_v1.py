@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from tests.document_admission_support import admit_test_document
 import json
 from pathlib import Path
 
@@ -116,7 +117,7 @@ def test_prior_object_history_survives_migration_and_restart(production_console,
     ]
     envelope["prior_processing_history"] = [first, second]
     documents = console.workflow_document_store
-    documents.write_bundle(envelope=envelope)
+    admit_test_document(documents, envelope=envelope)
     archive = console.runtime / "class_change_history" / second["history_file"]
     archive.parent.mkdir(exist_ok=True)
     archive.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")

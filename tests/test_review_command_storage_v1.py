@@ -3,6 +3,7 @@
 # release-control-evidence: scope/belofte opslag concurrent stale recovery
 # release-control-evidence: toegang kwaliteit slop releasebewijs
 """
+from tests.document_admission_support import admit_test_document
 from copy import deepcopy
 
 import pytest
@@ -22,7 +23,7 @@ def seed(config):
     envelope = _envelope("snap-review-delta", uploader, reviewer)
     objects = _objects("delta")
     historical = {**objects[0], "object_version": "1.1", "text": "A current"}
-    documents.write_bundle(envelope=envelope, objects=[*objects, historical])
+    admit_test_document(documents, envelope=envelope, objects=[*objects, historical])
     return documents, reviews, envelope["snapshot_id"], reviewer
 
 
@@ -90,19 +91,20 @@ def test_native_review_delta_refuses_stale_history_and_unsupported_envelope(comp
     assert object_storage(documents, sid) == durable[0]
 
 
-def test_legacy_generation_does_not_replace_independent_current_history_guard(complete_postgres):
-    """Migration021's counter is conditional; native0 still needs exact reread."""
+def test_independent_write_advances_generation_and_invalidates_current_history(complete_postgres):
     documents, _reviews, sid, _reviewer = seed(complete_postgres)
     before = documents.review_command_histories(sid, ['delta-a'])
     envelope = documents.get_envelope(sid)
     counters = document_counters(documents, sid)
     with documents._connect() as con:
+        con.execute("SET LOCAL metis.document_storage_writer = 'v1'")
         assert con.execute('SELECT processing_storage_version FROM workflow.documents '
-            'WHERE snapshot_id=%s', (sid,)).fetchone()['processing_storage_version'] in (None, 0)
+            'WHERE snapshot_id=%s', (sid,)).fetchone()['processing_storage_version'] == 1
         changed = con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{text}',"
-            "'\"Independent legacy writer\"'::jsonb) WHERE snapshot_id=%s "
+            "'\"Independent writer\"'::jsonb) WHERE snapshot_id=%s "
             "AND object_id='delta-a' AND object_version='1.1'", (sid,))
         assert changed.rowcount == 1
+    counters["object_generation"] += 1
     assert document_counters(documents, sid) == counters
     winner = object_storage(documents, sid)
     with pytest.raises(WorkflowDocumentStoreError, match='snapshot_object_write_conflict'):
@@ -202,7 +204,7 @@ def test_native_command_events_keep_global_interaction_identity_and_pending_leve
     documents, reviews, sid, reviewer = seed(complete_postgres)
     other_sid = "snap-other-review"
     envelope = documents.get_envelope(sid)
-    documents.write_bundle(envelope=_envelope(other_sid, envelope["uploader_account_id"], reviewer), objects=_objects("other"))
+    admit_test_document(documents, envelope=_envelope(other_sid, envelope["uploader_account_id"], reviewer), objects=_objects("other"))
     identity = {"interaction_id": "shared-interaction", "reviewer_account_id": reviewer,
                 "snapshot_id": sid, "canonical_task": "passage"}
     foreign = reviews.append_event(event_type="review", object_id="delta-a", object_version="1.0",

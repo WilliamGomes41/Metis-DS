@@ -23,8 +23,6 @@ from tests.test_recommendation_context_v3 import response_for
 
 def interrupted(tmp_path,production_console,monkeypatch):
     console,users,_,_ = _system(tmp_path,production_console=production_console)
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=True)
     actor = users['researcher']['account_id']
     sid = console.receive_source(actor_id=actor,filename='reuse.html',content_type='text/html',
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p><h1>Drie</h1><p>Was dagelijks de handen.</p></body></html>',
@@ -95,6 +93,7 @@ def test_invalid_committed_evidence_stops_before_model_work(tmp_path,production_
     ref=attempt['diagnostic']['source_views_ref']
     source=_staged_source(console, sid)
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         if damage=='missing':
             con.execute('DELETE FROM workflow.formation_source_views WHERE views_id=%s',(ref['views_id'],))
         elif damage=='payload':
@@ -121,6 +120,7 @@ def test_old_unmarked_context_is_prepared_once_without_reextracting_or_losing_wo
     # Simulate the precise pre-#839 durable shape: input/results/plan exist,
     # source-view marker and table row have never been recorded.
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=payload #- '{diagnostic,source_views_ref}' WHERE attempt_id=%s",(attempt['attempt_id'],))
         con.execute("DELETE FROM workflow.processing_checkpoints WHERE attempt_id=%s AND phase='source_views_pinned'",(attempt['attempt_id'],))
         con.execute('DELETE FROM workflow.formation_source_views WHERE views_id=%s',(attempt['diagnostic']['source_views_ref']['views_id'],))
@@ -197,6 +197,9 @@ def test_source_view_acceptance_is_atomic_unique_and_claim_fenced(tmp_path,produ
     from tests.test_formation_task_store_postgres import prepared,checkpoint_context
     console,envelope,data=prepared(tmp_path,production_console)
     writer=checkpoint_context(console,envelope,data)
+    with console.workflow_document_store._connect() as con:
+        con.execute("DELETE FROM workflow.formation_source_views WHERE views_id=%s",
+                    (envelope['processing_attempts'][0]['diagnostic']['source_views_ref']['views_id'],))
     payload=prepare(stored_extraction(envelope)).payload
     def retain():
         with writer._locked() as (con,active):

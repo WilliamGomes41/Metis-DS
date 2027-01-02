@@ -4,6 +4,7 @@
 # release-control-evidence: toegang kwaliteit metrics slop releasebewijs
 """
 
+from tests.document_admission_support import admit_test_document
 from tests.ko_review_fixture_support import affirmative_assessment
 from contextlib import contextmanager
 from copy import deepcopy
@@ -103,7 +104,7 @@ def test_source_command_cost_is_independent_of_retained_history_and_other_docume
         # Independent metadata/events/bindings, not an alternative candidate creator.
         for number in range(24):
             other = f'independent-document-{number}'
-            documents.write_bundle(envelope=_envelope(other, author['account_id'], reviewer['account_id']))
+            admit_test_document(documents, envelope=_envelope(other, author['account_id'], reviewer['account_id']))
         with reviews.buffered():
             for number in range(1000):
                 reviews.append_event(event_type='independent-audit', object_id='independent-object',

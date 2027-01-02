@@ -1,4 +1,4 @@
-"""Child process shared by the current and pinned pre-D5 rollback checkout."""
+"""Run each pinned application against the same disposable PostgreSQL state."""
 import base64
 import hashlib
 import io
@@ -26,7 +26,6 @@ from src.workflows.workflow_badge_counts_postgres_v1 import (
     FastBadgePostgresCompleteWorkflowAzureAuthoritativePublicationConsole as Azure,
     FastBadgePostgresCompleteWorkflowDurablePublicationConsole as Durable,
 )
-from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter
 from tests.complete_workflow_support import complete_console
 from tests.semantic_fixture_support import bind_fixture_selections
 from tests.test_live_v1_working_v2_v1 import _complete_review
@@ -58,30 +57,6 @@ def main():
     console = complete_console(root, config, console_cls=Azure if payload['kind'] == 'azure' else Durable,
                                immutable_source_store=source)
     bind_fixture_selections(console)
-    if payload['legacy']:
-        # The pinned pre-D6a helper did not run ASGI startup itself.
-        console.reconcile_durable_publications()
-    if payload['legacy']:
-        # Prove startup actually replaced the poisoned copies from PG, rather
-        # than inferring that rebuilding happens from constructor source alone.
-        runtime = root / 'runtime'
-        envelopes = {row['snapshot_id']: row for row in console.workflow_document_store.list_envelopes()}
-        copied = json.loads((runtime / 'envelopes.json').read_text())
-        assert copied == envelopes, {sid: sorted(key for key in set(copied.get(sid, {})) | set(row)
-            if copied.get(sid, {}).get(key) != row.get(key)) for sid, row in envelopes.items()}
-        assert json.loads((runtime / 'publish_authorizations.json').read_text()) == console.workflow_review_store.read_bindings()
-        ledger = [json.loads(line) for line in (runtime / 'review_ledger.jsonl').read_text().splitlines() if line.strip()]
-        assert ledger == console.workflow_review_store.read_events()
-        projection = [json.loads(line) for line in (runtime / 'published_projection.jsonl').read_text().splitlines() if line.strip()]
-        assert projection == console._projection_from_authority()
-        releases = 0
-        for sid in envelopes:
-            release = console._durable_release_for_snapshot(sid)
-            if release is not None:
-                manifest = runtime / 'release_manifests' / (release['release_id'] + '.json')
-                assert json.loads(manifest.read_text()) == console._manifest_from_release(release)
-                releases += 1
-        assert releases == 2
     accounts, sid = payload['accounts'], payload['snapshot_id']
     _complete_review(console, reviewer_id=accounts['reviewer']['account_id'], snapshot_id=sid)
     result = console.publish(actor_id=accounts['publisher']['account_id'], snapshot_id=sid)
@@ -104,10 +79,9 @@ def main():
                               expected_release_id=result['release_id'], reason='D5 rollback proof')
     withdrawn = api()
     assert not withdrawn['documents']
-    state = PostgresWorkflowRecoveryAdapter(console.canonical_publication_store).export_state()
     assert read_events(console._ledger_path) == console.workflow_review_store.read_events()
     assert not object_reads, object_reads
-    Path(sys.argv[2]).write_text(json.dumps({'state': state, 'published': published,
+    Path(sys.argv[2]).write_text(json.dumps({'published': published,
                                            'withdrawn': withdrawn, 'object_reads': object_reads}))
 
 

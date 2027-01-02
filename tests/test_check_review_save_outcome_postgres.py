@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+from tests.document_admission_support import admit_test_document
 import json
 import os
 import subprocess
@@ -35,7 +36,7 @@ def _seed(dsn):
             "INSERT INTO workflow.accounts(account_id,username,display_name,roles,password_salt,password_hash,created_at) "
             "VALUES(%s,%s,%s,%s,%s,%s,CURRENT_TIMESTAMP)",
             (account_id, "reviewer-974", "Reviewer 974", ["reviewer"], "salt", "hash"))
-    store.write_bundle(envelope=_envelope(snapshot_id=snapshot_id, token="ab12", account_id=account_id,
+    admit_test_document(store, envelope=_envelope(snapshot_id=snapshot_id, token="ab12", account_id=account_id,
                                           reviewer=True), objects=None)
     with store._connect() as con:
         for index, at in enumerate(("2026-11-04T09:12:10Z", "2026-11-04T09:20:00Z")):

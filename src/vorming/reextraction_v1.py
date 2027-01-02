@@ -120,12 +120,11 @@ def reextract_unpublished(console, *, actor_id, snapshot_id, attempt_id, deadlin
         envelope = deepcopy(console._processing_command_envelope(snapshot_id, attempt_id=attempt_id))
         account = authorize(console, actor_id, envelope)
         require_annotation_command(envelope)
-    if '_document_inputs' in envelope:
-        # Check ownership before loading source data. The execution read refreshes
-        # the attempt, so its claim is checked again before processing.
-        if attempt_id is not None:
-            _active_attempt(envelope, attempt_id, claim_token)
-        envelope = console.workflow_document_store.processing_execution_input(envelope)
+    # Check ownership before loading source data. The execution read refreshes
+    # the attempt, so its claim is checked again before processing.
+    if attempt_id is not None:
+        _active_attempt(envelope, attempt_id, claim_token)
+    envelope = console.workflow_document_store.processing_execution_input(envelope)
     if attempt_id is None and envelope.get("publication_eligibility") == PRE_REVIEW_BLOCKED:
         return console.retry_pre_review(actor_id=actor_id, snapshot_id=snapshot_id, command_id=uuid.uuid4().hex)
     if (envelope["class"] == "beslisboom" and not has_recorded_route(envelope)
@@ -176,10 +175,9 @@ def reextract_unpublished(console, *, actor_id, snapshot_id, attempt_id, deadlin
         review_policy=envelope.get("review_policy") or None,
     )
     prepared_envelope = deepcopy(envelope)
-    if '_document_inputs' in envelope:
-        # Source-only legacy input is a read projection. Committed runs
-        # already belong to the archive; this producer emits only its run.
-        prepared_envelope.pop('quality_processing_runs',None)
+    # Source-only input is a read projection. Committed runs
+    # already belong to the archive; this producer emits only its run.
+    prepared_envelope.pop('quality_processing_runs',None)
     if attempt_id is not None and attempt.get("kind") == "resume":
         objects = preserve_unchanged(objects, console.snapshot_objects(snapshot_id))
     if review_path_for_klasse(envelope["class"]) != "boom":
@@ -214,8 +212,7 @@ def reextract_unpublished(console, *, actor_id, snapshot_id, attempt_id, deadlin
     # Full source/replay/quality preparation is finished before the outer
     # document transaction. The commit receives only refs and observations.
     progress_made, stop_input = _completion_evidence(envelope, prepared_envelope)
-    if '_document_inputs' in prepared_envelope:
-        prepared_envelope = console.workflow_document_store.prepare_producer_inputs(prepared_envelope)
+    prepared_envelope = console.workflow_document_store.prepare_producer_inputs(prepared_envelope)
     return _activate(
         console, source, prepared_envelope, objects, review_card_preparation,
         replay_record=replay_record, progress_made=progress_made, stop_input=stop_input,
@@ -270,6 +267,4 @@ def _activate(console, source: _SourceRevision, prepared_envelope, objects, revi
         )
     if attempt_id is not None:
         observe('processing_finished', snapshot_id, stored)
-    if '_document_inputs' in prepared_envelope:
-        return console._receipt(console._envelope(snapshot_id))
-    return console._receipt(prepared_envelope)
+    return console._receipt(console._envelope(snapshot_id))

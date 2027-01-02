@@ -112,8 +112,7 @@ def prepare_review_source_views(self, *, actor_id, snapshot_id, expected_revisio
     """
     envelope = deepcopy(self._envelope(snapshot_id))
     source_selection_authorization_v1.authorize(self, actor_id, envelope)
-    if '_document_inputs' in envelope:
-        envelope = self.workflow_document_store.source_input(envelope)
+    envelope = self.workflow_document_store.source_input(envelope)
     self._require_mutable_working_revision(snapshot_id)
     if not expected_revision or self.objects_revision(snapshot_id) != expected_revision:
         raise ConsoleError(SNAPSHOT_OBJECT_WRITE_CONFLICT)

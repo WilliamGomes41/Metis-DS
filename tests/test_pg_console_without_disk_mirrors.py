@@ -243,7 +243,7 @@ def _normalise(state, root):
     return visit(state)
 
 
-def _run(config, root, guard, monkeypatch, checkpoints, completed, expected=None, console_kind="durable", historical=False):
+def _run(config, root, guard, monkeypatch, checkpoints, completed, expected=None, console_kind="durable"):
     source = MemorySourceStore()
     canonical = PostgresCanonicalPublicationStore(config)
     adapter = PostgresWorkflowRecoveryAdapter(canonical)
@@ -318,9 +318,6 @@ def _run(config, root, guard, monkeypatch, checkpoints, completed, expected=None
             return accounts
         accounts = step("accounts-and-session", accounts_and_session)
         def ingest(version, prior=None):
-            if historical:
-                from tests.historical_receipt_support import historical_receipt
-                historical_receipt(patch, tasks=False)
             return console.ingest(actor_id=accounts["researcher"]["account_id"],
                 filename=f"d4-v{version}.html", data=HTML_FIXTURE.read_bytes() + f"<!-- D4 v{version} -->".encode(),
                 content_type="text/html", ingest_kind="new_version" if prior else "new",

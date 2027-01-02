@@ -2,7 +2,6 @@
 
 # release-control-evidence: scope/belofte kwaliteit toegang releasebewijs
 """
-from tests.historical_document_inputs import seed_compact_history
 from tests.test_operational_document_inputs_postgres import incomplete_document  # noqa: F401
 
 
@@ -68,13 +67,13 @@ def test_http_partial_formation_does_not_reload_25mb_processing_history(incomple
     store = console.workflow_document_store
     obj = selected(console, sid)
     envelope = store.get_envelope(sid)
-    runs = deepcopy(envelope['quality_processing_runs'])
+    runs = store.processing_history_input(sid)['quality_processing_runs']
     retained = {**deepcopy(runs[0]), 'run_id': 'retained-fixture-history',
                 'raw_processing_evidence': 'synthetic retained evidence ' * 1000000}
     envelope['quality_processing_runs'] = [retained, *runs]
-    store.write_bundle(envelope=envelope)
+    store.write_bundle(envelope=store.prepare_producer_inputs(envelope))
     with store._connect() as con:
-        size = con.execute('SELECT octet_length(envelope_payload::text) AS n FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()['n']
+        size = con.execute('SELECT max(octet_length(payload_text)) AS n FROM workflow.processing_archives WHERE snapshot_id=%s', (sid,)).fetchone()['n']
     assert size > 25000000
     before = deepcopy(console.snapshot_objects(sid))
     status_before = console.processing_status(sid)
@@ -99,7 +98,6 @@ def test_compact_document_assessment_uses_captured_immutable_inputs_without_full
     console, sid, _, reviewer = incomplete_document
     store = console.workflow_document_store
     expected = console.processing_status(sid)
-    seed_compact_history(store, sid)
     with console.document_read_operation(), monkeypatch.context() as forbidden:
         def no_archive_reload(*args, **kwargs):
             raise AssertionError('Prepared document scope reads its captured immutable inputs')
@@ -119,7 +117,6 @@ def test_complete_document_attempts_remain_bound_to_captured_snapshot(incomplete
     from src.console_presentation_v1 import _review_formation_notice
     console, sid, author, reviewer = incomplete_document
     store = console.workflow_document_store
-    seed_compact_history(store, sid)
     expected = console.processing_status(sid)
     native = store.formation_input
     changed = []

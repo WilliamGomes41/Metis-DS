@@ -182,18 +182,15 @@ def _legacy_fixture(console, sid):
                        "text_sha256": stable_hash(text), "locator": deepcopy(fragment["source_locator"])}]}
         stamp_canonical_hashes(row)
     install_fixture_history(console, sid, rows, predates_annotation=True)
-    legacy = deepcopy(envelope)
-    for key in ("decision_tree_formation", "decision_tree_construction"):
-        legacy.pop(key)
-    legacy["decision_unit_contract"] = LEGACY_CONTRACT
-    console._envelopes[sid] = legacy
-    console._save_envelopes()
-    return legacy
+    legacy = dict(envelope, decision_unit_contract=LEGACY_CONTRACT)
+    console.workflow_document_store.write_bundle(envelope=legacy)
+    historical = console._processing_history_envelope(sid)
+    for key in ("decision_tree_formation", "decision_tree_construction", "tree_source_route"):
+        historical.pop(key, None)
+    return historical
 
 
 def test_retired_route_work_stays_readable_but_is_never_re_formed(tmp_path, monkeypatch, *, production_console):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=True)
     console = _console(tmp_path, production_console=production_console)
     accounts = _accounts(console)
     sid = ingest(console, accounts)["snapshot_id"]

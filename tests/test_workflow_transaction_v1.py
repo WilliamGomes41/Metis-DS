@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from tests.document_admission_support import admit_test_document
 from tests.ko_review_fixture_support import affirmative_assessment
 
 from copy import deepcopy
@@ -119,7 +120,7 @@ def _stores(config: PostgresCanonicalConfig) -> tuple[PostgresConcurrentWorkflow
     identity.create_account(_account(reviewer, "reviewer", ["reviewer"]))
     documents = PostgresConcurrentWorkflowDocumentStore(config)
     reviews = PostgresWorkflowReviewStore(config)
-    documents.write_bundle(envelope=_envelope("snap-atomic", uploader, reviewer), objects=_objects())
+    admit_test_document(documents, envelope=_envelope("snap-atomic", uploader, reviewer), objects=_objects())
     bind_workflow_stores(documents, reviews)
     return documents, reviews, uploader, reviewer
 
@@ -146,7 +147,7 @@ def test_cross_store_failure_rolls_back_document_authorization_and_review_event(
     workflow_postgres: PostgresCanonicalConfig,
 ) -> None:
     documents, reviews, uploader, reviewer = _stores(workflow_postgres)
-    changed_envelope = _envelope("snap-atomic", uploader, reviewer)
+    changed_envelope = documents.get_envelope("snap-atomic")
     changed_envelope["title"] = "Changed title"
     changed_objects = documents.list_document_objects("snap-atomic")
     changed_objects[0]["text"] = "Changed A"
@@ -181,7 +182,7 @@ def test_cross_store_success_commits_all_workflow_state_together(
     workflow_postgres: PostgresCanonicalConfig,
 ) -> None:
     documents, reviews, uploader, reviewer = _stores(workflow_postgres)
-    changed_envelope = _envelope("snap-atomic", uploader, reviewer)
+    changed_envelope = documents.get_envelope("snap-atomic")
     changed_envelope["title"] = "Committed title"
     changed_objects = documents.list_document_objects("snap-atomic")
     changed_objects[0]["text"] = "Committed A"

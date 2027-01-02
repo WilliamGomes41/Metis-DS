@@ -11,11 +11,10 @@ from src.workflows.workflow_transaction_v1 import workflow_transaction_active
 from tests.test_a09_source_repair import setup_repair, assert_complete, PASSWORD
 from fastapi.testclient import TestClient
 from contextlib import contextmanager
-import json
 import pytest
 from src.operations_console_v1 import ConsoleError
 from src.review.review_ledger import read_events
-from tests.test_prepared_review_batches import durable
+from tests.test_prepared_review_batches import change_review_input, durable
 
 
 def command_for(console, sid, obj, reviewer, units):
@@ -76,9 +75,6 @@ def test_complete_http_repair_prepares_before_transaction(tmp_path, monkeypatch,
 @pytest.mark.parametrize('change', ['role', 'identity', 'roster', 'policy', 'source',
                                    'unrelated_object', 'unrelated_without_epochs', 'retained_version'])
 def test_current_dependency_change_preserves_concurrent_winner(tmp_path, monkeypatch, production_console, change):
-    if change in {'roster', 'policy', 'source'}:
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=False)
     console, sid, obj, reviewer, fresh = setup_repair(tmp_path, production_console=production_console)
     units = console.source_units(snapshot_id=sid, object_id=obj['object_id'])
     if change == 'retained_version':
@@ -95,13 +91,8 @@ def test_current_dependency_change_preserves_concurrent_winner(tmp_path, monkeyp
                 con.execute("UPDATE workflow.accounts SET roles=ARRAY['researcher']::text[] WHERE account_id=%s", (reviewer['account_id'],))
             elif change == 'identity':
                 con.execute("UPDATE workflow.accounts SET display_name='Changed' WHERE account_id=%s", (reviewer['account_id'],))
-            elif change == 'roster':
-                con.execute('DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s', (sid,))
-                con.execute("UPDATE workflow.documents SET envelope_payload=jsonb_set(envelope_payload,'{named_reviewers}', '[]'::jsonb,true),review_read_envelope=NULL WHERE snapshot_id=%s", (sid,))
-            elif change == 'policy':
-                con.execute("UPDATE workflow.documents SET envelope_payload=jsonb_set(envelope_payload,'{review_policy}',%s::jsonb,true),review_read_envelope=NULL WHERE snapshot_id=%s", (json.dumps({'contract':'changed'}), sid))
-            elif change == 'source':
-                con.execute("UPDATE workflow.documents SET source_sha256=%s,envelope_payload=jsonb_set(envelope_payload,'{sha256}',%s::jsonb,true),review_read_envelope=NULL WHERE snapshot_id=%s", ('0' * 64, json.dumps('0' * 64), sid))
+            elif change in {'roster', 'policy', 'source'}:
+                change_review_input(con, sid, change)
             elif change == 'retained_version':
                 con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{metadata,w1_concurrent}', 'true'::jsonb,true) WHERE snapshot_id=%s AND object_id=%s AND object_version=%s", (sid, obj['object_id'], obj['object_version']))
             else:

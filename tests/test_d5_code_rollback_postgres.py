@@ -27,6 +27,7 @@ from tests.test_workflow_chain_recovery_v1 import _install_schema
 from src.review.review_ledger import unregister_backend
 
 ROLLBACK = '629d63c5f2ba8781f7b2c1307e8011c6476b63e2'
+COMPACT_ROLLBACK = 'cfbd9e1cec8913001ae7c26886ea4950e703d5c3'
 ANNOTATION_ROLLBACK = '3da47aa158d453d103e25097676e4dcbe63f609a'
 
 
@@ -89,17 +90,18 @@ console.execute_source_selection(**scope, attempt=attempt)
 @pytest.mark.parametrize('kind', CONSOLES)
 def test_code_rollback_rebuilds_copies_and_preserves_pg_and_product_api(complete_postgres, tmp_path, monkeypatch, kind):
     root = tmp_path / 'runtime-root'
-    checkout = tmp_path / 'rollback-checkout'
-    checkout.mkdir()
-    archive = subprocess.run(['git', 'archive', ROLLBACK], cwd=ROOT, check=True, capture_output=True).stdout
-    with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
-        bundle.extractall(checkout, filter='data')
+    def checkout(commit):
+        path = tmp_path / commit
+        path.mkdir()
+        archive = subprocess.check_output(['git', 'archive', commit], cwd=ROOT)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
+            bundle.extractall(path, filter='data')
+        return path
+
     try:
-        context, guard = _scenario(complete_postgres, root, monkeypatch, kind, historical=True)
+        context, guard = _scenario(complete_postgres, root, monkeypatch, kind)
         console, accounts = context['console'], context['accounts']
         with guard.installed(monkeypatch):
-            from tests.historical_receipt_support import historical_receipt
-            historical_receipt(monkeypatch, tasks=False)
             receipt = console.ingest(actor_id=accounts['researcher']['account_id'],
                 filename='rollback-successor.html', data=HTML_FIXTURE.read_bytes() + b'<!-- rollback -->',
                 content_type='text/html', ingest_kind='new_version',
@@ -112,8 +114,8 @@ def test_code_rollback_rebuilds_copies_and_preserves_pg_and_product_api(complete
             snapshot_id=receipt['snapshot_id'],
             blobs={key: base64.b64encode(value).decode() for key, value in context['source'].blobs.items()})))
         outcomes = []
-        for name, code in (('current', ROOT), ('rollback', checkout)):
-            if name == 'rollback':
+        for name, code in (('current', ROOT), ('legacy', checkout(ROLLBACK)), ('rollback', checkout(COMPACT_ROLLBACK))):
+            if name != 'current':
                 _install_schema(complete_postgres.dsn)  # Fixture-owned empty target only.
                 context['adapter'].restore_state(before)
                 runtime = root / 'runtime'
@@ -126,14 +128,26 @@ def test_code_rollback_rebuilds_copies_and_preserves_pg_and_product_api(complete
                 for row in before['tables']['publication_releases']:
                     (runtime / 'release_manifests' / (row['release_id'] + '.json')).write_text('{"stale":true}\n')
             data = json.loads(payload.read_text())
-            data['legacy'] = name == 'rollback'
+            data['legacy'] = name == 'legacy'
             payload.write_text(json.dumps(data))
             output = tmp_path / f'{name}.json'
             env = {**os.environ, 'PYTHONPATH': str(code), 'TZ': 'UTC'}
             result = subprocess.run([sys.executable, str(ROOT / 'tests/d5_rollback_support.py'), str(payload), str(output)],
                                     cwd=code, env=env, capture_output=True, text=True, timeout=90)
+            if name == 'legacy':
+                # The pre-D5 writer owns only inline envelopes. 1/1 must reject
+                # that reader before any mutation, including with stale mirrors.
+                assert result.returncode != 0 and 'workflow_document_cutover_not_prepared' in result.stderr, result.stderr[-3000:]
+                assert context['adapter'].export_state()['workflow_tables'] == before['workflow_tables']
+                continue
             assert result.returncode == 0, result.stderr[-5000:]
             raw = json.loads(output.read_text())
+            # Compare both application versions with one independent exporter.
+            raw['state'] = context['adapter'].export_state()
+            if name == 'rollback':
+                for file in MIRROR_NAMES:
+                    assert (runtime / file).read_text() == '{"stale":true}\n'
+
             prior_events = {row['event_id']: row for row in before['workflow_tables']['review_events']}
             actual_events = {row['event_id']: row for row in raw['state']['workflow_tables']['review_events']}
             assert prior_events.keys() <= actual_events.keys()
@@ -150,37 +164,15 @@ def test_code_rollback_rebuilds_copies_and_preserves_pg_and_product_api(complete
             for event in new_approvals:
                 assert event['snapshot_id'] == receipt['snapshot_id']
                 for details in (event['details'], event['event_payload']['details']):
-                    if name == 'current':
-                        assert all(details[key] == value for key, value in decision_evidence.items())
-                    else:
-                        assert not decision_evidence.keys() & details.keys()
-            # KO-5 stops the obsolete envelope tick; the pinned image still
-            # writes it for this one approval. Validate both behaviors before
-            # comparing all remaining durable/product state exactly.
+                    assert all(details[key] == value for key, value in decision_evidence.items())
             prior_envelope = next(row['envelope_payload'] for row in before['workflow_tables']['documents']
                                   if row['snapshot_id'] == receipt['snapshot_id'])
             actual_envelope = next(row['envelope_payload'] for row in raw['state']['workflow_tables']['documents']
                                    if row['snapshot_id'] == receipt['snapshot_id'])
             assert prior_envelope.get('review_passes', {}) == {}
-            if name == 'current':
-                assert ('review_passes' in actual_envelope) == ('review_passes' in prior_envelope)
-                assert actual_envelope.get('review_passes') == prior_envelope.get('review_passes')
-            else:
-                from datetime import datetime
-                assert len(new_approvals) == 1
-                expected_actor = accounts['reviewer']['account_id']
-                assert new_approvals[0]['details']['reviewer_id'] == expected_actor
-                passes = actual_envelope['review_passes']
-                assert set(passes) == {expected_actor}
-                tick = passes[expected_actor]
-                assert set(tick) == {'at', 'passed', 'object_id'}
-                assert tick['passed'] is True
-                assert tick['object_id'] == new_approvals[0]['object_id']
-                assert isinstance(tick['at'], str) and tick['at']
-                assert datetime.fromisoformat(tick['at'].replace('Z', '+00:00')).tzinfo is not None
+            assert ('review_passes' in actual_envelope) == ('review_passes' in prior_envelope)
+            assert actual_envelope.get('review_passes') == prior_envelope.get('review_passes')
             outcome = _normalise(raw, root)
-            # The pinned writer predates explicit document scope. Compare every
-            # pre-existing audit unchanged and isolate only the new decision.
             existing = {e['event_id']: e for e in before['tables']['audit_events']}
             actual = {e['event_id']: e for e in raw['state']['tables']['audit_events']}
             assert {key: actual[key] for key in existing} == existing
@@ -189,71 +181,21 @@ def test_code_rollback_rebuilds_copies_and_preserves_pg_and_product_api(complete
             assert publication['entity_type'] == 'release'
             assert publication['details']['snapshot_id'] == receipt['snapshot_id']
             assert 'object_release' not in publication['details']
-            if name == 'current':
-                assert publication['details'].pop('release_scope') == 'document'
-            else:
-                assert 'release_scope' not in publication['details']
-            compared_envelope = next(row['envelope_payload'] for row in outcome['state']['workflow_tables']['documents']
-                                     if row['snapshot_id'] == receipt['snapshot_id'])
-            if name == 'rollback':
-                if 'review_passes' in prior_envelope:
-                    compared_envelope['review_passes'] = prior_envelope['review_passes']
+            assert publication['details']['release_scope'] == 'document'
+            from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
+            previous_payloads = {r['authorization_id']: r['authorization_payload']
+                                 for r in before['workflow_tables']['publish_authorizations']}
+            for row in raw['state']['workflow_tables']['publish_authorizations']:
+                binding_payload = row['authorization_payload']
+                assert PostgresWorkflowReviewStore._binding_projection(binding_payload) == PostgresWorkflowReviewStore._binding_projection(row)
+                if row['authorization_id'] in previous_payloads:
+                    assert binding_payload == previous_payloads[row['authorization_id']]
                 else:
-                    compared_envelope.pop('review_passes')
-            if name == 'current':
-                new_approval_ids = {row['event_id'] for row in new_approvals}
-                for event in outcome['state']['workflow_tables']['review_events']:
-                    if event['event_id'] in new_approval_ids:
-                        for details in (event['details'], event['event_payload']['details']):
-                            for key in decision_evidence:
-                                details.pop(key)
-            # This is a rollback proof for legacy, unpinned documents. Format 8
-            # adds formation/source backup records that the pinned binary
-            # cannot export. Compare the common durable/product state exactly;
-            # never interpret this legacy scenario as a rollback of proof-v3.
-            state = outcome['state']
-            if name == 'current':
-                assert state.pop('workflow_recovery_version') == 14
-                # This old-binary comparison covers pre-deletion work only.
-                # Never discard nonempty deletion history to manufacture parity.
-                assert state['workflow_tables'].pop('test_document_deletions') == []
-                assert state['workflow_tables'].pop('deleted_test_snapshots') == []
-                assert all(not row['envelope_payload'].get('prose_transitions')
-                           for row in raw['state']['workflow_tables']['documents'])
-                # v12 now exports the complete existing decision payload. The
-                # pinned v7 binary cannot export this column. Validate it
-                # independently before comparing their common projection.
-                from src.workflows.workflow_review_postgres_v1 import PostgresWorkflowReviewStore
-                previous_payloads = {r['authorization_id']: r['authorization_payload']
-                                     for r in before['workflow_tables']['publish_authorizations']}
-                for row in raw['state']['workflow_tables']['publish_authorizations']:
-                    binding_payload = row['authorization_payload']
-                    assert PostgresWorkflowReviewStore._binding_projection(binding_payload) == PostgresWorkflowReviewStore._binding_projection(row)
-                    if row['authorization_id'] in previous_payloads:
-                        assert binding_payload == previous_payloads[row['authorization_id']]
-                    else:
-                        assert all(binding_payload[key] == value for key, value in decision_evidence.items())
-                for row in state['workflow_tables']['publish_authorizations']:
-                    row.pop('authorization_payload')
-                formation = state.pop('formation_recovery')
-                assert formation['version'] == 9
-                for table in ('annotation_sets','annotation_versions','annotation_heads','annotation_commands',
-                              'annotation_structure_confirmations','annotation_section_coverage','annotation_round_events',
-                              'annotation_document_context',
-                              'annotation_seals','annotation_build_commands'):
-                    assert formation['tables'][table] == []  # Legacy work is never silently taken over.
-                assert not formation['tables']['formation_evidence_roots']
-                assert all(d['formation_evidence_id'] is None for d in formation['documents'])
-            else:
-                assert state.pop('workflow_recovery_version') == 7
-                assert 'formation_recovery' not in state
-            for row in outcome['state']['workflow_tables']['document_objects']:
-                # WP6 updates retained rows; the pinned full-set writer deletes
-                # and reinserts them, resetting this physical write counter.
-                # Object versions/hashes, existing audit evidence and every other
-                # durable field remain in the exact comparison below.
-                assert type(row['revision']) is int and row['revision'] >= 1
-                row.pop('revision')
+                    assert all(binding_payload[key] == value for key, value in decision_evidence.items())
+            formation = raw['state']['formation_recovery']
+            assert formation['tables']['formation_evidence_roots']
+            assert all(d['processing_storage_version'] == d['document_storage_version'] == 1
+                       for d in formation['documents'])
             outcomes.append(outcome)
         assert outcomes[0] == outcomes[1]
         assert not guard.rows

@@ -150,8 +150,6 @@ def test_retired_entrypoints_and_duplicate_completion_sets_stay_absent():
 
 
 def test_contradictory_mirrors_neither_approve_nor_seal_current_work(tmp_path, production_console, monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     from tests.semantic_fixture_support import install_fixture_history
     from src.integrity_kernel import schema_errors
     from src.review.review_duty_v1 import review_stage, FIRST_REVIEW

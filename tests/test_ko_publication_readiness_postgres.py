@@ -9,6 +9,7 @@
 from copy import deepcopy
 
 import pytest
+from tests.document_admission_support import admit_test_document
 
 from src.integrity_kernel import stamp_canonical_hashes
 from src.publication.publication_readiness_v1 import (
@@ -173,13 +174,13 @@ def test_native_badge_sql_and_prepared_cards_share_final_statuses(tmp_path, *, p
         objects = [_object(sid, 0, object_type='document', validation_status='approved'),
                    _object(sid, 1, object_type='definition', validation_status=status)]
         envelope = _envelope(sid, '0' * 32, account_id)
-        console.workflow_document_store.write_bundle(envelope=envelope, objects=objects)
+        admit_test_document(console.workflow_document_store, envelope=envelope, objects=objects)
         inputs[sid] = {'envelope': envelope, 'objects': objects}
         expected[sid] = status not in ('approved', 'rejected', 'superseded')
     sid = original_sid + '-document-only'
     objects = [_object(sid, 0, object_type='document', validation_status='needs_review')]
     envelope = _envelope(sid, '0' * 32, account_id)
-    console.workflow_document_store.write_bundle(envelope=envelope, objects=objects)
+    admit_test_document(console.workflow_document_store, envelope=envelope, objects=objects)
     inputs[sid] = {'envelope': envelope, 'objects': objects}
     expected[sid] = False
 

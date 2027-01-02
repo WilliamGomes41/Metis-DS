@@ -38,17 +38,26 @@ def completion_probe(tmp_path, monkeypatch, name, *args):
 
 @pytest.mark.parametrize('profile', ['initial', 'history', 'history_incomplete'])
 def test_native_post_baseline(tmp_path, production_console, production_app, monkeypatch, profile):
-    # This benchmark mutates inline replay to construct its historical baseline.
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     # Keep one scenario owner: the opt-in multi-size harness also serves CI.
     harness = Path(__file__).resolve().parents[1] / 'evidence/review-integrated-888/benchmark.py'
     namespace = runpy.run_path(str(harness))
-    monkeypatch.setenv('REVIEW_POST_PROFILE', profile)
+    if profile == 'history_incomplete':
+        # The provider rejects SECOND only at the start of its own task.
+        from tests import test_review_formation_problems as fixture
+        receive = fixture.received
+
+        def separate_task(*args, source_html, **options):
+            paragraph = f"<p>{fixture.SECOND}</p>".encode()
+            assert source_html.count(paragraph) == 1
+            source_html = source_html.replace(paragraph, b"<h1>Controle</h1>" + paragraph + b"<h1>Overige</h1>")
+            return receive(*args, source_html=source_html, **options)
+
+        monkeypatch.setattr(fixture, "received", separate_task)
     if not os.environ.get('REVIEW_PROOF_OUTPUT'):
         monkeypatch.setenv('REVIEW_PROOF_OUTPUT', str(tmp_path / 'post-baseline.json'))
-    namespace['test_native_review_post_baseline'](
-        20, tmp_path, production_console, production_app, monkeypatch)
+    namespace['test_native_task_v1_review'](
+        tmp_path, production_console, production_app, monkeypatch, profile == 'history_incomplete',
+        size=20, history_depth=0 if profile == 'initial' else 4)
 
 
 @pytest.mark.parametrize('incomplete', [False, True])
@@ -81,11 +90,8 @@ def test_native_task_v1_dependencies(tmp_path, production_console, production_ap
         tmp_path, production_console, production_app, monkeypatch, False, dependency=dependency)
 
 
-@pytest.mark.parametrize('storage', ['legacy', 'task-v1'])
+@pytest.mark.parametrize('storage', ['task-v1'])
 def test_native_binding_only(tmp_path, production_console, production_app, monkeypatch, storage):
-    if storage == "legacy":
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=False)
     completion_probe(tmp_path, monkeypatch, 'binding_only',
         tmp_path, production_console, production_app, monkeypatch, storage)
 

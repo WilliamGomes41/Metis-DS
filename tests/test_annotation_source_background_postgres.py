@@ -411,6 +411,20 @@ def test_source_preparation_after_retiring_old_ai_keeps_ai_fenced(production_con
             command_id='old-ai-again', expected_revision=console.objects_revision(sid))
     assert calls == [] and console.snapshot_objects(sid) == []
 
+    from src.publication.canonical_publication_postgres_v1 import PostgresCanonicalPublicationStore
+    from src.workflows.workflow_chain_recovery_v1 import PostgresWorkflowRecoveryAdapter
+    from tests.postgres_support import database, install_schema
+
+    config = console.workflow_document_store.config
+    archive = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(config)).export_state()
+    with database(config.dsn) as restored:
+        install_schema(restored.dsn)
+        target = PostgresWorkflowRecoveryAdapter(PostgresCanonicalPublicationStore(restored))
+        target.restore_state(archive)
+        tables = target.export_state()['formation_recovery']['tables']
+        for name in ('annotation_sets', 'processing_attempts'):
+            assert tables[name] == archive['formation_recovery']['tables'][name]
+
 
 def test_source_contract_change_during_conversion_rejects_pin(production_console, tmp_path, monkeypatch):
     from src.vorming import human_annotation_source_v1 as source
@@ -530,22 +544,18 @@ def test_guard_removed_after_admission_blocks_worker_before_extraction(productio
     assert not state['ready']
 
 
-@pytest.mark.parametrize('storage', ['legacy', 'v1'])
-def test_formed_replay_keeps_existing_card_and_rejects_direct_prepare(production_console, tmp_path, monkeypatch, storage):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="v1")])
+def test_formed_replay_keeps_existing_card_and_rejects_direct_prepare(production_console, tmp_path, monkeypatch, storage_pair):
     from tests.test_review_formation_problems import execute, received as received_for_formation
     from src.operations_console_v1 import ConsoleError
     from src.vorming.human_annotation_source_v1 import reserve
 
-    if storage != 'v1':
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=True)
     console, sid, author, _, _, _, _ = received_for_formation(tmp_path, production_console, monkeypatch)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     execute(console, sid, author, 'existing-formation')
     envelope = console.workflow_document_store.get_envelope(sid)
-    if storage == 'v1':
-        assert envelope['_document_inputs']['replay']
-    else:
-        assert envelope['semantic_replay']
+    assert envelope['_document_inputs']['replay']
     assert console.snapshot_objects(sid)
     revision = console.objects_revision(sid)
     with TestClient(application_for(console)) as client:

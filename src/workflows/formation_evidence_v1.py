@@ -54,7 +54,7 @@ def call_sequence(evidence):
 def human_reference(envelope):
     prepared = envelope.get('_prepared_document_write')
     pins = json.loads(prepared.next_refs_text) if isinstance(prepared, PreparedOperationalWrite) else envelope.get('_document_inputs')
-    reference = (pins or {}).get('human') if pins is not None else envelope.get('human_formation_ref')
+    reference = (pins or {}).get('human')
     if reference is not None and (not isinstance(reference, dict) or set(reference) != {'layout', 'proof_id'}
             or type(reference['layout']) is not int or reference['layout'] != 2):
         fail('human_reference_invalid')
@@ -87,6 +87,12 @@ def human_capture(con, snapshot_id, attempt_id):
     return summary, payload, entries, attempt
 
 
+def _require_active_replay(envelope, header):
+    ref = replay_reference(envelope)
+    if not ref or (ref != header['capture']['replay_ref'] and ref.get('payload_hash') != header['activation_replay_hash']):
+        fail('replay_changed')
+
+
 def retain_active_evidence(con, envelope, proof_id):
     """Ordinary curation retains immutable input, independent of new task work."""
     row = con.execute('SELECT header,sealed FROM workflow.formation_evidence_roots WHERE proof_id=%s', (proof_id,)).fetchone()
@@ -103,19 +109,13 @@ def retain_active_evidence(con, envelope, proof_id):
         if human_reference(envelope) != {'layout':2, 'proof_id':proof_id}:
             fail('human_reference_changed')
         return
-    pins=envelope.get('_document_inputs')
-    if pins is not None:
-        ref=pins.get('replay')
-        if not ref or not (ref==header['capture']['replay_ref'] or ref.get('payload_hash')==header['activation_replay_hash']):
-            fail('replay_changed')
-        return
-    if '_document_inputs' in envelope:
-        active_replay_ref=replay_reference(envelope)
-        if not active_replay_ref or not (active_replay_ref==header['capture']['replay_ref'] or active_replay_ref.get('payload_hash')==header['activation_replay_hash']):
-            fail('replay_changed')
-    elif stable_json_hash(activation_replay(envelope.get('semantic_replay') or {})) != header['activation_replay_hash']:
-        fail('replay_changed')
-    original = next((a for a in envelope.get('processing_attempts') or []
+    _require_active_replay(envelope, header)
+    attempts = envelope.get('processing_attempts') or []
+    if attempts and '_prepared_document_write' in envelope:
+        proposed = (attempts[-1].get('diagnostic') or {}).get('formation_evidence_ref')
+        if proposed and proposed.get('proof_id') != proof_id:
+            fail('activation_operation_required')
+    original = next((a for a in attempts
                      if a['attempt_id'] == header['capture']['attempt_id']), None)
     if original is not None:
         diagnostic = original.get('diagnostic') or {}
@@ -342,13 +342,10 @@ class FormationEvidence:
                 owner_envelope = self.documents.get_envelope(envelope['snapshot_id'])
                 if owner_envelope is None or source_binding(owner_envelope) != source_binding(envelope):
                     fail('source_mismatch')
-                if '_document_inputs' in owner_envelope:
-                    owner_ref=owner_envelope['_document_inputs'].get('replay')
-                    if owner_ref is None:
-                        fail('call_basis_missing')
-                    prior=self.read_processing_archive(owner_ref,envelope=owner_envelope)
-                else:
-                    prior = owner_envelope.get('semantic_replay') or {}
+                owner_ref = replay_reference(owner_envelope)
+                if owner_ref is None:
+                    fail('call_basis_missing')
+                prior = self.read_processing_archive(owner_ref, envelope=owner_envelope)
                 if replay.get('semantic_execution') != 'replay' or prior.get('identity') != identity:
                     fail('call_basis_missing')
                 expected_calls = call_sequence(prior.get('provider_evidence') or {})
@@ -555,12 +552,7 @@ def assert_activation(con, envelope):
         authorize_account(account, {'named_reviewers':reviewers})
     except ConsoleError as error:
         raise WorkflowDocumentStoreError('formation_evidence_activation_not_authorized') from error
-    if '_document_inputs' in envelope:
-        active_replay_ref=replay_reference(envelope)
-        if not active_replay_ref or not (active_replay_ref==header['capture']['replay_ref'] or active_replay_ref.get('payload_hash')==header['activation_replay_hash']):
-            fail('replay_changed')
-    elif stable_json_hash(activation_replay(envelope.get('semantic_replay') or {})) != header['activation_replay_hash']:
-        fail('replay_changed')
+    _require_active_replay(envelope, header)
     # Account lock waiting and hashing may consume the remaining lease.
     try:
         assert_active({'processing_attempts':[active_attempt]}, latest['attempt_id'], now())

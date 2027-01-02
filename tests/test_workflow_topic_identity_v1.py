@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from tests.document_admission_support import admit_test_document
 import json
 import os
 import threading
@@ -139,7 +140,7 @@ def test_concurrent_first_create_claims_one_durable_topic(topic_postgres: Postgr
     def write(store: PostgresWorkflowDocumentRuntimeStore, envelope: dict, objects: list[dict]) -> None:
         try:
             barrier.wait(timeout=5)
-            store.write_bundle(envelope=envelope, objects=objects, expected_revision="")
+            admit_test_document(store, envelope=envelope, objects=objects, expected_revision="")
         except BaseException as exc:  # pragma: no cover - asserted below
             errors.append(exc)
 
@@ -190,7 +191,7 @@ def test_failed_document_transaction_rolls_back_new_topic(topic_postgres: Postgr
     envelope["named_reviewers"] = ["missing-reviewer"]
 
     with pytest.raises(WorkflowDocumentStoreError, match="workflow_document_bundle_write_failed"):
-        store.write_bundle(envelope=envelope, objects=_objects("f"), expected_revision="")
+        admit_test_document(store, envelope=envelope, objects=_objects("f"), expected_revision="")
 
     with psycopg.connect(topic_postgres.dsn) as con:
         assert con.execute("SELECT COUNT(*) FROM workflow.topics").fetchone()[0] == 0
@@ -268,9 +269,8 @@ def test_backfill_merges_legacy_variants_without_rewriting_family(
     assert len({str(row[2]) for row in docs}) == 1
 
     runtime.verify_cutover_schema()
-    canonical = runtime.list_envelopes()
-    assert len({row["family"] for row in canonical}) == 1
-    assert len({row["topic_id"] for row in canonical}) == 1
+    with pytest.raises(psycopg.errors.RaiseException, match="document_inputs_incompatible_layout"):
+        runtime.list_envelopes()
 
     second = store.backfill_topic_identity()
     assert second["linked"] == 0

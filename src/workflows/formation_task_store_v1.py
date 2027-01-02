@@ -7,7 +7,9 @@ from copy import deepcopy
 
 from src.console_error import ConsoleError
 from src.vorming.semantic_replay_v1 import stable_json_hash
-from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError, json_text
+from src.workflows.workflow_documents_postgres_v1 import (
+    WorkflowDocumentStoreError, insert_restored_documents, json_text, restore_document_pins,
+)
 from src.workflows.review_source_records_v1 import ReviewSourceRecords
 from src.workflows.processing_archives_v1 import ProcessingArchives
 from src.workflows.processing_archive_inputs_v1 import ProcessingArchiveInputs
@@ -23,16 +25,11 @@ def integrity(value, expected, code="formation_record_integrity_failed"):
 
 
 class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, ProcessingArchives, formation_evidence_v1.FormationEvidence):
+    insert_restored_documents = staticmethod(insert_restored_documents)
+    restore_document_pins = staticmethod(restore_document_pins)
+
     def __init__(self, document_store):
         self.documents = document_store
-
-    @staticmethod
-    def validate_staged_documents_before_restore(con):
-        # The offline INSERT queued a layout-0 check while the row had no proof.
-        # Run it before attaching pins. The subsequent UPDATE queues a fresh
-        # check with the archived layout, validated before restore can commit.
-        con.execute("SET CONSTRAINTS workflow.guard_active_formation_evidence IMMEDIATE")
-        con.execute("SET CONSTRAINTS workflow.guard_active_formation_evidence DEFERRED")
 
     def retained_extraction(self, envelope, record_hash):
         from src.vorming.source_extraction_record_v1 import stored_extraction
@@ -452,7 +449,7 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
                 + ('AND a.attempt_id=%s ' if targeted else '') +
                 'LEFT JOIN workflow.processing_attempt_inputs i ON i.attempt_id=a.attempt_id '
                 'AND i.snapshot_id=a.snapshot_id AND i.record_version=a.record_version '
-                'WHERE d.snapshot_id=%s AND d.processing_storage_version=1 '
+                'WHERE d.snapshot_id=%s AND d.document_storage_version=1 AND d.processing_storage_version=1 '
                 'ORDER BY a.started_at DESC,a.attempt_id DESC LIMIT 1',
                 (for_checkpoint, attempt_id, snapshot_id) if targeted else (False, snapshot_id)).fetchone()
         if row is None:
@@ -467,12 +464,12 @@ class FormationTaskStore(ReviewSourceRecords, ProcessingArchiveInputs, Processin
 
     @staticmethod
     def lock_task_document(con, snapshot_id):
-        """Lock before choosing the writer, even for a legacy document."""
-        row = con.execute(
+        """Lock only a native receipt with task storage."""
+        return con.execute(
             'SELECT snapshot_id,source_sha256 AS sha256,source_version AS version,document_id,'
-            'state,working_revision_id,object_generation,processing_storage_version '
-            'FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE', (snapshot_id,)).fetchone()
-        return row if row and row['processing_storage_version'] == 1 else None
+            'state,working_revision_id,object_generation '
+            'FROM workflow.documents WHERE snapshot_id=%s AND document_storage_version=1 '
+            'AND processing_storage_version=1 FOR UPDATE', (snapshot_id,)).fetchone()
 
     @staticmethod
     def lock_attempt(con, snapshot_id, attempt_id):

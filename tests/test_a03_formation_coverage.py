@@ -10,7 +10,6 @@
 # release-control-evidence: releasebewijs
 """
 
-from tests.historical_receipt_support import cutover_attempts, historical_receipt
 from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 import json
@@ -19,8 +18,7 @@ import pytest
 
 from src.vorming.recoverable_formation_v1 import pending_rejections
 from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
-from src.vorming.semantic_passage_v1 import semantic_source_blocks
-from tests.test_recommendation_context_v3 import response_for, source
+from tests.test_recommendation_context_v3 import response_for
 from tests.test_recommendation_coverage_v1 import FIRST, SECOND
 from tests.test_workflow_transaction_v1 import workflow_postgres  # noqa: F401
 
@@ -101,17 +99,14 @@ def split_system(tmp_path, *, recovery=False, postgres=None, production_console)
     html = f"<html><body><h1>Aanbevelingen</h1><p>{combined}</p>"
     if recovery:
         html += f"<p>{extra}</p>"
-    # These cases deliberately mutate unsealed replay evidence from old documents.
-    with pytest.MonkeyPatch.context() as patch:
-        historical_receipt(patch, tasks=False)
-        receipt = state.ingest(actor_id=author, filename="a03.html", data=(html+"</body></html>").encode(),
+    receipt = state.ingest(actor_id=author, filename="a03.html", data=(html+"</body></html>").encode(),
             content_type="text/html", ingest_kind="new", title="A03", version="1.0", date="2026-10-11",
             live_url="", class_="richtlijn", family="test", named_reviewers=[reviewer])
     return state, receipt["snapshot_id"], author, reviewer, calls, mode, make, bind
 
 
-def inject_failure(state, sid, *, requires_review=True, spans=None):
-    envelope = deepcopy(state._envelope(sid))
+def inject_failure(state, sid, monkeypatch, *, requires_review=True, spans=None):
+    envelope = deepcopy(state._formation_envelope(sid))
     proposal = envelope["semantic_replay"]["proposal"]
     selected = [s for o in proposal["objects"] for s in o["spans"]]
     block = selected[0]["block_id"]
@@ -122,7 +117,8 @@ def inject_failure(state, sid, *, requires_review=True, spans=None):
     evidence["formation_incomplete"] = True
     evidence["pending_rejections"] = [failure]
     evidence.setdefault("formation", {}).setdefault("rejections", []).append(deepcopy(failure))
-    state._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
+    from tests.formation_input_fault import inject_assessment
+    inject_assessment(monkeypatch, envelope)
     return deepcopy(evidence)
 
 
@@ -136,26 +132,26 @@ def candidates(state, sid):
     return [o for o in state.snapshot_objects(sid) if o.get("proposed_object_type") == "recommendation"]
 
 
-def test_reviewed_split_closes_formation_blocker(tmp_path, *, production_console):
+def test_reviewed_split_closes_formation_blocker(tmp_path, monkeypatch, *, production_console):
     state, sid, _, reviewer, _, _, _, _ = split_system(tmp_path, production_console=production_console)
-    history = inject_failure(state, sid)
+    history = inject_failure(state, sid, monkeypatch)
     objects = candidates(state, sid)
     assert len(objects) == 2
     approve(state, sid, reviewer, objects[0])
     assert "source_formation_incomplete" in state.publication_readiness(sid)["blockers"]
     approve(state, sid, reviewer, objects[1])
     assert "source_formation_incomplete" not in state.publication_readiness(sid)["blockers"]
-    assert state._envelope(sid)["semantic_replay"]["provider_evidence"] == history
+    assert state._formation_envelope(sid)["semantic_replay"]["provider_evidence"] == history
 
 
 @pytest.mark.parametrize("status", ["linked_as_support", "used_as_context"])
 @pytest.mark.parametrize("origin", ["extract", "review"])
-def test_automatic_disposition_cannot_resolve_review_required_failure(tmp_path, status, origin, *, production_console):
+def test_automatic_disposition_cannot_resolve_review_required_failure(tmp_path, status, origin, monkeypatch, *, production_console):
     from src.vorming.recoverable_formation_v1 import incomplete
     from src.vorming.passage_register_v1 import passage_register_record
     from src.vorming.source_containers_v1 import source_accountability
     state, sid, _, _, _, _, _, _ = split_system(tmp_path, production_console=production_console)
-    history = inject_failure(state, sid)
+    history = inject_failure(state, sid, monkeypatch)
     objects = deepcopy(state.snapshot_objects(sid))
     # Synthetic read input isolates an extract-generated disposition. No review
     # command or durable object writer is bypassed to fabricate human evidence.
@@ -170,17 +166,17 @@ def test_automatic_disposition_cannot_resolve_review_required_failure(tmp_path, 
     projection = source_accountability(objects, fragments=fragments)
     assert all(projection[obj["object_id"]]["closure"] == "accounted"
                for obj in objects if obj.get("proposed_object_type") == "recommendation")
-    assert incomplete(state._envelope(sid), objects=objects, bindings=[], fragments=fragments)
-    technical = state.technical_publication_readiness(snapshot_id=sid, envelope=state._envelope(sid),
+    assert incomplete(state._formation_envelope(sid), objects=objects, bindings=[], fragments=fragments)
+    technical = state.technical_publication_readiness(snapshot_id=sid, envelope=state._formation_envelope(sid),
         objects=objects, bindings=[], fragments=fragments)
     assert "source_formation_incomplete" in technical["blockers"]
-    assert state._envelope(sid)["semantic_replay"]["provider_evidence"] == history
+    assert state._formation_envelope(sid)["semantic_replay"]["provider_evidence"] == history
 
 
-def test_explicit_source_exclusions_close_formation_after_restart(tmp_path, *, production_console):
+def test_explicit_source_exclusions_close_formation_after_restart(tmp_path, monkeypatch, *, production_console):
     from src.review.source_context_commands_v1 import confirm_source_context
     state, sid, _, reviewer, _, _, make, _ = split_system(tmp_path, production_console=production_console)
-    history = inject_failure(state, sid)
+    history = inject_failure(state, sid, monkeypatch)
     for index, obj in enumerate(candidates(state, sid)):
         confirm_source_context(state, actor_id=reviewer, snapshot_id=sid,
             source_object_id=obj["object_id"], role="excluded", target_object_ids=[],
@@ -189,7 +185,7 @@ def test_explicit_source_exclusions_close_formation_after_restart(tmp_path, *, p
         assert state.processing_status(sid)["formation_incomplete"] is (index == 0)
     restarted = make()
     assert not restarted.processing_status(sid)["formation_incomplete"]
-    assert restarted._envelope(sid)["semantic_replay"]["provider_evidence"] == history
+    assert restarted._formation_envelope(sid)["semantic_replay"]["provider_evidence"] == history
 
 
 @pytest.mark.parametrize("invalid", [
@@ -197,12 +193,12 @@ def test_explicit_source_exclusions_close_formation_after_restart(tmp_path, *, p
     "snapshot_id", "document_id", "replay_hash", "proposal_hash",
     "binding", "object_version", "spans", "text", "context",
 ])
-def test_stale_or_invalid_context_cannot_close(tmp_path, invalid, *, production_console):
+def test_stale_or_invalid_context_cannot_close(tmp_path, invalid, monkeypatch, *, production_console):
     state, sid, _, reviewer, _, _, _, _ = split_system(tmp_path, production_console=production_console)
-    inject_failure(state, sid)
+    inject_failure(state, sid, monkeypatch)
     for obj in candidates(state, sid):
         approve(state, sid, reviewer, obj)
-    envelope = deepcopy(state._envelope(sid))
+    envelope = deepcopy(state._formation_envelope(sid))
     objects = deepcopy(state.snapshot_objects(sid))
     obj = next(o for o in objects if o.get("proposed_object_type") == "recommendation")
     # Review's request-owned changeset does not refresh shared process maps.
@@ -233,16 +229,19 @@ def test_stale_or_invalid_context_cannot_close(tmp_path, invalid, *, production_
     fragments = state.review_source_fragments(sid)
     from src.vorming.recoverable_formation_v1 import incomplete
     assert incomplete(envelope, objects=objects, bindings=bindings[sid], fragments=fragments)
+    # Publication reloads the assessment from the pinned archive.
+    from tests.formation_input_fault import inject_assessment
+    inject_assessment(monkeypatch, envelope)
     technical = state.technical_publication_readiness(snapshot_id=sid, envelope=envelope,
         objects=objects, bindings=bindings[sid], fragments=fragments)
     assert "source_formation_incomplete" in technical["blockers"]
 
 
 @pytest.mark.parametrize("invalid", [None, "reviewer", "review_hash", "review_date"])
-def test_current_human_rejections_close_but_stale_evidence_does_not(tmp_path, invalid, *, production_console):
+def test_current_human_rejections_close_but_stale_evidence_does_not(tmp_path, invalid, monkeypatch, *, production_console):
     from src.vorming.recoverable_formation_v1 import incomplete
     state, sid, _, reviewer, _, _, make, _ = split_system(tmp_path, production_console=production_console)
-    history = inject_failure(state, sid)
+    history = inject_failure(state, sid, monkeypatch)
     for obj in candidates(state, sid):
         state.review_object(actor_id=reviewer, snapshot_id=sid, object_id=obj["object_id"],
                             decision="reject", comment="Geen geschikte kenniseenheid")
@@ -256,15 +255,15 @@ def test_current_human_rejections_close_but_stale_evidence_does_not(tmp_path, in
             governance["review_snapshot_hash"] = "stale"
         else:
             governance["validation_date"] = None
-    assert incomplete(restarted._envelope(sid), objects=objects,
+    assert incomplete(restarted._formation_envelope(sid), objects=objects,
         bindings=restarted.object_review_bindings(sid), fragments=restarted.review_source_fragments(sid)) is bool(invalid)
-    assert restarted._envelope(sid)["semantic_replay"]["provider_evidence"] == history
+    assert restarted._formation_envelope(sid)["semantic_replay"]["provider_evidence"] == history
 
 
 @pytest.mark.parametrize("location", [[], [span(0, 0)], [span(0, 1, "unknown")], [span(0, 1), {"block_id": "b"}]])
-def test_invalid_failure_location_remains_open(tmp_path, location, *, production_console):
+def test_invalid_failure_location_remains_open(tmp_path, location, monkeypatch, *, production_console):
     state, sid, _, reviewer, _, _, _, _ = split_system(tmp_path, production_console=production_console)
-    inject_failure(state, sid, spans=location)
+    inject_failure(state, sid, monkeypatch, spans=location)
     for obj in candidates(state, sid):
         approve(state, sid, reviewer, obj)
     assert "source_formation_incomplete" in state.publication_readiness(sid)["blockers"]
@@ -272,32 +271,44 @@ def test_invalid_failure_location_remains_open(tmp_path, location, *, production
 
 @pytest.mark.parametrize("field", ["snapshot_id", "source_sha256", "document_id", "source_blocks_hash"])
 def test_new_selections_cannot_recover_stale_replay(tmp_path, field, *, production_console):
-    from src.operations_console_v1 import ConsoleError
-    from src.vorming.semantic_replay_v1 import stable_json_hash
-    state, sid, author, _, calls, mode, _, _ = split_system(tmp_path, recovery=True, production_console=production_console)
+    from src.vorming.semantic_replay_v1 import (
+        exact_replay_lookup, LOOKUP_MISS, REASON_IDENTITY_MISMATCH, stable_json_hash,
+    )
+    state, sid, _, _, calls, _, _, _ = split_system(tmp_path, recovery=True, production_console=production_console)
     before = state.snapshot_objects(sid)
-    envelope = deepcopy(state._envelope(sid))
-    identity = envelope["semantic_replay"]["identity"]
-    identity["components"][field] = "other"
-    identity["hash"] = stable_json_hash(identity["components"])
-    state._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
     count = len(calls)
-    mode["broken"] = False
-    cutover_attempts(state, sid)
-    with pytest.raises(ConsoleError, match="semantic_replay_policy_mismatch"):
-        state.resume_formation(actor_id=author, snapshot_id=sid, command_id="stale",
+    record = state._formation_envelope(sid)["semantic_replay"]
+    expected = deepcopy(record["identity"])
+    expected["components"][field] = "other"
+    expected["hash"] = stable_json_hash(expected["components"])
+    lookup = exact_replay_lookup(record, expected_identity=expected)
+    assert lookup.status == LOOKUP_MISS and lookup.reason == REASON_IDENTITY_MISMATCH
+    assert lookup.proposal is None
+    assert state.snapshot_objects(sid) == before
+    assert len(calls) == count
+
+
+def test_replay_cannot_resume_without_a_checkpoint(tmp_path, monkeypatch, *, production_console):
+    from src.operations_console_v1 import ConsoleError
+    state, sid, author, _, calls, _, _, _ = split_system(tmp_path, recovery=True, production_console=production_console)
+    before = state.snapshot_objects(sid)
+    assert state._can_resume_formation(sid)
+    from tests.formation_input_fault import change_checkpoint
+    change_checkpoint(monkeypatch, state, sid, lambda diagnostic: diagnostic.pop("validator_input_ref"))
+    count = len(calls)
+    with pytest.raises(ConsoleError, match="pre_review_retry_existing_work"):
+        state.resume_formation(actor_id=author, snapshot_id=sid, command_id="missing",
                                expected_revision=state.objects_revision(sid))
     assert state.snapshot_objects(sid) == before
     assert len(calls) == count
-    assert state.processing_status(sid)["formation_incomplete"]
 
 
-def test_formation_closure_does_not_authorize_other_publication_gates(tmp_path, *, production_console):
+def test_formation_closure_does_not_authorize_other_publication_gates(tmp_path, monkeypatch, *, production_console):
     state, sid, _, reviewer, _, _, _, _ = split_system(tmp_path, production_console=production_console)
-    inject_failure(state, sid)
+    inject_failure(state, sid, monkeypatch)
     for obj in candidates(state, sid):
         approve(state, sid, reviewer, obj)
-    envelope = deepcopy(state._envelope(sid))
+    envelope = deepcopy(state._formation_envelope(sid))
     envelope["immutable_storage_locator"] = "not-an-immutable-locator"
     result = state.technical_publication_readiness(snapshot_id=sid, envelope=envelope,
         objects=state.snapshot_objects(sid), bindings=state.object_review_bindings(sid),
@@ -310,12 +321,17 @@ def test_formation_closure_does_not_authorize_other_publication_gates(tmp_path, 
 def test_status_without_retained_source_fails_closed_without_extraction(tmp_path, monkeypatch, *, production_console):
     from src.vorming.source_preparation_context_v1 import KEY
     state, sid, _, reviewer, _, _, _, _ = split_system(tmp_path, production_console=production_console)
-    inject_failure(state, sid)
+    inject_failure(state, sid, monkeypatch)
     for obj in candidates(state, sid):
         approve(state, sid, reviewer, obj)
-    envelope = deepcopy(state._envelope(sid))
-    envelope.pop(KEY)
-    state._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
+    original = state._envelope
+
+    def missing_source(snapshot_id):
+        envelope = deepcopy(original(snapshot_id))
+        envelope.pop(KEY, None)
+        return envelope
+
+    monkeypatch.setattr(state, "_envelope", missing_source)
     def forbidden(*_args, **_kwargs):
         raise AssertionError("missing retained source must not rebuild")
     monkeypatch.setattr(state, "_extract", forbidden)
@@ -324,12 +340,12 @@ def test_status_without_retained_source_fails_closed_without_extraction(tmp_path
 
 def publication_story(tmp_path, monkeypatch, *, recovery=False, postgres=None, production_app, production_console):
     from fastapi.testclient import TestClient
-    from src.operations_console_app import create_console_app, COOKIE
+    from src.operations_console_app import COOKIE
     state, sid, author, reviewer, calls, mode, make, bind = split_system(tmp_path, recovery=recovery, postgres=postgres, production_console=production_console)
     if recovery == "source_disposition":
         from src.vorming.source_accountability_v1 import is_source_record
         from src.review.source_context_commands_v1 import confirm_source_context
-        history = deepcopy(state._envelope(sid)["semantic_replay"]["provider_evidence"])
+        history = deepcopy(state._formation_envelope(sid)["semantic_replay"]["provider_evidence"])
         assert history["formation_incomplete"]
         remainders = [o for o in state.snapshot_objects(sid) if is_source_record(o)]
         assert remainders
@@ -340,33 +356,33 @@ def publication_story(tmp_path, monkeypatch, *, recovery=False, postgres=None, p
                 reason="Geen kenniseenheid; bron expliciet afgehandeld",
                 command_id=f"a03-remainder-{index}", expected_revision=state.objects_revision(sid))
         assert not state.processing_status(sid)["formation_incomplete"]
-        assert state._envelope(sid)["semantic_replay"]["provider_evidence"] == history
+        assert state._formation_envelope(sid)["semantic_replay"]["provider_evidence"] == history
         from src.vorming.recoverable_formation_v1 import incomplete
         from src.vorming.semantic_replay_v1 import stable_json_hash
-        stale = deepcopy(state._envelope(sid))
+        stale = deepcopy(state._formation_envelope(sid))
         identity = stale["semantic_replay"]["identity"]
         identity["components"]["source_blocks_hash"] = "other-input"
         identity["hash"] = stable_json_hash(identity["components"])
         assert incomplete(stale, objects=state.snapshot_objects(sid),
             bindings=state.object_review_bindings(sid), fragments=state.review_source_fragments(sid))
     elif recovery:
-        history = deepcopy(state._envelope(sid)["semantic_replay"]["provider_evidence"])
+        # The full rejection history is deliberately absent from the compact assessment.
+        history = state._processing_history_envelope(sid)["semantic_replay"]["provider_evidence"]
         assert history["formation_incomplete"]
         mode["broken"] = False
-        cutover_attempts(state, sid)
         state.resume_formation(actor_id=author, snapshot_id=sid, command_id="a03-recover",
                                expected_revision=state.objects_revision(sid))
-        current = state._envelope(sid)["semantic_replay"]["provider_evidence"]
+        current = state._processing_history_envelope(sid)["semantic_replay"]["provider_evidence"]
         assert not current["formation_incomplete"]
         assert current["formation"]["rejections"] == history["formation"]["rejections"]
         assert not state.publication_readiness(sid)["publication_ready"]
     else:
-        inject_failure(state, sid)
+        inject_failure(state, sid, monkeypatch)
     # Fixture provider is used only in source preparation/recovery, never in reads.
     count = len(calls)
     for obj in candidates(state, sid):
         approve(state, sid, reviewer, obj)
-    history = deepcopy(state._envelope(sid)["semantic_replay"]["provider_evidence"])
+    history = deepcopy(state._formation_envelope(sid)["semantic_replay"]["provider_evidence"])
     restarted = make(); bind(restarted)
     def forbidden(*_args, **_kwargs):
         raise AssertionError("closure must not invoke model or extraction")
@@ -388,7 +404,7 @@ def publication_story(tmp_path, monkeypatch, *, recovery=False, postgres=None, p
     final = make(); bind(final)
     assert final._projection_from_authority() == projection
     assert final.snapshot_is_published(sid)
-    assert final._envelope(sid)["semantic_replay"]["provider_evidence"] == history
+    assert final._formation_envelope(sid)["semantic_replay"]["provider_evidence"] == history
     assert len(calls) == count
 
 

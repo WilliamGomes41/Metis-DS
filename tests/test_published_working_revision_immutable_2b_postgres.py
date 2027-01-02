@@ -87,6 +87,7 @@ def test_withdrawn_projection_is_not_forced_back_to_published() -> None:
         "clinical_rereview_required": False,
         "acquired_at": "2026-09-16T11:00:00Z",
         "console_version": "repair2b-test",
+        "processing_storage": "task-v1",
     }
     objects = [{
         "object_id": f"{document_id}-object",
@@ -102,7 +103,7 @@ def test_withdrawn_projection_is_not_forced_back_to_published() -> None:
                 "VALUES(%s,%s,%s,%s,%s,%s,CURRENT_TIMESTAMP)",
                 (account_id, f"repair2b-{token}", "Repair 2b", ["researcher"], "salt", "hash"),
             )
-        store.write_bundle(envelope=envelope, objects=objects)
+        store.write_bundle(envelope=envelope, objects=objects, document_storage_admission=True)
 
         enriched = store.get_envelope(snapshot_id)
         assert enriched is not None
@@ -126,6 +127,7 @@ def test_withdrawn_projection_is_not_forced_back_to_published() -> None:
         # Intentionally reconcile from the stale pre-trigger envelope. PostgreSQL
         # owns the lifecycle identity projection and may enrich it independently.
         withdrawn = deepcopy(envelope)
+        withdrawn["_document_inputs"] = deepcopy(enriched["_document_inputs"])
         withdrawn.update({
             "state": "withdrawn",
             "published": False,
@@ -176,20 +178,14 @@ def isolated_postgres(complete_postgres):
     return complete_postgres
 
 
-@pytest.mark.parametrize("layout", ["inline", "tasks", "compact"])
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="compact")])
 def test_release_projection_checks_reviewers_and_preserves_owned_rows(
-        tmp_path, production_console, monkeypatch, layout):
-    from tests.historical_receipt_support import historical_receipt, cutover_attempts
+        tmp_path, production_console, monkeypatch, storage_pair):
     from tests.test_d5_4_review_interaction_evidence import _system
 
-    if layout != "compact":
-        historical_receipt(monkeypatch, tasks=False)
     console, _, sid, _ = _system(tmp_path, production_console=production_console)
-    if layout == "tasks":
-        archived = console.workflow_document_store.get_envelope(sid)
-        archived["semantic_replay"].setdefault("provider_evidence", {})["formation_progress"] = {"done": 1}
-        console.workflow_document_store.write_bundle(envelope=archived)
-        cutover_attempts(console, sid)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     store = console.workflow_document_store
     original = store.get_envelope(sid)
     release = dict(status="withdrawn", release_id="release-history", release_version="1",
@@ -206,7 +202,7 @@ def test_release_projection_checks_reviewers_and_preserves_owned_rows(
 
     before = rows()
     assert before[0] and before[2]
-    assert bool(before[1]) == (layout != "inline")
+    assert before[1]
     store.write_bundle(envelope=submitted)
     assert rows() == before
     assert store.get_envelope(sid) == submitted

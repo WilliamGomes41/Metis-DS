@@ -25,10 +25,10 @@ from tests.test_vsa_publish_readiness_ui_v1 import HTML_FIXTURE, MemorySourceSto
 from tests.test_workflow_chain_recovery_v1 import _install_schema
 
 
-def _scenario(config, root, monkeypatch, kind, *, historical=False):
+def _scenario(config, root, monkeypatch, kind):
     guard = MirrorAccess(root / "runtime", deny=True)
     completed = []
-    context = _run(config, root, guard, monkeypatch, {}, completed, console_kind=kind, historical=historical)
+    context = _run(config, root, guard, monkeypatch, {}, completed, console_kind=kind)
     assert completed == list(PHASES)
     assert not guard.rows
     return context, guard

@@ -292,41 +292,29 @@ def test_actual_resume_preserves_completed_work_and_denies_outsider(console, mon
     assert next(row for row in first.snapshot_objects(sid) if row["object_id"] == retained["object_id"]) == retained
 
 
-@pytest.mark.parametrize("boundary", ["admission", "standalone_activation"])
+@pytest.mark.parametrize("boundary", [pytest.param("_commit_prepared_store", id="admission")])
 def test_native_revocation_is_ordered_with_short_admission(workflow_postgres, tmp_path, monkeypatch, boundary, *, production_console):
     import psycopg
     from time import monotonic, sleep
     first = production_console(root=tmp_path, processing_binder=bind_fixture_selections)
     author, reviewer = accounts(first)
     bind(first, provider)
-    if boundary == "standalone_activation":
-        # Only an unsealed historical document permits a standalone activation.
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=False)
     sid = receive(first, author, reviewer, "native-order")
-    if boundary == "standalone_activation":
-        from tests.test_review_formation_problems import execute
-        execute(first, sid, reviewer, "initial")
-        # The explicit deterministic reextract path has no reserved attempt.
-        first._pre_review_semantic_bound = False
     other = restart(first)
     admitted, release, update_started = Event(), Event(), Event()
     commit = first._commit_prepared_store
     def paused_commit(**kwargs):
-        if (kwargs.get("objects") if boundary == "standalone_activation" else
-                kwargs.get("envelopes", {}).get(sid, {}).get("processing_attempts")):
+        if kwargs.get("envelopes", {}).get(sid, {}).get("processing_attempts"):
             admitted.set()
             assert release.wait(10)
         return commit(**kwargs)
-    monkeypatch.setattr(first, "_commit_prepared_store", paused_commit)
+    monkeypatch.setattr(first, boundary, paused_commit)
     def change_roles():
         update_started.set()
         other.assign_roles(actor_id=author, account_id=reviewer, roles=("publisher",))
     with ThreadPoolExecutor(2) as pool:
-        work = (pool.submit(first.reserve_source_selection, actor_id=reviewer, snapshot_id=sid,
+        work = pool.submit(first.reserve_source_selection, actor_id=reviewer, snapshot_id=sid,
             command_id="ordered", expected_revision=first.objects_revision(sid))
-            if boundary == "admission" else pool.submit(first.reextract_unpublished,
-                actor_id=reviewer, snapshot_id=sid))
         try:
             assert admitted.wait(5)
             update = pool.submit(change_roles)
@@ -344,16 +332,9 @@ def test_native_revocation_is_ordered_with_short_admission(workflow_postgres, tm
             release.set()
         result = work.result(timeout=5)
         update.result(timeout=5)
-    if boundary == "standalone_activation":
-        assert result["snapshot_id"] == sid
-        assert len(first._processing_history_envelope(sid)["processing_attempts"]) == 1
-    else:
-        attempt, fresh = result
-        assert fresh
+    attempt, fresh = result
+    assert fresh
     before = snapshot(restart(first), sid)
     with pytest.raises(ConsoleError, match="researcher_role_required"):
-        if boundary == "admission":
-            first.execute_source_selection(actor_id=reviewer, snapshot_id=sid, attempt=attempt)
-        else:
-            first.reextract_unpublished(actor_id=reviewer, snapshot_id=sid)
+        first.execute_source_selection(actor_id=reviewer, snapshot_id=sid, attempt=attempt)
     assert snapshot(restart(first), sid) == before

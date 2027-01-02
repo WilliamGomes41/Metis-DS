@@ -4,6 +4,7 @@ No independent backup authority, migration, reconstruction or activation. Import
 uses existing immutable root seal guards and validates the retained proof again.
 """
 import json
+from contextlib import contextmanager
 from copy import deepcopy
 
 from src.publication.publication_chain_recovery_v1 import PublicationChainRecoveryError, _json_safe
@@ -25,13 +26,19 @@ TABLES = (
     'processing_archive_inputs','processing_archive_input_members','document_inputs','document_processing_records',
 )
 FACT_TABLES = ('review_fact_state', 'review_object_facts')
-DOCUMENT_COLUMNS = ('snapshot_id', 'processing_storage_version', 'object_generation',
-                    'review_source_ref', 'formation_evidence_id', 'review_read_envelope', 'review_card_envelope','document_storage_version')
+DOCUMENT_PINS = ('object_generation', 'review_source_ref', 'formation_evidence_id',
+                 'review_read_envelope', 'review_card_envelope')
+DOCUMENT_COLUMNS = ('snapshot_id', 'processing_storage_version', *DOCUMENT_PINS, 'document_storage_version')
 ROOTS = {'source_read_roots':'views_id', 'formation_evidence_roots':'proof_id','processing_archive_inputs':'archive_id'}
 OPERATIONAL_TABLES=('document_processing_records','document_inputs')
+BUILD_TABLES=('annotation_seals','annotation_build_commands')
+# Both the annotation seal and the prose stop guard require restored inputs.
+# Checkpoints and result rows have immediate foreign keys to the attempt.
+AFTER_SEAL = (*OPERATIONAL_TABLES, *BUILD_TABLES, 'formation_evidence_roots', 'formation_evidence_members',
+              'processing_attempts', 'processing_document_summaries',
+              'processing_checkpoints', 'formation_task_results', 'formation_task_result_history')
 NEW_TABLES=('processing_archive_inputs','processing_archive_input_members',*OPERATIONAL_TABLES)
 ANNOTATION_TABLES=('annotation_sets','annotation_versions','annotation_heads','annotation_commands')
-BUILD_TABLES=('annotation_seals','annotation_build_commands')
 STRUCTURE_TABLE='annotation_structure_confirmations'
 COVERAGE_TABLE='annotation_section_coverage'
 ROUND_TABLE='annotation_round_events'
@@ -90,9 +97,8 @@ def upgrade_legacy(state):
     if not isinstance(tables, dict) or set(tables) != set(TABLES + FACT_TABLES) - set(absent):
         fail("shape_invalid")
     tables.update({name: [] for name in absent})
-    if version == 1:
-        for document in section["documents"]:
-            document["document_storage_version"] = 0
+    if version == 1 and section.get("documents"):
+        fail("storage_unsupported")
     if version < 4:
         for row in tables["annotation_sets"]:
             row["current_seal_id"] = None
@@ -103,11 +109,17 @@ def upgrade_legacy(state):
     return result
 
 
+def _require_current_storage(documents):
+    for row in documents:
+        for key in ('document_storage_version', 'processing_storage_version'):
+            if type(row[key]) is not int or row[key] != 1:
+                fail('storage_unsupported')
+
+
 def validate(state):
     section = state.get('formation_recovery')
     if section is None:
-        if any((d.get('envelope_payload') or {}).get('processing_storage') == 'task-v1'
-               for d in (state.get('workflow_tables') or {}).get('documents', [])):
+        if (state.get('workflow_tables') or {}).get('documents'):
             fail('missing_reexport_required')
         return None
     if (not isinstance(section, dict) or type(section.get('version')) is not int or section['version'] != 9
@@ -119,6 +131,7 @@ def validate(state):
             or any(not isinstance(d, dict) or set(d) != set(DOCUMENT_COLUMNS) for d in section['documents'])
             or {d['snapshot_id'] for d in section['documents']} != documents):
         fail('documents_invalid')
+    _require_current_storage(section['documents'])
     for table in TABLES + FACT_TABLES:
         rows = section['tables'][table]
         if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
@@ -132,9 +145,11 @@ def validate(state):
 def export(con):
     if not available(con):
         return None
+    documents = [_json_safe(dict(r)) for r in con.execute(
+        'SELECT '+','.join(DOCUMENT_COLUMNS)+' FROM workflow.documents ORDER BY snapshot_id').fetchall()]
+    _require_current_storage(documents)
     result = {'version': 9,
-            'documents':[_json_safe(dict(r)) for r in con.execute(
-                'SELECT '+','.join(DOCUMENT_COLUMNS)+' FROM workflow.documents ORDER BY snapshot_id').fetchall()],
+            'documents': documents,
             'tables':{table:[_json_safe(dict(r)) for r in con.execute(
                 f'SELECT * FROM workflow.{table} ORDER BY {ORDER[table]}').fetchall()] for table in TABLES + FACT_TABLES}}
     result['document_context_count'] = len(result['tables'][CONTEXT_TABLE])
@@ -307,8 +322,13 @@ def _validate_annotations(con, contexts):
                 fail('annotation_build_command_invalid')
 
 
+@contextmanager
 def restore(con, state, store):
+    """Insert native documents and their dependencies before restoring the sealed inputs."""
     section = validate(state)
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+    yield FormationTaskStore.insert_restored_documents
     if section is None:
         return
     if not available(con):
@@ -322,36 +342,41 @@ def restore(con, state, store):
         rows = section['tables'][table]
         if any(set(row) != columns for row in rows):
             fail('columns_invalid:' + table)
-        if table in FACT_TABLES or table in OPERATIONAL_TABLES:
-            # Existing document/object triggers create disposable dirty facts.
-            # Restore exact committed facts after all document pin updates below.
-            continue
-        for row in rows:
-            value = {**row, 'sealed':False} if table in ROOTS else row
-            con.execute(f'INSERT INTO workflow.{table} OVERRIDING SYSTEM VALUE '
-                        f'SELECT * FROM jsonb_populate_record(NULL::workflow.{table},%s::jsonb)',
-                        (json.dumps(value, ensure_ascii=False),))
-    for table, key in ROOTS.items():
-        for root in section['tables'][table]:
-            if not root['sealed']:
-                fail('unsealed_root')
-            con.execute(f'UPDATE workflow.{table} SET sealed=true WHERE {key}=%s', (root[key],))
-    for table in OPERATIONAL_TABLES:
-        for row in section['tables'][table]:
-            con.execute(f'INSERT INTO workflow.{table} SELECT * FROM jsonb_populate_record(NULL::workflow.{table},%s::jsonb)',
-                        (json.dumps(row,ensure_ascii=False),))
-    from src.workflows.formation_task_store_v1 import FormationTaskStore
-    if any(row['document_storage_version'] == 1 for row in section['documents']):
-        FormationTaskStore.validate_staged_documents_before_restore(con)
-    for document in section['documents']:
-        # Generation was advanced by the ordinary object insertion triggers.
-        # Restore the captured allocator/pins, never derive a fresh identity.
-        assignments = [c+'=%s'+('::jsonb' if c in {'review_source_ref','review_read_envelope','review_card_envelope'} else '')
-                       for c in DOCUMENT_COLUMNS[1:]]
-        values = [json.dumps(document[c]) if c in {'review_source_ref','review_read_envelope','review_card_envelope'}
-                  and document[c] is not None else document[c] for c in DOCUMENT_COLUMNS[1:]]
-        con.execute('UPDATE workflow.documents SET '+','.join(assignments)+' WHERE snapshot_id=%s',
-                    (*values, document['snapshot_id']))
+    # Seal source/archive inputs before document inputs. Human revision proofs
+    # require their annotation seals to exist before the proof root is inserted.
+    human_refs = {}
+    before_seal = tuple(table for table in TABLES if table not in AFTER_SEAL)
+    # Terminal automated attempts predate annotation ownership. Running and
+    # human attempts must pass the ownership and seal guards after restoration.
+    for early, group in ((True, ('processing_attempts',)), (False, before_seal), (False, AFTER_SEAL)):
+        for table in group:
+            for row in section['tables'][table]:
+                if table == 'processing_attempts':
+                    attempt = row['payload']
+                    prior = (attempt.get('kind') not in ('human_annotation_source', 'human_annotation_build')
+                             and attempt.get('state') in ('failed', 'succeeded', 'interrupted', 'incomplete_budget'))
+                    if prior != early:
+                        continue
+                if table == 'document_inputs' and row['refs'].get('human'):
+                    refs = row['refs']
+                    human_refs[row['snapshot_id']] = refs
+                    variant = 'tree' if refs.get('tree') or row['metadata'].get('decision_graph') else 'absent'
+                    row = dict(row, refs=dict(refs, human=None, formation_variant=variant))
+                value = dict(row, sealed=False) if table in ROOTS else row
+                con.execute(f'INSERT INTO workflow.{table} OVERRIDING SYSTEM VALUE '
+                            f'SELECT * FROM jsonb_populate_record(NULL::workflow.{table},%s::jsonb)',
+                            (json.dumps(value, ensure_ascii=False),))
+        for table, key in ROOTS.items():
+            if table in group:
+                for root in section['tables'][table]:
+                    if not root['sealed']:
+                        fail('unsealed_root')
+                    con.execute(f'UPDATE workflow.{table} SET sealed=true WHERE {key}=%s', (root[key],))
+    originals = {row['snapshot_id']: row for row in state['workflow_tables']['documents']}
+    try:
+        FormationTaskStore.restore_document_pins(con, section['documents'], originals, DOCUMENT_PINS, human_refs)
+    except WorkflowDocumentStoreError as error:
+        raise PublicationChainRecoveryError(str(error)) from error
     for table in reversed(FACT_TABLES):
         con.execute(f'DELETE FROM workflow.{table}')
     for table in FACT_TABLES:
@@ -363,15 +388,13 @@ def restore(con, state, store):
         con.execute("SELECT setval(pg_get_serial_sequence('workflow.processing_checkpoints','checkpoint_id'),%s,true)", (checkpoint,))
     # Integrity is checked using the existing owner/read contract, not counts or
     # trusting a recomputed archive checksum as an authorization oracle.
-    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
     from contextlib import nullcontext
     from types import SimpleNamespace
     task_store = FormationTaskStore(SimpleNamespace(config=store.config, _connect=lambda:nullcontext(con)))
-    envelopes = {r['snapshot_id']:r['envelope_payload'] for r in state['workflow_tables']['documents']}
     try:
         for root in section['tables']['formation_evidence_roots']:
             task_store.read_formation_evidence({'layout':root['header']['layout'],'proof_id':root['proof_id']},
-                envelope=envelopes[root['snapshot_id']])
+                envelope=originals[root['snapshot_id']]['envelope_payload'])
         contexts = {}
         for record in section['tables'][CONTEXT_TABLE]:
             contexts.setdefault(record['snapshot_id'], []).append(record)

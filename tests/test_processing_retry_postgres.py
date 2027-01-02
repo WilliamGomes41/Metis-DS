@@ -375,4 +375,4 @@ def test_checkpoint_identity_wins_over_replay_without_storage_marker():
     envelope[KEY].append({"state": "failed"})
     assert not can_resume_formation(console, "sid", envelope=envelope)
     envelope[KEY].pop(0)
-    assert can_resume_formation(console, "sid", envelope=envelope)
+    assert not can_resume_formation(console, "sid", envelope=envelope)

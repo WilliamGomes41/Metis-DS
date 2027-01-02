@@ -37,17 +37,19 @@ def resume_components(envelope):
     diagnostic = latest.get("diagnostic") or {}
     if diagnostic.get("validator_input_ref"):
         return (diagnostic.get("semantic_identity") or {}).get("components") or {}
-    return ((envelope.get("semantic_replay") or {}).get("identity") or {}).get("components") or {}
+    # A worker may have persisted the extraction before the first validator
+    # input. Only its running resume can use the task's reserved contract.
+    if (latest.get("kind") == "resume" and latest.get("state") == "running"
+            and diagnostic.get("staged_extraction_hash") and not diagnostic.get("semantic_identity")):
+        return {"semantic_contract_version": latest.get("reserved_semantic_contract_version") or "",
+                "model_id": (latest.get("processing_configuration") or {}).get("model")}
+    return {}
 
 
 def assert_resume_configuration(console, envelope):
     """A resume continues a persisted V3 checkpoint, never a new strategy.
 
-    Legacy checkpoints predate attempt configuration; their persisted replay
-    model/contract remains the compatibility authority. Exact replay validates
-    the remaining source/extractor/prompt/schema identity before model work.
-    A new deployment may resume a compatible checkpoint; an already accepted
-    attempt remains fenced by its full stored configuration.
+    Only the selected task owns the validator input and semantic identity.
     """
     from src.vorming.source_bound_fields_v3 import MODE
     current = processing_configuration.configuration(console)

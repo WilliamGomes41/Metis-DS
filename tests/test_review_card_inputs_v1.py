@@ -32,8 +32,6 @@ def started(events, account):
 
 @pytest.mark.parametrize('azure',[False,True])
 def test_workboard_metadata_never_evaluates_full_archive(tmp_path, production_console, azure, monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path,
         production_console=lambda **options: production_console(azure=azure,**options))
     store = console.workflow_document_store
@@ -42,25 +40,20 @@ def test_workboard_metadata_never_evaluates_full_archive(tmp_path, production_co
     assert expected[sid]['envelope']['named_reviewers']
     before = deepcopy(store.get_envelope(sid))
     with store._connect() as con:
-        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
-        con.execute('ALTER TABLE workflow.documents DISABLE TRIGGER USER')
-        try:
-            # The old JSONB subtraction raises on scalar null. The valid compact
-            # cache must supply every selected metadata field independently.
-            con.execute("UPDATE workflow.documents SET envelope_payload='null'::jsonb WHERE snapshot_id=%s",(sid,))
-            con.commit()
-            assert console.review_workboard_summaries(users['reviewer_a']['account_id'],metadata_only=True) == expected
-            # Explicit nullable compatibility path: consume existing authority
-            # without silently preparing or writing a projection on GET.
-            con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb,review_read_envelope=NULL '
-                        'WHERE snapshot_id=%s',(json.dumps(before),sid))
-            con.commit()
-            assert console.review_workboard_summaries(users['reviewer_a']['account_id'],metadata_only=True) == expected
-            assert con.execute('SELECT review_read_envelope FROM workflow.documents WHERE snapshot_id=%s',
-                               (sid,)).fetchone()['review_read_envelope'] is None
-        finally:
-            con.execute('ALTER TABLE workflow.documents ENABLE TRIGGER USER')
-            con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s',(json.dumps(before),sid))
+        con.execute("""
+            ALTER FUNCTION workflow.current_document_envelope(workflow.documents) RENAME TO original_document;
+            CREATE FUNCTION workflow.current_document_envelope(d workflow.documents)
+            RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+            BEGIN
+                RAISE EXCEPTION 'metadata must use the prepared card';
+            END $$;
+        """)
+    assert console.review_workboard_summaries(users['reviewer_a']['account_id'], metadata_only=True) == expected
+    with store._connect() as con:
+        con.execute("""
+            DROP FUNCTION workflow.current_document_envelope(workflow.documents);
+            ALTER FUNCTION workflow.original_document(workflow.documents) RENAME TO current_document_envelope;
+        """)
     assert store.get_envelope(sid) == before
 
 
@@ -143,15 +136,13 @@ def test_current_workboard_requires_source_bytes_even_with_retained_extraction(t
         source.write_bytes(original)
 
 
-@pytest.mark.parametrize('archived', [False, True])
+@pytest.mark.parametrize("archived", [False])
 @pytest.mark.parametrize('mode', ['legacy', 'compact'])
-def test_review_projection_reads_current_document_once_when_missing(tmp_path, production_console, monkeypatch, archived, mode):
+def test_review_projection_reads_current_document_once_when_missing(tmp_path, production_console, monkeypatch, mode, archived):
     from src.workflows.review_card_inputs_postgres_v1 import _document
-    if archived:
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=production_console)
     store = console.workflow_document_store
+    assert ("_document_inputs" not in store.get_envelope(sid)) is archived
     monkeypatch.setattr(console, 'review_card_read_mode', mode, raising=False)
     actor = users['reviewer_a']['account_id']
     expected = console.review_workboard_summaries(actor, metadata_only=True)

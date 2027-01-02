@@ -17,14 +17,11 @@ from src.vorming.semantic_replay_v1 import stable_json_hash
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
 from tests.test_d5_4_review_interaction_evidence import _system
-from tests.historical_receipt_support import historical_receipt, cutover_attempts
 
 
 def prepared(tmp_path, production_console):
-    with pytest.MonkeyPatch.context() as patch:
-        historical_receipt(patch, tasks=False)
-        console, users, sid, _ = _system(tmp_path, production_console=production_console)
-    envelope = console._envelope(sid)
+    console, users, sid, _ = _system(tmp_path, production_console=production_console)
+    envelope = console._processing_history_envelope(sid)
     return console,envelope,validator_data(envelope)
 
 
@@ -45,20 +42,18 @@ def checkpoint_context(console,envelope,data):
     from src.vorming.source_selection_v1 import configuration
     from src.vorming.attempt_diagnostics_v1 import validator_identity
     sid = envelope["snapshot_id"]
-    if envelope.get("processing_storage") != "task-v1":
-        cutover_attempts(console, sid)
-        envelope.update(console.workflow_document_store.get_envelope(sid))
     attempt,_ = reserve(envelope,command_id="storage-proof",actor_id=envelope["uploader_account_id"],
         revision=console.objects_revision(sid),clock=now(),limits=console._processing_limits(),kind="reextract")
     attempt["processing_configuration"] = configuration(console)
-    console.workflow_document_store.write_bundle(envelope=envelope)
+    store = console.workflow_document_store
+    store.write_bundle(envelope=dict(store.get_envelope(sid), processing_attempts=[attempt]))
     writer = console._diagnostic_writer(sid,attempt["attempt_id"])
     writer("source_reconstructed",{"validator_input":data,"validator_input_hash":stable_json_hash(data),
         "validator_identity":validator_identity(),"semantic_identity":envelope["semantic_replay"]["identity"]})
     return writer
 
 
-def test_input_reference_survives_replacement_and_detects_corruption(tmp_path, production_console):
+def test_input_reference_survives_refused_replacement_and_detects_corruption(tmp_path, production_console):
     console, envelope, data = prepared(tmp_path, production_console)
     store = FormationTaskStore(console.workflow_document_store)
     with store.documents._connect() as con:
@@ -71,9 +66,10 @@ def test_input_reference_survives_replacement_and_detects_corruption(tmp_path, p
         store.resolve_input(reference,expected_snapshot_id="another-document")
     with pytest.raises(WorkflowDocumentStoreError,match="formation_input_missing"):
         store.resolve_input({**reference,"artifact_id":"missing"})
-    changed = deepcopy(envelope)
+    changed = store.documents.get_envelope(envelope["snapshot_id"])
     changed.pop("prepared_source_extraction")
-    console.workflow_document_store.write_bundle(envelope=changed)
+    with pytest.raises(WorkflowDocumentStoreError, match="source_preparation_required"):
+        store.documents.write_bundle(envelope=changed)
     assert FormationTaskStore(console.workflow_document_store).resolve_input(reference) == data
     with store.documents._connect() as con:
         con.execute("UPDATE workflow.formation_inputs SET payload=payload || '{\"source_hash\":\"wrong\"}'::jsonb WHERE artifact_id=%s",
@@ -116,7 +112,6 @@ def test_new_checkpoint_does_not_reload_archive_or_take_global_write_lock(tmp_pa
     from tests.test_console_read_architecture import _received
     from src.vorming.source_processing_dispatch_v1 import claim
     console, users, _, _ = _system(tmp_path, production_console=production_console)
-    historical_receipt(monkeypatch, tasks=True)
     sid = _received(console, users, title="Task checkpoint isolation")
     monkeypatch.setenv("METIS_FORMATION_TASK_STORAGE", "v1")
     attempt, _ = console.reserve_source_selection(actor_id=users["researcher"]["account_id"], snapshot_id=sid,
@@ -134,12 +129,12 @@ def test_new_checkpoint_does_not_reload_archive_or_take_global_write_lock(tmp_pa
     writer("model_request", {"current_task": {"task_id": "task-1", "status": "running"}})
     with console.workflow_document_store._connect() as con:
         row = con.execute("SELECT envelope_payload FROM workflow.documents WHERE snapshot_id=%s", (sid,)).fetchone()
-    assert "processing_attempts" not in row["envelope_payload"]
-    assert console._envelope(sid)["processing_attempts"][-1]["diagnostic"]["phase"] == "model_request"
+    assert row["envelope_payload"] is None
+    assert console._processing_history_envelope(sid)["processing_attempts"][-1]["diagnostic"]["phase"] == "model_request"
     from src.operations_console_v1 import ConsoleError
     console._record_processing_failure(sid,claimed["attempt_id"],ConsoleError("processing_test_failure"),
         claim_token=claimed["dispatch"]["token"])
-    assert console._envelope(sid)["processing_attempts"][-1]["state"] == "failed"
+    assert console._processing_history_envelope(sid)["processing_attempts"][-1]["state"] == "failed"
 
 
 @pytest.mark.parametrize("stop",["provider","joint","corrupt"])
@@ -152,7 +147,6 @@ def test_resume_uses_committed_tasks_without_partial_activation(tmp_path, produc
     from tests.production_support import restart_production
     console, users, _, _ = _system(tmp_path, production_console=production_console)
     actor = users["researcher"]["account_id"]
-    historical_receipt(monkeypatch, tasks=True)
     sid = console.receive_source(actor_id=actor,filename="three-tasks.html",content_type="text/html",
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p><h1>Drie</h1><p>Was dagelijks de handen.</p></body></html>',
         ingest_kind="new",title="Drie taken",version="1",date="2026-10-24",live_url="",class_="richtlijn",family="test",
@@ -191,7 +185,7 @@ def test_resume_uses_committed_tasks_without_partial_activation(tmp_path, produc
     with pytest.raises(ConsoleError,match="processing_test_interrupted" if stop != "joint" else "semantic_proposal_invalid"):
         console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=attempt)
     first = calls[0]
-    envelope = console._envelope(sid)
+    envelope = console._processing_history_envelope(sid)
     assert "semantic_replay" not in envelope
     assert not console.snapshot_objects(sid)
     assert envelope["processing_attempts"][-1]["diagnostic"]["validator_input_ref"]
@@ -201,6 +195,7 @@ def test_resume_uses_committed_tasks_without_partial_activation(tmp_path, produc
     bind(restarted)
     if stop == 'corrupt':
         with restarted.workflow_document_store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,"
                 "'{diagnostic,validator_input_ref,artifact_id}','\"missing\"'::jsonb) WHERE attempt_id=%s",(attempt['attempt_id'],))
     following,_ = restarted.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id="resume",
@@ -215,13 +210,13 @@ def test_resume_uses_committed_tasks_without_partial_activation(tmp_path, produc
     assert calls.count(first) == 1
     assert len(calls) == 4  # first success, interrupted call, two remaining calls
     assert joint_counts == ([3] if stop == "provider" else [3,3]), "One joint gate per changed complete result set"
-    final = restarted._envelope(sid)
+    final = restarted._processing_history_envelope(sid)
     assert final["processing_attempts"][-1]["state"] == "succeeded"
     assert restarted.snapshot_objects(sid)
     with restarted.workflow_document_store._connect() as con:
         stored = con.execute("SELECT envelope_payload FROM workflow.documents WHERE snapshot_id=%s",(sid,)).fetchone()["envelope_payload"]
         count = con.execute("SELECT COUNT(*) AS n FROM workflow.formation_task_results").fetchone()["n"]
-    assert "processing_attempts" not in stored and count == 3
+    assert stored is None and count == 3
     from src.vorming.attempt_diagnostics_v1 import resolve_validator_input
     from src.vorming.processing_evidence_export_v1 import processing_evidence_tables
     task_store = FormationTaskStore(restarted.workflow_document_store)
@@ -239,28 +234,29 @@ def test_resume_uses_committed_tasks_without_partial_activation(tmp_path, produc
             assert con.execute("SELECT COUNT(*) AS n FROM workflow.formation_task_result_history").fetchone()["n"] == 1
 
 
-def test_explicit_migration_preserves_history_and_blocks_old_writers(tmp_path,production_console):
-    import psycopg
-    console,envelope,_ = prepared(tmp_path,production_console)
+def test_task_storage_rejects_downgrade_and_preserves_history(tmp_path,production_console):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    console, envelope, _ = prepared(tmp_path,production_console)
     store = console.workflow_document_store
     sid = envelope["snapshot_id"]
-    before = store.get_envelope(sid)
-    assert before["processing_attempts"]
-    cutover_attempts(console, sid)
-    after = store.get_envelope(sid)
-    for attempt in after["processing_attempts"]:
-        attempt.pop("_record_version")  # storage CAS metadata, not historical evidence
-    assert after["processing_attempts"] == before["processing_attempts"]
-    assert {k:v for k,v in after.items() if k != "processing_storage"} == before
-    with store._connect() as con:
-        raw = con.execute("SELECT envelope_payload FROM workflow.documents WHERE snapshot_id=%s",
-                          (sid,)).fetchone()["envelope_payload"]
-    assert raw["processing_storage"] == "task-v1" and "processing_attempts" not in raw
-    for change in ("envelope_payload=envelope_payload || '{\"processing_attempts\":[]}'::jsonb",
-                   "envelope_payload=envelope_payload-'processing_storage'", "processing_storage_version=NULL"):
-        with pytest.raises(psycopg.Error,match="processing_storage_compatible_writer_required"):
-            with store._connect() as con:
-                con.execute(f"UPDATE workflow.documents SET {change} WHERE snapshot_id=%s",(sid,))
+    assert envelope["processing_attempts"]
+    invalid = store.get_envelope(sid)
+    invalid.pop("processing_storage")
+    with pytest.raises(WorkflowDocumentStoreError, match="compatible_writer_required"):
+        store.write_bundle(envelope=invalid)
+    aid = envelope["processing_attempts"][-1]["attempt_id"]
+    # Simulate a pre-existing non-native row in a disposable, rolled-back transaction.
+    with store._connect() as con, con.transaction(force_rollback=True):
+        tasks = FormationTaskStore(SimpleNamespace(_connect=lambda: nullcontext(con)))
+        assert tasks.native_attempt(sid, aid)["attempt_id"] == aid
+        assert tasks.lock_task_document(con, sid)["snapshot_id"] == sid
+        con.execute("ALTER TABLE workflow.documents DISABLE TRIGGER USER")
+        con.execute("UPDATE workflow.documents SET document_storage_version=0 WHERE snapshot_id=%s", (sid,))
+        assert tasks.native_attempt(sid, aid) is None
+        assert tasks.native_attempt(sid, aid, for_checkpoint=True) is None
+        assert tasks.lock_task_document(con, sid) is None
+    assert store.processing_history_input(sid) == envelope
 
 
 def test_process_kill_then_new_process_reuses_committed_work(tmp_path,production_console,monkeypatch):
@@ -272,7 +268,6 @@ def test_process_kill_then_new_process_reuses_committed_work(tmp_path,production
     from src.vorming.source_bound_fields_v3 import MODE
     console,users,_,_ = _system(tmp_path,production_console=production_console)
     actor = users["researcher"]["account_id"]
-    historical_receipt(monkeypatch, tasks=True)
     sid = console.receive_source(actor_id=actor,filename="crash.html",content_type="text/html",
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p></body></html>',
         ingest_kind="new",title="Procesherstart",version="1",date="2026-10-24",live_url="",class_="richtlijn",family="test",
@@ -297,6 +292,7 @@ def test_process_kill_then_new_process_reuses_committed_work(tmp_path,production
     # Advance the persisted expiry to model elapsed time. Recovery grants no
     # implicit deadline extension and follows the existing reserve/expire rules.
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{expires_at}',"
                     "to_jsonb((CURRENT_TIMESTAMP-interval '1 second')::text)) WHERE attempt_id=%s",(attempt["attempt_id"],))
     assert not console.snapshot_objects(sid)
@@ -344,17 +340,15 @@ def test_checkpoint_cost_is_independent_of_archive_and_task_number(tmp_path,prod
         baseline_bytes = measurements["tasks"][0]["json_bytes"]
         assert all(row["json_bytes"] == baseline_bytes for row in measurements["tasks"])
     bulk = [{"i":i,"text":hashlib.sha256(str(i).encode()).hexdigest()*4} for i in range(4000)]
-    other = {k:v for k,v in envelope.items() if k not in {
-        "processing_storage","processing_attempts","logical_document_id","working_revision_id",
+    other = {k:v for k,v in console._envelope(sid).items() if k not in {
+        "_document_inputs","prepared_source_extraction","logical_document_id","working_revision_id",
         "working_revision_number","source_snapshot_id","source_version"}}
-    # Unrelated archive rows are metadata, not new source registrations.
-    other.pop("received_source", None)
     other["archive_fixture"] = bulk
     total = 0
     for target in (1,10,100):
         while total < target:
             other["snapshot_id"] = f"archive-{total:03}"
-            console.workflow_document_store.write_bundle(envelope=other)
+            console.workflow_document_store.write_bundle(envelope=other, document_storage_admission=True)
             total += 1
         sample("model_request",{"current_task":{"task_id":"fixed-size-task","status":"running"}})
         with monkeypatch.context() as patch:
@@ -368,7 +362,7 @@ def test_checkpoint_cost_is_independent_of_archive_and_task_number(tmp_path,prod
     assert len({r["queries"] for r in measurements["archive"]}) == 1
     with console.workflow_document_store._connect() as con:
         raw = con.execute("SELECT envelope_payload FROM workflow.documents WHERE snapshot_id=%s",(sid,)).fetchone()["envelope_payload"]
-    assert "processing_attempts" not in raw
+    assert raw is None
     report = os.environ.get("METIS_836_SCALING_REPORT")
     if report:
         Path(report).write_text(json.dumps(measurements,indent=2))
@@ -384,14 +378,17 @@ def test_checkpoint_fencing_rejects_without_writing(tmp_path,production_console,
     writer = checkpoint_context(console,envelope,data)
     with console.workflow_document_store._connect() as con:
         if mutation == "claim":
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch}',"
                 "'{\"state\":\"claimed\",\"token\":\"new-owner\"}'::jsonb) WHERE attempt_id=%s",(writer.attempt_id,))
         elif mutation == "expired":
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{expires_at}',"
                 "to_jsonb((CURRENT_TIMESTAMP-interval '1 second')::text)) WHERE attempt_id=%s",(writer.attempt_id,))
         elif mutation == "objects":
             con.execute("UPDATE workflow.documents SET object_generation=object_generation+1 WHERE snapshot_id=%s",(writer.snapshot_id,))
         elif mutation == "source":
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{source_hash}','\"wrong\"'::jsonb) WHERE attempt_id=%s",(writer.attempt_id,))
         else:
             con.execute("UPDATE workflow.accounts SET roles=ARRAY['publisher'] WHERE account_id=%s",(envelope["uploader_account_id"],))
@@ -402,7 +399,7 @@ def test_checkpoint_fencing_rejects_without_writing(tmp_path,production_console,
         assert con.execute("SELECT COUNT(*) AS n FROM workflow.processing_checkpoints").fetchone()["n"] == before
     if mutation == "claim":
         console._record_processing_failure(writer.snapshot_id,writer.attempt_id,ConsoleError("processing_test_failure"),claim_token=writer.claim_token)
-        assert console._envelope(writer.snapshot_id)["processing_attempts"][-1]["state"] == "running"
+        assert console._processing_history_envelope(writer.snapshot_id)["processing_attempts"][-1]["state"] == "running"
 
 
 def test_live_checkpoint_keeps_overview_and_document_readable(tmp_path,production_console,production_app,monkeypatch):
@@ -412,9 +409,8 @@ def test_live_checkpoint_keeps_overview_and_document_readable(tmp_path,productio
     import psycopg
     from src.request_diagnostics_v1 import current_request_id
     from tests.test_insight_v1 import _login
-    historical_receipt(monkeypatch, tasks=False)
     console,users,sid,_ = _system(tmp_path,production_console=production_console)
-    envelope = console._envelope(sid)
+    envelope = console._processing_history_envelope(sid)
     data = validator_data(envelope)
     writer = checkpoint_context(console,envelope,data)
     client = _login(console,users["researcher"]["username"],production_app=production_app)
@@ -461,7 +457,6 @@ def test_budget_stop_without_new_progress_consumes_retry_budget(tmp_path,product
     from tests.test_recommendation_context_v3 import response_for
     console,users,_,_ = _system(tmp_path,production_console=production_console)
     actor = users["researcher"]["account_id"]
-    historical_receipt(monkeypatch, tasks=True)
     sid = console.receive_source(actor_id=actor,filename="budget.html",content_type="text/html",
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p></body></html>',
         ingest_kind="new",title="Budget",version="1",date="2026-10-24",live_url="",class_="richtlijn",family="test",
@@ -486,7 +481,7 @@ def test_budget_stop_without_new_progress_consumes_retry_budget(tmp_path,product
     monkeypatch.setattr(bounded,"time",SimpleNamespace(monotonic=lambda:time.monotonic()+elapsed[0]))
     attempt,_ = console.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id="budget-first",expected_revision=console.objects_revision(sid))
     console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=attempt)
-    first = console._envelope(sid)["processing_attempts"][-1]
+    first = console._processing_history_envelope(sid)["processing_attempts"][-1]
     assert first["state"] == "incomplete_budget" and first["formation_progress_made"] is True
     partial = console.snapshot_objects(sid)
     assert any(o.get('proposed_object_type') == 'recommendation' for o in partial)
@@ -495,7 +490,7 @@ def test_budget_stop_without_new_progress_consumes_retry_budget(tmp_path,product
     following,_ = console.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id="budget-empty",expected_revision=console.objects_revision(sid))
     with pytest.raises(ConsoleError,match="source_task_budget_exhausted"):
         console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=following)
-    latest = console._envelope(sid)["processing_attempts"][-1]
+    latest = console._processing_history_envelope(sid)["processing_attempts"][-1]
     assert latest["state"] == "incomplete_budget" and latest["formation_progress_made"] is False
     assert console.snapshot_objects(sid) == partial
     assert console.processing_status(sid)["retry_attempts_used"] == 1
@@ -531,7 +526,7 @@ def test_stale_document_write_cannot_erase_newer_checkpoint(tmp_path,production_
     writer("model_request",{"current_task":{"task_id":"newer-checkpoint"}})
     stale["title"] = "Independent document metadata edit"
     console.workflow_document_store.write_bundle(envelope=stale)
-    current = console._envelope(writer.snapshot_id)
+    current = console._processing_history_envelope(writer.snapshot_id)
     assert current["title"] == stale["title"]
     assert current["processing_attempts"][-1]["diagnostic"]["phase"] == "model_request"
 
@@ -568,8 +563,10 @@ def test_export_without_storage_marker_does_not_invent_diagnostics(tmp_path, pro
     inputs = processing_evidence_inputs(console, sid, task_store=FormationTaskStore)
     history = inputs["envelope"]
     history.pop("processing_storage", None)
-    attempt = history["processing_attempts"][-1]
+    # The receipt already has checkpoints. Exercise a separate unrecorded attempt.
+    attempt = dict(history["processing_attempts"][-1], attempt_id="no-checkpoints")
     attempt.pop("diagnostic", None)
+    history["processing_attempts"].append(attempt)
     tables, _ = processing_evidence_tables(snapshot_id=sid, revision="test", objects=[], **inputs)
     assert not any(row["attempt_id"] == attempt["attempt_id"] for row in tables["attempt_diagnostics"])
     assert "diagnostic" not in attempt
@@ -584,7 +581,10 @@ def test_checkpoint_export_without_storage_marker(tmp_path, production_console):
     inputs["envelope"].pop("processing_storage", None)
     before = deepcopy(inputs["envelope"])
     tables, _ = processing_evidence_tables(snapshot_id=sid, revision="test", objects=[], **inputs)
-    assert [row["validator_input"] for row in tables["validator_inputs"]] == [data]
+    # Native receipt and checkpoint use different validator contracts.
+    assert [row["validator_input"] for row in tables["validator_inputs"]] == [
+        dict(data, field_contract_v3=False), data,
+    ]
     assert inputs["envelope"] == before
 
 
@@ -594,37 +594,36 @@ def test_diagnostic_keeps_every_rejected_call_in_recorded_order(tmp_path,product
     for index in range(3):
         writer("task_rejected",{"task":{"phase":"initial","task_id":f"task-{index}","status":"failed"},
             "evidence":{"task_id":f"task-{index}","response":{"output_text":f"recorded-output-{index}"}},"timing":{"index":index}})
-    attempt = console._envelope(writer.snapshot_id)["processing_attempts"][-1]
+    attempt = console._processing_history_envelope(writer.snapshot_id)["processing_attempts"][-1]
     diagnostic = writer.store.diagnostic(attempt)
     calls = [diagnostic["provider_evidence"],*diagnostic["provider_evidence"]["supplementary_calls"]]
     assert [call["response"]["output_text"] for call in calls] == [f"recorded-output-{i}" for i in range(3)]
     assert "validator_input" not in diagnostic
     assert writer.store.resolve_input(diagnostic["validator_input_ref"]) == data
     from src.settings.metis_mcp_queries_v1 import McpQueries
-    before = console._envelope(writer.snapshot_id)
+    before = console._processing_history_envelope(writer.snapshot_id)
     account = console._account(envelope["uploader_account_id"],current=True)
     result = McpQueries(console,"https://console.example.test").read(account,"get_processing_evidence",
         {"snapshot_id":writer.snapshot_id,"table":"validator_inputs"})
-    assert result["items"][0]["validator_input"] == data
-    assert console._envelope(writer.snapshot_id) == before
+    assert [row["validator_input"] for row in result["items"]
+            if row["artifact_id"] == diagnostic["validator_input_ref"]["artifact_id"]] == [data]
+    assert console._processing_history_envelope(writer.snapshot_id) == before
 
 
-def test_migrated_partial_work_can_resume_across_more_than_one_new_attempt(tmp_path,production_console,monkeypatch):
+def test_partial_work_can_resume_across_more_than_one_new_attempt(tmp_path,production_console,monkeypatch):
     import json
     from types import SimpleNamespace
     import time
     import src.vorming.bounded_formation_v1 as bounded
     from src.vorming.bounded_model_call_v1 import ModelCallLimits
-    from src.operations_console_v1 import ConsoleError
     from src.vorming.pre_review_semantic_v1 import bind_pre_review_semantic_processing
     from src.vorming.source_bound_fields_v3 import MODE
     from tests.test_recommendation_context_v3 import response_for
     console,users,_,_ = _system(tmp_path,production_console=production_console)
     actor = users['researcher']['account_id']
-    historical_receipt(monkeypatch, tasks=False)
-    sid = console.receive_source(actor_id=actor,filename='legacy-partial.html',content_type='text/html',
+    sid = console.receive_source(actor_id=actor,filename='partial.html',content_type='text/html',
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p><h1>Drie</h1><p>Was dagelijks de handen.</p></body></html>',
-        ingest_kind='new',title='Legacy partial cutover',version='1',date='2026-10-24',live_url='',class_='richtlijn',family='test',
+        ingest_kind='new',title='Partial processing',version='1',date='2026-10-24',live_url='',class_='richtlijn',family='test',
         named_reviewers=[users['reviewer_a']['account_id']])['snapshot_id']
     elapsed=[0]
     stop_after_call=[True]
@@ -641,22 +640,21 @@ def test_migrated_partial_work_can_resume_across_more_than_one_new_attempt(tmp_p
     # real worker a one-second activation deadline under concurrent PG load.
     monkeypatch.setattr(console,'_model_call_limits_reader',lambda:ModelCallLimits(total=60))
     monkeypatch.setattr(bounded,'time',SimpleNamespace(monotonic=lambda:time.monotonic()+elapsed[0]))
-    first,_=console.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id='legacy',expected_revision=console.objects_revision(sid))
+    first,_=console.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id='first',expected_revision=console.objects_revision(sid))
     console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=first)
-    assert console._envelope(sid)['processing_attempts'][-1]['state']=='incomplete_budget'
-    assert console.snapshot_objects(sid)  # the pre-cutover slice is already active
-    cutover_attempts(console, sid)
+    assert console._processing_history_envelope(sid)['processing_attempts'][-1]['state']=='incomplete_budget'
+    assert console.snapshot_objects(sid)
     elapsed[0]=0
     second,_=console.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id='new-budget',expected_revision=console.objects_revision(sid))
     console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=second)
-    assert console._envelope(sid)['processing_attempts'][-1]['state'] == 'incomplete_budget'
-    assert console._can_resume_formation(sid), 'Unreviewed legacy objects must not strand durable new results'
+    assert console._processing_history_envelope(sid)['processing_attempts'][-1]['state'] == 'incomplete_budget'
+    assert console._can_resume_formation(sid), 'Unreviewed objects must not strand durable new results'
     elapsed[0]=0
     stop_after_call[0]=False
     monkeypatch.setattr(console,'_model_call_limits_reader',lambda:ModelCallLimits(total=60))
     third,_=console.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id='new-final',expected_revision=console.objects_revision(sid))
     console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=third)
-    assert console._envelope(sid)['processing_attempts'][-1]['state']=='succeeded'
+    assert console._processing_history_envelope(sid)['processing_attempts'][-1]['state']=='succeeded'
     assert len(calls)==3 and len(set(calls))==3
 
 
@@ -666,7 +664,6 @@ def test_task_storage_keeps_non_bounded_v1_retry_available(tmp_path,production_c
     from tests.test_console_read_architecture import _received
     console,users,_,_ = _system(tmp_path,production_console=production_console)
     actor=users['researcher']['account_id']
-    historical_receipt(monkeypatch, tasks=True)
     sid=_received(console,users,title='Legacy semantic mode retry')
     bind_pre_review_semantic_processing(console,environ={'METIS_PASSAGE_FORMATION_MODE':'semantic-source-bound-v1',
         'METIS_LLM_API_KEY':'fixture','METIS_LLM_MODEL':'test'},post_json=lambda *_:'invalid response')
@@ -674,7 +671,7 @@ def test_task_storage_keeps_non_bounded_v1_retry_available(tmp_path,production_c
     first,_=console.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id='v1-first',expected_revision=console.objects_revision(sid))
     with pytest.raises(ConsoleError,match='pre_review_llm_response_invalid'):
         console.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=first)
-    assert console._envelope(sid)['processing_attempts'][-1]['diagnostic']['validator_input_ref']
+    assert console._processing_history_envelope(sid)['processing_attempts'][-1]['diagnostic']['validator_input_ref']
     second,fresh=console.reserve_source_selection(actor_id=actor,snapshot_id=sid,command_id='v1-retry',expected_revision=console.objects_revision(sid))
     assert fresh and second['kind']!='resume'
     from tests.production_support import restart_production
@@ -687,4 +684,4 @@ def test_task_storage_keeps_non_bounded_v1_retry_available(tmp_path,production_c
     monkeypatch.setattr('src.vorming.source_reconstruction_v1._with_status',forbidden)
     with pytest.raises(ConsoleError,match='pre_review_llm_response_invalid'):
         restarted.execute_source_selection(actor_id=actor,snapshot_id=sid,attempt=second)
-    assert restarted._envelope(sid)['processing_attempts'][-1]['diagnostic']['source_views_ref']==console._envelope(sid)['processing_attempts'][-2]['diagnostic']['source_views_ref']
+    assert restarted._processing_history_envelope(sid)['processing_attempts'][-1]['diagnostic']['source_views_ref']==console._processing_history_envelope(sid)['processing_attempts'][-2]['diagnostic']['source_views_ref']

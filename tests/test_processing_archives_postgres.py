@@ -19,7 +19,6 @@ import time
 
 import psycopg
 import pytest
-from tests.historical_receipt_support import historical_receipt
 
 from src.workflows.formation_task_store_v1 import FormationTaskStore
 from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
@@ -31,9 +30,8 @@ from tests.test_workflow_runtime_privileges_v1 import runtime_role  # noqa: F401
 def archived_system(tmp_path, production_console, request, monkeypatch):
     def factory(**options):
         return production_console(azure=request.param, **options)
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, _ = _system(tmp_path, production_console=factory)
-    return console, FormationTaskStore(console.workflow_document_store), console._envelope(sid)
+    return console, FormationTaskStore(console.workflow_document_store), console._processing_history_envelope(sid)
 
 
 def preparation(store, envelope, *, key='run-1', payload=None):

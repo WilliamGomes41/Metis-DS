@@ -29,15 +29,14 @@ from tests.test_recommendation_context_v3 import response_for
 
 def setup_command(tmp_path, production_console, monkeypatch, request_hook=None, *, reserve=True, storage=None):
     console, users, _, _ = _system(tmp_path, production_console=production_console)
-    if storage != 'v1':
-        from tests.historical_receipt_support import historical_receipt
-        historical_receipt(monkeypatch, tasks=True)
     actor = users['researcher']['account_id']
     sid = console.receive_source(actor_id=actor, filename='handover.html', content_type='text/html',
         data=b'<html><body><h1>Een</h1><p>Gebruik geen zalf.</p><h1>Twee</h1><p>Controleer dagelijks de huid.</p><h1>Drie</h1><p>Was dagelijks de handen.</p></body></html>',
         ingest_kind='new', title='Overdracht', version='1', date='2026-10-25', live_url='', class_='richtlijn', family='test',
         named_reviewers=[users['reviewer_a']['account_id']])['snapshot_id']
-    monkeypatch.setenv('METIS_FORMATION_TASK_STORAGE', 'v1')
+    header = console._envelope(sid)
+    assert storage in (None, 'v1')
+    assert header['_document_inputs']['layout'] == 1 and header['processing_storage'] == 'task-v1'
     calls = []
     def provider(_url, _headers, payload, _timeout):
         request = json.loads(payload['input'][1]['content'])
@@ -77,11 +76,12 @@ def test_dispatcher_finishes_same_command_after_handover_and_kernel_restart(
                                                        expected_revision=console.objects_revision(sid))
     monkeypatch.setattr('src.vorming.source_processing_dispatch_v1.WORKER_SECONDS', 0, raising=False)
     console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
-    handed = console._envelope(sid)['processing_attempts'][-1]
+    handed = stored_attempts(console, sid)[-1]
     assert handed['state'] == 'running' and handed['dispatch']['state'] == 'pending'
     assert len(calls) == 1
     with console.workflow_document_store._connect() as con:
-        first = con.execute('SELECT result_hash,payload FROM workflow.formation_task_results').fetchone()
+        first = con.execute('SELECT result_hash,payload FROM workflow.formation_task_results WHERE attempt_id=%s',
+                            (attempt['attempt_id'],)).fetchone()
     restarted = restart_production(console); bind(restarted)
     monkeypatch.setattr('src.vorming.source_processing_dispatch_v1.WORKER_SECONDS', 240)
     def forbidden(*args, **kwargs):
@@ -94,7 +94,7 @@ def test_dispatcher_finishes_same_command_after_handover_and_kernel_restart(
         await asyncio.gather(*tuple(dispatcher.workers))
         await dispatcher.stop()
     asyncio.run(deliver())
-    final = restarted._envelope(sid)
+    final = restarted._processing_history_envelope(sid)
     assert len(final['processing_attempts']) == 1
     done = final['processing_attempts'][0]
     assert done['state'] == 'succeeded'
@@ -104,8 +104,8 @@ def test_dispatcher_finishes_same_command_after_handover_and_kernel_restart(
     assert done['dispatch']['claim_number'] == 2
     assert calls == ['Gebruik geen zalf.', 'Controleer dagelijks de huid.', 'Was dagelijks de handen.']
     with restarted.workflow_document_store._connect() as con:
-        assert con.execute('SELECT result_hash,payload FROM workflow.formation_task_results WHERE result_hash=%s',
-            (first['result_hash'],)).fetchone() == first
+        assert con.execute('SELECT result_hash,payload FROM workflow.formation_task_results WHERE result_hash=%s AND attempt_id=%s',
+            (first['result_hash'], attempt['attempt_id'])).fetchone() == first
     assert len(final['quality_processing_runs']) == 1
     assert final['processing_storage'] == 'task-v1'
     selection = select_processing_attempt(final, attempt=done['attempt_id'])
@@ -139,8 +139,7 @@ def test_missing_native_attempt_never_uses_legacy_writer(tmp_path, production_co
     assert claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id']) is not None
 
 
-# Keep the original 0/1 test ID stable when adding the compact 1/1 case.
-@pytest.mark.parametrize('storage', [pytest.param('legacy', id=pytest.HIDDEN_PARAM), 'v1'])
+@pytest.mark.parametrize('storage', ['v1'])
 def test_lease_reclaim_fences_previous_checkpoint_failure_and_execution(tmp_path, production_console, monkeypatch, storage):
     from src.vorming.formation_checkpoint_v1 import TaskCheckpointWriter
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch, storage=storage)
@@ -191,10 +190,11 @@ def test_discovery_blocks_real_limits_without_new_start_or_provider(tmp_path, pr
                 record['dispatch']['budget_expires_at'] = past
             else:
                 record['processing_configuration']['model'] = 'other-model'
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute('UPDATE workflow.processing_attempts SET payload=%s::jsonb WHERE attempt_id=%s',
                 (json.dumps(record), attempt['attempt_id']))
     assert pending(console) == []
-    stored = console._envelope(sid)
+    stored = console._processing_history_envelope(sid)
     final = stored['processing_attempts'][-1]
     assert len(stored['processing_attempts']) == 1
     assert final['state'] == ('incomplete_budget' if boundary == 'budget' else 'failed')
@@ -214,7 +214,7 @@ def test_actual_claim_rechecks_authorization_and_persists_stop(tmp_path, product
         con.execute('UPDATE workflow.accounts SET roles=ARRAY[\'publisher\']::text[] WHERE account_id=%s', (actor,))
     with pytest.raises(ConsoleError, match='researcher_role_required'):
         claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id'])
-    final = console._envelope(sid)['processing_attempts'][-1]
+    final = stored_attempts(console, sid)[-1]
     assert final['dispatch']['state'] == 'blocked' and calls == []
 
 
@@ -224,8 +224,9 @@ def test_budget_not_reset_by_claim_and_next_call_stops_on_real_boundary(tmp_path
     claimed = claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id'])
     writer = TaskCheckpointWriter(console, sid, claimed)
     assert writer.before_task() > 0
-    budget = console._envelope(sid)['processing_attempts'][-1]['dispatch']['budget_expires_at']
+    budget = stored_attempts(console, sid)[-1]['dispatch']['budget_expires_at']
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch,worker_until}',%s::jsonb) WHERE attempt_id=%s",
             (json.dumps((now()-timedelta(seconds=1)).isoformat()), attempt['attempt_id']))
     writer.committed_this_worker = True
@@ -236,6 +237,7 @@ def test_budget_not_reset_by_claim_and_next_call_stops_on_real_boundary(tmp_path
     assert second['dispatch']['budget_expires_at'] == budget
     current = TaskCheckpointWriter(console, sid, second)
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch,budget_expires_at}',%s::jsonb) WHERE attempt_id=%s",
             (json.dumps((now()-timedelta(seconds=1)).isoformat()), attempt['attempt_id']))
     with pytest.raises(ConsoleError, match='source_task_budget_exhausted'):
@@ -246,12 +248,12 @@ def test_budget_not_reset_by_claim_and_next_call_stops_on_real_boundary(tmp_path
 def test_rollback_does_not_publish_partial_claim(tmp_path, production_console, monkeypatch):
     from src.vorming.worker_handover_v1 import locked
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
-    before = deepcopy(console._envelope(sid)['processing_attempts'][-1])
+    before = deepcopy(stored_attempts(console, sid)[-1])
     with pytest.raises(RuntimeError, match='rollback'):
         with locked(console, sid, attempt['attempt_id']) as (_, _, _, active):
             active['dispatch'].update(state='claimed', token='uncommitted')
             raise RuntimeError('rollback')
-    assert console._envelope(sid)['processing_attempts'][-1] == before
+    assert stored_attempts(console, sid)[-1] == before
 
 
 def test_claim_and_summary_roll_back_together(tmp_path, production_console, monkeypatch):
@@ -302,7 +304,9 @@ def test_sigkill_then_new_worker_reclaims_same_command_without_human_start(tmp_p
         finally:
             child.kill(); child.wait(timeout=5)
     with console.workflow_document_store._connect() as con:
-        first = con.execute('SELECT result_hash,payload FROM workflow.formation_task_results').fetchone()
+        first = con.execute('SELECT result_hash,payload FROM workflow.formation_task_results WHERE attempt_id=%s',
+                            (attempt['attempt_id'],)).fetchone()
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch,lease_expires_at}',%s::jsonb) WHERE attempt_id=%s",
             (json.dumps((now()-timedelta(seconds=1)).isoformat()), attempt['attempt_id']))
     discovered = pending(console)
@@ -313,12 +317,12 @@ def test_sigkill_then_new_worker_reclaims_same_command_without_human_start(tmp_p
     assert json.loads(done.stdout.splitlines()[-1])['state'] == 'succeeded'
     all_calls = [json.loads(line) for line in Path(str(marker)+'.calls').read_text().splitlines()]
     assert all_calls.count('Gebruik geen zalf.') == 1 and len(all_calls) == 4
-    final = console._envelope(sid)
+    final = console._processing_history_envelope(sid)
     assert len(final['processing_attempts']) == 1
     assert final['processing_attempts'][0]['expires_at'] == attempt['expires_at']
     with console.workflow_document_store._connect() as con:
-        assert con.execute('SELECT result_hash,payload FROM workflow.formation_task_results WHERE result_hash=%s',
-            (first['result_hash'],)).fetchone() == first
+        assert con.execute('SELECT result_hash,payload FROM workflow.formation_task_results WHERE result_hash=%s AND attempt_id=%s',
+            (first['result_hash'], attempt['attempt_id'])).fetchone() == first
 
 
 @pytest.mark.parametrize("claimed", [False, True])
@@ -364,6 +368,7 @@ def test_old_worker_cannot_activate_after_claim_changes_after_final_validation(
     def prepared(*args, **kwargs):
         result = original(*args, **kwargs)
         with console.workflow_document_store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch,token}','\"new-owner\"'::jsonb) WHERE attempt_id=%s",
                 (attempt['attempt_id'],))
         stolen.append(True)
@@ -373,19 +378,20 @@ def test_old_worker_cannot_activate_after_claim_changes_after_final_validation(
         console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
     assert stolen == [True] and len(calls) == 3
     assert console.snapshot_objects(sid) == []
-    assert console._envelope(sid)['processing_attempts'][0]['state'] == 'running'
-    assert console._envelope(sid)['processing_attempts'][0]['dispatch']['token'] == 'new-owner'
+    assert stored_attempts(console, sid)[0]['state'] == 'running'
+    assert stored_attempts(console, sid)[0]['dispatch']['token'] == 'new-owner'
 
 
 def test_late_expired_worker_failure_requeues_instead_of_ending_command(tmp_path, production_console, monkeypatch):
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
     first = claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id'])
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch,lease_expires_at}',%s::jsonb) WHERE attempt_id=%s",
             (json.dumps((now()-timedelta(seconds=1)).isoformat()), attempt['attempt_id']))
     console._record_processing_failure(sid, attempt['attempt_id'], ConsoleError('processing_worker_lease_expired'),
         claim_token=first['dispatch']['token'])
-    final = console._envelope(sid)['processing_attempts'][0]
+    final = stored_attempts(console, sid)[0]
     assert final['state'] == 'running' and final['dispatch']['state'] == 'pending'
     assert claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id']) is not None
 
@@ -397,22 +403,23 @@ def test_source_selection_reads_show_waiting_and_blocked_without_mutation(tmp_pa
     # No lifespan startup: this specifically exercises readonly HTTP routes.
     client = TestClient(application_for(console), base_url='https://testserver')
     assert client.post('/login', data={'username':'researcher.d54','password':'d54-secret'}, follow_redirects=False).status_code == 303
-    before = deepcopy(console._envelope(sid))
+    before = deepcopy(console._processing_history_envelope(sid))
     response = client.get('/source-selection', params={'document':sid})
     assert response.status_code == 200
     assert 'wacht op uitvoering' not in response.text and 'lopende verwerking' in response.text
     assert '<button class="btn-primary">Hervatten</button>' not in response.text
-    assert console._envelope(sid) == before and calls == []
+    assert console._processing_history_envelope(sid) == before and calls == []
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{expires_at}',%s::jsonb) WHERE attempt_id=%s",
             (json.dumps((now()-timedelta(seconds=1)).isoformat()), attempt['attempt_id']))
     assert pending(console) == []
-    before = deepcopy(console._envelope(sid))
+    before = deepcopy(console._processing_history_envelope(sid))
     for params in ({}, {'document':sid}):
         response = client.get('/source-selection', params=params)
         assert response.status_code == 200
         assert 'Vormingsproblemen' not in response.text and 'Bekijk status bouwopdrachten' in response.text
-    assert console._envelope(sid) == before and calls == []
+    assert console._processing_history_envelope(sid) == before and calls == []
 
 
 def test_shutdown_signal_hands_over_after_commit_without_failing_command(tmp_path, production_console, monkeypatch):
@@ -427,7 +434,7 @@ def test_shutdown_signal_hands_over_after_commit_without_failing_command(tmp_pat
     receipt = console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt, _dispatch_stop=stop)
     assert receipt['snapshot_id'] == sid
     assert len(calls) == 1
-    stored = console._envelope(sid)['processing_attempts'][0]
+    stored = stored_attempts(console, sid)[0]
     assert stored['state'] == 'running' and stored['dispatch']['state'] == 'pending'
     assert len(pending(console)) == 1
 
@@ -444,10 +451,11 @@ def test_revocation_during_running_worker_prevents_next_call_and_activation(tmp_
     with pytest.raises(ConsoleError, match='researcher_role_required'):
         console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
     assert len(calls) == 1 and console.snapshot_objects(sid) == []
-    stored = console._envelope(sid)['processing_attempts'][0]
+    stored = stored_attempts(console, sid)[0]
     assert stored['dispatch']['state'] == 'blocked' and stored['error_code'] == 'researcher_role_required'
     with console.workflow_document_store._connect() as con:
-        assert con.execute('SELECT count(*) AS n FROM workflow.formation_task_results').fetchone()['n'] == 1
+        assert con.execute('SELECT count(*) AS n FROM workflow.formation_task_results WHERE attempt_id=%s',
+                           (attempt['attempt_id'],)).fetchone()['n'] == 1
 
 
 def test_worker_task_allowance_cannot_outlive_lease(tmp_path, production_console, monkeypatch):
@@ -494,7 +502,7 @@ def test_live_worker_renews_lease_during_long_preparation_without_extending_dead
         # and read PostgreSQL inside an artificial half-second lease.
         renewed.clear()
         assert renewed.wait(10), 'worker did not commit a lease heartbeat during preparation'
-        stored = console._envelope(sid)['processing_attempts'][0]
+        stored = stored_attempts(console, sid)[0]
         assert datetime.fromisoformat(stored['dispatch']['lease_expires_at']) > initial_lease
         assert stored['dispatch']['heartbeat_at']
         assert stored['expires_at'] == attempt['expires_at']
@@ -502,7 +510,7 @@ def test_live_worker_renews_lease_during_long_preparation_without_extending_dead
     monkeypatch.setattr(console, '_fragments_and_spec', long_preparation)
     console.execute_source_selection(actor_id=actor, snapshot_id=sid, attempt=attempt)
     assert len(calls) == 3
-    final = console._envelope(sid)['processing_attempts'][0]
+    final = stored_attempts(console, sid)[0]
     assert final['state'] == 'succeeded' and final['expires_at'] == attempt['expires_at']
     assert not any(t.name == 'source-worker-lease' and t.is_alive() for t in __import__('threading').enumerate())
 
@@ -512,14 +520,15 @@ def test_heartbeat_cannot_revive_expired_or_replaced_claim(tmp_path, production_
     console, actor, sid, attempt, calls, bind = setup_command(tmp_path, production_console, monkeypatch)
     first = claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id'])
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch,lease_expires_at}',%s::jsonb) WHERE attempt_id=%s",
             (json.dumps((now()-timedelta(seconds=1)).isoformat()), attempt['attempt_id']))
     assert not renew(console, sid, first)
     assert pending(console)
     second = claim(console, snapshot_id=sid, attempt_id=attempt['attempt_id'])
-    before = deepcopy(console._envelope(sid)['processing_attempts'][0])
+    before = deepcopy(stored_attempts(console, sid)[0])
     assert not renew(console, sid, first)
-    after = console._envelope(sid)['processing_attempts'][0]
+    after = stored_attempts(console, sid)[0]
     assert after == before  # Even record_version must remain unchanged for the stale heartbeat.
     assert second['dispatch']['token'] == after['dispatch']['token']
 
@@ -577,6 +586,7 @@ def test_budget_stop_counts_the_same_on_every_worker_path(tmp_path, production_c
     with console.workflow_document_store._connect() as con:
         results = con.execute('SELECT result_hash,payload FROM workflow.formation_task_results WHERE attempt_id=%s',
             (attempt['attempt_id'],)).fetchall()
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.processing_attempts SET payload=jsonb_set(payload,'{dispatch,budget_expires_at}',%s::jsonb) WHERE attempt_id=%s",
             (json.dumps((now()-timedelta(seconds=1)).isoformat()), attempt['attempt_id']))
     if path == 'discovery':
@@ -589,7 +599,7 @@ def test_budget_stop_counts_the_same_on_every_worker_path(tmp_path, production_c
     else:
         console._record_processing_failure(sid, attempt['attempt_id'], ConsoleError('source_task_budget_exhausted'),
             claim_token=claimed['dispatch']['token'])
-    final = console._envelope(sid)['processing_attempts'][0]
+    final = stored_attempts(console, sid)[0]
     assert final['state'] == 'incomplete_budget'
     assert final['stop_reason'] == 'budget_exhausted'
     assert final['formation_progress_made'] is progress
@@ -656,11 +666,13 @@ def test_checkpoint_requires_evidence_storage(tmp_path, production_console, monk
     assert not calls
 
 
-@pytest.mark.parametrize("storage", ["legacy", "v1"])
-def test_partial_task_write_preserves_ingest_observations(tmp_path, production_console, monkeypatch, storage):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="v1")])
+def test_partial_task_write_preserves_ingest_observations(tmp_path, production_console, monkeypatch, storage_pair):
     from src.workflows.formation_task_store_v1 import FormationTaskStore
 
-    console, _, sid, *_ = setup_command(tmp_path, production_console, monkeypatch, storage=storage, reserve=False)
+    console, _, sid, *_ = setup_command(tmp_path, production_console, monkeypatch, reserve=False)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     store = console.workflow_document_store
     times = {"started_at": "2026-10-25T10:00:00Z", "finished_at": "2026-10-25T10:01:00Z"}
     first = dict(times, attempt_id="first", command_id="ingest", kind="ingest", state="succeeded")
@@ -676,11 +688,13 @@ def test_partial_task_write_preserves_ingest_observations(tmp_path, production_c
     assert summary["ingest_observations"] == [times]
 
 
-@pytest.mark.parametrize("storage", ["legacy", "v1"])
-def test_worker_reads_compact_attempt_except_at_checkpoint(tmp_path, production_console, monkeypatch, storage):
+@pytest.mark.parametrize("storage_pair", [pytest.param((1, "task-v1"), id="v1")])
+def test_worker_reads_compact_attempt_except_at_checkpoint(tmp_path, production_console, monkeypatch, storage_pair):
     from src.workflows.formation_task_store_v1 import FormationTaskStore
 
-    console, _, sid, attempt, *_ = setup_command(tmp_path, production_console, monkeypatch, storage=storage)
+    console, _, sid, attempt, *_ = setup_command(tmp_path, production_console, monkeypatch)
+    header = console.workflow_document_store.get_envelope(sid)
+    assert (header["_document_inputs"]["layout"], header["processing_storage"]) == storage_pair
     store = console.workflow_document_store
     tasks = FormationTaskStore(store)
     aid = attempt["attempt_id"]
@@ -720,5 +734,6 @@ def test_invalid_compact_attempt_never_falls_back_to_archive(tmp_path, productio
     later = dict(attempt, attempt_id="other", command_id="other", kind="retry")
     with pytest.raises(WorkflowDocumentStoreError, match="document_inputs_attempt_index_incomplete"):
         with store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             FormationTaskStore.save_attempts(con, sid, [later])
     assert tasks.native_attempt(sid, "other") is None

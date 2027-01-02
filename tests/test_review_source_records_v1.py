@@ -24,7 +24,11 @@ def source_records(tmp_path, production_console):
     # read records or read reference. This is privileged test setup only.
     with console.workflow_document_store._connect() as con:
         con.execute('TRUNCATE workflow.source_read_roots CASCADE')
-        con.execute('UPDATE workflow.documents SET review_source_ref=NULL')
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        con.execute('ALTER TABLE workflow.documents DISABLE TRIGGER guard_active_formation_evidence')
+        con.execute('UPDATE workflow.documents SET review_source_ref=NULL, formation_evidence_id=NULL')
+        con.execute('SET CONSTRAINTS ALL IMMEDIATE')
+        con.execute('ALTER TABLE workflow.documents ENABLE TRIGGER guard_active_formation_evidence')
         con.execute("UPDATE workflow.processing_attempts SET payload=payload #- '{diagnostic,review_source_ref}'")
     writer = checkpoint_context(console, envelope, data)
     root = prepare(stored_extraction(envelope))
@@ -281,8 +285,6 @@ def test_retained_docling_mapping_and_record_survive_selective_native_read(
         pdf.new_page(width=600,height=800).insert_text((10,40),'een advies')
         binary = pdf.tobytes()
     actor = envelope['uploader_account_id']
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     sid = console.receive_source(actor_id=actor, filename='mapping.pdf', content_type='application/pdf',
         data=binary, ingest_kind='new',title='Mapping',version='1',date='2026-10-25',live_url='',
         class_='richtlijn',family='fixture',named_reviewers=envelope['named_reviewers'])['snapshot_id']
@@ -292,7 +294,8 @@ def test_retained_docling_mapping_and_record_survive_selective_native_read(
     translated = translate(payload, document_id=target['document_id'], source_id=target['source_id'],
                            source_sha256=target['sha256'])
     target['prepared_source_extraction'] = extraction_record(target, translated, extractor_contract('pdf'))
-    console.workflow_document_store.write_bundle(envelope=target)
+    store.documents.write_bundle(envelope=store.documents.prepare_producer_inputs(target))
+    target = store.documents.get_envelope(sid)
     reference = console.prepare_review_source_views(actor_id=actor, snapshot_id=sid,
                                                    expected_revision=console.objects_revision(sid))
     oracle = prepare(translated)
@@ -305,52 +308,50 @@ def test_retained_docling_mapping_and_record_survive_selective_native_read(
 
 
 def test_compact_capture_is_atomic_and_does_not_evaluate_legacy_archive(tmp_path, production_console):
-    from src.workflows.workflow_documents_postgres_v1 import json_text
-    console, envelope, store, root, artifact = source_records(tmp_path, production_console)
-    sid = envelope['snapshot_id']
-    with store.documents._connect() as con:
-        assert con.execute('SELECT review_read_envelope=workflow.review_read_envelope_for(envelope_payload) AS valid FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone()['valid']
-    expected, generation = store.documents.review_document_input(sid)
+    from tests.test_d5_4_review_interaction_evidence import _system
+    console, _, sid, _ = _system(tmp_path, production_console=production_console)
+    store = console.workflow_document_store
+    expected, generation = store.review_document_input(sid)
     assert 'fragments' not in expected['prepared_source_extraction']
-    with store.documents._connect() as con:
-        # A direct cache write cannot invent different policy; the existing-row
-        # trigger always derives it from that row's actual envelope.
+    with store._connect() as con:
+        # The projection trigger derives authority from the native input row.
         con.execute("UPDATE workflow.documents SET review_read_envelope='{}'::jsonb WHERE snapshot_id=%s", (sid,))
-    assert store.documents.review_document_input(sid) == (expected,generation)
-    with store.documents._connect() as con:
-        original = con.execute('SELECT envelope_payload FROM workflow.documents WHERE snapshot_id=%s', (sid,)).fetchone()['envelope_payload']
-        # Privileged test-only poison: evaluating JSON deletion on this scalar
-        # would fail. A prepared capture must use its compact projection instead
-        # of materializing/inspecting unused extraction and processing archives.
-        con.execute('ALTER TABLE workflow.documents DISABLE TRIGGER USER')
-        con.execute("UPDATE workflow.documents SET envelope_payload='null'::jsonb WHERE snapshot_id=%s", (sid,))
-    try:
-        assert store.documents.review_document_input(sid) == (expected,generation)
-    finally:
-        with store.documents._connect() as con:
-            con.execute('ALTER TABLE workflow.documents ENABLE TRIGGER USER')
-            con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s', (json_text(original),sid))
-    updated = {**original, 'review_passes': {'fixture': {'object_id':'unchanged'}}}
-    with store.documents._connect() as con:
-        con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s', (json_text(updated),sid))
-    current, _ = store.documents.review_document_input(sid)
+    assert store.review_document_input(sid) == (expected, generation)
+    with store._connect() as con:
+        con.execute("""
+            ALTER FUNCTION workflow.current_document_envelope(workflow.documents) RENAME TO original_document;
+            CREATE FUNCTION workflow.current_document_envelope(d workflow.documents)
+            RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+            BEGIN
+                RAISE EXCEPTION 'full envelope accessed';
+            END $$;
+        """)
+    assert store.review_document_input(sid) == (expected, generation)
+    with store._connect() as con:
+        con.execute("""
+            DROP FUNCTION workflow.current_document_envelope(workflow.documents);
+            ALTER FUNCTION workflow.original_document(workflow.documents) RENAME TO current_document_envelope;
+        """)
+    updated = dict(store.get_envelope(sid), review_passes={'fixture': {'object_id': 'unchanged'}})
+    store.write_bundle(envelope=updated)
+    current, _ = store.review_document_input(sid)
     assert current['review_passes'] == updated['review_passes']
 
 
 def test_compact_capture_follows_lifecycle_trigger_on_implicit_envelope_repair(tmp_path, production_console):
-    console, envelope, store, root, artifact = source_records(tmp_path, production_console)
-    sid = envelope['snapshot_id']
-    with store.documents._connect() as con:
+    from tests.test_d5_4_review_interaction_evidence import _system
+    console, _, sid, _ = _system(tmp_path, production_console=production_console)
+    store = console.workflow_document_store
+    expected = store.get_envelope(sid)['working_revision_id']
+    with store._connect() as con:
         con.execute('ALTER TABLE workflow.documents DISABLE TRIGGER USER')
         try:
-            con.execute("UPDATE workflow.documents SET envelope_payload=envelope_payload-'working_revision_id',review_read_envelope='{}'::jsonb WHERE snapshot_id=%s",(sid,))
+            con.execute("UPDATE workflow.documents SET review_read_envelope='{}'::jsonb WHERE snapshot_id=%s",(sid,))
         finally:
             con.execute('ALTER TABLE workflow.documents ENABLE TRIGGER USER')
-        # SET omits envelope_payload; the existing lifecycle owner repairs it.
         con.execute('UPDATE workflow.documents SET revision=revision+1 WHERE snapshot_id=%s',(sid,))
-        row = con.execute('SELECT review_read_envelope,review_read_envelope=workflow.review_read_envelope_for(envelope_payload) AS valid FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone()
-        assert row['valid']
-        assert row['review_read_envelope']['working_revision_id']
+        row = con.execute('SELECT review_read_envelope FROM workflow.documents WHERE snapshot_id=%s',(sid,)).fetchone()
+        assert row['review_read_envelope']['working_revision_id'] == expected
 
 
 def test_unprepared_review_reads_use_current_projection(tmp_path, production_console, monkeypatch):

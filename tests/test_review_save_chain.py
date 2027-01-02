@@ -139,13 +139,13 @@ def test_next_passage_uses_verified_cards_then_real_passage(tmp_path, production
     assert next(o for o in restarted.snapshot_objects(sid) if o['object_id'] == ids[0])['governance']['validation_status'] == 'approved'
 
 
-@pytest.mark.parametrize('change, review_system', [(key, 'inline' if key in {'roster','policy','source','quality','native0'} else 'current')
-    for key in ('role','identity','roster','policy','source','quality','native0','binding','new_inbound')], indirect=['review_system'], ids=['role','identity','roster','policy','source','quality','native0','binding','new_inbound'])
+@pytest.mark.parametrize('change', ['role', 'identity', 'roster', 'policy', 'source', 'quality',
+                                    'native0', 'binding', 'new_inbound'])
 def test_ordinary_prepared_save_rechecks_current_dependencies(review_system, monkeypatch, change):
     from src.integrity_kernel import compute_canonical_object_hash
     from src.operations_console_v1 import ConsoleError
     from src.review.review_passage_read_v1 import _revision
-    from tests.test_prepared_review_batches import before_commit, durable
+    from tests.test_prepared_review_batches import before_commit, change_review_input, durable
     from tests.production_support import restart_production
     console, _client, sid, actor, ids = review_system
     store = console.workflow_document_store
@@ -175,7 +175,6 @@ def test_ordinary_prepared_save_rechecks_current_dependencies(review_system, mon
             if change == 'role':
                 con.execute("UPDATE workflow.accounts SET roles=ARRAY['researcher']::text[] WHERE account_id=%s", (actor,))
             elif change == 'native0':
-                con.execute('UPDATE workflow.documents SET processing_storage_version=0 WHERE snapshot_id=%s', (sid,))
                 con.execute('UPDATE workflow.document_objects SET payload=payload WHERE snapshot_id=%s AND object_id=%s', (sid, ids[0]))
             elif change == 'binding':
                 console.workflow_review_store.apply_review_binding_delta(sid, [], [{
@@ -188,15 +187,7 @@ def test_ordinary_prepared_save_rechecks_current_dependencies(review_system, mon
                             'WHERE snapshot_id=%s AND object_id=%s',
                             (json.dumps([{'relation_type': 'supported_by', 'target_object_id': ids[0]}]), sid, ids[1]))
             else:
-                key, value = {'roster': ('named_reviewers', []), 'policy': ('review_policy', {'contract': 'changed'}),
-                              'source': ('sha256', '0' * 64),
-                              'quality': ('quality_processing_runs', [{'run_id': 'changed', 'candidates': []}])}[change]
-                con.execute('UPDATE workflow.documents SET envelope_payload=jsonb_set(envelope_payload,%s,%s::jsonb,true),'
-                            'review_read_envelope=NULL WHERE snapshot_id=%s', ([key], json.dumps(value), sid))
-                if change == 'source':
-                    con.execute('UPDATE workflow.documents SET source_sha256=%s WHERE snapshot_id=%s', ('0' * 64, sid))
-                elif change == 'roster':
-                    con.execute('DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s', (sid,))
+                change_review_input(con, sid, change)
         winner.append(durable(console, sid))
 
     before_commit(console, monkeypatch, mutation)

@@ -75,13 +75,6 @@ def test_document_queue_pages_preserve_every_candidate(review_client, task):
     assert console.snapshot_objects(sid) == before
 
 
-@pytest.fixture
-def inline_archive(monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
-
-
-@pytest.mark.usefixtures("inline_archive")
 def test_complete_document_does_not_transfer_processing_archives(review_client, monkeypatch):
     import src.console_performance_v1 as performance
 
@@ -92,15 +85,19 @@ def test_complete_document_does_not_transfer_processing_archives(review_client, 
     assert client.get('/review', params=params).status_code == 200
     baseline = sizes[-1]
     store = console.workflow_document_store
-    envelope = store.get_envelope(sid)
-    envelope.setdefault('semantic_replay', {}).setdefault('provider_evidence', {})['large_fixture'] = [
-        {'index': i, 'text': 'synthetic archived processing evidence' * 8} for i in range(10000)]
-    store.write_bundle(envelope=envelope)
-    before = deepcopy(store.get_envelope(sid))
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    with store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        attempt = FormationTaskStore.attempts(con, sid, include_versions=True)[-1]
+        attempt['diagnostic']['large_fixture'] = [
+            {'index': i, 'text': 'synthetic archived processing evidence' * 8} for i in range(10000)]
+        FormationTaskStore.save_attempts(con, sid, [attempt])
+    before = store.processing_history_input(sid)
+    assert len(before['processing_attempts'][-1]['diagnostic']['large_fixture']) == 10000
     response = client.get('/review', params=params)
     assert response.status_code == 200
-    assert sizes[-1] <= baseline + 1024, 'GET transferred an unused multi-megabyte replay archive'
-    assert store.get_envelope(sid) == before
+    assert sizes[-1] <= baseline + 1024, 'GET transferred an unused multi-megabyte attempt archive'
+    assert store.processing_history_input(sid) == before
 
 
 @pytest.mark.parametrize('review_client', ['batch-large'], indirect=True)

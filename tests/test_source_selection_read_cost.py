@@ -32,26 +32,22 @@ def _persist(console, durable, *, independent=False):
 
 
 @pytest.fixture
-def inline_replay(monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
-
-
-@pytest.fixture
-def postgres_selection(inline_replay, review_client, request, monkeypatch):
+def postgres_selection(review_client, request, monkeypatch):
     console, client, sid = review_client
     # Exclude background discovery from the single-request measurement.
     for handler in client.app.router.on_shutdown:
         if getattr(handler, "__name__", "") == "stop" and handler.__self__.__class__.__name__ == "SourceProcessingDispatcher":
             client.portal.call(handler)
-    durable = _durable(console, sid)
-    # Synthetic nested replay evidence exercises copying/JSON costs; the rows
-    # and every subsequent read/write remain in the actual PostgreSQL store.
-    durable['envelope'].setdefault('semantic_replay', {}).setdefault('provider_evidence', {})['diagnostic_fixture'] = [
-        {'index': i, 'spans': [{'start': i, 'end': i+20}], 'text': 'source evidence'}
-        for i in range(4000)
-    ]
-    _persist(console, durable)
+    from src.workflows.formation_task_store_v1 import FormationTaskStore
+    store = console.workflow_document_store
+    with store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        attempt = FormationTaskStore.attempts(con, sid, include_versions=True)[-1]
+        attempt['diagnostic']['diagnostic_fixture'] = [
+            {'index': i, 'spans': [{'start': i, 'end': i+20}], 'text': 'source evidence'}
+            for i in range(4000)
+        ]
+        FormationTaskStore.save_attempts(con, sid, [attempt])
     durable = _durable(console, sid)
     calls = Counter()
     for method, counter in [('get_envelope', 'get_envelope'), ('list_envelopes', 'list_envelopes'),
@@ -95,8 +91,6 @@ def test_http_output_matches_unscoped_read_and_next_request_is_fresh(postgres_se
     from uuid import UUID
     import src.vorming.source_selection_ui_v1 as ui
     console, client, sid, durable, calls = postgres_selection
-    durable['envelope']['semantic_replay']['provider_evidence']['diagnostic_fixture'] = []
-    _persist(console, durable)
     monkeypatch.setattr(ui.uuid, 'uuid4', lambda: UUID(int=1))
     before = deepcopy(durable)
     endpoint = next(r for r in client.app.routes if getattr(r,'path',None)=='/source-selection')
@@ -133,8 +127,6 @@ def test_overlapping_http_reads_are_isolated_and_exceptions_clear_scope(postgres
     import src.vorming.source_selection_ui_v1 as ui
     from src.operations_console_v1 import ConsoleError
     console, client, sid, durable, calls = postgres_selection
-    durable['envelope']['semantic_replay']['provider_evidence']['diagnostic_fixture'] = []
-    _persist(console, durable)
     original_title = durable['envelope']['title']
     entered, release = Event(), Event()
     original = ui.comparable_observations
@@ -182,8 +174,6 @@ def test_overlapping_http_reads_are_isolated_and_exceptions_clear_scope(postgres
 @pytest.mark.parametrize("postgres_selection", ["runtime", "concurrent"], indirect=True)
 def test_no_start_form_skips_revision_and_stale_start_is_rejected(postgres_selection, monkeypatch, request):
     console, client, sid, durable, calls = postgres_selection
-    durable['envelope']['semantic_replay']['provider_evidence']['diagnostic_fixture'] = []
-    _persist(console, durable)
     expected_revision = console.objects_revision(sid)
     original_revision = console.objects_revision
     captured = []

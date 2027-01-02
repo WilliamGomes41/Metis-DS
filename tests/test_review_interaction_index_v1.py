@@ -2,6 +2,7 @@
 
 # release-control-evidence: scope/belofte opslag kwaliteit metrics slop releasebewijs
 """
+from tests.document_admission_support import admit_test_document
 from pathlib import Path
 
 import psycopg
@@ -17,7 +18,7 @@ def test_native_global_interaction_lookup_uses_additive_index(complete_postgres,
     documents, reviews, sid, reviewer = seed(complete_postgres)
     other_sid = "snap-index-target"
     envelope = documents.get_envelope(sid)
-    documents.write_bundle(envelope=_envelope(other_sid, envelope["uploader_account_id"], reviewer),
+    admit_test_document(documents, envelope=_envelope(other_sid, envelope["uploader_account_id"], reviewer),
                            objects=_objects("target"))
     with workflow_transaction(reviews):
         with reviews.buffered():

@@ -56,8 +56,6 @@ def test_http_extraction_checkpoint_survives_provider_failure_and_restart(factor
 
 
 def test_task_checkpoint_precedes_first_activation_on_existing_document(factory, monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=True)
     _check_failed_extraction_restart(factory, monkeypatch)
 
 
@@ -110,12 +108,12 @@ def _check_failed_extraction_restart(factory, monkeypatch):
 
 @pytest.mark.parametrize('change', ['fragments', 'source', 'contract'])
 def test_corrupt_or_incompatible_extraction_cannot_fallback_or_replace_work(factory, tmp_path, monkeypatch, change, *, production_console):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     first, sid, actor, _, _, mode, make, attach = system(tmp_path, make_console=factory, production_console=production_console)
     before = deepcopy(first.snapshot_objects(sid))
-    envelope = deepcopy(first._envelope(sid))
-    record = envelope[KEY]
+    from psycopg.types.json import Jsonb
+    store = first.workflow_document_store
+    record = store.source_input(first._envelope(sid))[KEY]
+    original_hash = record['record_hash']
     if change == 'fragments':
         record['fragments'][0]['raw_text'] = 'changed'
     else:
@@ -125,14 +123,19 @@ def test_corrupt_or_incompatible_extraction_cannot_fallback_or_replace_work(fact
         else:
             record['extractor_contract'] = 'incompatible-parser'
         record['record_hash'] = stable_hash({k: v for k, v in record.items() if k != 'record_hash'})
-    first._commit_prepared_store(envelopes={sid: envelope}, snapshot_id=sid)
-    from tests.historical_receipt_support import cutover_attempts
-    cutover_attempts(first, sid)
+    # Simulate damaged retained data, keeping the original document pin intact.
+    with store._connect() as con:
+        assert con.execute('UPDATE workflow.prepared_extraction_versions SET payload=%s '
+                           'WHERE snapshot_id=%s AND record_hash=%s',
+                           (Jsonb(record), sid, original_hash)).rowcount == 1
     restarted = make(); attach(restarted); mode['broken'] = False
     def forbidden(*a, **kw):
         raise AssertionError('CORRUPTION_TRIGGERED_EXTRACTION_FALLBACK')
     monkeypatch.setattr(restarted, '_extract', forbidden)
-    with pytest.raises(ConsoleError, match='source_extraction_'):
+    from src.workflows.workflow_documents_postgres_v1 import WorkflowDocumentStoreError
+    error, code = ((ConsoleError, 'source_extraction_integrity_failed') if change == 'fragments'
+                   else (WorkflowDocumentStoreError, 'source_extraction_identity_mismatch'))
+    with pytest.raises(error, match=code):
         restarted.resume_formation(actor_id=actor, snapshot_id=sid, command_id='corrupt-resume',
             expected_revision=restarted.objects_revision(sid))
     assert restarted.snapshot_objects(sid) == before
@@ -191,8 +194,6 @@ def test_revision_changed_during_extraction_rejects_checkpoint(factory, monkeypa
 
 
 def test_missing_task_writer_cannot_fall_back_to_document_checkpoint(tmp_path, production_console, monkeypatch):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=True)
     from tests.test_review_formation_problems import received, execute
     console, sid, actor, _, calls, *_ = received(tmp_path, production_console, monkeypatch)
     monkeypatch.setattr(console, '_diagnostic_writer', lambda *_: None)
@@ -216,11 +217,7 @@ def test_context_rejects_missing_identity_and_wrong_actor_before_work(tmp_path, 
 
 
 def test_explicit_reextraction_is_fresh_and_legacy_native_read_still_extracts(tmp_path, monkeypatch, *, production_console):
-    from tests.historical_receipt_support import historical_receipt
-    historical_receipt(monkeypatch, tasks=False)
     console, sid, actor, _, _, _, _, _ = system(tmp_path, broken=False, production_console=production_console)
-    from tests.historical_receipt_support import cutover_attempts
-    cutover_attempts(console, sid)
     original = console._extract
     calls = []
     def counted(*a, **kw):
@@ -229,10 +226,13 @@ def test_explicit_reextraction_is_fresh_and_legacy_native_read_still_extracts(tm
     monkeypatch.setattr(console, '_extract', counted)
     console.reextract_unpublished(actor_id=actor, snapshot_id=sid)
     assert calls == [1]
-    envelope = deepcopy(console._envelope(sid)); envelope.pop(KEY)
+    envelope = deepcopy(console._envelope(sid))
+    expected = stored_extraction(console.workflow_document_store.source_input(envelope))
+    # A missing read header must resolve through the active compact pin.
+    envelope.pop(KEY)
     path, _ = console._verified_source_bytes(envelope)
-    assert console._read_source_fragments(envelope, path)
-    assert calls == [1, 1]
+    assert console._read_source_fragments(envelope, path) == expected
+    assert calls == [1]
 
 
 def test_docling_adapter_keeps_complete_record_and_isolated_return_values():

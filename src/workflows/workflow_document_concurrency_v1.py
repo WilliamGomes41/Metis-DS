@@ -644,7 +644,8 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                     if expected_revision == "":
                         con.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (snapshot_id,))
                     existing = con.execute(
-                        "SELECT d.snapshot_id,d.topic_id,workflow.current_document_envelope(d) AS envelope_payload,t.display_name "
+                        "SELECT d.snapshot_id,d.topic_id,d.document_storage_version,d.processing_storage_version, "
+                        "workflow.current_document_envelope(d) AS envelope_payload,t.display_name "
                         "FROM workflow.documents d "
                         "LEFT JOIN workflow.topics t ON t.topic_id=d.topic_id "
                         "WHERE d.snapshot_id=%s FOR UPDATE OF d",
@@ -667,7 +668,9 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                             )
                             # Keep database-owned identity and all sealed content from the locked row.
                             projection = {key: envelope[key] for key in _PUBLICATION_PROJECTION_FIELDS if key in envelope}
-                            self._write_envelope_locked(con, {**self._working_payload(current_payload), **projection})
+                            self._write_operational_envelope_locked(
+                                con, {**self._working_payload(current_payload), **projection}, existing,
+                                document_storage_admission=document_storage_admission)
                             return self._revision_token(current_objects)
                     elif expected_revision not in (None, ""):
                         raise WorkflowDocumentStoreError(SNAPSHOT_OBJECT_WRITE_CONFLICT)
@@ -675,7 +678,11 @@ class PostgresConcurrentWorkflowDocumentStore(PostgresWorkflowDocumentRuntimeSto
                     if objects is not None:
                         from src.workflows.formation_task_store_v1 import FormationTaskStore
                         FormationTaskStore.assert_activation(con,envelope,formation_activation_ref, objects=objects)
-                    self._write_envelope_locked(con, envelope,document_storage_admission=document_storage_admission)
+                    if existing is None:
+                        self._insert_receipt_locked(con, envelope, document_storage_admission=document_storage_admission)
+                    else:
+                        self._write_operational_envelope_locked(
+                            con, envelope, existing, document_storage_admission=document_storage_admission)
                     from src.workflows.review_card_inputs_postgres_v1 import publish_preparation
                     publish_preparation(self, con, snapshot_id, review_card_preparation)
                     next_objects = current_objects

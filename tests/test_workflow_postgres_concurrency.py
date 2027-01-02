@@ -10,6 +10,7 @@ The tests use independent store instances and independent database connections.
 """
 from __future__ import annotations
 
+from tests.document_admission_support import admit_test_document
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -162,7 +163,8 @@ def test_same_object_concurrent_write_rejects_one_stale_writer(workflow_postgres
     first = PostgresConcurrentWorkflowDocumentStore(workflow_postgres)
     second = PostgresConcurrentWorkflowDocumentStore(workflow_postgres)
     envelope = _envelope("snap-same", uploader, reviewer)
-    first.write_bundle(envelope=envelope, objects=_objects("same"))
+    admit_test_document(first, envelope=envelope, objects=_objects("same"))
+    envelope = first.get_envelope(envelope["snapshot_id"])
 
     revision = first.objects_revision("snap-same")
     rows_a = first.list_document_objects("snap-same")
@@ -191,7 +193,8 @@ def test_different_object_concurrent_edits_both_survive(workflow_postgres: Postg
     first = PostgresConcurrentWorkflowDocumentStore(workflow_postgres)
     second = PostgresConcurrentWorkflowDocumentStore(workflow_postgres)
     envelope = _envelope("snap-independent", uploader, reviewer)
-    first.write_bundle(envelope=envelope, objects=_objects("independent"))
+    admit_test_document(first, envelope=envelope, objects=_objects("independent"))
+    envelope = first.get_envelope(envelope["snapshot_id"])
 
     revision = first.objects_revision("snap-independent")
     rows_a = first.list_document_objects("snap-independent")
@@ -270,7 +273,7 @@ def test_independent_instances_do_not_lose_authorization_updates(workflow_postgr
     uploader, reviewer = _seed_accounts(workflow_postgres)
     documents = PostgresConcurrentWorkflowDocumentStore(workflow_postgres)
     for snapshot_id in ("snap-base", "snap-a", "snap-b"):
-        documents.write_bundle(envelope=_envelope(snapshot_id, uploader, reviewer), objects=_objects(snapshot_id))
+        admit_test_document(documents, envelope=_envelope(snapshot_id, uploader, reviewer), objects=_objects(snapshot_id))
 
     first = PostgresWorkflowReviewStore(workflow_postgres)
     second = PostgresWorkflowReviewStore(workflow_postgres)
@@ -296,7 +299,7 @@ def test_document_delete_preserves_review_ledger_payload(workflow_postgres: Post
     documents = PostgresConcurrentWorkflowDocumentStore(workflow_postgres)
     reviews = PostgresWorkflowReviewStore(workflow_postgres)
     snapshot_id = "snap-delete-ledger"
-    documents.write_bundle(
+    admit_test_document(documents,
         envelope=_envelope(snapshot_id, uploader, reviewer),
         objects=_objects("delete-ledger"),
     )

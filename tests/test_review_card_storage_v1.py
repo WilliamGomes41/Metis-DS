@@ -9,7 +9,6 @@
 # release-control-evidence: releasebewijs
 """
 
-from tests.historical_receipt_support import historical_receipt
 from tests.ko_review_fixture_support import affirmative_assessment
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
@@ -29,8 +28,6 @@ from tests.test_d5_4_review_interaction_evidence import _system
 
 @pytest.fixture
 def prepared(tmp_path, production_console, monkeypatch):
-    # Corruption probes against pre-cutover rows without a task evidence seal.
-    historical_receipt(monkeypatch, tasks=False)
     console, users, sid, oid = _system(tmp_path, production_console=production_console)
     cards.prepare_review_cards(console.workflow_document_store, sid)
     return console, users, sid, oid
@@ -46,8 +43,17 @@ def test_sql_mutations_never_leave_stale_or_fictitiously_empty_current_cards(pre
     console, users, sid, oid = prepared
     store = console.workflow_document_store
     assert 'unavailable' not in capture(console, sid)
-    assert console._envelope(sid).get('processing_storage') != 'task-v1'
+    assert console._envelope(sid).get('processing_storage') == 'task-v1'
+    if damage == 'source_ref':
+        from psycopg.errors import RaiseException
+        with pytest.raises(RaiseException, match='formation_evidence_active_binding_changed'):
+            with store._connect() as con:
+                con.execute('UPDATE workflow.documents SET review_source_ref=%s::jsonb WHERE snapshot_id=%s',
+                            (json_text({'wrong': True}), sid))
+        assert 'unavailable' not in capture(console, sid)
+        return
     with store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         if damage == 'canonical':
             con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{content,clean_text}',"
                         "'\"different canonical text\"'::jsonb) WHERE snapshot_id=%s AND object_id=%s",(sid,oid))
@@ -78,8 +84,6 @@ def test_sql_mutations_never_leave_stale_or_fictitiously_empty_current_cards(pre
             con.execute("UPDATE workflow.review_object_facts SET record=jsonb_set(record,'{contract}','\"old-contract\"'::jsonb),"
                         "record_hash=encode(sha256(convert_to(jsonb_set(record,'{contract}','\"old-contract\"'::jsonb)::text,'UTF8')),'hex') "
                         'WHERE snapshot_id=%s AND object_id=%s',(sid,oid))
-        elif damage == 'source_ref':
-            con.execute('UPDATE workflow.documents SET review_source_ref=%s::jsonb WHERE snapshot_id=%s',(json_text({'wrong':True}),sid))
         elif damage == 'identity_move':
             con.execute('UPDATE workflow.document_objects SET object_id=object_id||%s WHERE snapshot_id=%s AND object_id=%s',('-moved',sid,oid))
     assert 'unavailable' in capture(console, sid)
@@ -92,6 +96,7 @@ def test_governance_only_sql_is_live_without_source_preparation(prepared, monkey
         pytest.fail('Governance-only SQL rebuilt intrinsic source facts')
     monkeypatch.setattr(cards,'prepare_source_proof',forbidden)
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{governance,validation_status}',"
                     "'\"rejected\"'::jsonb) WHERE snapshot_id=%s AND object_id=%s",(sid,oid))
     current = capture(console,sid)
@@ -119,11 +124,10 @@ def test_physical_document_metadata_keeps_existing_column_authority(prepared):
 def test_changed_extraction_header_invalidates_card_capture(prepared, field):
     console, users, sid, oid = prepared
     store = console.workflow_document_store
-    envelope = store.get_envelope(sid)
-    envelope['prepared_source_extraction'][field] = 'corrupt-current-header'
     with store._connect() as con:
-        con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s',
-                    (json_text(envelope), sid))
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
+        con.execute("UPDATE workflow.document_inputs SET extraction_header=jsonb_set(extraction_header,"
+                    "ARRAY[%s],to_jsonb('corrupt-current-header'::text)) WHERE snapshot_id=%s", (field,sid))
     assert console.review_source_fragments(sid) is None
     assert 'unavailable' in capture(console, sid)
 
@@ -146,6 +150,7 @@ def test_historical_governance_cannot_replace_the_current_revision(prepared):
     console, users, sid, oid = prepared
     before,revised = successor(console,sid,oid)
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{governance,validation_status}',"
                     "'\"rejected\"'::jsonb) WHERE snapshot_id=%s AND object_id=%s AND object_version=%s",
                     (sid,oid,before['object_version']))
@@ -161,6 +166,7 @@ def test_numeric_jsonb_equality_does_not_hide_canonical_hash_change(prepared):
     _,revised = successor(console,sid,oid,score=1)
     assert 'unavailable' not in capture(console,sid)
     with console.workflow_document_store._connect() as con:
+        con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
         assert con.execute("SELECT '1'::jsonb='1.0'::jsonb AS same").fetchone()['same']
         con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{logic,score_points}','1.0'::jsonb) "
                     'WHERE snapshot_id=%s AND object_id=%s AND object_version=%s',(sid,oid,revised['object_version']))
@@ -175,6 +181,7 @@ def test_rollback_restores_authority_and_fact_capture_together(prepared):
     original = next(o for o in capture(console,sid)['objects'] if o['object_id']==oid)
     with pytest.raises(RuntimeError,match='abort-proof'):
         with store._connect() as con:
+            con.execute("SELECT set_config('metis.document_storage_writer','v1',true)")
             con.execute("UPDATE workflow.document_objects SET payload=jsonb_set(payload,'{governance,validation_status}',"
                         "'\"rejected\"'::jsonb) WHERE snapshot_id=%s AND object_id=%s",(sid,oid))
             raise RuntimeError('abort-proof')
@@ -240,15 +247,14 @@ def test_runtime_base_writer_uses_the_same_atomic_fact_owner(prepared):
     assert [(o['object_id'],o.exact_hash) for o in after['objects']]==[(o['object_id'],o.exact_hash) for o in before['objects']]
 
 
-def test_explicit_legacy_preparation_builds_views_from_retained_source_without_original(tmp_path,production_console,monkeypatch):
+def test_explicit_preparation_reuses_retained_source_without_original(tmp_path,production_console,monkeypatch):
     with monkeypatch.context() as patch:
-        historical_receipt(patch, tasks=False)
         patch.setattr(cards,'prepare_activation',lambda *a,**k:None)
         console,users,sid,oid=_system(tmp_path,production_console=production_console)
     store=console.workflow_document_store
     assert 'unavailable' in capture(console,sid)
     with store._connect() as con:
-        assert con.execute('SELECT count(*) AS n FROM workflow.source_read_roots').fetchone()['n']==0
+        assert con.execute('SELECT count(*) AS n FROM workflow.source_read_roots').fetchone()['n']==1
     console._source_cache_path(console._envelope(sid)).unlink()
     result=cards.prepare_review_cards(store,sid)
     assert result['objects']>0 and 'unavailable' not in capture(console,sid)
@@ -268,12 +274,11 @@ def test_revoked_assignment_during_capture_hides_even_unavailable_cards(prepared
     assert sid in summaries
     envelope = console.workflow_document_store.get_envelope(sid)
     envelope['named_reviewers'].remove(account['account_id'])
+    if not relation_only:
+        console.workflow_document_store.write_bundle(envelope=envelope)
     with console.workflow_document_store._connect() as con:
         con.execute('DELETE FROM workflow.document_reviewers WHERE snapshot_id=%s AND account_id=%s',
                     (sid, account['account_id']))
-        if not relation_only:
-            con.execute('UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s',
-                        (json_text(envelope), sid))
         con.execute('UPDATE workflow.review_fact_state SET initialized=false WHERE snapshot_id=%s', (sid,))
     console._enrich_review_workboard_summaries(account['account_id'], summaries)
     assert review_workboard_items(console, account=account, summaries=summaries) == []
