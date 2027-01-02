@@ -222,25 +222,16 @@ Controleer dit vanuit het werkelijke image vóór een release. Azure-DSN-detecti
 herkent expliciete Azure-hostnames en PGHOST; verborgen service-file-hosts en
 private DNS-aliassen vereisen afzonderlijke configuratiecontrole.
 
-## 4. Bestaande `/home/data` exact migreren
+## 4. Bestaande lokale workflowgegevens
 
-Deze stap moet in de draaiende Linux Web App worden uitgevoerd, omdat alleen daar zowel de system-assigned managed identity als `/home/data/metis-console` beschikbaar zijn. Open een Azure App Service SSH-sessie, ga naar `/home/site/wwwroot` en plan eerst:
+Gebruik voor herstel een gecontroleerde PostgreSQL-database met document- en verwerkingsversie 1/1.
+Upload alleen vervangbare testdocumenten opnieuw. Een upload herstelt geen annotaties of reviewhistorie.
+Stop als te behouden gegevens alleen in lokale bestanden staan.
 
-```bash
-python scripts/migrate_workflow_cutover_postgres.py \
-  --runtime /home/data/metis-console/output/runtime/operations-console
-```
-
-Voer daarna exact de gerapporteerde runtimebevestiging uit:
-
-```bash
-python scripts/migrate_workflow_cutover_postgres.py \
-  --runtime /home/data/metis-console/output/runtime/operations-console \
-  --execute \
-  --confirm-runtime /home/data/metis-console/output/runtime/operations-console
-```
-
-De wrapper hergebruikt de bestaande idempotente migratielogica in deze vaste volgorde: identity → documenten → volledige envelope/objectvolgorde → review → remaining. Hij vergelijkt na identity-migratie accounts, wachtwoordhashes en gehashte sessietokens exact zonder de waarden te rapporteren. Hij verwijdert of wijzigt geen lokale runtimebestanden. Een fout stopt de keten; corrigeer de oorzaak en herhaal idempotent, zonder cleanup of delete.
+De opdrachten `migrate_workflow_documents_postgres.py`, `prepare_workflow_document_cutover.py`
+en `migrate_workflow_cutover_postgres.py` stoppen met exitcode 2 en `legacy_document_import_retired`.
+Ook met `--execute` blijven accounts en sessies ongemoeid. De afzonderlijke beheeropdrachten
+voor accounts en reviews blijven beschikbaar.
 
 ## 5. Gefaseerd activeren
 

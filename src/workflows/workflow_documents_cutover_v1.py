@@ -16,7 +16,6 @@ import json
 import re
 from contextlib import nullcontext
 from copy import deepcopy
-from pathlib import Path
 from typing import Any, Mapping
 
 from src.operations_console_v1 import (
@@ -30,7 +29,7 @@ from src.workflows.workflow_documents_postgres_v1 import (
     REVIEW_SOURCE_ROW, STATUS_COLUMNS, document_cards_from_rows,
     PostgresWorkflowDocumentStore,
     WorkflowDocumentStoreError,
-    json_text, _read_legacy_runtime,
+    json_text,
 )
 from src.workflows.workflow_review_cutover_v1 import (
     REVIEW_STORE_REQUIRED_FOR_DOCUMENT_STORE, _PostgresWorkflowReviewMixin,
@@ -42,7 +41,7 @@ from src.workflows.operational_document_inputs_v1 import OperationalDocumentInpu
 
 
 class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWorkflowDocumentStore):
-    """Runtime operations added on top of the migration-only document store."""
+    """Runtime operations added on top of the shared document store."""
 
     def review_command_quality_input(self, snapshot_id: str, object_ids: list[str], *, envelope=None) -> list[dict[str, Any]]:
         """Existing review-evidence context, without other runs or candidates.
@@ -726,42 +725,6 @@ class PostgresWorkflowDocumentRuntimeStore(OperationalDocumentInputs, PostgresWo
             raise
         except Exception as exc:
             raise WorkflowDocumentStoreError("workflow_document_delete_failed") from exc
-
-    def prepare_legacy_cutover(self, runtime: Path) -> dict[str, int]:
-        """Backfill full envelope and original object order after exact migration proof."""
-        bundles = _read_legacy_runtime(Path(runtime))
-        prepared = 0
-        try:
-            for bundle in bundles:
-                envelope = bundle["envelope"]
-                objects = bundle["objects"]
-                snapshot_id = str(envelope["snapshot_id"])
-                with self._connect() as con:
-                    with con.transaction():
-                        row = con.execute(
-                            "SELECT snapshot_id FROM workflow.documents WHERE snapshot_id=%s FOR UPDATE",
-                            (snapshot_id,),
-                        ).fetchone()
-                        if row is None:
-                            raise WorkflowDocumentStoreError("workflow_document_cutover_requires_migration")
-                        self._assert_existing_matches(con, envelope, objects)
-                        con.execute(
-                            "UPDATE workflow.documents SET envelope_payload=%s::jsonb WHERE snapshot_id=%s",
-                            (json_text(envelope), snapshot_id),
-                        )
-                        for position, obj in enumerate(objects):
-                            con.execute(
-                                "UPDATE workflow.document_objects SET position=%s "
-                                "WHERE snapshot_id=%s AND object_id=%s AND object_version=%s",
-                                (position, snapshot_id, obj["object_id"], obj["object_version"]),
-                            )
-                prepared += 1
-            return {"documents": len(bundles), "prepared": prepared}
-        except WorkflowDocumentStoreError:
-            raise
-        except Exception as exc:
-            raise WorkflowDocumentStoreError("workflow_document_cutover_prepare_failed") from exc
-
 
 class _PostgresWorkflowDocumentsMixin:
     def __init__(

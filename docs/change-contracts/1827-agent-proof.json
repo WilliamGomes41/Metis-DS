@@ -1,0 +1,20 @@
+{
+  "linear": "MET-487",
+  "github": 1827,
+  "tests": {
+    "AC1": "tests/test_workflow_documents_postgres_v1.py::test_migration_cli_is_explicit_not_startup_side_effect",
+    "AC2": "tests/test_workflow_documents_postgres_v1.py::test_preparation_cli_stops_before_access",
+    "AC3": "tests/test_workflow_documents_postgres_v1.py::test_combined_import_stops_before_access[confirmed]",
+    "AC4": "tests/test_workflow_documents_postgres_v1.py::test_retired_document_import_is_unavailable",
+    "AC5": "tests/test_single_document_writer.py::test_web_receipt_without_settings"
+  },
+  "after_deploy": {},
+  "project": "d4914396-0b75-4def-a7a1-d1edda991b3e",
+  "criteria": {
+    "AC1": "2f29d6e56051295f9dfbd025c9eb8fc763f9cf348dc52d13cbf203fa6296b07d",
+    "AC2": "ade99bbc144b8967bec263e752ca0597184d33df6e72b23aabcd48d13387bfe2",
+    "AC3": "e7fcecbbf248f9c4cb56ab06c38fc7948c731de50c57f12d02640f28adcbac94",
+    "AC4": "66681e15ad7a01437315129e039a896bc8455922a51003020a63906e71de017d",
+    "AC5": "c689a13e52677dcb96fe638ddbe2e5baefed39679fec09651ce7576eb853d6bb"
+  }
+}

@@ -1,0 +1,32 @@
+[
+  {
+    "test": "tests/test_workflow_documents_postgres_v1.py::test_legacy_runtime_reads_complete_document_bundle",
+    "removed": "src/workflows/workflow_documents_postgres_v1.py::_read_legacy_runtime",
+    "guard": "tests/test_workflow_documents_postgres_v1.py::test_retired_document_import_is_unavailable",
+    "reason": "Het archief wordt niet meer ingelezen, ook niet bij een volledige bundel."
+  },
+  {
+    "test": "tests/test_workflow_documents_postgres_v1.py::test_legacy_runtime_rejects_snapshot_key_mismatch",
+    "removed": "src/workflows/workflow_documents_postgres_v1.py::_read_legacy_runtime",
+    "guard": "tests/test_workflow_documents_postgres_v1.py::test_retired_document_import_is_unavailable",
+    "reason": "De verwijderde lezer controleerde de sleutel van een snapshot. Alle archieven worden nu vooraf geweigerd."
+  },
+  {
+    "test": "tests/test_workflow_documents_postgres_v1.py::test_legacy_runtime_rejects_duplicate_object_identity",
+    "removed": "src/workflows/workflow_documents_postgres_v1.py::_read_legacy_runtime",
+    "guard": "tests/test_workflow_documents_postgres_v1.py::test_retired_document_import_is_unavailable",
+    "reason": "De controle op dubbele objecten hoorde bij de verwijderde archieflezer. Er kan geen object meer via dit pad worden ingevoerd."
+  },
+  {
+    "test": "tests/test_workflow_documents_postgres_v1.py::test_exact_replay_normalizes_equivalent_utc_acquired_at_spellings",
+    "removed": "src/workflows/workflow_documents_postgres_v1.py::PostgresWorkflowDocumentStore._normalized_database_document",
+    "guard": "tests/test_workflow_documents_postgres_v1.py::test_retired_document_import_is_unavailable",
+    "reason": "De tijdvergelijking hoorde uitsluitend bij herhaalde import van dezelfde bundel. Deze normalisatie en de import zijn verwijderd."
+  },
+  {
+    "test": "tests/test_workflow_documents_postgres_v1.py::test_document_store_keeps_atomic_and_exact_replay_contract",
+    "removed": "src/workflows/workflow_documents_postgres_v1.py::PostgresWorkflowDocumentStore.create_document_bundle",
+    "guard": "tests/test_workflow_documents_postgres_v1.py::test_retired_document_import_is_unavailable",
+    "reason": "De directe bundelschrijver met replay is verwijderd. De actuele ontvangst wordt apart getest in tests/test_single_document_writer.py::test_web_receipt_without_settings."
+  }
+]
