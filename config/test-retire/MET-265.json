@@ -63,7 +63,7 @@
     "test": "tests/test_operational_document_inputs_postgres.py::test_absent_formation_keeps_original_empty_replay_shape_in_history",
     "removed": "src/workflows/workflow_documents_cutover_v1.py::PostgresWorkflowDocumentRuntimeStore._write_envelope_locked",
     "guard": "tests/test_storage_inventory_postgres.py::test_unadmitted_archive_writer_cannot_seed_document[tasks]",
-    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 met taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_operational_document_inputs_postgres.py::test_new_receipt_inserts_task_version_once."
+    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 met taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_formation_task_store_postgres.py::test_resume_uses_committed_tasks_without_partial_activation[provider]."
   },
   {
     "test": "tests/test_operational_document_inputs_postgres.py::test_archive_keys_survive_cutover_and_new_quality_runs[azure-source]",
@@ -453,25 +453,25 @@
     "test": "tests/test_source_dispatch_hardening.py::test_inline_attempt_rejected_before_mutation[claim]",
     "removed": "src/workflows/workflow_documents_cutover_v1.py::PostgresWorkflowDocumentRuntimeStore._write_envelope_locked",
     "guard": "tests/test_storage_inventory_postgres.py::test_unadmitted_archive_writer_cannot_seed_document[inline]",
-    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_worker_handover_v1.py::test_missing_native_attempt_never_uses_legacy_writer."
+    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_source_dispatch_hardening.py::test_unleased_task_uses_attempt_row_only[claim]."
   },
   {
     "test": "tests/test_source_dispatch_hardening.py::test_inline_attempt_rejected_before_mutation[execute]",
     "removed": "src/workflows/workflow_documents_cutover_v1.py::PostgresWorkflowDocumentRuntimeStore._write_envelope_locked",
     "guard": "tests/test_storage_inventory_postgres.py::test_unadmitted_archive_writer_cannot_seed_document[inline]",
-    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_worker_handover_v1.py::test_missing_native_attempt_never_uses_legacy_writer."
+    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_source_dispatch_hardening.py::test_missing_dispatch_cannot_fail_unclaimed_task."
   },
   {
     "test": "tests/test_source_dispatch_hardening.py::test_inline_attempt_rejected_before_mutation[reserve]",
     "removed": "src/workflows/workflow_documents_cutover_v1.py::PostgresWorkflowDocumentRuntimeStore._write_envelope_locked",
     "guard": "tests/test_storage_inventory_postgres.py::test_unadmitted_archive_writer_cannot_seed_document[inline]",
-    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_worker_handover_v1.py::test_missing_native_attempt_never_uses_legacy_writer."
+    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_processing_authorization.py::test_native_revocation_is_ordered_with_short_admission[admission]."
   },
   {
     "test": "tests/test_source_dispatch_hardening.py::test_inline_attempt_rejected_before_mutation[retry]",
     "removed": "src/workflows/workflow_documents_cutover_v1.py::PostgresWorkflowDocumentRuntimeStore._write_envelope_locked",
     "guard": "tests/test_storage_inventory_postgres.py::test_unadmitted_archive_writer_cannot_seed_document[inline]",
-    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_worker_handover_v1.py::test_missing_native_attempt_never_uses_legacy_writer."
+    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_formation_task_store_postgres.py::test_task_storage_keeps_non_bounded_v1_retry_available."
   },
   {
     "test": "tests/test_source_dispatch_hardening.py::test_inline_attempt_rejects_both_writers",
@@ -483,13 +483,13 @@
     "test": "tests/test_storage_inventory_postgres.py::test_annotation_command_requires_explicit_cutover[build]",
     "removed": "src/workflows/workflow_documents_cutover_v1.py::PostgresWorkflowDocumentRuntimeStore._write_envelope_locked",
     "guard": "tests/test_storage_inventory_postgres.py::test_unadmitted_archive_writer_cannot_seed_document[inline]",
-    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_annotation_source_background_postgres.py::test_formed_replay_keeps_existing_card_and_rejects_direct_prepare[v1]."
+    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_human_annotation_build_postgres.py::test_concurrent_duplicate_finalize_is_one_seal_and_one_job."
   },
   {
     "test": "tests/test_storage_inventory_postgres.py::test_annotation_command_requires_explicit_cutover[source]",
     "removed": "src/workflows/workflow_documents_cutover_v1.py::PostgresWorkflowDocumentRuntimeStore._write_envelope_locked",
     "guard": "tests/test_storage_inventory_postgres.py::test_unadmitted_archive_writer_cannot_seed_document[inline]",
-    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_annotation_source_background_postgres.py::test_formed_replay_keeps_existing_card_and_rejects_direct_prepare[v1]."
+    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_annotation_source_background_postgres.py::test_duplicate_and_concurrent_clicks_reserve_one_attempt."
   },
   {
     "test": "tests/test_storage_inventory_postgres.py::test_archived_attempts_are_read_only",
@@ -513,7 +513,7 @@
     "test": "tests/test_storage_inventory_postgres.py::test_missing_archive_summary_cannot_hide_work",
     "removed": "src/workflows/workflow_documents_cutover_v1.py::PostgresWorkflowDocumentRuntimeStore._write_envelope_locked",
     "guard": "tests/test_storage_inventory_postgres.py::test_unadmitted_archive_writer_cannot_seed_document[inline]",
-    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_storage_inventory_postgres.py::test_summary_attempt_selection."
+    "reason": "De oude schrijver maakte zonder toelating een document op versie 0 zonder taakopslag voor deze proef. Die invoer wordt nu vóór de insert geweigerd. Dekking op 1/1: tests/test_source_selection_summary_postgres.py::test_missing_projection_requires_explicit_resumable_backfill[None]."
   },
   {
     "test": "tests/test_storage_inventory_postgres.py::test_new_writer_and_explicit_cutover[legacy]",
