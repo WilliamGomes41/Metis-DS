@@ -89,5 +89,6 @@ def test_retired_document_import_is_unavailable() -> None:
     assert not hasattr(documents, "_read_legacy_runtime")
     assert not hasattr(PostgresWorkflowDocumentStore, "_normalized_database_document")
     assert not hasattr(PostgresWorkflowDocumentStore, "create_document_bundle")
+    assert not hasattr(PostgresWorkflowDocumentStore, "get_document")
     assert not hasattr(PostgresWorkflowDocumentStore, "migrate_legacy_runtime")
     assert not hasattr(PostgresWorkflowDocumentRuntimeStore, "prepare_legacy_cutover")

@@ -558,14 +558,6 @@ class PostgresWorkflowDocumentStore:
                 "SELECT 1 FROM workflow.documents WHERE snapshot_id=%s", (snapshot_id,),
             ).fetchone() is not None
 
-    def get_document(self, snapshot_id: str) -> dict[str, Any] | None:
-        try:
-            with self._connect() as con:
-                row = con.execute("SELECT * FROM workflow.documents WHERE snapshot_id=%s", (snapshot_id,)).fetchone()
-            return dict(row) if row else None
-        except Exception as exc:
-            raise WorkflowDocumentStoreError("workflow_document_read_failed") from exc
-
     def list_document_objects(self, snapshot_id: str) -> list[dict[str, Any]]:
         try:
             with self._connect() as con:
