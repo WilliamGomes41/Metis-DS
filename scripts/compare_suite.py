@@ -115,8 +115,8 @@ def _unique(pairs):
     return result
 
 
-def _functions(source):
-    for item in ast.parse(source).body:
+def _functions(tree):
+    for item in tree.body:
         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
             yield item.name, item
         elif isinstance(item, ast.ClassDef):
@@ -156,16 +156,24 @@ def _removals(base, head):
         for path in paths:
             if not path.endswith('.py') or path not in files:
                 continue
-            source = git('show', f'{revision}:{path}')
+            tree = ast.parse(git('show', f'{revision}:{path}'))
             if revision == base:
-                for name, node in _functions(source):
+                for name, node in _functions(tree):
                     before[path, name] = _signature(node)
                 continue
-            tree = ast.parse(source)
+            # Match surviving direct definitions once by path and qualified name.
+            # An additional copy elsewhere still counts as a move.
+            direct = {node: name for name, node in _functions(tree)}
+            matched = set()
             bindings.update((path, name) for name in _bindings(tree))
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    retained.add(_signature(node))
+                    name = direct.get(node)
+                    signature = _signature(node)
+                    if name not in matched and before.get((path, name)) == signature:
+                        matched.add(name)
+                    else:
+                        retained.add(signature)
                 elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
                     if isinstance(node.value, ast.Name):
                         bindings.add((path, f'{node.value.id}.{node.attr}'))

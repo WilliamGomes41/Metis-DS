@@ -150,9 +150,10 @@ def retirement(tmp_path, monkeypatch):
     Path('src').mkdir()
     source = Path('src/demo.py')
     reader = 'class Reader:\n    def inline(self): return self.read()\n'
-    source.write_text(reader + 'class Writer:\n    def inline(self): return self.write_old()\n')
+    twin = 'class Twin:\n    def inline(self): return self.write_old()\n'
+    source.write_text(twin + reader + 'class Writer:\n    def inline(self): return self.write_old()\n')
     base = commit()
-    source.write_text(reader + 'class Writer: pass\n')
+    source.write_text(twin + reader + 'class Writer: pass\n')
     Path(CLAIM).parent.mkdir(parents=True)
     Path(CLAIM).write_text(json.dumps([ROW]))
     head = commit()
@@ -185,6 +186,11 @@ def test_retirement_invalid(retirement):
         Path('src/demo.py').write_text('class Writer:\n    ' + body + '\n')
         with pytest.raises(ValueError):
             evaluate(end=commit())
+    Path('src/demo.py').write_text(
+        'class Twin:\n    def inline(self): return self.write_old()\n'
+        'class Moved:\n    def inline(self): return self.write_old()\n')
+    with pytest.raises(ValueError):
+        evaluate(end=commit())
     Path('src/demo.py').write_text('class Writer:\n    def renamed(self): return self.write_old()\n')
     with pytest.raises(ValueError):
         evaluate(end=commit())
