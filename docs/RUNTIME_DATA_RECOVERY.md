@@ -80,6 +80,11 @@ toegang](CONSOLE_AUTH_RECOVERY.md) vóór heropening.
 
 ## Herstel van workflowgegevens
 
+Azure Database for PostgreSQL is de beheerde database (managed database) voor workflowgegevens.
+Het beëindigen van de lokale import verplaatst geen gegevens en vereist geen grote databasemigratie.
+Dit geeft geen toestemming om meerdere App Service-instances te activeren. Daarvoor is een
+afzonderlijke controle op gelijktijdige toegang nodig.
+
 Gebruik voor herstel een gecontroleerde PostgreSQL-database met document- en verwerkingsversie 1/1.
 Upload alleen vervangbare testdocumenten opnieuw. Een upload herstelt geen annotaties of reviewhistorie.
 Stop als te behouden gegevens alleen in lokale bestanden staan.
