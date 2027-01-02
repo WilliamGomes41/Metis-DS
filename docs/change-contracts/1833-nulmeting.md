@@ -98,7 +98,14 @@ passage kan tegelijk meer dan één functie vervullen.
 | Onderzoeker, bouwpagina | Volg document en poging van wachten via bezig tot resultaat | Controleer actieve stappen en tijd. Na succes zijn vier stappen afgerond | Een verlopen poging toont de technische stop zonder succesclaim. Volg de drie herstelstappen hierboven | test_annotation_build_status_postgres.py en browser_human_build_recovery_check.cjs | MET-482 |
 | Beoordelaar, geslaagde bouw | Open het gebouwde object in Review | Vergelijk het gecorrigeerde pad, de uitspraak en de herkomst met de gekozen kaart | Ongekozen begeleidende tekst blijft in de bron. Publicatie blijft geblokkeerd tot de vereiste beoordeling | test_confirmed_document_structure_postgres.py en test_annotation_document_check_postgres.py | MET-482, MET-484 |
 
-## AC4 · Herhaalbare meting met onderzoekers
+## AC4 · Technische leesproef
+
+De Chromium-proef in [browser_annotation_reading_check.cjs](../../tests/browser_annotation_reading_check.cjs)
+controleert een lange bron op laptop- en telefoonbreedte. Bij verder lezen
+blijven de blokken in bronvolgorde en maakt een oude selectie geen nieuwe
+kaart. Eerdere tekst laden haalt geen volgend venster op.
+
+## Verplichte deelnemersmeting vóór afronding van MET-467
 
 **Open.** Er zijn nog geen deelnemerwaarnemingen voor deze nulmeting.
 De geautomatiseerde browserduur is geen taakduur. De vensters van 1440 en
