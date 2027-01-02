@@ -1,0 +1,18 @@
+{
+  "linear": "MET-467",
+  "github": 1833,
+  "tests": {
+    "AC1": "tests/test_browser_knowledge_context.py::test_desktop_mobile_review_context_exact_revision_and_separate_paths[tests.browser_annotation_contents_fixture-browser_annotation_contents_check.cjs]",
+    "AC2": "tests/test_browser_knowledge_context.py::test_desktop_mobile_review_context_exact_revision_and_separate_paths[tests.browser_annotation_suggestions_fixture-browser_card_application_check.cjs]",
+    "AC3": "tests/test_browser_knowledge_context.py::test_desktop_mobile_review_context_exact_revision_and_separate_paths[tests.browser_annotation_document_check_fixture-browser_annotation_document_check.cjs]",
+    "AC4": "tests/test_browser_knowledge_context.py::test_desktop_mobile_review_context_exact_revision_and_separate_paths[tests.browser_annotation_reading_fixture-browser_annotation_reading_check.cjs]"
+  },
+  "after_deploy": {},
+  "project": "df56a58c-0d5b-440e-bbd5-c4cff3b9a83c",
+  "criteria": {
+    "AC1": "daab75c0606543b84a8038e5f9f21d9863a0da1650e301bb065977226642bdeb",
+    "AC2": "3538781226fecd44dc5fa378ad816074daab40af9b748b825f24a5293ee15769",
+    "AC3": "87e2a0c8255349a75e749ec764c7781f2732cf22de15644bb9e9033f8ece1c6a",
+    "AC4": "cd5d48b118541886dae54259a7fd283bc07c9eb0f5e2e57a4cd2fe6d4f1a70e4"
+  }
+}
